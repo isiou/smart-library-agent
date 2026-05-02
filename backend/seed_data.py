@@ -1,0 +1,507 @@
+"""
+Seed script: populate the database with sample library data.
+Run: python seed_data.py
+"""
+
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+from sqlalchemy import func, select
+
+from app.database.models import Book, KnowledgeEntry, Location, Regulation
+from app.database.sqlite import async_session, init_database
+
+async def seed():
+    await init_database()
+
+    async with async_session() as session:
+        # Check if already seeded
+        count = (await session.execute(select(func.count(Book.id)))).scalar()
+        if count and count > 0:
+            print(f"Database already has {count} books, skipping seed.")
+            return
+
+        # --- Locations ---
+        locations = [
+            Location(floor=1, section="A", shelf="A-01", description="文学小说类"),
+            Location(floor=1, section="A", shelf="A-02", description="文学散文类"),
+            Location(floor=2, section="B", shelf="B-01", description="自然科学-数学"),
+            Location(floor=2, section="B", shelf="B-02", description="自然科学-物理"),
+            Location(floor=2, section="C", shelf="C-01", description="计算机科学"),
+            Location(floor=3, section="D", shelf="D-01", description="历史类"),
+            Location(floor=3, section="D", shelf="D-02", description="哲学类"),
+            Location(floor=3, section="E", shelf="E-01", description="艺术类"),
+        ]
+        session.add_all(locations)
+        await session.flush()
+
+        # --- Books ---
+        books = [
+            Book(
+                title="三体",
+                author="刘慈欣",
+                isbn="9787536692930",
+                publisher="重庆出版社",
+                category="fiction",
+                description="文化大革命如火如荼进行的同时，军方探寻外星文明的绝秘计划取得了突破性进展。",
+                location_id=locations[0].id,
+                status="available",
+            ),
+            Book(
+                title="三体II：黑暗森林",
+                author="刘慈欣",
+                isbn="9787536693968",
+                publisher="重庆出版社",
+                category="fiction",
+                description="三体人在利用魔法般的科技锁死了地球人的科学之后，庞大的宇宙舰队开始向地球进发。",
+                location_id=locations[0].id,
+                status="borrowed",
+            ),
+            Book(
+                title="三体III：死神永生",
+                author="刘慈欣",
+                isbn="9787536693999",
+                publisher="重庆出版社",
+                category="fiction",
+                description="与三体文明的战争使人类第一次看到了宇宙黑暗的真相。",
+                location_id=locations[0].id,
+                status="available",
+            ),
+            Book(
+                title="百年孤独",
+                author="加西亚·马尔克斯",
+                isbn="9787544253994",
+                publisher="南海出版公司",
+                category="fiction",
+                description="魔幻现实主义文学的代表作，描写了布恩迪亚家族七代人的传奇故事。",
+                location_id=locations[0].id,
+                status="available",
+            ),
+            Book(
+                title="红楼梦",
+                author="曹雪芹",
+                isbn="9787020002207",
+                publisher="人民文学出版社",
+                category="literature",
+                description="中国古典四大名著之一，以贾宝玉、林黛玉爱情悲剧为主线。",
+                location_id=locations[1].id,
+                status="available",
+            ),
+            Book(
+                title="高等数学（第七版）",
+                author="同济大学数学系",
+                isbn="9787040396638",
+                publisher="高等教育出版社",
+                category="science",
+                description="高等学校理工科各专业的重要基础课教材。",
+                location_id=locations[2].id,
+                status="available",
+            ),
+            Book(
+                title="普林斯顿微积分读本",
+                author="Adrian Banner",
+                isbn="9787115317333",
+                publisher="人民邮电出版社",
+                category="science",
+                description="一本将微积分概念和应用巧妙结合的优秀入门读物。",
+                location_id=locations[2].id,
+                status="reserved",
+            ),
+            Book(
+                title="费恩曼物理学讲义",
+                author="理查德·费曼",
+                isbn="9787547808559",
+                publisher="上海科学技术出版社",
+                category="science",
+                description="诺贝尔物理学奖得主费曼的经典物理学教材。",
+                location_id=locations[3].id,
+                status="available",
+            ),
+            Book(
+                title="算法导论（第三版）",
+                author="Thomas H. Cormen",
+                isbn="9787111407010",
+                publisher="机械工业出版社",
+                category="technology",
+                description="计算机科学领域最权威、最经典的算法参考书。",
+                location_id=locations[4].id,
+                status="available",
+            ),
+            Book(
+                title="深度学习",
+                author="Ian Goodfellow",
+                isbn="9787115471222",
+                publisher="人民邮电出版社",
+                category="technology",
+                description="深度学习领域奠基性经典教材，由三位深度学习创始人合著。",
+                location_id=locations[4].id,
+                status="available",
+            ),
+            Book(
+                title="Python编程：从入门到实践",
+                author="Eric Matthes",
+                isbn="9787115546081",
+                publisher="人民邮电出版社",
+                category="technology",
+                description="零基础学Python的入门佳作，理论与实践并重。",
+                location_id=locations[4].id,
+                status="borrowed",
+            ),
+            Book(
+                title="史记",
+                author="司马迁",
+                isbn="9787101003048",
+                publisher="中华书局",
+                category="history",
+                description="中国第一部纪传体通史，记载了上古至汉武帝时期的历史。",
+                location_id=locations[5].id,
+                status="available",
+            ),
+            Book(
+                title="万历十五年",
+                author="黄仁宇",
+                isbn="9787108009821",
+                publisher="生活·读书·新知三联书店",
+                category="history",
+                description="以万历十五年为切入点，展现了大明帝国衰落的历史逻辑。",
+                location_id=locations[5].id,
+                status="available",
+            ),
+            Book(
+                title="人类简史",
+                author="尤瓦尔·赫拉利",
+                isbn="9787508647357",
+                publisher="中信出版社",
+                category="history",
+                description="从十万年前有生命迹象开始，到21世纪资本、科技交织的人类发展史。",
+                location_id=locations[5].id,
+                status="available",
+            ),
+            Book(
+                title="论语译注",
+                author="杨伯峻",
+                isbn="9787101050240",
+                publisher="中华书局",
+                category="philosophy",
+                description="儒家经典著作《论语》的权威译注版本。",
+                location_id=locations[6].id,
+                status="available",
+            ),
+            Book(
+                title="道德经",
+                author="老子",
+                isbn="9787101029178",
+                publisher="中华书局",
+                category="philosophy",
+                description="道家学派的经典著作，阐述'道'与'德'的哲学思想。",
+                location_id=locations[6].id,
+                status="available",
+            ),
+            Book(
+                title="苏菲的世界",
+                author="乔斯坦·贾德",
+                isbn="9787506341275",
+                publisher="作家出版社",
+                category="philosophy",
+                description="以小说的形式，通过哲学导师向少女苏菲传授哲学知识。",
+                location_id=locations[6].id,
+                status="available",
+            ),
+            Book(
+                title="艺术的故事",
+                author="E.H.贡布里希",
+                isbn="9787549585872",
+                publisher="广西美术出版社",
+                category="art",
+                description="全球最受欢迎的艺术史通识读本，从原始洞穴画到当今实验艺术。",
+                location_id=locations[7].id,
+                status="available",
+            ),
+            Book(
+                title="美的历程",
+                author="李泽厚",
+                isbn="9787108040534",
+                publisher="生活·读书·新知三联书店",
+                category="art",
+                description="从龙飞凤舞的远古图腾到明清工艺，宏观描述中华民族审美意识的变化。",
+                location_id=locations[7].id,
+                status="available",
+            ),
+            Book(
+                title="时间简史",
+                author="斯蒂芬·霍金",
+                isbn="9787535715754",
+                publisher="湖南科学技术出版社",
+                category="science",
+                description="讲述探索时间和空间核心秘密的故事。",
+                location_id=locations[3].id,
+                status="available",
+            ),
+            Book(
+                title="设计模式：可复用面向对象软件的基础",
+                author="GoF",
+                isbn="9787111618331",
+                publisher="机械工业出版社",
+                category="technology",
+                description="面向对象设计的经典著作，定义了23种设计模式。",
+                location_id=locations[4].id,
+                status="reserved",
+            ),
+            Book(
+                title="我与地坛",
+                author="史铁生",
+                isbn="9787020097182",
+                publisher="人民文学出版社",
+                category="literature",
+                description="史铁生经典散文集，以北京地坛公园为背景，思考生命与死亡。",
+                location_id=locations[1].id,
+                status="available",
+            ),
+        ]
+        session.add_all(books)
+
+        # --- Regulations ---
+        regulations = [
+            Regulation(
+                title="图书馆借阅规则",
+                content=(
+                    "一、读者凭本人借书证借阅图书。\n"
+                    "二、普通图书借阅期限为30天，可续借一次，续借期15天。\n"
+                    "三、每人最多可同时借阅图书5册。\n"
+                    "四、逾期归还每册每天收取违约金0.1元，累计不超过图书定价。\n"
+                    "五、珍贵图书、工具书、期刊不外借，仅限馆内阅览。\n"
+                    "六、读者可登录图书馆网站或微信公众号进行续借和预约操作。\n"
+                    "七、预约图书到馆后保留3天，逾期未取自动取消。"
+                ),
+                category="borrowing",
+            ),
+            Regulation(
+                title="图书馆开放时间",
+                content=(
+                    "一、周一至周五：8:00 - 22:00\n"
+                    "二、周六、周日：9:00 - 20:00\n"
+                    "三、法定节假日：10:00 - 17:00\n"
+                    "四、寒暑假期间开放时间另行通知。\n"
+                    "五、自习区域提前30分钟清场，请读者配合。"
+                ),
+                category="hours",
+            ),
+            Regulation(
+                title="图书馆文明守则",
+                content=(
+                    "一、进入图书馆请保持安静，手机调至静音或振动模式。\n"
+                    "二、请勿在馆内吸烟、饮食（饮水除外）。\n"
+                    "三、爱护图书和公共设施，不得在书刊上涂画、撕页。\n"
+                    "四、阅览完毕后请将图书放回原位或指定还书车。\n"
+                    "五、请勿用物品占座，离座超过30分钟将视为放弃座位。\n"
+                    "六、请妥善保管个人物品，贵重物品请随身携带。\n"
+                    "七、如有任何问题，请咨询各楼层服务台工作人员。"
+                ),
+                category="conduct",
+            ),
+            Regulation(
+                title="电子资源使用规定",
+                content=(
+                    "一、图书馆电子资源仅限校内读者使用。\n"
+                    "二、严禁批量下载或使用自动下载工具，每个IP每日下载上限为200篇。\n"
+                    "三、不得将电子资源用于商业用途或转发给非授权用户。\n"
+                    "四、使用Wi-Fi网络请遵守国家网络安全法规。\n"
+                    "五、发现违规使用将暂停该读者的网络和借阅权限。"
+                ),
+                category="borrowing",
+            ),
+            Regulation(
+                title="图书捐赠管理办法",
+                content=(
+                    "一、图书馆欢迎社会各界捐赠图书资料。\n"
+                    "二、捐赠图书须为正式出版物，内容健康、品相良好。\n"
+                    "三、教材和教辅类图书仅接收近3年内出版的版本。\n"
+                    "四、图书馆有权对捐赠图书进行筛选和处置。\n"
+                    "五、捐赠数量较大者可颁发捐赠证书。"
+                ),
+                category="conduct",
+            ),
+            Regulation(
+                title="研讨室使用规则",
+                content=(
+                    "一、研讨室供读者进行学术讨论和小组学习使用。\n"
+                    "二、使用人数须在3人以上，可通过线上预约系统提前3天预约。\n"
+                    "三、每次使用时间不超过3小时，同一读者每日限预约一次。\n"
+                    "四、使用完毕后请整理好室内卫生，关闭灯光空调。\n"
+                    "五、预约成功但未按时到达且未取消的，计违规一次，月累计3次暂停预约权限1个月。"
+                ),
+                category="conduct",
+            ),
+            Regulation(
+                title="馆际互借服务规定",
+                content=(
+                    "一、馆际互借服务面向本校教师和研究生开放。\n"
+                    "二、每次可申请互借不超过3册图书。\n"
+                    "三、互借图书借期一般为30天，不可续借。\n"
+                    "四、如遗失或损坏互借图书，按出借馆规定赔偿。\n"
+                    "五、申请处理周期一般为3-5个工作日。"
+                ),
+                category="borrowing",
+            ),
+            Regulation(
+                title="图书馆会员注册与注销",
+                content=(
+                    "一、本校师生使用工号/学号自动注册为图书馆会员。\n"
+                    "二、校外读者可凭身份证办理临时阅览证，有效期1年。\n"
+                    "三、毕业生离校前须还清全部借阅图书并结清费用，方可办理离校手续。\n"
+                    "四、教职工离职时由人事处统一通知注销借阅权限。\n"
+                    "五、会员信息变更请及时到服务台更新。"
+                ),
+                category="membership",
+            ),
+            Regulation(
+                title="视听室使用规则",
+                content=(
+                    "一、视听室提供多媒体资源浏览和听力练习服务。\n"
+                    "二、读者凭借书证登记使用，每次使用不超过2小时。\n"
+                    "三、请使用个人耳机，或到服务台借用馆内耳机。\n"
+                    "四、严禁在视听室内玩游戏或浏览不良信息。\n"
+                    "五、使用完毕后请关闭设备并通知工作人员检查。"
+                ),
+                category="conduct",
+            ),
+            Regulation(
+                title="特殊群体服务规定",
+                content=(
+                    "一、图书馆为残障读者提供无障碍通道和专用阅览座位。\n"
+                    "二、视障读者可申请有声读物服务和盲文书籍借阅。\n"
+                    "三、老年读者（65岁以上）可享受送书上门服务（限校内）。\n"
+                    "四、上述服务需提前1个工作日预约，联系电话：010-xxxx-xxxx。"
+                ),
+                category="membership",
+            ),
+        ]
+        session.add_all(regulations)
+
+        # --- Knowledge Entries ---
+        knowledge_entries = [
+            KnowledgeEntry(
+                title="如何办理借书证？",
+                content=(
+                    "办理借书证需携带本人身份证（学生凭学生证）到图书馆一楼服务台办理。\n"
+                    "办理时间：周一至周五 8:00-17:00。\n"
+                    "工本费10元，押金100元（学生免押金）。\n"
+                    "办理完成后即可凭借书证借阅图书。"
+                ),
+                category="faq",
+                source="manual",
+            ),
+            KnowledgeEntry(
+                title="图书馆有哪些服务？",
+                content=(
+                    "本馆提供以下服务：\n"
+                    "1. 图书借阅：各楼层均设有自助借还机\n"
+                    "2. 电子资源：提供知网、万方、Web of Science等数据库访问\n"
+                    "3. 参考咨询：二楼设有信息咨询台\n"
+                    "4. 文献传递与馆际互借\n"
+                    "5. 自习空间：全馆共有1200个阅览座位\n"
+                    "6. 研讨室：可预约使用\n"
+                    "7. 打印复印：一楼文印中心\n"
+                    "8. WiFi覆盖：SSID：Library-WiFi"
+                ),
+                category="faq",
+                source="manual",
+            ),
+            KnowledgeEntry(
+                title="书丢了怎么赔偿？",
+                content=(
+                    "遗失图书请按以下方式处理：\n"
+                    "1. 购买同版本书籍赔偿（推荐），仅收取加工费5元/册。\n"
+                    "2. 无法购买替代时，按以下标准赔偿：\n"
+                    "   - 普通图书：原价的2-5倍\n"
+                    "   - 1980年以前出版的图书：原价的10-20倍\n"
+                    "   - 多卷书遗失一册：按整套书价格赔偿\n"
+                    "3. 赔偿后可索要发票或收据。"
+                ),
+                category="faq",
+                source="manual",
+            ),
+            KnowledgeEntry(
+                title="图书馆免费WiFi使用方法",
+                content=(
+                    "1. 搜索并连接WiFi网络：Library-WiFi\n"
+                    "2. 自动弹出认证页面，输入学号/工号和校园密码\n"
+                    "3. 认证成功后即可上网\n"
+                    "4. 如无法弹出认证页面，请手动访问：http://portal.lib.edu.cn\n"
+                    "5. 每人最多同时连接2台设备\n"
+                    "6. 有问题请到二楼信息技术部咨询"
+                ),
+                category="faq",
+                source="manual",
+            ),
+            KnowledgeEntry(
+                title="寒暑假期间借阅规定",
+                content=(
+                    "寒假和暑假期间借阅规定调整如下：\n"
+                    "1. 假期前两周开始，借阅期限自动延长至开学后一周\n"
+                    "2. 可借数量临时增加至10册\n"
+                    "3. 假期期间可正常续借\n"
+                    "4. 假期预约图书保留期为7天\n"
+                    "5. 假期开放时间调整为 9:00-17:00\n"
+                    "具体日期以图书馆主页公告为准。"
+                ),
+                category="faq",
+                source="manual",
+            ),
+            KnowledgeEntry(
+                title="AI图书馆助手使用指南",
+                content=(
+                    "欢迎使用AI图书馆助手! 你可以通过以下方式使用:\n\n"
+                    "图书查询: 问我 找一下三体 搜索刘慈欣的书\n"
+                    "位置查询: 问我 三体在哪里 高等数学在几楼\n"
+                    "规章查询: 问我 借阅规则 图书馆开放时间\n"
+                    "图书推荐: 问我 推荐一些科幻小说 有什么好看的文学书\n"
+                    "常见问答: 问我 如何办借书证 书丢了怎么办\n\n"
+                    "你还可以上传PDF文档将知识添加到系统中, 或在对话中咨询公众号文章."
+                ),
+                category="announcement",
+                source="manual",
+            ),
+            KnowledgeEntry(
+                title="自习室座位预约系统",
+                content=(
+                    "为方便读者使用自习座位，本馆已启用座位预约系统：\n"
+                    "1. 预约方式：微信公众号「座位预约」菜单或馆内自助预约机\n"
+                    "2. 可提前1天预约，最长使用8小时/次\n"
+                    "3. 预约后30分钟内需到馆签到，扫码入座\n"
+                    "4. 暂时离开不超过30分钟可保留座位\n"
+                    "5. 预计超时请提前签退，方便他人使用"
+                ),
+                category="announcement",
+                source="manual",
+            ),
+            KnowledgeEntry(
+                title="新书上架通知 - 2026年4月",
+                content=(
+                    "2026年4月新到馆图书共217册，其中包括：\n"
+                    "1. 计算机科学类 58册：人工智能、大语言模型、云原生等前沿技术\n"
+                    "2. 文学类 62册：诺贝尔文学奖得主作品系列\n"
+                    "3. 社科类 45册：社会学、心理学经典著作\n"
+                    "4. 自然科学类 32册：数理化基础教材和科普读物\n"
+                    "5. 艺术类 20册：中外艺术史、设计类图书\n\n"
+                    "新书位于二楼大厅新书展示区，欢迎借阅！"
+                ),
+                category="announcement",
+                source="manual",
+            ),
+        ]
+        session.add_all(knowledge_entries)
+
+        await session.commit()
+        print("Seed data inserted successfully!")
+        print(f"  - {len(locations)} locations")
+        print(f"  - {len(books)} books")
+        print(f"  - {len(regulations)} regulations")
+        print(f"  - {len(knowledge_entries)} knowledge entries")
+
+
+if __name__ == "__main__":
+    asyncio.run(seed())

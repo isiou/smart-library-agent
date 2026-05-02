@@ -1,0 +1,36 @@
+import client from './client'
+
+export async function listEntries(params = {}) {
+  const { data } = await client.get('/knowledge', { params })
+  return data
+}
+
+export async function createEntry(body) {
+  const { data } = await client.post('/knowledge', body)
+  return data
+}
+
+export async function updateEntry(id, body) {
+  const { data } = await client.put(`/knowledge/${id}`, body)
+  return data
+}
+
+export async function deleteEntry(id) {
+  const { data } = await client.delete(`/knowledge/${id}`)
+  return data
+}
+
+export async function uploadPdf(file, category = 'general') {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('category', category)
+  const { data } = await client.post('/knowledge/upload-pdf', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+  return data
+}
+
+export async function importWechat(body) {
+  const { data } = await client.post('/knowledge/import-wechat', body)
+  return data
+}

@@ -1,0 +1,68 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import * as knowledgeApi from '../api/knowledge'
+
+export const useKnowledgeStore = defineStore('knowledge', () => {
+  const entries = ref([])
+  const loading = ref(false)
+  const error = ref(null)
+  const total = ref(0)
+
+  async function fetchEntries(params = {}) {
+    loading.value = true
+    error.value = null
+    try {
+      const result = await knowledgeApi.listEntries(params)
+      entries.value = result.items
+      total.value = result.total
+    } catch (e) {
+      error.value = e.response?.data?.detail || e.message
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function createEntry(body) {
+    const entry = await knowledgeApi.createEntry(body)
+    entries.value.unshift(entry)
+    total.value++
+    return entry
+  }
+
+  async function updateEntry(id, body) {
+    const entry = await knowledgeApi.updateEntry(id, body)
+    const idx = entries.value.findIndex((e) => e.id === id)
+    if (idx !== -1) entries.value[idx] = entry
+    return entry
+  }
+
+  async function deleteEntry(id) {
+    await knowledgeApi.deleteEntry(id)
+    entries.value = entries.value.filter((e) => e.id !== id)
+    total.value--
+  }
+
+  async function uploadPdf(file, category) {
+    return await knowledgeApi.uploadPdf(file, category)
+  }
+
+  async function importWechat(body) {
+    const entry = await knowledgeApi.importWechat(body)
+    entries.value.unshift(entry)
+    total.value++
+    return entry
+  }
+
+  return {
+    entries,
+    loading,
+    error,
+    total,
+    fetchEntries,
+    createEntry,
+    updateEntry,
+    deleteEntry,
+    uploadPdf,
+    importWechat,
+  }
+})
