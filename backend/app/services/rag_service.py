@@ -1,7 +1,12 @@
+import logging
+
 from app.config import RAG_RERANK_TOP_K, RAG_TOP_K
 from app.database.chroma import get_or_create_collection
 from app.services.embedding_service import EmbeddingService
 from app.services.reranker_service import RerankerService
+
+logger = logging.getLogger(__name__)
+
 
 class RAGService:
     @staticmethod
@@ -87,5 +92,5 @@ class RAGService:
             results = collection.get(where={"entry_id": str(entry_id)}, include=[])
             if results.get("ids"):
                 collection.delete(ids=results["ids"])
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to delete entry %s from ChromaDB: %s", entry_id, e)

@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import { useChatStore } from '../stores/chat'
 import MessageList from '../components/chat/MessageList.vue'
 import ChatInput from '../components/chat/ChatInput.vue'
+import MemoryPanel from '../components/chat/MemoryPanel.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 
@@ -17,18 +18,20 @@ const {
   ragSources,
   currentStep,
   sessions,
+  keepContext,
   error,
 } = storeToRefs(store)
 
 const showDeleteConfirm = ref(false)
 const deletingSessionId = ref(null)
 const deletingSessionTitle = ref('')
+const showMemoryPanel = ref(false)
 
 onMounted(async () => {
   try {
     await store.loadSessions()
   } catch {
-    // will create on first message
+    // sessions will load on next interaction
   }
 })
 
@@ -42,6 +45,10 @@ function selectSession(id) {
 
 async function newChat() {
   await store.createSession()
+}
+
+function toggleContext() {
+  keepContext.value = !keepContext.value
 }
 
 function confirmDelete(session) {
@@ -75,6 +82,14 @@ async function handleClearAll() {
           }}
         </span>
         <div class="header-actions">
+          <label class="context-toggle" title="保留跨轮对话上下文">
+            <span class="toggle-label">上下文</span>
+            <input type="checkbox" :checked="keepContext" @change="toggleContext" />
+            <span class="toggle-slider"></span>
+          </label>
+          <button class="btn btn-ghost" title="长期记忆" @click="showMemoryPanel = !showMemoryPanel">
+            <AppIcon name="user" :size="16" />
+          </button>
           <button
             v-if="currentSessionId"
             class="btn btn-ghost"
@@ -136,6 +151,10 @@ async function handleClearAll() {
       </div>
     </div>
 
+    <div class="memory-sidebar" :class="{ open: showMemoryPanel }">
+      <MemoryPanel @close="showMemoryPanel = false" />
+    </div>
+
     <ConfirmDialog
       :show="showDeleteConfirm"
       title="删除会话"
@@ -186,6 +205,82 @@ async function handleClearAll() {
   align-items: center;
   gap: var(--space-2);
   flex-shrink: 0;
+}
+
+/* Context toggle switch */
+.context-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.context-toggle input {
+  display: none;
+}
+
+.toggle-slider {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--color-border);
+  transition: background var(--transition-fast);
+}
+
+.toggle-slider::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: white;
+  transition: transform var(--transition-fast);
+}
+
+.context-toggle input:checked + .toggle-slider {
+  background: var(--color-primary);
+}
+
+.context-toggle input:checked + .toggle-slider::after {
+  transform: translateX(14px);
+}
+
+/* Memory sidebar */
+.memory-sidebar {
+  position: fixed;
+  right: 0;
+  top: var(--navbar-height);
+  bottom: 0;
+  width: 320px;
+  background: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(100%);
+  transition: transform var(--transition-normal);
+  z-index: 150;
+}
+
+.memory-sidebar.open {
+  transform: translateX(0);
+}
+
+@media (max-width: 767px) {
+  .memory-sidebar {
+    width: 100%;
+  }
+  .toggle-label {
+    display: none;
+  }
 }
 
 .error-banner {

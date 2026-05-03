@@ -32,7 +32,32 @@
       "Bash(.venv/Scripts/python.exe -c \"from langgraph.prebuilt import create_react_agent; help\\(create_react_agent\\)\")",
       "Bash(npx prettier *)",
       "Bash(../.venv/Scripts/ruff.exe check *)",
-      "Bash(../.venv/Scripts/python.exe -c \"from app.main import app; from app.tools.registry import ToolRegistry; ToolRegistry.initialize_defaults\\(\\); print\\(f'{len\\(ToolRegistry.get_all\\(\\)\\)} tools registered'\\); print\\('Backend OK'\\)\")"
+      "Bash(../.venv/Scripts/python.exe -c \"from app.main import app; from app.tools.registry import ToolRegistry; ToolRegistry.initialize_defaults\\(\\); print\\(f'{len\\(ToolRegistry.get_all\\(\\)\\)} tools registered'\\); print\\('Backend OK'\\)\")",
+      "Bash(.venv/Scripts/python.exe -m py_compile backend/app/tools/book_search.py)",
+      "Bash(.venv/Scripts/python.exe -m py_compile backend/app/tools/book_location.py)",
+      "Bash(.venv/Scripts/python.exe -m py_compile backend/app/tools/regulation_query.py)",
+      "Bash(.venv/Scripts/python.exe -m py_compile backend/app/tools/book_recommend.py)",
+      "Bash(.venv/Scripts/python.exe -m py_compile backend/app/utils/chunker.py)",
+      "Bash(git checkout *)",
+      "Bash(which ruff *)",
+      "Bash(.venv/Scripts/python.exe -m ruff check backend/)",
+      "Bash(.venv/Scripts/python.exe -c \"import ruff; print\\('ruff installed'\\)\")",
+      "Bash(.venv/Scripts/python.exe -c \"import langgraph; print\\(langgraph.__version__\\)\")",
+      "Bash(.venv/Scripts/python.exe -c \"import langchain; print\\(langchain.__version__\\)\")",
+      "Bash(.venv/Scripts/python.exe -c \"from langgraph.checkpoint.sqlite import SqliteSaver; print\\('SqliteSaver OK'\\)\")",
+      "Bash(.venv/Scripts/python.exe -c \"from langgraph.store.base import BaseStore; print\\('BaseStore OK'\\)\")",
+      "Bash(.venv/Scripts/python.exe -c \"from langgraph.checkpoint.memory import MemorySaver; print\\('MemorySaver OK'\\)\")",
+      "Bash(.venv/Scripts/python.exe -c \"import langgraph.checkpoint; print\\(dir\\(langgraph.checkpoint\\)\\)\")",
+      "Bash(.venv/Scripts/python.exe -c \"import langgraph.store; print\\(dir\\(langgraph.store\\)\\)\")",
+      "Bash(.venv/Scripts/python.exe -c \"from langgraph.checkpoint.memory import MemorySaver; ms = MemorySaver\\(\\); print\\(type\\(ms\\)\\)\")",
+      "Bash(.venv/Scripts/python.exe -c \"from backend.app.database.models import User, BorrowingRecord, UserPreferenceTag, RecommendationRecord, UserMemoryEntry; print\\('All models OK'\\)\")",
+      "Bash(npm run *)",
+      "Bash(../.venv/Scripts/python.exe run.py)",
+      "Bash(curl -s http://127.0.0.1:8000/api/v1/health)",
+      "Bash(taskkill //F //IM python.exe)",
+      "Bash(git *)",
+      "Bash(.venv/Scripts/python.exe -c \"from langgraph.store.base import BaseStore; print\\([m for m in dir\\(BaseStore\\) if 'abstract' in str\\(getattr\\(BaseStore, m, ''\\)\\) or m.startswith\\(\\('a', 'b'\\)\\)]\\)\")",
+      "Bash(.venv/Scripts/python.exe -c ' *)"
     ]
   }
 }

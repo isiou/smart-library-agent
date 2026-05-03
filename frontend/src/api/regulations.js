@@ -9,3 +9,18 @@ export async function getRegulation(id) {
   const { data } = await client.get(`/regulations/${id}`)
   return data
 }
+
+export async function createRegulation(body) {
+  const { data } = await client.post('/regulations', body)
+  return data
+}
+
+export async function updateRegulation(id, body) {
+  const { data } = await client.put(`/regulations/${id}`, body)
+  return data
+}
+
+export async function deleteRegulation(id) {
+  const { data } = await client.delete(`/regulations/${id}`)
+  return data
+}

@@ -1,7 +1,10 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { searchRegulations } from '../api/regulations'
+import { useAuthStore } from '../stores/auth'
+import { searchRegulations, createRegulation, updateRegulation, deleteRegulation } from '../api/regulations'
 import AppIcon from '../components/common/AppIcon.vue'
+
+const authStore = useAuthStore()
 
 const regulations = ref([])
 const total = ref(0)
@@ -10,6 +13,13 @@ const error = ref(null)
 const query = ref('')
 const category = ref('')
 const selectedReg = ref(null)
+
+// Form state
+const showForm = ref(false)
+const editingReg = ref(null)
+const formData = ref({ title: '', content: '', category: 'borrowing', effective_date: '' })
+const formError = ref('')
+const formSaving = ref(false)
 
 const categories = ['', 'borrowing', 'conduct', 'hours', 'membership']
 const categoryLabels = {
@@ -37,6 +47,62 @@ async function doSearch() {
     loading.value = false
   }
 }
+
+// --- Admin: Form handlers ---
+
+function openNewForm() {
+  editingReg.value = null
+  formData.value = { title: '', content: '', category: 'borrowing', effective_date: '' }
+  formError.value = ''
+  showForm.value = true
+}
+
+function openEditForm(reg) {
+  editingReg.value = reg
+  formData.value = {
+    title: reg.title,
+    content: reg.content,
+    category: reg.category,
+    effective_date: reg.effective_date || '',
+  }
+  formError.value = ''
+  showForm.value = true
+}
+
+async function handleSave() {
+  if (!formData.value.title || !formData.value.content) {
+    formError.value = '标题和内容不能为空'
+    return
+  }
+  formSaving.value = true
+  formError.value = ''
+  try {
+    const body = { ...formData.value }
+    if (!body.effective_date) body.effective_date = null
+    if (editingReg.value) {
+      await updateRegulation(editingReg.value.id, body)
+    } else {
+      await createRegulation(body)
+    }
+    showForm.value = false
+    doSearch()
+  } catch (e) {
+    formError.value = e.response?.data?.detail || e.message || '保存失败'
+  } finally {
+    formSaving.value = false
+  }
+}
+
+async function handleDelete(reg) {
+  if (!confirm(`确定要删除「${reg.title}」吗？此操作不可撤销。`)) return
+  try {
+    await deleteRegulation(reg.id)
+    if (selectedReg.value?.id === reg.id) selectedReg.value = null
+    doSearch()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '删除失败'
+  }
+}
 </script>
 
 <template>
@@ -53,6 +119,7 @@ async function doSearch() {
         <option v-for="c in categories" :key="c" :value="c">{{ categoryLabels[c] }}</option>
       </select>
       <button class="btn btn-primary" @click="doSearch">搜索</button>
+      <button v-if="authStore.isAdmin" class="btn btn-secondary" @click="openNewForm">+ 新建规章</button>
     </div>
 
     <div v-if="loading" class="status-msg">搜索中...</div>
@@ -66,20 +133,27 @@ async function doSearch() {
     </div>
 
     <div v-else class="reg-list">
-      <div v-for="reg in regulations" :key="reg.id" class="reg-card" @click="selectedReg = reg">
-        <div class="reg-header">
-          <h3>{{ reg.title }}</h3>
-          <span class="badge badge-info">{{ categoryLabels[reg.category] || reg.category }}</span>
+      <div v-for="reg in regulations" :key="reg.id" class="reg-card">
+        <div class="card-main" @click="selectedReg = reg">
+          <div class="reg-header">
+            <h3>{{ reg.title }}</h3>
+            <span class="badge badge-info">{{ categoryLabels[reg.category] || reg.category }}</span>
+          </div>
+          <p class="reg-preview">
+            {{ reg.content?.slice(0, 200) }}{{ reg.content?.length > 200 ? '...' : '' }}
+          </p>
+          <div class="reg-footer">
+            <span v-if="reg.effective_date">生效日期: {{ reg.effective_date }}</span>
+          </div>
         </div>
-        <p class="reg-preview">
-          {{ reg.content?.slice(0, 200) }}{{ reg.content?.length > 200 ? '...' : '' }}
-        </p>
-        <div class="reg-footer">
-          <span v-if="reg.effective_date">生效日期: {{ reg.effective_date }}</span>
+        <div v-if="authStore.isAdmin" class="card-actions">
+          <button class="btn btn-ghost btn-sm" @click.stop="openEditForm(reg)">编辑</button>
+          <button class="btn btn-ghost btn-sm btn-del" @click.stop="handleDelete(reg)">删除</button>
         </div>
       </div>
     </div>
 
+    <!-- Detail modal -->
     <teleport to="body">
       <div v-if="selectedReg" class="modal-overlay" @click.self="selectedReg = null">
         <div class="modal-panel" style="max-width: 700px">
@@ -95,7 +169,60 @@ async function doSearch() {
             >
               生效日期: {{ selectedReg.effective_date }}
             </span>
-            <button class="btn btn-secondary" @click="selectedReg = null">关闭</button>
+            <div class="modal-btns">
+              <button
+                v-if="authStore.isAdmin"
+                class="btn btn-secondary"
+                @click="
+                  selectedReg = null
+                  openEditForm(selectedReg)
+                "
+              >
+                编辑
+              </button>
+              <button class="btn btn-secondary" @click="selectedReg = null">关闭</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </teleport>
+
+    <!-- Form modal -->
+    <teleport to="body">
+      <div v-if="showForm" class="modal-overlay" @click.self="showForm = false">
+        <div class="modal-panel" style="max-width: 600px">
+          <h2 style="margin-bottom: var(--space-4)">{{ editingReg ? '编辑规章' : '新建规章' }}</h2>
+          <div class="form-group">
+            <label>标题</label>
+            <input v-model="formData.title" class="form-input" placeholder="请输入标题" />
+          </div>
+          <div class="form-group">
+            <label>分类</label>
+            <select v-model="formData.category" class="form-select">
+              <option v-for="c in categories.slice(1)" :key="c" :value="c">{{ categoryLabels[c] }}</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>生效日期</label>
+            <input v-model="formData.effective_date" type="date" class="form-input" />
+          </div>
+          <div class="form-group">
+            <label>内容</label>
+            <textarea
+              v-model="formData.content"
+              class="form-textarea"
+              rows="10"
+              placeholder="请输入规章内容"
+            ></textarea>
+          </div>
+          <div v-if="formError" class="status-msg error" style="margin-bottom: var(--space-3)">
+            {{ formError }}
+          </div>
+          <div class="modal-actions">
+            <button class="btn btn-secondary" @click="showForm = false">取消</button>
+            <button class="btn btn-primary" :disabled="formSaving" @click="handleSave">
+              {{ formSaving ? '保存中...' : '保存' }}
+            </button>
           </div>
         </div>
       </div>
@@ -130,12 +257,36 @@ async function doSearch() {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  padding: var(--space-5);
-  cursor: pointer;
+  display: flex;
   transition: box-shadow var(--transition-fast);
 }
 .reg-card:hover {
   box-shadow: var(--shadow-md);
+}
+.card-main {
+  flex: 1;
+  padding: var(--space-5);
+  cursor: pointer;
+}
+.card-actions {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: var(--space-3) var(--space-4);
+  border-left: 1px solid var(--color-border);
+  background: var(--color-bg);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+.btn-sm {
+  font-size: var(--text-xs);
+  padding: 4px 12px;
+}
+.btn-del {
+  color: var(--color-error);
+}
+.btn-del:hover {
+  background: var(--color-error-bg);
 }
 
 .reg-header {
@@ -177,6 +328,10 @@ async function doSearch() {
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border);
 }
+.modal-btns {
+  display: flex;
+  gap: var(--space-2);
+}
 
 @media (max-width: 767px) {
   .search-bar {
@@ -184,6 +339,13 @@ async function doSearch() {
   }
   .search-bar .btn {
     width: 100%;
+  }
+  .card-actions {
+    flex-direction: row;
+    padding: var(--space-2) var(--space-4);
+    border-left: none;
+    border-top: 1px solid var(--color-border);
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   }
 }
 </style>

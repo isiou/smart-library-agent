@@ -34,6 +34,7 @@ def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = D
         chunk_overlap=chunk_overlap,
         separators=SEPARATORS,
         keep_separator=True,
+        is_separator_regex=True,
     )
 
 
@@ -41,7 +42,7 @@ def chunk_text(text: str, chunk_size: int | None = None, chunk_overlap: int | No
     kwargs = {}
     if chunk_size:
         kwargs["chunk_size"] = chunk_size
-    if chunk_overlap:
+    if chunk_overlap is not None:
         kwargs["chunk_overlap"] = chunk_overlap
     splitter = create_splitter(**kwargs)
     return splitter.split_text(text)

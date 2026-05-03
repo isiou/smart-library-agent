@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
-import StreamingText from './StreamingText.vue'
+import * as memoryApi from '../../api/memory'
+import MarkdownContent from './MarkdownContent.vue'
 import ToolCallCard from './ToolCallCard.vue'
 import StepIndicator from './StepIndicator.vue'
 import AppIcon from '../common/AppIcon.vue'
@@ -20,8 +21,32 @@ const allToolCalls = computed(() =>
   props.toolCalls.length > 0 ? props.toolCalls : props.message.toolCalls || [],
 )
 
-// Collapsible source detail
+const displayContent = computed(() => (props.isStreaming ? props.streamText : props.message.content))
+
+const recommendedBooks = computed(() => {
+  const books = []
+  for (const tc of allToolCalls.value) {
+    if (tc.tool === 'recommend_books' && tc.status !== 'running' && tc.content) {
+      const matches = tc.content.matchAll(/《([^》]+)》/g)
+      for (const m of matches) {
+        if (!books.includes(m[1])) books.push(m[1])
+      }
+    }
+  }
+  return books
+})
+
+const feedbackGiven = ref({})
 const expandedSource = ref(null)
+
+async function handleFeedback(bookTitle, interested) {
+  feedbackGiven.value[bookTitle] = interested
+  try {
+    await memoryApi.sendFeedback(bookTitle, interested)
+  } catch {
+    /* best-effort */
+  }
+}
 </script>
 
 <template>
@@ -31,7 +56,6 @@ const expandedSource = ref(null)
       <AppIcon v-else name="bot" :size="18" />
     </div>
     <div class="bubble-body">
-      <!-- Step indicator (assistant only) -->
       <StepIndicator v-if="!isUser && currentStep" :step="currentStep" />
 
       <div v-if="allToolCalls.length > 0" class="tool-calls-container">
@@ -43,31 +67,56 @@ const expandedSource = ref(null)
           :running="tc.status === 'running'"
         />
       </div>
-      <div v-if="isStreaming && streamText" class="bubble-text streaming">
-        <StreamingText :text="streamText" />
-      </div>
-      <div v-else-if="!isStreaming && message.content" class="bubble-text" :class="{ user: isUser }">
-        {{ message.content }}
+
+      <div v-if="displayContent" class="bubble-text" :class="{ user: isUser }">
+        <template v-if="isUser">{{ displayContent }}</template>
+        <MarkdownContent v-else :text="displayContent" :is-streaming="isStreaming" />
       </div>
 
-      <!-- Source citations (assistant only, collapsible) -->
+      <!-- Recommendation feedback -->
+      <div v-if="!isUser && !isStreaming && recommendedBooks.length > 0" class="rec-feedback">
+        <div class="rec-feedback-label">对这些推荐感兴趣吗？</div>
+        <div class="rec-feedback-books">
+          <div v-for="book in recommendedBooks" :key="book" class="rec-feedback-item">
+            <span class="rec-book-title">《{{ book }}》</span>
+            <div class="rec-feedback-actions">
+              <button
+                class="btn-feedback btn-interested"
+                :class="{ active: feedbackGiven[book] === true }"
+                :disabled="feedbackGiven[book] !== undefined"
+                @click="handleFeedback(book, true)"
+              >
+                感兴趣
+              </button>
+              <button
+                class="btn-feedback btn-not-interested"
+                :class="{ active: feedbackGiven[book] === false }"
+                :disabled="feedbackGiven[book] !== undefined"
+                @click="handleFeedback(book, false)"
+              >
+                不感兴趣
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RAG Source citations -->
       <div v-if="!isUser && sources && sources.length > 0" class="sources-section">
-        <div class="sources-label">参考来源</div>
-        <div class="sources-list">
-          <button
-            v-for="(src, i) in sources"
-            :key="i"
-            class="source-chip"
-            :class="{ expanded: expandedSource === i }"
-            @click="expandedSource = expandedSource === i ? null : i"
-          >
-            <AppIcon name="file-text" :size="12" />
-            <span>来源 {{ src.index || i + 1 }}</span>
-            <span class="source-score">{{ ((src.score || 0) * 100).toFixed(0) }}%</span>
-            <span v-if="expandedSource === i" class="source-detail">
-              · 分类: {{ src.category || '-' }} · 来源: {{ src.source || '-' }}
+        <button class="sources-toggle" @click="expandedSource = expandedSource ? null : 'open'">
+          <AppIcon name="file-text" :size="12" />
+          <span>参考 {{ sources.length }} 条来源</span>
+          <span class="sources-arrow">{{ expandedSource ? '▾' : '▸' }}</span>
+        </button>
+        <div v-if="expandedSource" class="sources-list">
+          <div v-for="(src, i) in sources" :key="i" class="source-item">
+            <span class="source-index">#{{ src.index || i + 1 }}</span>
+            <span class="source-meta">
+              <span v-if="src.category" class="source-cat">{{ src.category }}</span>
+              <span v-if="src.source" class="source-src">{{ src.source }}</span>
             </span>
-          </button>
+            <span class="source-score">{{ ((src.score || 0) * 100).toFixed(0) }}%</span>
+          </div>
         </div>
       </div>
     </div>
@@ -79,105 +128,194 @@ const expandedSource = ref(null)
   display: flex;
   gap: var(--space-3);
   padding: var(--space-3) 0;
-  animation: fadeIn var(--transition-normal) ease;
+  animation: fadeSlideIn 0.3s ease;
 }
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .chat-bubble.user {
   flex-direction: row-reverse;
 }
+
 .bubble-avatar {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--color-bg);
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
 }
+
 .chat-bubble.user .bubble-avatar {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-  color: #fff;
+  /* same as assistant */
 }
+
 .bubble-body {
   max-width: 72%;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
+
 .tool-calls-container {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
+
 .bubble-text {
   padding: 10px 16px;
   border-radius: var(--radius-lg);
   font-size: var(--text-base);
   line-height: 1.65;
-  white-space: pre-wrap;
-  word-break: break-word;
   background: var(--color-bg);
   color: var(--color-text);
-  border-bottom-left-radius: var(--radius-sm);
-}
-.bubble-text.user {
-  background: var(--color-primary);
-  color: #fff;
-  border-bottom-left-radius: var(--radius-lg);
-  border-bottom-right-radius: var(--radius-sm);
-}
-.bubble-text.streaming {
-  background: var(--color-bg);
   border-bottom-left-radius: var(--radius-sm);
 }
 
+.bubble-text.user {
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-sm);
+}
+
+/* Recommendation feedback */
+.rec-feedback {
+  padding: 8px 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.rec-feedback-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  margin-bottom: 6px;
+}
+
+.rec-feedback-books {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rec-feedback-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rec-book-title {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.rec-feedback-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-feedback {
+  padding: 3px 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  border: 1px solid var(--color-border);
+  background: transparent;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  color: var(--color-text-secondary);
+}
+
+.btn-feedback:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.btn-interested.active {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.btn-not-interested.active {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+  border-color: var(--color-error);
+}
+.btn-feedback:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* RAG Sources */
 .sources-section {
   margin-top: 2px;
 }
-.sources-label {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-  margin-bottom: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.sources-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.source-chip {
+
+.sources-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  background: transparent;
-  border: 1px solid var(--color-border);
+  gap: 5px;
+  padding: 4px 10px;
   border-radius: var(--radius-full);
-  font-size: 11px;
+  border: 1px solid var(--color-border);
+  background: transparent;
   color: var(--color-text-muted);
+  font-size: var(--text-xs);
   cursor: pointer;
   transition: all var(--transition-fast);
 }
-.source-chip:hover {
+
+.sources-toggle:hover {
   border-color: var(--color-primary);
   color: var(--color-primary);
-  background: var(--color-primary-light);
 }
-.source-chip.expanded {
-  color: var(--color-text);
-  border-color: var(--color-text-muted);
-  background: var(--color-surface);
+
+.sources-arrow {
+  font-size: 10px;
 }
-.source-score {
+
+.sources-list {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.source-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  font-size: var(--text-xs);
+}
+
+.source-index {
+  font-weight: 600;
+  color: var(--color-primary);
+}
+.source-meta {
   color: var(--color-text-muted);
 }
-.source-detail {
-  animation: fadeIn var(--transition-fast) ease;
+.source-score {
+  color: var(--color-success);
+  font-weight: 500;
 }
 
 @media (max-width: 767px) {

@@ -8,8 +8,8 @@ defineProps({
 
 <template>
   <div v-if="step" class="step-pill" :class="step.status">
-    <AppIcon v-if="step.status === 'running'" name="loader" :size="12" class="step-icon" />
-    <AppIcon v-else name="check-circle" :size="12" class="step-icon" />
+    <AppIcon v-if="step.status === 'running'" name="loader" :size="14" class="step-icon spin" />
+    <AppIcon v-else name="check-circle" :size="14" class="step-icon" />
     <span>{{ step.text }}</span>
   </div>
 </template>
@@ -18,10 +18,10 @@ defineProps({
 .step-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 12px;
+  gap: 6px;
+  padding: 4px 14px;
   border-radius: var(--radius-full);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
   animation: fadeIn var(--transition-fast) ease;
 }
@@ -36,10 +36,19 @@ defineProps({
   background: var(--color-success-bg);
   color: var(--color-success);
   border: 1px solid var(--color-success);
-  opacity: 0.8;
 }
 
 .step-icon {
   flex-shrink: 0;
+}
+
+.step-icon.spin {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

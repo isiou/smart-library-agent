@@ -15,6 +15,7 @@ class SessionResponse(BaseModel):
 class MessageRequest(BaseModel):
     session_id: str
     content: str
+    keep_context: bool = False  # 是否保留跨轮对话上下文
 
 
 class MessageResponse(BaseModel):

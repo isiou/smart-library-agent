@@ -16,17 +16,39 @@ const props = defineProps({
 
 const listRef = ref(null)
 
-// Show loading dots when streaming started but no tokens arrived yet
 const showLoading = () => props.isStreaming && !props.streamText && props.toolCalls.length === 0
 
-watch(
-  () => [props.messages.length, props.streamText, props.toolCalls.length],
-  async () => {
-    await nextTick()
-    if (listRef.value) {
-      listRef.value.scrollTop = listRef.value.scrollHeight
+let scrollTicking = false
+function scrollToBottom(force = false) {
+  if (scrollTicking) return
+  scrollTicking = true
+  requestAnimationFrame(() => {
+    const el = listRef.value
+    if (!el) {
+      scrollTicking = false
+      return
     }
+    // Only auto-scroll if user is already near the bottom (within 80px)
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (force || distFromBottom < 80) {
+      el.scrollTop = el.scrollHeight
+    }
+    scrollTicking = false
+  })
+}
+
+// Force-scroll when loading history (not streaming)
+watch(
+  () => props.messages.length,
+  () => {
+    if (!props.isStreaming) nextTick(() => scrollToBottom(true))
   },
+)
+
+// Auto-scroll during streaming (only when near bottom)
+watch(
+  () => [props.streamText, props.toolCalls.length],
+  () => nextTick(() => scrollToBottom(false)),
   { deep: true },
 )
 </script>
@@ -45,13 +67,7 @@ watch(
       </div>
     </div>
 
-    <ChatBubble
-      v-for="(msg, idx) in messages"
-      :key="idx"
-      :message="msg"
-      :rag-sources="msg.sources || ragSources"
-      :current-step="isStreaming ? currentStep : null"
-    />
+    <ChatBubble v-for="(msg, idx) in messages" :key="idx" :message="msg" />
 
     <!-- Loading animation: streaming but no data yet -->
     <div v-if="showLoading()" class="loading-row">
@@ -90,16 +106,16 @@ watch(
 }
 
 .loading-avatar {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--color-bg);
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
 }
 
 .loading-dots {
@@ -113,32 +129,32 @@ watch(
 }
 
 .loading-dots span {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--color-text-muted);
-  animation: dotBounce 1.4s ease-in-out infinite both;
+  background: var(--color-primary);
+  animation: dotWave 1.2s ease-in-out infinite both;
 }
 
 .loading-dots span:nth-child(1) {
-  animation-delay: -0.32s;
+  animation-delay: -0.3s;
 }
 .loading-dots span:nth-child(2) {
-  animation-delay: -0.16s;
+  animation-delay: -0.15s;
 }
 .loading-dots span:nth-child(3) {
   animation-delay: 0s;
 }
 
-@keyframes dotBounce {
+@keyframes dotWave {
   0%,
-  80%,
+  60%,
   100% {
-    transform: scale(0);
-    opacity: 0.3;
+    transform: translateY(0);
+    opacity: 0.4;
   }
-  40% {
-    transform: scale(1);
+  30% {
+    transform: translateY(-6px);
     opacity: 1;
   }
 }

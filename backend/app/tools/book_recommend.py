@@ -1,8 +1,7 @@
-import asyncio
-
 from langchain_core.tools import tool
 from sqlalchemy import func, or_, select
 
+from app.config import escape_like
 from app.database.models import Book
 from app.database.sqlite import async_session
 
@@ -36,11 +35,11 @@ CATEGORY_ALIASES = {
 
 
 @tool
-def recommend_books(preferences: str = "") -> str:
+async def recommend_books(preferences: str = "") -> str:
     """推荐图书。参数 preferences 是用户偏好关键词，支持多个用逗号分隔，
     例如 '科幻,计算机' 表示同时推荐科幻和计算机类书籍。"""
     if not preferences:
-        return _fetch_books("")
+        return await _fetch_books("")
 
     # Split multiple preferences and search each
     parts = [
@@ -49,16 +48,19 @@ def recommend_books(preferences: str = "") -> str:
         if p.strip()
     ]
     if len(parts) <= 1:
-        return _fetch_books(preferences)
+        return await _fetch_books(preferences)
 
-    results = []
+    # Query all preferences, interleave results for fairness
+    pref_results = [await _fetch_raw(pref, limit=4) for pref in parts]
     seen = set()
-    for pref in parts:
-        books = _fetch_raw(pref, limit=3)
-        for b in books:
-            if b.id not in seen:
-                seen.add(b.id)
-                results.append(b)
+    results = []
+    # Round-robin: take one from each preference list until cap
+    max_idx = max((len(r) for r in pref_results), default=0)
+    for i in range(max_idx):
+        for books in pref_results:
+            if i < len(books) and books[i].id not in seen:
+                seen.add(books[i].id)
+                results.append(books[i])
                 if len(results) >= 8:
                     break
         if len(results) >= 8:
@@ -78,31 +80,27 @@ def _resolve_category(text: str) -> str | None:
     return None
 
 
-def _fetch_raw(query: str, limit: int = 5):
+async def _fetch_raw(query: str, limit: int = 5):
     """Fetch raw Book objects."""
-
-    async def _query():
-        async with async_session() as session:
-            stmt = select(Book)
-            if query:
-                cat = _resolve_category(query)
-                conditions = []
-                if cat:
-                    conditions.append(Book.category == cat)
-                conditions.append(Book.title.like(f"%{query}%"))
-                conditions.append(Book.description.like(f"%{query}%"))
-                stmt = stmt.where(or_(*conditions))
-            stmt = stmt.order_by(func.random()).limit(limit)
-            result = await session.execute(stmt)
-            return result.scalars().all()
-
-    return asyncio.run(_query())
+    async with async_session() as session:
+        stmt = select(Book)
+        if query:
+            cat = _resolve_category(query)
+            conditions = []
+            if cat:
+                conditions.append(Book.category == cat)
+            conditions.append(Book.title.like(f"%{escape_like(query)}%", escape="\\"))
+            conditions.append(Book.description.like(f"%{escape_like(query)}%", escape="\\"))
+            stmt = stmt.where(or_(*conditions))
+        stmt = stmt.order_by(func.random()).limit(limit)
+        result = await session.execute(stmt)
+        return result.scalars().all()
 
 
-def _fetch_books(query: str) -> str:
-    books = _fetch_raw(query)
+async def _fetch_books(query: str) -> str:
+    books = await _fetch_raw(query)
     if not books:
-        books = _fetch_raw("")
+        books = await _fetch_raw("")
     if not books:
         return "暂时没有图书推荐数据。"
     return _format_books(books)

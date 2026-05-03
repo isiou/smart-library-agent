@@ -9,17 +9,70 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
+from datetime import date, datetime
+
 from sqlalchemy import func, select
 
-from app.database.models import Book, KnowledgeEntry, Location, Regulation
+from app.config import ensure_directories
+from app.database.models import (
+    Book,
+    BorrowingRecord,
+    KnowledgeEntry,
+    Location,
+    RecommendationRecord,
+    Regulation,
+    User,
+    UserPreferenceTag,
+)
 from app.database.sqlite import async_session, init_database
 from app.services.document_service import DocumentService
 from app.services.rag_service import RAGService
+from app.utils.auth import get_password_hash
 
 async def seed():
+    ensure_directories()
     await init_database()
 
     async with async_session() as session:
+        # Check users
+        user_count = (await session.execute(select(func.count(User.id)))).scalar()
+        if not user_count or user_count == 0:
+            print("Seeding test users...")
+            users = [
+                User(
+                    username="admin",
+                    password_hash=get_password_hash("123456"),
+                    full_name="系统管理员",
+                    role="admin",
+                    department="图书馆信息部",
+                    major="信息管理",
+                    grade="教师",
+                    preferences={"reading_level": "expert"},
+                ),
+                User(
+                    username="student1",
+                    password_hash=get_password_hash("123456"),
+                    full_name="张三",
+                    role="student",
+                    department="计算机科学系",
+                    major="软件工程",
+                    grade="大三",
+                    preferences={"interests": ["科幻", "编程", "算法", "人工智能"], "tone": "friendly"},
+                ),
+                User(
+                    username="student2",
+                    password_hash=get_password_hash("123456"),
+                    full_name="李四",
+                    role="student",
+                    department="汉语言文学系",
+                    major="中国古代文学",
+                    grade="研二",
+                    preferences={"interests": ["小说", "历史", "诗歌", "古典文学"], "tone": "formal"},
+                ),
+            ]
+            session.add_all(users)
+            await session.flush()
+
         # Check if already seeded
         count = (await session.execute(select(func.count(Book.id)))).scalar()
         if count and count > 0:
@@ -497,6 +550,110 @@ async def seed():
         ]
         session.add_all(knowledge_entries)
 
+        await session.flush()
+
+        # --- Borrowing Records (student1 = index 1, student2 = index 2 from users list) ---
+        borrowing_records = [
+            BorrowingRecord(
+                user_id=users[1].id,  # student1 张三
+                book_id=books[0].id,  # 三体
+                borrowed_at=datetime(2026, 3, 1),
+                returned_at=datetime(2026, 3, 20),
+                due_date=date(2026, 3, 31),
+                status="returned",
+            ),
+            BorrowingRecord(
+                user_id=users[1].id,
+                book_id=books[8].id,  # 算法导论
+                borrowed_at=datetime(2026, 3, 10),
+                returned_at=datetime(2026, 3, 28),
+                due_date=date(2026, 4, 10),
+                status="returned",
+            ),
+            BorrowingRecord(
+                user_id=users[1].id,
+                book_id=books[10].id,  # Python编程
+                borrowed_at=datetime(2026, 4, 5),
+                returned_at=None,
+                due_date=date(2026, 5, 5),
+                status="borrowed",
+            ),
+            BorrowingRecord(
+                user_id=users[1].id,
+                book_id=books[9].id,  # 深度学习
+                borrowed_at=datetime(2026, 4, 12),
+                returned_at=datetime(2026, 4, 25),
+                due_date=date(2026, 5, 12),
+                status="returned",
+            ),
+            BorrowingRecord(
+                user_id=users[2].id,  # student2 李四
+                book_id=books[4].id,  # 红楼梦
+                borrowed_at=datetime(2026, 2, 15),
+                returned_at=datetime(2026, 3, 10),
+                due_date=date(2026, 3, 17),
+                status="returned",
+            ),
+            BorrowingRecord(
+                user_id=users[2].id,
+                book_id=books[11].id,  # 史记
+                borrowed_at=datetime(2026, 3, 20),
+                returned_at=datetime(2026, 4, 15),
+                due_date=date(2026, 4, 20),
+                status="returned",
+            ),
+            BorrowingRecord(
+                user_id=users[2].id,
+                book_id=books[14].id,  # 论语译注
+                borrowed_at=datetime(2026, 4, 1),
+                returned_at=None,
+                due_date=date(2026, 5, 1),
+                status="borrowed",
+            ),
+        ]
+        session.add_all(borrowing_records)
+
+        # --- Preference Tags (learned from borrowing + chat) ---
+        preference_tags = [
+            UserPreferenceTag(user_id=users[1].id, tag="科幻", weight=5, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="算法", weight=4, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="Python", weight=4, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="深度学习", weight=3, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="人工智能", weight=3, source="explicit"),
+            UserPreferenceTag(user_id=users[1].id, tag="刘慈欣", weight=3, source="chat"),
+            UserPreferenceTag(user_id=users[2].id, tag="古典文学", weight=5, source="borrowing"),
+            UserPreferenceTag(user_id=users[2].id, tag="历史", weight=4, source="borrowing"),
+            UserPreferenceTag(user_id=users[2].id, tag="诗歌", weight=3, source="explicit"),
+            UserPreferenceTag(user_id=users[2].id, tag="哲学", weight=2, source="borrowing"),
+            UserPreferenceTag(user_id=users[2].id, tag="小说", weight=3, source="explicit"),
+        ]
+        session.add_all(preference_tags)
+
+        # --- Recommendation Records ---
+        recommendation_records = [
+            RecommendationRecord(
+                user_id=users[1].id,
+                query_context="推荐本书",
+                keywords_used=["科幻", "算法", "编程"],
+                recommended_books=[
+                    {"book_id": books[0].id, "title": "三体", "accepted": True},
+                    {"book_id": books[8].id, "title": "算法导论", "accepted": False},
+                ],
+                accepted=True,
+            ),
+            RecommendationRecord(
+                user_id=users[2].id,
+                query_context="有什么好看的书吗",
+                keywords_used=["古典文学", "历史", "小说"],
+                recommended_books=[
+                    {"book_id": books[4].id, "title": "红楼梦", "accepted": True},
+                    {"book_id": books[11].id, "title": "史记", "accepted": True},
+                ],
+                accepted=True,
+            ),
+        ]
+        session.add_all(recommendation_records)
+
         await session.commit()
 
         # Vectorize knowledge entries into ChromaDB
@@ -517,9 +674,11 @@ async def seed():
                         for i in range(len(chunks))
                     ]
                     RAGService.embed_and_store(chunks, metadatas, title=entry.title)
+                    entry.is_vectorized = True
                     vec_count += 1
                 except Exception as e:
                     print(f"  Warning: failed to vectorize '{entry.title}': {e}")
+        await session.commit()
 
         # Vectorize regulations into ChromaDB
         print("Vectorizing regulations...")
@@ -544,10 +703,14 @@ async def seed():
                     print(f"  Warning: failed to vectorize regulation '{reg.title}': {e}")
 
         print("Seed data inserted successfully!")
+        print(f"  - {len(users)} users")
         print(f"  - {len(locations)} locations")
         print(f"  - {len(books)} books")
         print(f"  - {len(regulations)} regulations (vectorized)")
         print(f"  - {len(knowledge_entries)} knowledge entries ({vec_count} vectorized)")
+        print(f"  - {len(borrowing_records)} borrowing records")
+        print(f"  - {len(preference_tags)} preference tags")
+        print(f"  - {len(recommendation_records)} recommendation records")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 <script setup>
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { useAuthStore } from '../../stores/auth'
 import AppIcon from '../common/AppIcon.vue'
 
 defineProps({
@@ -9,14 +11,17 @@ defineProps({
 const emit = defineEmits(['close'])
 
 const route = useRoute()
+const authStore = useAuthStore()
 
-const navItems = [
+const allNavItems = [
   { path: '/chat', name: 'chat', label: '智能对话', icon: 'message-circle' },
-  { path: '/knowledge', name: 'knowledge', label: '知识库管理', icon: 'book-open' },
+  { path: '/knowledge', name: 'knowledge', label: '知识库管理', icon: 'book-open', adminOnly: true },
   { path: '/books', name: 'books', label: '图书检索', icon: 'search' },
   { path: '/regulations', name: 'regulations', label: '规章查询', icon: 'clipboard-list' },
-  { path: '/admin', name: 'admin', label: '管理仪表盘', icon: 'bar-chart' },
+  { path: '/admin', name: 'admin', label: '管理仪表盘', icon: 'bar-chart', adminOnly: true },
 ]
+
+const navItems = computed(() => allNavItems.filter((item) => !item.adminOnly || authStore.isAdmin))
 
 function isActive(name) {
   return route.name === name

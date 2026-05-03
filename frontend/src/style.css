@@ -301,6 +301,18 @@ button:focus-visible {
 }
 
 .btn-ghost:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.btn-ghost-danger {
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: none;
+  padding: 6px 10px;
+}
+
+.btn-ghost-danger:hover:not(:disabled) {
   background: var(--color-error-bg);
   color: var(--color-error);
 }

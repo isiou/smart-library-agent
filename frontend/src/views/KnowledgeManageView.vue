@@ -20,6 +20,7 @@ const deletingEntry = ref(null)
 const page = ref(1)
 const categoryFilter = ref('')
 const sourceFilter = ref('')
+const error = ref('')
 
 onMounted(() => {
   loadEntries()
@@ -54,7 +55,7 @@ async function handleSave(data) {
     showForm.value = false
     loadEntries()
   } catch (e) {
-    console.error('Save failed:', e)
+    error.value = e.response?.data?.detail || e.message || '保存失败'
   }
 }
 
@@ -70,28 +71,44 @@ async function handleDeleteConfirm() {
     showDeleteConfirm.value = false
     deletingEntry.value = null
   } catch (e) {
-    console.error('Delete failed:', e)
+    error.value = e.response?.data?.detail || e.message || '删除失败'
   }
 }
 
 async function handlePdfUpload(file, category) {
-  await store.uploadPdf(file, category)
-  showPdfUpload.value = false
-  loadEntries()
+  try {
+    await store.uploadPdf(file, category)
+    showPdfUpload.value = false
+    loadEntries()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || 'PDF上传失败'
+  }
 }
 
 async function handleWechatImport(data) {
-  await store.importWechat(data)
-  showWechatImport.value = false
-  loadEntries()
+  try {
+    await store.importWechat(data)
+    showWechatImport.value = false
+    loadEntries()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '微信导入失败'
+  }
 }
 
 async function handleReindexEntry(entry) {
-  await store.reindexEntry(entry.id)
+  try {
+    await store.reindexEntry(entry.id)
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '重建索引失败'
+  }
 }
 
 async function handleReindexAll() {
-  await store.reindexAll()
+  try {
+    await store.reindexAll()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '全部重建索引失败'
+  }
 }
 </script>
 
@@ -126,6 +143,11 @@ async function handleReindexAll() {
         </button>
         <button class="btn btn-primary" @click="handleNew">+ 新建条目</button>
       </div>
+    </div>
+
+    <div v-if="error" class="error-banner">
+      <span>{{ error }}</span>
+      <button class="btn btn-ghost" @click="error = ''">✕</button>
     </div>
 
     <EntryTable

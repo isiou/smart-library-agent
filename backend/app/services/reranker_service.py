@@ -1,23 +1,33 @@
+import logging
+import threading
+
 from app.config import RERANKER_MODEL
+
+logger = logging.getLogger(__name__)
+
 
 class RerankerService:
     _model = None
     _loading = False
+    _lock = threading.Lock()
 
     @classmethod
     def _ensure_model(cls):
         if cls._model is not None:
             return
-        if cls._loading:
-            return
-        cls._loading = True
+        with cls._lock:
+            if cls._model is not None:
+                return
+            if cls._loading:
+                return
+            cls._loading = True
         try:
             from sentence_transformers import CrossEncoder
 
             cls._model = CrossEncoder(RERANKER_MODEL)
-            print(f"Reranker model loaded: {RERANKER_MODEL}")
+            logger.info("Reranker model loaded: %s", RERANKER_MODEL)
         except Exception as e:
-            print(f"Warning: Failed to load reranker model: {e}")
+            logger.warning("Failed to load reranker model: %s", e)
             cls._model = None
         finally:
             cls._loading = False

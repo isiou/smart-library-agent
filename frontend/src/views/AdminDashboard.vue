@@ -7,7 +7,9 @@ const stats = ref(null)
 const loading = ref(true)
 const error = ref(null)
 
-onMounted(async () => {
+async function fetchStats() {
+  loading.value = true
+  error.value = null
   try {
     const { data } = await client.get('/admin/stats')
     stats.value = data
@@ -16,7 +18,9 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(fetchStats)
 
 const cards = [
   { key: 'total_books', label: '图书总数', icon: 'book-open' },
@@ -31,7 +35,7 @@ const cards = [
     <div v-if="loading" class="status-msg">加载中...</div>
     <div v-else-if="error" class="status-msg error">
       <span>{{ error }}</span>
-      <button class="btn btn-secondary" style="margin-top: 8px" @click="loading = true">重试</button>
+      <button class="btn btn-secondary" style="margin-top: 8px" @click="fetchStats">重试</button>
     </div>
     <div v-else-if="stats" class="stats-grid">
       <div v-for="card in cards" :key="card.key" class="stat-card">

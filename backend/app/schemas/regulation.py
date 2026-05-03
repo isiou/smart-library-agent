@@ -13,6 +13,20 @@ class RegulationResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class RegulationCreate(BaseModel):
+    title: str
+    content: str
+    category: str = "borrowing"
+    effective_date: date | None = None
+
+
+class RegulationUpdate(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    category: str | None = None
+    effective_date: date | None = None
+
+
 class RegulationSearchResult(BaseModel):
     items: list[RegulationResponse]
     total: int

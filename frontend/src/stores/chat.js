@@ -11,6 +11,7 @@ export const useChatStore = defineStore('chat', () => {
   const toolCalls = ref([])
   const ragSources = ref(null)
   const currentStep = ref(null)
+  const keepContext = ref(true)
   const error = ref(null)
 
   const currentMessages = computed(() =>
@@ -111,7 +112,7 @@ export const useChatStore = defineStore('chat', () => {
     addUserMessage(content)
 
     try {
-      await chatApi.sendMessage(currentSessionId.value, content, {
+      await chatApi.sendMessage(currentSessionId.value, content, keepContext.value, {
         onToken: (data) => {
           streamBuffer.value += data.text
           currentStep.value = null // clear step when text starts
@@ -157,6 +158,7 @@ export const useChatStore = defineStore('chat', () => {
     toolCalls,
     ragSources,
     currentStep,
+    keepContext,
     error,
     currentMessages,
     createSession,

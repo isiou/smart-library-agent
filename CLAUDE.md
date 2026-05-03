@@ -12,6 +12,7 @@ cd backend && ../.venv/Scripts/python.exe seed_data.py    # Populate DB with sam
 # Frontend
 cd frontend && npm run dev      # Vite dev server (localhost:5173)
 cd frontend && npm run build    # Production build
+cd frontend && npm run format   # Format with Prettier
 
 # Prerequisites
 ollama pull qwen3.5:4b          # Chat model
@@ -22,22 +23,71 @@ Backend loads on first import — no separate build step. Swagger UI at `http://
 
 ## Architecture
 
-**Backend**: FastAPI → Service layer → LangGraph ReAct agent (`create_react_agent`) → Ollama LLM + 4 tools + ChromaDB RAG
+**Backend**: FastAPI → Service layer → LangGraph ReAct agent (`create_react_agent`) → Ollama LLM + 7 tools + ChromaDB RAG
 
-**Frontend**: Vue 3 SPA — chat view uses `fetch` + `ReadableStream` for SSE streaming, other views use Axios REST
+**Frontend**: Vue 3 SPA + Pinia + Vue Router — chat view uses `fetch` + `ReadableStream` for SSE streaming, other views use Axios REST
 
-**Dual storage**: SQLite (books, locations, regulations, knowledge entries, chat history) + ChromaDB (vector embeddings for RAG across 4 collections: `knowledge_entries`, `book_info`, `regulations`, `faq`)
+**Dual storage**: SQLite (10 tables: users, locations, books, regulations, knowledge_entries, chat_sessions, chat_messages, borrowing_records, user_preference_tags, recommendation_records, user_memory_entries) + ChromaDB (4 collections: `knowledge_entries`, `book_info`, `regulations`, `faq`)
+
+### Auth & Roles
+
+- JWT (HS256) + bcrypt. Token expires in 7 days.
+- `get_current_user` — FastAPI dependency, validates JWT, returns `User` ORM.
+- `require_admin` — FastAPI dependency, checks `user.role == "admin"`, returns 403 otherwise.
+- Frontend: token in localStorage, axios interceptor injects `Authorization` header, 401 redirects to `/login`.
+
+**Permission matrix**:
+| Endpoint group | Auth required | Admin required |
+|---|---|---|
+| Health, Root | No | No |
+| Auth login | No | No |
+| Chat, Memory | Yes | No |
+| Books, Regulations (GET/search) | Yes | No |
+| Regulations (POST/PUT/DELETE) | Yes | Yes |
+| Knowledge (GET) | Yes | No |
+| Knowledge (CUD + upload/import/reindex) | Yes | Yes |
+| Admin stats | Yes | Yes |
 
 ### Key flow: Chat with tool calling
 
 ```
 POST /api/v1/chat/messages (SSE stream)
   → AgentService.run_stream()
-    → create_react_agent(llm, tools, prompt).astream_events(v2)
+    → LangGraphReactExecutor.run_stream()
+      → System prompt built with user profile + long-term memory (LibraryMemoryStore)
+      → create_react_agent(llm, tools, checkpointer=MemorySaver, store=LibraryMemoryStore)
+        .astream_events(version="v2")
       → LLM decides: answer directly OR call tool(s) in sequence
-      → Yields: tool_call → tool_result → token → token → ... → done
+      → Yields: metadata → tool_call → tool_result → token → token → ... → done
   → SSE events forwarded to frontend via text/event-stream
+  → Default: keep_context=True preserves history within session
+  → After stream: memory tool results persisted to SQLite
 ```
+
+### Long-term Memory
+
+```
+Short-term (per-session)                    Long-term (persistent, cross-session)
+┌──────────────────────────┐                ┌──────────────────────────────┐
+│ MemorySaver              │                │ LibraryMemoryStore (SQLite)  │
+│ (thread_id = session_id) │                │ Namespaces:                  │
+│ - Conversation state     │                │   users/{id}/preferences     │
+│ - Default: keep_context  │                │   users/{id}/profile         │
+│   preserves within       │                │   users/{id}/borrowing       │
+│   session                │                │   users/{id}/interests       │
+└──────────────────────────┘                │   users/{id}/context         │
+                                            └──────────────────────────────┘
+```
+
+### Agent Executor abstraction
+
+```
+AgentExecutor (ABC)
+  ├── LangGraphReactExecutor (create_react_agent + MemorySaver + LibraryMemoryStore)
+  └── CustomStateGraphExecutor (placeholder, NotImplemented)
+```
+
+Switch via `AgentService.set_executor_class(CustomStateGraphExecutor)`.
 
 ### RAG flow
 
@@ -49,17 +99,42 @@ Query → embed → ChromaDB search (top_k=5) → `bge-reranker-v2-m3` rerank �
 Events: `metadata` | `tool_call` | `tool_result` | `token` | `error` | `done`
 Format: `event: <type>\ndata: <json>\n\n`
 
-### Tool calling
+### Tools (7 registered, 1 reserved)
 
-Tools registered at startup via `ToolRegistry.initialize_defaults()` in `main.py` lifespan. Each tool is a `@tool`-decorated function. Tools run sync but use `asyncio.run()` internally for async DB access.
+| Tool                                                  | Description                              | Async          |
+| ----------------------------------------------------- | ---------------------------------------- | -------------- |
+| `search_books(query)`                                 | Search catalog by title/author/ISBN      | Yes            |
+| `get_book_location(title)`                            | Get physical location of a book          | Yes            |
+| `recommend_books(preferences)`                        | Recommend books by category/keyword      | Yes            |
+| `search_knowledge_base(query)`                        | RAG search in knowledge base             | No             |
+| `query_regulations(query)`                            | Search official regulations              | Yes            |
+| `remember_user_preference(tag, detail)`               | Record user interest in long-term memory | Yes            |
+| `log_recommendation_feedback(book_title, interested)` | Record recommendation feedback           | Yes            |
+| `search_books_online(query)`                          | Placeholder — returns "in development"   | Not registered |
 
-The `graph/` directory contains an earlier hand-rolled LangGraph StateGraph — it is **not used** by the chat endpoint. The active agent is `services/agent_service.py` using `create_react_agent`.
+### Personalization flow
+
+```
+User asks "推荐本书"
+  → System prompt enriched with:
+    - User profile: department, major, grade, interests
+    - Preference tags (weighted, from borrowing/chat/feedback)
+    - Borrowing history categories
+  → LLM generates personalized keywords
+  → Calls recommend_books with tailored preferences
+  → Results displayed with accept/reject buttons
+  → Feedback → updates preference tags + recommendation record
+```
 
 ## Gotchas
 
 - **No `.env` file** — config reads from `os.getenv()` only. Set environment variables directly.
-- **`create_react_agent` parameter**: uses `prompt=` (not `state_modifier=`) in this langgraph version. The function is deprecated in favor of `create_agent` from `langchain` but still works.
-- **Role mapping**: `llm_service.stream_chat()` maps `user`/`human` → HumanMessage, `assistant`/`ai` → AIMessage, `system` → SystemMessage. Both naming conventions work.
-- **ChromaDB is synchronous** — keep calls off the async event loop if latency-sensitive (currently called directly in sync context within tools and RAG service).
-- **Reranker is lazy-loaded** — `RerankerService.load_model()` downloads the model on first use, not at startup.
-- **Frontend SSE parsing**: uses raw `fetch` with manual line-buffer parsing, not `EventSource`. The `sendMessage` function in `api/chat.js` parses SSE events from the `ReadableStream`.
+- **`create_react_agent` parameter**: uses `prompt=` (not `state_modifier=`) in this langgraph version.
+- **Frontend API URL**: uses `import.meta.env.VITE_API_BASE_URL` or falls back to `http://localhost:8000/api/v1`. The SSE endpoint also uses this env var.
+- **ChromaDB is synchronous** — keep calls off the async event loop (called directly in sync context within tools and RAG service).
+- **Reranker is lazy-loaded** — `RerankerService._ensure_model()` downloads the model on first use.
+- **Frontend SSE parsing**: uses raw `fetch` with manual line-buffer parsing, not `EventSource`. See `api/chat.js`.
+- **MemorySaver is in-memory** — checkpoint state does NOT survive server restart. `CHECKPOINT_DB_PATH` is reserved for future `SqliteSaver` migration.
+- **Login endpoint**: uses `OAuth2PasswordRequestForm` (multipart/form-data), not JSON.
+- **Test credentials**: only shown in dev mode (`import.meta.env.DEV`) on the login page.
+- **Keep context**: defaults to `true` — conversation history preserved within a single chat session. Toggle switch in chat header.

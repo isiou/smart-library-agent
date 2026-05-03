@@ -24,17 +24,22 @@ class DocumentService:
                 "Chrome/120.0.0.0 Safari/537.36"
             )
         }
-        resp = requests.get(url, headers=headers, timeout=30)
-        resp.raise_for_status()
-        resp.encoding = "utf-8"
-        soup = BeautifulSoup(resp.text, "lxml")
+        try:
+            with requests.get(url, headers=headers, timeout=(10, 30)) as resp:
+                resp.raise_for_status()
+                resp.encoding = "utf-8"
+                html_text = resp.text
+        except requests.RequestException as e:
+            raise ValueError(f"无法访问公众号文章: {e!s}") from e
+
+        soup = BeautifulSoup(html_text, "lxml")
 
         content_elem = soup.find("div", id="js_content")
         if content_elem:
             return content_elem.get_text(separator="\n")
 
         meta = soup.find("meta", property="og:title")
-        title = meta["content"] if meta else ""
+        title = meta.get("content") if meta else ""
         for script in soup(["script", "style"]):
             script.decompose()
         text = soup.get_text(separator="\n")

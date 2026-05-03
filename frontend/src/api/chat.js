@@ -28,13 +28,29 @@ export async function getMessages(sessionId) {
 export function sendMessage(
   sessionId,
   content,
+  keepContext = false,
   { onToken, onDone, onError, onMetadata, onToolCall, onToolResult, onSources },
 ) {
-  return fetch('http://localhost:8000/api/v1/chat/messages', {
+  const headers = { 'Content-Type': 'application/json' }
+  const token = localStorage.getItem('auth_token')
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+
+  const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
+  return fetch(`${baseUrl}/chat/messages`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, content }),
+    headers,
+    body: JSON.stringify({ session_id: sessionId, content, keep_context: keepContext }),
   }).then(async (response) => {
+    if (response.status === 401) {
+      localStorage.removeItem('auth_token')
+      localStorage.removeItem('auth_user')
+      import('../router').then(({ default: router }) => {
+        router.push('/login')
+      })
+      throw new Error('Session expired')
+    }
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: response.statusText }))
       throw new Error(err.detail || 'Request failed')

@@ -21,6 +21,10 @@ class ToolRegistry:
         from app.tools.book_recommend import book_recommend_tool
         from app.tools.book_search import book_search_tool
         from app.tools.knowledge_search import search_knowledge_base
+        from app.tools.memory_tools import (
+            log_recommendation_feedback_tool,
+            remember_user_preference_tool,
+        )
         from app.tools.regulation_query import regulation_query_tool
 
         cls.register(book_search_tool)
@@ -28,3 +32,6 @@ class ToolRegistry:
         cls.register(regulation_query_tool)
         cls.register(book_recommend_tool)
         cls.register(search_knowledge_base)
+        cls.register(remember_user_preference_tool)
+        cls.register(log_recommendation_feedback_tool)
+        # online_search_tool is reserved for future use — not registered yet
