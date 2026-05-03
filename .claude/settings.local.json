@@ -31,7 +31,8 @@
       "Bash(../.venv/Scripts/python.exe -c \"from app.main import app; print\\('Backend OK'\\)\")",
       "Bash(.venv/Scripts/python.exe -c \"from langgraph.prebuilt import create_react_agent; help\\(create_react_agent\\)\")",
       "Bash(npx prettier *)",
-      "Bash(../.venv/Scripts/ruff.exe check *)"
+      "Bash(../.venv/Scripts/ruff.exe check *)",
+      "Bash(../.venv/Scripts/python.exe -c \"from app.main import app; from app.tools.registry import ToolRegistry; ToolRegistry.initialize_defaults\\(\\); print\\(f'{len\\(ToolRegistry.get_all\\(\\)\\)} tools registered'\\); print\\('Backend OK'\\)\")"
     ]
   }
 }

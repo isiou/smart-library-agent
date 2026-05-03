@@ -5,9 +5,7 @@ from app.services.reranker_service import RerankerService
 
 class RAGService:
     @staticmethod
-    def retrieve(
-        query: str, collection_name: str = "knowledge_entries", top_k: int | None = None
-    ) -> dict:
+    def retrieve(query: str, collection_name: str = "knowledge_entries", top_k: int | None = None) -> dict:
         """Search and return context text + source metadata.
 
         Returns:
@@ -43,13 +41,15 @@ class RAGService:
                 if d == doc and j < len(metadatas):
                     meta = metadatas[j]
                     break
-            sources.append({
-                "index": i,
-                "score": round(score, 3),
-                "entry_id": int(meta.get("entry_id", 0)) if meta.get("entry_id") else None,
-                "source": meta.get("source", ""),
-                "category": meta.get("category", ""),
-            })
+            sources.append(
+                {
+                    "index": i,
+                    "score": round(score, 3),
+                    "entry_id": int(meta.get("entry_id", 0)) if meta.get("entry_id") else None,
+                    "source": meta.get("source", ""),
+                    "category": meta.get("category", ""),
+                }
+            )
 
         return {
             "context": "\n\n---\n\n".join(context_parts),
@@ -72,10 +72,7 @@ class RAGService:
         embeddings = embedding_svc.embed_batch(enriched_texts)
 
         collection = get_or_create_collection(collection_name)
-        ids = [
-            f"{collection_name}_{meta.get('entry_id', '')}_{i}"
-            for i, meta in enumerate(metadatas)
-        ]
+        ids = [f"{collection_name}_{meta.get('entry_id', '')}_{i}" for i, meta in enumerate(metadatas)]
         collection.add(
             ids=ids,
             embeddings=embeddings,

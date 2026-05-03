@@ -4,17 +4,17 @@
 
 ## 技术栈
 
-| 层级 | 技术 |
-|------|------|
-| 对话模型 | qwen3.5:4b（通过 Ollama 本地运行） |
-| 向量化模型 | bge-m3（BAAI 多语言嵌入模型） |
-| 重排模型 | bge-reranker-v2-m3（BAAI 交叉编码器） |
-| 后端框架 | FastAPI + Uvicorn（Python 异步） |
-| LLM 编排 | LangChain + LangGraph（ReAct Agent） |
-| 向量数据库 | ChromaDB（嵌入式持久化） |
-| 业务数据库 | SQLite + SQLAlchemy（异步） |
-| 前端框架 | Vue 3 + Vite + Pinia + Vue Router |
-| Python | 3.14 |
+| 层级       | 技术                                  |
+| ---------- | ------------------------------------- |
+| 对话模型   | qwen3.5:4b（通过 Ollama 本地运行）    |
+| 向量化模型 | bge-m3（BAAI 多语言嵌入模型）         |
+| 重排模型   | bge-reranker-v2-m3（BAAI 交叉编码器） |
+| 后端框架   | FastAPI + Uvicorn（Python 异步）      |
+| LLM 编排   | LangChain + LangGraph（ReAct Agent）  |
+| 向量数据库 | ChromaDB（嵌入式持久化）              |
+| 业务数据库 | SQLite + SQLAlchemy（异步）           |
+| 前端框架   | Vue 3 + Vite + Pinia + Vue Router     |
+| Python     | 3.14                                  |
 
 ## 功能
 
@@ -161,53 +161,53 @@ LLM 生成回复 → "《三体》位于 1 楼 A 区 A-01 号书架..."
 
 聊天接口 `POST /api/v1/chat/messages` 返回 `text/event-stream`：
 
-| 事件 | 含义 | 数据示例 |
-|------|------|---------|
-| `metadata` | 流开始 | `{"session_id": "...", "status": "processing"}` |
-| `tool_call` | 工具开始执行 | `{"tool": "search_books", "args": "...", "status": "running"}` |
-| `tool_result` | 工具执行完成 | `{"tool": "search_books", "content": "..."}` |
-| `token` | LLM 逐 token | `{"text": "《三体》位于..."}` |
-| `done` | 流结束 | `{"full_response": "《三体》位于..."}` |
-| `error` | 错误 | `{"detail": "错误描述"}` |
+| 事件          | 含义         | 数据示例                                                       |
+| ------------- | ------------ | -------------------------------------------------------------- |
+| `metadata`    | 流开始       | `{"session_id": "...", "status": "processing"}`                |
+| `tool_call`   | 工具开始执行 | `{"tool": "search_books", "args": "...", "status": "running"}` |
+| `tool_result` | 工具执行完成 | `{"tool": "search_books", "content": "..."}`                   |
+| `token`       | LLM 逐 token | `{"text": "《三体》位于..."}`                                  |
+| `done`        | 流结束       | `{"full_response": "《三体》位于..."}`                         |
+| `error`       | 错误         | `{"detail": "错误描述"}`                                       |
 
 ## API 端点
 
 所有接口前缀 `/api/v1`，完整文档见 `http://127.0.0.1:8000/docs`。
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/health` | 健康检查 |
-| POST | `/chat/sessions` | 创建会话 |
-| GET | `/chat/sessions` | 会话列表 |
-| DELETE | `/chat/sessions/{id}` | 删除会话 |
-| POST | `/chat/messages` | 发送消息（SSE 流） |
-| GET | `/chat/sessions/{id}/messages` | 消息历史 |
-| GET | `/knowledge?page=&size=&category=&source=` | 知识库列表 |
-| POST | `/knowledge` | 创建条目 |
-| PUT | `/knowledge/{id}` | 更新条目 |
-| DELETE | `/knowledge/{id}` | 删除条目 |
-| POST | `/knowledge/upload-pdf` | 上传 PDF |
-| POST | `/knowledge/import-wechat` | 导入公众号文章 |
-| GET | `/books/search?q=&category=` | 图书搜索 |
-| GET | `/books/{id}` | 图书详情 |
-| GET | `/books/{id}/location` | 图书位置 |
-| GET | `/regulations/search?q=&category=` | 规章搜索 |
-| GET | `/regulations/{id}` | 规章详情 |
-| GET | `/admin/stats` | 系统统计 |
+| 方法   | 路径                                       | 说明               |
+| ------ | ------------------------------------------ | ------------------ |
+| GET    | `/health`                                  | 健康检查           |
+| POST   | `/chat/sessions`                           | 创建会话           |
+| GET    | `/chat/sessions`                           | 会话列表           |
+| DELETE | `/chat/sessions/{id}`                      | 删除会话           |
+| POST   | `/chat/messages`                           | 发送消息（SSE 流） |
+| GET    | `/chat/sessions/{id}/messages`             | 消息历史           |
+| GET    | `/knowledge?page=&size=&category=&source=` | 知识库列表         |
+| POST   | `/knowledge`                               | 创建条目           |
+| PUT    | `/knowledge/{id}`                          | 更新条目           |
+| DELETE | `/knowledge/{id}`                          | 删除条目           |
+| POST   | `/knowledge/upload-pdf`                    | 上传 PDF           |
+| POST   | `/knowledge/import-wechat`                 | 导入公众号文章     |
+| GET    | `/books/search?q=&category=`               | 图书搜索           |
+| GET    | `/books/{id}`                              | 图书详情           |
+| GET    | `/books/{id}/location`                     | 图书位置           |
+| GET    | `/regulations/search?q=&category=`         | 规章搜索           |
+| GET    | `/regulations/{id}`                        | 规章详情           |
+| GET    | `/admin/stats`                             | 系统统计           |
 
 ## 配置
 
 通过环境变量配置，`backend/app/config.py` 中定义：
 
-| 变量 | 默认值 | 说明 |
-|------|--------|------|
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama 服务地址 |
-| `CHAT_MODEL` | `qwen3.5:4b` | 对话模型名称 |
-| `EMBEDDING_MODEL` | `bge-m3` | 向量化模型名称 |
-| `RERANKER_MODEL` | `BAAI/bge-reranker-v2-m3` | 重排模型 |
-| `RAG_TOP_K` | 5 | 初检返回数 |
-| `RAG_RERANK_TOP_K` | 3 | 精排后返回数 |
-| `DEFAULT_CHUNK_SIZE` | 500 | 文本分块大小（字符） |
+| 变量                 | 默认值                    | 说明                 |
+| -------------------- | ------------------------- | -------------------- |
+| `OLLAMA_BASE_URL`    | `http://localhost:11434`  | Ollama 服务地址      |
+| `CHAT_MODEL`         | `qwen3.5:4b`              | 对话模型名称         |
+| `EMBEDDING_MODEL`    | `bge-m3`                  | 向量化模型名称       |
+| `RERANKER_MODEL`     | `BAAI/bge-reranker-v2-m3` | 重排模型             |
+| `RAG_TOP_K`          | 5                         | 初检返回数           |
+| `RAG_RERANK_TOP_K`   | 3                         | 精排后返回数         |
+| `DEFAULT_CHUNK_SIZE` | 500                       | 文本分块大小（字符） |
 
 ## 数据库
 

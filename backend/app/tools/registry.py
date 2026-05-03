@@ -20,9 +20,11 @@ class ToolRegistry:
         from app.tools.book_location import book_location_tool
         from app.tools.book_recommend import book_recommend_tool
         from app.tools.book_search import book_search_tool
+        from app.tools.knowledge_search import search_knowledge_base
         from app.tools.regulation_query import regulation_query_tool
 
         cls.register(book_search_tool)
         cls.register(book_location_tool)
         cls.register(regulation_query_tool)
         cls.register(book_recommend_tool)
+        cls.register(search_knowledge_base)
