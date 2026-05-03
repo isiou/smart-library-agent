@@ -15,6 +15,11 @@ export async function deleteSession(sessionId) {
   return data
 }
 
+export async function deleteAllSessions() {
+  const { data } = await client.delete('/chat/sessions')
+  return data
+}
+
 export async function getMessages(sessionId) {
   const { data } = await client.get(`/chat/sessions/${sessionId}/messages`)
   return data
@@ -23,7 +28,7 @@ export async function getMessages(sessionId) {
 export function sendMessage(
   sessionId,
   content,
-  { onToken, onDone, onError, onMetadata, onToolCall, onToolResult },
+  { onToken, onDone, onError, onMetadata, onToolCall, onToolResult, onSources },
 ) {
   return fetch('http://localhost:8000/api/v1/chat/messages', {
     method: 'POST',
@@ -61,6 +66,7 @@ export function sendMessage(
             else if (event === 'metadata') onMetadata?.(data)
             else if (event === 'tool_call') onToolCall?.(data)
             else if (event === 'tool_result') onToolResult?.(data)
+            else if (event === 'sources') onSources?.(data)
           } catch {
             // skip unparseable
           }

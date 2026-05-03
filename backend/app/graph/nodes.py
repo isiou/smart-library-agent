@@ -57,8 +57,8 @@ async def retrieve_node(state: dict) -> dict:
     last_msg = messages[-1]
     query = last_msg.content if hasattr(last_msg, "content") else str(last_msg)
 
-    context = RAGService.retrieve(query)
-    return {"retrieved_docs": context, "next_action": "generate"}
+    result = RAGService.retrieve(query)
+    return {"retrieved_docs": result.get("context", ""), "next_action": "generate"}
 
 
 async def call_tools_node(state: dict) -> dict:

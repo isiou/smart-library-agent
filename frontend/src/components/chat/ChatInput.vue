@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import AppIcon from '../common/AppIcon.vue'
 
 const emit = defineEmits(['send'])
 const props = defineProps({
@@ -21,54 +22,65 @@ function handleSend() {
     <textarea
       v-model="input"
       class="input-area"
-      placeholder="输入您的问题..."
+      placeholder="输入您的问题，按 Enter 发送..."
       @keydown.enter.exact.prevent="handleSend"
       :disabled="disabled"
       rows="1"
     />
-    <button class="send-btn" @click="handleSend" :disabled="disabled || !input.trim()">发送</button>
+    <button class="btn btn-primary send-btn" @click="handleSend" :disabled="disabled || !input.trim()">
+      <AppIcon name="send" :size="18" />
+    </button>
   </div>
 </template>
 
 <style scoped>
 .chat-input {
   display: flex;
-  gap: 10px;
-  padding: 16px;
-  background: var(--bg-card);
-  border-top: 1px solid var(--border);
-  border-radius: 0 0 var(--radius) var(--radius);
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
 }
+
 .input-area {
   flex: 1;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: 15px;
+  padding: 10px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-base);
   resize: none;
-  outline: none;
-  background: var(--bg);
-  color: var(--text);
+  background: var(--color-bg);
+  color: var(--color-text);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+  max-height: 120px;
 }
+
 .input-area:focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-ring);
 }
+
+.input-area::placeholder {
+  color: var(--color-text-muted);
+}
+
 .send-btn {
-  padding: 10px 20px;
-  background: var(--primary);
-  color: #fff;
-  border: none;
-  border-radius: var(--radius);
-  font-size: 14px;
-  font-weight: 500;
-  transition: background 0.15s;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
 }
-.send-btn:hover:not(:disabled) {
-  background: var(--primary-dark);
+
+.send-icon {
+  font-size: 1rem;
 }
-.send-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+
+@media (max-width: 767px) {
+  .chat-input {
+    padding: var(--space-3);
+  }
 }
 </style>

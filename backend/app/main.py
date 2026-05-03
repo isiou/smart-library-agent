@@ -11,9 +11,13 @@ from app.routers import admin, books, chat, health, knowledge, regulations
 async def lifespan(app: FastAPI):
     await init_database()
     init_chromadb()
+    from app.services.reranker_service import RerankerService
     from app.tools.registry import ToolRegistry
 
     ToolRegistry.initialize_defaults()
+    # Pre-load reranker model (runs in thread so startup isn't blocked)
+    import threading
+    threading.Thread(target=RerankerService._ensure_model, daemon=True).start()
     yield
     await close_database()
 

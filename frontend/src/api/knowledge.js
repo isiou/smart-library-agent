@@ -34,3 +34,13 @@ export async function importWechat(body) {
   const { data } = await client.post('/knowledge/import-wechat', body)
   return data
 }
+
+export async function reindexEntry(id) {
+  const { data } = await client.post(`/knowledge/${id}/reindex`)
+  return data
+}
+
+export async function reindexAll() {
+  const { data } = await client.post('/knowledge/reindex-all')
+  return data
+}

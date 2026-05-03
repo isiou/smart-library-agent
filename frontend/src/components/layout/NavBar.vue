@@ -1,8 +1,15 @@
 <script setup>
-import { useRoute } from 'vue-router'
 import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+
+defineProps({
+  sidebarOpen: { type: Boolean, default: false },
+})
+
+const emit = defineEmits(['toggle-sidebar'])
 
 const route = useRoute()
+
 const pageTitle = computed(() => {
   const titles = {
     chat: '智能对话',
@@ -17,22 +24,56 @@ const pageTitle = computed(() => {
 
 <template>
   <header class="navbar">
+    <button class="hamburger" @click="emit('toggle-sidebar')" aria-label="菜单">
+      <span></span>
+      <span></span>
+      <span></span>
+    </button>
     <h1>{{ pageTitle }}</h1>
   </header>
 </template>
 
 <style scoped>
 .navbar {
-  height: 56px;
+  height: var(--navbar-height);
   display: flex;
   align-items: center;
-  padding: 0 24px;
-  background: var(--bg-card);
-  border-bottom: 1px solid var(--border);
+  gap: var(--space-4);
+  padding: 0 var(--space-6);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
 }
+
 .navbar h1 {
-  font-size: 18px;
+  font-size: var(--text-lg);
   font-weight: 600;
-  color: var(--text);
+  color: var(--color-text);
+}
+
+/* Hamburger */
+.hamburger {
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.hamburger span {
+  display: block;
+  width: 20px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-text);
+  transition: all var(--transition-fast);
+}
+
+@media (max-width: 1023px) {
+  .hamburger {
+    display: flex;
+  }
 }
 </style>

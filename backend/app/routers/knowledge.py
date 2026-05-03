@@ -148,7 +148,7 @@ async def upload_pdf(
         }
         for i in range(len(chunks))
     ]
-    RAGService.embed_and_store(chunks, metadatas)
+    RAGService.embed_and_store(chunks, metadatas, title=entry.title)
 
     entry.is_vectorized = True
     await session.commit()
@@ -196,12 +196,43 @@ async def import_wechat(
         }
         for i in range(len(chunks))
     ]
-    RAGService.embed_and_store(chunks, metadatas)
+    RAGService.embed_and_store(chunks, metadatas, title=entry.title)
 
     entry.is_vectorized = True
     await session.commit()
 
     return KnowledgeEntryResponse.model_validate(entry)
+
+
+@router.post("/{entry_id}/reindex")
+async def reindex_entry(entry_id: int, session: AsyncSession = Depends(get_session)):
+    result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
+    entry = result.scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=404, detail="Entry not found")
+
+    RAGService.delete_from_collection(entry_id)
+    _vectorize_entry(entry)
+    entry.is_vectorized = True
+    await session.commit()
+    return {"entry_id": entry_id, "status": "indexed"}
+
+
+@router.post("/reindex-all")
+async def reindex_all(session: AsyncSession = Depends(get_session)):
+    result = await session.execute(select(KnowledgeEntry))
+    entries = result.scalars().all()
+    indexed = 0
+    for entry in entries:
+        try:
+            RAGService.delete_from_collection(entry.id)
+            _vectorize_entry(entry)
+            entry.is_vectorized = True
+            indexed += 1
+        except Exception as e:
+            print(f"Reindex failed for {entry.id}: {e}")
+    await session.commit()
+    return {"total": len(entries), "indexed": indexed}
 
 
 def _vectorize_entry(entry: KnowledgeEntry):
@@ -219,6 +250,6 @@ def _vectorize_entry(entry: KnowledgeEntry):
             }
             for i in range(len(chunks))
         ]
-        RAGService.embed_and_store(chunks, metadatas)
+        RAGService.embed_and_store(chunks, metadatas, title=entry.title)
     except Exception as e:
         print(f"Vectorization failed for entry {entry.id}: {e}")

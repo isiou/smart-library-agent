@@ -1,3 +1,5 @@
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
@@ -50,6 +52,18 @@ async def delete_session(session_id: str, db: AsyncSession = Depends(get_session
     return {"deleted": True}
 
 
+@router.delete("/sessions")
+async def delete_all_sessions(db: AsyncSession = Depends(get_session)):
+    result = await db.execute(select(ChatMessage))
+    for msg in result.scalars().all():
+        await db.delete(msg)
+    result = await db.execute(select(ChatSession))
+    for s in result.scalars().all():
+        await db.delete(s)
+    await db.commit()
+    return {"deleted": True}
+
+
 @router.post("/messages")
 async def send_message(body: MessageRequest, db: AsyncSession = Depends(get_session)):
     result = await db.execute(select(ChatSession).where(ChatSession.id == body.session_id))
@@ -85,6 +99,9 @@ async def send_message(body: MessageRequest, db: AsyncSession = Depends(get_sess
 
                 if etype == "metadata":
                     yield sse_event("metadata", {"session_id": body.session_id, **data})
+                elif etype == "sources":
+                    retrieved_docs = json.dumps(data.get("items", []), ensure_ascii=False)
+                    yield sse_event("sources", data)
                 elif etype == "token":
                     text = data.get("text", "")
                     full_response += text

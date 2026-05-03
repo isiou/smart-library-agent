@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useBookStore } from '../stores/books'
+import AppIcon from '../components/common/AppIcon.vue'
 
 const store = useBookStore()
 const query = ref('')
@@ -33,38 +34,55 @@ const categoryLabels = {
       <input
         v-model="query"
         type="text"
+        class="form-input search-input"
         placeholder="搜索书名、作者或ISBN..."
         @keydown.enter="handleSearch"
       />
-      <select v-model="category">
+      <select v-model="category" class="form-select" style="width: auto">
         <option v-for="c in categories" :key="c" :value="c">{{ categoryLabels[c] }}</option>
       </select>
-      <button class="btn-search" @click="handleSearch">搜索</button>
+      <button class="btn btn-primary" @click="handleSearch">搜索</button>
     </div>
 
-    <div v-if="store.loading" class="status">搜索中...</div>
-    <div v-else-if="store.error" class="status error">{{ store.error }}</div>
-    <div v-else-if="store.results.length === 0" class="status">未找到相关图书</div>
+    <div v-if="store.loading" class="status-msg">搜索中...</div>
+    <div v-else-if="store.error" class="status-msg error">
+      <span>{{ store.error }}</span>
+      <button class="btn btn-secondary" style="margin-top: 8px" @click="handleSearch">重试</button>
+    </div>
+    <div v-else-if="store.results.length === 0" class="empty-state">
+      <AppIcon name="book-open" :size="40" />
+      <p>未找到相关图书，试试其他关键词</p>
+    </div>
 
     <div v-else class="book-grid">
       <div v-for="book in store.results" :key="book.id" class="book-card">
-        <h3>{{ book.title }}</h3>
-        <div class="book-meta">
-          <span v-if="book.author">作者: {{ book.author }}</span>
-          <span v-if="book.isbn">ISBN: {{ book.isbn }}</span>
-          <span v-if="book.publisher">出版社: {{ book.publisher }}</span>
-        </div>
-        <p v-if="book.description" class="book-desc">
-          {{ book.description?.slice(0, 120) }}{{ book.description?.length > 120 ? '...' : '' }}
-        </p>
-        <div class="book-footer">
-          <span class="status-badge" :class="book.status">
+        <div class="card-top">
+          <h3>{{ book.title }}</h3>
+          <span
+            class="badge"
+            :class="
+              book.status === 'available'
+                ? 'badge-success'
+                : book.status === 'borrowed'
+                  ? 'badge-error'
+                  : 'badge-warning'
+            "
+          >
             {{ book.status === 'available' ? '可借' : book.status === 'borrowed' ? '已借出' : '已预约' }}
           </span>
-          <span v-if="book.location" class="location">
-            📍 {{ book.location.floor }}F {{ book.location.section }}区 {{ book.location.shelf }}架
-          </span>
-          <span v-if="book.location?.description" class="loc-desc">{{ book.location.description }}</span>
+        </div>
+        <div class="book-meta">
+          <span v-if="book.author">{{ book.author }}</span>
+          <span v-if="book.publisher">{{ book.publisher }}</span>
+          <span v-if="book.isbn">ISBN {{ book.isbn }}</span>
+        </div>
+        <p v-if="book.description" class="book-desc">
+          {{ book.description.slice(0, 150) }}{{ book.description.length > 150 ? '...' : '' }}
+        </p>
+        <div v-if="book.location" class="book-location">
+          <AppIcon name="map-pin" :size="14" /> {{ book.location.floor }}F {{ book.location.section }}区
+          {{ book.location.shelf }}架
+          <span v-if="book.location.description">· {{ book.location.description }}</span>
         </div>
       </div>
     </div>
@@ -75,112 +93,86 @@ const categoryLabels = {
 .book-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
+
 .search-bar {
   display: flex;
-  gap: 10px;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
-.search-bar input {
+
+.search-input {
   flex: 1;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: 15px;
-  background: var(--bg-card);
-  color: var(--text);
-  outline: none;
+  min-width: 200px;
 }
-.search-bar input:focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
-}
-.search-bar select {
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: 14px;
-  background: var(--bg-card);
-  color: var(--text);
-}
-.btn-search {
-  padding: 10px 24px;
-  border: none;
-  border-radius: var(--radius);
-  background: var(--primary);
-  color: #fff;
-  font-size: 14px;
-  font-weight: 500;
-}
-.status {
-  text-align: center;
-  color: var(--text-secondary);
-  padding: 40px 0;
-  font-size: 15px;
-}
-.status.error {
-  color: var(--error);
-}
+
 .book-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-3);
 }
+
 .book-card {
-  background: var(--bg-card);
-  border-radius: var(--radius);
-  padding: 16px;
-  box-shadow: var(--shadow);
-  border: 1px solid var(--border);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  transition: box-shadow var(--transition-fast);
 }
-.book-card h3 {
-  font-size: 16px;
-  margin-bottom: 8px;
+
+.book-card:hover {
+  box-shadow: var(--shadow-md);
 }
+
+.card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.card-top h3 {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
 .book-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin-bottom: 8px;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-2);
 }
+
 .book-desc {
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin-bottom: 10px;
-  line-height: 1.5;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
+  margin-bottom: var(--space-3);
 }
-.book-footer {
+
+.book-location {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  font-size: 13px;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-light);
 }
-.status-badge {
-  padding: 2px 10px;
-  border-radius: 10px;
-  font-size: 12px;
-  font-weight: 500;
-}
-.status-badge.available {
-  background: #d1fae5;
-  color: #065f46;
-}
-.status-badge.borrowed {
-  background: #fee2e2;
-  color: #991b1b;
-}
-.status-badge.reserved {
-  background: #fef3c7;
-  color: #92400e;
-}
-.location {
-  color: var(--text);
-}
-.loc-desc {
-  color: var(--text-light);
-  font-size: 12px;
+
+@media (max-width: 767px) {
+  .book-grid {
+    grid-template-columns: 1fr;
+  }
+  .search-bar {
+    flex-direction: column;
+  }
+  .search-bar .btn {
+    width: 100%;
+  }
 }
 </style>

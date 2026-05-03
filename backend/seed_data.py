@@ -13,6 +13,8 @@ from sqlalchemy import func, select
 
 from app.database.models import Book, KnowledgeEntry, Location, Regulation
 from app.database.sqlite import async_session, init_database
+from app.services.document_service import DocumentService
+from app.services.rag_service import RAGService
 
 async def seed():
     await init_database()
@@ -496,11 +498,56 @@ async def seed():
         session.add_all(knowledge_entries)
 
         await session.commit()
+
+        # Vectorize knowledge entries into ChromaDB
+        print("Vectorizing knowledge entries...")
+        vec_count = 0
+        for entry in knowledge_entries:
+            if entry.content.strip():
+                try:
+                    chunks = DocumentService.chunk_document(entry.content)
+                    metadatas = [
+                        {
+                            "entry_id": str(entry.id),
+                            "chunk_index": i,
+                            "total_chunks": len(chunks),
+                            "source": entry.source,
+                            "category": entry.category,
+                        }
+                        for i in range(len(chunks))
+                    ]
+                    RAGService.embed_and_store(chunks, metadatas, title=entry.title)
+                    vec_count += 1
+                except Exception as e:
+                    print(f"  Warning: failed to vectorize '{entry.title}': {e}")
+
+        # Vectorize regulations into ChromaDB
+        print("Vectorizing regulations...")
+        for reg in regulations:
+            if reg.content.strip():
+                try:
+                    chunks = DocumentService.chunk_document(reg.content)
+                    metadatas = [
+                        {
+                            "entry_id": str(reg.id),
+                            "chunk_index": i,
+                            "total_chunks": len(chunks),
+                            "source": "manual",
+                            "category": reg.category,
+                        }
+                        for i in range(len(chunks))
+                    ]
+                    RAGService.embed_and_store(
+                        chunks, metadatas, title=reg.title, collection_name="regulations"
+                    )
+                except Exception as e:
+                    print(f"  Warning: failed to vectorize regulation '{reg.title}': {e}")
+
         print("Seed data inserted successfully!")
         print(f"  - {len(locations)} locations")
         print(f"  - {len(books)} books")
-        print(f"  - {len(regulations)} regulations")
-        print(f"  - {len(knowledge_entries)} knowledge entries")
+        print(f"  - {len(regulations)} regulations (vectorized)")
+        print(f"  - {len(knowledge_entries)} knowledge entries ({vec_count} vectorized)")
 
 
 if __name__ == "__main__":

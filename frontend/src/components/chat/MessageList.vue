@@ -1,18 +1,26 @@
 <script setup>
 import { ref, watch, nextTick } from 'vue'
 import ChatBubble from './ChatBubble.vue'
+import AppIcon from '../common/AppIcon.vue'
+
+defineEmits(['send'])
 
 const props = defineProps({
   messages: { type: Array, default: () => [] },
   isStreaming: { type: Boolean, default: false },
   streamText: { type: String, default: '' },
   toolCalls: { type: Array, default: () => [] },
+  ragSources: { type: Array, default: null },
+  currentStep: { type: Object, default: null },
 })
 
 const listRef = ref(null)
 
+// Show loading dots when streaming started but no tokens arrived yet
+const showLoading = () => props.isStreaming && !props.streamText && props.toolCalls.length === 0
+
 watch(
-  () => [props.messages.length, props.streamText],
+  () => [props.messages.length, props.streamText, props.toolCalls.length],
   async () => {
     await nextTick()
     if (listRef.value) {
@@ -25,19 +33,42 @@ watch(
 
 <template>
   <div class="message-list" ref="listRef">
-    <div v-if="messages.length === 0 && !isStreaming" class="empty-hint">
-      <p>👋 你好！我是 AI 图书馆管理员。</p>
-      <p>可以问我关于图书、规章制度、馆藏位置等问题。</p>
+    <div v-if="messages.length === 0 && !isStreaming" class="welcome">
+      <AppIcon name="building" :size="40" class="welcome-icon" />
+      <h2>AI 图书馆助手</h2>
+      <p>可以问我关于图书检索、馆藏位置、规章制度、借阅推荐等问题</p>
+      <div class="welcome-hints">
+        <span>试试问：</span>
+        <button class="hint-chip" @click="$emit('send', '三体这本书在哪里？')">"三体在哪里？"</button>
+        <button class="hint-chip" @click="$emit('send', '推荐一些科幻小说')">"推荐科幻小说"</button>
+        <button class="hint-chip" @click="$emit('send', '借阅规则是什么？')">"借阅规则"</button>
+      </div>
     </div>
 
-    <ChatBubble v-for="(msg, idx) in messages" :key="idx" :message="msg" />
+    <ChatBubble
+      v-for="(msg, idx) in messages"
+      :key="idx"
+      :message="msg"
+      :rag-sources="msg.sources || ragSources"
+      :current-step="isStreaming ? currentStep : null"
+    />
 
-    <div v-if="isStreaming" class="streaming-row">
+    <!-- Loading animation: streaming but no data yet -->
+    <div v-if="showLoading()" class="loading-row">
+      <div class="loading-avatar">
+        <AppIcon name="bot" :size="18" />
+      </div>
+      <div class="loading-dots"><span></span><span></span><span></span></div>
+    </div>
+
+    <div v-if="isStreaming && !showLoading()" class="streaming-row">
       <ChatBubble
         :message="{ role: 'assistant', content: '' }"
         :is-streaming="true"
         :stream-text="streamText"
         :tool-calls="toolCalls"
+        :rag-sources="ragSources"
+        :current-step="currentStep"
       />
     </div>
   </div>
@@ -47,15 +78,132 @@ watch(
 .message-list {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 0;
+  padding: var(--space-4) var(--space-5);
 }
-.empty-hint {
+
+/* Loading animation */
+.loading-row {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  animation: fadeIn var(--transition-normal) ease;
+}
+
+.loading-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-full);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+
+.loading-dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 16px;
+  background: var(--color-bg);
+  border-radius: var(--radius-lg);
+  border-bottom-left-radius: var(--radius-sm);
+}
+
+.loading-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+  animation: dotBounce 1.4s ease-in-out infinite both;
+}
+
+.loading-dots span:nth-child(1) {
+  animation-delay: -0.32s;
+}
+.loading-dots span:nth-child(2) {
+  animation-delay: -0.16s;
+}
+.loading-dots span:nth-child(3) {
+  animation-delay: 0s;
+}
+
+@keyframes dotBounce {
+  0%,
+  80%,
+  100% {
+    transform: scale(0);
+    opacity: 0.3;
+  }
+  40% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   text-align: center;
-  color: var(--text-light);
-  padding: 40px 20px;
-  font-size: 15px;
+  padding: var(--space-12) var(--space-4);
+  height: 100%;
 }
-.empty-hint p {
-  margin-bottom: 6px;
+
+.welcome-icon {
+  color: var(--color-primary);
+  margin-bottom: var(--space-4);
+}
+
+.welcome h2 {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--color-text);
+  margin-bottom: var(--space-2);
+}
+
+.welcome p {
+  color: var(--color-text-secondary);
+  font-size: var(--text-base);
+  margin-bottom: var(--space-6);
+}
+
+.welcome-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.hint-chip {
+  padding: 6px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.hint-chip:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+
+@media (max-width: 767px) {
+  .message-list {
+    padding: var(--space-3);
+  }
+  .welcome h2 {
+    font-size: var(--text-lg);
+  }
 }
 </style>

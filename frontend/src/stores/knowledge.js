@@ -53,6 +53,18 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     return entry
   }
 
+  async function reindexEntry(id) {
+    await knowledgeApi.reindexEntry(id)
+    const idx = entries.value.findIndex((e) => e.id === id)
+    if (idx !== -1) entries.value[idx].is_vectorized = true
+  }
+
+  async function reindexAll() {
+    const result = await knowledgeApi.reindexAll()
+    await fetchEntries()
+    return result
+  }
+
   return {
     entries,
     loading,
@@ -64,5 +76,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     deleteEntry,
     uploadPdf,
     importWechat,
+    reindexEntry,
+    reindexAll,
   }
 })

@@ -1,21 +1,32 @@
 <script setup>
 import { useRoute } from 'vue-router'
+import AppIcon from '../common/AppIcon.vue'
+
+defineProps({
+  collapsed: { type: Boolean, default: false },
+})
+
+const emit = defineEmits(['close'])
 
 const route = useRoute()
 
 const navItems = [
-  { path: '/chat', name: 'chat', label: '智能对话', icon: '💬' },
-  { path: '/knowledge', name: 'knowledge', label: '知识库管理', icon: '📚' },
-  { path: '/books', name: 'books', label: '图书检索', icon: '🔍' },
-  { path: '/regulations', name: 'regulations', label: '规章查询', icon: '📋' },
-  { path: '/admin', name: 'admin', label: '管理仪表盘', icon: '📊' },
+  { path: '/chat', name: 'chat', label: '智能对话', icon: 'message-circle' },
+  { path: '/knowledge', name: 'knowledge', label: '知识库管理', icon: 'book-open' },
+  { path: '/books', name: 'books', label: '图书检索', icon: 'search' },
+  { path: '/regulations', name: 'regulations', label: '规章查询', icon: 'clipboard-list' },
+  { path: '/admin', name: 'admin', label: '管理仪表盘', icon: 'bar-chart' },
 ]
+
+function isActive(name) {
+  return route.name === name
+}
 </script>
 
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" :class="{ collapsed }">
     <div class="sidebar-brand">
-      <span class="brand-icon">🏛️</span>
+      <AppIcon name="building" :size="22" />
       <span class="brand-text">AI 图书馆</span>
     </div>
     <nav class="sidebar-nav">
@@ -24,9 +35,10 @@ const navItems = [
         :key="item.name"
         :to="item.path"
         class="nav-item"
-        :class="{ active: route.name === item.name }"
+        :class="{ active: isActive(item.name) }"
+        @click="emit('close')"
       >
-        <span class="nav-icon">{{ item.icon }}</span>
+        <AppIcon :name="item.icon" :size="18" class="nav-icon" />
         <span class="nav-label">{{ item.label }}</span>
       </router-link>
     </nav>
@@ -39,52 +51,78 @@ const navItems = [
   left: 0;
   top: 0;
   bottom: 0;
-  width: 220px;
-  background: var(--bg-sidebar);
+  width: var(--sidebar-width);
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
-  z-index: 100;
+  z-index: 200;
+  transition: transform var(--transition-normal);
 }
+
 .sidebar-brand {
-  padding: 16px 20px;
+  height: var(--navbar-height);
+  padding: 0 var(--space-5);
   display: flex;
   align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+  color: var(--color-primary);
 }
-.brand-icon {
-  font-size: 24px;
-}
+
 .brand-text {
-  font-size: 16px;
-  font-weight: 600;
-  color: #fff;
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--color-text);
 }
+
 .sidebar-nav {
   flex: 1;
-  padding: 12px 0;
+  padding: var(--space-3) 0;
+  overflow-y: auto;
 }
+
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 20px;
-  color: #94a3b8;
-  transition: all 0.15s;
-  font-size: 14px;
+  gap: var(--space-3);
+  padding: 10px var(--space-5);
+  margin: 2px var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition: all var(--transition-fast);
 }
+
 .nav-item:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-text);
+  background: var(--color-surface-hover);
 }
+
 .nav-item.active {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.12);
-  border-right: 3px solid var(--primary-light);
+  color: var(--color-primary);
+  background: var(--color-primary-light);
 }
+
 .nav-icon {
-  font-size: 18px;
-  width: 24px;
-  text-align: center;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1023px) {
+  .sidebar {
+    transform: translateX(-100%);
+    box-shadow: var(--shadow-lg);
+  }
+  .sidebar.collapsed {
+    transform: translateX(0);
+  }
+}
+
+@media (min-width: 1024px) {
+  .sidebar {
+    transform: translateX(0) !important;
+  }
 }
 </style>

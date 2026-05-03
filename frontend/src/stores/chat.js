@@ -9,6 +9,8 @@ export const useChatStore = defineStore('chat', () => {
   const isStreaming = ref(false)
   const streamBuffer = ref('')
   const toolCalls = ref([])
+  const ragSources = ref(null)
+  const currentStep = ref(null)
   const error = ref(null)
 
   const currentMessages = computed(() =>
@@ -34,12 +36,25 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  async function deleteSession(sessionId) {
+    await chatApi.deleteSession(sessionId)
+    sessions.value = sessions.value.filter((s) => s.id !== sessionId)
+    delete messages.value[sessionId]
+    if (currentSessionId.value === sessionId) {
+      currentSessionId.value = sessions.value[0]?.id || null
+    }
+  }
+
   async function deleteCurrentSession() {
     if (!currentSessionId.value) return
-    await chatApi.deleteSession(currentSessionId.value)
-    sessions.value = sessions.value.filter((s) => s.id !== currentSessionId.value)
-    delete messages.value[currentSessionId.value]
-    currentSessionId.value = sessions.value[0]?.id || null
+    await deleteSession(currentSessionId.value)
+  }
+
+  async function deleteAllSessions() {
+    await chatApi.deleteAllSessions()
+    sessions.value = []
+    messages.value = {}
+    currentSessionId.value = null
   }
 
   function addUserMessage(content) {
@@ -56,23 +71,29 @@ export const useChatStore = defineStore('chat', () => {
 
   function finalizeStream(response) {
     if (!currentSessionId.value) return
-    const toolsUsedStr =
-      toolCalls.value.length > 0
-        ? JSON.stringify(toolCalls.value.map((t) => `${t.tool}: ${t.content || ''}`))
-        : null
+    const completedCalls = toolCalls.value.length > 0 ? [...toolCalls.value] : null
+    const toolsUsedStr = completedCalls
+      ? JSON.stringify(completedCalls.map((t) => `${t.tool}: ${t.content || ''}`))
+      : null
     messages.value[currentSessionId.value].push({
       role: 'assistant',
       content: response.full_response,
       tools_used: toolsUsedStr,
+      toolCalls: completedCalls, // structured data for card rendering
+      sources: ragSources.value,
     })
     streamBuffer.value = ''
     toolCalls.value = []
+    ragSources.value = null
+    currentStep.value = null
     isStreaming.value = false
   }
 
   function clearStream() {
     streamBuffer.value = ''
     toolCalls.value = []
+    ragSources.value = null
+    currentStep.value = null
     isStreaming.value = false
   }
 
@@ -85,15 +106,20 @@ export const useChatStore = defineStore('chat', () => {
     isStreaming.value = true
     streamBuffer.value = ''
     toolCalls.value = []
+    ragSources.value = null
+    currentStep.value = null
     addUserMessage(content)
 
     try {
       await chatApi.sendMessage(currentSessionId.value, content, {
         onToken: (data) => {
           streamBuffer.value += data.text
+          currentStep.value = null // clear step when text starts
         },
         onToolCall: (data) => {
           toolCalls.value.push({ tool: data.tool, args: data.args, status: 'running', content: '' })
+          const label = data.tool === 'search_knowledge_base' ? '检索知识库' : `调用工具: ${data.tool}`
+          currentStep.value = { text: label, status: 'running' }
         },
         onToolResult: (data) => {
           const last = toolCalls.value.find((t) => t.tool === data.tool && t.status === 'running')
@@ -103,6 +129,10 @@ export const useChatStore = defineStore('chat', () => {
           } else {
             toolCalls.value.push({ tool: data.tool, args: '', status: 'done', content: data.content })
           }
+          currentStep.value = { text: `完成: ${data.tool}`, status: 'done' }
+        },
+        onSources: (data) => {
+          ragSources.value = data.items || []
         },
         onDone: (data) => {
           finalizeStream(data)
@@ -125,12 +155,16 @@ export const useChatStore = defineStore('chat', () => {
     isStreaming,
     streamBuffer,
     toolCalls,
+    ragSources,
+    currentStep,
     error,
     currentMessages,
     createSession,
     loadSessions,
     loadHistory,
+    deleteSession,
     deleteCurrentSession,
+    deleteAllSessions,
     sendMessage,
     clearStream,
   }

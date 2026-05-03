@@ -6,6 +6,7 @@ import EntryForm from '../components/knowledge/EntryForm.vue'
 import PdfUploadDialog from '../components/knowledge/PdfUploadDialog.vue'
 import WechatImportDialog from '../components/knowledge/WechatImportDialog.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+import AppIcon from '../components/common/AppIcon.vue'
 
 const store = useKnowledgeStore()
 
@@ -74,23 +75,23 @@ async function handleDeleteConfirm() {
 }
 
 async function handlePdfUpload(file, category) {
-  try {
-    await store.uploadPdf(file, category)
-    showPdfUpload.value = false
-    loadEntries()
-  } catch (e) {
-    console.error('Upload failed:', e)
-  }
+  await store.uploadPdf(file, category)
+  showPdfUpload.value = false
+  loadEntries()
 }
 
 async function handleWechatImport(data) {
-  try {
-    await store.importWechat(data)
-    showWechatImport.value = false
-    loadEntries()
-  } catch (e) {
-    console.error('Import failed:', e)
-  }
+  await store.importWechat(data)
+  showWechatImport.value = false
+  loadEntries()
+}
+
+async function handleReindexEntry(entry) {
+  await store.reindexEntry(entry.id)
+}
+
+async function handleReindexAll() {
+  await store.reindexAll()
 }
 </script>
 
@@ -98,37 +99,44 @@ async function handleWechatImport(data) {
   <div class="knowledge-page">
     <div class="page-toolbar">
       <div class="filters">
-        <select v-model="categoryFilter" @change="loadEntries">
+        <select v-model="categoryFilter" class="form-select" style="width: auto" @change="loadEntries">
           <option value="">全部分类</option>
           <option value="general">通用</option>
           <option value="faq">常见问答</option>
           <option value="announcement">公告</option>
           <option value="regulation">规章制度</option>
         </select>
-        <select v-model="sourceFilter" @change="loadEntries">
+        <select v-model="sourceFilter" class="form-select" style="width: auto" @change="loadEntries">
           <option value="">全部来源</option>
           <option value="manual">手动</option>
           <option value="pdf">PDF</option>
           <option value="wechat">公众号</option>
         </select>
+        <span class="total-hint">共 {{ store.total }} 条</span>
       </div>
       <div class="actions">
-        <button class="btn-secondary" @click="showWechatImport = true">📱 导入公众号</button>
-        <button class="btn-secondary" @click="showPdfUpload = true">📄 上传 PDF</button>
-        <button class="btn-primary" @click="handleNew">+ 新建条目</button>
+        <button class="btn btn-secondary" @click="handleReindexAll">
+          <AppIcon name="search" :size="14" /> 全部索引
+        </button>
+        <button class="btn btn-secondary" @click="showWechatImport = true">
+          <AppIcon name="smartphone" :size="15" /> 导入公众号
+        </button>
+        <button class="btn btn-secondary" @click="showPdfUpload = true">
+          <AppIcon name="upload-cloud" :size="15" /> 上传 PDF
+        </button>
+        <button class="btn btn-primary" @click="handleNew">+ 新建条目</button>
       </div>
     </div>
 
     <EntryTable
       :entries="store.entries"
       :loading="store.loading"
+      :error="store.error"
       @edit="handleEdit"
       @delete="handleDeleteClick"
+      @reindex="handleReindexEntry"
+      @retry="loadEntries"
     />
-
-    <div class="pagination" v-if="store.total > 20">
-      <span>共 {{ store.total }} 条</span>
-    </div>
 
     <EntryForm :show="showForm" :entry="editingEntry" @close="showForm = false" @save="handleSave" />
 
@@ -154,54 +162,48 @@ async function handleWechatImport(data) {
 .knowledge-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
+
 .page-toolbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-3);
 }
+
 .filters {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
-.filters select {
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-size: 13px;
-  background: var(--bg-card);
-  color: var(--text);
+
+.total-hint {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
 }
+
 .actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
-.btn-primary {
-  padding: 8px 16px;
-  border: none;
-  border-radius: var(--radius);
-  background: var(--primary);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 500;
-}
-.btn-secondary {
-  padding: 8px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-card);
-  color: var(--text);
-  font-size: 13px;
-}
-.btn-secondary:hover {
-  background: var(--bg);
-}
-.pagination {
-  text-align: center;
-  color: var(--text-secondary);
-  font-size: 13px;
+
+@media (max-width: 767px) {
+  .page-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filters {
+    flex-wrap: wrap;
+  }
+
+  .actions {
+    justify-content: flex-end;
+  }
 }
 </style>

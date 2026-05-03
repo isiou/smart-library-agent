@@ -26,6 +26,7 @@ ignore = [
     "N818",   # exception-class-name (don't enforce Error suffix)
     "RUF001", # ambiguous fullwidth punctuation in Chinese strings
     "RUF002", # ambiguous fullwidth punctuation in Chinese docstrings
+    "RUF003", # ambiguous fullwidth punctuation in comments (regex pattern docs)
     "RUF012", # mutable class-attribute (by-design pattern for ToolRegistry)
 ]
 exclude = [
