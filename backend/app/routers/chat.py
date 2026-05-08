@@ -11,6 +11,7 @@ from app.schemas.chat import MessageRequest, MessageResponse, SessionCreate, Ses
 from app.services.agent_service import AgentService
 from app.services.memory_store import upsert_preference_tag
 from app.utils.auth import get_current_user
+from app.utils.context import current_user_id
 from app.utils.sse import sse_event
 
 logger = logging.getLogger(__name__)
@@ -128,6 +129,7 @@ async def send_message(
         retrieved_docs = None
         memory_events = []  # Track memory tool calls for persistence
 
+        token = current_user_id.set(current_user.id)
         try:
             async for event in AgentService.run_stream(
                 chat_history, user=current_user, session_id=body.session_id, keep_context=body.keep_context
@@ -162,6 +164,8 @@ async def send_message(
         except Exception as e:
             yield sse_event("error", {"detail": str(e)})
             return
+        finally:
+            current_user_id.reset(token)
 
         # Persist memory events, clear checkpoint, save assistant message
         try:

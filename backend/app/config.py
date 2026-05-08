@@ -28,6 +28,9 @@ DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{SQLITE_DB_PATH}"
 # Checkpoint backend — "sqlite" (default) or "postgres"
 CHECKPOINT_BACKEND = os.getenv("CHECKPOINT_BACKEND", "sqlite")
 
+# SearXNG for online search
+SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL", "http://localhost:8080")
+
 DEFAULT_CHUNK_SIZE = 500
 DEFAULT_CHUNK_OVERLAP = 100
 RAG_TOP_K = 5

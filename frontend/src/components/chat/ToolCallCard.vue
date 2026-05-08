@@ -11,12 +11,15 @@ defineProps({
 const expanded = ref(true)
 
 const TOOL_META = {
+  get_current_datetime: { icon: 'clock', label: '查询时间' },
+  get_my_preferences: { icon: 'user', label: '查询偏好' },
   search_books: { icon: 'search', label: '检索图书' },
   get_book_location: { icon: 'map-pin', label: '查找位置' },
   recommend_books: { icon: 'book-open', label: '推荐图书' },
   search_knowledge_base: { icon: 'file-text', label: '检索知识库' },
   query_regulations: { icon: 'clipboard-list', label: '查询规章' },
-  remember_user_preference: { icon: 'user', label: '记录偏好' },
+  search_books_online: { icon: 'upload-cloud', label: '在线搜索' },
+  remember_user_preference: { icon: 'plus', label: '记录偏好' },
   log_recommendation_feedback: { icon: 'check-circle', label: '记录反馈' },
 }
 

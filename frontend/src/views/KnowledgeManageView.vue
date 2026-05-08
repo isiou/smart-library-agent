@@ -262,10 +262,7 @@ async function handleReindexAll() {
             <div v-if="authStore.isAdmin" style="display: flex; gap: var(--space-2)">
               <button
                 class="btn btn-secondary btn-sm"
-                @click="
-                  selectedEntry = null
-                  handleEdit(selectedEntry)
-                "
+                @click="((selectedEntry = null), handleEdit(selectedEntry))"
               >
                 编辑
               </button>

@@ -51,7 +51,7 @@ npm install && npm run dev
 ### 智能对话（核心）
 
 - 自然语言图书检索、规章查询、借阅咨询
-- **7 个工具**：图书搜索、位置查询、推荐、知识库 RAG、规章查询、偏好记忆、推荐反馈
+- **8 个工具**：偏好画像、图书搜索、位置查询、推荐、知识库 RAG、规章查询、偏好记忆、推荐反馈
 - **SSE 流式输出**，实时展示 LLM 思考过程和工具调用
 - **长期记忆**：跨会话持久化用户画像、偏好标签（带权重）、借阅历史
 - **上下文开关**：可保留或刷新单会话内的对话历史
@@ -86,7 +86,7 @@ ai-library-ollama/
 │   │   ├── routers/             # 8 个路由模块（29 个端点）
 │   │   ├── services/            # Agent, RAG, Memory, Checkpoint...
 │   │   │   └── executors/       # AgentExecutor ABC + 实现
-│   │   ├── tools/               # 7 个 LangChain @tool
+│   │   ├── tools/               # 8 个 LangChain @tool
 │   │   ├── schemas/             # Pydantic v2 模型
 │   │   └── utils/               # Auth, Chunker, SSE
 │   ├── seed_data.py
@@ -141,4 +141,15 @@ Swagger 文档：`http://localhost:8000/docs`
 | 学生   | 智能对话、图书检索、规章查询 | 查看 + 对话                               |
 | 管理员 | 全部 5 页                    | 全部操作（含知识库/规章增删改、系统统计） |
 
-详细文档见 `backend/README.md` 和 `frontend/README.md`。
+## 部署
+
+校园内网部署请参阅 **[DEPLOY.md](DEPLOY.md)**，包含：
+
+- 系统架构图（单机 / 分离 / 集群）
+- 一键部署脚本（`deploy.ps1` / `deploy.sh`）
+- Docker Compose 配置
+- Nginx 反向代理配置
+- systemd 服务配置
+- 备份与故障排查
+
+详细文档见 `backend/README.md`、`frontend/README.md` 和 `DEPLOY.md`。

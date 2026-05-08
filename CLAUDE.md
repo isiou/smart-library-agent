@@ -14,6 +14,10 @@ cd frontend && npm run dev      # Vite dev server (localhost:5173)
 cd frontend && npm run build    # Production build
 cd frontend && npm run format   # Format with Prettier
 
+# Deployment (see DEPLOY.md for full guide)
+.\deploy.ps1 -Mode prod         # Windows production deploy
+bash backend/deploy.sh prod     # Linux production deploy
+
 # Prerequisites
 ollama pull qwen3.5:4b          # Chat model
 ollama pull bge-m3              # Embedding model
@@ -23,7 +27,7 @@ Backend loads on first import — no separate build step. Swagger UI at `http://
 
 ## Architecture
 
-**Backend**: FastAPI → Service layer → LangGraph ReAct agent (`create_agent` from `langchain.agents`) → Ollama/DeepSeek LLM + 7 tools + ChromaDB RAG
+**Backend**: FastAPI → Service layer → LangGraph ReAct agent (`create_agent` from `langchain.agents`) → Ollama/DeepSeek LLM + 10 tools + ChromaDB RAG
 
 **Frontend**: Vue 3 SPA + Pinia + Vue Router — chat view uses `fetch` + `ReadableStream` for SSE streaming, other views use Axios REST
 
@@ -103,10 +107,12 @@ Query → embed → ChromaDB search (top_k=5) → `bge-reranker-v2-m3` rerank �
 Events: `metadata` | `tool_call` | `tool_result` | `token` | `error` | `done`
 Format: `event: <type>\ndata: <json>\n\n`
 
-### Tools (7 registered, 1 reserved)
+### Tools (10 registered, 1 reserved)
 
 | Tool                                                  | Description                              | Async          |
 | ----------------------------------------------------- | ---------------------------------------- | -------------- |
+| `get_current_datetime()`                              | Get current Beijing date, time, and weekday | No           |
+| `get_my_preferences()`                                | Read user preference tags, borrowing history, interests | Yes   |
 | `search_books(query)`                                 | Search catalog by title/author/ISBN      | Yes            |
 | `get_book_location(title)`                            | Get physical location of a book          | Yes            |
 | `recommend_books(preferences)`                        | Recommend books by category/keyword      | Yes            |
