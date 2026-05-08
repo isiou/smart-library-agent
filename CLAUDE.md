@@ -23,11 +23,13 @@ Backend loads on first import — no separate build step. Swagger UI at `http://
 
 ## Architecture
 
-**Backend**: FastAPI → Service layer → LangGraph ReAct agent (`create_react_agent`) → Ollama LLM + 7 tools + ChromaDB RAG
+**Backend**: FastAPI → Service layer → LangGraph ReAct agent (`create_agent` from `langchain.agents`) → Ollama/DeepSeek LLM + 7 tools + ChromaDB RAG
 
 **Frontend**: Vue 3 SPA + Pinia + Vue Router — chat view uses `fetch` + `ReadableStream` for SSE streaming, other views use Axios REST
 
-**Dual storage**: SQLite (10 tables: users, locations, books, regulations, knowledge_entries, chat_sessions, chat_messages, borrowing_records, user_preference_tags, recommendation_records, user_memory_entries) + ChromaDB (4 collections: `knowledge_entries`, `book_info`, `regulations`, `faq`)
+**Dual storage**: SQLite (11 tables: users, locations, books, regulations, knowledge_entries, chat_sessions, chat_messages, borrowing_records, user_preference_tags, recommendation_records, user_memory_entries) + ChromaDB (4 collections: `knowledge_entries`, `book_info`, `regulations`, `faq`)
+
+**Database URL configurable**: Set `DATABASE_URL` env var to switch to PostgreSQL (`postgresql+asyncpg://...`) or MySQL (`mysql+aiomysql://...`). Default: `sqlite+aiosqlite:///{SQLITE_DB_PATH}`.
 
 ### Auth & Roles
 
@@ -54,8 +56,8 @@ Backend loads on first import — no separate build step. Swagger UI at `http://
 POST /api/v1/chat/messages (SSE stream)
   → AgentService.run_stream()
     → LangGraphReactExecutor.run_stream()
-      → System prompt built with user profile + long-term memory (LibraryMemoryStore)
-      → create_react_agent(llm, tools, checkpointer=MemorySaver, store=LibraryMemoryStore)
+      → System prompt built with CHAT_SYSTEM_PROMPT + user profile + long-term memory (LibraryMemoryStore)
+      → create_agent(llm, tools, system_prompt=..., checkpointer=AsyncSqliteSaver, store=LibraryMemoryStore)
         .astream_events(version="v2")
       → LLM decides: answer directly OR call tool(s) in sequence
       → Yields: metadata → tool_call → tool_result → token → token → ... → done
@@ -69,25 +71,27 @@ POST /api/v1/chat/messages (SSE stream)
 ```
 Short-term (per-session)                    Long-term (persistent, cross-session)
 ┌──────────────────────────┐                ┌──────────────────────────────┐
-│ MemorySaver              │                │ LibraryMemoryStore (SQLite)  │
+│ AsyncSqliteSaver         │                │ LibraryMemoryStore (SQLite)  │
 │ (thread_id = session_id) │                │ Namespaces:                  │
 │ - Conversation state     │                │   users/{id}/preferences     │
-│ - Default: keep_context  │                │   users/{id}/profile         │
-│   preserves within       │                │   users/{id}/borrowing       │
-│   session                │                │   users/{id}/interests       │
-└──────────────────────────┘                │   users/{id}/context         │
-                                            └──────────────────────────────┘
+│ - Persisted to disk      │                │   users/{id}/profile         │
+│ - Survives server restart│                │   users/{id}/borrowing       │
+│ - Cleared at end of each │                │   users/{id}/interests       │
+│   conversation turn      │                │   users/{id}/context         │
+└──────────────────────────┘                └──────────────────────────────┘
 ```
 
 ### Agent Executor abstraction
 
 ```
 AgentExecutor (ABC)
-  ├── LangGraphReactExecutor (create_react_agent + MemorySaver + LibraryMemoryStore)
+  ├── LangGraphReactExecutor (create_agent + AsyncSqliteSaver + LibraryMemoryStore)
   └── CustomStateGraphExecutor (placeholder, NotImplemented)
 ```
 
 Switch via `AgentService.set_executor_class(CustomStateGraphExecutor)`.
+
+Checkpointer backend is configurable: set `CHECKPOINT_BACKEND=postgres` (requires `langgraph-checkpoint-postgres`). Default: `sqlite` → `AsyncSqliteSaver`.
 
 ### RAG flow
 
@@ -107,7 +111,7 @@ Format: `event: <type>\ndata: <json>\n\n`
 | `get_book_location(title)`                            | Get physical location of a book          | Yes            |
 | `recommend_books(preferences)`                        | Recommend books by category/keyword      | Yes            |
 | `search_knowledge_base(query)`                        | RAG search in knowledge base             | No             |
-| `query_regulations(query)`                            | Search official regulations              | Yes            |
+| `query_regulations(query)`                            | RAG search in regulations collection     | No             |
 | `remember_user_preference(tag, detail)`               | Record user interest in long-term memory | Yes            |
 | `log_recommendation_feedback(book_title, interested)` | Record recommendation feedback           | Yes            |
 | `search_books_online(query)`                          | Placeholder — returns "in development"   | Not registered |
@@ -129,12 +133,13 @@ User asks "推荐本书"
 ## Gotchas
 
 - **No `.env` file** — config reads from `os.getenv()` only. Set environment variables directly.
-- **`create_react_agent` parameter**: uses `prompt=` (not `state_modifier=`) in this langgraph version.
+- **`create_agent`** (from `langchain.agents`) is used, not `create_react_agent`. It accepts `system_prompt=`, `checkpointer=`, `store=` kwargs.
 - **Frontend API URL**: uses `import.meta.env.VITE_API_BASE_URL` or falls back to `http://localhost:8000/api/v1`. The SSE endpoint also uses this env var.
-- **ChromaDB is synchronous** — keep calls off the async event loop (called directly in sync context within tools and RAG service).
-- **Reranker is lazy-loaded** — `RerankerService._ensure_model()` downloads the model on first use.
+- **ChromaDB is synchronous** — sync tools (`search_knowledge_base`, `query_regulations`) run in LangGraph thread pool. Never call sync ChromaDB from an `async def` tool without `asyncio.to_thread()`.
+- **Reranker is lazy-loaded** — `RerankerService._ensure_model()` downloads the model on first use; uses `threading.Event` for thread-safe waiting.
 - **Frontend SSE parsing**: uses raw `fetch` with manual line-buffer parsing, not `EventSource`. See `api/chat.js`.
-- **MemorySaver is in-memory** — checkpoint state does NOT survive server restart. `CHECKPOINT_DB_PATH` is reserved for future `SqliteSaver` migration.
+- **AsyncSqliteSaver is persistent** — checkpoint state survives server restart. `CHECKPOINT_DB_PATH` points to `data/checkpoints.db`. Cleared at end of each conversation turn (default `keep_context=False`).
+- **Database migration ready**: set `DATABASE_URL` to switch SQLite → PostgreSQL/MySQL. Set `CHECKPOINT_BACKEND=postgres` for checkpoint migration.
 - **Login endpoint**: uses `OAuth2PasswordRequestForm` (multipart/form-data), not JSON.
 - **Test credentials**: only shown in dev mode (`import.meta.env.DEV`) on the login page.
-- **Keep context**: defaults to `true` — conversation history preserved within a single chat session. Toggle switch in chat header.
+- **Keep context**: schema default is `False` (fresh conversation each turn). Frontend toggle overrides this.

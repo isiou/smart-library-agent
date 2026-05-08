@@ -20,10 +20,23 @@ export async function deleteEntry(id) {
   return data
 }
 
-export async function uploadPdf(file, category = 'general') {
+export async function uploadPdf(
+  file,
+  category = 'general',
+  refine = false,
+  refineProvider = 'ollama',
+  apiKey = '',
+) {
   const form = new FormData()
   form.append('file', file)
   form.append('category', category)
+  if (refine) {
+    form.append('refine', 'true')
+    form.append('refine_provider', refineProvider)
+    if (refineProvider === 'deepseek' && apiKey) {
+      form.append('deepseek_api_key', apiKey)
+    }
+  }
   const { data } = await client.post('/knowledge/upload-pdf', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   })

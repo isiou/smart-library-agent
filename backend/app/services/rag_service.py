@@ -34,18 +34,13 @@ class RAGService:
         if not documents:
             return {"context": "", "sources": []}
 
-        reranked = RerankerService.rerank(query, documents, RAG_RERANK_TOP_K)
+        reranked = RerankerService.rerank_with_indices(query, documents, RAG_RERANK_TOP_K)
 
         context_parts = []
         sources = []
-        for i, (doc, score) in enumerate(reranked, 1):
+        for i, (doc, score, orig_idx) in enumerate(reranked, 1):
             context_parts.append(f"[参考 {i}] (相关度: {score:.2f})\n{doc}")
-            # Extract source info from metadata (find matching metadata by document text)
-            meta = {}
-            for j, d in enumerate(documents):
-                if d == doc and j < len(metadatas):
-                    meta = metadatas[j]
-                    break
+            meta = metadatas[orig_idx] if orig_idx < len(metadatas) else {}
             sources.append(
                 {
                     "index": i,
@@ -67,7 +62,7 @@ class RAGService:
         metadatas: list[dict],
         title: str = "",
         collection_name: str = "knowledge_entries",
-    ):
+    ) -> None:
         if not texts:
             return
 
@@ -86,7 +81,7 @@ class RAGService:
         )
 
     @staticmethod
-    def delete_from_collection(entry_id: int, collection_name: str = "knowledge_entries"):
+    def delete_from_collection(entry_id: int, collection_name: str = "knowledge_entries") -> None:
         collection = get_or_create_collection(collection_name)
         try:
             results = collection.get(where={"entry_id": str(entry_id)}, include=[])

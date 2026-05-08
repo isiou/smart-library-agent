@@ -1,5 +1,6 @@
 from langchain_core.tools import tool
 
+
 @tool
 async def search_books_online(query: str) -> str:
     """在线搜索互联网上的图书信息和书评。当前功能开发中，暂不可用。

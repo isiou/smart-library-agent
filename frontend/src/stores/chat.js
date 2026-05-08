@@ -7,12 +7,36 @@ export const useChatStore = defineStore('chat', () => {
   const currentSessionId = ref(null)
   const messages = ref({})
   const isStreaming = ref(false)
-  const streamBuffer = ref('')
-  const toolCalls = ref([])
-  const ragSources = ref(null)
-  const currentStep = ref(null)
+  const streamingSessionId = ref(null)
   const keepContext = ref(true)
   const error = ref(null)
+
+  // Per-session streaming state — survives session switches
+  const streamStates = ref({}) // { [sid]: { buffer, toolCalls, sources, step } }
+
+  function _ensureStreamState(sid) {
+    if (!streamStates.value[sid]) {
+      streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null }
+    }
+  }
+
+  // Computed: current session's streaming data
+  const streamBuffer = computed(() => {
+    const sid = currentSessionId.value
+    return sid ? streamStates.value[sid]?.buffer || '' : ''
+  })
+  const toolCalls = computed(() => {
+    const sid = currentSessionId.value
+    return sid ? streamStates.value[sid]?.toolCalls || [] : []
+  })
+  const ragSources = computed(() => {
+    const sid = currentSessionId.value
+    return sid ? streamStates.value[sid]?.sources || null : null
+  })
+  const currentStep = computed(() => {
+    const sid = currentSessionId.value
+    return sid ? streamStates.value[sid]?.step || null : null
+  })
 
   const currentMessages = computed(() =>
     currentSessionId.value ? messages.value[currentSessionId.value] || [] : [],
@@ -41,6 +65,7 @@ export const useChatStore = defineStore('chat', () => {
     await chatApi.deleteSession(sessionId)
     sessions.value = sessions.value.filter((s) => s.id !== sessionId)
     delete messages.value[sessionId]
+    delete streamStates.value[sessionId]
     if (currentSessionId.value === sessionId) {
       currentSessionId.value = sessions.value[0]?.id || null
     }
@@ -55,47 +80,19 @@ export const useChatStore = defineStore('chat', () => {
     await chatApi.deleteAllSessions()
     sessions.value = []
     messages.value = {}
+    streamStates.value = {}
     currentSessionId.value = null
-  }
-
-  function addUserMessage(content) {
-    if (!currentSessionId.value) return
-    if (!messages.value[currentSessionId.value]) {
-      messages.value[currentSessionId.value] = []
-    }
-    messages.value[currentSessionId.value].push({
-      role: 'user',
-      content,
-      tools_used: null,
-    })
-  }
-
-  function finalizeStream(response) {
-    if (!currentSessionId.value) return
-    const completedCalls = toolCalls.value.length > 0 ? [...toolCalls.value] : null
-    const toolsUsedStr = completedCalls
-      ? JSON.stringify(completedCalls.map((t) => `${t.tool}: ${t.content || ''}`))
-      : null
-    messages.value[currentSessionId.value].push({
-      role: 'assistant',
-      content: response.full_response,
-      tools_used: toolsUsedStr,
-      toolCalls: completedCalls, // structured data for card rendering
-      sources: ragSources.value,
-    })
-    streamBuffer.value = ''
-    toolCalls.value = []
-    ragSources.value = null
-    currentStep.value = null
     isStreaming.value = false
+    streamingSessionId.value = null
   }
 
   function clearStream() {
-    streamBuffer.value = ''
-    toolCalls.value = []
-    ragSources.value = null
-    currentStep.value = null
+    const sid = streamingSessionId.value || currentSessionId.value
+    if (sid && streamStates.value[sid]) {
+      streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null }
+    }
     isStreaming.value = false
+    streamingSessionId.value = null
   }
 
   async function sendMessage(content) {
@@ -103,49 +100,81 @@ export const useChatStore = defineStore('chat', () => {
       await createSession()
     }
 
+    // Capture session ID — prevents cross-session pollution if user switches tabs mid-stream
+    const sid = currentSessionId.value
+
     error.value = null
     isStreaming.value = true
-    streamBuffer.value = ''
-    toolCalls.value = []
-    ragSources.value = null
-    currentStep.value = null
-    addUserMessage(content)
+    streamingSessionId.value = sid
+
+    // Init per-session streaming state
+    _ensureStreamState(sid)
+    const st = streamStates.value[sid]
+    st.buffer = ''
+    st.toolCalls = []
+    st.sources = null
+    st.step = null
+
+    // Add user message to the captured session
+    if (!messages.value[sid]) messages.value[sid] = []
+    messages.value[sid].push({ role: 'user', content, tools_used: null })
 
     try {
-      await chatApi.sendMessage(currentSessionId.value, content, keepContext.value, {
+      await chatApi.sendMessage(sid, content, keepContext.value, {
         onToken: (data) => {
-          streamBuffer.value += data.text
-          currentStep.value = null // clear step when text starts
+          st.buffer += data.text
+          st.step = null
         },
         onToolCall: (data) => {
-          toolCalls.value.push({ tool: data.tool, args: data.args, status: 'running', content: '' })
+          st.toolCalls.push({ tool: data.tool, args: data.args, status: 'running', content: '' })
           const label = data.tool === 'search_knowledge_base' ? '检索知识库' : `调用工具: ${data.tool}`
-          currentStep.value = { text: label, status: 'running' }
+          st.step = { text: label, status: 'running' }
         },
         onToolResult: (data) => {
-          const last = toolCalls.value.find((t) => t.tool === data.tool && t.status === 'running')
+          const last = st.toolCalls.find((t) => t.tool === data.tool && t.status === 'running')
           if (last) {
             last.status = 'done'
             last.content = data.content
           } else {
-            toolCalls.value.push({ tool: data.tool, args: '', status: 'done', content: data.content })
+            st.toolCalls.push({ tool: data.tool, args: '', status: 'done', content: data.content })
           }
-          currentStep.value = { text: `完成: ${data.tool}`, status: 'done' }
+          st.step = { text: `完成: ${data.tool}`, status: 'done' }
         },
         onSources: (data) => {
-          ragSources.value = data.items || []
+          st.sources = data.items || []
         },
         onDone: (data) => {
-          finalizeStream(data)
+          const full = data.full_response
+          const completedCalls = st.toolCalls.length > 0 ? [...st.toolCalls] : null
+          const toolsUsedStr = completedCalls
+            ? JSON.stringify(completedCalls.map((t) => `${t.tool}: ${t.content || ''}`))
+            : null
+          // Write to captured session, not current session
+          if (!messages.value[sid]) messages.value[sid] = []
+          messages.value[sid].push({
+            role: 'assistant',
+            content: full,
+            tools_used: toolsUsedStr,
+            toolCalls: completedCalls,
+            sources: st.sources,
+          })
+          // Clear this session's streaming state
+          streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null }
+          isStreaming.value = false
+          streamingSessionId.value = null
         },
         onError: (data) => {
           error.value = data.detail || 'Unknown error'
+          streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null }
           isStreaming.value = false
+          streamingSessionId.value = null
         },
       })
     } catch (e) {
       error.value = e.message
+      streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null }
       isStreaming.value = false
+      streamingSessionId.value = null
     }
   }
 
@@ -154,6 +183,7 @@ export const useChatStore = defineStore('chat', () => {
     currentSessionId,
     messages,
     isStreaming,
+    streamingSessionId,
     streamBuffer,
     toolCalls,
     ragSources,

@@ -62,7 +62,7 @@ npm install && npm run dev
 - 推荐结果可点击"感兴趣"/"不感兴趣"反馈
 - 反馈自动更新长期记忆权重
 
-### 知识库管理（管理员）
+### 知识库（管理员）
 
 - 创建/编辑/删除条目，PDF 上传自动向量化，微信公众号文章导入
 - 向量索引管理
@@ -119,14 +119,19 @@ Swagger 文档：`http://localhost:8000/docs`
 
 ## 环境变量
 
-| 变量                | 默认值                         | 说明                             |
-| ------------------- | ------------------------------ | -------------------------------- |
-| `OLLAMA_BASE_URL`   | `http://localhost:11434`       | Ollama 服务地址                  |
-| `CHAT_MODEL`        | `qwen3.5:4b`                   | LLM 对话模型                     |
-| `EMBEDDING_MODEL`   | `bge-m3`                       | 嵌入模型                         |
-| `SECRET_KEY`        | (内置)                         | JWT 签名密钥（生产环境必须覆盖） |
-| `CORS_ORIGINS`      | `http://localhost:5173`        | 前端跨域来源                     |
-| `VITE_API_BASE_URL` | `http://localhost:8000/api/v1` | 前端 API 地址                    |
+| 变量                 | 默认值                         | 说明                                      |
+| -------------------- | ------------------------------ | ----------------------------------------- |
+| `OLLAMA_BASE_URL`    | `http://localhost:11434`       | Ollama 服务地址                           |
+| `CHAT_MODEL`         | `qwen3.5:4b`                   | LLM 对话模型                              |
+| `EMBEDDING_MODEL`    | `bge-m3`                       | 嵌入模型                                  |
+| `SECRET_KEY`         | (内置)                         | JWT 签名密钥（生产环境必须覆盖）          |
+| `CORS_ORIGINS`       | `http://localhost:5173`        | 前端跨域来源                              |
+| `DATABASE_URL`       | `sqlite+aiosqlite:///../data/` | 数据库连接（支持 PostgreSQL/MySQL 切换）  |
+| `CHECKPOINT_BACKEND` | `sqlite`                       | Checkpoint 后端（`sqlite` 或 `postgres`） |
+| `DEEPSEEK_MODEL`     | `deepseek-v4-flash`            | DeepSeek 文档精炼模型                     |
+| `DEEPSEEK_BASE_URL`  | `https://api.deepseek.com`     | DeepSeek API 地址                         |
+| `HF_ENDPOINT`        | `https://hf-mirror.com`        | HuggingFace 镜像站                        |
+| `VITE_API_BASE_URL`  | `http://localhost:8000/api/v1` | 前端 API 地址                             |
 
 ## 权限矩阵
 

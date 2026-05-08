@@ -1,36 +1,20 @@
 from langchain_core.tools import tool
-from sqlalchemy import or_, select
 
-from app.config import escape_like
-from app.database.models import Regulation
-from app.database.sqlite import async_session
+from app.services.rag_service import RAGService
+
 
 @tool
-async def query_regulations(query: str) -> str:
-    """搜索图书馆官方正式的规章制度、明文规定、处罚条例和正式政策。参数 query 是搜索关键词。对于非正式的常见问题或服务指南，请使用 search_knowledge_base 工具。"""
-
-    async with async_session() as session:
-        stmt = (
-            select(Regulation)
-            .where(
-                or_(
-                    Regulation.title.like(f"%{escape_like(query)}%", escape="\\"),
-                    Regulation.content.like(f"%{escape_like(query)}%", escape="\\"),
-                )
-            )
-            .limit(5)
-        )
-        result = await session.execute(stmt)
-        regs = result.scalars().all()
-        if not regs:
-            return "未找到相关规章制度。"
-        lines = []
-        for r in regs:
-            content_preview = (
-                (r.content[:200] + "...") if (r.content and len(r.content) > 200) else (r.content or "")
-            )
-            lines.append(f"【{r.category}】{r.title}\n{content_preview}")
-        return "\n\n".join(lines)
+def query_regulations(query: str) -> str:
+    """搜索图书馆规章制度、正式政策和处罚条款。当用户询问关于图书馆的规则、
+    政策、罚款、借阅限制、开放时间等规定性问题时使用此工具。
+    参数 query 是自然语言搜索查询。"""
+    result = RAGService.retrieve(query, collection_name="regulations")
+    if result is None:
+        return "规章制度检索服务暂不可用。"
+    context = result.get("context", "")
+    if not context:
+        return "未找到相关规章制度。"
+    return context
 
 
 regulation_query_tool = query_regulations

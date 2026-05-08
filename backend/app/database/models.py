@@ -16,6 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
+
 class Base(DeclarativeBase):
     pass
 
@@ -86,6 +87,7 @@ class Regulation(Base):
     content = Column(Text, nullable=False)
     category = Column(String(50), index=True)
     effective_date = Column(Date)
+    is_vectorized = Column(Boolean, default=False)
     created_at = Column(DateTime, default=func.now())
 
 

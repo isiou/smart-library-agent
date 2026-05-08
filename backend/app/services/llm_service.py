@@ -1,6 +1,7 @@
 from langchain_ollama import ChatOllama
 
-from app.config import CHAT_MODEL, OLLAMA_BASE_URL
+from app.config import CHAT_MODEL, LLM_TEMPERATURE, OLLAMA_BASE_URL
+
 
 class LLMService:
     _instance = None
@@ -9,7 +10,7 @@ class LLMService:
         self.llm = ChatOllama(
             model=CHAT_MODEL,
             base_url=OLLAMA_BASE_URL,
-            temperature=0.7,
+            temperature=LLM_TEMPERATURE,
         )
 
     @classmethod

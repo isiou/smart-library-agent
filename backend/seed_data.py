@@ -29,6 +29,7 @@ from app.services.document_service import DocumentService
 from app.services.rag_service import RAGService
 from app.utils.auth import get_password_hash
 
+
 async def seed():
     ensure_directories()
     await init_database()
@@ -62,11 +63,11 @@ async def seed():
                 User(
                     username="student2",
                     password_hash=get_password_hash("123456"),
-                    full_name="李四",
+                    full_name="小孙",
                     role="student",
                     department="汉语言文学系",
                     major="中国古代文学",
-                    grade="研二",
+                    grade="研一",
                     preferences={"interests": ["小说", "历史", "诗歌", "古典文学"], "tone": "formal"},
                 ),
             ]
@@ -699,14 +700,17 @@ async def seed():
                     RAGService.embed_and_store(
                         chunks, metadatas, title=reg.title, collection_name="regulations"
                     )
+                    reg.is_vectorized = True
                 except Exception as e:
                     print(f"  Warning: failed to vectorize regulation '{reg.title}': {e}")
+
+        await session.commit()
 
         print("Seed data inserted successfully!")
         print(f"  - {len(users)} users")
         print(f"  - {len(locations)} locations")
         print(f"  - {len(books)} books")
-        print(f"  - {len(regulations)} regulations (vectorized)")
+        print(f"  - {len(regulations)} regulations")
         print(f"  - {len(knowledge_entries)} knowledge entries ({vec_count} vectorized)")
         print(f"  - {len(borrowing_records)} borrowing records")
         print(f"  - {len(preference_tags)} preference tags")

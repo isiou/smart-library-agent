@@ -6,6 +6,7 @@ from app.config import escape_like
 from app.database.models import Book
 from app.database.sqlite import async_session
 
+
 @tool
 async def search_books(query: str) -> str:
     """搜索图书馆藏书，支持书名、作者或ISBN检索。参数 query 是搜索关键词。"""

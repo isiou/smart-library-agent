@@ -13,6 +13,7 @@ const {
   currentSessionId,
   currentMessages,
   isStreaming,
+  streamingSessionId,
   streamBuffer,
   toolCalls,
   ragSources,
@@ -109,7 +110,7 @@ async function handleClearAll() {
 
       <MessageList
         :messages="currentMessages"
-        :is-streaming="isStreaming"
+        :is-streaming="isStreaming && streamingSessionId === currentSessionId"
         :stream-text="streamBuffer"
         :tool-calls="toolCalls"
         :rag-sources="ragSources"

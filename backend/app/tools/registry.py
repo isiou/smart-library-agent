@@ -1,5 +1,6 @@
 from langchain_core.tools import StructuredTool
 
+
 class ToolRegistry:
     _tools: dict[str, StructuredTool] = {}
 

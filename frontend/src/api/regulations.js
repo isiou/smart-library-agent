@@ -24,3 +24,13 @@ export async function deleteRegulation(id) {
   const { data } = await client.delete(`/regulations/${id}`)
   return data
 }
+
+export async function reindexRegulation(id) {
+  const { data } = await client.post(`/regulations/${id}/reindex`)
+  return data
+}
+
+export async function reindexAllRegulations() {
+  const { data } = await client.post('/regulations/reindex-all')
+  return data
+}

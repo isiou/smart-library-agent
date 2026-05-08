@@ -1,12 +1,13 @@
 import asyncio
+import logging
 import os
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import MAX_UPLOAD_SIZE_MB, UPLOAD_DIR
+from app.config import MAX_UPLOAD_SIZE_MB, UPLOAD_DIR, escape_like
 from app.database.models import KnowledgeEntry
 from app.database.sqlite import get_session
 from app.schemas.knowledge import (
@@ -26,6 +27,7 @@ router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
 async def list_entries(
     page: int = 1,
     size: int = 20,
+    q: str = "",
     category: str = "",
     source: str = "",
     session: AsyncSession = Depends(get_session),
@@ -34,6 +36,13 @@ async def list_entries(
     query = select(KnowledgeEntry)
     count_query = select(func.count(KnowledgeEntry.id))
 
+    if q:
+        filter_expr = or_(
+            KnowledgeEntry.title.like(f"%{escape_like(q)}%", escape="\\"),
+            KnowledgeEntry.content.like(f"%{escape_like(q)}%", escape="\\"),
+        )
+        query = query.where(filter_expr)
+        count_query = count_query.where(filter_expr)
     if category:
         query = query.where(KnowledgeEntry.category == category)
         count_query = count_query.where(KnowledgeEntry.category == category)
@@ -72,7 +81,7 @@ async def create_entry(
     try:
         await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Vectorization failed: {e}") from e
+        logging.getLogger(__name__).warning("Vectorization failed for entry %s: %s", entry.id, e)
 
     return KnowledgeEntryResponse.model_validate(entry)
 
@@ -103,7 +112,7 @@ async def update_entry(
         await asyncio.to_thread(RAGService.delete_from_collection, entry.id)
         await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Re-vectorization failed: {e}") from e
+        logging.getLogger(__name__).warning("Re-vectorization failed for entry %s: %s", entry.id, e)
 
     return KnowledgeEntryResponse.model_validate(entry)
 
@@ -127,6 +136,9 @@ async def delete_entry(
 async def upload_pdf(
     file: UploadFile = File(...),
     category: str = Form("general"),
+    refine: bool = Form(False),
+    refine_provider: str = Form("ollama"),
+    deepseek_api_key: str = Form(""),
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
@@ -147,35 +159,139 @@ async def upload_pdf(
     async with aiofiles.open(file_path, "wb") as f:
         await f.write(content)
 
-    text = await asyncio.to_thread(DocumentService.extract_text_from_pdf, file_path)
-    chunks = await asyncio.to_thread(DocumentService.chunk_document, text)
+    title = file.filename.replace(".pdf", "")
 
+    # Create entry immediately — return to client without waiting for vectorization
     entry = KnowledgeEntry(
-        title=file.filename.replace(".pdf", ""),
-        content=text,
+        title=title,
+        content="",  # will be filled by background task
         category=category,
         source="pdf",
+        is_vectorized=False,
     )
     session.add(entry)
     await session.commit()
     await session.refresh(entry)
+    entry_id = entry.id
 
-    metadatas = [
-        {
-            "entry_id": str(entry.id),
-            "chunk_index": i,
-            "total_chunks": len(chunks),
-            "source": "pdf",
-            "category": category,
-        }
-        for i in range(len(chunks))
-    ]
-    await asyncio.to_thread(RAGService.embed_and_store, chunks, metadatas, entry.title)
+    # Background: extract text, optionally refine, vectorize
+    async def _process_pdf():
+        from app.database.models import KnowledgeEntry
+        from app.database.sqlite import async_session as bg_session_factory
 
-    entry.is_vectorized = True
-    await session.commit()
+        try:
+            text = await asyncio.to_thread(DocumentService.extract_text_from_pdf, file_path)
 
-    return {"entry_id": entry.id, "chunks_count": len(chunks)}
+            if refine and refine_provider == "deepseek" and deepseek_api_key:
+                # --- DeepSeek JSON entry path ---
+                entries = await asyncio.to_thread(
+                    DocumentService.parse_document_to_entries, text, deepseek_api_key
+                )
+
+                if not entries:
+                    logging.getLogger(__name__).warning("DeepSeek returned no entries for PDF %s", entry_id)
+                    return
+
+                async with bg_session_factory() as bg_session:
+                    # Delete placeholder entry
+                    result = await bg_session.execute(
+                        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
+                    )
+                    placeholder = result.scalar_one_or_none()
+                    if placeholder:
+                        await bg_session.delete(placeholder)
+                        await bg_session.flush()
+
+                    # Create individual KnowledgeEntry rows
+                    new_ids: list[int] = []
+                    for ed in entries:
+                        new_entry = KnowledgeEntry(
+                            title=ed["title"],
+                            content=ed["content"],
+                            category=category,
+                            source="pdf",
+                        )
+                        bg_session.add(new_entry)
+                        await bg_session.flush()
+                        new_ids.append(new_entry.id)
+
+                    await bg_session.commit()
+
+                    # Vectorize each new entry
+                    for nid in new_ids:
+                        try:
+                            vec_result = await bg_session.execute(
+                                select(KnowledgeEntry).where(KnowledgeEntry.id == nid)
+                            )
+                            vec_entry = vec_result.scalar_one_or_none()
+                            if vec_entry:
+                                await asyncio.to_thread(_vectorize_entry, vec_entry)
+                        except Exception as e:
+                            logging.getLogger(__name__).warning(
+                                "Vectorization failed for entry %d: %s", nid, e
+                            )
+
+            elif refine:
+                # --- Ollama refine path (unchanged) ---
+                refined_text = await asyncio.to_thread(
+                    DocumentService.refine_document, text, refine_provider, deepseek_api_key
+                )
+                content_text = refined_text
+                chunks = [c.strip() for c in refined_text.split("\n---\n") if c.strip()]
+
+                async with bg_session_factory() as bg_session:
+                    result = await bg_session.execute(
+                        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
+                    )
+                    bg_entry = result.scalar_one_or_none()
+                    if bg_entry:
+                        bg_entry.content = content_text
+                        metadatas = [
+                            {
+                                "entry_id": str(entry_id),
+                                "chunk_index": i,
+                                "total_chunks": len(chunks),
+                                "source": "pdf",
+                                "category": category,
+                            }
+                            for i in range(len(chunks))
+                        ]
+                        await asyncio.to_thread(RAGService.embed_and_store, chunks, metadatas, title)
+                        bg_entry.is_vectorized = True
+                        await bg_session.commit()
+            else:
+                # --- No-refine path (unchanged) ---
+                content_text = text
+                chunks = await asyncio.to_thread(DocumentService.chunk_document, text)
+
+                async with bg_session_factory() as bg_session:
+                    result = await bg_session.execute(
+                        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
+                    )
+                    bg_entry = result.scalar_one_or_none()
+                    if bg_entry:
+                        bg_entry.content = content_text
+                        metadatas = [
+                            {
+                                "entry_id": str(entry_id),
+                                "chunk_index": i,
+                                "total_chunks": len(chunks),
+                                "source": "pdf",
+                                "category": category,
+                            }
+                            for i in range(len(chunks))
+                        ]
+                        await asyncio.to_thread(RAGService.embed_and_store, chunks, metadatas, title)
+                        bg_entry.is_vectorized = True
+                        await bg_session.commit()
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "Background PDF processing failed for entry %s", entry_id, exc_info=True
+            )
+
+    _task = asyncio.create_task(_process_pdf())  # noqa: RUF006
+
+    return {"entry_id": entry_id, "status": "processing", "refined": refine}
 
 
 @router.post("/import-wechat")

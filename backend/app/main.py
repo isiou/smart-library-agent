@@ -8,6 +8,7 @@ from app.database.chroma import close_chromadb, init_chromadb
 from app.database.sqlite import close_database, init_database
 from app.routers import admin, auth, books, chat, health, knowledge, memory, regulations
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_directories()

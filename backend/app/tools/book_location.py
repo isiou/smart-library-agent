@@ -5,6 +5,7 @@ from app.config import escape_like
 from app.database.models import Book, Location
 from app.database.sqlite import async_session
 
+
 @tool
 async def get_book_location(title: str) -> str:
     """查询图书在图书馆中的具体位置。参数 title 是书名。"""

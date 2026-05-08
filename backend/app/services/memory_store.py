@@ -13,11 +13,11 @@ from langgraph.store.base import (
     Result,
     SearchOp,
 )
-from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy import delete, func, insert, select
 
 from app.database.models import UserMemoryEntry, UserPreferenceTag
 from app.database.sqlite import async_session
+
 
 class LibraryMemoryStore(BaseStore):
     """SQLite-backed LangGraph Store for cross-session long-term memory.
@@ -30,11 +30,19 @@ class LibraryMemoryStore(BaseStore):
       ("users", "{user_id}", "context")      -> user-saved persistent context
     """
 
-    async def aput(self, namespace: tuple[str, ...], key: str, value: dict[str, Any]) -> None:
-        ns_str = "/".join(namespace)
+    async def aput(
+        self,
+        namespace: tuple[str, ...],
+        key: str,
+        value: dict[str, Any],
+        index: list[list[float]] | None = None,
+        *,
+        ttl: float | None = None,
+    ) -> None:
+        ns_str = "\x00".join(namespace)
         async with async_session() as session:
             stmt = (
-                sqlite_insert(UserMemoryEntry)
+                insert(UserMemoryEntry)
                 .values(
                     user_id=int(namespace[1]),
                     namespace=ns_str,
@@ -50,7 +58,7 @@ class LibraryMemoryStore(BaseStore):
             await session.commit()
 
     async def aget(self, namespace: tuple[str, ...], key: str) -> Item | None:
-        ns_str = "/".join(namespace)
+        ns_str = "\x00".join(namespace)
         async with async_session() as session:
             # Handle preferences namespace specially — aggregate from tags table
             if len(namespace) >= 3 and namespace[2] == "preferences":
@@ -87,7 +95,7 @@ class LibraryMemoryStore(BaseStore):
         )
 
     async def adelete(self, namespace: tuple[str, ...], key: str) -> None:
-        ns_str = "/".join(namespace)
+        ns_str = "\x00".join(namespace)
         async with async_session() as session:
             await session.execute(
                 delete(UserMemoryEntry).where(
@@ -99,25 +107,37 @@ class LibraryMemoryStore(BaseStore):
             await session.commit()
 
     async def asearch(
-        self, namespace: tuple[str, ...], *, limit: int = 100, offset: int = 0, **kwargs
+        self,
+        namespace: tuple[str, ...],
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        filter: dict[str, Any] | None = None,
+        query: str | None = None,
+        **kwargs,
     ) -> list[Item]:
-        ns_str = "/".join(namespace)
+        ns_str = "\x00".join(namespace)
         async with async_session() as session:
-            result = await session.execute(
+            stmt = (
                 select(UserMemoryEntry)
                 .where(
                     UserMemoryEntry.user_id == int(namespace[1]),
                     UserMemoryEntry.namespace.like(f"{ns_str}%"),
                 )
+                .order_by(UserMemoryEntry.updated_at.desc())
                 .limit(limit)
                 .offset(offset)
             )
+            if filter:
+                for k, v in filter.items():
+                    stmt = stmt.where(UserMemoryEntry.value.contains({k: v}))
+            result = await session.execute(stmt)
             entries = result.scalars().all()
             return [
                 Item(
                     value=e.value,
                     key=e.key,
-                    namespace=tuple(e.namespace.split("/")),
+                    namespace=tuple(e.namespace.split("\x00")),
                     created_at=e.created_at,
                     updated_at=e.updated_at,
                 )
@@ -132,7 +152,13 @@ class LibraryMemoryStore(BaseStore):
                     await self.adelete(op["namespace"], op["key"])
                     results.append(None)
                 else:
-                    await self.aput(op["namespace"], op["key"], op["value"])
+                    await self.aput(
+                        op["namespace"],
+                        op["key"],
+                        op["value"],
+                        index=op.get("index"),
+                        ttl=op.get("ttl"),
+                    )
                     results.append(None)
             elif isinstance(op, GetOp):
                 item = await self.aget(op["namespace"], op["key"])
@@ -142,12 +168,26 @@ class LibraryMemoryStore(BaseStore):
                     op["namespace_prefix"],
                     limit=op.get("limit", 100),
                     offset=op.get("offset", 0),
+                    filter=op.get("filter"),
+                    query=op.get("query"),
                 )
                 results.append(items)
             elif isinstance(op, ListNamespacesOp):
+                # match_conditions is a list of (key, value) filters
+                # For simple prefix-only listing, extract from match_conditions or
+                # default to empty prefix. max_depth, limit, offset from op.
+                prefix: tuple[str, ...] = ()
+                match_conditions = op.get("match_conditions", [])
+                if match_conditions:
+                    for cond in match_conditions:
+                        if isinstance(cond, dict) and cond.get("key") == "namespace_prefix":
+                            prefix = cond.get("value", ())
+                            break
                 items = await self.alist_namespaces(
-                    op.get("namespace_prefix", ()),
+                    prefix=prefix,
+                    max_depth=op.get("max_depth"),
                     limit=op.get("limit", 100),
+                    offset=op.get("offset", 0),
                 )
                 results.append(items)
             else:
@@ -155,30 +195,56 @@ class LibraryMemoryStore(BaseStore):
         return results
 
     def batch(self, ops: Iterable[Op]) -> list[Result]:
-        """Synchronous batch — delegates to async via asyncio."""
+        """Synchronous batch — always runs in a dedicated thread+loop to avoid deadlock."""
         import asyncio
+        import concurrent.futures
+        from threading import Thread
 
-        return asyncio.run(self.abatch(ops))
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.abatch(ops))
+
+        # We're on the event loop thread — run abatch in a separate thread with
+        # its own event loop to avoid blocking this loop.
+        future: concurrent.futures.Future[list[Result]] = concurrent.futures.Future()
+
+        def _run_in_thread():
+            try:
+                result = asyncio.run(self.abatch(ops))
+                future.set_result(result)
+            except Exception as exc:
+                future.set_exception(exc)
+
+        Thread(target=_run_in_thread, daemon=True).start()
+        return future.result(timeout=30)
 
     async def alist_namespaces(
-        self, namespace: tuple[str, ...], *, limit: int = 100
+        self,
+        *,
+        prefix: tuple[str, ...] = (),
+        suffix: tuple[str, ...] = (),
+        max_depth: int | None = None,
+        limit: int = 100,
+        offset: int = 0,
     ) -> list[tuple[str, ...]]:
         """List child namespaces under a given prefix."""
-        ns_str = "/".join(namespace) + "/" if namespace else ""
+        ns_str = "\x00".join(prefix) + "\x00" if prefix else ""
         async with async_session() as session:
             result = await session.execute(
-                select(UserMemoryEntry.namespace)
+                select(UserMemoryEntry.namespace.distinct())
                 .where(UserMemoryEntry.namespace.like(f"{ns_str}%"))
                 .limit(limit)
+                .offset(offset)
             )
             rows = result.scalars().all()
             seen = set()
             namespaces = []
             for ns in rows:
-                parts = tuple(ns.split("/"))
-                if parts not in seen:
-                    seen.add(parts)
-                    namespaces.append(parts)
+                ns_parts = tuple(ns.split("\x00")) if isinstance(ns, str) else ()
+                if ns_parts not in seen:
+                    seen.add(ns_parts)
+                    namespaces.append(ns_parts)
             return namespaces
 
     # Synchronous stubs (not used, but required by BaseStore ABC)

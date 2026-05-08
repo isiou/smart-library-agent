@@ -6,14 +6,15 @@ This is an AI-powered comprehensive library intelligent platform based on local 
 
 **Core Architecture & Technologies:**
 
-- **Dialogue Model:** `qwen3.5:4b` (running locally via Ollama)
+- **Dialogue Model:** `qwen3.5:4b` (running locally via Ollama); DeepSeek API available for document refinement
 - **Vectorization Model:** `bge-m3` (BAAI multilingual embedding model)
-- **Reranker Model:** `bge-reranker-v2-m3` (BAAI cross-encoder)
+- **Reranker Model:** `bge-reranker-v2-m3` (BAAI cross-encoder, lazy-loaded with thread-safe waiting)
 - **Backend:** Python (FastAPI + Uvicorn) with asynchronous support.
-- **LLM Orchestration:** LangChain + LangGraph (ReAct Agent)
+- **LLM Orchestration:** LangChain + LangGraph (ReAct Agent via `create_agent`)
 - **Databases:**
-  - Vector DB: ChromaDB (embedded persistence)
-  - Relational DB: SQLite + SQLAlchemy (async)
+  - Vector DB: ChromaDB (embedded persistence, 4 collections)
+  - Relational DB: SQLite + SQLAlchemy async (11 tables); PostgreSQL/MySQL ready via `DATABASE_URL`
+  - Checkpoint DB: AsyncSqliteSaver (persistent); PostgreSQL reserved via `CHECKPOINT_BACKEND`
 - **Frontend:** Vue 3 + Vite + Pinia + Vue Router
 
 ## Building and Running

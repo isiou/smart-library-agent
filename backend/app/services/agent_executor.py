@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 
+
 class AgentExecutor(ABC):
     """Abstract interface for agent execution.
 

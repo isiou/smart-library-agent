@@ -15,7 +15,7 @@ const authStore = useAuthStore()
 
 const allNavItems = [
   { path: '/chat', name: 'chat', label: '智能对话', icon: 'message-circle' },
-  { path: '/knowledge', name: 'knowledge', label: '知识库管理', icon: 'book-open', adminOnly: true },
+  { path: '/knowledge', name: 'knowledge', label: '知识库', icon: 'book-open', adminOnly: true },
   { path: '/books', name: 'books', label: '图书检索', icon: 'search' },
   { path: '/regulations', name: 'regulations', label: '规章查询', icon: 'clipboard-list' },
   { path: '/admin', name: 'admin', label: '管理仪表盘', icon: 'bar-chart', adminOnly: true },

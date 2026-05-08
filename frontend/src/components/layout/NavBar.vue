@@ -16,7 +16,7 @@ const authStore = useAuthStore()
 const pageTitle = computed(() => {
   const titles = {
     chat: '智能对话',
-    knowledge: '知识库管理',
+    knowledge: '知识库',
     books: '图书检索',
     regulations: '规章查询',
     admin: '管理仪表盘',

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, nextTick } from 'vue'
+import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import ChatBubble from './ChatBubble.vue'
 import AppIcon from '../common/AppIcon.vue'
 
@@ -18,43 +18,63 @@ const listRef = ref(null)
 
 const showLoading = () => props.isStreaming && !props.streamText && props.toolCalls.length === 0
 
-let scrollTicking = false
+// User intent: true = follow stream, false = user scrolled up to read
+const followStream = ref(true)
+
+function onScroll() {
+  const el = listRef.value
+  if (!el) return
+  const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+  followStream.value = dist < 80
+}
+
+let rafId = null
 function scrollToBottom(force = false) {
-  if (scrollTicking) return
-  scrollTicking = true
-  requestAnimationFrame(() => {
+  cancelAnimationFrame(rafId)
+  rafId = requestAnimationFrame(() => {
+    rafId = null
     const el = listRef.value
-    if (!el) {
-      scrollTicking = false
-      return
-    }
-    // Only auto-scroll if user is already near the bottom (within 80px)
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (force || distFromBottom < 80) {
+    if (!el) return
+    if (force || followStream.value) {
       el.scrollTop = el.scrollHeight
     }
-    scrollTicking = false
   })
 }
 
-// Force-scroll when loading history (not streaming)
+// Messages length change: force for user messages + session switch;
+// respect followStream for assistant response appended
 watch(
   () => props.messages.length,
-  () => {
-    if (!props.isStreaming) nextTick(() => scrollToBottom(true))
+  (newLen, oldLen) => {
+    const appended = newLen === (oldLen || 0) + 1
+    const last = props.messages[newLen - 1]
+    const force = !appended || last?.role === 'user'
+    nextTick(() => scrollToBottom(force))
   },
 )
 
-// Auto-scroll during streaming (only when near bottom)
+// Single watcher: follow streaming content (text, tool calls, steps)
 watch(
-  () => [props.streamText, props.toolCalls.length],
-  () => nextTick(() => scrollToBottom(false)),
+  () => [props.streamText, props.toolCalls, props.currentStep],
+  () => {
+    if (followStream.value) scrollToBottom(false)
+  },
   { deep: true },
 )
+
+onMounted(() => {
+  if (props.messages.length > 0) {
+    nextTick(() => scrollToBottom(true))
+  }
+})
+
+onUnmounted(() => {
+  cancelAnimationFrame(rafId)
+})
 </script>
 
 <template>
-  <div class="message-list" ref="listRef">
+  <div class="message-list" ref="listRef" @scroll="onScroll">
     <div v-if="messages.length === 0 && !isStreaming" class="welcome">
       <AppIcon name="building" :size="40" class="welcome-icon" />
       <h2>AI 图书馆助手</h2>

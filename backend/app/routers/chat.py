@@ -1,6 +1,8 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import ChatMessage, ChatSession, RecommendationRecord, User
@@ -10,6 +12,8 @@ from app.services.agent_service import AgentService
 from app.services.memory_store import upsert_preference_tag
 from app.utils.auth import get_current_user
 from app.utils.sse import sse_event
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
@@ -80,11 +84,11 @@ async def delete_all_sessions(
         await db.delete(s)
     await db.commit()
     # Also clear agent checkpoint for all user sessions
+    import contextlib
+
     for s in sessions:
-        try:
+        with contextlib.suppress(Exception):
             await AgentService.clear_session_state(s.id)
-        except Exception:
-            pass
     return {"deleted": True}
 
 
@@ -104,6 +108,7 @@ async def send_message(
     user_msg = ChatMessage(session_id=body.session_id, role="user", content=body.content)
     db.add(user_msg)
 
+    chat_session.updated_at = func.now()
     if not chat_session.title:
         chat_session.title = body.content[:50]
 
@@ -137,15 +142,17 @@ async def send_message(
                     full_response += text
                     yield sse_event("token", {"text": text})
                 elif etype == "tool_call":
+                    # Capture structured args for memory tools
+                    tool_name = data.get("tool", "")
+                    tool_args = data.get("args", {})
+                    if tool_name in ("remember_user_preference", "log_recommendation_feedback"):
+                        memory_events.append({"tool": tool_name, "result": "", "args": tool_args})
                     yield sse_event("tool_call", data)
                 elif etype == "tool_result":
                     tool_name = data.get("tool", "")
                     tools_used = (tools_used or "") + f"\n[{tool_name}]\n{data.get('content', '')}"
                     if tool_name == "search_knowledge_base":
                         retrieved_docs = data.get("content")
-                    # Track memory tool results for persistence
-                    if tool_name in ("remember_user_preference", "log_recommendation_feedback"):
-                        memory_events.append({"tool": tool_name, "result": data.get("content", "")})
                     yield sse_event("tool_result", data)
                 elif etype == "error":
                     yield sse_event("error", data)
@@ -156,26 +163,29 @@ async def send_message(
             yield sse_event("error", {"detail": str(e)})
             return
 
-        # Persist memory events
-        await _persist_memory_events(current_user.id, memory_events, body.content, db)
-
-        # Default: clear short-term conversation state
+        # Persist memory events, clear checkpoint, save assistant message
         try:
-            await AgentService.clear_session_state(body.session_id)
-        except Exception:
-            pass
+            await _persist_memory_events(current_user.id, memory_events, body.content, db)
 
-        assistant_msg = ChatMessage(
-            session_id=body.session_id,
-            role="assistant",
-            content=full_response,
-            tools_used=tools_used,
-            retrieved_docs=retrieved_docs,
-        )
-        db.add(assistant_msg)
-        await db.commit()
+            import contextlib
 
-        yield sse_event("done", {"full_response": full_response})
+            with contextlib.suppress(Exception):
+                await AgentService.clear_session_state(body.session_id)
+
+            assistant_msg = ChatMessage(
+                session_id=body.session_id,
+                role="assistant",
+                content=full_response,
+                tools_used=tools_used,
+                retrieved_docs=retrieved_docs,
+            )
+            db.add(assistant_msg)
+            await db.commit()
+
+            yield sse_event("done", {"full_response": full_response})
+        except Exception as e:
+            logger.exception("Post-stream persistence failed for session %s", body.session_id)
+            yield sse_event("error", {"detail": "Response generated but persistence failed: " + str(e)})
 
     return StreamingResponse(
         generate(),
@@ -221,25 +231,19 @@ async def get_messages(
     ]
 
 
-async def _persist_memory_events(user_id: int, events: list[dict], user_query: str, db: AsyncSession):
-    """Extract and persist memory data from tool call results."""
+async def _persist_memory_events(user_id: int, events: list[dict], user_query: str, db: AsyncSession) -> None:
+    """Extract and persist memory data from structured tool call arguments."""
     for evt in events:
-        if evt.get("tool") == "remember_user_preference":
-            # Parse "已记录偏好: [tag] detail" format
-            result_text = evt.get("result", "")
-            if result_text.startswith("已记录偏好:"):
-                inner = result_text.replace("已记录偏好:", "").strip()
-                # Extract tag from brackets: [tag]
-                if inner.startswith("[") and "]" in inner:
-                    end = inner.index("]")
-                    tag = inner[1:end]
-                    if tag:
-                        await upsert_preference_tag(user_id, tag, source="chat")
+        tool_name = evt.get("tool", "")
+        tool_args = evt.get("args", {})
 
-        elif evt.get("tool") == "log_recommendation_feedback":
-            result_text = evt.get("result", "")
-            interested = "感兴趣" in result_text
-            # Update the latest recommendation record
+        if tool_name == "remember_user_preference":
+            tag = tool_args.get("tag", "")
+            if tag:
+                await upsert_preference_tag(user_id, tag, source="chat")
+
+        elif tool_name == "log_recommendation_feedback":
+            interested = tool_args.get("interested", True)
             rec_result = await db.execute(
                 select(RecommendationRecord)
                 .where(RecommendationRecord.user_id == user_id)

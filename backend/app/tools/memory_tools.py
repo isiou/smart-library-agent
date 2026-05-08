@@ -1,5 +1,6 @@
 from langchain_core.tools import tool
 
+
 @tool
 async def remember_user_preference(tag: str, detail: str = "") -> str:
     """记录用户偏好的长期记忆。当用户在对话中明确表达对某类图书、某位作者、

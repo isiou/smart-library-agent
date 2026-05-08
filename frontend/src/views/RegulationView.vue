@@ -1,7 +1,16 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useAuthStore } from '../stores/auth'
-import { searchRegulations, createRegulation, updateRegulation, deleteRegulation } from '../api/regulations'
+import {
+  searchRegulations,
+  createRegulation,
+  updateRegulation,
+  deleteRegulation,
+  reindexRegulation,
+  reindexAllRegulations,
+} from '../api/regulations'
+import AdminFormModal from '../components/common/AdminFormModal.vue'
+import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 
 const authStore = useAuthStore()
@@ -17,9 +26,30 @@ const selectedReg = ref(null)
 // Form state
 const showForm = ref(false)
 const editingReg = ref(null)
-const formData = ref({ title: '', content: '', category: 'borrowing', effective_date: '' })
 const formError = ref('')
 const formSaving = ref(false)
+
+// Delete confirm state
+const reindexing = ref(false)
+const showDeleteConfirm = ref(false)
+const deletingReg = ref(null)
+
+const formFields = [
+  { key: 'title', label: '标题', type: 'text', placeholder: '请输入标题' },
+  {
+    key: 'category',
+    label: '分类',
+    type: 'select',
+    options: [
+      { value: 'borrowing', label: '借阅规则' },
+      { value: 'conduct', label: '行为规范' },
+      { value: 'hours', label: '开放时间' },
+      { value: 'membership', label: '会员制度' },
+    ],
+  },
+  { key: 'effective_date', label: '生效日期', type: 'date' },
+  { key: 'content', label: '内容', type: 'textarea', rows: 10, placeholder: '请输入规章内容' },
+]
 
 const categories = ['', 'borrowing', 'conduct', 'hours', 'membership']
 const categoryLabels = {
@@ -52,32 +82,26 @@ async function doSearch() {
 
 function openNewForm() {
   editingReg.value = null
-  formData.value = { title: '', content: '', category: 'borrowing', effective_date: '' }
   formError.value = ''
   showForm.value = true
 }
 
 function openEditForm(reg) {
   editingReg.value = reg
-  formData.value = {
-    title: reg.title,
-    content: reg.content,
-    category: reg.category,
-    effective_date: reg.effective_date || '',
-  }
   formError.value = ''
   showForm.value = true
 }
 
-async function handleSave() {
-  if (!formData.value.title || !formData.value.content) {
-    formError.value = '标题和内容不能为空'
-    return
-  }
+function openEditFromDetail(reg) {
+  selectedReg.value = null
+  openEditForm(reg)
+}
+
+async function handleSave(data) {
   formSaving.value = true
   formError.value = ''
   try {
-    const body = { ...formData.value }
+    const body = { ...data }
     if (!body.effective_date) body.effective_date = null
     if (editingReg.value) {
       await updateRegulation(editingReg.value.id, body)
@@ -93,14 +117,42 @@ async function handleSave() {
   }
 }
 
-async function handleDelete(reg) {
-  if (!confirm(`确定要删除「${reg.title}」吗？此操作不可撤销。`)) return
+function handleDeleteClick(reg) {
+  deletingReg.value = reg
+  showDeleteConfirm.value = true
+}
+
+async function handleDeleteConfirm() {
+  if (!deletingReg.value) return
   try {
-    await deleteRegulation(reg.id)
-    if (selectedReg.value?.id === reg.id) selectedReg.value = null
+    await deleteRegulation(deletingReg.value.id)
+    showDeleteConfirm.value = false
+    deletingReg.value = null
+    if (selectedReg.value?.id === deletingReg.value?.id) selectedReg.value = null
     doSearch()
   } catch (e) {
     error.value = e.response?.data?.detail || e.message || '删除失败'
+  }
+}
+
+async function handleReindexAll() {
+  reindexing.value = true
+  try {
+    await reindexAllRegulations()
+    doSearch()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '重建索引失败'
+  } finally {
+    reindexing.value = false
+  }
+}
+
+async function handleReindexOne(reg) {
+  try {
+    await reindexRegulation(reg.id)
+    reg.is_vectorized = true
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '重建索引失败'
   }
 }
 </script>
@@ -120,6 +172,15 @@ async function handleDelete(reg) {
       </select>
       <button class="btn btn-primary" @click="doSearch">搜索</button>
       <button v-if="authStore.isAdmin" class="btn btn-secondary" @click="openNewForm">+ 新建规章</button>
+      <button
+        v-if="authStore.isAdmin"
+        class="btn btn-secondary"
+        :disabled="reindexing"
+        @click="handleReindexAll"
+      >
+        <span v-if="reindexing" class="btn-spinner"></span>
+        {{ reindexing ? '索引中...' : '重建索引' }}
+      </button>
     </div>
 
     <div v-if="loading" class="status-msg">搜索中...</div>
@@ -133,22 +194,26 @@ async function handleDelete(reg) {
     </div>
 
     <div v-else class="reg-list">
-      <div v-for="reg in regulations" :key="reg.id" class="reg-card">
-        <div class="card-main" @click="selectedReg = reg">
-          <div class="reg-header">
-            <h3>{{ reg.title }}</h3>
-            <span class="badge badge-info">{{ categoryLabels[reg.category] || reg.category }}</span>
-          </div>
-          <p class="reg-preview">
-            {{ reg.content?.slice(0, 200) }}{{ reg.content?.length > 200 ? '...' : '' }}
-          </p>
-          <div class="reg-footer">
-            <span v-if="reg.effective_date">生效日期: {{ reg.effective_date }}</span>
-          </div>
+      <div v-for="reg in regulations" :key="reg.id" class="reg-card" @click="selectedReg = reg">
+        <div class="reg-header">
+          <h3>{{ reg.title }}</h3>
+          <span class="badge badge-info">{{ categoryLabels[reg.category] || reg.category }}</span>
+          <span v-if="reg.is_vectorized" class="badge badge-success">已索引</span>
+          <span v-else class="badge badge-warning">未索引</span>
         </div>
-        <div v-if="authStore.isAdmin" class="card-actions">
-          <button class="btn btn-ghost btn-sm" @click.stop="openEditForm(reg)">编辑</button>
-          <button class="btn btn-ghost btn-sm btn-del" @click.stop="handleDelete(reg)">删除</button>
+        <p class="reg-preview">
+          {{ reg.content?.slice(0, 200) }}{{ reg.content?.length > 200 ? '...' : '' }}
+        </p>
+        <div class="reg-footer">
+          <span class="card-meta" v-if="reg.effective_date">生效: {{ reg.effective_date }}</span>
+          <span class="card-meta" v-else></span>
+          <div v-if="authStore.isAdmin" class="card-actions">
+            <button v-if="!reg.is_vectorized" class="act-btn" @click.stop="handleReindexOne(reg)">
+              索引
+            </button>
+            <button class="act-btn" @click.stop="openEditForm(reg)">编辑</button>
+            <button class="act-btn act-del" @click.stop="handleDeleteClick(reg)">删除</button>
+          </div>
         </div>
       </div>
     </div>
@@ -173,10 +238,7 @@ async function handleDelete(reg) {
               <button
                 v-if="authStore.isAdmin"
                 class="btn btn-secondary"
-                @click="
-                  selectedReg = null
-                  openEditForm(selectedReg)
-                "
+                @click="openEditFromDetail(selectedReg)"
               >
                 编辑
               </button>
@@ -187,46 +249,25 @@ async function handleDelete(reg) {
       </div>
     </teleport>
 
-    <!-- Form modal -->
-    <teleport to="body">
-      <div v-if="showForm" class="modal-overlay" @click.self="showForm = false">
-        <div class="modal-panel" style="max-width: 600px">
-          <h2 style="margin-bottom: var(--space-4)">{{ editingReg ? '编辑规章' : '新建规章' }}</h2>
-          <div class="form-group">
-            <label>标题</label>
-            <input v-model="formData.title" class="form-input" placeholder="请输入标题" />
-          </div>
-          <div class="form-group">
-            <label>分类</label>
-            <select v-model="formData.category" class="form-select">
-              <option v-for="c in categories.slice(1)" :key="c" :value="c">{{ categoryLabels[c] }}</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>生效日期</label>
-            <input v-model="formData.effective_date" type="date" class="form-input" />
-          </div>
-          <div class="form-group">
-            <label>内容</label>
-            <textarea
-              v-model="formData.content"
-              class="form-textarea"
-              rows="10"
-              placeholder="请输入规章内容"
-            ></textarea>
-          </div>
-          <div v-if="formError" class="status-msg error" style="margin-bottom: var(--space-3)">
-            {{ formError }}
-          </div>
-          <div class="modal-actions">
-            <button class="btn btn-secondary" @click="showForm = false">取消</button>
-            <button class="btn btn-primary" :disabled="formSaving" @click="handleSave">
-              {{ formSaving ? '保存中...' : '保存' }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </teleport>
+    <!-- Modals -->
+    <AdminFormModal
+      :show="showForm"
+      :title="editingReg ? '编辑规章' : '新建规章'"
+      :fields="formFields"
+      :initial-data="editingReg || {}"
+      :loading="formSaving"
+      :error="formError"
+      @close="showForm = false"
+      @save="handleSave"
+    />
+
+    <ConfirmDialog
+      :show="showDeleteConfirm"
+      title="删除确认"
+      :message="`确定要删除「${deletingReg?.title}」吗？此操作不可恢复。`"
+      @confirm="handleDeleteConfirm"
+      @cancel="showDeleteConfirm = false"
+    />
   </div>
 </template>
 
@@ -253,52 +294,34 @@ async function handleDelete(reg) {
   gap: var(--space-3);
 }
 
+/* Cards — identical to KnowledgeManageView */
 .reg-card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  display: flex;
+  padding: var(--space-5);
+  cursor: pointer;
   transition: box-shadow var(--transition-fast);
 }
 .reg-card:hover {
   box-shadow: var(--shadow-md);
 }
-.card-main {
-  flex: 1;
-  padding: var(--space-5);
-  cursor: pointer;
-}
-.card-actions {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  padding: var(--space-3) var(--space-4);
-  border-left: 1px solid var(--color-border);
-  background: var(--color-bg);
-  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
-}
-.btn-sm {
-  font-size: var(--text-xs);
-  padding: 4px 12px;
-}
-.btn-del {
-  color: var(--color-error);
-}
-.btn-del:hover {
-  background: var(--color-error-bg);
-}
 
 .reg-header {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   margin-bottom: var(--space-3);
+  flex-wrap: wrap;
 }
 .reg-header h3 {
   font-size: var(--text-base);
   font-weight: 600;
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .reg-preview {
@@ -306,10 +329,47 @@ async function handleDelete(reg) {
   color: var(--color-text-secondary);
   line-height: 1.6;
 }
+
 .reg-footer {
   margin-top: var(--space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+}
+.card-meta {
+  flex-shrink: 0;
+}
+
+/* Hover-reveal actions */
+.card-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.reg-card:hover .card-actions {
+  opacity: 1;
+}
+
+.act-btn {
+  padding: 2px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+.act-btn:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+.act-del:hover {
+  background: var(--color-error-bg);
+  color: var(--color-error);
 }
 
 .reg-content {
@@ -346,6 +406,23 @@ async function handleDelete(reg) {
     border-left: none;
     border-top: 1px solid var(--color-border);
     border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+}
+.btn-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 </style>

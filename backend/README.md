@@ -7,11 +7,11 @@
 | 层       | 技术                                                         |
 | -------- | ------------------------------------------------------------ |
 | 框架     | FastAPI + Uvicorn                                            |
-| LLM 编排 | LangChain + LangGraph (`create_react_agent`)                 |
+| LLM 编排 | LangChain + LangGraph (`create_agent`)                       |
 | LLM      | Ollama (`ChatOllama`, `OllamaEmbeddings`)                    |
 | 重排序   | `sentence-transformers` (`CrossEncoder`, bge-reranker-v2-m3) |
 | 向量库   | ChromaDB (4 个集合)                                          |
-| 关系库   | SQLite + SQLAlchemy async (10 张表)                          |
+| 关系库   | SQLite + SQLAlchemy async (11 张表)；支持 PostgreSQL/MySQL 切换 |
 | 认证     | JWT (HS256) + bcrypt                                         |
 | 文档     | PyPDF + BeautifulSoup                                        |
 
@@ -56,13 +56,16 @@ backend/
     │   ├── rag_service.py          # RAG 检索/嵌入/删除
     │   ├── reranker_service.py     # CrossEncoder 懒加载重排序
     │   ├── document_service.py     # PDF 提取/微信爬取/分块
-    │   ├── checkpoint_service.py   # MemorySaver 管理
+    │   ├── checkpoint_service.py   # AsyncSqliteSaver 管理 (支持 PostgreSQL 预留)
     │   ├── agent_executor.py       # AgentExecutor 抽象接口 (ABC)
     │   ├── agent_service.py        # Agent 门面
     │   ├── memory_store.py         # SQLite 持久化的 LangGraph BaseStore
     │   └── executors/
-    │       ├── react_executor.py   # LangGraphReactExecutor (create_react_agent)
+    │       ├── react_executor.py   # LangGraphReactExecutor (create_agent + AsyncSqliteSaver)
     │       └── custom_graph_executor.py  # 自定义 StateGraph 占位
+    ├── prompts/
+    │   ├── __init__.py             # CHAT_SYSTEM_PROMPT + TOOL_GUIDANCE 导出
+    │   └── chat_prompt.py          # 可配置的系统提示和工具指导
     ├── tools/
     │   ├── registry.py             # ToolRegistry (注册/获取/初始化)
     │   ├── book_search.py          # search_books
@@ -176,9 +179,10 @@ backend/
 
 ### Agent 执行器抽象
 - `AgentExecutor` (ABC) — 接口：`initialize()`, `run_stream()`, `get_state()`, `clear_state()`, `shutdown()`
-- `LangGraphReactExecutor` — 默认实现，使用 `create_react_agent` + `MemorySaver` + `LibraryMemoryStore`
+- `LangGraphReactExecutor` — 默认实现，使用 `create_agent` + `AsyncSqliteSaver` + `LibraryMemoryStore`
 - `CustomStateGraphExecutor` — 占位，`NotImplementedError`
 - 切换方式：`AgentService.set_executor_class(CustomStateGraphExecutor)`
+- Checkpoint 后端可通过 `CHECKPOINT_BACKEND` 环境变量切换 (`sqlite` / `postgres`)
 
 ### 长期记忆 (LibraryMemoryStore)
 实现 LangGraph `BaseStore`，SQLite 持久化。
@@ -195,10 +199,11 @@ Namespace 设计：
 ```
 
 ### 个性化系统提示构建
-`LangGraphReactExecutor._build_system_prompt()` 合并：
-1. 用户 ORM 字段 (院系/专业/年级/兴趣)
-2. `get_user_profile_text()` → 偏好标签 (含权重) + 借阅类别
-3. LibraryMemoryStore 持久上下文
+`LangGraphReactExecutor._build_user_context()` 合并：
+1. `CHAT_SYSTEM_PROMPT + TOOL_GUIDANCE` (从 `app/prompts/chat_prompt.py` 加载的可配置提示)
+2. 用户 ORM 字段 (院系/专业/年级/兴趣)
+3. `get_user_profile_text()` → 偏好标签 (含权重) + 借阅类别
+4. LibraryMemoryStore 持久上下文
 
 ### RAG 流程
 查询 → `OllamaEmbeddings` → ChromaDB 搜索 (top_k=5) → `CrossEncoder` 重排序 (top 3) → LLM 上下文
@@ -210,8 +215,8 @@ Namespace 设计：
 | 1 | `search_books` | 图书检索 (title/author/ISBN) | async |
 | 2 | `get_book_location` | 图书物理位置 | async |
 | 3 | `recommend_books` | 馆藏推荐 (类别/关键词) | async |
-| 4 | `search_knowledge_base` | 知识库 RAG 检索 | sync |
-| 5 | `query_regulations` | 规章查询 | async |
+| 4 | `search_knowledge_base` | 知识库 RAG 检索 | sync (线程池) |
+| 5 | `query_regulations` | 规章 RAG 检索 | sync (线程池) |
 | 6 | `remember_user_preference` | 记录偏好到长期记忆 | async |
 | 7 | `log_recommendation_feedback` | 推荐反馈记录 | async |
 | — | `search_books_online` | 在线搜索 (预留，未注册) | async |
@@ -225,6 +230,10 @@ Namespace 设计：
 | `EMBEDDING_MODEL` | `bge-m3` | 嵌入模型 |
 | `RERANKER_MODEL` | `BAAI/bge-reranker-v2-m3` | 重排序模型 |
 | `HF_ENDPOINT` | `https://hf-mirror.com` | HuggingFace 镜像 |
+| `DATABASE_URL` | `sqlite+aiosqlite:///../data/library.db` | 数据库连接（支持 PostgreSQL/MySQL） |
+| `CHECKPOINT_BACKEND` | `sqlite` | Checkpoint 后端 (`sqlite` 或 `postgres`) |
+| `DEEPSEEK_MODEL` | `deepseek-v4-flash` | DeepSeek 文档精炼模型 |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API 地址 |
 | `SECRET_KEY` | (硬编码) | JWT 密钥 — 生产环境必须覆盖 |
 | `CORS_ORIGINS` | `http://localhost:5173` | 跨域来源 |
 | `MAX_UPLOAD_SIZE_MB` | `50` | 上传大小限制 |
@@ -233,9 +242,10 @@ Namespace 设计：
 ## 注意事项
 
 - 无 `.env` 文件 — 配置从 `os.getenv()` 直接读取
-- ChromaDB 是同步 API — 在同步上下文中直接调用
-- 重排序模型懒加载 — 首次使用时下载
-- `MemorySaver` 是内存中的 — 服务器重启后状态丢失
-- `CHECKPOINT_DB_PATH` 为将来迁移到 `SqliteSaver` 预留
+- ChromaDB 是同步 API — sync 工具在 LangGraph 线程池中执行，切勿在 `async def` 工具中直接调用
+- 重排序模型懒加载 — 首次使用时下载，使用 `threading.Event` 确保线程安全等待
+- `AsyncSqliteSaver` 持久化到 `data/checkpoints.db` — 服务器重启后状态保留
+- 数据库迁移就绪 — 设置 `DATABASE_URL` 即可切换到 PostgreSQL/MySQL
+- Checkpoint 迁移就绪 — 设置 `CHECKPOINT_BACKEND=postgres` (需先安装 `langgraph-checkpoint-postgres`)
 - 登录端口使用 `OAuth2PasswordRequestForm` (multipart/form-data)，不是 JSON
-```
+- `keep_context` schema 默认值为 `False`（每次对话独立），前端可通过开关覆盖

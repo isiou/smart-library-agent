@@ -1,7 +1,10 @@
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 
 from app.services.agent_executor import AgentExecutor
 from app.services.executors.react_executor import LangGraphReactExecutor
+
 
 class AgentService:
     """Facade for agent execution.
@@ -12,6 +15,7 @@ class AgentService:
 
     _executor: AgentExecutor | None = None
     _executor_class: type[AgentExecutor] = LangGraphReactExecutor
+    _init_lock = asyncio.Lock()
 
     @classmethod
     def set_executor_class(cls, executor_class: type[AgentExecutor]) -> None:
@@ -21,25 +25,23 @@ class AgentService:
             AgentService.set_executor_class(CustomStateGraphExecutor)
         """
         if cls._executor is not None:
-            import asyncio
-
-            try:
-                asyncio.get_running_loop().create_task(cls._executor.shutdown())
-            except RuntimeError:
-                pass
+            with contextlib.suppress(RuntimeError):
+                asyncio.ensure_future(cls._executor.shutdown())
         cls._executor_class = executor_class
         cls._executor = None
 
     @classmethod
     async def _get_executor(cls) -> AgentExecutor:
         if cls._executor is None:
-            cls._executor = cls._executor_class()
-            await cls._executor.initialize()
+            async with cls._init_lock:
+                if cls._executor is None:
+                    cls._executor = cls._executor_class()
+                    await cls._executor.initialize()
         return cls._executor
 
     @classmethod
     async def run_stream(
-        cls, messages: list[dict], user=None, session_id: str = None, keep_context: bool = False
+        cls, messages: list[dict], user=None, session_id: str | None = None, keep_context: bool = False
     ) -> AsyncIterator[dict]:
         """Execute agent and stream events.
 

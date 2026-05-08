@@ -11,6 +11,8 @@ from app.schemas.regulation import (
     RegulationSearchResult,
     RegulationUpdate,
 )
+from app.services.document_service import DocumentService
+from app.services.rag_service import RAGService
 from app.utils.auth import get_current_user, require_admin
 
 router = APIRouter(prefix="/api/v1/regulations", tags=["regulations"])
@@ -79,6 +81,30 @@ async def create_regulation(
     session.add(regulation)
     await session.commit()
     await session.refresh(regulation)
+
+    # Vectorize to ChromaDB regulations collection
+    try:
+        import asyncio
+
+        chunks = await asyncio.to_thread(DocumentService.chunk_document, body.content)
+        metadatas = [
+            {
+                "entry_id": str(regulation.id),
+                "chunk_index": i,
+                "total_chunks": len(chunks),
+                "source": "manual",
+                "category": body.category,
+            }
+            for i in range(len(chunks))
+        ]
+        await asyncio.to_thread(RAGService.embed_and_store, chunks, metadatas, body.title, "regulations")
+        regulation.is_vectorized = True
+        await session.commit()
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).warning("Failed to vectorize regulation %s", regulation.id)
+
     return RegulationResponse.model_validate(regulation)
 
 
@@ -106,6 +132,33 @@ async def update_regulation(
 
     await session.commit()
     await session.refresh(regulation)
+
+    # Re-vectorize: delete old, insert new
+    try:
+        import asyncio
+
+        await asyncio.to_thread(RAGService.delete_from_collection, regulation_id, "regulations")
+        chunks = await asyncio.to_thread(DocumentService.chunk_document, regulation.content)
+        metadatas = [
+            {
+                "entry_id": str(regulation.id),
+                "chunk_index": i,
+                "total_chunks": len(chunks),
+                "source": "manual",
+                "category": regulation.category,
+            }
+            for i in range(len(chunks))
+        ]
+        await asyncio.to_thread(
+            RAGService.embed_and_store, chunks, metadatas, regulation.title, "regulations"
+        )
+        regulation.is_vectorized = True
+        await session.commit()
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).warning("Failed to re-vectorize regulation %s", regulation.id)
+
     return RegulationResponse.model_validate(regulation)
 
 
@@ -122,4 +175,98 @@ async def delete_regulation(
         raise HTTPException(status_code=404, detail="Regulation not found")
     await session.delete(regulation)
     await session.commit()
+
+    # Remove from ChromaDB
+    try:
+        import asyncio
+
+        await asyncio.to_thread(RAGService.delete_from_collection, regulation_id, "regulations")
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).warning("Failed to delete regulation %s from ChromaDB", regulation_id)
+
     return {"deleted": True}
+
+
+@router.post("/{regulation_id}/reindex")
+async def reindex_regulation(
+    regulation_id: int,
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """重建单条规章的向量索引（仅管理员）。"""
+    import asyncio
+    import logging
+
+    logger = logging.getLogger(__name__)
+    result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
+    reg = result.scalar_one_or_none()
+    if not reg:
+        raise HTTPException(status_code=404, detail="Regulation not found")
+    if not reg.content.strip():
+        raise HTTPException(status_code=400, detail="Regulation content is empty")
+
+    try:
+        await asyncio.to_thread(RAGService.delete_from_collection, regulation_id, "regulations")
+        chunks = await asyncio.to_thread(DocumentService.chunk_document, reg.content)
+        metadatas = [
+            {
+                "entry_id": str(reg.id),
+                "chunk_index": i,
+                "total_chunks": len(chunks),
+                "source": "manual",
+                "category": reg.category,
+            }
+            for i in range(len(chunks))
+        ]
+        await asyncio.to_thread(RAGService.embed_and_store, chunks, metadatas, reg.title, "regulations")
+        reg.is_vectorized = True
+        await session.commit()
+    except Exception as e:
+        logger.warning("Failed to reindex regulation %s: %s", reg.id, e)
+        raise HTTPException(status_code=500, detail=f"Reindex failed: {e}") from e
+
+    return {"status": "indexed", "regulation_id": regulation_id}
+
+
+@router.post("/reindex-all")
+async def reindex_regulations(
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """重建所有规章制度的向量索引（仅管理员）。"""
+    import asyncio
+    import logging
+
+    logger = logging.getLogger(__name__)
+    result = await session.execute(select(Regulation))
+    regulations = result.scalars().all()
+
+    indexed = 0
+    errors = 0
+    for reg in regulations:
+        if not reg.content.strip():
+            continue
+        try:
+            await asyncio.to_thread(RAGService.delete_from_collection, reg.id, "regulations")
+            chunks = await asyncio.to_thread(DocumentService.chunk_document, reg.content)
+            metadatas = [
+                {
+                    "entry_id": str(reg.id),
+                    "chunk_index": i,
+                    "total_chunks": len(chunks),
+                    "source": "manual",
+                    "category": reg.category,
+                }
+                for i in range(len(chunks))
+            ]
+            await asyncio.to_thread(RAGService.embed_and_store, chunks, metadatas, reg.title, "regulations")
+            reg.is_vectorized = True
+            indexed += 1
+        except Exception as e:
+            logger.warning("Failed to reindex regulation %s: %s", reg.id, e)
+            errors += 1
+
+    await session.commit()
+    return {"total": len(regulations), "indexed": indexed, "errors": errors}

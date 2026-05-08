@@ -317,6 +317,12 @@ button:focus-visible {
   color: var(--color-error);
 }
 
+/* ---- Utility: Small button variant ---- */
+.btn-sm {
+  padding: 4px 12px;
+  font-size: var(--text-xs);
+}
+
 /* ---- Utility: Status badges ---- */
 .badge {
   display: inline-flex;

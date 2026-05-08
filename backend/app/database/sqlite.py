@@ -1,9 +1,8 @@
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.config import SQLITE_DB_PATH
+from app.config import DATABASE_URL
 
-# 创建异步数据库引擎
-engine = create_async_engine(f"sqlite+aiosqlite:///{SQLITE_DB_PATH}", echo=False)
+engine = create_async_engine(DATABASE_URL, echo=False)
 
 async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
@@ -18,6 +17,9 @@ async def _run_migrations(conn):
         await conn.execute(text("ALTER TABLE users ADD COLUMN major VARCHAR(100)"))
     if "grade" not in users_cols:
         await conn.execute(text("ALTER TABLE users ADD COLUMN grade VARCHAR(20)"))
+    regs_cols = {c["name"] for c in await conn.run_sync(lambda c: inspector.get_columns("regulations"))}
+    if "is_vectorized" not in regs_cols:
+        await conn.execute(text("ALTER TABLE regulations ADD COLUMN is_vectorized BOOLEAN DEFAULT 0"))
 
 
 # 数据库初始化和关闭函数
