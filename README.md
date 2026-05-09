@@ -12,7 +12,7 @@
 | 后端框架 | FastAPI + Uvicorn（Python async）    |
 | LLM 编排 | LangChain + LangGraph（ReAct Agent） |
 | 向量库   | ChromaDB（嵌入式持久化）             |
-| 业务库   | SQLite + SQLAlchemy async（10 张表） |
+| 业务库   | SQLite + SQLAlchemy async（11 张表） |
 | 认证     | JWT (HS256) + bcrypt                 |
 | 前端框架 | Vue 3 + Vite + Pinia + Vue Router    |
 | Python   | 3.12+                                |
@@ -51,69 +51,52 @@ npm install && npm run dev
 ### 智能对话（核心）
 
 - 自然语言图书检索、规章查询、借阅咨询
-- **8 个工具**：偏好画像、图书搜索、位置查询、推荐、知识库 RAG、规章查询、偏好记忆、推荐反馈
+- **11 个工具**：时间查询、偏好画像、图书搜索、图书详情、位置查询、馆内推荐、知识库 RAG、规章查询、联网搜索、偏好记忆、推荐反馈
 - **SSE 流式输出**，实时展示 LLM 思考过程和工具调用
 - **长期记忆**：跨会话持久化用户画像、偏好标签（带权重）、借阅历史
-- **上下文开关**：可保留或刷新单会话内的对话历史
+- **游客模式**：未登录可浏览图书、规章，进行对话（不持久化）
 
 ### 个性化推荐
 
-- 结合院系/专业/借阅记录/偏好标签生成个性化推荐关键词
-- 推荐结果可点击"感兴趣"/"不感兴趣"反馈
-- 反馈自动更新长期记忆权重
-
-### 知识库（管理员）
-
-- 创建/编辑/删除条目，PDF 上传自动向量化，微信公众号文章导入
-- 向量索引管理
+- 结合院系/专业/借阅记录/偏好标签，自动生成个性化推荐关键词
+- 推荐 → 兴趣 → 详情展开 → 反馈记录的完整链路
+- 同作者书、同类别书的深度探索
 
 ### 图书检索 & 规章管理
 
 - 多字段搜索（书名/作者/ISBN/分类）+ 物理位置
-- 管理员可增删改规章制度
+- 管理员可增删改图书和规章制度
 
-### 管理仪表盘（管理员）：系统统计概览
+### 借阅管理
 
-## 项目结构
+- 个人借阅记录查看
+- 管理员可管理全部借阅记录、确认归还
 
-```
-ai-library-ollama/
-├── backend/
-│   ├── app/
-│   │   ├── main.py              # FastAPI + lifespan
-│   │   ├── config.py            # 配置常量
-│   │   ├── database/            # models, sqlite, chroma
-│   │   ├── routers/             # 8 个路由模块（29 个端点）
-│   │   ├── services/            # Agent, RAG, Memory, Checkpoint...
-│   │   │   └── executors/       # AgentExecutor ABC + 实现
-│   │   ├── tools/               # 8 个 LangChain @tool
-│   │   ├── schemas/             # Pydantic v2 模型
-│   │   └── utils/               # Auth, Chunker, SSE
-│   ├── seed_data.py
-│   └── requirements.txt
-├── frontend/
-│   └── src/
-│       ├── views/               # 6 个页面
-│       ├── components/          # layout/chat/common/knowledge
-│       ├── stores/              # 4 个 Pinia Store
-│       ├── api/                 # 7 个 API 模块
-│       └── router/              # 路由 + 守卫
-├── CLAUDE.md                    # AI 助手指南
-└── README.md
-```
+### 知识库（管理员）
+
+- 创建/编辑/删除条目，PDF 上传自动向量化，微信公众号文章导入
+- DeepSeek 精炼 + 向量索引管理
+
+### 管理仪表盘（管理员）
+
+- 概览统计（图书/规章/知识/借阅/用户/会话）
+- 图书管理（CRUD）
+- 用户管理（CRUD + 重置密码）
+- 借阅管理（全部记录 + 归还）
 
 ## API 端点一览
 
-| 前缀                  | 端点数量 | 认证 | Admin  |
-| --------------------- | -------- | ---- | ------ |
-| `/api/v1/health`      | 1        | 否   | —      |
-| `/api/v1/auth`        | 1        | 否   | —      |
-| `/api/v1/chat`        | 6        | 是   | —      |
-| `/api/v1/books`       | 3        | 是   | —      |
-| `/api/v1/regulations` | 5        | 是   | CUD 需 |
-| `/api/v1/knowledge`   | 8        | 是   | CUD 需 |
-| `/api/v1/admin`       | 1        | 是   | 是     |
-| `/api/v1/memory`      | 7        | 是   | —      |
+| 前缀                  | 端点数量 | 认证             | Admin  |
+| --------------------- | -------- | ---------------- | ------ |
+| `/api/v1/health`      | 1        | 否               | —      |
+| `/api/v1/auth`        | 1        | 否               | —      |
+| `/api/v1/chat`        | 6        | 可选（游客）     | —      |
+| `/api/v1/books`       | 3        | 可选（游客）     | —      |
+| `/api/v1/regulations` | 5        | GET 可选，CUD 需 | CUD 需 |
+| `/api/v1/borrowing`   | 1        | 是               | —      |
+| `/api/v1/knowledge`   | 8        | GET 可选，CUD 需 | CUD 需 |
+| `/api/v1/memory`      | 7        | 是               | —      |
+| `/api/v1/admin`       | 11       | 是               | 是     |
 
 Swagger 文档：`http://localhost:8000/docs`
 
@@ -124,10 +107,12 @@ Swagger 文档：`http://localhost:8000/docs`
 | `OLLAMA_BASE_URL`    | `http://localhost:11434`       | Ollama 服务地址                           |
 | `CHAT_MODEL`         | `qwen3.5:4b`                   | LLM 对话模型                              |
 | `EMBEDDING_MODEL`    | `bge-m3`                       | 嵌入模型                                  |
+| `LLM_TEMPERATURE`    | `0.7`                          | LLM 温度参数                              |
 | `SECRET_KEY`         | (内置)                         | JWT 签名密钥（生产环境必须覆盖）          |
 | `CORS_ORIGINS`       | `http://localhost:5173`        | 前端跨域来源                              |
 | `DATABASE_URL`       | `sqlite+aiosqlite:///../data/` | 数据库连接（支持 PostgreSQL/MySQL 切换）  |
 | `CHECKPOINT_BACKEND` | `sqlite`                       | Checkpoint 后端（`sqlite` 或 `postgres`） |
+| `SEARXNG_BASE_URL`   | `http://localhost:8080`        | SearXNG 联网搜索地址                      |
 | `DEEPSEEK_MODEL`     | `deepseek-v4-flash`            | DeepSeek 文档精炼模型                     |
 | `DEEPSEEK_BASE_URL`  | `https://api.deepseek.com`     | DeepSeek API 地址                         |
 | `HF_ENDPOINT`        | `https://hf-mirror.com`        | HuggingFace 镜像站                        |
@@ -135,11 +120,11 @@ Swagger 文档：`http://localhost:8000/docs`
 
 ## 权限矩阵
 
-| 角色   | 可见页面                     | 权限                                      |
-| ------ | ---------------------------- | ----------------------------------------- |
-| 未登录 | 登录页                       | 仅登录                                    |
-| 学生   | 智能对话、图书检索、规章查询 | 查看 + 对话                               |
-| 管理员 | 全部 5 页                    | 全部操作（含知识库/规章增删改、系统统计） |
+| 角色   | 可见页面                               | 权限                                         |
+| ------ | -------------------------------------- | -------------------------------------------- |
+| 游客   | 智能对话、图书检索、规章查询（3 页）   | 浏览和对话，不持久化                         |
+| 学生   | 智能对话、图书检索、规章查询、借阅记录 | 查看 + 对话 + 个性化                         |
+| 管理员 | 全部 7 页                              | 全部操作（含知识库/规章/图书/用户/借阅管理） |
 
 ## 部署
 
@@ -151,5 +136,37 @@ Swagger 文档：`http://localhost:8000/docs`
 - Nginx 反向代理配置
 - systemd 服务配置
 - 备份与故障排查
+
+## 项目结构
+
+```
+ai-library-ollama/
+├── backend/
+│   ├── app/
+│   │   ├── main.py              # FastAPI + lifespan
+│   │   ├── config.py            # 配置常量
+│   │   ├── database/            # models, sqlite, chroma
+│   │   ├── routers/             # 9 个路由模块（36 个端点）
+│   │   ├── services/            # Agent, RAG, Memory, Checkpoint...
+│   │   │   └── executors/       # AgentExecutor ABC + 实现
+│   │   ├── prompts/             # 系统提示 + 工具指导 + 文档精炼提示
+│   │   ├── tools/               # 11 个 LangChain @tool
+│   │   ├── schemas/             # Pydantic v2 模型
+│   │   └── utils/               # Auth, Chunker, SSE, Context
+│   ├── seed_data.py
+│   └── requirements.txt
+├── frontend/
+│   └── src/
+│       ├── views/               # 7 个页面
+│       ├── components/          # layout/chat/common/knowledge
+│       ├── stores/              # 5 个 Pinia Store
+│       ├── api/                 # 8 个 API 模块
+│       └── router/              # 路由 + 守卫
+├── .env.example                 # 环境变量模板
+├── deploy.sh / deploy.ps1       # 部署脚本
+├── DEPLOY.md                    # 部署文档
+├── CLAUDE.md                    # AI 助手指南
+└── README.md
+```
 
 详细文档见 `backend/README.md`、`frontend/README.md` 和 `DEPLOY.md`。

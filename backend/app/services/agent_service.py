@@ -31,8 +31,6 @@ class AgentService:
 
     @classmethod
     async def _get_executor(cls) -> AgentExecutor:
-        if cls._executor is not None:
-            return cls._executor
         async with cls._init_lock:
             if cls._executor is not None:
                 return cls._executor

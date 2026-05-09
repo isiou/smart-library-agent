@@ -24,9 +24,6 @@ class CheckpointService:
     @classmethod
     async def get_saver(cls):
         """Return the shared async checkpointer, initializing if needed."""
-        if cls._saver is not None:
-            return cls._saver
-
         async with cls._init_lock:
             if cls._saver is not None:
                 return cls._saver
@@ -37,16 +34,23 @@ class CheckpointService:
                     "Install langgraph-checkpoint-postgres and set CHECKPOINT_DB_URI."
                 )
 
-            # SQLite backend (default)
             import aiosqlite
             from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
             db_dir = os.path.dirname(CHECKPOINT_DB_PATH)
             if db_dir:
                 os.makedirs(db_dir, exist_ok=True)
-            cls._conn = await aiosqlite.connect(CHECKPOINT_DB_PATH)
-            cls._saver = AsyncSqliteSaver(cls._conn)
-            await cls._saver.setup()
+
+            conn = await aiosqlite.connect(CHECKPOINT_DB_PATH)
+            try:
+                saver = AsyncSqliteSaver(conn)
+                await saver.setup()
+            except Exception:
+                await conn.close()
+                raise
+
+            cls._conn = conn
+            cls._saver = saver
             logger.info("AsyncSqliteSaver initialized at %s", CHECKPOINT_DB_PATH)
             return cls._saver
 

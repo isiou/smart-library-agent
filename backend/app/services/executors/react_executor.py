@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from typing import override
@@ -21,6 +22,7 @@ class LangGraphReactExecutor(AgentExecutor):
     def __init__(self):
         self._agent = None
         self._store: LibraryMemoryStore | None = None
+        self._init_lock = asyncio.Lock()
 
     @override
     async def initialize(self) -> None:
@@ -36,6 +38,14 @@ class LangGraphReactExecutor(AgentExecutor):
             store=self._store,
         )
 
+    async def _ensure_initialized(self) -> None:
+        if self._agent is not None:
+            return
+        async with self._init_lock:
+            if self._agent is not None:
+                return
+            await self.initialize()
+
     @override
     async def run_stream(
         self,
@@ -45,8 +55,7 @@ class LangGraphReactExecutor(AgentExecutor):
         history: list[dict],
         keep_context: bool = False,
     ) -> AsyncIterator[dict]:
-        if self._agent is None:
-            await self.initialize()
+        await self._ensure_initialized()
 
         user_context = await self._build_user_context(user)
 
@@ -65,61 +74,62 @@ class LangGraphReactExecutor(AgentExecutor):
 
         full_response = ""
         try:
-            async for event in self._agent.astream_events(
-                {"messages": lc_messages},
-                config=config,
-                version="v2",
-            ):
-                kind = event.get("event", "")
+            async with asyncio.timeout(120):
+                async for event in self._agent.astream_events(
+                    {"messages": lc_messages},
+                    config=config,
+                    version="v2",
+                ):
+                    kind = event.get("event", "")
 
-                if kind == "on_tool_start":
-                    tool_name = event.get("name", "")
-                    tool_input = event.get("data", {}).get("input", {})
-                    yield {
-                        "type": "tool_call",
-                        "data": {
-                            "tool": tool_name,
-                            "args": tool_input,
-                            "status": "running",
-                        },
-                    }
+                    if kind == "on_tool_start":
+                        tool_name = event.get("name", "")
+                        tool_input = event.get("data", {}).get("input", {})
+                        yield {
+                            "type": "tool_call",
+                            "data": {
+                                "tool": tool_name,
+                                "args": tool_input,
+                                "status": "running",
+                            },
+                        }
 
-                elif kind == "on_tool_end":
-                    tool_name = event.get("name", "")
-                    output = event.get("data", {}).get("output", "")
-                    result_str = (
-                        str(output.content)
-                        if hasattr(output, "content")
-                        else str(output)
-                    )
-                    yield {
-                        "type": "tool_result",
-                        "data": {
-                            "tool": tool_name,
-                            "content": result_str,
-                        },
-                    }
+                    elif kind == "on_tool_end":
+                        tool_name = event.get("name", "")
+                        output = event.get("data", {}).get("output", "")
+                        result_str = (
+                            str(output.content)
+                            if hasattr(output, "content")
+                            else str(output)
+                        )
+                        yield {
+                            "type": "tool_result",
+                            "data": {
+                                "tool": tool_name,
+                                "content": result_str,
+                            },
+                        }
 
-                elif kind == "on_tool_error":
-                    tool_name = event.get("name", "")
-                    error_msg = str(
-                        event.get("data", {}).get("error", "Unknown tool error")
-                    )
-                    yield {
-                        "type": "tool_result",
-                        "data": {
-                            "tool": tool_name,
-                            "content": f"Error: {error_msg}",
-                        },
-                    }
+                    elif kind == "on_tool_error":
+                        tool_name = event.get("name", "")
+                        error_msg = str(
+                            event.get("data", {}).get("error", "Unknown tool error")
+                        )
+                        yield {
+                            "type": "tool_result",
+                            "data": {
+                                "tool": tool_name,
+                                "content": f"Error: {error_msg}",
+                            },
+                        }
 
-                elif kind == "on_chat_model_stream":
-                    chunk = event.get("data", {}).get("chunk", None)
-                    if chunk and hasattr(chunk, "content") and chunk.content:
-                        token = chunk.content
-                        if isinstance(token, str) and token:
-                            full_response += token
-                            yield {"type": "token", "data": {"text": token}}
+                    elif kind == "on_chat_model_stream":
+                        chunk = event.get("data", {}).get("chunk", None)
+                        if chunk and hasattr(chunk, "content") and chunk.content:
+                            token = chunk.content
+                            if isinstance(token, str) and token:
+                                full_response += token
+                                yield {"type": "token", "data": {"text": token}}
 
         except Exception as e:
             yield {"type": "error", "data": {"detail": str(e)}}
@@ -174,8 +184,7 @@ class LangGraphReactExecutor(AgentExecutor):
 
     @override
     async def get_state(self, session_id: str) -> dict | None:
-        if self._agent is None:
-            return None
+        await self._ensure_initialized()
         state = await self._agent.aget_state(
             {"configurable": {"thread_id": session_id}}
         )
@@ -184,8 +193,7 @@ class LangGraphReactExecutor(AgentExecutor):
     @override
     async def clear_state(self, session_id: str) -> None:
         """Clear conversation state for a session."""
-        if self._agent is None:
-            return
+        await self._ensure_initialized()
         try:
             checkpointer = await CheckpointService.get_saver()
             await checkpointer.adelete_thread(session_id)
