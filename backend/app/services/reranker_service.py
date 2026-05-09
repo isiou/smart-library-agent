@@ -45,7 +45,9 @@ class RerankerService:
             cls._ready.set()
 
     @classmethod
-    def rerank(cls, query: str, documents: list[str], top_k: int = 3) -> list[tuple[str, float]]:
+    def rerank(
+        cls, query: str, documents: list[str], top_k: int = 3
+    ) -> list[tuple[str, float]]:
         scored = cls.rerank_with_indices(query, documents, top_k)
         return [(doc, score) for doc, score, _ in scored]
 

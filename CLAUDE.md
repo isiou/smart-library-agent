@@ -16,7 +16,7 @@ cd frontend && npm run format   # Format with Prettier
 
 # Deployment (see DEPLOY.md for full guide)
 .\deploy.ps1 -Mode prod         # Windows production deploy
-bash backend/deploy.sh prod     # Linux production deploy
+bash deploy.sh prod             # Linux production deploy
 
 # Prerequisites
 ollama pull qwen3.5:4b          # Chat model

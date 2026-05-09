@@ -1,23 +1,23 @@
-from langchain_core.tools import StructuredTool
-
+from langchain_core.tools import BaseTool
 
 class ToolRegistry:
-    _tools: dict[str, StructuredTool] = {}
+    _tools: dict[str, BaseTool] = {}
 
     @classmethod
-    def register(cls, tool: StructuredTool):
+    def register(cls, tool: BaseTool):
         cls._tools[tool.name] = tool
 
     @classmethod
-    def get_all(cls) -> list[StructuredTool]:
+    def get_all(cls) -> list[BaseTool]:
         return list(cls._tools.values())
 
     @classmethod
-    def get_by_name(cls, name: str) -> StructuredTool | None:
+    def get_by_name(cls, name: str) -> BaseTool | None:
         return cls._tools.get(name)
 
     @classmethod
     def initialize_defaults(cls):
+        from app.tools.book_detail import book_detail_tool
         from app.tools.book_location import book_location_tool
         from app.tools.book_recommend import book_recommend_tool
         from app.tools.book_search import book_search_tool
@@ -33,6 +33,7 @@ class ToolRegistry:
 
         cls.register(get_current_datetime_tool)
         cls.register(book_search_tool)
+        cls.register(book_detail_tool)
         cls.register(book_location_tool)
         cls.register(regulation_query_tool)
         cls.register(book_recommend_tool)

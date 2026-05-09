@@ -1,8 +1,17 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import * as chatApi from '../api/chat'
+import { useAuthStore } from './auth'
+
+let _guestId = ''
+
+function _guestSessionId() {
+  if (!_guestId) _guestId = 'guest-' + crypto.randomUUID()
+  return _guestId
+}
 
 export const useChatStore = defineStore('chat', () => {
+  const authStore = useAuthStore()
   const sessions = ref([])
   const currentSessionId = ref(null)
   const messages = ref({})
@@ -43,6 +52,12 @@ export const useChatStore = defineStore('chat', () => {
   )
 
   async function createSession() {
+    if (!authStore.isAuthenticated) {
+      const id = _guestSessionId()
+      currentSessionId.value = id
+      messages.value[id] = []
+      return { id }
+    }
     const session = await chatApi.createSession()
     sessions.value.unshift(session)
     currentSessionId.value = session.id
@@ -51,18 +66,22 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function loadSessions() {
+    if (!authStore.isAuthenticated) return
     sessions.value = await chatApi.listSessions()
   }
 
   async function loadHistory(sessionId) {
     currentSessionId.value = sessionId
+    if (!authStore.isAuthenticated) return
     if (!messages.value[sessionId]) {
       messages.value[sessionId] = await chatApi.getMessages(sessionId)
     }
   }
 
   async function deleteSession(sessionId) {
-    await chatApi.deleteSession(sessionId)
+    if (authStore.isAuthenticated) {
+      await chatApi.deleteSession(sessionId)
+    }
     sessions.value = sessions.value.filter((s) => s.id !== sessionId)
     delete messages.value[sessionId]
     delete streamStates.value[sessionId]
@@ -77,13 +96,16 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function deleteAllSessions() {
-    await chatApi.deleteAllSessions()
+    if (authStore.isAuthenticated) {
+      await chatApi.deleteAllSessions()
+    }
     sessions.value = []
     messages.value = {}
     streamStates.value = {}
     currentSessionId.value = null
     isStreaming.value = false
     streamingSessionId.value = null
+    _guestId = ''
   }
 
   function clearStream() {

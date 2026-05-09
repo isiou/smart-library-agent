@@ -7,10 +7,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import ChatMessage, ChatSession, RecommendationRecord, User
 from app.database.sqlite import get_session
-from app.schemas.chat import MessageRequest, MessageResponse, SessionCreate, SessionResponse
+from app.schemas.chat import (
+    MessageRequest,
+    MessageResponse,
+    SessionCreate,
+    SessionResponse,
+)
 from app.services.agent_service import AgentService
 from app.services.memory_store import upsert_preference_tag
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_user, get_optional_user
 from app.utils.context import current_user_id
 from app.utils.sse import sse_event
 
@@ -64,7 +69,9 @@ async def delete_session(
     current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
+        select(ChatSession).where(
+            ChatSession.id == session_id, ChatSession.user_id == current_user.id
+        )
     )
     chat_session = result.scalar_one_or_none()
     if not chat_session:
@@ -79,7 +86,9 @@ async def delete_all_sessions(
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(ChatSession).where(ChatSession.user_id == current_user.id))
+    result = await db.execute(
+        select(ChatSession).where(ChatSession.user_id == current_user.id)
+    )
     sessions = result.scalars().all()
     for s in sessions:
         await db.delete(s)
@@ -97,29 +106,41 @@ async def delete_all_sessions(
 async def send_message(
     body: MessageRequest,
     db: AsyncSession = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User | None = Depends(get_optional_user),
 ):
-    result = await db.execute(
-        select(ChatSession).where(ChatSession.id == body.session_id, ChatSession.user_id == current_user.id)
-    )
-    chat_session = result.scalar_one_or_none()
-    if not chat_session:
-        raise HTTPException(status_code=404, detail="Session not found")
+    is_guest = current_user is None
 
-    user_msg = ChatMessage(session_id=body.session_id, role="user", content=body.content)
-    db.add(user_msg)
+    if not is_guest:
+        result = await db.execute(
+            select(ChatSession).where(
+                ChatSession.id == body.session_id,
+                ChatSession.user_id == current_user.id,
+            )
+        )
+        chat_session = result.scalar_one_or_none()
+        if not chat_session:
+            raise HTTPException(status_code=404, detail="Session not found")
 
-    chat_session.updated_at = func.now()
-    if not chat_session.title:
-        chat_session.title = body.content[:50]
+        user_msg = ChatMessage(
+            session_id=body.session_id, role="user", content=body.content
+        )
+        db.add(user_msg)
 
-    await db.commit()
+        chat_session.updated_at = func.now()
+        if not chat_session.title:
+            chat_session.title = body.content.strip()[:50]
 
-    messages_result = await db.execute(
-        select(ChatMessage).where(ChatMessage.session_id == body.session_id).order_by(ChatMessage.created_at)
-    )
-    history = messages_result.scalars().all()
-    chat_history = [{"role": m.role, "content": m.content} for m in history]
+        await db.commit()
+
+        messages_result = await db.execute(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == body.session_id)
+            .order_by(ChatMessage.created_at)
+        )
+        history = messages_result.scalars().all()
+        chat_history = [{"role": m.role, "content": m.content} for m in history]
+    else:
+        chat_history = [{"role": "user", "content": body.content}]
 
     async def generate():
         yield sse_event("metadata", {"session_id": body.session_id})
@@ -129,10 +150,14 @@ async def send_message(
         retrieved_docs = None
         memory_events = []  # Track memory tool calls for persistence
 
-        token = current_user_id.set(current_user.id)
+        uid = current_user.id if current_user else None
+        token = current_user_id.set(uid)
         try:
             async for event in AgentService.run_stream(
-                chat_history, user=current_user, session_id=body.session_id, keep_context=body.keep_context
+                chat_history,
+                user=current_user,
+                session_id=body.session_id,
+                keep_context=body.keep_context,
             ):
                 etype = event.get("type", "")
                 data = event.get("data", {})
@@ -147,12 +172,19 @@ async def send_message(
                     # Capture structured args for memory tools
                     tool_name = data.get("tool", "")
                     tool_args = data.get("args", {})
-                    if tool_name in ("remember_user_preference", "log_recommendation_feedback"):
-                        memory_events.append({"tool": tool_name, "result": "", "args": tool_args})
+                    if tool_name in (
+                        "remember_user_preference",
+                        "log_recommendation_feedback",
+                    ):
+                        memory_events.append(
+                            {"tool": tool_name, "result": "", "args": tool_args}
+                        )
                     yield sse_event("tool_call", data)
                 elif etype == "tool_result":
                     tool_name = data.get("tool", "")
-                    tools_used = (tools_used or "") + f"\n[{tool_name}]\n{data.get('content', '')}"
+                    tools_used = (
+                        tools_used or ""
+                    ) + f"\n[{tool_name}]\n{data.get('content', '')}"
                     if tool_name == "search_knowledge_base":
                         retrieved_docs = data.get("content")
                     yield sse_event("tool_result", data)
@@ -168,28 +200,38 @@ async def send_message(
             current_user_id.reset(token)
 
         # Persist memory events, clear checkpoint, save assistant message
-        try:
-            await _persist_memory_events(current_user.id, memory_events, body.content, db)
-
-            import contextlib
-
-            with contextlib.suppress(Exception):
-                await AgentService.clear_session_state(body.session_id)
-
-            assistant_msg = ChatMessage(
-                session_id=body.session_id,
-                role="assistant",
-                content=full_response,
-                tools_used=tools_used,
-                retrieved_docs=retrieved_docs,
-            )
-            db.add(assistant_msg)
-            await db.commit()
-
+        if is_guest:
             yield sse_event("done", {"full_response": full_response})
-        except Exception as e:
-            logger.exception("Post-stream persistence failed for session %s", body.session_id)
-            yield sse_event("error", {"detail": "Response generated but persistence failed: " + str(e)})
+        else:
+            try:
+                await _persist_memory_events(
+                    current_user.id, memory_events, body.content, db
+                )
+
+                import contextlib
+
+                with contextlib.suppress(Exception):
+                    await AgentService.clear_session_state(body.session_id)
+
+                assistant_msg = ChatMessage(
+                    session_id=body.session_id,
+                    role="assistant",
+                    content=full_response,
+                    tools_used=tools_used,
+                    retrieved_docs=retrieved_docs,
+                )
+                db.add(assistant_msg)
+                await db.commit()
+
+                yield sse_event("done", {"full_response": full_response})
+            except Exception as e:
+                logger.exception(
+                    "Post-stream persistence failed for session %s", body.session_id
+                )
+                yield sse_event(
+                    "error",
+                    {"detail": "Response generated but persistence failed: " + str(e)},
+                )
 
     return StreamingResponse(
         generate(),
@@ -211,14 +253,18 @@ async def get_messages(
     """Get message history for a session. Requires authentication and session ownership."""
     # Verify session belongs to current user
     result = await db.execute(
-        select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
+        select(ChatSession).where(
+            ChatSession.id == session_id, ChatSession.user_id == current_user.id
+        )
     )
     chat_session = result.scalar_one_or_none()
     if not chat_session:
         raise HTTPException(status_code=404, detail="Session not found")
 
     result = await db.execute(
-        select(ChatMessage).where(ChatMessage.session_id == session_id).order_by(ChatMessage.created_at)
+        select(ChatMessage)
+        .where(ChatMessage.session_id == session_id)
+        .order_by(ChatMessage.created_at)
     )
     messages = result.scalars().all()
     return [
@@ -235,7 +281,9 @@ async def get_messages(
     ]
 
 
-async def _persist_memory_events(user_id: int, events: list[dict], user_query: str, db: AsyncSession) -> None:
+async def _persist_memory_events(
+    user_id: int, events: list[dict], user_query: str, db: AsyncSession
+) -> None:
     """Extract and persist memory data from structured tool call arguments."""
     for evt in events:
         tool_name = evt.get("tool", "")

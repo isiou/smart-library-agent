@@ -7,9 +7,9 @@ set -e
 
 MODE="${1:-prod}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-VENV_DIR="$PROJECT_DIR/.venv"
-DATA_DIR="$SCRIPT_DIR/data"
+BACKEND_DIR="$SCRIPT_DIR/backend"
+VENV_DIR="$SCRIPT_DIR/.venv"
+DATA_DIR="$BACKEND_DIR/data"
 
 echo "=== AI 图书馆系统 — 校园内网部署 ==="
 echo "模式: $MODE"
@@ -39,12 +39,12 @@ echo "[OK] 虚拟环境: $VENV_DIR"
 
 # 4. 安装依赖
 echo "[信息] 安装 Python 依赖..."
-"$VENV_DIR/bin/pip" install -r "$SCRIPT_DIR/requirements.txt" -q
+"$VENV_DIR/bin/pip" install -r "$BACKEND_DIR/requirements.txt" -q
 echo "[OK] 依赖安装完成"
 
 # 5. 创建数据目录
 mkdir -p "$DATA_DIR"
-mkdir -p "$SCRIPT_DIR/uploads"
+mkdir -p "$BACKEND_DIR/uploads"
 echo "[OK] 数据目录: $DATA_DIR"
 
 # 6. 拉取模型（如果本地没有）
@@ -60,33 +60,30 @@ done
 
 # 7. 初始化数据库
 echo "[信息] 初始化数据库..."
-"$VENV_DIR/bin/python" "$SCRIPT_DIR/seed_data.py"
+"$VENV_DIR/bin/python" "$BACKEND_DIR/seed_data.py"
 echo "[OK] 数据库初始化完成"
 
-# 8. 设置环境变量
-if [ ! -f "$SCRIPT_DIR/.env" ] && [ -f "$SCRIPT_DIR/.env.example" ]; then
-    echo "[警告] 未找到 .env 文件，将使用默认配置。"
-    echo "  请复制 .env.example 为 .env 并修改生产环境配置："
-    echo "  cp $SCRIPT_DIR/.env.example $SCRIPT_DIR/.env"
-    echo ""
-    echo "  特别注意修改 SECRET_KEY！"
-fi
-
-# 导出环境变量
+# 8. 加载环境变量
 if [ -f "$SCRIPT_DIR/.env" ]; then
     set -a
     source "$SCRIPT_DIR/.env"
     set +a
+else
+    echo "[警告] 未找到 .env 文件，将使用默认配置。"
+    echo "  请复制 .env.example 为 .env 并修改生产环境配置："
+    echo "  cp $SCRIPT_DIR/.env.example $SCRIPT_DIR/.env"
+    echo "  特别注意修改 SECRET_KEY！"
+    echo ""
 fi
 
 # 9. 启动服务
+cd "$BACKEND_DIR"
 echo ""
 echo "=== 启动服务 ==="
 if [ "$MODE" = "dev" ]; then
     export RELOAD=true
-    "$VENV_DIR/bin/python" "$SCRIPT_DIR/run.py"
+    "$VENV_DIR/bin/python" run.py
 else
-    # 生产模式：使用 uvicorn 多 worker
     WORKERS="${WORKERS:-4}"
     echo "生产模式: ${WORKERS} workers, port ${PORT:-8000}"
     "$VENV_DIR/bin/python" -m uvicorn app.main:app \

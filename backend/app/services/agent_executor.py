@@ -1,7 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 
-
 class AgentExecutor(ABC):
     """Abstract interface for agent execution.
 
@@ -18,7 +17,12 @@ class AgentExecutor(ABC):
 
     @abstractmethod
     async def run_stream(
-        self, user, session_id: str, content: str, history: list[dict], keep_context: bool = False
+        self,
+        user,
+        session_id: str,
+        content: str,
+        history: list[dict],
+        keep_context: bool = False,
     ) -> AsyncIterator[dict]:
         """Execute the agent and stream events.
 

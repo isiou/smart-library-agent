@@ -1,9 +1,11 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import { useAuthStore } from '../../stores/auth'
 import * as memoryApi from '../../api/memory'
 import AppIcon from '../common/AppIcon.vue'
 
 const emit = defineEmits(['close'])
+const authStore = useAuthStore()
 
 const profile = ref(null)
 const loading = ref(true)
@@ -11,6 +13,10 @@ const error = ref('')
 const resetting = ref(false)
 
 async function loadProfile() {
+  if (!authStore.isAuthenticated) {
+    loading.value = false
+    return
+  }
   loading.value = true
   error.value = ''
   try {

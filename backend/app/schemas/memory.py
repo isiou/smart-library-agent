@@ -1,6 +1,5 @@
 from pydantic import BaseModel
 
-
 class ContextUpdateRequest(BaseModel):
     context_type: str = "persistent"  # "short_term" or "persistent"
     data: dict

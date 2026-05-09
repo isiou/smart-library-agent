@@ -2,7 +2,6 @@ from datetime import date, datetime
 
 from pydantic import BaseModel
 
-
 class RegulationResponse(BaseModel):
     id: int
     title: str

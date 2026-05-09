@@ -1,7 +1,9 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
+import { useChatStore } from '../../stores/chat'
+import LoginModal from '../common/LoginModal.vue'
 
 defineProps({
   sidebarOpen: { type: Boolean, default: false },
@@ -12,12 +14,16 @@ const emit = defineEmits(['toggle-sidebar'])
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const chatStore = useChatStore()
+
+const showLogin = ref(route.query.login === '1')
 
 const pageTitle = computed(() => {
   const titles = {
     chat: '智能对话',
     knowledge: '知识库',
     books: '图书检索',
+    borrowing: '借阅记录',
     regulations: '规章查询',
     admin: '管理仪表盘',
     login: '登录',
@@ -27,7 +33,7 @@ const pageTitle = computed(() => {
 
 function handleLogout() {
   authStore.logout()
-  router.push('/login')
+  chatStore.deleteAllSessions()
 }
 </script>
 
@@ -41,11 +47,15 @@ function handleLogout() {
       </button>
       <h1>{{ pageTitle }}</h1>
     </div>
-    <div v-if="authStore.isAuthenticated" class="navbar-right">
-      <span class="user-name">{{ authStore.displayName }}</span>
-      <button class="btn btn-ghost logout-btn" @click="handleLogout">退出</button>
+    <div class="navbar-right">
+      <template v-if="authStore.isAuthenticated">
+        <span class="user-name">{{ authStore.displayName }}</span>
+        <button class="btn btn-ghost logout-btn" @click="handleLogout">退出</button>
+      </template>
+      <button v-else class="btn btn-primary btn-sm" @click="showLogin = true">登录</button>
     </div>
   </header>
+  <LoginModal v-if="showLogin" @close="showLogin = false" />
 </template>
 
 <style scoped>

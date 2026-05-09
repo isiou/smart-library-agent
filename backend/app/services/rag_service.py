@@ -10,7 +10,9 @@ logger = logging.getLogger(__name__)
 
 class RAGService:
     @staticmethod
-    def retrieve(query: str, collection_name: str = "knowledge_entries", top_k: int | None = None) -> dict:
+    def retrieve(
+        query: str, collection_name: str = "knowledge_entries", top_k: int | None = None
+    ) -> dict:
         """Search and return context text + source metadata.
 
         Returns:
@@ -34,7 +36,9 @@ class RAGService:
         if not documents:
             return {"context": "", "sources": []}
 
-        reranked = RerankerService.rerank_with_indices(query, documents, RAG_RERANK_TOP_K)
+        reranked = RerankerService.rerank_with_indices(
+            query, documents, RAG_RERANK_TOP_K
+        )
 
         context_parts = []
         sources = []
@@ -45,7 +49,9 @@ class RAGService:
                 {
                     "index": i,
                     "score": round(score, 3),
-                    "entry_id": int(meta.get("entry_id", 0)) if meta.get("entry_id") else None,
+                    "entry_id": (
+                        int(meta.get("entry_id", 0)) if meta.get("entry_id") else None
+                    ),
                     "source": meta.get("source", ""),
                     "category": meta.get("category", ""),
                 }
@@ -72,7 +78,10 @@ class RAGService:
         embeddings = embedding_svc.embed_batch(enriched_texts)
 
         collection = get_or_create_collection(collection_name)
-        ids = [f"{collection_name}_{meta.get('entry_id', '')}_{i}" for i, meta in enumerate(metadatas)]
+        ids = [
+            f"{collection_name}_{meta.get('entry_id', '')}_{i}"
+            for i, meta in enumerate(metadatas)
+        ]
         collection.add(
             ids=ids,
             embeddings=embeddings,
@@ -81,7 +90,9 @@ class RAGService:
         )
 
     @staticmethod
-    def delete_from_collection(entry_id: int, collection_name: str = "knowledge_entries") -> None:
+    def delete_from_collection(
+        entry_id: int, collection_name: str = "knowledge_entries"
+    ) -> None:
         collection = get_or_create_collection(collection_name)
         try:
             results = collection.get(where={"entry_id": str(entry_id)}, include=[])

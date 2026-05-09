@@ -4,16 +4,16 @@
 
 ## 技术栈
 
-| 层       | 技术                                                         |
-| -------- | ------------------------------------------------------------ |
-| 框架     | FastAPI + Uvicorn                                            |
-| LLM 编排 | LangChain + LangGraph (`create_agent`)                       |
-| LLM      | Ollama (`ChatOllama`, `OllamaEmbeddings`)                    |
-| 重排序   | `sentence-transformers` (`CrossEncoder`, bge-reranker-v2-m3) |
-| 向量库   | ChromaDB (4 个集合)                                          |
+| 层       | 技术                                                            |
+| -------- | --------------------------------------------------------------- |
+| 框架     | FastAPI + Uvicorn                                               |
+| LLM 编排 | LangChain + LangGraph (`create_agent`)                          |
+| LLM      | Ollama (`ChatOllama`, `OllamaEmbeddings`)                       |
+| 重排序   | `sentence-transformers` (`CrossEncoder`, bge-reranker-v2-m3)    |
+| 向量库   | ChromaDB (4 个集合)                                             |
 | 关系库   | SQLite + SQLAlchemy async (11 张表)；支持 PostgreSQL/MySQL 切换 |
-| 认证     | JWT (HS256) + bcrypt                                         |
-| 文档     | PyPDF + BeautifulSoup                                        |
+| 认证     | JWT (HS256) + bcrypt                                            |
+| 文档     | PyPDF + BeautifulSoup                                           |
 
 ## 快速启动
 
@@ -86,24 +86,25 @@ backend/
         ├── auth.py                 # JWT/bcrypt + get_current_user + require_admin
         ├── chunker.py              # RecursiveCharacterTextSplitter (中文优化)
         └── sse.py                  # SSE 事件格式化
+```
 
 ## 数据库模型
 
 ### SQLite 表 (10 张)
 
-| 表 | 主要字段 |
-|---|---------|
-| `users` | id, username, password_hash, full_name, role, department, major, grade, preferences(JSON) |
-| `locations` | id, floor, section, shelf, description |
-| `books` | id, title, author, isbn, category, description, location_id(FK), status |
-| `regulations` | id, title, content, category, effective_date |
-| `knowledge_entries` | id, title, content, category, source, is_vectorized |
-| `chat_sessions` | id(UUID), user_id(FK), title, created_at, updated_at |
-| `chat_messages` | id, session_id(FK), role, content, tools_used, retrieved_docs |
-| `borrowing_records` | id, user_id(FK), book_id(FK), borrowed_at, returned_at, due_date, status |
-| `user_preference_tags` | id, user_id(FK), tag, weight, source |
-| `recommendation_records` | id, user_id(FK), query_context, keywords_used(JSON), recommended_books(JSON), accepted |
-| `user_memory_entries` | id, user_id(FK), namespace, key, value(JSON) |
+| 表                       | 主要字段                                                                                  |
+| ------------------------ | ----------------------------------------------------------------------------------------- |
+| `users`                  | id, username, password_hash, full_name, role, department, major, grade, preferences(JSON) |
+| `locations`              | id, floor, section, shelf, description                                                    |
+| `books`                  | id, title, author, isbn, category, description, location_id(FK), status                   |
+| `regulations`            | id, title, content, category, effective_date                                              |
+| `knowledge_entries`      | id, title, content, category, source, is_vectorized                                       |
+| `chat_sessions`          | id(UUID), user_id(FK), title, created_at, updated_at                                      |
+| `chat_messages`          | id, session_id(FK), role, content, tools_used, retrieved_docs                             |
+| `borrowing_records`      | id, user_id(FK), book_id(FK), borrowed_at, returned_at, due_date, status                  |
+| `user_preference_tags`   | id, user_id(FK), tag, weight, source                                                      |
+| `recommendation_records` | id, user_id(FK), query_context, keywords_used(JSON), recommended_books(JSON), accepted    |
+| `user_memory_entries`    | id, user_id(FK), namespace, key, value(JSON)                                              |
 
 ### ChromaDB 集合 (4 个)
 
@@ -112,72 +113,81 @@ backend/
 ## API 端点
 
 ### Health
-| 方法 | 路径 | 认证 | 说明 |
-|------|------|------|------|
-| GET | `/api/v1/health` | 否 | 健康检查 |
+
+| 方法 | 路径             | 认证 | 说明     |
+| ---- | ---------------- | ---- | -------- |
+| GET  | `/api/v1/health` | 否   | 健康检查 |
 
 ### Auth
-| 方法 | 路径 | 认证 | 说明 |
-|------|------|------|------|
-| POST | `/api/v1/auth/login` | 否 | 登录，返回 JWT + user |
+
+| 方法 | 路径                 | 认证 | 说明                  |
+| ---- | -------------------- | ---- | --------------------- |
+| POST | `/api/v1/auth/login` | 否   | 登录，返回 JWT + user |
 
 ### Chat
-| 方法 | 路径 | 认证 | 说明 |
-|------|------|------|------|
-| POST | `/api/v1/chat/sessions` | 是 | 创建会话 |
-| GET | `/api/v1/chat/sessions` | 是 | 列出用户会话 |
-| DELETE | `/api/v1/chat/sessions/{id}` | 是 | 删除会话 |
-| DELETE | `/api/v1/chat/sessions` | 是 | 删除所有会话 |
-| POST | `/api/v1/chat/messages` | 是 | 发送消息 (SSE 流) |
-| GET | `/api/v1/chat/sessions/{id}/messages` | 是 | 获取历史消息 |
+
+| 方法   | 路径                                  | 认证 | 说明              |
+| ------ | ------------------------------------- | ---- | ----------------- |
+| POST   | `/api/v1/chat/sessions`               | 是   | 创建会话          |
+| GET    | `/api/v1/chat/sessions`               | 是   | 列出用户会话      |
+| DELETE | `/api/v1/chat/sessions/{id}`          | 是   | 删除会话          |
+| DELETE | `/api/v1/chat/sessions`               | 是   | 删除所有会话      |
+| POST   | `/api/v1/chat/messages`               | 是   | 发送消息 (SSE 流) |
+| GET    | `/api/v1/chat/sessions/{id}/messages` | 是   | 获取历史消息      |
 
 ### Books
-| 方法 | 路径 | 认证 | 说明 |
-|------|------|------|------|
-| GET | `/api/v1/books/search` | 是 | 搜索图书 (q/author/category) |
-| GET | `/api/v1/books/{id}` | 是 | 图书详情含位置 |
-| GET | `/api/v1/books/{id}/location` | 是 | 图书位置 |
+
+| 方法 | 路径                          | 认证 | 说明                         |
+| ---- | ----------------------------- | ---- | ---------------------------- |
+| GET  | `/api/v1/books/search`        | 是   | 搜索图书 (q/author/category) |
+| GET  | `/api/v1/books/{id}`          | 是   | 图书详情含位置               |
+| GET  | `/api/v1/books/{id}/location` | 是   | 图书位置                     |
 
 ### Regulations
-| 方法 | 路径 | 认证 | Admin | 说明 |
-|------|------|------|-------|------|
-| GET | `/api/v1/regulations/search` | 是 | — | 搜索规章 |
-| GET | `/api/v1/regulations/{id}` | 是 | — | 规章详情 |
-| POST | `/api/v1/regulations` | 是 | 是 | 创建规章 |
-| PUT | `/api/v1/regulations/{id}` | 是 | 是 | 更新规章 |
-| DELETE | `/api/v1/regulations/{id}` | 是 | 是 | 删除规章 |
+
+| 方法   | 路径                         | 认证 | Admin | 说明     |
+| ------ | ---------------------------- | ---- | ----- | -------- |
+| GET    | `/api/v1/regulations/search` | 是   | —     | 搜索规章 |
+| GET    | `/api/v1/regulations/{id}`   | 是   | —     | 规章详情 |
+| POST   | `/api/v1/regulations`        | 是   | 是    | 创建规章 |
+| PUT    | `/api/v1/regulations/{id}`   | 是   | 是    | 更新规章 |
+| DELETE | `/api/v1/regulations/{id}`   | 是   | 是    | 删除规章 |
 
 ### Knowledge
-| 方法 | 路径 | 认证 | Admin | 说明 |
-|------|------|------|-------|------|
-| GET | `/api/v1/knowledge` | 是 | — | 列出条目 (分页/筛选) |
-| POST | `/api/v1/knowledge` | 是 | 是 | 创建条目 |
-| PUT | `/api/v1/knowledge/{id}` | 是 | 是 | 更新条目 |
-| DELETE | `/api/v1/knowledge/{id}` | 是 | 是 | 删除条目 |
-| POST | `/api/v1/knowledge/upload-pdf` | 是 | 是 | 上传 PDF |
-| POST | `/api/v1/knowledge/import-wechat` | 是 | 是 | 导入微信文章 |
-| POST | `/api/v1/knowledge/{id}/reindex` | 是 | 是 | 重建索引 |
-| POST | `/api/v1/knowledge/reindex-all` | 是 | 是 | 全部重建索引 |
+
+| 方法   | 路径                              | 认证 | Admin | 说明                 |
+| ------ | --------------------------------- | ---- | ----- | -------------------- |
+| GET    | `/api/v1/knowledge`               | 是   | —     | 列出条目 (分页/筛选) |
+| POST   | `/api/v1/knowledge`               | 是   | 是    | 创建条目             |
+| PUT    | `/api/v1/knowledge/{id}`          | 是   | 是    | 更新条目             |
+| DELETE | `/api/v1/knowledge/{id}`          | 是   | 是    | 删除条目             |
+| POST   | `/api/v1/knowledge/upload-pdf`    | 是   | 是    | 上传 PDF             |
+| POST   | `/api/v1/knowledge/import-wechat` | 是   | 是    | 导入微信文章         |
+| POST   | `/api/v1/knowledge/{id}/reindex`  | 是   | 是    | 重建索引             |
+| POST   | `/api/v1/knowledge/reindex-all`   | 是   | 是    | 全部重建索引         |
 
 ### Admin
-| 方法 | 路径 | 认证 | Admin | 说明 |
-|------|------|------|-------|------|
-| GET | `/api/v1/admin/stats` | 是 | 是 | 系统统计 |
+
+| 方法 | 路径                  | 认证 | Admin | 说明     |
+| ---- | --------------------- | ---- | ----- | -------- |
+| GET  | `/api/v1/admin/stats` | 是   | 是    | 系统统计 |
 
 ### Memory
-| 方法 | 路径 | 认证 | 说明 |
-|------|------|------|------|
-| POST | `/api/v1/memory/context/clear` | 是 | 清除短期上下文 |
-| POST | `/api/v1/memory/context/persist` | 是 | 短期→持久 |
-| GET | `/api/v1/memory/context` | 是 | 获取上下文 |
-| POST | `/api/v1/memory/context` | 是 | 创建/更新上下文 |
-| GET | `/api/v1/memory/profile` | 是 | 用户完整画像 |
-| POST | `/api/v1/memory/recommendation/feedback` | 是 | 推荐反馈 |
-| DELETE | `/api/v1/memory/reset` | 是 | 重置长期记忆 |
+
+| 方法   | 路径                                     | 认证 | 说明            |
+| ------ | ---------------------------------------- | ---- | --------------- |
+| POST   | `/api/v1/memory/context/clear`           | 是   | 清除短期上下文  |
+| POST   | `/api/v1/memory/context/persist`         | 是   | 短期→持久       |
+| GET    | `/api/v1/memory/context`                 | 是   | 获取上下文      |
+| POST   | `/api/v1/memory/context`                 | 是   | 创建/更新上下文 |
+| GET    | `/api/v1/memory/profile`                 | 是   | 用户完整画像    |
+| POST   | `/api/v1/memory/recommendation/feedback` | 是   | 推荐反馈        |
+| DELETE | `/api/v1/memory/reset`                   | 是   | 重置长期记忆    |
 
 ## 服务层
 
 ### Agent 执行器抽象
+
 - `AgentExecutor` (ABC) — 接口：`initialize()`, `run_stream()`, `get_state()`, `clear_state()`, `shutdown()`
 - `LangGraphReactExecutor` — 默认实现，使用 `create_agent` + `AsyncSqliteSaver` + `LibraryMemoryStore`
 - `CustomStateGraphExecutor` — 占位，`NotImplementedError`
@@ -185,9 +195,11 @@ backend/
 - Checkpoint 后端可通过 `CHECKPOINT_BACKEND` 环境变量切换 (`sqlite` / `postgres`)
 
 ### 长期记忆 (LibraryMemoryStore)
+
 实现 LangGraph `BaseStore`，SQLite 持久化。
 
 Namespace 设计：
+
 ```
 
 ("users", "{id}", "profile") → 用户画像摘要
@@ -199,45 +211,48 @@ Namespace 设计：
 ```
 
 ### 个性化系统提示构建
+
 `LangGraphReactExecutor._build_user_context()` 合并：
+
 1. `CHAT_SYSTEM_PROMPT + TOOL_GUIDANCE` (从 `app/prompts/chat_prompt.py` 加载的可配置提示)
 2. 用户 ORM 字段 (院系/专业/年级/兴趣)
 3. `get_user_profile_text()` → 偏好标签 (含权重) + 借阅类别
 4. LibraryMemoryStore 持久上下文
 
 ### RAG 流程
+
 查询 → `OllamaEmbeddings` → ChromaDB 搜索 (top_k=5) → `CrossEncoder` 重排序 (top 3) → LLM 上下文
 
 ## 工具列表
 
-| # | 名称 | 描述 | 类型 |
-|---|------|------|------|
-| 1 | `search_books` | 图书检索 (title/author/ISBN) | async |
-| 2 | `get_book_location` | 图书物理位置 | async |
-| 3 | `recommend_books` | 馆藏推荐 (类别/关键词) | async |
-| 4 | `search_knowledge_base` | 知识库 RAG 检索 | sync (线程池) |
-| 5 | `query_regulations` | 规章 RAG 检索 | sync (线程池) |
-| 6 | `remember_user_preference` | 记录偏好到长期记忆 | async |
-| 7 | `log_recommendation_feedback` | 推荐反馈记录 | async |
-| — | `search_books_online` | 在线搜索 (预留，未注册) | async |
+| #   | 名称                          | 描述                         | 类型          |
+| --- | ----------------------------- | ---------------------------- | ------------- |
+| 1   | `search_books`                | 图书检索 (title/author/ISBN) | async         |
+| 2   | `get_book_location`           | 图书物理位置                 | async         |
+| 3   | `recommend_books`             | 馆藏推荐 (类别/关键词)       | async         |
+| 4   | `search_knowledge_base`       | 知识库 RAG 检索              | sync (线程池) |
+| 5   | `query_regulations`           | 规章 RAG 检索                | sync (线程池) |
+| 6   | `remember_user_preference`    | 记录偏好到长期记忆           | async         |
+| 7   | `log_recommendation_feedback` | 推荐反馈记录                 | async         |
+| —   | `search_books_online`         | 在线搜索 (预留，未注册)      | async         |
 
 ## 配置
 
-| 环境变量 | 默认值 | 说明 |
-|---------|--------|------|
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama 地址 |
-| `CHAT_MODEL` | `qwen3.5:4b` | 对话模型 |
-| `EMBEDDING_MODEL` | `bge-m3` | 嵌入模型 |
-| `RERANKER_MODEL` | `BAAI/bge-reranker-v2-m3` | 重排序模型 |
-| `HF_ENDPOINT` | `https://hf-mirror.com` | HuggingFace 镜像 |
-| `DATABASE_URL` | `sqlite+aiosqlite:///../data/library.db` | 数据库连接（支持 PostgreSQL/MySQL） |
-| `CHECKPOINT_BACKEND` | `sqlite` | Checkpoint 后端 (`sqlite` 或 `postgres`) |
-| `DEEPSEEK_MODEL` | `deepseek-v4-flash` | DeepSeek 文档精炼模型 |
-| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API 地址 |
-| `SECRET_KEY` | (硬编码) | JWT 密钥 — 生产环境必须覆盖 |
-| `CORS_ORIGINS` | `http://localhost:5173` | 跨域来源 |
-| `MAX_UPLOAD_SIZE_MB` | `50` | 上传大小限制 |
-| `RELOAD` | `false` | 热重载 (1/true/yes) |
+| 环境变量             | 默认值                                   | 说明                                     |
+| -------------------- | ---------------------------------------- | ---------------------------------------- |
+| `OLLAMA_BASE_URL`    | `http://localhost:11434`                 | Ollama 地址                              |
+| `CHAT_MODEL`         | `qwen3.5:4b`                             | 对话模型                                 |
+| `EMBEDDING_MODEL`    | `bge-m3`                                 | 嵌入模型                                 |
+| `RERANKER_MODEL`     | `BAAI/bge-reranker-v2-m3`                | 重排序模型                               |
+| `HF_ENDPOINT`        | `https://hf-mirror.com`                  | HuggingFace 镜像                         |
+| `DATABASE_URL`       | `sqlite+aiosqlite:///../data/library.db` | 数据库连接（支持 PostgreSQL/MySQL）      |
+| `CHECKPOINT_BACKEND` | `sqlite`                                 | Checkpoint 后端 (`sqlite` 或 `postgres`) |
+| `DEEPSEEK_MODEL`     | `deepseek-v4-flash`                      | DeepSeek 文档精炼模型                    |
+| `DEEPSEEK_BASE_URL`  | `https://api.deepseek.com`               | DeepSeek API 地址                        |
+| `SECRET_KEY`         | (硬编码)                                 | JWT 密钥 — 生产环境必须覆盖              |
+| `CORS_ORIGINS`       | `http://localhost:5173`                  | 跨域来源                                 |
+| `MAX_UPLOAD_SIZE_MB` | `50`                                     | 上传大小限制                             |
+| `RELOAD`             | `false`                                  | 热重载 (1/true/yes)                      |
 
 ## 注意事项
 

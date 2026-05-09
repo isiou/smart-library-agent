@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useChatStore } from '../stores/chat'
+import { useAuthStore } from '../stores/auth'
 import MessageList from '../components/chat/MessageList.vue'
 import ChatInput from '../components/chat/ChatInput.vue'
 import MemoryPanel from '../components/chat/MemoryPanel.vue'
@@ -9,6 +10,7 @@ import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 
 const store = useChatStore()
+const authStore = useAuthStore()
 const {
   currentSessionId,
   currentMessages,
@@ -88,7 +90,12 @@ async function handleClearAll() {
             <input type="checkbox" :checked="keepContext" @change="toggleContext" />
             <span class="toggle-slider"></span>
           </label>
-          <button class="btn btn-ghost" title="长期记忆" @click="showMemoryPanel = !showMemoryPanel">
+          <button
+            v-if="authStore.isAuthenticated"
+            class="btn btn-ghost"
+            title="长期记忆"
+            @click="showMemoryPanel = !showMemoryPanel"
+          >
             <AppIcon name="user" :size="16" />
           </button>
           <button

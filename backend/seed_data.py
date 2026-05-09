@@ -29,7 +29,6 @@ from app.services.document_service import DocumentService
 from app.services.rag_service import RAGService
 from app.utils.auth import get_password_hash
 
-
 async def seed():
     ensure_directories()
     await init_database()
@@ -58,7 +57,10 @@ async def seed():
                     department="计算机科学系",
                     major="软件工程",
                     grade="大三",
-                    preferences={"interests": ["科幻", "编程", "算法", "人工智能"], "tone": "friendly"},
+                    preferences={
+                        "interests": ["科幻", "编程", "算法", "人工智能"],
+                        "tone": "friendly",
+                    },
                 ),
                 User(
                     username="student2",
@@ -68,7 +70,10 @@ async def seed():
                     department="汉语言文学系",
                     major="中国古代文学",
                     grade="研一",
-                    preferences={"interests": ["小说", "历史", "诗歌", "古典文学"], "tone": "formal"},
+                    preferences={
+                        "interests": ["小说", "历史", "诗歌", "古典文学"],
+                        "tone": "formal",
+                    },
                 ),
             ]
             session.add_all(users)
@@ -616,17 +621,39 @@ async def seed():
 
         # --- Preference Tags (learned from borrowing + chat) ---
         preference_tags = [
-            UserPreferenceTag(user_id=users[1].id, tag="科幻", weight=5, source="borrowing"),
-            UserPreferenceTag(user_id=users[1].id, tag="算法", weight=4, source="borrowing"),
-            UserPreferenceTag(user_id=users[1].id, tag="Python", weight=4, source="borrowing"),
-            UserPreferenceTag(user_id=users[1].id, tag="深度学习", weight=3, source="borrowing"),
-            UserPreferenceTag(user_id=users[1].id, tag="人工智能", weight=3, source="explicit"),
-            UserPreferenceTag(user_id=users[1].id, tag="刘慈欣", weight=3, source="chat"),
-            UserPreferenceTag(user_id=users[2].id, tag="古典文学", weight=5, source="borrowing"),
-            UserPreferenceTag(user_id=users[2].id, tag="历史", weight=4, source="borrowing"),
-            UserPreferenceTag(user_id=users[2].id, tag="诗歌", weight=3, source="explicit"),
-            UserPreferenceTag(user_id=users[2].id, tag="哲学", weight=2, source="borrowing"),
-            UserPreferenceTag(user_id=users[2].id, tag="小说", weight=3, source="explicit"),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="科幻", weight=5, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="算法", weight=4, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="Python", weight=4, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="深度学习", weight=3, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="人工智能", weight=3, source="explicit"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="刘慈欣", weight=3, source="chat"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="古典文学", weight=5, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="历史", weight=4, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="诗歌", weight=3, source="explicit"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="哲学", weight=2, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="小说", weight=3, source="explicit"
+            ),
         ]
         session.add_all(preference_tags)
 
@@ -698,11 +725,16 @@ async def seed():
                         for i in range(len(chunks))
                     ]
                     RAGService.embed_and_store(
-                        chunks, metadatas, title=reg.title, collection_name="regulations"
+                        chunks,
+                        metadatas,
+                        title=reg.title,
+                        collection_name="regulations",
                     )
                     reg.is_vectorized = True
                 except Exception as e:
-                    print(f"  Warning: failed to vectorize regulation '{reg.title}': {e}")
+                    print(
+                        f"  Warning: failed to vectorize regulation '{reg.title}': {e}"
+                    )
 
         await session.commit()
 
@@ -711,7 +743,9 @@ async def seed():
         print(f"  - {len(locations)} locations")
         print(f"  - {len(books)} books")
         print(f"  - {len(regulations)} regulations")
-        print(f"  - {len(knowledge_entries)} knowledge entries ({vec_count} vectorized)")
+        print(
+            f"  - {len(knowledge_entries)} knowledge entries ({vec_count} vectorized)"
+        )
         print(f"  - {len(borrowing_records)} borrowing records")
         print(f"  - {len(preference_tags)} preference tags")
         print(f"  - {len(recommendation_records)} recommendation records")

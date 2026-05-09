@@ -16,7 +16,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
-
 class Base(DeclarativeBase):
     pass
 
@@ -171,7 +170,9 @@ class UserPreferenceTag(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     tag = Column(String(50), nullable=False)
     weight = Column(Integer, default=1)
-    source = Column(String(30), default="chat")  # explicit, borrowing, chat, interaction
+    source = Column(
+        String(30), default="chat"
+    )  # explicit, borrowing, chat, interaction
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
@@ -207,6 +208,8 @@ class UserMemoryEntry(Base):
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
-    __table_args__ = (UniqueConstraint("user_id", "namespace", "key", name="uq_user_memory_ns_key"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "namespace", "key", name="uq_user_memory_ns_key"),
+    )
 
     user = relationship("User", backref="memory_entries")

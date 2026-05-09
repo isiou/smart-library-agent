@@ -5,13 +5,16 @@ from app.config import escape_like
 from app.database.models import Book, Location
 from app.database.sqlite import async_session
 
-
 @tool
 async def get_book_location(title: str) -> str:
-    """查询图书在图书馆中的具体位置。参数 title 是书名。"""
+    """查询图书在图书馆中的具体物理位置。参数 title 为书名。"""
 
     async with async_session() as session:
-        stmt = select(Book).where(Book.title.like(f"%{escape_like(title)}%", escape="\\")).limit(3)
+        stmt = (
+            select(Book)
+            .where(Book.title.like(f"%{escape_like(title)}%", escape="\\"))
+            .limit(3)
+        )
         result = await session.execute(stmt)
         books = result.scalars().all()
         if not books:

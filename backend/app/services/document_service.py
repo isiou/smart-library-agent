@@ -65,7 +65,9 @@ def _fallback_split_entries(text: str) -> list[dict]:
         title = lines[0].strip()[:80]
         content = lines[1].strip() if len(lines) > 1 else part
         if title or content:
-            entries.append({"title": title or f"条目{i + 1}", "content": content or title})
+            entries.append(
+                {"title": title or f"条目{i + 1}", "content": content or title}
+            )
     return entries
 
 
@@ -114,13 +116,17 @@ def _deduplicate_entries(entries: list[dict]) -> list[dict]:
     return result
 
 
-def _call_deepseek_parse_to_entries(text: str, api_key: str, max_retries: int = 2) -> list[dict]:
+def _call_deepseek_parse_to_entries(
+    text: str, api_key: str, max_retries: int = 2
+) -> list[dict]:
     """Send text to DeepSeek and return parsed list of {title, content} dicts."""
     from openai import OpenAI
 
     if len(text) > DEEPSEEK_MAX_INPUT_CHARS:
         logger.warning(
-            "DeepSeek input exceeds %d chars (%d), truncating", DEEPSEEK_MAX_INPUT_CHARS, len(text)
+            "DeepSeek input exceeds %d chars (%d), truncating",
+            DEEPSEEK_MAX_INPUT_CHARS,
+            len(text),
         )
         text = text[:DEEPSEEK_MAX_INPUT_CHARS] + "\n...(文档过长，已截取末尾)"
 
@@ -149,7 +155,12 @@ def _call_deepseek_parse_to_entries(text: str, api_key: str, max_retries: int = 
 
         except Exception as e:
             last_error = e
-            logger.warning("DeepSeek parse attempt %d/%d failed: %s", attempt + 1, max_retries + 1, e)
+            logger.warning(
+                "DeepSeek parse attempt %d/%d failed: %s",
+                attempt + 1,
+                max_retries + 1,
+                e,
+            )
             if attempt < max_retries:
                 time.sleep(1)
     raise last_error  # type: ignore[misc]
@@ -179,12 +190,16 @@ def _call_llm_refine(text: str, max_retries: int = 2) -> str:
             # If result is suspiciously short (<30% of input), it may be truncated
             if len(result) < len(text) * 0.3 and len(text) > 500:
                 logger.warning(
-                    "LLM refine result unusually short (%d chars vs %d input)", len(result), len(text)
+                    "LLM refine result unusually short (%d chars vs %d input)",
+                    len(result),
+                    len(text),
                 )
             return result
         except Exception as e:
             last_error = e
-            logger.warning("LLM refine attempt %d/%d failed: %s", attempt + 1, max_retries + 1, e)
+            logger.warning(
+                "LLM refine attempt %d/%d failed: %s", attempt + 1, max_retries + 1, e
+            )
             if attempt < max_retries:
                 time.sleep(1)
     raise last_error  # type: ignore[misc]
@@ -248,14 +263,18 @@ class DocumentService:
         return title + "\n" + "\n".join(lines) if title else "\n".join(lines)
 
     @staticmethod
-    def refine_document(raw_text: str, provider: str = "ollama", api_key: str = "") -> str:
+    def refine_document(
+        raw_text: str, provider: str = "ollama", api_key: str = ""
+    ) -> str:
         """Pre-split large text, refine each chunk via local LLM, merge with dedup.
 
         Note: For DeepSeek, use parse_document_to_entries() instead.
         """
         # 1. Coarse pre-split into large chunks
         chunks = chunk_text(raw_text, REFINE_CHUNK_SIZE, REFINE_CHUNK_OVERLAP)
-        logger.info("Refining document: %d pre-chunks from %d chars", len(chunks), len(raw_text))
+        logger.info(
+            "Refining document: %d pre-chunks from %d chars", len(chunks), len(raw_text)
+        )
 
         # 2. Refine each chunk independently (always Ollama)
         all_paragraphs: list[str] = []
@@ -264,15 +283,21 @@ class DocumentService:
                 refined = _call_llm_refine(chunk)
                 paras = [p.strip() for p in refined.split("---") if p.strip()]
                 all_paragraphs.extend(paras)
-                logger.info("Chunk %d/%d refined: %d paragraphs", i + 1, len(chunks), len(paras))
+                logger.info(
+                    "Chunk %d/%d refined: %d paragraphs", i + 1, len(chunks), len(paras)
+                )
             except Exception:
-                logger.warning("Chunk %d/%d refine failed, keeping raw", i + 1, len(chunks))
+                logger.warning(
+                    "Chunk %d/%d refine failed, keeping raw", i + 1, len(chunks)
+                )
                 all_paragraphs.append(chunk)
 
         # 3. Deduplicate (overlapping chunks produce near-identical paragraphs)
         merged = _deduplicate_paragraphs(all_paragraphs)
         logger.info(
-            "Refine complete: %d paragraphs after dedup (from %d raw)", len(merged), len(all_paragraphs)
+            "Refine complete: %d paragraphs after dedup (from %d raw)",
+            len(merged),
+            len(all_paragraphs),
         )
         return "\n---\n".join(merged)
 
@@ -308,17 +333,25 @@ class DocumentService:
             try:
                 entries = _call_deepseek_parse_to_entries(chunk, api_key)
                 all_entries.extend(entries)
-                logger.info("DeepSeek chunk %d/%d: %d entries", i + 1, len(chunks), len(entries))
+                logger.info(
+                    "DeepSeek chunk %d/%d: %d entries", i + 1, len(chunks), len(entries)
+                )
             except Exception:
-                logger.warning("DeepSeek chunk %d/%d failed, skipping", i + 1, len(chunks))
+                logger.warning(
+                    "DeepSeek chunk %d/%d failed, skipping", i + 1, len(chunks)
+                )
 
         # Deduplicate entries across overlapping chunk boundaries
         before = len(all_entries)
         all_entries = _deduplicate_entries(all_entries)
         if len(all_entries) < before:
-            logger.info("Removed %d duplicate entries after merge", before - len(all_entries))
+            logger.info(
+                "Removed %d duplicate entries after merge", before - len(all_entries)
+            )
 
-        logger.info("DeepSeek total: %d entries from %d chunks", len(all_entries), len(chunks))
+        logger.info(
+            "DeepSeek total: %d entries from %d chunks", len(all_entries), len(chunks)
+        )
         return all_entries
 
     @staticmethod

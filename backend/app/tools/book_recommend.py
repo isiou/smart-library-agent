@@ -36,25 +36,36 @@ CATEGORY_ALIASES = {
 
 @tool
 async def recommend_books(preferences: str = "") -> str:
-    """推荐图书。参数 preferences 是用户偏好关键词，支持多个用逗号分隔，
-    例如 '科幻,计算机' 表示同时推荐科幻和计算机类书籍。"""
+    """推荐图书。参数 preferences 为用户偏好关键词或兴趣描述，支持多个用逗号分隔，
+    例如「科幻、计算机」表示同时推荐科幻和计算机类书籍。
+    preferences 也可以是自然语言描述，如「想学习机器学习」。"""
     if not preferences:
         return await _fetch_books("")
 
     # Split multiple preferences and search each
     parts = [
         p.strip()
-        for p in preferences.replace("、", ",").replace("，", ",").replace("和", ",").split(",")
+        for p in preferences.replace("、", ",")
+        .replace("，", ",")
+        .replace("和", ",")
+        .split(",")
         if p.strip()
     ]
     if len(parts) <= 1:
-        return await _fetch_books(preferences)
+        books = await _fetch_raw(preferences, limit=8)
+        # If results are sparse, try broader search (drop category aliasing)
+        if len(books) < 3:
+            books = await _fetch_raw_fallback(preferences, limit=8)
+        if not books:
+            books = await _fetch_raw("", limit=6)
+        if not books:
+            return "暂时没有找到匹配的图书推荐。"
+        return _format_books(books)
 
     # Query all preferences, interleave results for fairness
     pref_results = [await _fetch_raw(pref, limit=4) for pref in parts]
     seen = set()
     results = []
-    # Round-robin: take one from each preference list until cap
     max_idx = max((len(r) for r in pref_results), default=0)
     for i in range(max_idx):
         for books in pref_results:
@@ -80,6 +91,24 @@ def _resolve_category(text: str) -> str | None:
     return None
 
 
+async def _fetch_raw_fallback(query: str, limit: int = 5):
+    """Broader search: title/description LIKE only, no category match."""
+    async with async_session() as session:
+        stmt = (
+            select(Book)
+            .where(
+                or_(
+                    Book.title.like(f"%{escape_like(query)}%", escape="\\"),
+                    Book.description.like(f"%{escape_like(query)}%", escape="\\"),
+                )
+            )
+            .order_by(func.random())
+            .limit(limit)
+        )
+        result = await session.execute(stmt)
+        return result.scalars().all()
+
+
 async def _fetch_raw(query: str, limit: int = 5):
     """Fetch raw Book objects."""
     async with async_session() as session:
@@ -90,7 +119,9 @@ async def _fetch_raw(query: str, limit: int = 5):
             if cat:
                 conditions.append(Book.category == cat)
             conditions.append(Book.title.like(f"%{escape_like(query)}%", escape="\\"))
-            conditions.append(Book.description.like(f"%{escape_like(query)}%", escape="\\"))
+            conditions.append(
+                Book.description.like(f"%{escape_like(query)}%", escape="\\")
+            )
             stmt = stmt.where(or_(*conditions))
         stmt = stmt.order_by(func.random()).limit(limit)
         result = await session.execute(stmt)

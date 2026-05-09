@@ -1,12 +1,11 @@
 from langchain_core.tools import tool
 from sqlalchemy import func, select
 
-
 @tool
 async def get_my_preferences() -> str:
-    """获取当前用户的阅读偏好、借阅历史和兴趣标签。在推荐图书之前，
-    应先调用此工具了解用户喜好，然后将返回的偏好关键词传给 recommend_books。
-    用户明确要求推荐、或表达阅读需求时使用。"""
+    """获取当前用户的阅读偏好、借阅历史和兴趣标签。
+    在推荐图书之前应先调用此工具了解用户喜好，然后将提取的关键词传给 recommend_books。
+    当用户明确要求推荐或表达阅读需求时使用。"""
     from app.database.models import Book, BorrowingRecord, User, UserPreferenceTag
     from app.database.sqlite import async_session
     from app.utils.context import current_user_id
@@ -69,12 +68,12 @@ async def get_my_preferences() -> str:
 
 @tool
 async def remember_user_preference(tag: str, detail: str = "") -> str:
-    """记录用户偏好的长期记忆。当用户在对话中明确表达对某类图书、某位作者、
-    某个主题或某种阅读风格的兴趣时，调用此工具记录下来，以便未来推荐时参考。
+    """记录用户偏好到长期记忆。当用户在对话中明确表达对某类图书、某位作者、
+    某个主题或某种阅读风格的兴趣时调用，供未来推荐参考。
 
-    Args:
-        tag: 偏好标签关键词，如 '科幻', 'Python编程', '刘慈欣', '悬疑推理'
-        detail: 补充说明，如 '用户说想深入学习机器学习'
+    参数：
+        tag：偏好标签关键词，例如「科幻」「Python 编程」「刘慈欣」「悬疑推理」
+        detail：补充说明，例如「用户表示想深入学习机器学习」
     """
     return f"已记录偏好: [{tag}] {detail}".strip()
 
@@ -83,9 +82,9 @@ async def remember_user_preference(tag: str, detail: str = "") -> str:
 async def log_recommendation_feedback(book_title: str, interested: bool = True) -> str:
     """记录用户对推荐结果的反馈，用于优化后续推荐。
 
-    Args:
-        book_title: 用户评价的图书标题
-        interested: 用户是否表示感兴趣，True表示感兴趣，False表示不感兴趣
+    参数：
+        book_title：用户评价的图书标题
+        interested：用户是否感兴趣（True 为感兴趣，False 为不感兴趣）
     """
     status = "感兴趣" if interested else "不感兴趣"
     return f"已记录反馈: 对《{book_title}》{status}"

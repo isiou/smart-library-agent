@@ -3,7 +3,6 @@ from typing import override
 
 from app.services.agent_executor import AgentExecutor
 
-
 class CustomStateGraphExecutor(AgentExecutor):
     """Placeholder for future custom LangGraph StateGraph implementation.
 
@@ -25,7 +24,12 @@ class CustomStateGraphExecutor(AgentExecutor):
 
     @override
     async def run_stream(
-        self, user, session_id: str, content: str, history: list[dict], keep_context: bool = False
+        self,
+        user,
+        session_id: str,
+        content: str,
+        history: list[dict],
+        keep_context: bool = False,
     ) -> AsyncIterator[dict]:
         raise NotImplementedError("Custom StateGraph executor not yet implemented")
 

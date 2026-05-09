@@ -7,7 +7,7 @@ from app.config import escape_like
 from app.database.models import Book
 from app.database.sqlite import get_session
 from app.schemas.book import BookResponse, BookSearchResult, LocationResponse
-from app.utils.auth import get_current_user
+from app.utils.auth import get_current_user, get_optional_user
 
 router = APIRouter(prefix="/api/v1/books", tags=["books"])
 
@@ -20,7 +20,7 @@ async def search_books(
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=100),
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    current_user=Depends(get_optional_user),
 ):
     query = select(Book).options(joinedload(Book.location))
     count_query = select(func.count(Book.id))
@@ -35,7 +35,9 @@ async def search_books(
         count_query = count_query.where(filter_expr)
     if author:
         query = query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
-        count_query = count_query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
+        count_query = count_query.where(
+            Book.author.like(f"%{escape_like(author)}%", escape="\\")
+        )
     if category:
         query = query.where(Book.category == category)
         count_query = count_query.where(Book.category == category)
@@ -78,9 +80,13 @@ async def search_books(
 
 @router.get("/{book_id}", response_model=BookResponse)
 async def get_book(
-    book_id: int, session: AsyncSession = Depends(get_session), current_user=Depends(get_current_user)
+    book_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_current_user),
 ):
-    result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))
+    result = await session.execute(
+        select(Book).options(joinedload(Book.location)).where(Book.id == book_id)
+    )
     book = result.unique().scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
@@ -111,9 +117,13 @@ async def get_book(
 
 @router.get("/{book_id}/location", response_model=LocationResponse)
 async def get_book_location(
-    book_id: int, session: AsyncSession = Depends(get_session), current_user=Depends(get_current_user)
+    book_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_current_user),
 ):
-    result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))
+    result = await session.execute(
+        select(Book).options(joinedload(Book.location)).where(Book.id == book_id)
+    )
     book = result.unique().scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")

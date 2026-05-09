@@ -38,7 +38,12 @@ class LangGraphReactExecutor(AgentExecutor):
 
     @override
     async def run_stream(
-        self, user, session_id: str, content: str, history: list[dict], keep_context: bool = False
+        self,
+        user,
+        session_id: str,
+        content: str,
+        history: list[dict],
+        keep_context: bool = False,
     ) -> AsyncIterator[dict]:
         if self._agent is None:
             await self.initialize()
@@ -82,7 +87,11 @@ class LangGraphReactExecutor(AgentExecutor):
                 elif kind == "on_tool_end":
                     tool_name = event.get("name", "")
                     output = event.get("data", {}).get("output", "")
-                    result_str = str(output.content) if hasattr(output, "content") else str(output)
+                    result_str = (
+                        str(output.content)
+                        if hasattr(output, "content")
+                        else str(output)
+                    )
                     yield {
                         "type": "tool_result",
                         "data": {
@@ -93,7 +102,9 @@ class LangGraphReactExecutor(AgentExecutor):
 
                 elif kind == "on_tool_error":
                     tool_name = event.get("name", "")
-                    error_msg = str(event.get("data", {}).get("error", "Unknown tool error"))
+                    error_msg = str(
+                        event.get("data", {}).get("error", "Unknown tool error")
+                    )
                     yield {
                         "type": "tool_result",
                         "data": {
@@ -112,8 +123,8 @@ class LangGraphReactExecutor(AgentExecutor):
 
         except Exception as e:
             yield {"type": "error", "data": {"detail": str(e)}}
-
-        yield {"type": "done", "data": {}}
+        else:
+            yield {"type": "done", "data": {}}
 
     async def _build_user_context(self, user) -> str:
         """Build dynamic user-specific context appended as first HumanMessage."""
@@ -141,7 +152,9 @@ class LangGraphReactExecutor(AgentExecutor):
                 memory_parts.append(memory_text)
 
             if self._store:
-                ctx_item = await self._store.aget(("users", str(user.id), "context"), "persistent")
+                ctx_item = await self._store.aget(
+                    ("users", str(user.id), "context"), "persistent"
+                )
                 if ctx_item and ctx_item.value:
                     notes = ctx_item.value.get("notes", "")
                     interests_stored = ctx_item.value.get("interests", [])
@@ -150,7 +163,9 @@ class LangGraphReactExecutor(AgentExecutor):
                     if interests_stored:
                         memory_parts.append(f"- 兴趣: {', '.join(interests_stored)}")
 
-        parts.append("请在交流和推荐图书时，主动结合该用户的专业、偏好和历史记录进行个性化回应。")
+        parts.append(
+            "请在交流和推荐图书时，主动结合该用户的专业、偏好和历史记录进行个性化回应。"
+        )
 
         profile_section = "\n".join(parts)
         memory_section = "\n".join(memory_parts) if memory_parts else ""
@@ -161,7 +176,9 @@ class LangGraphReactExecutor(AgentExecutor):
     async def get_state(self, session_id: str) -> dict | None:
         if self._agent is None:
             return None
-        state = await self._agent.aget_state({"configurable": {"thread_id": session_id}})
+        state = await self._agent.aget_state(
+            {"configurable": {"thread_id": session_id}}
+        )
         return state.values if state else None
 
     @override

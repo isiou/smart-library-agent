@@ -1,6 +1,15 @@
 import logging
 import os
 
+# .env
+try:
+    from dotenv import load_dotenv
+
+    _env_path = os.path.join(os.path.dirname(__file__), "..", "..", ".env")
+    load_dotenv(os.path.abspath(_env_path), override=False)
+except ImportError:
+    pass
+
 logger = logging.getLogger(__name__)
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
@@ -8,10 +17,6 @@ CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.5:4b")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3")
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
 HF_ENDPOINT = os.getenv("HF_ENDPOINT", "https://hf-mirror.com")
-
-# Apply HF mirror before any huggingface_hub imports
-if HF_ENDPOINT:
-    os.environ["HF_ENDPOINT"] = HF_ENDPOINT
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(BASE_DIR)
@@ -31,10 +36,11 @@ CHECKPOINT_BACKEND = os.getenv("CHECKPOINT_BACKEND", "sqlite")
 # SearXNG for online search
 SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL", "http://localhost:8080")
 
+# RAG config
 DEFAULT_CHUNK_SIZE = 500
 DEFAULT_CHUNK_OVERLAP = 100
-RAG_TOP_K = 5
-RAG_RERANK_TOP_K = 3
+RAG_TOP_K = 10
+RAG_RERANK_TOP_K = 5
 MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50"))
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173")
 RELOAD = os.getenv("RELOAD", "").lower() in ("1", "true", "yes")
@@ -54,12 +60,14 @@ REFINE_CHUNK_SIZE = int(os.getenv("REFINE_CHUNK_SIZE", "2000"))
 REFINE_CHUNK_OVERLAP = int(os.getenv("REFINE_CHUNK_OVERLAP", "100"))
 MAX_LLM_INPUT_CHARS = int(os.getenv("MAX_LLM_INPUT_CHARS", "6000"))
 
-SECRET_KEY = os.getenv("SECRET_KEY", "09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7")
 if "SECRET_KEY" not in os.environ:
-    logger.warning("SECRET_KEY not set in environment — using default value; JWT tokens are insecure")
+    logger.warning("SECRET_KEY not set in environment — using default value")
+SECRET_KEY = os.getenv(
+    "SECRET_KEY", "b7663695c2b4f20f3ea4ce3a70a9a43d2bf1661062cdeb3cb0c6639ddaa387a4"
+)
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7
 
 
 def escape_like(value: str) -> str:

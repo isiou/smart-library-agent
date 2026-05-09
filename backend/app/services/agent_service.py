@@ -5,7 +5,6 @@ from collections.abc import AsyncIterator
 from app.services.agent_executor import AgentExecutor
 from app.services.executors.react_executor import LangGraphReactExecutor
 
-
 class AgentService:
     """Facade for agent execution.
 
@@ -26,22 +25,29 @@ class AgentService:
         """
         if cls._executor is not None:
             with contextlib.suppress(RuntimeError):
-                asyncio.ensure_future(cls._executor.shutdown())
+                _ = asyncio.create_task(cls._executor.shutdown())  # noqa: RUF006
         cls._executor_class = executor_class
         cls._executor = None
 
     @classmethod
     async def _get_executor(cls) -> AgentExecutor:
-        if cls._executor is None:
-            async with cls._init_lock:
-                if cls._executor is None:
-                    cls._executor = cls._executor_class()
-                    await cls._executor.initialize()
-        return cls._executor
+        if cls._executor is not None:
+            return cls._executor
+        async with cls._init_lock:
+            if cls._executor is not None:
+                return cls._executor
+            executor = cls._executor_class()
+            await executor.initialize()
+            cls._executor = executor
+            return cls._executor
 
     @classmethod
     async def run_stream(
-        cls, messages: list[dict], user=None, session_id: str | None = None, keep_context: bool = False
+        cls,
+        messages: list[dict],
+        user=None,
+        session_id: str | None = None,
+        keep_context: bool = False,
     ) -> AsyncIterator[dict]:
         """Execute agent and stream events.
 
@@ -59,7 +65,9 @@ class AgentService:
         content = messages[-1]["content"] if messages else ""
         history = messages[:-1] if keep_context else []
 
-        async for event in executor.run_stream(user, session_id, content, history, keep_context):
+        async for event in executor.run_stream(
+            user, session_id, content, history, keep_context
+        ):
             yield event
 
     @classmethod

@@ -53,7 +53,11 @@ async def list_entries(
     total_result = await session.execute(count_query)
     total = total_result.scalar()
 
-    query = query.order_by(KnowledgeEntry.updated_at.desc()).offset((page - 1) * size).limit(size)
+    query = (
+        query.order_by(KnowledgeEntry.updated_at.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+    )
     result = await session.execute(query)
     entries = result.scalars().all()
 
@@ -66,7 +70,9 @@ async def list_entries(
 
 @router.post("", response_model=KnowledgeEntryResponse)
 async def create_entry(
-    body: KnowledgeEntryCreate, session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)
+    body: KnowledgeEntryCreate,
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
 ):
     entry = KnowledgeEntry(
         title=body.title,
@@ -81,7 +87,9 @@ async def create_entry(
     try:
         await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
-        logging.getLogger(__name__).warning("Vectorization failed for entry %s: %s", entry.id, e)
+        logging.getLogger(__name__).warning(
+            "Vectorization failed for entry %s: %s", entry.id, e
+        )
 
     return KnowledgeEntryResponse.model_validate(entry)
 
@@ -93,7 +101,9 @@ async def update_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
+    result = await session.execute(
+        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
+    )
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Entry not found")
@@ -112,16 +122,22 @@ async def update_entry(
         await asyncio.to_thread(RAGService.delete_from_collection, entry.id)
         await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
-        logging.getLogger(__name__).warning("Re-vectorization failed for entry %s: %s", entry.id, e)
+        logging.getLogger(__name__).warning(
+            "Re-vectorization failed for entry %s: %s", entry.id, e
+        )
 
     return KnowledgeEntryResponse.model_validate(entry)
 
 
 @router.delete("/{entry_id}")
 async def delete_entry(
-    entry_id: int, session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)
+    entry_id: int,
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
 ):
-    result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
+    result = await session.execute(
+        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
+    )
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Entry not found")
@@ -148,9 +164,13 @@ async def upload_pdf(
     content = await file.read()
     max_bytes = MAX_UPLOAD_SIZE_MB * 1024 * 1024
     if len(content) > max_bytes:
-        raise HTTPException(status_code=400, detail=f"File exceeds {MAX_UPLOAD_SIZE_MB}MB limit")
+        raise HTTPException(
+            status_code=400, detail=f"File exceeds {MAX_UPLOAD_SIZE_MB}MB limit"
+        )
     if not content.startswith(b"%PDF-"):
-        raise HTTPException(status_code=400, detail="File does not appear to be a valid PDF")
+        raise HTTPException(
+            status_code=400, detail="File does not appear to be a valid PDF"
+        )
 
     import aiofiles
 
@@ -180,7 +200,9 @@ async def upload_pdf(
         from app.database.sqlite import async_session as bg_session_factory
 
         try:
-            text = await asyncio.to_thread(DocumentService.extract_text_from_pdf, file_path)
+            text = await asyncio.to_thread(
+                DocumentService.extract_text_from_pdf, file_path
+            )
 
             if refine and refine_provider == "deepseek" and deepseek_api_key:
                 # --- DeepSeek JSON entry path ---
@@ -189,7 +211,9 @@ async def upload_pdf(
                 )
 
                 if not entries:
-                    logging.getLogger(__name__).warning("DeepSeek returned no entries for PDF %s", entry_id)
+                    logging.getLogger(__name__).warning(
+                        "DeepSeek returned no entries for PDF %s", entry_id
+                    )
                     return
 
                 async with bg_session_factory() as bg_session:
@@ -234,7 +258,10 @@ async def upload_pdf(
             elif refine:
                 # --- Ollama refine path (unchanged) ---
                 refined_text = await asyncio.to_thread(
-                    DocumentService.refine_document, text, refine_provider, deepseek_api_key
+                    DocumentService.refine_document,
+                    text,
+                    refine_provider,
+                    deepseek_api_key,
                 )
                 content_text = refined_text
                 chunks = [c.strip() for c in refined_text.split("\n---\n") if c.strip()]
@@ -256,7 +283,9 @@ async def upload_pdf(
                             }
                             for i in range(len(chunks))
                         ]
-                        await asyncio.to_thread(RAGService.embed_and_store, chunks, metadatas, title)
+                        await asyncio.to_thread(
+                            RAGService.embed_and_store, chunks, metadatas, title
+                        )
                         bg_entry.is_vectorized = True
                         await bg_session.commit()
             else:
@@ -281,7 +310,9 @@ async def upload_pdf(
                             }
                             for i in range(len(chunks))
                         ]
-                        await asyncio.to_thread(RAGService.embed_and_store, chunks, metadatas, title)
+                        await asyncio.to_thread(
+                            RAGService.embed_and_store, chunks, metadatas, title
+                        )
                         bg_entry.is_vectorized = True
                         await bg_session.commit()
         except Exception:
@@ -289,7 +320,9 @@ async def upload_pdf(
                 "Background PDF processing failed for entry %s", entry_id, exc_info=True
             )
 
-    _task = asyncio.create_task(_process_pdf())  # noqa: RUF006
+    from app.main import track_background_task
+
+    track_background_task(_process_pdf())
 
     return {"entry_id": entry_id, "status": "processing", "refined": refine}
 
@@ -348,25 +381,42 @@ async def import_wechat(
 
 @router.post("/{entry_id}/reindex")
 async def reindex_entry(
-    entry_id: int, session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)
+    entry_id: int,
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
 ):
-    result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
+    result = await session.execute(
+        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
+    )
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Entry not found")
 
     try:
         await asyncio.to_thread(RAGService.delete_from_collection, entry_id)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Reindex failed (delete): {e}"
+        ) from e
+
+    try:
         await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Reindex failed: {e}") from e
+        entry.is_vectorized = False
+        await session.commit()
+        raise HTTPException(
+            status_code=500, detail=f"Reindex failed (embed): {e}"
+        ) from e
+
     entry.is_vectorized = True
     await session.commit()
     return {"entry_id": entry_id, "status": "indexed"}
 
 
 @router.post("/reindex-all")
-async def reindex_all(session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)):
+async def reindex_all(
+    session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)
+):
     result = await session.execute(select(KnowledgeEntry))
     entries = result.scalars().all()
     indexed = 0

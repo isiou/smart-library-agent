@@ -32,7 +32,7 @@ async def clear_short_term_context(
     await session.execute(
         delete(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace.like("users/%/context/short_term%"),
+            UserMemoryEntry.namespace.like("users\x00%\x00context\x00short_term%"),
         )
     )
     await session.commit()
@@ -48,7 +48,8 @@ async def persist_context(
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/short_term",
+            UserMemoryEntry.namespace
+            == f"users\x00{current_user.id}\x00context\x00short_term",
         )
     )
     st_entry = result.scalar_one_or_none()
@@ -59,7 +60,8 @@ async def persist_context(
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/persistent",
+            UserMemoryEntry.namespace
+            == f"users\x00{current_user.id}\x00context\x00persistent",
         )
     )
     p_entry = result.scalar_one_or_none()
@@ -72,7 +74,7 @@ async def persist_context(
         session.add(
             UserMemoryEntry(
                 user_id=current_user.id,
-                namespace=f"users/{current_user.id}/context/persistent",
+                namespace=f"users\x00{current_user.id}\x00context\x00persistent",
                 key="context",
                 value=st_entry.value or {},
             )
@@ -91,11 +93,14 @@ async def get_context(
 ):
     """获取用户指定类型的上下文。context_type: persistent 或 short_term"""
     if context_type not in ("persistent", "short_term"):
-        raise HTTPException(status_code=400, detail="context_type must be 'persistent' or 'short_term'")
+        raise HTTPException(
+            status_code=400, detail="context_type must be 'persistent' or 'short_term'"
+        )
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/{context_type}",
+            UserMemoryEntry.namespace
+            == f"users\x00{current_user.id}\x00context\x00{context_type}",
         )
     )
     entry = result.scalar_one_or_none()
@@ -113,11 +118,14 @@ async def update_context(
 ):
     """创建或更新用户上下文。"""
     if body.context_type not in ("persistent", "short_term"):
-        raise HTTPException(status_code=400, detail="context_type must be 'persistent' or 'short_term'")
+        raise HTTPException(
+            status_code=400, detail="context_type must be 'persistent' or 'short_term'"
+        )
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/{body.context_type}",
+            UserMemoryEntry.namespace
+            == f"users\x00{current_user.id}\x00context\x00{body.context_type}",
         )
     )
     entry = result.scalar_one_or_none()
@@ -129,7 +137,7 @@ async def update_context(
         session.add(
             UserMemoryEntry(
                 user_id=current_user.id,
-                namespace=f"users/{current_user.id}/context/{body.context_type}",
+                namespace=f"users\x00{current_user.id}\x00context\x00{body.context_type}",
                 key="context",
                 value=body.data,
             )
@@ -150,7 +158,10 @@ async def get_profile(
         .where(UserPreferenceTag.user_id == current_user.id)
         .order_by(UserPreferenceTag.weight.desc())
     )
-    tags = [{"tag": t.tag, "weight": t.weight, "source": t.source} for t in tag_result.scalars().all()]
+    tags = [
+        {"tag": t.tag, "weight": t.weight, "source": t.source}
+        for t in tag_result.scalars().all()
+    ]
 
     # Borrowing categories
     borrow_result = await session.execute(
@@ -221,9 +232,15 @@ async def recommendation_feedback(
     if body.interested:
         from app.services.memory_store import upsert_preference_tag
 
-        await upsert_preference_tag(current_user.id, body.book_title, source="feedback", delta=2)
+        await upsert_preference_tag(
+            current_user.id, body.book_title, source="feedback", delta=2
+        )
     await session.commit()
-    return {"status": "recorded", "book_title": body.book_title, "interested": body.interested}
+    return {
+        "status": "recorded",
+        "book_title": body.book_title,
+        "interested": body.interested,
+    }
 
 
 @router.delete("/reset")

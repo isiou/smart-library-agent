@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -6,7 +7,26 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import CORS_ORIGINS, ensure_directories
 from app.database.chroma import close_chromadb, init_chromadb
 from app.database.sqlite import close_database, init_database
-from app.routers import admin, auth, books, chat, health, knowledge, memory, regulations
+from app.routers import (
+    admin,
+    auth,
+    books,
+    borrowing,
+    chat,
+    health,
+    knowledge,
+    memory,
+    regulations,
+)
+
+_background_tasks: set[asyncio.Task] = set()
+
+
+def track_background_task(coro) -> None:
+    """Register a background coroutine that will be cancelled on shutdown."""
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
 
 
 @asynccontextmanager
@@ -18,11 +38,15 @@ async def lifespan(app: FastAPI):
     from app.tools.registry import ToolRegistry
 
     ToolRegistry.initialize_defaults()
-    # Pre-load reranker model (runs in thread so startup isn't blocked)
     import threading
 
     threading.Thread(target=RerankerService._ensure_model, daemon=True).start()
     yield
+    # Cancel pending background tasks
+    for task in list(_background_tasks):
+        task.cancel()
+    if _background_tasks:
+        await asyncio.gather(*_background_tasks, return_exceptions=True)
     close_chromadb()
     await close_database()
 
@@ -31,7 +55,7 @@ app = FastAPI(title="AI Library System", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=CORS_ORIGINS.split(","),
+    allow_origins=[o.strip() for o in CORS_ORIGINS.split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -42,6 +66,7 @@ app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(knowledge.router)
 app.include_router(books.router)
+app.include_router(borrowing.router)
 app.include_router(regulations.router)
 app.include_router(admin.router)
 app.include_router(memory.router)

@@ -6,10 +6,9 @@ from app.config import escape_like
 from app.database.models import Book
 from app.database.sqlite import async_session
 
-
 @tool
 async def search_books(query: str) -> str:
-    """搜索图书馆藏书，支持书名、作者或ISBN检索。参数 query 是搜索关键词。"""
+    """搜索图书馆藏书，支持书名、作者或 ISBN 检索。参数 query 为搜索关键词。"""
 
     async with async_session() as session:
         stmt = (
@@ -30,7 +29,11 @@ async def search_books(query: str) -> str:
             return "未找到相关图书。"
         lines = []
         for b in books:
-            loc_str = f"{b.location.floor}F-{b.location.section}-{b.location.shelf}" if b.location else "未知"
+            loc_str = (
+                f"{b.location.floor}F-{b.location.section}-{b.location.shelf}"
+                if b.location
+                else "未知"
+            )
             lines.append(
                 f"- 《{b.title}》 作者: {b.author or '未知'} | ISBN: {b.isbn or 'N/A'} | 分类: {b.category or '未分类'} | 位置: {loc_str} | 状态: {b.status}"
             )

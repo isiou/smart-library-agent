@@ -63,7 +63,7 @@
 **Linux**:
 ```bash
 git clone <repo-url> /opt/ai-library
-cd /opt/ai-library/backend
+cd /opt/ai-library
 cp .env.example .env
 # 编辑 .env，修改 SECRET_KEY
 sudo bash deploy.sh prod
@@ -352,7 +352,7 @@ After=network.target
 Type=simple
 User=www-data
 WorkingDirectory=/opt/ai-library/backend
-EnvironmentFile=/opt/ai-library/backend/.env
+EnvironmentFile=/opt/ai-library/.env
 ExecStart=/opt/ai-library/.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
 Restart=always
 RestartSec=5

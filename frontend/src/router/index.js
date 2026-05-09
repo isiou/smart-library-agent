@@ -4,8 +4,7 @@ const routes = [
   {
     path: '/login',
     name: 'login',
-    component: () => import('../views/LoginView.vue'),
-    meta: { guest: true },
+    redirect: '/chat',
   },
   {
     path: '/',
@@ -15,7 +14,6 @@ const routes = [
     path: '/chat',
     name: 'chat',
     component: () => import('../views/ChatView.vue'),
-    meta: { requiresAuth: true },
   },
   {
     path: '/knowledge',
@@ -27,13 +25,17 @@ const routes = [
     path: '/books',
     name: 'books',
     component: () => import('../views/BookSearchView.vue'),
+  },
+  {
+    path: '/borrowing',
+    name: 'borrowing',
+    component: () => import('../views/BorrowingView.vue'),
     meta: { requiresAuth: true },
   },
   {
     path: '/regulations',
     name: 'regulations',
     component: () => import('../views/RegulationView.vue'),
-    meta: { requiresAuth: true },
   },
   {
     path: '/admin',
@@ -58,10 +60,7 @@ router.beforeEach((to, from, next) => {
   const isAuthenticated = !!token
 
   if (to.meta.requiresAuth && !isAuthenticated) {
-    return next('/login')
-  }
-  if (to.meta.guest && isAuthenticated) {
-    return next('/chat')
+    return next('/chat?login=1')
   }
   if (to.meta.requiresAdmin && user?.role !== 'admin') {
     return next('/chat')

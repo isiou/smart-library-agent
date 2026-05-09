@@ -54,9 +54,8 @@ class CheckpointService:
     async def reset(cls) -> None:
         """Close and clear the shared checkpointer (e.g. on shutdown)."""
         async with cls._init_lock:
-            if cls._saver is not None:
-                cls._saver = None
             if cls._conn is not None:
                 await cls._conn.close()
                 cls._conn = None
                 logger.debug("Checkpoint connection closed")
+            cls._saver = None

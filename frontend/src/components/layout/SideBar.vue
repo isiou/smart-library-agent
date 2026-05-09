@@ -17,11 +17,18 @@ const allNavItems = [
   { path: '/chat', name: 'chat', label: '智能对话', icon: 'message-circle' },
   { path: '/knowledge', name: 'knowledge', label: '知识库', icon: 'book-open', adminOnly: true },
   { path: '/books', name: 'books', label: '图书检索', icon: 'search' },
+  { path: '/borrowing', name: 'borrowing', label: '借阅记录', icon: 'file-text', authRequired: true },
   { path: '/regulations', name: 'regulations', label: '规章查询', icon: 'clipboard-list' },
   { path: '/admin', name: 'admin', label: '管理仪表盘', icon: 'bar-chart', adminOnly: true },
 ]
 
-const navItems = computed(() => allNavItems.filter((item) => !item.adminOnly || authStore.isAdmin))
+const navItems = computed(() =>
+  allNavItems.filter((item) => {
+    if (item.adminOnly && !authStore.isAdmin) return false
+    if (item.authRequired && !authStore.isAuthenticated) return false
+    return true
+  })
+)
 
 function isActive(name) {
   return route.name === name

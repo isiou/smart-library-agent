@@ -28,7 +28,9 @@ SEPARATORS = [
 ]
 
 
-def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = DEFAULT_CHUNK_OVERLAP):
+def create_splitter(
+    chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = DEFAULT_CHUNK_OVERLAP
+):
     return RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
@@ -38,7 +40,9 @@ def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = D
     )
 
 
-def chunk_text(text: str, chunk_size: int | None = None, chunk_overlap: int | None = None) -> list[str]:
+def chunk_text(
+    text: str, chunk_size: int | None = None, chunk_overlap: int | None = None
+) -> list[str]:
     kwargs = {}
     if chunk_size:
         kwargs["chunk_size"] = chunk_size
