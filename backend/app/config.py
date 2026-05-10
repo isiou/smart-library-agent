@@ -36,6 +36,21 @@ CHECKPOINT_BACKEND = os.getenv("CHECKPOINT_BACKEND", "sqlite")
 # SearXNG for online search
 SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL", "http://localhost:8080")
 
+
+def _default_checkpoint_db_uri() -> str:
+    """Return a psycopg-compatible URI for LangGraph's PostgreSQL saver."""
+    if DATABASE_URL.startswith("postgresql+asyncpg://"):
+        return DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://", 1)
+    if DATABASE_URL.startswith("postgres+asyncpg://"):
+        return DATABASE_URL.replace("postgres+asyncpg://", "postgresql://", 1)
+    if DATABASE_URL.startswith(("postgresql://", "postgres://")):
+        return DATABASE_URL
+    return "postgresql://postgres:library123@localhost:5432/library"
+
+
+# Checkpoint PostgreSQL URI (only used when CHECKPOINT_BACKEND=postgres)
+CHECKPOINT_DB_URI = os.getenv("CHECKPOINT_DB_URI") or _default_checkpoint_db_uri()
+
 # RAG config
 DEFAULT_CHUNK_SIZE = 500
 DEFAULT_CHUNK_OVERLAP = 100
@@ -43,6 +58,9 @@ RAG_TOP_K = 10
 RAG_RERANK_TOP_K = 5
 MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50"))
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173")
+
+HOST = os.getenv("HOST", "127.0.0.1")
+PORT = int(os.getenv("PORT", "8000"))
 RELOAD = os.getenv("RELOAD", "").lower() in ("1", "true", "yes")
 
 # --- LLM config ---

@@ -19,6 +19,7 @@ const regulations = ref([])
 const total = ref(0)
 const loading = ref(false)
 const error = ref(null)
+const notice = ref(null)
 const query = ref('')
 const category = ref('')
 const selectedReg = ref(null)
@@ -75,6 +76,29 @@ async function doSearch() {
     error.value = e.response?.data?.detail || e.message || '搜索失败'
   } finally {
     loading.value = false
+  }
+}
+
+function getErrorMessage(e, fallback) {
+  return e.response?.data?.detail || e.message || fallback
+}
+
+function showNotice(type, message) {
+  notice.value = { type, message }
+}
+
+function clearNotice() {
+  notice.value = null
+}
+
+function showReindexAllNotice(result) {
+  const total = result?.total ?? 0
+  const indexed = result?.indexed ?? 0
+  const errorCount = Array.isArray(result?.errors) ? result.errors.length : Number(result?.errors || 0)
+  if (errorCount > 0) {
+    showNotice('error', `索引重建完成，成功 ${indexed}/${total} 条，失败 ${errorCount} 条`)
+  } else {
+    showNotice('success', `索引重建成功，共处理 ${indexed}/${total} 条`)
   }
 }
 
@@ -137,22 +161,28 @@ async function handleDeleteConfirm() {
 
 async function handleReindexAll() {
   reindexing.value = true
+  clearNotice()
+  error.value = null
   try {
-    await reindexAllRegulations()
-    doSearch()
+    const result = await reindexAllRegulations()
+    showReindexAllNotice(result)
+    await doSearch()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '重建索引失败'
+    showNotice('error', `重建索引失败：${getErrorMessage(e, '重建索引失败')}`)
   } finally {
     reindexing.value = false
   }
 }
 
 async function handleReindexOne(reg) {
+  clearNotice()
+  error.value = null
   try {
     await reindexRegulation(reg.id)
     reg.is_vectorized = true
+    showNotice('success', `「${reg.title}」索引重建成功`)
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '重建索引失败'
+    showNotice('error', `「${reg.title}」索引重建失败：${getErrorMessage(e, '重建索引失败')}`)
   }
 }
 </script>
@@ -180,6 +210,18 @@ async function handleReindexOne(reg) {
       >
         <span v-if="reindexing" class="btn-spinner"></span>
         {{ reindexing ? '索引中...' : '重建索引' }}
+      </button>
+    </div>
+
+    <div
+      v-if="notice"
+      class="notice-banner"
+      :class="notice.type"
+      :role="notice.type === 'error' ? 'alert' : 'status'"
+    >
+      <span>{{ notice.message }}</span>
+      <button class="btn btn-ghost notice-close" aria-label="关闭提示" @click="clearNotice">
+        <AppIcon name="x" :size="14" />
       </button>
     </div>
 

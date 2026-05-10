@@ -1,8 +1,3 @@
-"""
-Seed script: populate the database with sample library data.
-Run: python seed_data.py
-"""
-
 import asyncio
 import os
 import sys
@@ -24,7 +19,7 @@ from app.database.models import (
     User,
     UserPreferenceTag,
 )
-from app.database.sqlite import async_session, init_database
+from app.database.sqlite import async_session, close_database, init_database
 from app.services.document_service import DocumentService
 from app.services.rag_service import RAGService
 from app.utils.auth import get_password_hash
@@ -751,5 +746,15 @@ async def seed():
         print(f"  - {len(recommendation_records)} recommendation records")
 
 
+async def main():
+    try:
+        await seed()
+    finally:
+        await close_database()
+
+
 if __name__ == "__main__":
-    asyncio.run(seed())
+    kwargs = {}
+    if sys.platform == "win32":
+        kwargs["loop_factory"] = asyncio.SelectorEventLoop
+    asyncio.run(main(), **kwargs)

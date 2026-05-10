@@ -111,7 +111,12 @@
       "Bash(../.venv/Scripts/python -c ' *)",
       "Bash(ruff check *)",
       "Bash(../.venv/Scripts/python.exe -m ruff check app/services/agent_service.py)",
-      "Bash(../.venv/Scripts/python.exe -m ruff check .)"
+      "Bash(../.venv/Scripts/python.exe -m ruff check .)",
+      "Bash(../.venv/Scripts/pip.exe install *)",
+      "Bash(../.venv/Scripts/pip.exe freeze *)",
+      "Bash(mv requirements_new.txt requirements.txt)",
+      "Bash(curl *)",
+      "PowerShell(docker exec *)"
     ]
   }
 }

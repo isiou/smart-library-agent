@@ -21,6 +21,7 @@ const selectedEntry = ref(null)
 const editingEntry = ref(null)
 const deletingEntry = ref(null)
 const error = ref('')
+const notice = ref(null)
 const formSaving = ref(false)
 const formError = ref('')
 
@@ -49,13 +50,36 @@ const formFields = [
 onMounted(() => loadEntries())
 
 function loadEntries() {
-  store.fetchEntries({
+  return store.fetchEntries({
     page: 1,
     size: 50,
     q: query.value,
     category: categoryFilter.value,
     source: sourceFilter.value,
   })
+}
+
+function getErrorMessage(e, fallback) {
+  return e.response?.data?.detail || e.message || fallback
+}
+
+function showNotice(type, message) {
+  notice.value = { type, message }
+}
+
+function clearNotice() {
+  notice.value = null
+}
+
+function showReindexAllNotice(result) {
+  const total = result?.total ?? 0
+  const indexed = result?.indexed ?? 0
+  const errorCount = Array.isArray(result?.errors) ? result.errors.length : Number(result?.errors || 0)
+  if (errorCount > 0) {
+    showNotice('error', `索引重建完成，成功 ${indexed}/${total} 条，失败 ${errorCount} 条`)
+  } else {
+    showNotice('success', `索引重建成功，共处理 ${indexed}/${total} 条`)
+  }
 }
 
 function handleNew() {
@@ -139,21 +163,27 @@ async function handleWechatImport(data) {
 }
 
 async function handleReindexEntry(entry) {
+  clearNotice()
+  error.value = ''
   try {
     await store.reindexEntry(entry.id)
     entry.is_vectorized = true
+    showNotice('success', `「${entry.title}」索引重建成功`)
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '重建索引失败'
+    showNotice('error', `「${entry.title}」索引重建失败：${getErrorMessage(e, '重建索引失败')}`)
   }
 }
 
 async function handleReindexAll() {
   reindexing.value = true
+  clearNotice()
+  error.value = ''
   try {
-    await store.reindexAll()
-    loadEntries()
+    const result = await store.reindexAll()
+    showReindexAllNotice(result)
+    await loadEntries()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '全部重建索引失败'
+    showNotice('error', `全部重建索引失败：${getErrorMessage(e, '全部重建索引失败')}`)
   } finally {
     reindexing.value = false
   }
@@ -200,6 +230,18 @@ async function handleReindexAll() {
     <div v-if="error" class="error-banner">
       <span>{{ error }}</span>
       <button class="btn btn-ghost" @click="error = ''">✕</button>
+    </div>
+
+    <div
+      v-if="notice"
+      class="notice-banner"
+      :class="notice.type"
+      :role="notice.type === 'error' ? 'alert' : 'status'"
+    >
+      <span>{{ notice.message }}</span>
+      <button class="btn btn-ghost notice-close" aria-label="关闭提示" @click="clearNotice">
+        <AppIcon name="x" :size="14" />
+      </button>
     </div>
 
     <!-- States -->

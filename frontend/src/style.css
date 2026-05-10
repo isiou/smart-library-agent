@@ -365,6 +365,31 @@ button:focus-visible {
   color: var(--color-error);
 }
 
+.notice-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 8px var(--space-4);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.notice-banner.success {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.notice-banner.error {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+}
+
+.notice-close {
+  color: currentColor;
+  padding: 4px;
+}
+
 /* ---- Utility: Empty state ---- */
 .empty-state {
   display: flex;

@@ -1,6 +1,19 @@
+import asyncio
+import sys
+
 import uvicorn
 
-from app.config import RELOAD
+from app.config import HOST, PORT, RELOAD
+
+
+async def main():
+    config = uvicorn.Config("app.main:app", host=HOST, port=PORT, reload=RELOAD)
+    server = uvicorn.Server(config)
+    await server.serve()
+
 
 if __name__ == "__main__":
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=RELOAD)
+    loop_factory = None
+    if sys.platform == "win32":
+        loop_factory = asyncio.SelectorEventLoop
+    asyncio.run(main(), loop_factory=loop_factory)

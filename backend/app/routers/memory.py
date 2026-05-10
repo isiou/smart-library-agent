@@ -32,7 +32,7 @@ async def clear_short_term_context(
     await session.execute(
         delete(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace.like("users\x00%\x00context\x00short_term%"),
+            UserMemoryEntry.namespace == f"users/{current_user.id}/context/short_term",
         )
     )
     await session.commit()
@@ -48,8 +48,7 @@ async def persist_context(
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace
-            == f"users\x00{current_user.id}\x00context\x00short_term",
+            UserMemoryEntry.namespace == f"users/{current_user.id}/context/short_term",
         )
     )
     st_entry = result.scalar_one_or_none()
@@ -60,13 +59,12 @@ async def persist_context(
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace
-            == f"users\x00{current_user.id}\x00context\x00persistent",
+            UserMemoryEntry.namespace == f"users/{current_user.id}/context/persistent",
         )
     )
     p_entry = result.scalar_one_or_none()
     if p_entry:
-        existing = p_entry.value or {}
+        existing = dict(p_entry.value or {})
         if isinstance(st_entry.value, dict):
             existing.update(st_entry.value)
         p_entry.value = existing
@@ -74,7 +72,7 @@ async def persist_context(
         session.add(
             UserMemoryEntry(
                 user_id=current_user.id,
-                namespace=f"users\x00{current_user.id}\x00context\x00persistent",
+                namespace=f"users/{current_user.id}/context/persistent",
                 key="context",
                 value=st_entry.value or {},
             )
@@ -99,8 +97,7 @@ async def get_context(
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace
-            == f"users\x00{current_user.id}\x00context\x00{context_type}",
+            UserMemoryEntry.namespace == f"users/{current_user.id}/context/{context_type}",
         )
     )
     entry = result.scalar_one_or_none()
@@ -124,20 +121,19 @@ async def update_context(
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace
-            == f"users\x00{current_user.id}\x00context\x00{body.context_type}",
+            UserMemoryEntry.namespace == f"users/{current_user.id}/context/{body.context_type}",
         )
     )
     entry = result.scalar_one_or_none()
     if entry:
-        existing = entry.value or {}
+        existing = dict(entry.value or {})
         existing.update(body.data)
         entry.value = existing
     else:
         session.add(
             UserMemoryEntry(
                 user_id=current_user.id,
-                namespace=f"users\x00{current_user.id}\x00context\x00{body.context_type}",
+                namespace=f"users/{current_user.id}/context/{body.context_type}",
                 key="context",
                 value=body.data,
             )
@@ -221,7 +217,9 @@ async def recommendation_feedback(
     )
     latest = result.scalar_one_or_none()
     if latest and latest.recommended_books:
-        books = latest.recommended_books
+        books = [
+            dict(b) if isinstance(b, dict) else b for b in latest.recommended_books
+        ]
         for b in books:
             if isinstance(b, dict) and b.get("title") == body.book_title:
                 b["accepted"] = body.interested

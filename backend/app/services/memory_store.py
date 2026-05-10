@@ -9,13 +9,47 @@ from langgraph.store.base import (
     Op,
     Result,
 )
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 
+from app.config import escape_like
 from app.database.models import UserMemoryEntry, UserPreferenceTag
 from app.database.sqlite import async_session
 
+def _namespace_to_str(namespace: tuple[str, ...]) -> str:
+    return "/".join(str(part) for part in namespace)
+
+
+def _namespace_from_str(namespace: str) -> tuple[str, ...]:
+    return tuple(part for part in namespace.split("/") if part)
+
+
+def _user_id_from_namespace(namespace: tuple[str, ...]) -> int | None:
+    if len(namespace) >= 2 and namespace[0] == "users":
+        try:
+            return int(namespace[1])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _namespace_prefix_filter(column, namespace: str):
+    return or_(
+        column == namespace,
+        column.like(f"{escape_like(namespace)}/%", escape="\\"),
+    )
+
+
+def _matches_query_filter(
+    value: dict[str, Any] | None, query_filter: dict[str, Any]
+) -> bool:
+    if not isinstance(value, dict):
+        return False
+    return all(value.get(key) == expected for key, expected in query_filter.items())
+
+
 class LibraryMemoryStore(BaseStore):
-    """SQLite-backed LangGraph Store for cross-session long-term memory.
+    """SQLAlchemy-backed LangGraph Store for cross-session long-term memory.
 
     Namespace convention:
       ("users", "{user_id}", "profile")      -> user profile summary
@@ -34,34 +68,66 @@ class LibraryMemoryStore(BaseStore):
         *,
         ttl: float | None = None,
     ) -> None:
-        ns_str = "\x00".join(namespace)
+        user_id = _user_id_from_namespace(namespace)
+        if user_id is None:
+            raise ValueError(
+                "LibraryMemoryStore namespaces must start with ('users', user_id)"
+            )
+
+        ns_str = _namespace_to_str(namespace)
         async with async_session() as session:
-            stmt = (
-                insert(UserMemoryEntry)
-                .values(
-                    user_id=int(namespace[1]),
+            result = await session.execute(
+                select(UserMemoryEntry).where(
+                    UserMemoryEntry.user_id == user_id,
+                    UserMemoryEntry.namespace == ns_str,
+                    UserMemoryEntry.key == key,
+                )
+            )
+            entry = result.scalar_one_or_none()
+            if entry is not None:
+                entry.value = value
+                entry.updated_at = func.now()
+                await session.commit()
+                return
+
+            session.add(
+                UserMemoryEntry(
+                    user_id=user_id,
                     namespace=ns_str,
                     key=key,
                     value=value,
                 )
-                .on_conflict_do_update(
-                    index_elements=["user_id", "namespace", "key"],
-                    set_={"value": value, "updated_at": func.now()},
-                )
             )
-            await session.execute(stmt)
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                result = await session.execute(
+                    select(UserMemoryEntry).where(
+                        UserMemoryEntry.user_id == user_id,
+                        UserMemoryEntry.namespace == ns_str,
+                        UserMemoryEntry.key == key,
+                    )
+                )
+                entry = result.scalar_one()
+                entry.value = value
+                entry.updated_at = func.now()
+                await session.commit()
 
     async def aget(self, namespace: tuple[str, ...], key: str) -> Item | None:
-        ns_str = "\x00".join(namespace)
+        user_id = _user_id_from_namespace(namespace)
+        if user_id is None:
+            return None
+
+        ns_str = _namespace_to_str(namespace)
         async with async_session() as session:
             # Handle preferences namespace specially — aggregate from tags table
             if len(namespace) >= 3 and namespace[2] == "preferences":
-                return await self._aget_preferences(session, int(namespace[1]), key)
+                return await self._aget_preferences(session, user_id, key)
 
             result = await session.execute(
                 select(UserMemoryEntry).where(
-                    UserMemoryEntry.user_id == int(namespace[1]),
+                    UserMemoryEntry.user_id == user_id,
                     UserMemoryEntry.namespace == ns_str,
                     UserMemoryEntry.key == key,
                 )
@@ -92,11 +158,15 @@ class LibraryMemoryStore(BaseStore):
         )
 
     async def adelete(self, namespace: tuple[str, ...], key: str) -> None:
-        ns_str = "\x00".join(namespace)
+        user_id = _user_id_from_namespace(namespace)
+        if user_id is None:
+            return
+
+        ns_str = _namespace_to_str(namespace)
         async with async_session() as session:
             await session.execute(
                 delete(UserMemoryEntry).where(
-                    UserMemoryEntry.user_id == int(namespace[1]),
+                    UserMemoryEntry.user_id == user_id,
                     UserMemoryEntry.namespace == ns_str,
                     UserMemoryEntry.key == key,
                 )
@@ -113,28 +183,33 @@ class LibraryMemoryStore(BaseStore):
         query: str | None = None,
         **kwargs,
     ) -> list[Item]:
-        ns_str = "\x00".join(namespace)
+        user_id = _user_id_from_namespace(namespace)
+        ns_str = _namespace_to_str(namespace)
         async with async_session() as session:
-            stmt = (
-                select(UserMemoryEntry)
-                .where(
-                    UserMemoryEntry.user_id == int(namespace[1]),
-                    UserMemoryEntry.namespace.like(f"{ns_str}%"),
+            stmt = select(UserMemoryEntry).order_by(UserMemoryEntry.updated_at.desc())
+            if user_id is not None:
+                stmt = stmt.where(UserMemoryEntry.user_id == user_id)
+            if ns_str:
+                stmt = stmt.where(
+                    _namespace_prefix_filter(UserMemoryEntry.namespace, ns_str)
                 )
-                .order_by(UserMemoryEntry.updated_at.desc())
-                .limit(limit)
-                .offset(offset)
-            )
-            if query_filter:
-                for k, v in query_filter.items():
-                    stmt = stmt.where(UserMemoryEntry.value.contains({k: v}))
+            if not query_filter:
+                stmt = stmt.limit(limit).offset(offset)
             result = await session.execute(stmt)
             entries = result.scalars().all()
+
+            if query_filter:
+                entries = [
+                    entry
+                    for entry in entries
+                    if _matches_query_filter(entry.value, query_filter)
+                ][offset : offset + limit]
+
             return [
                 Item(
                     value=e.value,
                     key=e.key,
-                    namespace=tuple(e.namespace.split("\x00")),
+                    namespace=_namespace_from_str(e.namespace),
                     created_at=e.created_at,
                     updated_at=e.updated_at,
                 )
@@ -161,23 +236,27 @@ class LibraryMemoryStore(BaseStore):
         offset: int = 0,
     ) -> list[tuple[str, ...]]:
         """List child namespaces under a given prefix."""
-        ns_str = "\x00".join(prefix) + "\x00" if prefix else ""
+        ns_str = _namespace_to_str(prefix)
         async with async_session() as session:
-            result = await session.execute(
-                select(UserMemoryEntry.namespace.distinct())
-                .where(UserMemoryEntry.namespace.like(f"{ns_str}%"))
-                .limit(limit)
-                .offset(offset)
-            )
+            stmt = select(UserMemoryEntry.namespace.distinct())
+            if ns_str:
+                stmt = stmt.where(
+                    _namespace_prefix_filter(UserMemoryEntry.namespace, ns_str)
+                )
+            result = await session.execute(stmt)
             rows = result.scalars().all()
             seen = set()
             namespaces = []
             for ns in rows:
-                ns_parts = tuple(ns.split("\x00")) if isinstance(ns, str) else ()
+                ns_parts = _namespace_from_str(ns) if isinstance(ns, str) else ()
+                if suffix and ns_parts[-len(suffix) :] != suffix:
+                    continue
+                if max_depth is not None:
+                    ns_parts = ns_parts[: len(prefix) + max_depth]
                 if ns_parts not in seen:
                     seen.add(ns_parts)
                     namespaces.append(ns_parts)
-            return namespaces
+            return namespaces[offset : offset + limit]
 
 
 # Helper functions for chat router to manage memory
