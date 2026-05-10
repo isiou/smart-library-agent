@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import ChatMessage, ChatSession, RecommendationRecord, User
-from app.database.sqlite import get_session
+from app.database.session import get_session
 from app.schemas.chat import (
     MessageRequest,
     MessageResponse,

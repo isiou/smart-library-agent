@@ -12,7 +12,7 @@ from app.database.models import (
     Regulation,
     User,
 )
-from app.database.sqlite import get_session
+from app.database.session import get_session
 from app.schemas.admin import (
     BookAdminResponse,
     BookCreate,

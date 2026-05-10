@@ -173,8 +173,12 @@ class LangGraphReactExecutor(AgentExecutor):
                     if interests_stored:
                         memory_parts.append(f"- 兴趣: {', '.join(interests_stored)}")
 
+        # parts.append(
+        #     "请在交流和推荐图书时，主动结合该用户的专业、偏好和历史记录进行个性化回应。"
+        # )
+
         parts.append(
-            "请在交流和推荐图书时，主动结合该用户的专业、偏好和历史记录进行个性化回应。"
+            "请在推荐图书或有关用户身份的问答时，主动结合该用户的专业、偏好和历史记录进行个性化回应。"
         )
 
         profile_section = "\n".join(parts)

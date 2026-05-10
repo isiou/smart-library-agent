@@ -5,7 +5,6 @@ import uvicorn
 
 from app.config import HOST, PORT, RELOAD
 
-
 async def main():
     config = uvicorn.Config("app.main:app", host=HOST, port=PORT, reload=RELOAD)
     server = uvicorn.Server(config)

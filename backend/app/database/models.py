@@ -101,6 +101,10 @@ class KnowledgeEntry(Base):
     source = Column(String(20), nullable=False)
     source_url = Column(String(500))
     is_vectorized = Column(Boolean, default=False)
+    status = Column(String(20), default="completed")  # processing / completed / failed
+    vectorization_version = Column(
+        Integer, default=0
+    )  # 0=旧格式(chunk), 1=新格式(单向量)
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 

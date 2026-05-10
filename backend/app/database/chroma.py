@@ -1,4 +1,5 @@
 import logging
+import threading
 
 import chromadb
 from chromadb.config import Settings
@@ -8,15 +9,18 @@ from app.config import CHROMA_PERSIST_DIR
 logger = logging.getLogger(__name__)
 
 _client = None
+_client_lock = threading.Lock()
 
 
 def get_chroma_client() -> chromadb.PersistentClient:
     global _client
     if _client is None:
-        _client = chromadb.PersistentClient(
-            path=CHROMA_PERSIST_DIR,
-            settings=Settings(anonymized_telemetry=False),
-        )
+        with _client_lock:
+            if _client is None:
+                _client = chromadb.PersistentClient(
+                    path=CHROMA_PERSIST_DIR,
+                    settings=Settings(anonymized_telemetry=False),
+                )
     return _client
 
 

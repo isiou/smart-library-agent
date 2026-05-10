@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import escape_like
 from app.database.models import Regulation
-from app.database.sqlite import get_session
+from app.database.session import get_session
 from app.schemas.regulation import (
     RegulationCreate,
     RegulationResponse,

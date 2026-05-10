@@ -90,13 +90,57 @@ class RAGService:
         )
 
     @staticmethod
-    def delete_from_collection(
+    def embed_one_entry(
+        entry_id: int,
+        content: str,
+        title: str = "",
+        category: str = "general",
+        collection_name: str = "knowledge_entries",
+    ) -> None:
+        """Embed a single knowledge entry as ONE vector — no chunking.
+
+        1 entry = 1 vector = 1 complete document in ChromaDB.
+        """
+        if not content.strip():
+            return
+
+        enriched = f"[{title}]\n{content}" if title else content
+        embedding_svc = EmbeddingService.get_instance()
+        embedding = embedding_svc.embed(enriched)
+
+        collection = get_or_create_collection(collection_name)
+        doc_id = f"{collection_name}_{entry_id}_v1"
+        collection.add(
+            ids=[doc_id],
+            embeddings=[embedding],
+            documents=[enriched],
+            metadatas=[
+                {
+                    "entry_id": str(entry_id),
+                    "source": "pdf",
+                    "category": category,
+                    "vectorization_version": "1",
+                    "title": title,
+                }
+            ],
+        )
+
+    @staticmethod
+    def delete_entry_vectors(
         entry_id: int, collection_name: str = "knowledge_entries"
     ) -> None:
+        """Delete all vectors for an entry (both old chunk format and new v1 format)."""
         collection = get_or_create_collection(collection_name)
         try:
             results = collection.get(where={"entry_id": str(entry_id)}, include=[])
             if results.get("ids"):
                 collection.delete(ids=results["ids"])
         except Exception as e:
-            logger.warning("Failed to delete entry %s from ChromaDB: %s", entry_id, e)
+            logger.warning("Failed to delete vectors for entry %s: %s", entry_id, e)
+
+    @staticmethod
+    def delete_from_collection(
+        entry_id: int, collection_name: str = "knowledge_entries"
+    ) -> None:
+        """Deprecated: use delete_entry_vectors instead."""
+        RAGService.delete_entry_vectors(entry_id, collection_name)

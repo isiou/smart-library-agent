@@ -3,7 +3,7 @@ from sqlalchemy import select
 
 from app.config import escape_like
 from app.database.models import Book, Location
-from app.database.sqlite import async_session
+from app.database.session import async_session
 
 @tool
 async def get_book_location(title: str) -> str:

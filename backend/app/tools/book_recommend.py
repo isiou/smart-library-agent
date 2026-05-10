@@ -3,7 +3,7 @@ from sqlalchemy import func, or_, select
 
 from app.config import escape_like
 from app.database.models import Book
-from app.database.sqlite import async_session
+from app.database.session import async_session
 
 # Map natural language category names to DB categories
 CATEGORY_ALIASES = {

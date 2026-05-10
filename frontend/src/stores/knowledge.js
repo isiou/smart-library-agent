@@ -7,18 +7,25 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   const loading = ref(false)
   const error = ref(null)
   const total = ref(0)
+  let _pendingRequest = null
 
   async function fetchEntries(params = {}) {
+    // Deduplicate concurrent requests — reuse in-flight promise
+    const key = JSON.stringify(params)
+    if (_pendingRequest && _pendingRequest.key === key) return _pendingRequest.promise
     loading.value = true
     error.value = null
+    const promise = knowledgeApi.listEntries(params)
+    _pendingRequest = { key, promise }
     try {
-      const result = await knowledgeApi.listEntries(params)
+      const result = await promise
       entries.value = result.items
       total.value = result.total
     } catch (e) {
       error.value = e.response?.data?.detail || e.message
     } finally {
       loading.value = false
+      if (_pendingRequest?.promise === promise) _pendingRequest = null
     }
   }
 

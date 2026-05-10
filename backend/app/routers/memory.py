@@ -10,7 +10,7 @@ from app.database.models import (
     UserMemoryEntry,
     UserPreferenceTag,
 )
-from app.database.sqlite import get_session
+from app.database.session import get_session
 from app.schemas.memory import (
     ContextResponse,
     ContextUpdateRequest,
@@ -97,7 +97,8 @@ async def get_context(
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/{context_type}",
+            UserMemoryEntry.namespace
+            == f"users/{current_user.id}/context/{context_type}",
         )
     )
     entry = result.scalar_one_or_none()
@@ -121,7 +122,8 @@ async def update_context(
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/{body.context_type}",
+            UserMemoryEntry.namespace
+            == f"users/{current_user.id}/context/{body.context_type}",
         )
     )
     entry = result.scalar_one_or_none()

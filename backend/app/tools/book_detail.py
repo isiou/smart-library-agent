@@ -4,7 +4,7 @@ from sqlalchemy.orm import joinedload
 
 from app.config import escape_like
 from app.database.models import Book
-from app.database.sqlite import async_session
+from app.database.session import async_session
 
 @tool
 async def get_book_detail(title: str) -> str:

@@ -7,7 +7,7 @@ async def get_my_preferences() -> str:
     在推荐图书之前应先调用此工具了解用户喜好，然后将提取的关键词传给 recommend_books。
     当用户明确要求推荐或表达阅读需求时使用。"""
     from app.database.models import Book, BorrowingRecord, User, UserPreferenceTag
-    from app.database.sqlite import async_session
+    from app.database.session import async_session
     from app.utils.context import current_user_id
 
     user_id = current_user_id.get()

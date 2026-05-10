@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import CORS_ORIGINS, ensure_directories
 from app.database.chroma import close_chromadb, init_chromadb
-from app.database.sqlite import close_database, init_database
+from app.database.session import close_database, init_database
 from app.routers import (
     admin,
     auth,

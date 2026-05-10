@@ -5,7 +5,7 @@ from sqlalchemy.orm import joinedload
 
 from app.config import escape_like
 from app.database.models import Book
-from app.database.sqlite import get_session
+from app.database.session import get_session
 from app.schemas.book import BookResponse, BookSearchResult, LocationResponse
 from app.utils.auth import get_current_user, get_optional_user
 

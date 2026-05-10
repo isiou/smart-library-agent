@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.config import escape_like
 from app.database.models import UserMemoryEntry, UserPreferenceTag
-from app.database.sqlite import async_session
+from app.database.session import async_session
 
 def _namespace_to_str(namespace: tuple[str, ...]) -> str:
     return "/".join(str(part) for part in namespace)

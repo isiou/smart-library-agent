@@ -116,7 +116,13 @@
       "Bash(../.venv/Scripts/pip.exe freeze *)",
       "Bash(mv requirements_new.txt requirements.txt)",
       "Bash(curl *)",
-      "PowerShell(docker exec *)"
+      "PowerShell(docker exec *)",
+      "Bash(../.venv/Scripts/python.exe -c \"from app.config import HOST, PORT, RELOAD, CORS_ORIGINS, ensure_directories, ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, SECRET_KEY, escape_like, SEARXNG_BASE_URL, DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, CHROMA_PERSIST_DIR, DATABASE_URL, CHECKPOINT_BACKEND, CHECKPOINT_DB_PATH, CHECKPOINT_DB_URI, EMBEDDING_MODEL, OLLAMA_BASE_URL, CHAT_MODEL, LLM_TEMPERATURE, RERANKER_MODEL, RAG_RERANK_TOP_K, RAG_TOP_K, DEEPSEEK_BASE_URL, DEEPSEEK_CHUNK_OVERLAP, DEEPSEEK_CHUNK_SIZE, DEEPSEEK_MAX_INPUT_CHARS, DEEPSEEK_MODEL, MAX_LLM_INPUT_CHARS, REFINE_CHUNK_OVERLAP, REFINE_CHUNK_SIZE, MAX_UPLOAD_SIZE_MB, UPLOAD_DIR, HF_ENDPOINT, ensure_directories; print\\('All imports OK'\\)\")",
+      "Bash(../.venv/Scripts/python.exe -c \"from app.utils.sql import escape_like; from app.config import escape_like as el; print\\('escape_like from utils:', escape_like\\('test%_'\\)\\); print\\('escape_like from config:', el\\('test%_'\\)\\); print\\('Same?', escape_like is el\\)\")",
+      "Bash(../.venv/Scripts/python.exe -c \"import app.main; print\\('main module OK'\\)\")",
+      "PowerShell(Get-ChildItem -Recurse -Depth 4 -Path \"d:\\\\03_Workspace\\\\ai-library-ollama\\\\backend\" | ForEach-Object { $_.FullName })",
+      "Bash(Remove-Item \"d:\\\\03_Workspace\\\\ai-library-ollama\\\\backend\\\\app\\\\database\\\\sqlite.py\")",
+      "Bash(../.venv/Scripts/python.exe -c \"import app.main; print\\('All imports OK after rename'\\)\")"
     ]
   }
 }

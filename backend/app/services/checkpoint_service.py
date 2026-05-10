@@ -24,6 +24,8 @@ class CheckpointService:
     @classmethod
     async def get_saver(cls):
         """Return the shared async checkpointer, initializing if needed."""
+        if cls._saver is not None:
+            return cls._saver
         async with cls._init_lock:
             if cls._saver is not None:
                 return cls._saver

@@ -1,9 +1,12 @@
+import threading
+
 from langchain_ollama import OllamaEmbeddings
 
 from app.config import EMBEDDING_MODEL, OLLAMA_BASE_URL
 
 class EmbeddingService:
     _instance = None
+    _lock = threading.Lock()
 
     def __init__(self):
         self.embeddings = OllamaEmbeddings(
@@ -14,7 +17,9 @@ class EmbeddingService:
     @classmethod
     def get_instance(cls) -> "EmbeddingService":
         if cls._instance is None:
-            cls._instance = cls()
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = cls()
         return cls._instance
 
     def embed(self, text: str) -> list[float]:

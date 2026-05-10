@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import User
-from app.database.sqlite import get_session
+from app.database.session import get_session
 from app.utils.auth import create_access_token, verify_password
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
