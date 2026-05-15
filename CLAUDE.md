@@ -156,6 +156,7 @@ User asks "推荐本书"
 - **Guest mode**: unauthenticated users can browse and chat. Chat messages and preferences are not persisted for guests.
 - **Login modal**: click "登录" in navbar → modal dialog → stays on current page after login.
 - **Book GET endpoints use `get_optional_user`** — unauthenticated guests can view book details and locations. This aligns with the permission matrix.
+- **`BOOK_DATA_SOURCE` env var** — switch between `db` (SQLite) and `online` (OPAC catalog API `http://catalog.xujc.com`). `CATALOG_API_BASE` sets the base URL. All 4 book tools (`search_books`, `get_book_detail`, `get_book_location`, `recommend_books`) check this at entry and route to `CatalogService` for `online` mode. The OPAC uses `POST /opac/ajax_search_adv.php` for search and `GET /opac/ajax_item.php?marc_no=` for item status (returns HTML table). `CatalogService` is in `app/services/catalog_service.py`.
 - **`_persist_memory_events` + `recommend_books`** — Logged-in `recommend_books` inserts `RecommendationRecord` (see `book_recommend.py`). Feedback matches `book_title` against the **last 20** rows via `recommendation_feedback_service.py`, not only the newest row.
 - **PDF processing reuses placeholder entry** — the placeholder is updated with the first parsed entry rather than deleted before processing. On failure, the placeholder's status is set to "failed".
 - **ChromaDB client close is lock-protected** — `close_chromadb()` acquires `_client_lock` before setting `_client = None`.

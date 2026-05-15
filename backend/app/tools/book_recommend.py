@@ -3,7 +3,7 @@ import random
 from langchain_core.tools import tool
 from sqlalchemy import or_, select
 
-from app.config import escape_like
+from app.config import BOOK_DATA_SOURCE, escape_like
 from app.database.models import Book, RecommendationRecord
 from app.database.session import async_session
 from app.utils.context import current_user_id
@@ -170,6 +170,12 @@ async def recommend_books(preferences: str = "") -> str:
     """推荐图书。参数 preferences 为用户偏好关键词或兴趣描述，支持多个用逗号分隔，
     例如「科幻、计算机」表示同时推荐科幻和计算机类书籍。
     preferences 也可以是自然语言描述，如「想学习机器学习」。"""
+
+    if BOOK_DATA_SOURCE == "online":
+        from app.services.catalog_service import CatalogService
+
+        return await CatalogService.recommend(preferences)
+
     books, mode = await _collect_recommend_books(preferences)
     if not books:
         if mode == "empty_pref":

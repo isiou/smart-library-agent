@@ -2,13 +2,18 @@ from langchain_core.tools import tool
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
-from app.config import escape_like
+from app.config import BOOK_DATA_SOURCE, escape_like
 from app.database.models import Book
 from app.database.session import async_session
 
 @tool
 async def get_book_location(title: str) -> str:
     """查询图书在图书馆中的具体物理位置。参数 title 为书名。"""
+
+    if BOOK_DATA_SOURCE == "online":
+        from app.services.catalog_service import CatalogService
+
+        return await CatalogService.get_location(title)
 
     async with async_session() as session:
         stmt = (

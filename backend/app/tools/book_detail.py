@@ -2,7 +2,7 @@ from langchain_core.tools import tool
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
-from app.config import escape_like
+from app.config import BOOK_DATA_SOURCE, escape_like
 from app.database.models import Book
 from app.database.session import async_session
 
@@ -11,6 +11,12 @@ async def get_book_detail(title: str) -> str:
     """获取指定图书的完整信息，包括位置、借阅状态、该作者的其他馆藏和同类推荐。
     当用户对推荐结果中的某本书表示兴趣，或询问「这本书怎么样」「还有类似的书吗」时使用。
     参数 title 为准确的图书书名。"""
+
+    if BOOK_DATA_SOURCE == "online":
+        from app.services.catalog_service import CatalogService
+
+        return await CatalogService.get_detail(title)
+
     async with async_session() as session:
         # 1. Find the book (exact or close match)
         stmt = (

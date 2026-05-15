@@ -2,13 +2,18 @@ from langchain_core.tools import tool
 from sqlalchemy import or_, select
 from sqlalchemy.orm import joinedload
 
-from app.config import escape_like
+from app.config import BOOK_DATA_SOURCE, escape_like
 from app.database.models import Book
 from app.database.session import async_session
 
 @tool
 async def search_books(query: str) -> str:
     """搜索图书馆藏书，支持书名、作者或 ISBN 检索。参数 query 为搜索关键词。"""
+
+    if BOOK_DATA_SOURCE == "online":
+        from app.services.catalog_service import CatalogService
+
+        return await CatalogService.search(query)
 
     async with async_session() as session:
         stmt = (

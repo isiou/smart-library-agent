@@ -103,6 +103,14 @@ DOC_LARGE_THRESHOLD_CHARS = 60000  # documents above this need DeepSeek
 VECTORIZATION_VERSION_CURRENT = 1
 
 # ============================================================
+# Book Data Source
+# ============================================================
+# "db"     — query local SQLite database (default)
+# "online" — query OPAC catalog API via http://catalog.xujc.com
+BOOK_DATA_SOURCE = os.getenv("BOOK_DATA_SOURCE", "db")
+CATALOG_API_BASE = os.getenv("CATALOG_API_BASE", "http://catalog.xujc.com")
+
+# ============================================================
 # Online Search (SearXNG)
 # ============================================================
 SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL", "http://localhost:8080")
