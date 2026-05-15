@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,9 +70,14 @@ async def get_stats(
 
 @router.get("/books", response_model=list[BookAdminResponse])
 async def list_books(
-    session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=50, ge=1, le=200),
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
 ):
-    result = await session.execute(select(Book).order_by(Book.id.desc()))
+    result = await session.execute(
+        select(Book).order_by(Book.id.desc()).offset((page - 1) * size).limit(size)
+    )
     return result.scalars().all()
 
 
@@ -127,9 +132,14 @@ async def delete_book(
 
 @router.get("/users", response_model=list[UserAdminResponse])
 async def list_users(
-    session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=50, ge=1, le=200),
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
 ):
-    result = await session.execute(select(User).order_by(User.id))
+    result = await session.execute(
+        select(User).order_by(User.id).offset((page - 1) * size).limit(size)
+    )
     return result.scalars().all()
 
 
@@ -199,6 +209,8 @@ async def reset_user_password(
 
 @router.get("/borrowing", response_model=list[BorrowingAdminResponse])
 async def list_borrowing(
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=50, ge=1, le=200),
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
@@ -215,6 +227,8 @@ async def list_borrowing(
         .join(Book, BorrowingRecord.book_id == Book.id)
         .join(User, BorrowingRecord.user_id == User.id)
         .order_by(BorrowingRecord.borrowed_at.desc())
+        .offset((page - 1) * size)
+        .limit(size)
     )
     rows = result.all()
     return [
@@ -248,7 +262,11 @@ async def return_book(
 
     from datetime import UTC, datetime
 
-    record.status = "returned"
-    record.returned_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    record.returned_at = now
+    if record.due_date and now.date() > record.due_date:
+        record.status = "returned_late"
+    else:
+        record.status = "returned"
     await session.commit()
-    return {"status": "returned", "record_id": record_id}
+    return {"status": record.status, "record_id": record_id}

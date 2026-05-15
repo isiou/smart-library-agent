@@ -2,11 +2,13 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
+import { useChatStore } from '../../stores/chat'
 
 const emit = defineEmits(['close'])
 
 const router = useRouter()
 const authStore = useAuthStore()
+const chatStore = useChatStore()
 
 const username = ref('')
 const password = ref('')
@@ -29,10 +31,9 @@ async function handleLogin() {
   error.value = ''
   try {
     await authStore.login(username.value.trim(), password.value)
+    // Reset chat state: clear guest data, then reload for authenticated user
+    chatStore.deleteAllSessions()
     emit('close')
-    if (router.currentRoute.value.name === 'login') {
-      router.push('/chat')
-    }
   } catch (e) {
     error.value = e.response?.data?.detail || '登录失败，请检查用户名和密码'
   } finally {
@@ -45,8 +46,18 @@ async function handleLogin() {
   <div class="modal-overlay" @click.self="emit('close')">
     <div class="modal-panel login-panel">
       <button class="modal-close" @click="emit('close')">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <line x1="18" y1="6" x2="6" y2="18" />
+          <line x1="6" y1="6" x2="18" y2="18" />
         </svg>
       </button>
       <div class="login-header">
@@ -56,11 +67,24 @@ async function handleLogin() {
       <form @submit.prevent="handleLogin" class="login-form">
         <div class="form-group">
           <label for="login-username">用户名</label>
-          <input id="login-username" v-model="username" class="form-input" placeholder="请输入用户名" autocomplete="username" />
+          <input
+            id="login-username"
+            v-model="username"
+            class="form-input"
+            placeholder="请输入用户名"
+            autocomplete="username"
+          />
         </div>
         <div class="form-group">
           <label for="login-password">密码</label>
-          <input id="login-password" v-model="password" type="password" class="form-input" placeholder="请输入密码" autocomplete="current-password" />
+          <input
+            id="login-password"
+            v-model="password"
+            type="password"
+            class="form-input"
+            placeholder="请输入密码"
+            autocomplete="current-password"
+          />
         </div>
         <div v-if="error" class="status-msg error">{{ error }}</div>
         <button type="submit" class="btn btn-primary login-btn" :disabled="loading">

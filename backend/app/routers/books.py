@@ -7,7 +7,7 @@ from app.config import escape_like
 from app.database.models import Book
 from app.database.session import get_session
 from app.schemas.book import BookResponse, BookSearchResult, LocationResponse
-from app.utils.auth import get_current_user, get_optional_user
+from app.utils.auth import get_optional_user
 
 router = APIRouter(prefix="/api/v1/books", tags=["books"])
 
@@ -82,7 +82,7 @@ async def search_books(
 async def get_book(
     book_id: int,
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    current_user=Depends(get_optional_user),
 ):
     result = await session.execute(
         select(Book).options(joinedload(Book.location)).where(Book.id == book_id)
@@ -119,7 +119,7 @@ async def get_book(
 async def get_book_location(
     book_id: int,
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    current_user=Depends(get_optional_user),
 ):
     result = await session.execute(
         select(Book).options(joinedload(Book.location)).where(Book.id == book_id)

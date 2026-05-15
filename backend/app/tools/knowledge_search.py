@@ -9,8 +9,6 @@ def search_knowledge_base(query: str) -> str:
     对于正式的规章制度和处罚条款，请换用 query_regulations。
     参数 query 为自然语言搜索查询。"""
     result = RAGService.retrieve(query)
-    if result is None:
-        return "知识库检索服务暂不可用。"
     context = result.get("context", "")
     if not context:
         return "未在知识库中找到相关信息。"

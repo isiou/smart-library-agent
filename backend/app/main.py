@@ -33,7 +33,18 @@ def track_background_task(coro) -> None:
 async def lifespan(app: FastAPI):
     ensure_directories()
     await init_database()
-    init_chromadb()
+    await asyncio.to_thread(init_chromadb)
+
+    import os as _os
+
+    if not _os.getenv("SECRET_KEY"):
+        import logging
+
+        logging.getLogger("app.main").critical(
+            "SECRET_KEY env var is not set! Using hardcoded default — "
+            "anyone with access to the source code can forge valid JWTs. "
+            "Set the SECRET_KEY environment variable in production."
+        )
     from app.services.reranker_service import RerankerService
     from app.tools.registry import ToolRegistry
 

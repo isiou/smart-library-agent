@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from typing import Any
 
@@ -15,6 +16,9 @@ from sqlalchemy.exc import IntegrityError
 from app.config import escape_like
 from app.database.models import UserMemoryEntry, UserPreferenceTag
 from app.database.session import async_session
+
+_mem_logger = logging.getLogger(__name__)
+
 
 def _namespace_to_str(namespace: tuple[str, ...]) -> str:
     return "/".join(str(part) for part in namespace)
@@ -199,6 +203,12 @@ class LibraryMemoryStore(BaseStore):
             entries = result.scalars().all()
 
             if query_filter:
+                _mem_logger.warning(
+                    "query_filter used in asearch(namespace=%s) — filtering %d entries in Python. "
+                    "Consider storing filterable fields as separate namespaces or columns.",
+                    ns_str,
+                    len(entries),
+                )
                 entries = [
                     entry
                     for entry in entries

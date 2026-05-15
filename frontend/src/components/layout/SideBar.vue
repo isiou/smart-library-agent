@@ -27,7 +27,7 @@ const navItems = computed(() =>
     if (item.adminOnly && !authStore.isAdmin) return false
     if (item.authRequired && !authStore.isAuthenticated) return false
     return true
-  })
+  }),
 )
 
 function isActive(name) {

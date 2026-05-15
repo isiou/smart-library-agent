@@ -1,18 +1,30 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useBookStore } from '../stores/books'
 import AppIcon from '../components/common/AppIcon.vue'
 
 const store = useBookStore()
 const query = ref('')
 const category = ref('')
+const page = ref(1)
+const pageSize = 20
+
+const totalPages = computed(() => Math.max(1, Math.ceil(store.total / pageSize)))
 
 onMounted(() => {
-  store.search({ size: 20 })
+  store.search({ page: 1, size: pageSize })
 })
 
 function handleSearch() {
-  store.search({ q: query.value, category: category.value, size: 20 })
+  page.value = 1
+  store.search({ q: query.value, category: category.value, page: 1, size: pageSize })
+}
+
+function goPage(p) {
+  if (p < 1 || p > totalPages.value || p === page.value) return
+  page.value = p
+  store.search({ q: query.value, category: category.value, page: p, size: pageSize })
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 const categories = ['', 'fiction', 'science', 'history', 'literature', 'technology', 'philosophy', 'art']
@@ -54,36 +66,47 @@ const categoryLabels = {
       <p>未找到相关图书，试试其他关键词</p>
     </div>
 
-    <div v-else class="book-grid">
-      <div v-for="book in store.results" :key="book.id" class="book-card">
-        <div class="card-top">
-          <h3>{{ book.title }}</h3>
-          <span
-            class="badge"
-            :class="
-              book.status === 'available'
-                ? 'badge-success'
-                : book.status === 'borrowed'
-                  ? 'badge-error'
-                  : 'badge-warning'
-            "
-          >
-            {{ book.status === 'available' ? '可借' : book.status === 'borrowed' ? '已借出' : '已预约' }}
-          </span>
+    <div v-else>
+      <div class="book-grid">
+        <div v-for="book in store.results" :key="book.id" class="book-card">
+          <div class="card-top">
+            <h3>{{ book.title }}</h3>
+            <span
+              class="badge"
+              :class="
+                book.status === 'available'
+                  ? 'badge-success'
+                  : book.status === 'borrowed'
+                    ? 'badge-error'
+                    : 'badge-warning'
+              "
+            >
+              {{ book.status === 'available' ? '可借' : book.status === 'borrowed' ? '已借出' : '已预约' }}
+            </span>
+          </div>
+          <div class="book-meta">
+            <span v-if="book.author">{{ book.author }}</span>
+            <span v-if="book.publisher">{{ book.publisher }}</span>
+            <span v-if="book.isbn">ISBN {{ book.isbn }}</span>
+          </div>
+          <p v-if="book.description" class="book-desc">
+            {{ book.description.slice(0, 150) }}{{ book.description.length > 150 ? '...' : '' }}
+          </p>
+          <div v-if="book.location" class="book-location">
+            <AppIcon name="map-pin" :size="14" /> {{ book.location.floor }}F {{ book.location.section }}区
+            {{ book.location.shelf }}架
+            <span v-if="book.location.description">· {{ book.location.description }}</span>
+          </div>
         </div>
-        <div class="book-meta">
-          <span v-if="book.author">{{ book.author }}</span>
-          <span v-if="book.publisher">{{ book.publisher }}</span>
-          <span v-if="book.isbn">ISBN {{ book.isbn }}</span>
-        </div>
-        <p v-if="book.description" class="book-desc">
-          {{ book.description.slice(0, 150) }}{{ book.description.length > 150 ? '...' : '' }}
-        </p>
-        <div v-if="book.location" class="book-location">
-          <AppIcon name="map-pin" :size="14" /> {{ book.location.floor }}F {{ book.location.section }}区
-          {{ book.location.shelf }}架
-          <span v-if="book.location.description">· {{ book.location.description }}</span>
-        </div>
+      </div>
+
+      <!-- Pagination -->
+      <div v-if="totalPages > 1" class="pager">
+        <button class="btn btn-ghost btn-sm" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
+        <span class="pager-info">{{ page }} / {{ totalPages }} (共 {{ store.total }} 条)</span>
+        <button class="btn btn-ghost btn-sm" :disabled="page >= totalPages" @click="goPage(page + 1)">
+          下一页
+        </button>
       </div>
     </div>
   </div>

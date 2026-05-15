@@ -81,13 +81,14 @@ onUnmounted(() => {
       <p>可以问我关于图书检索、馆藏位置、规章制度、借阅推荐等问题</p>
       <div class="welcome-hints">
         <span>试试问：</span>
-        <button class="hint-chip" @click="$emit('send', '三体这本书在哪里？')">"三体在哪里？"</button>
-        <button class="hint-chip" @click="$emit('send', '推荐一些科幻小说')">"推荐科幻小说"</button>
-        <button class="hint-chip" @click="$emit('send', '借阅规则是什么？')">"借阅规则"</button>
+        <button class="hint-chip" @click="$emit('send', '三体这本书在哪里？')">"三体在哪里"</button>
+        <button class="hint-chip" @click="$emit('send', '推荐一些小说')">"推荐一些小说"</button>
+        <button class="hint-chip" @click="$emit('send', '最近有什么活动吗？')">"最近有什么活动吗"</button>
+        <button class="hint-chip" @click="$emit('send', '我可以借几本书？')">"我可以借几本书"</button>
       </div>
     </div>
 
-    <ChatBubble v-for="(msg, idx) in messages" :key="idx" :message="msg" />
+    <ChatBubble v-for="(msg, idx) in messages" :key="msg.id || idx" :message="msg" />
 
     <!-- Loading animation: streaming but no data yet -->
     <div v-if="showLoading()" class="loading-row">

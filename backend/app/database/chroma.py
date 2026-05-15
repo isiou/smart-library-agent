@@ -45,10 +45,11 @@ def init_chromadb():
 
 def close_chromadb():
     global _client
-    if _client is not None:
-        try:
-            _client.close()
-        except Exception:
-            logger.exception("Error closing ChromaDB client")
-        finally:
-            _client = None
+    with _client_lock:
+        if _client is not None:
+            try:
+                _client.close()
+            except Exception:
+                logger.exception("Error closing ChromaDB client")
+            finally:
+                _client = None

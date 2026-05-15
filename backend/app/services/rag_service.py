@@ -8,6 +8,16 @@ from app.services.reranker_service import RerankerService
 logger = logging.getLogger(__name__)
 
 
+def _safe_int(value: object) -> int | None:
+    """Safely convert a value to int, returning None on failure."""
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return None
+
+
 class RAGService:
     @staticmethod
     def retrieve(
@@ -49,9 +59,7 @@ class RAGService:
                 {
                     "index": i,
                     "score": round(score, 3),
-                    "entry_id": (
-                        int(meta.get("entry_id", 0)) if meta.get("entry_id") else None
-                    ),
+                    "entry_id": (_safe_int(meta.get("entry_id"))),
                     "source": meta.get("source", ""),
                     "category": meta.get("category", ""),
                 }
@@ -96,6 +104,7 @@ class RAGService:
         title: str = "",
         category: str = "general",
         collection_name: str = "knowledge_entries",
+        source: str = "",
     ) -> None:
         """Embed a single knowledge entry as ONE vector — no chunking.
 
@@ -104,6 +113,7 @@ class RAGService:
         if not content.strip():
             return
 
+        src = (source or "").strip() or "unknown"
         enriched = f"[{title}]\n{content}" if title else content
         embedding_svc = EmbeddingService.get_instance()
         embedding = embedding_svc.embed(enriched)
@@ -117,7 +127,7 @@ class RAGService:
             metadatas=[
                 {
                     "entry_id": str(entry_id),
-                    "source": "pdf",
+                    "source": src,
                     "category": category,
                     "vectorization_version": "1",
                     "title": title,

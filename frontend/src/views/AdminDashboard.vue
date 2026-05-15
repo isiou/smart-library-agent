@@ -2,6 +2,9 @@
 import { ref, onMounted } from 'vue'
 import client from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
+import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+
+const error = ref(null)
 
 const activeTab = ref('stats')
 
@@ -21,8 +24,11 @@ async function fetchStats() {
   try {
     const { data } = await client.get('/admin/stats')
     stats.value = data
-  } catch { /* ignore */ }
-  finally { statsLoading.value = false }
+  } catch {
+    /* ignore */
+  } finally {
+    statsLoading.value = false
+  }
 }
 
 const statCards = [
@@ -39,15 +45,26 @@ const books = ref([])
 const booksLoading = ref(false)
 const showBookDialog = ref(false)
 const editingBook = ref(null)
-const bookForm = ref({ title: '', author: '', isbn: '', publisher: '', category: '', status: 'available', location_id: null })
+const bookForm = ref({
+  title: '',
+  author: '',
+  isbn: '',
+  publisher: '',
+  category: '',
+  status: 'available',
+  location_id: null,
+})
 
 async function fetchBooks() {
   booksLoading.value = true
   try {
     const { data } = await client.get('/admin/books')
     books.value = data
-  } catch { /* ignore */ }
-  finally { booksLoading.value = false }
+  } catch {
+    /* ignore */
+  } finally {
+    booksLoading.value = false
+  }
 }
 
 function openBookDialog(book) {
@@ -55,27 +72,62 @@ function openBookDialog(book) {
   if (book) {
     bookForm.value = { ...book }
   } else {
-    bookForm.value = { title: '', author: '', isbn: '', publisher: '', category: '', status: 'available', location_id: null }
+    bookForm.value = {
+      title: '',
+      author: '',
+      isbn: '',
+      publisher: '',
+      category: '',
+      status: 'available',
+      location_id: null,
+    }
   }
   showBookDialog.value = true
 }
 
 async function saveBook() {
-  const payload = { ...bookForm.value }
-  if (!payload.location_id) delete payload.location_id
-  if (editingBook.value) {
-    await client.put(`/admin/books/${editingBook.value.id}`, payload)
-  } else {
-    await client.post('/admin/books', payload)
+  error.value = null
+  try {
+    const payload = { ...bookForm.value }
+    if (!payload.location_id) delete payload.location_id
+    if (editingBook.value) {
+      await client.put(`/admin/books/${editingBook.value.id}`, payload)
+    } else {
+      await client.post('/admin/books', payload)
+    }
+    showBookDialog.value = false
+    await fetchBooks()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '保存图书失败'
   }
-  showBookDialog.value = false
-  await fetchBooks()
+}
+
+// Confirm dialog state
+const confirmShow = ref(false)
+const confirmMessage = ref('')
+const confirmAction = ref(null)
+
+function showConfirm(msg, action) {
+  confirmMessage.value = msg
+  confirmAction.value = action
+  confirmShow.value = true
+}
+
+function handleConfirm() {
+  if (confirmAction.value) confirmAction.value()
+  confirmShow.value = false
 }
 
 async function deleteBook(book) {
-  if (!confirm(`确定删除《${book.title}》？`)) return
-  await client.delete(`/admin/books/${book.id}`)
-  await fetchBooks()
+  showConfirm(`确定删除《${book.title}》？`, async () => {
+    error.value = null
+    try {
+      await client.delete(`/admin/books/${book.id}`)
+      await fetchBooks()
+    } catch (e) {
+      error.value = e.response?.data?.detail || e.message || '删除失败'
+    }
+  })
 }
 
 // --- Users ---
@@ -83,7 +135,15 @@ const users = ref([])
 const usersLoading = ref(false)
 const showUserDialog = ref(false)
 const editingUser = ref(null)
-const userForm = ref({ username: '', password: '', full_name: '', role: 'student', department: '', major: '', grade: '' })
+const userForm = ref({
+  username: '',
+  password: '',
+  full_name: '',
+  role: 'student',
+  department: '',
+  major: '',
+  grade: '',
+})
 const resetPwdUserId = ref(null)
 const newPassword = ref('')
 const showPwdDialog = ref(false)
@@ -93,34 +153,58 @@ async function fetchUsers() {
   try {
     const { data } = await client.get('/admin/users')
     users.value = data
-  } catch { /* ignore */ }
-  finally { usersLoading.value = false }
+  } catch {
+    /* ignore */
+  } finally {
+    usersLoading.value = false
+  }
 }
 
 function openUserDialog(user) {
   editingUser.value = user || null
   if (user) {
-    userForm.value = { username: user.username, password: '', full_name: user.full_name || '', role: user.role, department: user.department || '', major: user.major || '', grade: user.grade || '' }
+    userForm.value = {
+      username: user.username,
+      password: '',
+      full_name: user.full_name || '',
+      role: user.role,
+      department: user.department || '',
+      major: user.major || '',
+      grade: user.grade || '',
+    }
   } else {
-    userForm.value = { username: '', password: '', full_name: '', role: 'student', department: '', major: '', grade: '' }
+    userForm.value = {
+      username: '',
+      password: '',
+      full_name: '',
+      role: 'student',
+      department: '',
+      major: '',
+      grade: '',
+    }
   }
   showUserDialog.value = true
 }
 
 async function saveUser() {
-  if (editingUser.value) {
-    await client.put(`/admin/users/${editingUser.value.id}`, {
-      full_name: userForm.value.full_name || null,
-      role: userForm.value.role,
-      department: userForm.value.department || null,
-      major: userForm.value.major || null,
-      grade: userForm.value.grade || null,
-    })
-  } else {
-    await client.post('/admin/users', userForm.value)
+  error.value = null
+  try {
+    if (editingUser.value) {
+      await client.put(`/admin/users/${editingUser.value.id}`, {
+        full_name: userForm.value.full_name || null,
+        role: userForm.value.role,
+        department: userForm.value.department || null,
+        major: userForm.value.major || null,
+        grade: userForm.value.grade || null,
+      })
+    } else {
+      await client.post('/admin/users', userForm.value)
+    }
+    showUserDialog.value = false
+    await fetchUsers()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '保存用户失败'
   }
-  showUserDialog.value = false
-  await fetchUsers()
 }
 
 function openPwdDialog(user) {
@@ -130,8 +214,15 @@ function openPwdDialog(user) {
 }
 
 async function resetPassword() {
-  await client.post(`/admin/users/${resetPwdUserId.value}/reset-password`, { new_password: newPassword.value })
-  showPwdDialog.value = false
+  error.value = null
+  try {
+    await client.post(`/admin/users/${resetPwdUserId.value}/reset-password`, {
+      new_password: newPassword.value,
+    })
+    showPwdDialog.value = false
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '重置密码失败'
+  }
 }
 
 // --- Borrowing ---
@@ -143,22 +234,38 @@ async function fetchRecords() {
   try {
     const { data } = await client.get('/admin/borrowing')
     records.value = data
-  } catch { /* ignore */ }
-  finally { recordsLoading.value = false }
+  } catch {
+    /* ignore */
+  } finally {
+    recordsLoading.value = false
+  }
 }
 
 async function returnBook(id) {
-  if (!confirm('确认归还？')) return
-  await client.post(`/admin/borrowing/${id}/return`)
-  await fetchRecords()
+  showConfirm('确认归还？', async () => {
+    error.value = null
+    try {
+      await client.post(`/admin/borrowing/${id}/return`)
+      await fetchRecords()
+    } catch (e) {
+      error.value = e.response?.data?.detail || e.message || '归还失败'
+    }
+  })
 }
 
 function statusLabel(s) {
-  return { borrowed: '借阅中', returned: '已归还', overdue: '已逾期' }[s] || s
+  return { borrowed: '借阅中', returned: '已归还', returned_late: '逾期归还', overdue: '已逾期' }[s] || s
 }
 
 function statusBadge(s) {
-  return { borrowed: 'badge-info', returned: 'badge-success', overdue: 'badge-error' }[s] || ''
+  return (
+    {
+      borrowed: 'badge-info',
+      returned: 'badge-success',
+      returned_late: 'badge-warning',
+      overdue: 'badge-error',
+    }[s] || ''
+  )
 }
 
 function fmtDate(d) {
@@ -179,6 +286,11 @@ onMounted(fetchStats)
 
 <template>
   <div class="admin-page">
+    <!-- Error alert -->
+    <div v-if="error" class="alert alert-error">
+      <span>{{ error }}</span>
+      <button class="btn btn-ghost btn-sm" @click="error = null">&times;</button>
+    </div>
     <!-- Tab bar -->
     <div class="tab-bar">
       <button
@@ -230,7 +342,21 @@ onMounted(fetchStats)
               <td class="td-title">{{ b.title }}</td>
               <td>{{ b.author || '—' }}</td>
               <td>{{ b.category || '—' }}</td>
-              <td><span class="badge" :class="b.status === 'available' ? 'badge-success' : b.status === 'borrowed' ? 'badge-info' : 'badge-warning'">{{ b.status === 'available' ? '可借' : b.status === 'borrowed' ? '已借出' : '已预约' }}</span></td>
+              <td>
+                <span
+                  class="badge"
+                  :class="
+                    b.status === 'available'
+                      ? 'badge-success'
+                      : b.status === 'borrowed'
+                        ? 'badge-info'
+                        : 'badge-warning'
+                  "
+                  >{{
+                    b.status === 'available' ? '可借' : b.status === 'borrowed' ? '已借出' : '已预约'
+                  }}</span
+                >
+              </td>
               <td class="td-actions">
                 <button class="btn btn-sm btn-secondary" @click="openBookDialog(b)">编辑</button>
                 <button class="btn btn-sm btn-ghost-danger" @click="deleteBook(b)">删除</button>
@@ -266,7 +392,11 @@ onMounted(fetchStats)
             <tr v-for="u in users" :key="u.id">
               <td>{{ u.username }}</td>
               <td>{{ u.full_name || '—' }}</td>
-              <td><span class="badge" :class="u.role === 'admin' ? 'badge-warning' : 'badge-info'">{{ u.role === 'admin' ? '管理员' : '学生' }}</span></td>
+              <td>
+                <span class="badge" :class="u.role === 'admin' ? 'badge-warning' : 'badge-info'">{{
+                  u.role === 'admin' ? '管理员' : '学生'
+                }}</span>
+              </td>
               <td>{{ u.department || '—' }}</td>
               <td class="td-actions">
                 <button class="btn btn-sm btn-secondary" @click="openUserDialog(u)">编辑</button>
@@ -303,9 +433,17 @@ onMounted(fetchStats)
               <td class="td-title">{{ r.book_title }}</td>
               <td>{{ fmtDate(r.borrowed_at) }}</td>
               <td>{{ r.due_date }}</td>
-              <td><span class="badge" :class="statusBadge(r.status)">{{ statusLabel(r.status) }}</span></td>
+              <td>
+                <span class="badge" :class="statusBadge(r.status)">{{ statusLabel(r.status) }}</span>
+              </td>
               <td class="td-actions">
-                <button v-if="r.status === 'borrowed'" class="btn btn-sm btn-primary" @click="returnBook(r.id)">确认归还</button>
+                <button
+                  v-if="r.status === 'borrowed'"
+                  class="btn btn-sm btn-primary"
+                  @click="returnBook(r.id)"
+                >
+                  确认归还
+                </button>
                 <span v-else class="text-muted">—</span>
               </td>
             </tr>
@@ -406,7 +544,13 @@ onMounted(fetchStats)
         </div>
         <div class="dialog-actions">
           <button class="btn btn-secondary" @click="showUserDialog = false">取消</button>
-          <button class="btn btn-primary" :disabled="!editingUser && (!userForm.username || !userForm.password)" @click="saveUser">保存</button>
+          <button
+            class="btn btn-primary"
+            :disabled="!editingUser && (!userForm.username || !userForm.password)"
+            @click="saveUser"
+          >
+            保存
+          </button>
         </div>
       </div>
     </div>
@@ -425,6 +569,14 @@ onMounted(fetchStats)
         </div>
       </div>
     </div>
+
+    <!-- Confirm Dialog -->
+    <ConfirmDialog
+      :show="confirmShow"
+      :message="confirmMessage"
+      @confirm="handleConfirm"
+      @cancel="confirmShow = false"
+    />
   </div>
 </template>
 

@@ -29,7 +29,7 @@ export function sendMessage(
   sessionId,
   content,
   keepContext = false,
-  { onToken, onDone, onError, onMetadata, onToolCall, onToolResult, onSources },
+  { onToken, onDone, onError, onMetadata, onToolCall, onToolResult, onSources, signal },
 ) {
   const headers = { 'Content-Type': 'application/json' }
   const token = localStorage.getItem('auth_token')
@@ -42,6 +42,7 @@ export function sendMessage(
     method: 'POST',
     headers,
     body: JSON.stringify({ session_id: sessionId, content, keep_context: keepContext }),
+    signal,
   }).then(async (response) => {
     if (response.status === 401) {
       localStorage.removeItem('auth_token')

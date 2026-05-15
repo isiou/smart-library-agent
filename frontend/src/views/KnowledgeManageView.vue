@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useKnowledgeStore } from '../stores/knowledge'
 import { useAuthStore } from '../stores/auth'
 import AdminFormModal from '../components/common/AdminFormModal.vue'
@@ -150,6 +150,22 @@ function handleEdit(entry) {
   showForm.value = true
 }
 
+function editAndClearSelection(entry) {
+  selectedEntry.value = null
+  handleEdit(entry)
+}
+
+function fmtDateSafe(dateStr) {
+  if (!dateStr) return '—'
+  try {
+    const d = new Date(dateStr)
+    if (isNaN(d.getTime())) return '—'
+    return d.toLocaleDateString('zh-CN')
+  } catch {
+    return '—'
+  }
+}
+
 async function handleSave(data) {
   formSaving.value = true
   formError.value = ''
@@ -190,16 +206,10 @@ async function handleDeleteConfirm() {
 
 async function handleBatchDelete() {
   batchDeleting.value = true
-  let ok = 0,
-    fail = 0
-  for (const id of selectedIds.value) {
-    try {
-      await store.deleteEntry(id)
-      ok++
-    } catch {
-      fail++
-    }
-  }
+  const ids = [...selectedIds.value]
+  const results = await Promise.allSettled(ids.map((id) => store.deleteEntry(id)))
+  const ok = results.filter((r) => r.status === 'fulfilled').length
+  const fail = results.filter((r) => r.status === 'rejected').length
   showBatchDeleteConfirm.value = false
   clearSelection()
   loadEntries()
@@ -211,22 +221,25 @@ async function handleBatchDelete() {
 async function handleBatchReindex() {
   batchReindexing.value = true
   clearNotice()
-  let ok = 0,
-    fail = 0
-  for (const id of selectedIds.value) {
-    try {
-      await store.reindexEntry(id)
-      ok++
-    } catch {
-      fail++
-    }
-  }
+  const ids = [...selectedIds.value]
+  const results = await Promise.allSettled(ids.map((id) => store.reindexEntry(id)))
+  const ok = results.filter((r) => r.status === 'fulfilled').length
+  const fail = results.filter((r) => r.status === 'rejected').length
   clearSelection()
   loadEntries()
   if (fail > 0) showNotice('error', `索引完成：成功 ${ok} 条，失败 ${fail} 条`)
   else showNotice('success', `已重建 ${ok} 条索引`)
   batchReindexing.value = false
 }
+
+const pdfPollInterval = ref(null)
+
+onUnmounted(() => {
+  if (pdfPollInterval.value) {
+    clearInterval(pdfPollInterval.value)
+    pdfPollInterval.value = null
+  }
+})
 
 async function handlePdfUpload(file, category, refine, refineProvider, apiKey) {
   uploadingPdf.value = true
@@ -235,11 +248,15 @@ async function handlePdfUpload(file, category, refine, refineProvider, apiKey) {
     showPdfUpload.value = false
     loadEntries()
     let pollCount = 0
-    const poll = setInterval(async () => {
+    if (pdfPollInterval.value) clearInterval(pdfPollInterval.value)
+    pdfPollInterval.value = setInterval(async () => {
       await loadEntries()
       pollCount++
       const pending = store.entries.some((e) => e.source === 'pdf' && !e.content)
-      if (!pending || pollCount > 20) clearInterval(poll)
+      if (!pending || pollCount > 20) {
+        clearInterval(pdfPollInterval.value)
+        pdfPollInterval.value = null
+      }
     }, 3000)
   } catch (e) {
     error.value = e.response?.data?.detail || e.message || 'PDF上传失败'
@@ -419,7 +436,7 @@ async function handleReindexAll() {
           </p>
           <!-- bottom row: date left, actions right -->
           <div class="km-card-row3">
-            <span class="km-card-date">{{ new Date(entry.created_at).toLocaleDateString('zh-CN') }}</span>
+            <span class="km-card-date">{{ fmtDateSafe(entry.created_at) }}</span>
             <div v-if="authStore.isAdmin" class="km-card-acts">
               <button
                 v-if="!entry.is_vectorized && entry.content"
@@ -486,20 +503,12 @@ async function handleReindexAll() {
           </div>
           <pre class="km-modal-text">{{ selectedEntry.content }}</pre>
           <div class="km-modal-foot">
-            <span class="km-modal-date">{{
-              new Date(selectedEntry.created_at).toLocaleDateString('zh-CN')
-            }}</span>
+            <span class="km-modal-date">{{ fmtDateSafe(selectedEntry.created_at) }}</span>
             <div class="km-modal-acts">
               <button
                 v-if="authStore.isAdmin"
                 class="km-btn km-btn-ghost km-btn-sm"
-                @click="
-                  (() => {
-                    const e = selectedEntry
-                    selectedEntry = null
-                    handleEdit(e)
-                  })()
-                "
+                @click="editAndClearSelection(selectedEntry)"
               >
                 编辑
               </button>

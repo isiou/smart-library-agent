@@ -40,6 +40,16 @@ class CheckpointService:
         import psycopg
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
+        from app.database.session import IS_SQLITE
+
+        if IS_SQLITE:
+            logger.warning(
+                "CHECKPOINT_BACKEND=postgres while DATABASE_URL is SQLite: "
+                "conversation checkpoints use CHECKPOINT_DB_URI (%s). "
+                "Ensure this points to your intended Postgres instance.",
+                cls._mask_uri(CHECKPOINT_DB_URI),
+            )
+
         conn = await psycopg.AsyncConnection.connect(CHECKPOINT_DB_URI)
         try:
             await conn.set_autocommit(True)

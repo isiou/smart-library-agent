@@ -148,11 +148,12 @@ function handleDeleteClick(reg) {
 
 async function handleDeleteConfirm() {
   if (!deletingReg.value) return
+  const deletedId = deletingReg.value.id
   try {
-    await deleteRegulation(deletingReg.value.id)
+    await deleteRegulation(deletedId)
     showDeleteConfirm.value = false
+    if (selectedReg.value?.id === deletedId) selectedReg.value = null
     deletingReg.value = null
-    if (selectedReg.value?.id === deletingReg.value?.id) selectedReg.value = null
     doSearch()
   } catch (e) {
     error.value = e.response?.data?.detail || e.message || '删除失败'

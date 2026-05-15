@@ -56,7 +56,12 @@ const router = createRouter({
 
 router.beforeEach((to, from, next) => {
   const token = localStorage.getItem('auth_token')
-  const user = JSON.parse(localStorage.getItem('auth_user') || 'null')
+  let user = null
+  try {
+    user = JSON.parse(localStorage.getItem('auth_user') || 'null')
+  } catch {
+    user = null
+  }
   const isAuthenticated = !!token
 
   if (to.meta.requiresAuth && !isAuthenticated) {

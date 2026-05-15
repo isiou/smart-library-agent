@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 # --- Book CRUD ---
 class BookCreate(BaseModel):
@@ -57,7 +57,7 @@ class BookAdminResponse(BaseModel):
 # --- User management ---
 class UserCreate(BaseModel):
     username: str
-    password: str
+    password: str = Field(..., min_length=6)
     full_name: str | None = None
     role: str = "student"
     department: str | None = None
@@ -87,7 +87,7 @@ class UserAdminResponse(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    new_password: str
+    new_password: str = Field(..., min_length=6)
 
 
 # --- Borrowing admin ---

@@ -148,7 +148,7 @@ async def update_regulation(
         import asyncio
 
         await asyncio.to_thread(
-            RAGService.delete_from_collection, regulation_id, "regulations"
+            RAGService.delete_entry_vectors, regulation_id, "regulations"
         )
         chunks = await asyncio.to_thread(
             DocumentService.chunk_document, regulation.content
@@ -203,7 +203,7 @@ async def delete_regulation(
         import asyncio
 
         await asyncio.to_thread(
-            RAGService.delete_from_collection, regulation_id, "regulations"
+            RAGService.delete_entry_vectors, regulation_id, "regulations"
         )
     except Exception:
         import logging
@@ -237,7 +237,7 @@ async def reindex_regulation(
 
     try:
         await asyncio.to_thread(
-            RAGService.delete_from_collection, regulation_id, "regulations"
+            RAGService.delete_entry_vectors, regulation_id, "regulations"
         )
         chunks = await asyncio.to_thread(DocumentService.chunk_document, reg.content)
         metadatas = [
@@ -282,7 +282,7 @@ async def reindex_regulations(
             continue
         try:
             await asyncio.to_thread(
-                RAGService.delete_from_collection, reg.id, "regulations"
+                RAGService.delete_entry_vectors, reg.id, "regulations"
             )
             chunks = await asyncio.to_thread(
                 DocumentService.chunk_document, reg.content

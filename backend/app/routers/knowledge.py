@@ -293,6 +293,8 @@ async def _process_pdf_task(
                     cleaned_text,
                     title,
                     category,
+                    "knowledge_entries",
+                    "pdf",
                 )
                 if entry:
                     entry.is_vectorized = True
@@ -329,36 +331,45 @@ async def _process_pdf_task(
 
         # Step 5: Store entries + embed 1:1
         async with bg_session_factory() as bg_session:
-            # Remove placeholder
+            # Update placeholder into the first entry (or mark completed if only one)
             result = await bg_session.execute(
                 select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
             )
             placeholder = result.scalar_one_or_none()
-            if placeholder:
-                await bg_session.delete(placeholder)
-                await bg_session.flush()
 
-            # Create one KnowledgeEntry per structured entry + embed as one vector
-            for ed in entries:
-                new_entry = KnowledgeEntry(
-                    title=ed["title"],
-                    content=ed["content"],
-                    category=category,
-                    source="pdf",
-                    vectorization_version=1,
-                    status="completed",
-                )
-                bg_session.add(new_entry)
+            for i, ed in enumerate(entries):
+                if i == 0 and placeholder is not None:
+                    # Reuse placeholder for first entry
+                    placeholder.title = ed["title"]
+                    placeholder.content = ed["content"]
+                    placeholder.category = category
+                    placeholder.source = "pdf"
+                    placeholder.vectorization_version = 1
+                    placeholder.status = "completed"
+                    target_entry = placeholder
+                else:
+                    target_entry = KnowledgeEntry(
+                        title=ed["title"],
+                        content=ed["content"],
+                        category=category,
+                        source="pdf",
+                        vectorization_version=1,
+                        status="completed",
+                    )
+                    bg_session.add(target_entry)
+
                 await bg_session.flush()
 
                 await asyncio.to_thread(
                     RAGService.embed_one_entry,
-                    new_entry.id,
+                    target_entry.id,
                     ed["content"],
                     ed["title"],
                     category,
+                    "knowledge_entries",
+                    target_entry.source or "pdf",
                 )
-                new_entry.is_vectorized = True
+                target_entry.is_vectorized = True
 
             await bg_session.commit()
 
@@ -382,10 +393,10 @@ async def _process_pdf_task(
                 await bg_session.commit()
     finally:
         # Clean up uploaded file
-        try:
+        import contextlib
+
+        with contextlib.suppress(OSError):
             os.remove(file_path)
-        except OSError:
-            pass
 
 
 # ============================================================
@@ -522,7 +533,14 @@ def _vectorize_entry(entry: KnowledgeEntry):
 
     if version >= 1:
         # New format: 1 entry = 1 vector — no chunking
-        RAGService.embed_one_entry(entry.id, entry.content, entry.title, entry.category)
+        RAGService.embed_one_entry(
+            entry.id,
+            entry.content,
+            entry.title,
+            entry.category,
+            "knowledge_entries",
+            entry.source or "manual",
+        )
     else:
         # Legacy format: chunk then embed
         chunks = DocumentService.chunk_document(entry.content)

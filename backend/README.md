@@ -38,7 +38,7 @@ backend/
     ├── main.py                     # FastAPI app + lifespan + router 注册
     ├── config.py                   # 所有配置常量 (os.getenv)
     ├── database/
-    │   ├── models.py               # 10 个 SQLAlchemy ORM 模型
+    │   ├── models.py               # 11 个 SQLAlchemy ORM 模型
     │   ├── sqlite.py               # 异步引擎 + session + 迁移
     │   └── chroma.py               # ChromaDB 客户端 + 集合管理
     ├── routers/
@@ -60,6 +60,7 @@ backend/
     │   ├── agent_executor.py       # AgentExecutor 抽象接口 (ABC)
     │   ├── agent_service.py        # Agent 门面
     │   ├── memory_store.py         # SQLite 持久化的 LangGraph BaseStore
+    │   ├── recommendation_feedback_service.py  # 推荐反馈与 RecommendationRecord 匹配
     │   └── executors/
     │       ├── react_executor.py   # LangGraphReactExecutor (create_agent + AsyncSqliteSaver)
     │       └── custom_graph_executor.py  # 自定义 StateGraph 占位
@@ -74,7 +75,7 @@ backend/
     │   ├── knowledge_search.py     # search_knowledge_base (RAG)
     │   ├── regulation_query.py     # query_regulations
     │   ├── memory_tools.py         # remember_user_preference + log_recommendation_feedback
-    │   └── online_search.py        # search_books_online (预留，未注册)
+    │   └── online_search.py        # search_books_online (SearXNG，已在 registry 注册)
     ├── schemas/
     │   ├── common.py               # ErrorResponse
     │   ├── book.py                 # Book/Location 响应
@@ -90,7 +91,7 @@ backend/
 
 ## 数据库模型
 
-### SQLite 表 (10 张)
+### SQLite 表 (11 张)
 
 | 表                       | 主要字段                                                                                  |
 | ------------------------ | ----------------------------------------------------------------------------------------- |

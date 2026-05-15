@@ -1,0 +1,58 @@
+### 关键词查询
+POST http://catalog.xujc.com/opac/ajax_search_adv.php
+Content-Type: application/json
+X-Requested-With: XMLHttpRequest
+
+{
+    "searchWords": [
+        {
+            "fieldList": [
+                {
+                    "fieldCode": "",
+                    "fieldValue": "计算机",
+                    "$$hashKey": "5JT"
+                }
+            ]
+        }
+    ],
+    "filters": [],
+    "limiter": [
+        "DT:2000/2026"
+    ],
+    "sortField": "relevance",
+    "sortType": "desc",
+    "pageSize": 20,
+    "pageCount": 1,
+    "locale": "zh_CN",
+    "first": true
+}
+
+### 索书号查询
+POST http://catalog.xujc.com/opac/ajax_search_adv.php
+Content-Type: application/json
+X-Requested-With: XMLHttpRequest
+
+{
+    "searchWords": [
+        {
+            "fieldList": [
+                {
+                    "fieldCode": "any",
+                    "fieldValue": "TP301/23=3"
+                }
+            ]
+        }
+    ],
+    "filters": [],
+    "limiter": [],
+    "sortField": "relevance",
+    "sortType": "desc",
+    "pageSize": 20,
+    "pageCount": 1,
+    "locale": "",
+    "first": true
+}
+
+### 查询书籍馆藏状态
+@marc_no=0004538515
+GET http://catalog.xujc.com/opac/ajax_item.php?marc_no={{marc_no}}

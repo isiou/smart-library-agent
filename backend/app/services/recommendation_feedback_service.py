@@ -1,0 +1,75 @@
+"""Match user book feedback to recent RecommendationRecord rows."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database.models import RecommendationRecord
+
+logger = logging.getLogger(__name__)
+
+RECENT_RECORDS_LIMIT = 20
+
+
+def title_matches_feedback(book_title: str, stored_title: str) -> bool:
+    """True if user feedback title matches a title from a recommendation list."""
+    bt = (book_title or "").strip()
+    st = (stored_title or "").strip()
+    if not bt or not st:
+        return False
+    return bt == st or bt in st or st in bt
+
+
+def _normalize_recommended_books(rec_books: Any) -> list[dict[str, Any]]:
+    """Return a list of dict copies suitable for JSON assignment."""
+    if not isinstance(rec_books, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for b in rec_books:
+        if isinstance(b, dict):
+            out.append(dict(b))
+        else:
+            out.append({"title": str(b)})
+    return out
+
+
+async def apply_recommendation_feedback(
+    session: AsyncSession,
+    user_id: int,
+    book_title: str,
+    interested: bool,
+) -> bool:
+    """Set accepted on the most recent matching recommendation (within last N records).
+
+    Returns True if a row was updated.
+    """
+    bt = (book_title or "").strip()
+    if not bt:
+        logger.warning("apply_recommendation_feedback: empty book_title, skipping")
+        return False
+
+    result = await session.execute(
+        select(RecommendationRecord)
+        .where(RecommendationRecord.user_id == user_id)
+        .order_by(RecommendationRecord.created_at.desc())
+        .limit(RECENT_RECORDS_LIMIT)
+    )
+    for rec in result.scalars().all():
+        books = _normalize_recommended_books(rec.recommended_books)
+        matched = False
+        for nb in books:
+            t = (nb.get("title") or "").strip()
+            if title_matches_feedback(bt, t):
+                nb["accepted"] = interested
+                matched = True
+        if matched:
+            rec.recommended_books = books
+            rec.accepted = interested
+            await session.commit()
+            return True
+
+    return False

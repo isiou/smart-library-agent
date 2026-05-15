@@ -44,7 +44,7 @@ def chunk_text(
     text: str, chunk_size: int | None = None, chunk_overlap: int | None = None
 ) -> list[str]:
     kwargs = {}
-    if chunk_size:
+    if chunk_size is not None:
         kwargs["chunk_size"] = chunk_size
     if chunk_overlap is not None:
         kwargs["chunk_overlap"] = chunk_overlap

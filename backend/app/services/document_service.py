@@ -137,6 +137,21 @@ def _deduplicate_paragraphs(paragraphs: list[str]) -> list[str]:
 # ============================================================
 
 
+_deepseek_client = None
+_deepseek_client_key = None
+
+
+def _get_deepseek_client(api_key: str):
+    """Return a shared DeepSeek OpenAI client, recreating if API key changes."""
+    global _deepseek_client, _deepseek_client_key
+    if _deepseek_client is None or _deepseek_client_key != api_key:
+        from openai import OpenAI
+
+        _deepseek_client = OpenAI(api_key=api_key, base_url=DEEPSEEK_BASE_URL)
+        _deepseek_client_key = api_key
+    return _deepseek_client
+
+
 def _call_ollama_for_refine(text: str, prompt: str, max_retries: int = 2) -> str:
     """Send full text to local Ollama LLM for refinement, with retry."""
     from app.services.llm_service import LLMService
@@ -183,8 +198,6 @@ def _call_deepseek_for_refine(
     text: str, prompt: str, api_key: str, max_retries: int = 2
 ) -> str:
     """Send full text to DeepSeek API for refinement, with retry."""
-    from openai import OpenAI
-
     if len(text) > DEEPSEEK_MAX_INPUT_CHARS:
         logger.warning(
             "DeepSeek input exceeds %d chars (%d), truncating",
@@ -193,45 +206,40 @@ def _call_deepseek_for_refine(
         )
         text = text[:DEEPSEEK_MAX_INPUT_CHARS] + "\n...(文档过长，已截取末尾)"
 
-    client = OpenAI(api_key=api_key, base_url=DEEPSEEK_BASE_URL)
-    try:
-        last_error = None
-        for attempt in range(max_retries + 1):
-            try:
-                response = client.chat.completions.create(
-                    model=DEEPSEEK_MODEL,
-                    messages=[
-                        {"role": "system", "content": prompt},
-                        {"role": "user", "content": text},
-                    ],
-                    stream=False,
-                    temperature=0.1,
-                )
-                result = response.choices[0].message.content
-                if not result or not result.strip():
-                    raise ValueError("DeepSeek returned empty response")
-                return result
-            except Exception as e:
-                last_error = e
-                logger.warning(
-                    "DeepSeek refine attempt %d/%d failed: %s",
-                    attempt + 1,
-                    max_retries + 1,
-                    e,
-                )
-                if attempt < max_retries:
-                    time.sleep(1)
-        raise last_error  # type: ignore[misc]
-    finally:
-        client.close()
+    client = _get_deepseek_client(api_key)
+    last_error = None
+    for attempt in range(max_retries + 1):
+        try:
+            response = client.chat.completions.create(
+                model=DEEPSEEK_MODEL,
+                messages=[
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": text},
+                ],
+                stream=False,
+                temperature=0.1,
+            )
+            result = response.choices[0].message.content
+            if not result or not result.strip():
+                raise ValueError("DeepSeek returned empty response")
+            return result
+        except Exception as e:
+            last_error = e
+            logger.warning(
+                "DeepSeek refine attempt %d/%d failed: %s",
+                attempt + 1,
+                max_retries + 1,
+                e,
+            )
+            if attempt < max_retries:
+                time.sleep(1)
+    raise last_error  # type: ignore[misc]
 
 
 def _call_deepseek_parse_to_entries(
     text: str, api_key: str, max_retries: int = 2
 ) -> list[dict]:
     """Send text to DeepSeek and return parsed list of {title, content} dicts."""
-    from openai import OpenAI
-
     if len(text) > DEEPSEEK_MAX_INPUT_CHARS:
         logger.warning(
             "DeepSeek input exceeds %d chars (%d), truncating",
@@ -240,42 +248,39 @@ def _call_deepseek_parse_to_entries(
         )
         text = text[:DEEPSEEK_MAX_INPUT_CHARS] + "\n...(文档过长，已截取末尾)"
 
-    client = OpenAI(api_key=api_key, base_url=DEEPSEEK_BASE_URL)
-    try:
-        last_error = None
-        for attempt in range(max_retries + 1):
-            try:
-                response = client.chat.completions.create(
-                    model=DEEPSEEK_MODEL,
-                    messages=[
-                        {"role": "system", "content": JSON_ENTRIES_PROMPT},
-                        {"role": "user", "content": text},
-                    ],
-                    stream=False,
-                    temperature=0.1,
-                )
-                result = response.choices[0].message.content
-                if not result or not result.strip():
-                    raise ValueError("DeepSeek returned empty response")
+    client = _get_deepseek_client(api_key)
+    last_error = None
+    for attempt in range(max_retries + 1):
+        try:
+            response = client.chat.completions.create(
+                model=DEEPSEEK_MODEL,
+                messages=[
+                    {"role": "system", "content": JSON_ENTRIES_PROMPT},
+                    {"role": "user", "content": text},
+                ],
+                stream=False,
+                temperature=0.1,
+            )
+            result = response.choices[0].message.content
+            if not result or not result.strip():
+                raise ValueError("DeepSeek returned empty response")
 
-                entries = _parse_json_response(result)
-                if not entries:
-                    raise ValueError("No valid entries after parsing DeepSeek response")
-                return entries
+            entries = _parse_json_response(result)
+            if not entries:
+                raise ValueError("No valid entries after parsing DeepSeek response")
+            return entries
 
-            except Exception as e:
-                last_error = e
-                logger.warning(
-                    "DeepSeek parse attempt %d/%d failed: %s",
-                    attempt + 1,
-                    max_retries + 1,
-                    e,
-                )
-                if attempt < max_retries:
-                    time.sleep(1)
-        raise last_error  # type: ignore[misc]
-    finally:
-        client.close()
+        except Exception as e:
+            last_error = e
+            logger.warning(
+                "DeepSeek parse attempt %d/%d failed: %s",
+                attempt + 1,
+                max_retries + 1,
+                e,
+            )
+            if attempt < max_retries:
+                time.sleep(1)
+    raise last_error  # type: ignore[misc]
 
 
 def _parse_via_ollama(text: str, max_retries: int = 2) -> list[dict]:

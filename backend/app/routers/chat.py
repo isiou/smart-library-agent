@@ -5,7 +5,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import ChatMessage, ChatSession, RecommendationRecord, User
+from app.database.models import ChatMessage, ChatSession, User
+from app.database.session import async_session as _bg_session
 from app.database.session import get_session
 from app.schemas.chat import (
     MessageRequest,
@@ -15,11 +16,16 @@ from app.schemas.chat import (
 )
 from app.services.agent_service import AgentService
 from app.services.memory_store import upsert_preference_tag
+from app.services.recommendation_feedback_service import apply_recommendation_feedback
 from app.utils.auth import get_current_user, get_optional_user
 from app.utils.context import current_user_id
 from app.utils.sse import sse_event
 
 logger = logging.getLogger(__name__)
+
+MEMORY_TOOL_NAMES = frozenset(
+    {"remember_user_preference", "log_recommendation_feedback"}
+)
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
@@ -172,10 +178,7 @@ async def send_message(
                     # Capture structured args for memory tools
                     tool_name = data.get("tool", "")
                     tool_args = data.get("args", {})
-                    if tool_name in (
-                        "remember_user_preference",
-                        "log_recommendation_feedback",
-                    ):
+                    if tool_name in MEMORY_TOOL_NAMES:
                         memory_events.append(
                             {"tool": tool_name, "result": "", "args": tool_args}
                         )
@@ -205,7 +208,7 @@ async def send_message(
         else:
             try:
                 await _persist_memory_events(
-                    current_user.id, memory_events, body.content, db
+                    current_user.id, memory_events, body.content
                 )
 
                 import contextlib
@@ -282,9 +285,12 @@ async def get_messages(
 
 
 async def _persist_memory_events(
-    user_id: int, events: list[dict], user_query: str, db: AsyncSession
+    user_id: int, events: list[dict], user_query: str
 ) -> None:
-    """Extract and persist memory data from structured tool call arguments."""
+    """Extract and persist memory data from structured tool call arguments.
+
+    Uses fresh database sessions internally — safe to call after a long-running stream.
+    """
     for evt in events:
         tool_name = evt.get("tool", "")
         tool_args = evt.get("args", {})
@@ -295,14 +301,21 @@ async def _persist_memory_events(
                 await upsert_preference_tag(user_id, tag, source="chat")
 
         elif tool_name == "log_recommendation_feedback":
-            interested = tool_args.get("interested", True)
-            rec_result = await db.execute(
-                select(RecommendationRecord)
-                .where(RecommendationRecord.user_id == user_id)
-                .order_by(RecommendationRecord.created_at.desc())
-                .limit(1)
+            interested = (
+                tool_args.get("interested", True)
+                if isinstance(tool_args, dict)
+                else True
             )
-            latest = rec_result.scalar_one_or_none()
-            if latest:
-                latest.accepted = interested
-                await db.commit()
+            book_title = (
+                tool_args.get("book_title", "") if isinstance(tool_args, dict) else ""
+            )
+            async with _bg_session() as fresh_db:
+                updated = await apply_recommendation_feedback(
+                    fresh_db, user_id, book_title, interested
+                )
+                if not updated:
+                    logger.warning(
+                        "No recommendation record matched feedback for book_title=%r user_id=%s",
+                        book_title,
+                        user_id,
+                    )

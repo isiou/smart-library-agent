@@ -18,6 +18,7 @@ from app.schemas.memory import (
     RecommendationFeedbackRequest,
 )
 from app.services.memory_store import reset_user_memory
+from app.services.recommendation_feedback_service import apply_recommendation_feedback
 from app.utils.auth import get_current_user
 
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
@@ -210,35 +211,32 @@ async def recommendation_feedback(
     session: AsyncSession = Depends(get_session),
 ):
     """记录用户对推荐图书的反馈（感兴趣/不感兴趣）。"""
-    # Update the latest recommendation record
-    result = await session.execute(
-        select(RecommendationRecord)
-        .where(RecommendationRecord.user_id == current_user.id)
-        .order_by(RecommendationRecord.created_at.desc())
-        .limit(1)
+    title_clean = (body.book_title or "").strip()
+    if not title_clean:
+        raise HTTPException(status_code=400, detail="book_title is required")
+
+    updated = await apply_recommendation_feedback(
+        session,
+        current_user.id,
+        title_clean,
+        body.interested,
     )
-    latest = result.scalar_one_or_none()
-    if latest and latest.recommended_books:
-        books = [
-            dict(b) if isinstance(b, dict) else b for b in latest.recommended_books
-        ]
-        for b in books:
-            if isinstance(b, dict) and b.get("title") == body.book_title:
-                b["accepted"] = body.interested
-        latest.recommended_books = books
-        latest.accepted = body.interested
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail="No recent recommendation contains this book title; nothing updated.",
+        )
 
     # Boost preference tag if user is interested
     if body.interested:
         from app.services.memory_store import upsert_preference_tag
 
         await upsert_preference_tag(
-            current_user.id, body.book_title, source="feedback", delta=2
+            current_user.id, title_clean, source="feedback", delta=2
         )
-    await session.commit()
     return {
         "status": "recorded",
-        "book_title": body.book_title,
+        "book_title": title_clean,
         "interested": body.interested,
     }
 

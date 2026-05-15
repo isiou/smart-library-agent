@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
@@ -17,6 +17,12 @@ const authStore = useAuthStore()
 const chatStore = useChatStore()
 
 const showLogin = ref(route.query.login === '1')
+watch(
+  () => route.query.login,
+  (val) => {
+    showLogin.value = val === '1'
+  },
+)
 
 const pageTitle = computed(() => {
   const titles = {
@@ -34,6 +40,9 @@ const pageTitle = computed(() => {
 function handleLogout() {
   authStore.logout()
   chatStore.deleteAllSessions()
+  if (route.meta.requiresAuth) {
+    router.push('/chat')
+  }
 }
 </script>
 

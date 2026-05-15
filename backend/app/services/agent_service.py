@@ -9,7 +9,7 @@ class AgentService:
     """Facade for agent execution.
 
     Delegates to an AgentExecutor implementation. Default is LangGraphReactExecutor
-    (create_react_agent). Swap via set_executor_class() for custom graphs.
+    (LangChain create_agent). Swap via set_executor_class() for custom graphs.
     """
 
     _executor: AgentExecutor | None = None

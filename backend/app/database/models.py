@@ -36,6 +36,10 @@ class User(Base):
     created_at = Column(DateTime, default=func.now())
 
     sessions = relationship("ChatSession", back_populates="user")
+    borrowing_records = relationship("BorrowingRecord", back_populates="user")
+    preference_tags = relationship("UserPreferenceTag", back_populates="user")
+    recommendation_records = relationship("RecommendationRecord", back_populates="user")
+    memory_entries = relationship("UserMemoryEntry", back_populates="user")
 
 
 # 图书馆藏书位置表
@@ -75,6 +79,7 @@ class Book(Base):
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
     location = relationship("Location", back_populates="books")
+    borrowing_records = relationship("BorrowingRecord", back_populates="book")
 
 
 # 规章制度表
@@ -157,13 +162,13 @@ class BorrowingRecord(Base):
 
     __table_args__ = (
         CheckConstraint(
-            status.in_(["borrowed", "returned", "overdue"]),
+            status.in_(["borrowed", "returned", "returned_late", "overdue"]),
             name="ck_borrow_status",
         ),
     )
 
-    user = relationship("User", backref="borrowing_records")
-    book = relationship("Book", backref="borrowing_records")
+    user = relationship("User", back_populates="borrowing_records")
+    book = relationship("Book", back_populates="borrowing_records")
 
 
 # 用户偏好标签表（带权重，随时间学习）
@@ -182,7 +187,7 @@ class UserPreferenceTag(Base):
 
     __table_args__ = (UniqueConstraint("user_id", "tag", name="uq_user_tag"),)
 
-    user = relationship("User", backref="preference_tags")
+    user = relationship("User", back_populates="preference_tags")
 
 
 # 推荐记录表（含接受跟踪）
@@ -197,7 +202,7 @@ class RecommendationRecord(Base):
     accepted = Column(Boolean, nullable=True)
     created_at = Column(DateTime, default=func.now())
 
-    user = relationship("User", backref="recommendation_records")
+    user = relationship("User", back_populates="recommendation_records")
 
 
 # LangGraph Store 存储后端
@@ -216,4 +221,4 @@ class UserMemoryEntry(Base):
         UniqueConstraint("user_id", "namespace", "key", name="uq_user_memory_ns_key"),
     )
 
-    user = relationship("User", backref="memory_entries")
+    user = relationship("User", back_populates="memory_entries")

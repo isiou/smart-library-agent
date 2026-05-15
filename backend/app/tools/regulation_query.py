@@ -8,8 +8,6 @@ def query_regulations(query: str) -> str:
     借阅限制、开放时间等规定性问题时使用此工具。
     参数 query 为自然语言搜索查询。"""
     result = RAGService.retrieve(query, collection_name="regulations")
-    if result is None:
-        return "规章制度检索服务暂不可用。"
     context = result.get("context", "")
     if not context:
         return "未找到相关规章制度。"

@@ -11,8 +11,10 @@ const emit = defineEmits(['close', 'upload'])
 const file = ref(null)
 const category = ref('general')
 const refine = ref(true)
+// NOTE: API key stored in sessionStorage — cleared when browser closes.
+// For production, consider a backend proxy instead of client-side API key storage.
 const refineProvider = ref(localStorage.getItem('refine_provider') || 'ollama')
-const deepseekApiKey = ref(localStorage.getItem('deepseek_api_key') || '')
+const deepseekApiKey = ref(sessionStorage.getItem('deepseek_api_key') || '')
 
 watch(
   () => props.show,
@@ -28,7 +30,7 @@ function saveProvider(val) {
 
 function saveApiKey(val) {
   deepseekApiKey.value = val
-  localStorage.setItem('deepseek_api_key', val)
+  sessionStorage.setItem('deepseek_api_key', val)
 }
 
 function handleFileChange(e) {

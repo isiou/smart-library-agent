@@ -4,7 +4,13 @@ import * as authApi from '../api/auth'
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref(localStorage.getItem('auth_token') || null)
-  const user = ref(JSON.parse(localStorage.getItem('auth_user') || 'null'))
+  let parsedUser = null
+  try {
+    parsedUser = JSON.parse(localStorage.getItem('auth_user') || 'null')
+  } catch {
+    parsedUser = null
+  }
+  const user = ref(parsedUser)
 
   const isAuthenticated = computed(() => !!token.value)
   const isAdmin = computed(() => user.value?.role === 'admin')

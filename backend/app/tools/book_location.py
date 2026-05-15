@@ -1,8 +1,9 @@
 from langchain_core.tools import tool
 from sqlalchemy import select
+from sqlalchemy.orm import joinedload
 
 from app.config import escape_like
-from app.database.models import Book, Location
+from app.database.models import Book
 from app.database.session import async_session
 
 @tool
@@ -12,21 +13,19 @@ async def get_book_location(title: str) -> str:
     async with async_session() as session:
         stmt = (
             select(Book)
+            .options(joinedload(Book.location))
             .where(Book.title.like(f"%{escape_like(title)}%", escape="\\"))
             .limit(3)
         )
         result = await session.execute(stmt)
-        books = result.scalars().all()
+        books = result.unique().scalars().all()
         if not books:
             return f"未找到「{title}」的位置信息。"
         lines = []
         for b in books:
-            loc_stmt = select(Location).where(Location.id == b.location_id)
-            loc_result = await session.execute(loc_stmt)
-            loc = loc_result.scalar_one_or_none()
-            if loc:
+            if b.location:
                 lines.append(
-                    f"《{b.title}》位于 {loc.floor}F {loc.section}区 {loc.shelf}号书架 ({loc.description or ''})"
+                    f"《{b.title}》位于 {b.location.floor}F {b.location.section}区 {b.location.shelf}号书架 ({b.location.description or ''})"
                 )
             else:
                 lines.append(f"《{b.title}》位置信息未录入。")

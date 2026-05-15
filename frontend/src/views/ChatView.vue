@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
@@ -38,6 +38,23 @@ onMounted(async () => {
   }
 })
 
+// When auth state changes (login/logout), reload sessions to reflect new identity
+watch(
+  () => authStore.isAuthenticated,
+  async () => {
+    store.deleteAllSessions()
+    try {
+      await store.loadSessions()
+    } catch {
+      // guest mode or network issue
+    }
+  },
+)
+
+function clearError() {
+  error.value = null
+}
+
 async function handleSend(content) {
   await store.sendMessage(content)
 }
@@ -68,8 +85,15 @@ async function handleDeleteConfirm() {
   deletingSessionId.value = null
 }
 
-async function handleClearAll() {
+const showClearAllConfirm = ref(false)
+
+function handleClearAll() {
+  showClearAllConfirm.value = true
+}
+
+async function handleClearAllConfirm() {
   await store.deleteAllSessions()
+  showClearAllConfirm.value = false
 }
 </script>
 
@@ -127,7 +151,7 @@ async function handleClearAll() {
 
       <div v-if="error" class="error-banner">
         <span>{{ error }}</span>
-        <button class="btn btn-ghost" @click="error = null"><AppIcon name="x" :size="14" /></button>
+        <button class="btn btn-ghost" @click="clearError"><AppIcon name="x" :size="14" /></button>
       </div>
 
       <ChatInput :disabled="isStreaming" @send="handleSend" />
@@ -169,6 +193,13 @@ async function handleClearAll() {
       :message="`确定要删除「${deletingSessionTitle}」吗？`"
       @confirm="handleDeleteConfirm"
       @cancel="showDeleteConfirm = false"
+    />
+    <ConfirmDialog
+      :show="showClearAllConfirm"
+      title="清空全部会话"
+      message="确定要删除所有会话记录吗？此操作不可撤销。"
+      @confirm="handleClearAllConfirm"
+      @cancel="showClearAllConfirm = false"
     />
   </div>
 </template>
