@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import random
+import re
 from typing import Any
 
 import httpx
@@ -13,6 +14,9 @@ _SEARCH_URL = f"{CATALOG_API_BASE}/opac/ajax_search_adv.php"
 _ITEM_URL = f"{CATALOG_API_BASE}/opac/ajax_item.php"
 _REQUEST_HEADERS = {"X-Requested-With": "XMLHttpRequest"}
 _PAGE_SIZE = 25
+
+# Characters to strip when simplifying a keyword for fallback search
+_SIMPLIFY_RE = re.compile(r"[《》（）()\-/:：；;、。，,\.\s]+")
 
 
 def _build_search_body(
@@ -116,22 +120,99 @@ async def _fetch_items(client: httpx.AsyncClient, marc_no: str) -> list[dict[str
 class CatalogService:
     """Online OPAC catalog service for book search, detail, location, and recommendations."""
 
+    # ---- Multi-strategy search helper ----
+
+    @staticmethod
+    def _title_matches(title: str, keyword: str) -> bool:
+        """Check if keyword appears in title (case-insensitive, after cleaning)."""
+        return keyword.lower() in title.lower()
+
+    @staticmethod
+    def _rank_by_title(
+        items: list[dict[str, Any]], keyword: str
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Split results into title-matched (first) and non-matched."""
+        hits: list[dict[str, Any]] = []
+        misses: list[dict[str, Any]] = []
+        for item in items:
+            title = item.get("title", "")
+            if CatalogService._title_matches(title, keyword):
+                hits.append(item)
+            else:
+                misses.append(item)
+        return hits, misses
+
+    @staticmethod
+    async def _search_with_fallback(
+        client: httpx.AsyncClient,
+        keyword: str,
+        page_size: int = 10,
+        *,
+        require_title_match: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Try multiple search strategies, returning first non-empty result.
+
+        When require_title_match=True, only results whose title contains the
+        keyword are returned (post-filtered from API response). If no title
+        match is found among ANY strategy's results, returns empty list.
+        """
+
+        simplified = _SIMPLIFY_RE.sub(" ", keyword).strip()
+        strategies: list[dict[str, Any]] = [
+            _build_search_body_with_year(keyword, field_code="", page_size=page_size),
+            _build_search_body(keyword, field_code="", page_size=page_size),
+            _build_search_body(keyword, field_code="any", page_size=page_size),
+        ]
+        if simplified and simplified != keyword:
+            strategies.extend([
+                _build_search_body_with_year(simplified, field_code="", page_size=page_size),
+                _build_search_body(simplified, field_code="", page_size=page_size),
+            ])
+            first_word = simplified.split()[0] if simplified.split() else ""
+            if first_word and len(first_word) < len(simplified):
+                strategies.append(
+                    _build_search_body_with_year(first_word, field_code="", page_size=page_size),
+                )
+                strategies.append(
+                    _build_search_body(first_word, field_code="", page_size=page_size),
+                )
+
+        for i, body in enumerate(strategies):
+            try:
+                data = await _fetch_search(client, body)
+                items: list[dict[str, Any]] = data.get("content", [])
+                if items:
+                    if require_title_match:
+                        hits, _misses = CatalogService._rank_by_title(items, keyword)
+                        if hits:
+                            if i > 0:
+                                logger.info(
+                                    "Fallback %d with title filter for '%s': %d hits",
+                                    i + 1, keyword, len(hits),
+                                )
+                            return hits
+                        # Continue trying next strategy even though we got results
+                        continue
+                    if i > 0:
+                        logger.info(
+                            "Fallback strategy %d succeeded for '%s' (found %d results)",
+                            i + 1, keyword, len(items),
+                        )
+                    return items
+            except Exception:
+                continue
+
+        return []
+
     # ---- Search ----
 
     @staticmethod
-    async def search(query: str, limit: int = 5) -> str:
+    async def search(query: str, limit: int = 10) -> str:
         """Keyword search. Returns formatted text matching the db-mode output."""
         async with httpx.AsyncClient() as client:
-            # Try with year limiter first, fallback without
-            data = await _fetch_search(
-                client, _build_search_body_with_year(query, page_size=max(limit, 10))
+            items = await CatalogService._search_with_fallback(
+                client, query, page_size=max(limit, 10)
             )
-            items = data.get("content", [])
-            if not items:
-                data = await _fetch_search(
-                    client, _build_search_body(query, page_size=max(limit, 10))
-                )
-                items = data.get("content", [])
 
         if not items:
             return f"未找到与「{query}」相关的图书。"
@@ -153,15 +234,9 @@ class CatalogService:
     async def get_detail(title: str) -> str:
         """Full book info: main record + author's other works + similar by category."""
         async with httpx.AsyncClient() as client:
-            data = await _fetch_search(
-                client, _build_search_body_with_year(title, page_size=1)
+            items = await CatalogService._search_with_fallback(
+                client, title, page_size=20, require_title_match=True,
             )
-            items = data.get("content", [])
-            if not items:
-                data = await _fetch_search(
-                    client, _build_search_body(title, page_size=1)
-                )
-                items = data.get("content", [])
 
         if not items:
             return f"未找到《{title}》的详细信息。"
@@ -250,13 +325,9 @@ class CatalogService:
     async def get_location(title: str) -> str:
         """Search book by title and return physical location / call number."""
         async with httpx.AsyncClient() as client:
-            data = await _fetch_search(client, _build_search_body(title, page_size=3))
-            items = data.get("content", [])
-            if not items:
-                data = await _fetch_search(
-                    client, _build_search_body(title, page_size=3)
-                )
-                items = data.get("content", [])
+            items = await CatalogService._search_with_fallback(
+                client, title, page_size=20, require_title_match=True,
+            )
 
         if not items:
             return f"未找到「{title}」的位置信息。"
@@ -290,22 +361,17 @@ class CatalogService:
 
         async with httpx.AsyncClient() as client:
             if not keywords:
-                # No preferences — fetch recent books (broad search)
-                data = await _fetch_search(
-                    client,
-                    _build_search_body_with_year("", page_size=8),
+                # No preferences — fetch recent books via broad query
+                items = await CatalogService._search_with_fallback(
+                    client, "图", page_size=8
                 )
-                items = data.get("content", [])[:8]
                 if not items:
                     return "暂时没有图书推荐数据。"
-                return _format_online_books(items)
+                return _format_online_books(items[:8])
 
             # Concurrent search per keyword
             tasks = [
-                _fetch_search(
-                    client,
-                    _build_search_body_with_year(kw, page_size=6),
-                )
+                CatalogService._search_with_fallback(client, kw, page_size=6)
                 for kw in keywords
             ]
             results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -317,7 +383,7 @@ class CatalogService:
             if isinstance(r, BaseException):
                 logger.warning("Recommend keyword search failed: %s", r)
                 continue
-            for item in r.get("content", []):
+            for item in r:
                 key = item.get("marcRecNo") or item.get("title", "")
                 if key not in seen:
                     seen.add(key)
