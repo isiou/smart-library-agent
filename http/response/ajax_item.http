@@ -1,0 +1,43 @@
+HTTP/1.1 200 OK
+Date: Sat, 16 May 2026 09:52:03 GMT
+Server: Apache
+Expires: Thu, 19 Nov 1981 08:52:00 GMT
+Cache-Control: no-store, no-cache, must-revalidate
+Pragma: no-cache
+X-Frame-Options: SAMEORIGIN
+Strict-Transport-Security: max-age=63072000; includeSubDomains
+X-XSS-Protection: 1; mode=block
+X-Content-Type-Options: nosniff
+X-Download-Options: value
+X-Permitted-Cross-Domain-Policies: value
+Set-Cookie: HttpOnly;Secure
+Connection: close
+Transfer-Encoding: chunked
+Content-Type: text/html; charset=UTF-8
+
+  
+<!-- 图书明细 右侧的相关资源自定义链接 -->
+<table width="100%" border="0" align="center" cellpadding="5" cellspacing="0" id="item">
+	  	          	          <tr align="left" class="greytext1">
+	            <td >索书号</td>
+	            <td >条码号</td>
+	            <td >年卷期</td>
+	            <td >馆藏地</td>
+	            <td >书刊状态</td>
+	         </tr>
+	          	          <tr align="left" class="whitetext" >
+	            <td  width="10%"  >F832.49/34(2024) </td>
+	            <td  width="15%"  >JG00501403</td>
+	            <td  width="15%"  >&nbsp; </td>
+	            <td  width="25%" title="嘉庚中文书库"><img src="../tpl/images/place_marker.gif" />嘉庚中文书库</span>  四楼嘉庚新书039架</td>
+	            <td  width="25%"  ><font color=green>可借</font></td>
+	          </tr>
+	          	          <tr align="left" class="whitetext" >
+	            <td  width="10%"  >F832.49/34(2024) </td>
+	            <td  width="15%"  >JG00501404</td>
+	            <td  width="15%"  >&nbsp; </td>
+	            <td  width="25%" title="嘉庚中文书库"><img src="../tpl/images/place_marker.gif" />嘉庚中文书库</span>  四楼嘉庚新书039架</td>
+	            <td  width="25%"  ><font color=green>可借</font></td>
+	          </tr>
+	          	          	          </table>
+

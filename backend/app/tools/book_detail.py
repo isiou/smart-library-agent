@@ -8,9 +8,13 @@ from app.database.session import async_session
 
 @tool
 async def get_book_detail(title: str) -> str:
-    """获取指定图书的完整信息，包括位置、借阅状态、该作者的其他馆藏和同类推荐。
-    当用户对推荐结果中的某本书表示兴趣，或询问「这本书怎么样」「还有类似的书吗」时使用。
-    参数 title 为准确的图书书名。"""
+    """
+    获取指定图书的详细信息，包括书名、作者等信息。
+    当用户想要了解某本书的具体详情，或对推荐结果中的某本书表示兴趣，亦或是询问“这本书怎么样”、“还有类似的书吗”时使用。
+    参数 title 为图书名称，支持模糊查询。
+    重要指令：遇到书名含有特殊标点时如《三体Ⅱ·黑暗森林》时，为了提高命中率请剔除特殊标点转为空格再查询，如传入“三体 黑暗森林”。
+    如果在尝试后仍未找到相关图书，请不要再尝试过度分割书名（如“三体 Ⅱ 黑暗森林”），过多分割会导致查询结果为空。
+    """
 
     if BOOK_DATA_SOURCE == "online":
         from app.services.catalog_service import CatalogService
@@ -28,7 +32,7 @@ async def get_book_detail(title: str) -> str:
         result = await session.execute(stmt)
         book = result.unique().scalars().first()
         if not book:
-            return f"未找到《{title}》的详细信息。"
+            return f"未找到《{title}》的详细信息"
 
         parts: list[str] = []
 

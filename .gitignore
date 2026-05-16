@@ -9,6 +9,10 @@ __pycache__/
 # backend
 backend/data/
 backend/uploads/
+backend/log/
+
+# logs
+*.log
 
 # frontend
 frontend/node_modules/

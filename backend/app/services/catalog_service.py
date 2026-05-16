@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import logging
 import random
 import re
@@ -215,7 +215,7 @@ class CatalogService:
             )
 
         if not items:
-            return f"未找到与「{query}」相关的图书。"
+            return f"未找到与 {query} 相关的图书"
 
         items = items[:limit]
         lines = []
@@ -224,7 +224,8 @@ class CatalogService:
                 f"- 《{b['title']}》 作者: {b.get('author') or '未知'} "
                 f"| ISBN: {b.get('isbn') or 'N/A'} "
                 f"| 索书号: {b.get('callNo') or '未知'} "
-                f"| 出版年: {b.get('pubYear') or '未知'}"
+                f"| 出版年: {b.get('pubYear') or '未知'} "
+                f"| marc_no: {b.get('marcRecNo') or '未知'}"
             )
         return "\n".join(lines)
 
@@ -239,7 +240,7 @@ class CatalogService:
             )
 
         if not items:
-            return f"未找到《{title}》的详细信息。"
+            return f"未找到《{title}》的详细信息"
 
         b = items[0]
         marc_no = b.get("marcRecNo", "")
@@ -322,25 +323,65 @@ class CatalogService:
     # ---- Location ----
 
     @staticmethod
-    async def get_location(title: str) -> str:
-        """Search book by title and return physical location / call number."""
-        async with httpx.AsyncClient() as client:
-            items = await CatalogService._search_with_fallback(
-                client, title, page_size=20, require_title_match=True,
-            )
+    async def get_location(marc_no: str = "", title: str = "", call_no: str = "") -> str:
+        """Search book by marc_no, title or call_no and return physical location / call number."""
+        if marc_no:
+            try:
+                async with httpx.AsyncClient() as client:
+                    holdings = await _fetch_items(client, marc_no)
+                
+                if not holdings:
+                    return f"未找到 marc_no={marc_no} 的馆藏具体位置信息"
+                
+                lines = []
+                for idx, h in enumerate(holdings):
+                    loc_str = h.get("location", "未知")
+                    status_str = h.get("status", "未知")
+                    c_no = h.get("callNo", "未知")
+                    barcode = h.get("barcode", "未知")
+                    lines.append(
+                        f"  {idx+1}. 索书号: {c_no} | 条码号: {barcode} "
+                        f"| 馆藏地: {loc_str} | 状态: {status_str}"
+                    )
+                return "该书的馆藏位置如下：\n" + "\n".join(lines)
+            except Exception as e:
+                import logging
+                logging.getLogger("app.services.catalog_service").error("Error fetching holdings for marc_no=%s: %s", marc_no, e)
+                return f"查询馆藏位置失败 (marc_no={marc_no})"
 
-        if not items:
-            return f"未找到「{title}」的位置信息。"
+        if not title and not call_no:
+            return "必须提供 marc_no 或 title 或 call_no 进行查询"
+
+        async with httpx.AsyncClient() as client:
+            if call_no:
+                body = _build_search_body(call_no, field_code="08", page_size=25)
+                try:
+                    res = await _fetch_search(client, body)
+                    items = res.get("content", [])
+                except Exception as e:
+                    import logging
+                    logging.getLogger("app.services.catalog_service").error("Error searching call_no=%s: %s", call_no, e)
+                    items = []
+                
+                if not items:
+                    return f"未找到索书号为 {call_no} 的位置信息"
+            else:
+                items = await CatalogService._search_with_fallback(
+                    client, title, page_size=20, require_title_match=True,
+                )
+
+                if not items:
+                    return f"未找到 {title} 的位置信息"
 
         lines = []
         for b in items[:3]:
-            marc_no = b.get("marcRecNo", "")
+            m_no = b.get("marcRecNo", "")
             loc_str = b.get("callNo", "未知")
             status_str = "未知"
-            if marc_no:
+            if m_no:
                 try:
                     async with httpx.AsyncClient() as client:
-                        holdings = await _fetch_items(client, marc_no)
+                        holdings = await _fetch_items(client, m_no)
                     if holdings:
                         loc_str = holdings[0].get("location", loc_str)
                         status_str = holdings[0].get("status", status_str)
@@ -366,7 +407,7 @@ class CatalogService:
                     client, "图", page_size=8
                 )
                 if not items:
-                    return "暂时没有图书推荐数据。"
+                    return "暂时没有图书推荐数据"
                 return _format_online_books(items[:8])
 
             # Concurrent search per keyword
@@ -392,7 +433,7 @@ class CatalogService:
         random.shuffle(merged)
         picked = merged[:8]
         if not picked:
-            return "没有找到匹配的图书推荐。"
+            return "没有找到匹配的图书推荐"
         return _format_online_books(picked)
 
 
@@ -419,6 +460,6 @@ def _format_online_books(items: list[dict[str, Any]]) -> str:
             f"- 《{b['title']}》 作者: {b.get('author') or '未知'} "
             f"| 出版年: {b.get('pubYear') or '未知'} "
             f"| 出版社: {b.get('publisher') or '未知'}\n"
-            f"  索书号: {b.get('callNo') or '未知'} | 来源: 在线目录"
+            f"  索书号: {b.get('callNo') or '未知'} | marc_no: {b.get('marcRecNo') or '未知'} | 来源: 在线目录"
         )
     return "\n".join(lines)

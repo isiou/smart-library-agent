@@ -167,9 +167,13 @@ async def _collect_recommend_books(preferences: str) -> tuple[list[Book], str]:
 
 @tool
 async def recommend_books(preferences: str = "") -> str:
-    """推荐图书。参数 preferences 为用户偏好关键词或兴趣描述，支持多个用逗号分隔，
-    例如「科幻、计算机」表示同时推荐科幻和计算机类书籍。
-    preferences 也可以是自然语言描述，如「想学习机器学习」。"""
+    """
+    进行图书推荐，当用户表示“给我推荐一些书”时等使用。
+    参数 preferences 为用户偏好关键词或兴趣描述，支持多个用逗号分隔，
+    例如“科幻、计算机”表示同时推荐科幻和计算机类书籍。
+    preferences 也可以是自然语言描述，如“想学习机器学习”等。
+    若用户未有明确偏好提出时可使用 get_my_preferences 工具获取用户画像信息并传入本工具进行推荐。
+    """
 
     if BOOK_DATA_SOURCE == "online":
         from app.services.catalog_service import CatalogService
@@ -179,10 +183,10 @@ async def recommend_books(preferences: str = "") -> str:
     books, mode = await _collect_recommend_books(preferences)
     if not books:
         if mode == "empty_pref":
-            return "暂时没有图书推荐数据。"
+            return "暂时没有图书推荐数据"
         if mode == "multi":
-            return "没有找到匹配的图书。"
-        return "暂时没有找到匹配的图书推荐。"
+            return "没有找到匹配的图书"
+        return "暂时没有找到匹配的图书推荐"
 
     await _persist_recommendation_record(preferences, books)
     return _format_books(books)

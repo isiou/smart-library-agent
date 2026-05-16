@@ -3,23 +3,26 @@ from sqlalchemy import func, select
 
 @tool
 async def get_my_preferences() -> str:
-    """获取当前用户的阅读偏好、借阅历史和兴趣标签。
-    在推荐图书之前应先调用此工具了解用户喜好，然后将提取的关键词传给 recommend_books。
-    当用户明确要求推荐或表达阅读需求时使用。"""
+    """
+    获取当前登录用户的阅读偏好体系。
+    包含：阅读标签偏好、历史借阅记录、自填兴趣等信息。
+    当用户说出“给我推荐一些书”、“根据我的喜好推荐”、“最近有什么新鲜的书”时等，应当首先调用此工具获取用户的画像标签。
+    获取到用户画像后，结合用户的需求提取特征关键词，再次调度 recommend_books 为其推荐书籍。
+    """
     from app.database.models import Book, BorrowingRecord, User, UserPreferenceTag
     from app.database.session import async_session
     from app.utils.context import current_user_id
 
     user_id = current_user_id.get()
     if not user_id:
-        return "无法获取用户偏好：未登录。"
+        return "无法获取用户偏好：未登录"
 
     async with async_session() as session:
         # User interests from profile
         user_result = await session.execute(select(User).where(User.id == user_id))
         user = user_result.scalar_one_or_none()
         if not user:
-            return "用户不存在。"
+            return "用户不存在"
 
         parts: list[str] = []
 
@@ -61,30 +64,33 @@ async def get_my_preferences() -> str:
             parts.append(f"- 专业: {user.major}")
 
         if not parts:
-            return "暂无偏好数据。建议询问用户感兴趣的图书类型或作者。"
+            return "暂无偏好数据，建议询问用户感兴趣的图书类型或作者"
 
-        return "用户偏好画像:\n" + "\n".join(parts)
+        return "用户偏好画像: \n" + "\n".join(parts)
 
 
 @tool
 async def remember_user_preference(tag: str, detail: str = "") -> str:
-    """记录用户偏好到长期记忆。当用户在对话中明确表达对某类图书、某位作者、
-    某个主题或某种阅读风格的兴趣时调用，供未来推荐参考。
-
+    """
+    持久化记录用户偏好到长期记忆数据库。
+    当用户在对话中明确表露出对某类图书、某位特定作者、某种指定主题或特定阅读风格的爱好倾向时调用，以便在未来自动生成推荐参考。
+    
     参数：
-        tag：偏好标签关键词，例如「科幻」「Python 编程」「刘慈欣」「悬疑推理」
-        detail：补充说明，例如「用户表示想深入学习机器学习」
+        tag: 核心偏好的标签词。尽量简短例如“科幻”、“Python编程”、“刘慈欣”、“悬疑推理”等。
+        detail: 非必要。补充说明详情，例如“用户表示想深入学习机器学习的推荐系统方向”。
     """
     return f"已记录偏好: [{tag}] {detail}".strip()
 
 
 @tool
 async def log_recommendation_feedback(book_title: str, interested: bool = True) -> str:
-    """记录用户对推荐结果的反馈，用于优化后续推荐。
-
+    """
+    记录用户对本次你向他推荐的书籍结果的反馈，用于修正他的画像和优化后续推荐。
+    当用户对于推荐清单里的书明确表示出“喜欢”、“想要借阅”、“写得不错”或者“毫无感觉”、“不是我想要的”等评价时调用。
+    
     参数：
-        book_title：用户评价的图书标题
-        interested：用户是否感兴趣（True 为感兴趣，False 为不感兴趣）
+        book_title: 被评价的具体图书标题字符串。
+        interested: bool 布尔值。用户如果是正面态度为 True 感兴趣，负面态度为 False 不感兴趣。
     """
     status = "感兴趣" if interested else "不感兴趣"
     return f"已记录反馈: 对《{book_title}》{status}"
