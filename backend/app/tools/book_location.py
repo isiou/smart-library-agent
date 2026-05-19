@@ -6,8 +6,11 @@ from app.config import BOOK_DATA_SOURCE, escape_like
 from app.database.models import Book
 from app.database.session import async_session
 
+
 @tool
-async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "") -> str:
+async def get_book_location(
+    marc_no: str = "", title: str = "", call_no: str = ""
+) -> str:
     """
     查询指定图书在图书馆中具体物理书架位置与在架借阅状态。
 
@@ -21,13 +24,14 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
 
     if not marc_no and not title and not call_no:
         return "请提供 marc_no 或 call_no 或 title 参数"
-    
 
     # 在线查询
     if BOOK_DATA_SOURCE == "online":
         from app.services.catalog_service import CatalogService
 
-        return await CatalogService.get_location(marc_no=marc_no, title=title, call_no=call_no)
+        return await CatalogService.get_location(
+            marc_no=marc_no, title=title, call_no=call_no
+        )
 
     # 本地查询
     if not title:

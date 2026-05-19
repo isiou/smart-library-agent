@@ -6,20 +6,13 @@ An optional .env file at the project root is loaded automatically.
 """
 
 from __future__ import annotations
-
 import logging
 import os
+from dotenv import load_dotenv
 
-# ============================================================
-# Load .env (optional — requires python-dotenv)
-# ============================================================
-try:
-    from dotenv import load_dotenv
-
-    _env_path = os.path.join(os.path.dirname(__file__), "..", "..", ".env")
-    load_dotenv(os.path.abspath(_env_path), override=False)
-except ImportError:
-    pass
+# .env
+_env_path = os.path.join(os.path.dirname(__file__), "..", ".env")
+load_dotenv(os.path.abspath(_env_path), override=False)
 
 logger = logging.getLogger(__name__)
 

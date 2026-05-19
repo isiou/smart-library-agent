@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 
+
 class BorrowingRecordResponse(BaseModel):
     id: int
     book_title: str

@@ -81,10 +81,11 @@ onUnmounted(() => {
       <p>可以问我关于图书检索、馆藏位置、规章制度、借阅推荐等问题</p>
       <div class="welcome-hints">
         <span>试试问：</span>
-        <button class="hint-chip" @click="$emit('send', '三体这本书在哪里？')">"三体在哪里"</button>
+        <button class="hint-chip" @click="$emit('send', '三体小说第二部在哪里')">"三体第二部在哪里"</button>
         <button class="hint-chip" @click="$emit('send', '推荐一些小说')">"推荐一些小说"</button>
-        <button class="hint-chip" @click="$emit('send', '最近有什么活动吗？')">"最近有什么活动吗"</button>
-        <button class="hint-chip" @click="$emit('send', '我可以借几本书？')">"我可以借几本书"</button>
+        <button class="hint-chip" @click="$emit('send', '最近有什么活动')">"最近有什么活动"</button>
+        <button class="hint-chip" @click="$emit('send', '图书馆开放时间')">"图书馆开放时间"</button>
+        <button class="hint-chip" @click="$emit('send', '2026年有什么新书')">"2026年有什么新书"</button>
       </div>
     </div>
 

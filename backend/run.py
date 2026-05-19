@@ -24,11 +24,11 @@ def get_log_config():
         "encoding": "utf-8",
         "formatter": "default",
     }
-    
+
     # Let uvicorn format and send to file
     custom_log_config["loggers"]["uvicorn"]["handlers"].append("file_handler")
     custom_log_config["loggers"]["uvicorn.access"]["handlers"].append("file_handler")
-    
+
     # Root logger for all other app logs
     custom_log_config["loggers"][""] = {
         "handlers": ["default", "file_handler"],
@@ -39,7 +39,9 @@ def get_log_config():
 
 async def main():
     log_config = get_log_config()
-    config = uvicorn.Config("app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config)
+    config = uvicorn.Config(
+        "app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config
+    )
     server = uvicorn.Server(config)
 
     # Graceful shutdown on Ctrl+C — suppress the CancelledError → KeyboardInterrupt

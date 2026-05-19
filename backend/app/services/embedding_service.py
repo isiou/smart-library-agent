@@ -4,6 +4,7 @@ from langchain_ollama import OllamaEmbeddings
 
 from app.config import EMBEDDING_MODEL, OLLAMA_BASE_URL
 
+
 class EmbeddingService:
     _instance = None
     _lock = threading.Lock()

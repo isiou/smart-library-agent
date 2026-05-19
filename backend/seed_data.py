@@ -24,6 +24,7 @@ from app.services.document_service import DocumentService
 from app.services.rag_service import RAGService
 from app.utils.auth import get_password_hash
 
+
 async def seed():
     ensure_directories()
     await init_database()
@@ -39,9 +40,9 @@ async def seed():
                     password_hash=get_password_hash("123456"),
                     full_name="系统管理员",
                     role="admin",
-                    department="图书馆信息部",
+                    department="IT",
                     major="信息管理",
-                    grade="教师",
+                    grade="管理员",
                     preferences={"reading_level": "expert"},
                 ),
                 User(
@@ -49,7 +50,7 @@ async def seed():
                     password_hash=get_password_hash("123456"),
                     full_name="张三",
                     role="student",
-                    department="计算机科学系",
+                    department="计算机系",
                     major="软件工程",
                     grade="大三",
                     preferences={

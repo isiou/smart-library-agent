@@ -3,6 +3,7 @@ from typing import override
 
 from app.services.agent_executor import AgentExecutor
 
+
 class CustomStateGraphExecutor(AgentExecutor):
     """Placeholder for future custom LangGraph StateGraph implementation.
 

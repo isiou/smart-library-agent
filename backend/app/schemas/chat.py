@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 
+
 class SessionCreate(BaseModel):
     title: str | None = None
 

@@ -6,6 +6,7 @@ from app.config import BOOK_DATA_SOURCE, escape_like
 from app.database.models import Book
 from app.database.session import async_session
 
+
 @tool
 async def get_book_detail(title: str) -> str:
     """

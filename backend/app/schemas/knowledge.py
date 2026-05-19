@@ -2,6 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+
 class KnowledgeEntryCreate(BaseModel):
     title: str
     content: str

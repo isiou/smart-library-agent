@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from app.services.agent_executor import AgentExecutor
 from app.services.executors.react_executor import LangGraphReactExecutor
 
+
 class AgentService:
     """Facade for agent execution.
 

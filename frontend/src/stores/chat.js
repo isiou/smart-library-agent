@@ -6,7 +6,10 @@ import { useAuthStore } from './auth'
 let _guestId = ''
 
 function _guestSessionId() {
-  if (!_guestId) _guestId = 'guest-' + crypto.randomUUID()
+  if (!_guestId) {
+    const randomHex = Math.random().toString(36).substring(2, 10) + Date.now().toString(36)
+    _guestId = 'guest-' + randomHex
+  }
   return _guestId
 }
 

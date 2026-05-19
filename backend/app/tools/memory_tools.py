@@ -1,6 +1,7 @@
 from langchain_core.tools import tool
 from sqlalchemy import func, select
 
+
 @tool
 async def get_my_preferences() -> str:
     """
@@ -74,7 +75,7 @@ async def remember_user_preference(tag: str, detail: str = "") -> str:
     """
     持久化记录用户偏好到长期记忆数据库。
     当用户在对话中明确表露出对某类图书、某位特定作者、某种指定主题或特定阅读风格的爱好倾向时调用，以便在未来自动生成推荐参考。
-    
+
     参数：
         tag: 核心偏好的标签词。尽量简短例如“科幻”、“Python编程”、“刘慈欣”、“悬疑推理”等。
         detail: 非必要。补充说明详情，例如“用户表示想深入学习机器学习的推荐系统方向”。
@@ -87,7 +88,7 @@ async def log_recommendation_feedback(book_title: str, interested: bool = True) 
     """
     记录用户对本次你向他推荐的书籍结果的反馈，用于修正他的画像和优化后续推荐。
     当用户对于推荐清单里的书明确表示出“喜欢”、“想要借阅”、“写得不错”或者“毫无感觉”、“不是我想要的”等评价时调用。
-    
+
     参数：
         book_title: 被评价的具体图书标题字符串。
         interested: bool 布尔值。用户如果是正面态度为 True 感兴趣，负面态度为 False 不感兴趣。

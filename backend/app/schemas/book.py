@@ -2,6 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+
 class LocationResponse(BaseModel):
     id: int
     floor: int

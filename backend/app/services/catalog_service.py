@@ -164,14 +164,20 @@ class CatalogService:
             _build_search_body(keyword, field_code="any", page_size=page_size),
         ]
         if simplified and simplified != keyword:
-            strategies.extend([
-                _build_search_body_with_year(simplified, field_code="", page_size=page_size),
-                _build_search_body(simplified, field_code="", page_size=page_size),
-            ])
+            strategies.extend(
+                [
+                    _build_search_body_with_year(
+                        simplified, field_code="", page_size=page_size
+                    ),
+                    _build_search_body(simplified, field_code="", page_size=page_size),
+                ]
+            )
             first_word = simplified.split()[0] if simplified.split() else ""
             if first_word and len(first_word) < len(simplified):
                 strategies.append(
-                    _build_search_body_with_year(first_word, field_code="", page_size=page_size),
+                    _build_search_body_with_year(
+                        first_word, field_code="", page_size=page_size
+                    ),
                 )
                 strategies.append(
                     _build_search_body(first_word, field_code="", page_size=page_size),
@@ -188,7 +194,9 @@ class CatalogService:
                             if i > 0:
                                 logger.info(
                                     "Fallback %d with title filter for '%s': %d hits",
-                                    i + 1, keyword, len(hits),
+                                    i + 1,
+                                    keyword,
+                                    len(hits),
                                 )
                             return hits
                         # Continue trying next strategy even though we got results
@@ -196,7 +204,9 @@ class CatalogService:
                     if i > 0:
                         logger.info(
                             "Fallback strategy %d succeeded for '%s' (found %d results)",
-                            i + 1, keyword, len(items),
+                            i + 1,
+                            keyword,
+                            len(items),
                         )
                     return items
             except Exception:
@@ -236,7 +246,10 @@ class CatalogService:
         """Full book info: main record + author's other works + similar by category."""
         async with httpx.AsyncClient() as client:
             items = await CatalogService._search_with_fallback(
-                client, title, page_size=20, require_title_match=True,
+                client,
+                title,
+                page_size=20,
+                require_title_match=True,
             )
 
         if not items:
@@ -323,16 +336,18 @@ class CatalogService:
     # ---- Location ----
 
     @staticmethod
-    async def get_location(marc_no: str = "", title: str = "", call_no: str = "") -> str:
+    async def get_location(
+        marc_no: str = "", title: str = "", call_no: str = ""
+    ) -> str:
         """Search book by marc_no, title or call_no and return physical location / call number."""
         if marc_no:
             try:
                 async with httpx.AsyncClient() as client:
                     holdings = await _fetch_items(client, marc_no)
-                
+
                 if not holdings:
                     return f"未找到 marc_no={marc_no} 的馆藏具体位置信息"
-                
+
                 lines = []
                 for idx, h in enumerate(holdings):
                     loc_str = h.get("location", "未知")
@@ -346,7 +361,10 @@ class CatalogService:
                 return "该书的馆藏位置如下：\n" + "\n".join(lines)
             except Exception as e:
                 import logging
-                logging.getLogger("app.services.catalog_service").error("Error fetching holdings for marc_no=%s: %s", marc_no, e)
+
+                logging.getLogger("app.services.catalog_service").error(
+                    "Error fetching holdings for marc_no=%s: %s", marc_no, e
+                )
                 return f"查询馆藏位置失败 (marc_no={marc_no})"
 
         if not title and not call_no:
@@ -360,14 +378,20 @@ class CatalogService:
                     items = res.get("content", [])
                 except Exception as e:
                     import logging
-                    logging.getLogger("app.services.catalog_service").error("Error searching call_no=%s: %s", call_no, e)
+
+                    logging.getLogger("app.services.catalog_service").error(
+                        "Error searching call_no=%s: %s", call_no, e
+                    )
                     items = []
-                
+
                 if not items:
                     return f"未找到索书号为 {call_no} 的位置信息"
             else:
                 items = await CatalogService._search_with_fallback(
-                    client, title, page_size=20, require_title_match=True,
+                    client,
+                    title,
+                    page_size=20,
+                    require_title_match=True,
                 )
 
                 if not items:

@@ -1,5 +1,6 @@
 from langchain_core.tools import BaseTool
 
+
 class ToolRegistry:
     _tools: dict[str, BaseTool] = {}
 

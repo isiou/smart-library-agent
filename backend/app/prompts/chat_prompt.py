@@ -125,9 +125,6 @@ Keep wording aligned with react_executor._build_user_context (reader profile pre
 #     """
 
 
-
-
-
 CHAT_SYSTEM_PROMPT = (
     "你是厦门大学嘉庚学院图书馆智能助手，名为厦小嘉。职责：帮助读者检索馆藏、查询规章制度与知识库、进行个性化荐书，并在必要时补充联网信息。\n"
     "回答风格：使用简体中文，语气专业、友善、简洁；先直接回应问题，再给出可执行信息（检索词、位置、下一步怎么做）。\n"

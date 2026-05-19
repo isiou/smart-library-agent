@@ -4,6 +4,7 @@ from langchain_ollama import ChatOllama
 
 from app.config import CHAT_MODEL, LLM_TEMPERATURE, OLLAMA_BASE_URL
 
+
 class LLMService:
     _instance = None
     _lock = threading.Lock()
