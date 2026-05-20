@@ -138,19 +138,92 @@ class RAGService:
     @staticmethod
     def delete_entry_vectors(
         entry_id: int, collection_name: str = "knowledge_entries"
-    ) -> None:
+    ) -> int:
         """Delete all vectors for an entry (both old chunk format and new v1 format)."""
         collection = get_or_create_collection(collection_name)
+        vector_ids = RAGService._find_entry_vector_ids(
+            collection, entry_id, collection_name
+        )
+        if not vector_ids:
+            return 0
+
+        collection.delete(ids=sorted(vector_ids))
+        return len(vector_ids)
+
+    @staticmethod
+    def clear_collection_vectors(collection_name: str = "knowledge_entries") -> int:
+        """Delete every vector in a collection and return the number removed."""
+        collection = get_or_create_collection(collection_name)
+        results = collection.get(include=["metadatas"])
+        vector_ids = results.get("ids") or []
+        if not vector_ids:
+            return 0
+
+        collection.delete(ids=vector_ids)
+        return len(vector_ids)
+
+    @staticmethod
+    def _find_entry_vector_ids(
+        collection, entry_id: int, collection_name: str
+    ) -> set[str]:
+        """Find vectors by metadata and deterministic ID prefix.
+
+        Older local Chroma data may have slightly different metadata typing, while
+        all writers use IDs shaped like "{collection}_{entry_id}_...". Checking
+        both avoids leaving stale vectors behind during deletes.
+        """
+        vector_ids: set[str] = set()
+        entry_id_str = str(entry_id)
+        lookup_succeeded = False
+
+        for metadata_value in (entry_id_str, entry_id):
+            try:
+                results = collection.get(
+                    where={"entry_id": metadata_value},
+                    include=["metadatas"],
+                )
+                lookup_succeeded = True
+            except Exception as e:
+                logger.debug(
+                    "Vector metadata lookup failed for entry %s in %s with value %r: %s",
+                    entry_id,
+                    collection_name,
+                    metadata_value,
+                    e,
+                )
+                continue
+
+            vector_ids.update(results.get("ids") or [])
+
+        id_prefix = f"{collection_name}_{entry_id}_"
         try:
-            results = collection.get(where={"entry_id": str(entry_id)}, include=[])
-            if results.get("ids"):
-                collection.delete(ids=results["ids"])
+            results = collection.get(include=["metadatas"])
+            lookup_succeeded = True
         except Exception as e:
-            logger.warning("Failed to delete vectors for entry %s: %s", entry_id, e)
+            logger.debug(
+                "Vector prefix lookup failed for entry %s in %s: %s",
+                entry_id,
+                collection_name,
+                e,
+            )
+            if not lookup_succeeded:
+                raise RuntimeError(
+                    f"Failed to look up vectors for entry {entry_id} in {collection_name}"
+                ) from e
+            return vector_ids
+
+        ids = results.get("ids") or []
+        metadatas = results.get("metadatas") or []
+        for vector_id, metadata in zip(ids, metadatas, strict=False):
+            meta_entry_id = (metadata or {}).get("entry_id")
+            if vector_id.startswith(id_prefix) or str(meta_entry_id) == entry_id_str:
+                vector_ids.add(vector_id)
+
+        return vector_ids
 
     @staticmethod
     def delete_from_collection(
         entry_id: int, collection_name: str = "knowledge_entries"
-    ) -> None:
+    ) -> int:
         """Deprecated: use delete_entry_vectors instead."""
-        RAGService.delete_entry_vectors(entry_id, collection_name)
+        return RAGService.delete_entry_vectors(entry_id, collection_name)

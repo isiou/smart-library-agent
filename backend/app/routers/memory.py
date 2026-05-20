@@ -18,7 +18,7 @@ from app.schemas.memory import (
     RecommendationFeedbackRequest,
 )
 from app.services.memory_store import reset_user_memory
-from app.services.recommendation_feedback_service import apply_recommendation_feedback
+from app.services.recommendation_feedback_service import record_recommendation_feedback
 from app.utils.auth import get_current_user
 
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
@@ -215,17 +215,12 @@ async def recommendation_feedback(
     if not title_clean:
         raise HTTPException(status_code=400, detail="book_title is required")
 
-    updated = await apply_recommendation_feedback(
+    matched_existing = await record_recommendation_feedback(
         session,
         current_user.id,
         title_clean,
         body.interested,
     )
-    if not updated:
-        raise HTTPException(
-            status_code=404,
-            detail="No recent recommendation contains this book title; nothing updated.",
-        )
 
     # Boost preference tag if user is interested
     if body.interested:
@@ -238,6 +233,7 @@ async def recommendation_feedback(
         "status": "recorded",
         "book_title": title_clean,
         "interested": body.interested,
+        "matched_existing": matched_existing,
     }
 
 

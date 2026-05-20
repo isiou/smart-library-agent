@@ -195,24 +195,29 @@ async def delete_regulation(
     regulation = result.scalar_one_or_none()
     if not regulation:
         raise HTTPException(status_code=404, detail="Regulation not found")
-    await session.delete(regulation)
-    await session.commit()
 
-    # Remove from ChromaDB
+    # Remove from ChromaDB before deleting SQL row, so failures do not leave
+    # orphaned vectors that are no longer reachable from the database.
     try:
         import asyncio
 
-        await asyncio.to_thread(
+        deleted_vectors = await asyncio.to_thread(
             RAGService.delete_entry_vectors, regulation_id, "regulations"
         )
-    except Exception:
+    except Exception as e:
         import logging
 
-        logging.getLogger(__name__).warning(
-            "Failed to delete regulation %s from ChromaDB", regulation_id
+        logging.getLogger(__name__).exception(
+            "Failed to delete regulation %s vectors from ChromaDB", regulation_id
         )
+        raise HTTPException(
+            status_code=500, detail=f"Failed to delete vectors: {e}"
+        ) from e
 
-    return {"deleted": True}
+    await session.delete(regulation)
+    await session.commit()
+
+    return {"deleted": True, "deleted_vectors": deleted_vectors}
 
 
 @router.post("/{regulation_id}/reindex")
@@ -274,6 +279,9 @@ async def reindex_regulations(
     logger = logging.getLogger(__name__)
     result = await session.execute(select(Regulation))
     regulations = result.scalars().all()
+    cleared = await asyncio.to_thread(
+        RAGService.clear_collection_vectors, "regulations"
+    )
 
     indexed = 0
     errors = 0
@@ -281,9 +289,6 @@ async def reindex_regulations(
         if not reg.content.strip():
             continue
         try:
-            await asyncio.to_thread(
-                RAGService.delete_entry_vectors, reg.id, "regulations"
-            )
             chunks = await asyncio.to_thread(
                 DocumentService.chunk_document, reg.content
             )
@@ -307,4 +312,9 @@ async def reindex_regulations(
             errors += 1
 
     await session.commit()
-    return {"total": len(regulations), "indexed": indexed, "errors": errors}
+    return {
+        "total": len(regulations),
+        "indexed": indexed,
+        "errors": errors,
+        "cleared": cleared,
+    }

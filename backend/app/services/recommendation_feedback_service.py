@@ -73,3 +73,48 @@ async def apply_recommendation_feedback(
             return True
 
     return False
+
+
+async def record_recommendation_feedback(
+    session: AsyncSession,
+    user_id: int,
+    book_title: str,
+    interested: bool,
+) -> bool:
+    """Record feedback and return whether it matched an existing recommendation.
+
+    Frontend feedback can arrive from parsed recommendation text or older messages,
+    so there may be no matching RecommendationRecord. In that case, keep the
+    explicit user signal in a lightweight fallback record instead of treating the
+    click as an error.
+    """
+    matched = await apply_recommendation_feedback(
+        session,
+        user_id,
+        book_title,
+        interested,
+    )
+    if matched:
+        return True
+
+    title = (book_title or "").strip()
+    if not title:
+        return False
+
+    session.add(
+        RecommendationRecord(
+            user_id=user_id,
+            query_context="frontend_feedback",
+            keywords_used=[title],
+            recommended_books=[
+                {
+                    "title": title,
+                    "accepted": interested,
+                    "source": "feedback",
+                }
+            ],
+            accepted=interested,
+        )
+    )
+    await session.commit()
+    return False

@@ -16,7 +16,7 @@ from app.schemas.chat import (
 )
 from app.services.agent_service import AgentService
 from app.services.memory_store import upsert_preference_tag
-from app.services.recommendation_feedback_service import apply_recommendation_feedback
+from app.services.recommendation_feedback_service import record_recommendation_feedback
 from app.utils.auth import get_current_user, get_optional_user
 from app.utils.context import current_user_id
 from app.utils.sse import sse_event
@@ -310,12 +310,12 @@ async def _persist_memory_events(
                 tool_args.get("book_title", "") if isinstance(tool_args, dict) else ""
             )
             async with _bg_session() as fresh_db:
-                updated = await apply_recommendation_feedback(
+                matched_existing = await record_recommendation_feedback(
                     fresh_db, user_id, book_title, interested
                 )
-                if not updated:
+                if not matched_existing:
                     logger.warning(
-                        "No recommendation record matched feedback for book_title=%r user_id=%s",
+                        "Stored unmatched recommendation feedback for book_title=%r user_id=%s",
                         book_title,
                         user_id,
                     )

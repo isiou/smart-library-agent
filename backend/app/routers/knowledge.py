@@ -144,10 +144,19 @@ async def delete_entry(
     if not entry:
         raise HTTPException(status_code=404, detail="Entry not found")
 
-    await asyncio.to_thread(RAGService.delete_entry_vectors, entry_id)
+    try:
+        deleted_vectors = await asyncio.to_thread(
+            RAGService.delete_entry_vectors, entry_id
+        )
+    except Exception as e:
+        logger.exception("Failed to delete vectors for knowledge entry %s", entry_id)
+        raise HTTPException(
+            status_code=500, detail=f"Failed to delete vectors: {e}"
+        ) from e
+
     await session.delete(entry)
     await session.commit()
-    return {"deleted": True}
+    return {"deleted": True, "deleted_vectors": deleted_vectors}
 
 
 # ============================================================
@@ -503,11 +512,13 @@ async def reindex_all(
 ):
     result = await session.execute(select(KnowledgeEntry))
     entries = result.scalars().all()
+    cleared = await asyncio.to_thread(
+        RAGService.clear_collection_vectors, "knowledge_entries"
+    )
     indexed = 0
     errors = []
     for entry in entries:
         try:
-            await asyncio.to_thread(RAGService.delete_entry_vectors, entry.id)
             await asyncio.to_thread(_vectorize_entry, entry)
             if upgrade:
                 entry.vectorization_version = 1
@@ -516,7 +527,12 @@ async def reindex_all(
         except Exception as e:
             errors.append({"entry_id": entry.id, "error": str(e)})
     await session.commit()
-    return {"total": len(entries), "indexed": indexed, "errors": errors}
+    return {
+        "total": len(entries),
+        "indexed": indexed,
+        "errors": errors,
+        "cleared": cleared,
+    }
 
 
 # ============================================================
