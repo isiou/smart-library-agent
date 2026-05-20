@@ -1,0 +1,94 @@
+version: "3.8"
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: library-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - SECRET_KEY=${SECRET_KEY:-6c205a1aef1b4872ec07cba587d252d9fda5a200d6da18e765d8633cf18bc097}
+      # 连接到 Postgres 数据库
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-library_user}:${POSTGRES_PASSWORD:-library123}@postgres:5432/${POSTGRES_DB:-library_db}
+      - CHECKPOINT_BACKEND=postgres
+      - CHECKPOINT_DB_URI=postgresql://${POSTGRES_USER:-library_user}:${POSTGRES_PASSWORD:-library123}@postgres:5432/${POSTGRES_DB:-library_db}
+      # 依赖的服务地址
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - SEARXNG_BASE_URL=http://searxng:8080
+      - BOOK_DATA_SOURCE=db
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: library-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  postgres:
+    image: postgresql:16
+    container_name: library-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-library_db}
+      POSTGRES_USER: ${POSTGRES_USER:-library_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-library123}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-library_user} -d ${POSTGRES_DB:-library_db}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: library-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    # 开启 GPU 加速推理 (需要宿主机安装 NVIDIA Container Toolkit)
+    # 取消下面这段配置的注释即可启用
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+    restart: unless-stopped
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: library-searxng
+    ports:
+      - "8080:8080"
+    volumes:
+      # 挂载 settings.yml 配置
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  ollama_data:
