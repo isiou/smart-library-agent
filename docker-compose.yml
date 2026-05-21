@@ -8,24 +8,24 @@ services:
     container_name: library-backend
     ports:
       - "8000:8000"
+    env_file:
+      - ./backend/.env
     environment:
-      - SECRET_KEY=${SECRET_KEY:-6c205a1aef1b4872ec07cba587d252d9fda5a200d6da18e765d8633cf18bc097}
+      # 在生产环境，请务必在 .env 文件中覆盖此密钥
+      - SECRET_KEY=${SECRET_KEY:-fcf325936ba24b0c976e21a44bc731758678dc7ca4a3cbe11cbf0b03925cac74}
       # 连接到 Postgres 数据库
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-library_user}:${POSTGRES_PASSWORD:-library123}@postgres:5432/${POSTGRES_DB:-library_db}
-      - CHECKPOINT_BACKEND=postgres
-      - CHECKPOINT_DB_URI=postgresql://${POSTGRES_USER:-library_user}:${POSTGRES_PASSWORD:-library123}@postgres:5432/${POSTGRES_DB:-library_db}
-      # 依赖的服务地址
-      - OLLAMA_BASE_URL=http://ollama:11434
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-library123}@postgres:5432/${POSTGRES_DB:-library}
+      - CHECKPOINT_DB_URI=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-library123}@postgres:5432/${POSTGRES_DB:-library}
+      # 依赖的服务地址 (使用 host.docker.internal 访问宿主机本地运行的 Ollama 服务)
+      # 如果在原生 Linux 服务器上部署，可能需要将 host.docker.internal 替换为服务器的局域网/公网 IP
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
       - SEARXNG_BASE_URL=http://searxng:8080
-      - BOOK_DATA_SOURCE=db
     volumes:
       - ./backend/data:/app/data
       - ./backend/uploads:/app/uploads
     depends_on:
       postgres:
         condition: service_healthy
-      ollama:
-        condition: service_started
     restart: unless-stopped
 
   frontend:
@@ -40,11 +40,11 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgresql:16
+    image: postgres:16
     container_name: library-postgres
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-library_db}
-      POSTGRES_USER: ${POSTGRES_USER:-library_user}
+      POSTGRES_DB: ${POSTGRES_DB:-library}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-library123}
     ports:
       - "5432:5432"
@@ -54,29 +54,11 @@ services:
       test:
         [
           "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-library_user} -d ${POSTGRES_DB:-library_db}",
+          "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-library}",
         ]
       interval: 5s
       timeout: 5s
       retries: 5
-    restart: unless-stopped
-
-  ollama:
-    image: ollama/ollama:latest
-    container_name: library-ollama
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_data:/root/.ollama
-    # 开启 GPU 加速推理 (需要宿主机安装 NVIDIA Container Toolkit)
-    # 取消下面这段配置的注释即可启用
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: 1
-    #           capabilities: [gpu]
     restart: unless-stopped
 
   searxng:
@@ -85,10 +67,9 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      # 挂载 settings.yml 配置
-      - ./settings.yml:/etc/searxng/settings.yml:ro
+      # 挂载整个 searxng 配置目录，这样 SearXNG 的启动脚本才可以正确创建/修改配置
+      - ./searxng:/etc/searxng
     restart: unless-stopped
 
 volumes:
   pgdata:
-  ollama_data:

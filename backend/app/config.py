@@ -6,8 +6,10 @@ An optional .env file at the project root is loaded automatically.
 """
 
 from __future__ import annotations
+
 import logging
 import os
+
 from dotenv import load_dotenv
 
 # .env

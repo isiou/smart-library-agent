@@ -168,7 +168,8 @@ class LangGraphReactExecutor(AgentExecutor):
                                 yield {"type": "token", "data": {"text": token}}
 
         except Exception as e:
-            yield {"type": "error", "data": {"detail": str(e)}}
+            error_msg = str(e) or repr(e)
+            yield {"type": "error", "data": {"detail": error_msg}}
         else:
             yield {"type": "done", "data": {}}
 
@@ -228,5 +229,6 @@ class LangGraphReactExecutor(AgentExecutor):
 
     @override
     async def shutdown(self) -> None:
-        await CheckpointService.reset()
-        self._agent = None
+        async with self._init_lock:
+            await CheckpointService.reset()
+            self._agent = None
