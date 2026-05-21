@@ -15,17 +15,15 @@ cd frontend && npm run build    # Production build
 cd frontend && npm run format   # Format with Prettier
 
 # Deployment
-.\deploy.ps1 -Mode prod         # Windows production deploy
-bash deploy.sh prod             # Linux production deploy
+docker compose up -d --build    # Docker production deploy
 
 # Prerequisites
-ollama pull qwen3.5:4b          # Chat model
-ollama pull bge-m3              # Embedding model
+cd backend && python pull_models.py   # Pull all models (Ollama + HuggingFace)
 ```
 
 ## Architecture & Entrypoints
 
-- **Backend**: FastAPI → Service layer → LangGraph ReAct agent (`create_agent` from `langchain.agents`) → Ollama/DeepSeek LLM + 11 tools + ChromaDB RAG.
+- **Backend**: FastAPI → Service layer → LangGraph ReAct agent (`create_agent` from `langgraph.prebuilt`) → Ollama/DeepSeek LLM + 11 tools + ChromaDB RAG.
 - **Frontend**: Vue 3 SPA + Pinia + Vue Router. Chat view uses raw `fetch` + `ReadableStream` for SSE streaming; other views use Axios REST.
 - **Dual storage**: SQLite (relational data) + ChromaDB (vectors for `knowledge_entries`, `book_info`, `regulations`, `faq`).
 - **Memory Checkpoints**: AsyncSqliteSaver persists conversational state to disk (survives server restart, cleared at end of conversation turn). Configurable via `CHECKPOINT_BACKEND=postgres`.

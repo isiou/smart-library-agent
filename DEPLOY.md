@@ -11,7 +11,7 @@ graph TD
 
         Frontend[前端 Nginx<br>:5173 / :80<br>Vue 静态文件]
 
-        Backend[后端 FastAPI<br>:8000<br>10 个工具<br>LangGraph]
+        Backend[后端 FastAPI<br>:8000<br>11 个工具<br>LangGraph]
 
         DB[(数据库<br>SQLite / PostgreSQL)]
 
@@ -60,14 +60,14 @@ curl -fsSL https://ollama.com/install.sh | sh
 #### 2. 拉取模型
 
 ```bash
-# 轻量
-ollama pull qwen3.5:4b
+# 一键拉取（Ollama + HuggingFace 镜像加速）
+cd backend
+python pull_models.py
 
-# 推荐
-ollama pull qwen3.5:14b
-
-# 嵌入模型 必须
-ollama pull bge-m3
+# 或手动拉取：
+# ollama pull qwen3.5:4b      # 轻量对话模型
+# ollama pull qwen3.5:14b     # 推荐对话模型（需更多显存）
+# ollama pull bge-m3          # 嵌入模型（必须）
 ```
 
 #### 3. 后端部署

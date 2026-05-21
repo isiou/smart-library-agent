@@ -9,7 +9,7 @@
 ```bash
 cd backend
 # 激活您的虚拟环境
-pip install python-dotenv gunicorn uvicorn
+pip install python-dotenv
 ```
 
 ## 1. 集中管理环境配置 (.env)
@@ -30,12 +30,11 @@ cp .env.example .env
 
 ## 2. 数据库迁移与初始化
 
-一旦 `.env` 配置完毕，使用以下命令检查并自动建表：
+一旦 `.env` 配置完毕，使用以下命令初始化数据：
 
 ```bash
 # 进入 backend 目录
-python run.py --init-db
-# 或者如果您需要假数据填充
+# 首次启动会自动建表；如果需要填充测试数据：
 python seed_data.py
 ```
 

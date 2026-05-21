@@ -10,9 +10,9 @@ docker run -d --name library-pg -e POSTGRES_PASSWORD=library123 -e POSTGRES_DB=l
 
 ## SearXNG
 
-配置参考 `searxng/setting.yml`。
+配置参考 `searxng/settings.yml`。
 
-运行下述命令后将上述的 `setting.yml` 覆盖到 `C:\searxng` 下即可。
+运行下述命令后将上述的 `settings.yml` 覆盖到 `C:\searxng` 下即可。
 
 ```sh
 docker run -d --name searxng -p 8080:8080 -v C:\searxng:/etc/searxng searxng/searxng

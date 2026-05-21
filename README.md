@@ -20,13 +20,11 @@
 ## 快速启动
 
 ```bash
-# 1. 拉取模型
-ollama pull qwen3.5:4b
-ollama pull bge-m3
+# 1. 拉取模型（Ollama + HuggingFace 镜像加速）
+cd backend
+../.venv/Scripts/python pull_models.py
 
 # 2. 初始化
-cd backend
-python -m venv ../.venv
 ../.venv/Scripts/pip install -r requirements.txt
 ../.venv/Scripts/python seed_data.py
 
@@ -93,9 +91,9 @@ npm install && npm run dev
 | `/api/v1/auth`        | 1        | 否               | —      |
 | `/api/v1/chat`        | 6        | 可选（游客）     | —      |
 | `/api/v1/books`       | 3        | 可选（游客）     | —      |
-| `/api/v1/regulations` | 5        | GET 可选，CUD 需 | CUD 需 |
+| `/api/v1/regulations` | 7        | GET 可选，CUD 需 | CUD 需 |
 | `/api/v1/borrowing`   | 1        | 是               | —      |
-| `/api/v1/knowledge`   | 8        | GET 可选，CUD 需 | CUD 需 |
+| `/api/v1/knowledge`   | 9        | GET 可选，CUD 需 | CUD 需 |
 | `/api/v1/memory`      | 7        | 是               | —      |
 | `/api/v1/admin`       | 11       | 是               | 是     |
 
@@ -134,8 +132,8 @@ Swagger 文档：`http://localhost:8000/docs`
 校园内网部署请参阅 **[DEPLOY.md](DEPLOY.md)**，包含：
 
 - 系统架构图（单机 / 分离 / 集群）
-- 一键部署脚本（`deploy.ps1` / `deploy.sh`）
-- Docker Compose 配置
+- Docker Compose 一键部署
+- 手动部署（Linux / Windows）
 - Nginx 反向代理配置
 - systemd 服务配置
 - 备份与故障排查
@@ -152,10 +150,10 @@ ai-library-ollama/
 │   │   ├── routers/             # 9 个路由模块（36 个端点）
 │   │   ├── services/            # Agent, RAG, Memory, Checkpoint...
 │   │   │   └── executors/       # AgentExecutor ABC + 实现
-│   │   ├── prompts/             # 系统提示 + 工具指导 + 文档精炼提示
-│   │   ├── tools/               # 11 个 LangChain @tool
-│   │   ├── schemas/             # Pydantic v2 模型
-│   │   └── utils/               # Auth, Chunker, SSE, Context
+│   │   ├── prompts/             # 系统提示 + 工具指导 + 文档精炼提示 + format_test.md
+│   │   ├── tools/               # 11 个 LangChain @tool (含 registry)
+│   │   ├── schemas/             # Pydantic v2 模型 (含 memory.py)
+│   │   └── utils/               # Auth, Chunker, SSE, Context, SQL
 │   ├── seed_data.py
 │   └── requirements.txt
 ├── frontend/
@@ -166,9 +164,9 @@ ai-library-ollama/
 │       ├── api/                 # 8 个 API 模块
 │       └── router/              # 路由 + 守卫
 ├── .env.example                 # 环境变量模板
-├── deploy.sh / deploy.ps1       # 部署脚本
 ├── DEPLOY.md                    # 部署文档
-├── CLAUDE.md                    # AI 助手指南
+├── CLAUDE.md                    # AI 助手指南 (Claude Code)
+├── AGENTS.md                    # AI 助手指南 (OpenCode)
 └── README.md
 ```
 
