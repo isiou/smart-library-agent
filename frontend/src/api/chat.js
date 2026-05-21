@@ -1,4 +1,5 @@
 import client from './client'
+import config from '../config'
 
 export async function createSession() {
   const { data } = await client.post('/chat/sessions', {})
@@ -37,7 +38,7 @@ export function sendMessage(
     headers.Authorization = `Bearer ${token}`
   }
 
-  const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1'
+  const baseUrl = config.apiBaseUrl
   return fetch(`${baseUrl}/chat/messages`, {
     method: 'POST',
     headers,

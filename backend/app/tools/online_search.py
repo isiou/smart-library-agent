@@ -3,11 +3,10 @@ import logging
 import httpx
 from langchain_core.tools import tool
 
-from app.config import SEARXNG_BASE_URL
+from app.config import SEARXNG_BASE_URL, SEARXNG_TIMEOUT
 
 logger = logging.getLogger(__name__)
 
-SEARCH_TIMEOUT = 10.0
 MAX_RESULTS = 5
 
 
@@ -22,7 +21,7 @@ def search_books_online(query: str) -> str:
         resp = httpx.get(
             f"{SEARXNG_BASE_URL}/search",
             params={"q": f"{query}", "format": "json", "language": "zh-CN"},
-            timeout=SEARCH_TIMEOUT,
+            timeout=SEARXNG_TIMEOUT,
         )
         resp.raise_for_status()
     except httpx.ConnectError:

@@ -131,6 +131,24 @@ MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50"))
 # Infrastructure
 # ============================================================
 
+# ============================================================
+# Database Connection Pool
+# ============================================================
+DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "5"))
+DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "10"))
+DB_POOL_RECYCLE = int(os.getenv("DB_POOL_RECYCLE", "3600"))
+
+# ============================================================
+# Network Timeout
+# ============================================================
+SEARXNG_TIMEOUT = float(os.getenv("SEARXNG_TIMEOUT", "10.0"))
+CATALOG_TIMEOUT = float(os.getenv("CATALOG_TIMEOUT", "15.0"))
+
+# ============================================================
+# LLM Processing Strategy
+# ==========================================
+LLM_RETRY_COUNT = int(os.getenv("LLM_RETRY_COUNT", "2"))
+
 
 def ensure_directories() -> None:
     """Create data and upload directories if they don't exist."""

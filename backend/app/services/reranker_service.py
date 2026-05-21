@@ -1,7 +1,7 @@
 import logging
 import threading
 
-from app.config import RERANKER_MODEL
+from app.config import RAG_RERANK_TOP_K, RERANKER_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -46,14 +46,14 @@ class RerankerService:
 
     @classmethod
     def rerank(
-        cls, query: str, documents: list[str], top_k: int = 3
+        cls, query: str, documents: list[str], top_k: int = RAG_RERANK_TOP_K
     ) -> list[tuple[str, float]]:
         scored = cls.rerank_with_indices(query, documents, top_k)
         return [(doc, score) for doc, score, _ in scored]
 
     @classmethod
     def rerank_with_indices(
-        cls, query: str, documents: list[str], top_k: int = 3
+        cls, query: str, documents: list[str], top_k: int = RAG_RERANK_TOP_K
     ) -> list[tuple[str, float, int]]:
         """Rerank documents, returning (doc, score, original_index) tuples.
 

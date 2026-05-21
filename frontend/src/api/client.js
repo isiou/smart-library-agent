@@ -1,28 +1,45 @@
 import axios from 'axios'
+import config from '../config'
 
 const client = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '/api/v1',
-  timeout: 30000,
+  baseURL: config.apiBaseUrl,
+  timeout: config.timeout,
   headers: { 'Content-Type': 'application/json' },
 })
 
-client.interceptors.request.use((config) => {
+client.interceptors.request.use((reqConfig) => {
   const token = localStorage.getItem('auth_token')
   if (token) {
-    config.headers.Authorization = `Bearer ${token}`
+    reqConfig.headers.Authorization = `Bearer ${token}`
   }
-  return config
+  return reqConfig
 })
 
 client.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const { config: reqConfig } = error
     if (error.response?.status === 401) {
       localStorage.removeItem('auth_token')
       localStorage.removeItem('auth_user')
       import('../router').then(({ default: router }) => {
         router.push('/login')
       })
+    } else if (reqConfig) {
+      const status = error.response?.status
+      const isNetworkOrServerError = !error.response || status >= 500 || status === 429
+      const method = reqConfig.method?.toLowerCase()
+      const isIdempotent = ['get', 'head', 'options', 'put', 'delete'].includes(method)
+
+      if (isNetworkOrServerError && isIdempotent) {
+        reqConfig._retryCount = reqConfig._retryCount || 0
+        if (reqConfig._retryCount < config.retryCount) {
+          reqConfig._retryCount += 1
+          console.warn(`Request failed, retrying (${reqConfig._retryCount}/${config.retryCount})...`)
+          await new Promise((resolve) => setTimeout(resolve, config.retryDelay))
+          return client(reqConfig)
+        }
+      }
     }
     console.error('API Error:', error.response?.data || error.message)
     return Promise.reject(error)

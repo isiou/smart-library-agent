@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import config from '../config'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -10,7 +11,7 @@ const username = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
-const isDev = import.meta.env.DEV
+const isDev = config.isDev
 
 async function handleLogin() {
   error.value = ''

@@ -3,7 +3,6 @@
 Supports SQLite, PostgreSQL, and MySQL via DATABASE_URL env var.
 """
 
-import os
 from collections.abc import AsyncGenerator
 
 from sqlalchemy import event
@@ -11,7 +10,7 @@ from sqlalchemy.engine.url import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.config import DATABASE_URL
+from app.config import DATABASE_URL, DB_MAX_OVERFLOW, DB_POOL_RECYCLE, DB_POOL_SIZE
 
 DATABASE_DIALECT = make_url(DATABASE_URL).get_backend_name()
 IS_SQLITE = DATABASE_DIALECT == "sqlite"
@@ -24,9 +23,9 @@ _engine_kwargs: dict = {
 if IS_SQLITE:
     _engine_kwargs["poolclass"] = NullPool
 else:
-    _engine_kwargs["pool_size"] = int(os.getenv("DB_POOL_SIZE", "5"))
-    _engine_kwargs["max_overflow"] = int(os.getenv("DB_MAX_OVERFLOW", "10"))
-    _engine_kwargs["pool_recycle"] = int(os.getenv("DB_POOL_RECYCLE", "3600"))
+    _engine_kwargs["pool_size"] = DB_POOL_SIZE
+    _engine_kwargs["max_overflow"] = DB_MAX_OVERFLOW
+    _engine_kwargs["pool_recycle"] = DB_POOL_RECYCLE
 
 engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
 

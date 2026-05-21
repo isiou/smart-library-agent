@@ -13,6 +13,7 @@ from app.config import (
     DEEPSEEK_MAX_INPUT_CHARS,
     DEEPSEEK_MODEL,
     DOC_LARGE_THRESHOLD_CHARS,
+    LLM_RETRY_COUNT,
     MAX_LLM_INPUT_CHARS,
 )
 from app.prompts import JSON_ENTRIES_PROMPT, REFINE_PROMPTS
@@ -152,7 +153,9 @@ def _get_deepseek_client(api_key: str):
     return _deepseek_client
 
 
-def _call_ollama_for_refine(text: str, prompt: str, max_retries: int = 2) -> str:
+def _call_ollama_for_refine(
+    text: str, prompt: str, max_retries: int = LLM_RETRY_COUNT
+) -> str:
     """Send full text to local Ollama LLM for refinement, with retry."""
     from app.services.llm_service import LLMService
 
@@ -195,7 +198,7 @@ def _call_ollama_for_refine(text: str, prompt: str, max_retries: int = 2) -> str
 
 
 def _call_deepseek_for_refine(
-    text: str, prompt: str, api_key: str, max_retries: int = 2
+    text: str, prompt: str, api_key: str, max_retries: int = LLM_RETRY_COUNT
 ) -> str:
     """Send full text to DeepSeek API for refinement, with retry."""
     if len(text) > DEEPSEEK_MAX_INPUT_CHARS:
@@ -237,7 +240,7 @@ def _call_deepseek_for_refine(
 
 
 def _call_deepseek_parse_to_entries(
-    text: str, api_key: str, max_retries: int = 2
+    text: str, api_key: str, max_retries: int = LLM_RETRY_COUNT
 ) -> list[dict]:
     """Send text to DeepSeek and return parsed list of {title, content} dicts."""
     if len(text) > DEEPSEEK_MAX_INPUT_CHARS:
@@ -283,7 +286,7 @@ def _call_deepseek_parse_to_entries(
     raise last_error  # type: ignore[misc]
 
 
-def _parse_via_ollama(text: str, max_retries: int = 2) -> list[dict]:
+def _parse_via_ollama(text: str, max_retries: int = LLM_RETRY_COUNT) -> list[dict]:
     """Send text to local Ollama LLM for structured JSON parsing, with retry."""
     from app.services.llm_service import LLMService
 

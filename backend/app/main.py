@@ -35,9 +35,9 @@ async def lifespan(app: FastAPI):
     await init_database()
     await asyncio.to_thread(init_chromadb)
 
-    import os as _os
+    from app.config import SECRET_KEY
 
-    if not _os.getenv("SECRET_KEY"):
+    if SECRET_KEY == "b7663695c2b4f20f3ea4ce3a70a9a43d2bf1661062cdeb3cb0c6639ddaa387a4":
         import logging
 
         logging.getLogger("app.main").critical(

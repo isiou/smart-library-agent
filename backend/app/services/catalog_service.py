@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from app.config import CATALOG_API_BASE
+from app.config import CATALOG_API_BASE, CATALOG_TIMEOUT
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ async def _fetch_search(
 ) -> dict[str, Any]:
     """Execute a single search request and fix encoding."""
     resp = await client.post(
-        _SEARCH_URL, json=body, headers=_REQUEST_HEADERS, timeout=15
+        _SEARCH_URL, json=body, headers=_REQUEST_HEADERS, timeout=CATALOG_TIMEOUT
     )
     resp.raise_for_status()
     data = resp.json()
@@ -111,7 +111,10 @@ async def _fetch_search(
 async def _fetch_items(client: httpx.AsyncClient, marc_no: str) -> list[dict[str, str]]:
     """Fetch holding items for a specific MARC record."""
     resp = await client.get(
-        _ITEM_URL, params={"marc_no": marc_no}, headers=_REQUEST_HEADERS, timeout=10
+        _ITEM_URL,
+        params={"marc_no": marc_no},
+        headers=_REQUEST_HEADERS,
+        timeout=CATALOG_TIMEOUT,
     )
     resp.raise_for_status()
     return _parse_item_html(resp.text)
@@ -209,7 +212,13 @@ class CatalogService:
                             len(items),
                         )
                     return items
-            except Exception:
+            except Exception as e:
+                logger.warning(
+                    "Fallback strategy %d failed for keyword '%s': %s",
+                    i + 1,
+                    keyword,
+                    e,
+                )
                 continue
 
         return []
