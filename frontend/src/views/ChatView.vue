@@ -59,12 +59,20 @@ async function handleSend(content) {
   await store.sendMessage(content)
 }
 
-function selectSession(id) {
-  store.loadHistory(id)
+async function selectSession(id) {
+  try {
+    await store.loadHistory(id)
+  } catch (e) {
+    console.error('Failed to load history:', e)
+  }
 }
 
 async function newChat() {
-  await store.createSession()
+  try {
+    await store.createSession()
+  } catch (e) {
+    console.error('Failed to create session:', e)
+  }
 }
 
 function toggleContext() {
@@ -79,7 +87,11 @@ function confirmDelete(session) {
 
 async function handleDeleteConfirm() {
   if (deletingSessionId.value) {
-    await store.deleteSession(deletingSessionId.value)
+    try {
+      await store.deleteSession(deletingSessionId.value)
+    } catch (e) {
+      console.error('Failed to delete session:', e)
+    }
   }
   showDeleteConfirm.value = false
   deletingSessionId.value = null
@@ -92,8 +104,13 @@ function handleClearAll() {
 }
 
 async function handleClearAllConfirm() {
-  await store.deleteAllSessions()
-  showClearAllConfirm.value = false
+  try {
+    await store.deleteAllSessions()
+  } catch (e) {
+    console.error('Failed to clear sessions:', e)
+  } finally {
+    showClearAllConfirm.value = false
+  }
 }
 </script>
 

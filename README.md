@@ -9,7 +9,7 @@
 | 对话模型 | `qwen3.5:4b`（Ollama 本地）          |
 | 向量化   | `bge-m3`（BAAI 多语言嵌入）          |
 | 重排序   | `bge-reranker-v2-m3`（CrossEncoder） |
-| 后端框架 | FastAPI + Uvicorn（Python async）    |
+| 后端框架 | FastAPI + Uvicorn（Python async，纯同步代码运行于线程池） |
 | LLM 编排 | LangChain + LangGraph（ReAct Agent） |
 | 向量库   | ChromaDB（嵌入式持久化）             |
 | 业务库   | SQLite + SQLAlchemy async（11 张表） |
@@ -52,20 +52,21 @@ npm install && npm run dev
 
 - 自然语言图书检索、规章查询、借阅咨询
 - **11 个工具**：时间查询、偏好画像、图书搜索、图书详情、位置查询、馆内推荐、知识库 RAG、规章查询、联网搜索、偏好记忆、推荐反馈
-- **SSE 流式输出**，实时展示 LLM 思考过程和工具调用
-- **长期记忆**：跨会话持久化用户画像、偏好标签（带权重）、借阅历史
-- **游客模式**：未登录可浏览图书、规章，进行对话（不持久化）
+- **SSE 流式通信**：前端采用原生 `fetch` + `AbortController` 实现，提供对流的精准中断和长连接控制。
+- **长期记忆**：跨会话持久化用户画像、偏好标签（带权重）、借阅历史。
+- **游客模式**：借助 FastAPI 的 `get_optional_user` 依赖，未登录用户可顺畅浏览图书、规章及体验对话（不持久化）。
 
 ### 个性化推荐
 
-- 结合院系/专业/借阅记录/偏好标签，自动生成个性化推荐关键词
-- 推荐 → 兴趣 → 详情展开 → 反馈记录的完整链路
-- 同作者书、同类别书的深度探索
+- 结合院系/专业/借阅记录/偏好标签，自动生成个性化推荐关键词。
+- 推荐 → 兴趣 → 详情展开 → 反馈记录的完整链路。
+- **反馈匹配机制**：用户兴趣反馈会自动检索匹配该用户最近的 20 条 `RecommendationRecord`（推荐记录），精准更新其偏好权重。
 
-### 图书检索 & 规章管理
+### 图书检索 & 规章管理 (支持 OPAC 集成)
 
-- 多字段搜索（书名/作者/ISBN/分类）+ 物理位置
-- 管理员可增删改图书和规章制度
+- 多字段搜索（书名/作者/ISBN/分类）+ 物理位置。
+- **真实 OPAC 数据对接**：通过配置 `BOOK_DATA_SOURCE=online`，系统图书查询（详情/位置/检索/推荐）可实时路由并调用真实的 OPAC API（如 `http://catalog.xujc.com`）。
+- 管理员可增删改本地存储的图书和规章制度。
 
 ### 借阅管理
 
@@ -111,7 +112,9 @@ Swagger 文档：`http://localhost:8000/docs`
 | `SECRET_KEY`         | (内置)                         | JWT 签名密钥（生产环境必须覆盖）          |
 | `CORS_ORIGINS`       | `http://localhost:5173`        | 前端跨域来源                              |
 | `DATABASE_URL`       | `sqlite+aiosqlite:///../data/` | 数据库连接（支持 PostgreSQL/MySQL 切换）  |
-| `CHECKPOINT_BACKEND` | `sqlite`                       | Checkpoint 后端（`sqlite` 或 `postgres`） |
+| `CHECKPOINT_BACKEND` | `sqlite`                       | Checkpoint 后端（默认依赖 AsyncSqliteSaver，可选 `postgres`） |
+| `BOOK_DATA_SOURCE`   | `db`                           | 图书数据源（`db` 为本地数据库，`online` 为真实 OPAC 接口） |
+| `CATALOG_API_BASE`   | (无)                           | 当 BOOK_DATA_SOURCE 为 online 时的 OPAC 系统地址，例如 `http://catalog.xujc.com` |
 | `SEARXNG_BASE_URL`   | `http://localhost:8080`        | SearXNG 联网搜索地址                      |
 | `DEEPSEEK_MODEL`     | `deepseek-v4-flash`            | DeepSeek 文档精炼模型                     |
 | `DEEPSEEK_BASE_URL`  | `https://api.deepseek.com`     | DeepSeek API 地址                         |

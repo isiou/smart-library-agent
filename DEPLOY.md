@@ -1,83 +1,52 @@
-# AI 图书馆智能系统 — 校园内网部署指南
-
-## 概览
-
-本文档面向校园网络管理员，涵盖从单机开发到多用户生产环境部署的完整流程。
+# AI 图书馆智能系统部署指南
 
 ## 系统架构
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                    校园内网 (LAN)                         │
-│                                                           │
-│  ┌──────────────┐   ┌──────────────┐   ┌──────────────┐ │
-│  │  用户浏览器   │   │  用户浏览器   │   │  用户浏览器   │ │
-│  │  (学生/教师)  │   │  (管理员)     │   │  (移动端)     │ │
-│  └──────┬───────┘   └──────┬───────┘   └──────┬───────┘ │
-│         │                  │                  │          │
-│         └──────────────────┼──────────────────┘          │
-│                            │                              │
-│                   ┌────────▼────────┐                     │
-│                   │   前端 (Nginx)   │  :5173 / :80       │
-│                   │  Vue 静态文件    │                     │
-│                   └────────┬────────┘                     │
-│                            │ API 代理                      │
-│                   ┌────────▼────────┐                     │
-│                   │   后端 (FastAPI) │  :8000             │
-│                   │   10 个工具      │                     │
-│                   │   LangGraph      │                     │
-│                   └───┬──────┬──────┘                     │
-│                       │      │                            │
-│              ┌────────▼──┐ ┌─▼──────────┐                 │
-│              │  SQLite /   │ │  Ollama    │                 │
-│              │  PostgreSQL │ │  (GPU 服务器)│ :11434       │
-│              └────────────┘ └────┬───────┘                 │
-│                                  │                         │
-│                        ┌─────────▼──────────┐             │
-│                        │ 模型文件             │             │
-│                        │ qwen3.5 + bge-m3   │             │
-│                        └────────────────────┘             │
-│                                                           │
-│  ┌──────────────┐   (可选)                                 │
-│  │  SearXNG      │   :8080 — 联网搜索                      │
-│  │  (Docker)     │                                         │
-│  └──────────────┘                                         │
-└─────────────────────────────────────────────────────────┘
+```mermaid
+graph TD
+    subgraph LAN [校园内网 LAN]
+        U1[用户浏览器<br>学生/教师]
+        U2[用户浏览器<br>管理员]
+        U3[用户浏览器<br>移动端]
+
+        Frontend[前端 Nginx<br>:5173 / :80<br>Vue 静态文件]
+
+        Backend[后端 FastAPI<br>:8000<br>10 个工具<br>LangGraph]
+
+        DB[(数据库<br>SQLite / PostgreSQL)]
+
+        Ollama[Ollama GPU 服务器<br>:11434]
+
+        Models[模型文件<br>qwen3.5 + bge-m3]
+
+        SearXNG[SearXNG Docker<br>:8080<br>可选联网搜索]
+
+        U1 --> Frontend
+        U2 --> Frontend
+        U3 --> Frontend
+
+        Frontend -- API 代理 --> Backend
+
+        Backend --> DB
+        Backend --> Ollama
+        Backend -.-> SearXNG
+
+        Ollama --> Models
+    end
 ```
 
 ## 硬件要求
 
-| 部署规模 | CPU | 内存 | GPU (推荐) | 磁盘 |
-|---------|-----|------|-----------|------|
-| 开发测试 (单用户) | 4 核 | 8 GB | 无 (CPU 推理) | 20 GB |
-| 小型 (10-50 人) | 8 核 | 16 GB | RTX 3060 12GB | 50 GB SSD |
-| 中型 (50-200 人) | 16 核 | 32 GB | RTX 4090 24GB | 100 GB SSD |
-| 大型 (200+ 人) | 32 核 | 64 GB | 双 GPU / A100 | 200 GB NVMe |
+| 部署规模          | CPU   | 内存  | GPU (推荐)    | 磁盘        |
+| ----------------- | ----- | ----- | ------------- | ----------- |
+| 开发测试 (单用户) | 4 核  | 8 GB  | 无 (CPU 推理) | 20 GB       |
+| 小型 (10-50 人)   | 8 核  | 16 GB | RTX 3060 12GB | 50 GB SSD   |
+| 中型 (50-200 人)  | 16 核 | 32 GB | RTX 4090 24GB | 100 GB SSD  |
+| 大型 (200+ 人)    | 32 核 | 64 GB | 双 GPU / A100 | 200 GB NVMe |
 
 > **注意**: 如使用 CPU 推理，qwen3.5:4b 每次响应约 10-30 秒；GPU 推理约 2-5 秒。
 
-## 快速部署 (所有平台)
-
-### 方式一：一键脚本
-
-**Linux**:
-```bash
-git clone <repo-url> /opt/ai-library
-cd /opt/ai-library
-cp .env.example .env
-# 编辑 .env，修改 SECRET_KEY
-sudo bash deploy.sh prod
-```
-
-**Windows** (PowerShell 管理员):
-```powershell
-git clone <repo-url> D:\ai-library
-cd D:\ai-library
-# 复制并编辑 backend\.env，修改 SECRET_KEY
-.\deploy.ps1 -Mode prod
-```
-
-### 方式二：手动部署
+## 手动部署
 
 #### 1. 环境准备
 
@@ -91,13 +60,13 @@ curl -fsSL https://ollama.com/install.sh | sh
 #### 2. 拉取模型
 
 ```bash
-# 轻量 (4B, ~3GB VRAM)
+# 轻量
 ollama pull qwen3.5:4b
 
-# 推荐 (14B, ~10GB VRAM) — 如果 GPU 够用
+# 推荐
 ollama pull qwen3.5:14b
 
-# 嵌入模型 (必须)
+# 嵌入模型 必须
 ollama pull bge-m3
 ```
 
@@ -105,9 +74,9 @@ ollama pull bge-m3
 
 ```bash
 cd backend
-python3 -m venv ../.venv
-source ../.venv/bin/activate         # Linux
-# ..\.venv\Scripts\Activate.ps1      # Windows
+python3 -m venv .venv
+source .venv/bin/activate         # Linux
+# .venv\Scripts\Activate.ps1      # Windows
 
 pip install -r requirements.txt
 
@@ -119,118 +88,88 @@ export PORT=8000
 # 初始化数据库
 python seed_data.py
 
-# 启动 (开发模式)
+# 开发环境
 python run.py
 
-# 或 — 生产模式多 worker
+# 生产环境
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
 ```
 
 #### 4. 前端部署
 
 **开发模式** (Vite 热更新):
+
 ```bash
 cd frontend
 npm install
-npm run dev -- --host 0.0.0.0
+npm run dev:host
 ```
 
 **生产模式** (Nginx):
+
 ```bash
 cd frontend
 npm install
 npm run build
 # 将 dist/ 目录部署到 Nginx
+# Nginx 配置参考 nginx.conf
 # 配置 Nginx 反向代理 API 到后端 :8000
 ```
 
-### 方式三：Docker Compose (推荐生产环境)
+## Docker 部署
 
-```yaml
-# docker-compose.yml
-version: '3.8'
-services:
-  backend:
-    build: ./backend
-    ports:
-      - "8000:8000"
-    environment:
-      - SECRET_KEY=${SECRET_KEY}
-      - DATABASE_URL=postgresql+asyncpg://...
-      - OLLAMA_BASE_URL=http://ollama:11434
-    volumes:
-      - ./backend/data:/app/data
-    depends_on:
-      - postgres
-      - ollama
-    restart: unless-stopped
+系统已内置完整的生产级 Docker 部署配置，包括前后端分离、Nginx 优化反代、PostgreSQL 数据库支持以及 SearXNG 联网搜索（国内直连优化版）。
 
-  frontend:
-    build: ./frontend
-    ports:
-      - "80:80"
-    depends_on:
-      - backend
-    restart: unless-stopped
+**1. 准备环境**
 
-  ollama:
-    image: ollama/ollama:latest
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_data:/root/.ollama
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
-    restart: unless-stopped
+确保服务器已安装 [Docker](https://docs.docker.com/engine/install/) 和 [Docker Compose](https://docs.docker.com/compose/install/)。
 
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_DB: library_db
-      POSTGRES_USER: library_user
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    restart: unless-stopped
+**2. 启动服务**
+在项目根目录（包含 `docker-compose.yml` 的目录）执行：
 
-  searxng:  # 可选 — 联网搜索
-    image: searxng/searxng:latest
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./searxng:/etc/searxng
-    restart: unless-stopped
-
-volumes:
-  ollama_data:
-  pgdata:
+```bash
+docker compose up -d --build
 ```
+
+**3. 初始化数据库 (仅首次部署)**
+服务启动后，数据库会自动创建表结构，但不会包含管理员账号等初始数据。你需要在后端容器内运行初始化脚本：
+
+```bash
+docker exec -it library-backend python seed_data.py
+```
+*这将会创建默认账号（如 `admin`/`123456` 等），并将一些测试图书、规章制度等写入数据库及 ChromaDB 向量库中。*
+
+**4. 配置 GPU 加速 (可选)**
+如果宿主机配置了 NVIDIA GPU 且已安装 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)：
+- 打开 `docker-compose.yml`。
+- 取消 `ollama` 服务下 `deploy` 相关的注释，以允许容器调用 GPU。
+- 重启服务：`docker compose up -d`
+
+**5. 访问服务**
+- 访问前端应用：`http://服务器IP:80`
+- API 服务已被 Nginx 代理，后端应用：`http://服务器IP:8000` 依然可用于直接调试。
+- 默认管理员账号：`admin`，密码：`123456`。
 
 ## 配置参考
 
 ### 环境变量完整列表
 
-| 变量 | 默认值 | 生产环境建议 |
-|------|--------|-------------|
-| `SECRET_KEY` | (内置) | **必须修改** — `python -c "import secrets; print(secrets.token_hex(32))"` |
-| `HOST` | `127.0.0.1` | `0.0.0.0` (允许内网访问) |
-| `PORT` | `8000` | `8000` |
-| `DATABASE_URL` | `sqlite+aiosqlite:///...` | 多用户推荐 PostgreSQL |
-| `CHECKPOINT_BACKEND` | `sqlite` | 多用户推荐 `postgres` |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | 可以是其他 GPU 服务器地址 |
-| `CHAT_MODEL` | `qwen3.5:4b` | 根据 GPU 选择: `qwen3.5:14b` 或 `qwen3.5:32b` |
-| `EMBEDDING_MODEL` | `bge-m3` | 不变 |
-| `LLM_TEMPERATURE` | `0.7` | `0.3` (更确定) ~ `1.0` (更随机) |
-| `CORS_ORIGINS` | `http://localhost:5173` | 前端实际地址，用逗号分隔多个 |
-| `SEARXNG_BASE_URL` | 不设置 | `http://localhost:8080` (部署 SearXNG 后) |
-| `RELOAD` | `false` | 生产环境保持 `false` |
-| `MAX_UPLOAD_SIZE_MB` | `50` | 按需调整 |
-| `WORKERS` | `4` | 通常设为 CPU 核心数 × 2 |
+| 变量                 | 默认值                    | 生产环境建议                                                              |
+| -------------------- | ------------------------- | ------------------------------------------------------------------------- |
+| `SECRET_KEY`         | (内置)                    | **必须修改** — `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `HOST`               | `127.0.0.1`               | `0.0.0.0` (允许内网访问)                                                  |
+| `PORT`               | `8000`                    | `8000`                                                                    |
+| `DATABASE_URL`       | `sqlite+aiosqlite:///...` | 多用户推荐 PostgreSQL                                                     |
+| `CHECKPOINT_BACKEND` | `sqlite`                  | 多用户推荐 `postgres`                                                     |
+| `OLLAMA_BASE_URL`    | `http://localhost:11434`  | 可以是其他 GPU 服务器地址                                                 |
+| `CHAT_MODEL`         | `qwen3.5:4b`              | 根据 GPU 选择: `qwen3.5:14b` 或 `qwen3.5:32b`                             |
+| `EMBEDDING_MODEL`    | `bge-m3`                  | 不变                                                                      |
+| `LLM_TEMPERATURE`    | `0.7`                     | `0.3` (更确定) ~ `1.0` (更随机)                                           |
+| `CORS_ORIGINS`       | `http://localhost:5173`   | 前端实际地址，用逗号分隔多个                                              |
+| `SEARXNG_BASE_URL`   | 不设置                    | `http://localhost:8080` (部署 SearXNG 后)                                 |
+| `RELOAD`             | `false`                   | 生产环境保持 `false`                                                      |
+| `MAX_UPLOAD_SIZE_MB` | `50`                      | 按需调整                                                                  |
+| `WORKERS`            | `4`                       | 通常设为 CPU 核心数 × 2                                                   |
 
 ### Nginx 反向代理配置
 
@@ -377,11 +316,11 @@ cp -r backend/uploads "backup/uploads_$(date +%Y%m%d)/"
 
 ## 故障排查
 
-| 症状 | 可能原因 | 解决 |
-|------|---------|------|
-| 聊天无响应 | Ollama 未启动 | `ollama serve` 或检查 systemd 服务 |
-| 搜索结果少 | 嵌入模型未拉取 | `ollama pull bge-m3` |
-| SSE 流中断 | Nginx 超时 | 增加 `proxy_read_timeout` |
-| 内存不足 | 模型太大 | 换用 `qwen3.5:4b` 或增加 swap |
-| 数据库锁 | SQLite 多写冲突 | 迁移到 PostgreSQL |
-| JWT 过期 | Token 7天失效 | 重新登录获取新 token |
+| 症状       | 可能原因        | 解决                               |
+| ---------- | --------------- | ---------------------------------- |
+| 聊天无响应 | Ollama 未启动   | `ollama serve` 或检查 systemd 服务 |
+| 搜索结果少 | 嵌入模型未拉取  | `ollama pull bge-m3`               |
+| SSE 流中断 | Nginx 超时      | 增加 `proxy_read_timeout`          |
+| 内存不足   | 模型太大        | 换用 `qwen3.5:4b` 或增加 swap      |
+| 数据库锁   | SQLite 多写冲突 | 迁移到 PostgreSQL                  |
+| JWT 过期   | Token 7天失效   | 重新登录获取新 token               |

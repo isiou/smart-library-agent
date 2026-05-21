@@ -5,8 +5,8 @@ import { useAuthStore } from './auth'
 
 let _guestId = ''
 
-function _guestSessionId() {
-  if (!_guestId) {
+function _guestSessionId(forceNew = false) {
+  if (!_guestId || forceNew) {
     const randomHex = Math.random().toString(36).substring(2, 10) + Date.now().toString(36)
     _guestId = 'guest-' + randomHex
   }
@@ -57,7 +57,7 @@ export const useChatStore = defineStore('chat', () => {
 
   async function createSession() {
     if (!authStore.isAuthenticated) {
-      const id = _guestSessionId()
+      const id = _guestSessionId(true)
       currentSessionId.value = id
       messages.value[id] = []
       return { id }
@@ -83,6 +83,12 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function deleteSession(sessionId) {
+    if (streamingSessionId.value === sessionId && abortController.value) {
+      abortController.value.abort()
+      abortController.value = null
+      isStreaming.value = false
+      streamingSessionId.value = null
+    }
     if (authStore.isAuthenticated) {
       await chatApi.deleteSession(sessionId)
     }
@@ -91,6 +97,9 @@ export const useChatStore = defineStore('chat', () => {
     delete streamStates.value[sessionId]
     if (currentSessionId.value === sessionId) {
       currentSessionId.value = sessions.value[0]?.id || null
+      if (currentSessionId.value) {
+        loadHistory(currentSessionId.value)
+      }
     }
   }
 
@@ -100,6 +109,10 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function deleteAllSessions() {
+    if (abortController.value) {
+      abortController.value.abort()
+      abortController.value = null
+    }
     if (authStore.isAuthenticated) {
       await chatApi.deleteAllSessions()
     }
@@ -126,8 +139,13 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function sendMessage(content) {
-    if (!currentSessionId.value) {
-      await createSession()
+    try {
+      if (!currentSessionId.value) {
+        await createSession()
+      }
+    } catch (e) {
+      error.value = e.message
+      return
     }
 
     // Capture session ID — prevents cross-session pollution if user switches tabs mid-stream
@@ -211,9 +229,11 @@ export const useChatStore = defineStore('chat', () => {
           })
           // Clear this session's streaming state
           streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null, callIndex: 0 }
-          isStreaming.value = false
-          streamingSessionId.value = null
-          abortController.value = null
+          if (abortController.value && abortController.value.signal === signal) {
+            isStreaming.value = false
+            streamingSessionId.value = null
+            abortController.value = null
+          }
         },
         onError: (data) => {
           // Save partial response
@@ -227,11 +247,13 @@ export const useChatStore = defineStore('chat', () => {
               sources: st.sources,
             })
           }
-          error.value = data.detail || 'Unknown error'
+          if (abortController.value && abortController.value.signal === signal) {
+            error.value = data.detail || 'Unknown error'
+            isStreaming.value = false
+            streamingSessionId.value = null
+            abortController.value = null
+          }
           streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null, callIndex: 0 }
-          isStreaming.value = false
-          streamingSessionId.value = null
-          abortController.value = null
         },
       })
     } catch (e) {
@@ -246,11 +268,13 @@ export const useChatStore = defineStore('chat', () => {
           sources: st.sources,
         })
       }
-      error.value = e.message
+      if (abortController.value && abortController.value.signal === signal) {
+        error.value = e.message
+        isStreaming.value = false
+        streamingSessionId.value = null
+        abortController.value = null
+      }
       streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null, callIndex: 0 }
-      isStreaming.value = false
-      streamingSessionId.value = null
-      abortController.value = null
     }
   }
 

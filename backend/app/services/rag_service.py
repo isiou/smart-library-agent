@@ -86,9 +86,11 @@ class RAGService:
         embeddings = embedding_svc.embed_batch(enriched_texts)
 
         collection = get_or_create_collection(collection_name)
+        import uuid
+
         ids = [
-            f"{collection_name}_{meta.get('entry_id', '')}_{i}"
-            for i, meta in enumerate(metadatas)
+            f"{collection_name}_{meta.get('entry_id', '')}_{uuid.uuid4().hex[:8]}"
+            for meta in metadatas
         ]
         collection.add(
             ids=ids,
@@ -153,28 +155,25 @@ class RAGService:
     @staticmethod
     def clear_collection_vectors(collection_name: str = "knowledge_entries") -> int:
         """Delete every vector in a collection and return the number removed."""
-        collection = get_or_create_collection(collection_name)
-        results = collection.get(include=["metadatas"])
-        vector_ids = results.get("ids") or []
-        if not vector_ids:
-            return 0
+        from app.database.chroma import get_chroma_client
 
-        collection.delete(ids=vector_ids)
-        return len(vector_ids)
+        client = get_chroma_client()
+        try:
+            collection = client.get_collection(collection_name)
+            count = collection.count()
+            client.delete_collection(collection_name)
+            client.get_or_create_collection(collection_name)
+            return count
+        except Exception:
+            return 0
 
     @staticmethod
     def _find_entry_vector_ids(
         collection, entry_id: int, collection_name: str
     ) -> set[str]:
-        """Find vectors by metadata and deterministic ID prefix.
-
-        Older local Chroma data may have slightly different metadata typing, while
-        all writers use IDs shaped like "{collection}_{entry_id}_...". Checking
-        both avoids leaving stale vectors behind during deletes.
-        """
+        """Find vectors by metadata."""
         vector_ids: set[str] = set()
         entry_id_str = str(entry_id)
-        lookup_succeeded = False
 
         for metadata_value in (entry_id_str, entry_id):
             try:
@@ -182,7 +181,6 @@ class RAGService:
                     where={"entry_id": metadata_value},
                     include=["metadatas"],
                 )
-                lookup_succeeded = True
             except Exception as e:
                 logger.debug(
                     "Vector metadata lookup failed for entry %s in %s with value %r: %s",
@@ -194,30 +192,6 @@ class RAGService:
                 continue
 
             vector_ids.update(results.get("ids") or [])
-
-        id_prefix = f"{collection_name}_{entry_id}_"
-        try:
-            results = collection.get(include=["metadatas"])
-            lookup_succeeded = True
-        except Exception as e:
-            logger.debug(
-                "Vector prefix lookup failed for entry %s in %s: %s",
-                entry_id,
-                collection_name,
-                e,
-            )
-            if not lookup_succeeded:
-                raise RuntimeError(
-                    f"Failed to look up vectors for entry {entry_id} in {collection_name}"
-                ) from e
-            return vector_ids
-
-        ids = results.get("ids") or []
-        metadatas = results.get("metadatas") or []
-        for vector_id, metadata in zip(ids, metadatas, strict=False):
-            meta_entry_id = (metadata or {}).get("entry_id")
-            if vector_id.startswith(id_prefix) or str(meta_entry_id) == entry_id_str:
-                vector_ids.add(vector_id)
 
         return vector_ids
 
