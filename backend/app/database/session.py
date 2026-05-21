@@ -16,10 +16,10 @@ from app.config import DATABASE_URL
 DATABASE_DIALECT = make_url(DATABASE_URL).get_backend_name()
 IS_SQLITE = DATABASE_DIALECT == "sqlite"
 
-_engine_kwargs: dict = dict(
-    echo=False,
-    pool_pre_ping=True,
-)
+_engine_kwargs: dict = {
+    "echo": False,
+    "pool_pre_ping": True,
+}
 
 if IS_SQLITE:
     _engine_kwargs["poolclass"] = NullPool
@@ -81,7 +81,7 @@ async def _run_migrations(conn):
             )
         )
     if "vectorization_version" not in entries_cols:
-        int_default = "0" if IS_SQLITE else "0"
+        int_default = "0"
         await conn.execute(
             text(
                 "ALTER TABLE knowledge_entries "

@@ -58,19 +58,19 @@ async def main():
         loop.add_signal_handler(signal.SIGINT, _handle_sigint)
 
     serve_task = asyncio.create_task(server.serve())
+    import contextlib
+
     await stop_event.wait()
     serve_task.cancel()
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await serve_task
-    except asyncio.CancelledError:
-        pass
 
 
 if __name__ == "__main__":
+    import contextlib
+
     loop_factory = None
     if sys.platform == "win32":
         loop_factory = asyncio.SelectorEventLoop
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(main(), loop_factory=loop_factory)
-    except KeyboardInterrupt:
-        pass
