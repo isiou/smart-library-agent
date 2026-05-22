@@ -50,8 +50,9 @@ async def list_entries(
         query = query.where(filter_expr)
         count_query = count_query.where(filter_expr)
     if category:
-        query = query.where(KnowledgeEntry.category == category)
-        count_query = count_query.where(KnowledgeEntry.category == category)
+        filter_cat = KnowledgeEntry.category.like(f"%{escape_like(category)}%", escape="\\")
+        query = query.where(filter_cat)
+        count_query = count_query.where(filter_cat)
     if source:
         query = query.where(KnowledgeEntry.source == source)
         count_query = count_query.where(KnowledgeEntry.source == source)

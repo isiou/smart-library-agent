@@ -3,10 +3,12 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useKnowledgeStore } from '../stores/knowledge'
 import { useAuthStore } from '../stores/auth'
 import AdminFormModal from '../components/common/AdminFormModal.vue'
+import SelectMenu from '../components/common/SelectMenu.vue'
 import PdfUploadDialog from '../components/knowledge/PdfUploadDialog.vue'
 import WechatImportDialog from '../components/knowledge/WechatImportDialog.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
+import { getApiError } from '../utils/error'
 
 const store = useKnowledgeStore()
 const authStore = useAuthStore()
@@ -43,6 +45,7 @@ const isAllSelected = computed(
 const showBatchDeleteConfirm = ref(false)
 const batchDeleting = ref(false)
 const batchReindexing = ref(false)
+const indexingIds = ref(new Set())
 const selectMode = computed(() => selectedIds.value.size > 0)
 
 function toggleSelectAll() {
@@ -64,16 +67,6 @@ function clearSelection() {
   selectedIds.value = new Set()
 }
 
-const jumpPage = ref('')
-
-function doJumpPage() {
-  const p = parseInt(jumpPage.value, 10)
-  if (p >= 1 && p <= totalPages.value) {
-    goToPage(p)
-  }
-  jumpPage.value = ''
-}
-
 function onPageSizeChange() {
   page.value = 1
   clearSelection()
@@ -81,6 +74,19 @@ function onPageSizeChange() {
 }
 
 const sourceLabels = { manual: '手动', pdf: 'PDF', wechat: '公众号' }
+
+const categoryOptions = computed(() => {
+  const cats = new Set(store.entries.map((e) => e.category).filter(Boolean))
+  const list = [...cats].sort()
+  return [{ value: '', label: '全部分类' }, ...list.map((c) => ({ value: c, label: c }))]
+})
+
+const sourceOptions = [
+  { value: '', label: '全部来源' },
+  { value: 'manual', label: '手动' },
+  { value: 'pdf', label: 'PDF' },
+  { value: 'wechat', label: '公众号' },
+]
 
 const formFields = [
   { key: 'title', label: '标题', type: 'text', placeholder: '请输入标题' },
@@ -123,7 +129,7 @@ function goToPage(p) {
 }
 
 function getErrorMessage(e, fallback) {
-  return e.response?.data?.detail || e.message || fallback
+  return getApiError(e, fallback)
 }
 function showNotice(type, message) {
   notice.value = { type, message }
@@ -179,7 +185,7 @@ async function handleSave(data) {
     showForm.value = false
     loadEntries()
   } catch (e) {
-    formError.value = e.response?.data?.detail || e.message || '保存失败'
+    formError.value = getApiError(e, '保存失败')
   } finally {
     formSaving.value = false
   }
@@ -201,7 +207,7 @@ async function handleDeleteConfirm() {
     clearSelection()
     loadEntries()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '删除失败'
+    error.value = getApiError(e, '删除失败')
   }
 }
 
@@ -260,7 +266,7 @@ async function handlePdfUpload(file, category, refine, refineProvider, apiKey) {
       }
     }, 3000)
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || 'PDF上传失败'
+    error.value = getApiError(e, 'PDF上传失败')
   } finally {
     uploadingPdf.value = false
   }
@@ -272,19 +278,22 @@ async function handleWechatImport(data) {
     showWechatImport.value = false
     loadEntries()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '微信导入失败'
+    error.value = getApiError(e, '微信导入失败')
   }
 }
 
 async function handleReindexEntry(entry) {
   clearNotice()
   error.value = ''
+  indexingIds.value.add(entry.id)
   try {
     await store.reindexEntry(entry.id)
     entry.is_vectorized = true
     showNotice('success', `「${entry.title}」索引重建成功`)
   } catch (e) {
     showNotice('error', `「${entry.title}」索引重建失败：${getErrorMessage(e, '重建索引失败')}`)
+  } finally {
+    indexingIds.value.delete(entry.id)
   }
 }
 
@@ -315,28 +324,18 @@ async function handleReindexAll() {
         placeholder="搜索标题或内容..."
         @keydown.enter="onFilterChange"
       />
-      <input
+      <SelectMenu
         v-model="categoryFilter"
-        type="text"
-        class="form-input search-input"
-        placeholder="输入分类筛选..."
-        style="max-width: 160px"
-        @keydown.enter="onFilterChange"
-        @change="onFilterChange"
-        list="km-category-list"
+        :options="categoryOptions"
+        placeholder="全部分类"
+        @update:model-value="onFilterChange"
       />
-      <datalist id="km-category-list">
-        <option value="通用"></option>
-        <option value="常见问答"></option>
-        <option value="公告"></option>
-        <option value="规章制度"></option>
-      </datalist>
-      <select v-model="sourceFilter" class="form-select" @change="onFilterChange" style="width: auto">
-        <option value="">全部来源</option>
-        <option value="manual">手动</option>
-        <option value="pdf">PDF</option>
-        <option value="wechat">公众号</option>
-      </select>
+      <SelectMenu
+        v-model="sourceFilter"
+        :options="sourceOptions"
+        placeholder="全部来源"
+        @update:model-value="onFilterChange"
+      />
 
       <div v-if="authStore.isAdmin" class="toolbar-actions">
         <button class="btn btn-secondary" :disabled="reindexing" @click="handleReindexAll">
@@ -356,7 +355,7 @@ async function handleReindexAll() {
       style="background: var(--color-surface); border: 1px solid var(--color-primary); margin-bottom: 8px"
     >
       <div style="display: flex; align-items: center; gap: 8px">
-        <input type="checkbox" :checked="isAllSelected" @change="toggleSelectAll" id="batch-select-all" />
+        <input id="batch-select-all" type="checkbox" :checked="isAllSelected" @change="toggleSelectAll" />
         <label for="batch-select-all" style="font-size: var(--text-sm); cursor: pointer">全选</label>
         <span style="font-size: var(--text-sm); margin-left: 8px"
           >已选 <b>{{ selectedIds.size }}</b> 项</span
@@ -364,7 +363,8 @@ async function handleReindexAll() {
       </div>
       <div style="display: flex; gap: 8px">
         <button class="btn btn-sm btn-secondary" :disabled="batchReindexing" @click="handleBatchReindex">
-          批量索引
+          <span v-if="batchReindexing" class="btn-spinner-sm"></span>
+          {{ batchReindexing ? '索引中...' : '批量索引' }}
         </button>
         <button class="btn btn-sm btn-ghost-danger" @click="showBatchDeleteConfirm = true">批量删除</button>
         <button class="btn btn-sm btn-ghost" @click="clearSelection">取消</button>
@@ -415,9 +415,9 @@ async function handleReindexAll() {
           <tr
             v-for="entry in store.entries"
             :key="entry.id"
-            @click="selectedEntry = entry"
             style="cursor: pointer"
             class="hover-row"
+            @click="selectedEntry = entry"
           >
             <td v-if="authStore.isAdmin" style="text-align: center" @click.stop>
               <input type="checkbox" :checked="selectedIds.has(entry.id)" @change="toggleSelect(entry.id)" />
@@ -439,9 +439,11 @@ async function handleReindexAll() {
               <button
                 v-if="!entry.is_vectorized && entry.content"
                 class="btn btn-sm btn-primary"
+                :disabled="indexingIds.has(entry.id)"
                 @click.stop="handleReindexEntry(entry)"
               >
-                索引
+                <span v-if="indexingIds.has(entry.id)" class="btn-spinner-sm"></span>
+                {{ indexingIds.has(entry.id) ? '索引中...' : '索引' }}
               </button>
               <button class="btn btn-sm btn-secondary" @click.stop="handleEdit(entry)">编辑</button>
               <button class="btn btn-sm btn-ghost-danger" @click.stop="handleDeleteClick(entry)">删除</button>
@@ -457,8 +459,8 @@ async function handleReindexAll() {
         <select
           v-model="pageSize"
           class="form-select"
-          @change="onPageSizeChange"
           style="width: auto; padding: 4px 28px 4px 8px; font-size: var(--text-sm); min-height: unset"
+          @change="onPageSizeChange"
         >
           <option :value="10">10 条/页</option>
           <option :value="25">25 条/页</option>
@@ -593,6 +595,16 @@ async function handleReindexAll() {
   min-width: 200px;
 }
 
+.filter-select {
+  width: auto;
+  min-width: 120px;
+}
+
+.search-bar .select-menu {
+  width: auto;
+  min-width: 130px;
+}
+
 .toolbar-actions {
   display: flex;
   gap: 8px;
@@ -615,6 +627,18 @@ async function handleReindexAll() {
   .toolbar-actions .btn {
     flex: 1;
   }
+}
+
+.btn-spinner-sm {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+  vertical-align: middle;
+  margin-right: 3px;
 }
 
 .btn-spinner {

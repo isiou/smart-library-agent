@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import client from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+import { getApiError } from '../utils/error'
 
 const error = ref(null)
 
@@ -98,7 +99,7 @@ async function saveBook() {
     showBookDialog.value = false
     await fetchBooks()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '保存图书失败'
+    error.value = getApiError(e, '保存图书失败')
   }
 }
 
@@ -125,7 +126,7 @@ async function deleteBook(book) {
       await client.delete(`/admin/books/${book.id}`)
       await fetchBooks()
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message || '删除失败'
+      error.value = getApiError(e, '删除失败')
     }
   })
 }
@@ -203,7 +204,7 @@ async function saveUser() {
     showUserDialog.value = false
     await fetchUsers()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '保存用户失败'
+    error.value = getApiError(e, '保存用户失败')
   }
 }
 
@@ -221,7 +222,7 @@ async function resetPassword() {
     })
     showPwdDialog.value = false
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '重置密码失败'
+    error.value = getApiError(e, '重置密码失败')
   }
 }
 
@@ -248,7 +249,7 @@ async function returnBook(id) {
       await client.post(`/admin/borrowing/${id}/return`)
       await fetchRecords()
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message || '归还失败'
+      error.value = getApiError(e, '归还失败')
     }
   })
 }
@@ -453,122 +454,128 @@ onMounted(fetchStats)
     </div>
 
     <!-- ===== Book Dialog ===== -->
-    <div v-if="showBookDialog" class="modal-overlay" @click.self="showBookDialog = false">
-      <div class="modal-panel dialog-panel">
-        <h3>{{ editingBook ? '编辑图书' : '新增图书' }}</h3>
-        <div class="form-group">
-          <label>书名 *</label>
-          <input v-model="bookForm.title" class="form-input" />
-        </div>
-        <div class="form-row">
+    <Teleport to="body">
+      <div v-if="showBookDialog" class="modal-overlay" @click.self="showBookDialog = false">
+        <div class="modal-panel dialog-panel">
+          <h3>{{ editingBook ? '编辑图书' : '新增图书' }}</h3>
           <div class="form-group">
-            <label>作者</label>
-            <input v-model="bookForm.author" class="form-input" />
+            <label>书名 *</label>
+            <input v-model="bookForm.title" class="form-input" />
           </div>
-          <div class="form-group">
-            <label>ISBN</label>
-            <input v-model="bookForm.isbn" class="form-input" />
+          <div class="form-row">
+            <div class="form-group">
+              <label>作者</label>
+              <input v-model="bookForm.author" class="form-input" />
+            </div>
+            <div class="form-group">
+              <label>ISBN</label>
+              <input v-model="bookForm.isbn" class="form-input" />
+            </div>
           </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>出版社</label>
-            <input v-model="bookForm.publisher" class="form-input" />
+          <div class="form-row">
+            <div class="form-group">
+              <label>出版社</label>
+              <input v-model="bookForm.publisher" class="form-input" />
+            </div>
+            <div class="form-group">
+              <label>分类</label>
+              <input v-model="bookForm.category" class="form-input" />
+            </div>
           </div>
-          <div class="form-group">
-            <label>分类</label>
-            <input v-model="bookForm.category" class="form-input" />
+          <div class="form-row">
+            <div class="form-group">
+              <label>状态</label>
+              <select v-model="bookForm.status" class="form-select">
+                <option value="available">可借</option>
+                <option value="borrowed">已借出</option>
+                <option value="reserved">已预约</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>位置 ID</label>
+              <input v-model.number="bookForm.location_id" type="number" class="form-input" />
+            </div>
           </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>状态</label>
-            <select v-model="bookForm.status" class="form-select">
-              <option value="available">可借</option>
-              <option value="borrowed">已借出</option>
-              <option value="reserved">已预约</option>
-            </select>
+          <div class="dialog-actions">
+            <button class="btn btn-secondary" @click="showBookDialog = false">取消</button>
+            <button class="btn btn-primary" :disabled="!bookForm.title" @click="saveBook">保存</button>
           </div>
-          <div class="form-group">
-            <label>位置 ID</label>
-            <input v-model.number="bookForm.location_id" type="number" class="form-input" />
-          </div>
-        </div>
-        <div class="dialog-actions">
-          <button class="btn btn-secondary" @click="showBookDialog = false">取消</button>
-          <button class="btn btn-primary" :disabled="!bookForm.title" @click="saveBook">保存</button>
         </div>
       </div>
-    </div>
+    </Teleport>
 
     <!-- ===== User Dialog ===== -->
-    <div v-if="showUserDialog" class="modal-overlay" @click.self="showUserDialog = false">
-      <div class="modal-panel dialog-panel">
-        <h3>{{ editingUser ? '编辑用户' : '新增用户' }}</h3>
-        <div v-if="!editingUser" class="form-row">
-          <div class="form-group">
-            <label>用户名 *</label>
-            <input v-model="userForm.username" class="form-input" />
+    <Teleport to="body">
+      <div v-if="showUserDialog" class="modal-overlay" @click.self="showUserDialog = false">
+        <div class="modal-panel dialog-panel">
+          <h3>{{ editingUser ? '编辑用户' : '新增用户' }}</h3>
+          <div v-if="!editingUser" class="form-row">
+            <div class="form-group">
+              <label>用户名 *</label>
+              <input v-model="userForm.username" class="form-input" />
+            </div>
+            <div class="form-group">
+              <label>密码 *</label>
+              <input v-model="userForm.password" type="password" class="form-input" />
+            </div>
           </div>
           <div class="form-group">
-            <label>密码 *</label>
-            <input v-model="userForm.password" type="password" class="form-input" />
+            <label>姓名</label>
+            <input v-model="userForm.full_name" class="form-input" />
           </div>
-        </div>
-        <div class="form-group">
-          <label>姓名</label>
-          <input v-model="userForm.full_name" class="form-input" />
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>角色</label>
-            <select v-model="userForm.role" class="form-select">
-              <option value="student">学生</option>
-              <option value="admin">管理员</option>
-            </select>
+          <div class="form-row">
+            <div class="form-group">
+              <label>角色</label>
+              <select v-model="userForm.role" class="form-select">
+                <option value="student">学生</option>
+                <option value="admin">管理员</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>院系</label>
+              <input v-model="userForm.department" class="form-input" />
+            </div>
           </div>
-          <div class="form-group">
-            <label>院系</label>
-            <input v-model="userForm.department" class="form-input" />
+          <div class="form-row">
+            <div class="form-group">
+              <label>专业</label>
+              <input v-model="userForm.major" class="form-input" />
+            </div>
+            <div class="form-group">
+              <label>年级</label>
+              <input v-model="userForm.grade" class="form-input" />
+            </div>
           </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>专业</label>
-            <input v-model="userForm.major" class="form-input" />
+          <div class="dialog-actions">
+            <button class="btn btn-secondary" @click="showUserDialog = false">取消</button>
+            <button
+              class="btn btn-primary"
+              :disabled="!editingUser && (!userForm.username || !userForm.password)"
+              @click="saveUser"
+            >
+              保存
+            </button>
           </div>
-          <div class="form-group">
-            <label>年级</label>
-            <input v-model="userForm.grade" class="form-input" />
-          </div>
-        </div>
-        <div class="dialog-actions">
-          <button class="btn btn-secondary" @click="showUserDialog = false">取消</button>
-          <button
-            class="btn btn-primary"
-            :disabled="!editingUser && (!userForm.username || !userForm.password)"
-            @click="saveUser"
-          >
-            保存
-          </button>
         </div>
       </div>
-    </div>
+    </Teleport>
 
     <!-- ===== Reset Password Dialog ===== -->
-    <div v-if="showPwdDialog" class="modal-overlay" @click.self="showPwdDialog = false">
-      <div class="modal-panel dialog-panel">
-        <h3>重置密码</h3>
-        <div class="form-group">
-          <label>新密码</label>
-          <input v-model="newPassword" type="text" class="form-input" />
-        </div>
-        <div class="dialog-actions">
-          <button class="btn btn-secondary" @click="showPwdDialog = false">取消</button>
-          <button class="btn btn-primary" :disabled="!newPassword" @click="resetPassword">确认重置</button>
+    <Teleport to="body">
+      <div v-if="showPwdDialog" class="modal-overlay" @click.self="showPwdDialog = false">
+        <div class="modal-panel dialog-panel">
+          <h3>重置密码</h3>
+          <div class="form-group">
+            <label>新密码</label>
+            <input v-model="newPassword" type="password" class="form-input" />
+          </div>
+          <div class="dialog-actions">
+            <button class="btn btn-secondary" @click="showPwdDialog = false">取消</button>
+            <button class="btn btn-primary" :disabled="!newPassword" @click="resetPassword">确认重置</button>
+          </div>
         </div>
       </div>
-    </div>
+    </Teleport>
 
     <!-- Confirm Dialog -->
     <ConfirmDialog
@@ -660,16 +667,6 @@ onMounted(fetchStats)
 }
 
 /* Dialogs */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--overlay-bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
 .dialog-panel {
   width: 480px;
   max-width: 90vw;

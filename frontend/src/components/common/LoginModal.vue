@@ -69,7 +69,7 @@ async function handleLogin() {
         <h2>登录</h2>
         <p class="login-subtitle">AI 图书馆智能助手</p>
       </div>
-      <form @submit.prevent="handleLogin" class="login-form">
+      <form class="login-form" @submit.prevent="handleLogin">
         <div class="form-group">
           <label for="login-username">用户名</label>
           <input

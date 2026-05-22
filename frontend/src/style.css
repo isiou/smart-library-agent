@@ -182,7 +182,6 @@ button:focus-visible {
   z-index: 1000;
   padding: var(--space-4);
   backdrop-filter: blur(4px);
-  animation: fadeIn var(--transition-fast) ease;
 }
 
 .modal-panel {
@@ -194,13 +193,32 @@ button:focus-visible {
   max-height: 85vh;
   overflow-y: auto;
   box-shadow: var(--shadow-overlay);
-  animation: slideUp var(--transition-normal) ease;
 }
 
 .modal-panel h3 {
   font-size: var(--text-lg);
   font-weight: 600;
   margin-bottom: var(--space-5);
+}
+
+/* ---- Modal enter/leave transition ---- */
+.modal-enter-active,
+.modal-leave-active {
+  transition: opacity 0.15s ease;
+}
+.modal-enter-active .modal-panel,
+.modal-leave-active .modal-panel {
+  transition: transform 0.2s ease;
+}
+.modal-enter-from,
+.modal-leave-to {
+  opacity: 0;
+}
+.modal-enter-from .modal-panel {
+  transform: scale(0.95) translateY(8px);
+}
+.modal-leave-to .modal-panel {
+  transform: scale(0.95) translateY(8px);
 }
 
 /* ---- Utility: Form elements ---- */
@@ -217,7 +235,6 @@ button:focus-visible {
 }
 
 .form-input,
-.form-select,
 .form-textarea {
   width: 100%;
   padding: 9px 12px;
@@ -232,10 +249,40 @@ button:focus-visible {
 }
 
 .form-input:focus,
-.form-select:focus,
 .form-textarea:focus {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px var(--color-primary-ring);
+}
+
+/* Custom select styling */
+.form-select {
+  width: 100%;
+  padding: 9px 32px 9px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-base);
+  background: var(--color-bg);
+  color: var(--color-text);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath fill='none' stroke='%23999' stroke-width='1.5' stroke-linecap='round' d='M2 3.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
+}
+
+.form-select:hover {
+  border-color: var(--color-text-muted);
+}
+
+.form-select:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-ring);
+  outline: none;
 }
 
 .form-textarea {

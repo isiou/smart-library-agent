@@ -13,6 +13,8 @@ cd backend && ../.venv/Scripts/python.exe seed_data.py    # Populate DB with sam
 cd frontend && npm run dev      # Vite dev server (localhost:5173)
 cd frontend && npm run build    # Production build
 cd frontend && npm run format   # Format with Prettier
+cd frontend && npm run lint     # Lint check (Vue recommended + Prettier)
+cd frontend && npm run lint:fix # Auto-fix lint issues (WIP: --fix has bug on Win with ESLint 10.4)
 
 # Deployment
 docker compose up -d --build    # Docker production deploy

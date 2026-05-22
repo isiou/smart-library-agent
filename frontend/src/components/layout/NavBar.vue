@@ -24,6 +24,13 @@ watch(
   },
 )
 
+function closeLogin() {
+  showLogin.value = false
+  if (route.query.login === '1') {
+    router.replace({ query: { ...route.query, login: undefined } })
+  }
+}
+
 const pageTitle = computed(() => {
   const titles = {
     chat: '智能对话',
@@ -37,9 +44,9 @@ const pageTitle = computed(() => {
   return titles[route.name] || 'AI 图书馆'
 })
 
-function handleLogout() {
+async function handleLogout() {
+  await chatStore.deleteAllSessions()
   authStore.logout()
-  chatStore.deleteAllSessions()
   window.location.reload()
 }
 </script>
@@ -47,7 +54,7 @@ function handleLogout() {
 <template>
   <header class="navbar">
     <div class="navbar-left">
-      <button class="hamburger" @click="emit('toggle-sidebar')" aria-label="菜单">
+      <button class="hamburger" aria-label="菜单" @click="emit('toggle-sidebar')">
         <span></span>
         <span></span>
         <span></span>
@@ -62,7 +69,7 @@ function handleLogout() {
       <button v-else class="btn btn-primary btn-sm" @click="showLogin = true">登录</button>
     </div>
   </header>
-  <LoginModal v-if="showLogin" @close="showLogin = false" />
+  <LoginModal v-if="showLogin" @close="closeLogin" />
 </template>
 
 <style scoped>

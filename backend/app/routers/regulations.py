@@ -38,8 +38,9 @@ async def search_regulations(
         query = query.where(filter_expr)
         count_query = count_query.where(filter_expr)
     if category:
-        query = query.where(Regulation.category == category)
-        count_query = count_query.where(Regulation.category == category)
+        filter_cat = Regulation.category.like(f"%{escape_like(category)}%", escape="\\")
+        query = query.where(filter_cat)
+        count_query = count_query.where(filter_cat)
 
     total_result = await session.execute(count_query)
     total = total_result.scalar()

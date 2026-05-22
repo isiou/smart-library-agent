@@ -37,7 +37,7 @@ const recommendedBooks = computed(() => {
 })
 
 const feedbackGiven = ref({})
-const expandedSource = ref(null)
+const showSources = ref(false)
 
 async function handleFeedback(bookTitle, interested) {
   feedbackGiven.value[bookTitle] = interested
@@ -51,11 +51,12 @@ async function handleFeedback(bookTitle, interested) {
 
 <template>
   <div class="chat-bubble" :class="{ user: isUser }">
-    <div class="bubble-avatar">
-      <AppIcon v-if="isUser" name="user" :size="18" />
-      <AppIcon v-else name="bot" :size="18" />
+    <div class="bubble-avatar" :class="{ user: isUser }">
+      <AppIcon v-if="isUser" name="user" :size="16" />
+      <AppIcon v-else name="bot" :size="16" />
     </div>
-    <div class="bubble-body">
+
+    <div class="bubble-content">
       <StepIndicator v-if="!isUser && currentStep" :step="currentStep" />
 
       <div v-if="allToolCalls.length > 0" class="tool-calls-container">
@@ -63,7 +64,7 @@ async function handleFeedback(bookTitle, interested) {
           v-for="(tc, idx) in allToolCalls"
           :key="idx"
           :tool-name="tc.tool"
-          :result="tc.status === 'running' ? '执行中...' : tc.content"
+          :result="tc.status === 'running' ? '' : tc.content"
           :running="tc.status === 'running'"
         />
       </div>
@@ -75,25 +76,27 @@ async function handleFeedback(bookTitle, interested) {
 
       <!-- Recommendation feedback -->
       <div v-if="!isUser && !isStreaming && recommendedBooks.length > 0" class="rec-feedback">
-        <div class="rec-feedback-label">对这些推荐感兴趣吗？</div>
-        <div class="rec-feedback-books">
+        <div class="rec-feedback-label">推荐反馈</div>
+        <div class="rec-feedback-items">
           <div v-for="book in recommendedBooks" :key="book" class="rec-feedback-item">
             <span class="rec-book-title">《{{ book }}》</span>
             <div class="rec-feedback-actions">
               <button
-                class="btn-feedback btn-interested"
+                class="rec-btn"
                 :class="{ active: feedbackGiven[book] === true }"
                 :disabled="feedbackGiven[book] !== undefined"
                 @click="handleFeedback(book, true)"
               >
+                <AppIcon name="thumbs-up" :size="12" />
                 感兴趣
               </button>
               <button
-                class="btn-feedback btn-not-interested"
+                class="rec-btn"
                 :class="{ active: feedbackGiven[book] === false }"
                 :disabled="feedbackGiven[book] !== undefined"
                 @click="handleFeedback(book, false)"
               >
+                <AppIcon name="thumbs-down" :size="12" />
                 不感兴趣
               </button>
             </div>
@@ -101,15 +104,27 @@ async function handleFeedback(bookTitle, interested) {
         </div>
       </div>
 
-      <!-- RAG Source citations -->
+      <!-- RAG Sources -->
       <div v-if="!isUser && sources && sources.length > 0" class="sources-section">
-        <button class="sources-toggle" @click="expandedSource = expandedSource ? null : 'open'">
+        <button class="sources-toggle" @click="showSources = !showSources">
           <AppIcon name="file-text" :size="12" />
-          <span>参考 {{ sources.length }} 条来源</span>
-          <span class="sources-arrow">{{ expandedSource ? '▾' : '▸' }}</span>
+          <span>{{ sources.length }} 条参考来源</span>
+          <span class="sources-arrow" :class="{ open: showSources }">
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            >
+              <path d="M2 3.5l3 3 3-3" />
+            </svg>
+          </span>
         </button>
-        <div v-if="expandedSource" class="sources-list">
-          <div v-for="(src, i) in sources" :key="i" class="source-item">
+        <div v-if="showSources" class="sources-list">
+          <div v-for="(src, i) in sources" :key="i" class="source-chip">
             <span class="source-index">#{{ src.index || i + 1 }}</span>
             <span class="source-meta">
               <span v-if="src.category" class="source-cat">{{ src.category }}</span>
@@ -126,14 +141,18 @@ async function handleFeedback(bookTitle, interested) {
 <style scoped>
 .chat-bubble {
   display: flex;
-  gap: var(--space-3);
-  padding: var(--space-3) 0;
-  animation: fadeSlideIn 0.3s ease;
+  gap: 10px;
+  padding: 6px 0;
+  animation: bubbleIn 0.25s ease;
 }
-@keyframes fadeSlideIn {
+.chat-bubble.user {
+  flex-direction: row-reverse;
+}
+
+@keyframes bubbleIn {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -141,14 +160,10 @@ async function handleFeedback(bookTitle, interested) {
   }
 }
 
-.chat-bubble.user {
-  flex-direction: row-reverse;
-}
-
 .bubble-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-full);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -157,12 +172,13 @@ async function handleFeedback(bookTitle, interested) {
   border: 1px solid var(--color-border);
   color: var(--color-text-muted);
 }
-
-.chat-bubble.user .bubble-avatar {
-  /* same as assistant */
+.bubble-avatar.user {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  border-color: transparent;
 }
 
-.bubble-body {
+.bubble-content {
   max-width: 72%;
   display: flex;
   flex-direction: column;
@@ -177,135 +193,127 @@ async function handleFeedback(bookTitle, interested) {
 
 .bubble-text {
   padding: 10px 16px;
-  border-radius: var(--radius-lg);
+  border-radius: 14px;
   font-size: var(--text-base);
   line-height: 1.65;
   background: var(--color-bg);
   color: var(--color-text);
-  border-bottom-left-radius: var(--radius-sm);
+  border-bottom-left-radius: 4px;
 }
-
 .bubble-text.user {
-  border-bottom-left-radius: var(--radius-lg);
-  border-bottom-right-radius: var(--radius-sm);
+  background: var(--color-primary-light);
+  color: var(--color-text);
+  border-bottom-left-radius: 14px;
+  border-bottom-right-radius: 4px;
 }
 
 /* Recommendation feedback */
 .rec-feedback {
-  padding: 8px 14px;
+  padding: 8px 12px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: 10px;
 }
-
 .rec-feedback-label {
-  font-size: var(--text-xs);
+  font-size: 0.7rem;
   font-weight: 600;
   color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   margin-bottom: 6px;
 }
-
-.rec-feedback-books {
+.rec-feedback-items {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
-
 .rec-feedback-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-
 .rec-book-title {
   font-size: var(--text-sm);
   font-weight: 500;
 }
-
 .rec-feedback-actions {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
 }
-
-.btn-feedback {
-  padding: 3px 12px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
+.rec-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 0.7rem;
   border: 1px solid var(--color-border);
   background: transparent;
   cursor: pointer;
-  transition: all var(--transition-fast);
-  color: var(--color-text-secondary);
+  transition: all 0.15s;
+  color: var(--color-text-muted);
 }
-
-.btn-feedback:hover:not(:disabled) {
+.rec-btn:hover:not(:disabled) {
   border-color: var(--color-primary);
   color: var(--color-primary);
-}
-
-.btn-interested.active {
   background: var(--color-primary-light);
-  color: var(--color-primary);
+}
+.rec-btn.active {
   border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-primary-light);
 }
-.btn-not-interested.active {
-  background: var(--color-error-bg);
-  color: var(--color-error);
-  border-color: var(--color-error);
-}
-.btn-feedback:disabled {
+.rec-btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-/* RAG Sources */
+/* Sources */
 .sources-section {
   margin-top: 2px;
 }
-
 .sources-toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 4px 10px;
-  border-radius: var(--radius-full);
+  border-radius: 20px;
   border: 1px solid var(--color-border);
   background: transparent;
   color: var(--color-text-muted);
-  font-size: var(--text-xs);
+  font-size: 0.7rem;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: all 0.15s;
 }
-
 .sources-toggle:hover {
   border-color: var(--color-primary);
   color: var(--color-primary);
 }
-
 .sources-arrow {
-  font-size: 10px;
+  display: flex;
+  transition: transform 0.2s;
 }
-
+.sources-arrow.open {
+  transform: rotate(180deg);
+}
 .sources-list {
   margin-top: 6px;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
-
-.source-item {
+.source-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: var(--radius-full);
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 20px;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
-  font-size: var(--text-xs);
+  font-size: 0.7rem;
 }
-
 .source-index {
   font-weight: 600;
   color: var(--color-primary);
@@ -319,7 +327,7 @@ async function handleFeedback(bookTitle, interested) {
 }
 
 @media (max-width: 767px) {
-  .bubble-body {
+  .bubble-content {
     max-width: 85%;
   }
 }

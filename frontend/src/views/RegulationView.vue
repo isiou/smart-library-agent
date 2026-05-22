@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import {
   searchRegulations,
@@ -10,8 +10,10 @@ import {
   reindexAllRegulations,
 } from '../api/regulations'
 import AdminFormModal from '../components/common/AdminFormModal.vue'
+import SelectMenu from '../components/common/SelectMenu.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
+import { getApiError } from '../utils/error'
 
 const authStore = useAuthStore()
 
@@ -23,6 +25,40 @@ const notice = ref(null)
 const query = ref('')
 const category = ref('')
 const selectedReg = ref(null)
+const selectedIds = ref(new Set())
+const showBatchDeleteConfirm = ref(false)
+const batchDeleting = ref(false)
+const batchReindexing = ref(false)
+
+const isAllSelected = computed(
+  () => regulations.value.length > 0 && regulations.value.every((r) => selectedIds.value.has(r.id)),
+)
+const selectMode = computed(() => selectedIds.value.size > 0)
+
+function toggleSelectAll() {
+  if (isAllSelected.value) {
+    selectedIds.value = new Set()
+  } else {
+    selectedIds.value = new Set(regulations.value.map((r) => r.id))
+  }
+}
+
+function toggleSelect(id) {
+  const next = new Set(selectedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = next
+}
+
+function clearSelection() {
+  selectedIds.value = new Set()
+}
+
+const categoryOptions = computed(() => {
+  const cats = new Set(regulations.value.map((r) => r.category).filter(Boolean))
+  const list = [...cats].sort()
+  return [{ value: '', label: '全部分类' }, ...list.map((c) => ({ value: c, label: c }))]
+})
 
 // Form state
 const showForm = ref(false)
@@ -32,6 +68,7 @@ const formSaving = ref(false)
 
 // Delete confirm state
 const reindexing = ref(false)
+const indexingIds = ref(new Set())
 const showDeleteConfirm = ref(false)
 const deletingReg = ref(null)
 
@@ -60,19 +97,20 @@ onMounted(() => {
 async function doSearch() {
   loading.value = true
   error.value = null
+  clearSelection()
   try {
     const data = await searchRegulations({ q: query.value, category: category.value, size: 20 })
     regulations.value = data.items
     total.value = data.total
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '搜索失败'
+    error.value = getApiError(e, '搜索失败')
   } finally {
     loading.value = false
   }
 }
 
 function getErrorMessage(e, fallback) {
-  return e.response?.data?.detail || e.message || fallback
+  return getApiError(e, fallback)
 }
 
 function showNotice(type, message) {
@@ -127,7 +165,7 @@ async function handleSave(data) {
     showForm.value = false
     doSearch()
   } catch (e) {
-    formError.value = e.response?.data?.detail || e.message || '保存失败'
+    formError.value = getApiError(e, '保存失败')
   } finally {
     formSaving.value = false
   }
@@ -148,7 +186,7 @@ async function handleDeleteConfirm() {
     deletingReg.value = null
     doSearch()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '删除失败'
+    error.value = getApiError(e, '删除失败')
   }
 }
 
@@ -167,15 +205,46 @@ async function handleReindexAll() {
   }
 }
 
+async function handleBatchDelete() {
+  batchDeleting.value = true
+  const ids = [...selectedIds.value]
+  const results = await Promise.allSettled(ids.map((id) => deleteRegulation(id)))
+  const ok = results.filter((r) => r.status === 'fulfilled').length
+  const fail = results.filter((r) => r.status === 'rejected').length
+  showBatchDeleteConfirm.value = false
+  clearSelection()
+  doSearch()
+  if (fail > 0) showNotice('error', `删除完成：成功 ${ok} 条，失败 ${fail} 条`)
+  else showNotice('success', `已删除 ${ok} 条`)
+  batchDeleting.value = false
+}
+
+async function handleBatchReindex() {
+  batchReindexing.value = true
+  clearNotice()
+  const ids = [...selectedIds.value]
+  const results = await Promise.allSettled(ids.map((id) => reindexRegulation(id)))
+  const ok = results.filter((r) => r.status === 'fulfilled').length
+  const fail = results.filter((r) => r.status === 'rejected').length
+  clearSelection()
+  doSearch()
+  if (fail > 0) showNotice('error', `索引完成：成功 ${ok} 条，失败 ${fail} 条`)
+  else showNotice('success', `已重建 ${ok} 条索引`)
+  batchReindexing.value = false
+}
+
 async function handleReindexOne(reg) {
   clearNotice()
   error.value = null
+  indexingIds.value.add(reg.id)
   try {
     await reindexRegulation(reg.id)
     reg.is_vectorized = true
     showNotice('success', `「${reg.title}」索引重建成功`)
   } catch (e) {
     showNotice('error', `「${reg.title}」索引重建失败：${getErrorMessage(e, '重建索引失败')}`)
+  } finally {
+    indexingIds.value.delete(reg.id)
   }
 }
 </script>
@@ -190,22 +259,12 @@ async function handleReindexOne(reg) {
         placeholder="搜索规章制度..."
         @keydown.enter="doSearch"
       />
-      <input
+      <SelectMenu
         v-model="category"
-        type="text"
-        class="form-input search-input"
-        placeholder="输入分类筛选..."
-        style="max-width: 160px"
-        @keydown.enter="doSearch"
-        @change="doSearch"
-        list="reg-category-list"
+        :options="categoryOptions"
+        placeholder="全部分类"
+        @update:model-value="doSearch"
       />
-      <datalist id="reg-category-list">
-        <option value="借阅规则"></option>
-        <option value="行为规范"></option>
-        <option value="开放时间"></option>
-        <option value="会员制度"></option>
-      </datalist>
       <button class="btn btn-primary" @click="doSearch">搜索</button>
       <button v-if="authStore.isAdmin" class="btn btn-secondary" @click="openNewForm">+ 新建规章</button>
       <button
@@ -231,6 +290,29 @@ async function handleReindexOne(reg) {
       </button>
     </div>
 
+    <!-- Batch bar -->
+    <div
+      v-if="authStore.isAdmin && selectMode"
+      class="notice-banner"
+      style="background: var(--color-surface); border: 1px solid var(--color-primary); margin-bottom: 8px"
+    >
+      <div style="display: flex; align-items: center; gap: 8px">
+        <input id="reg-batch-select-all" type="checkbox" :checked="isAllSelected" @change="toggleSelectAll" />
+        <label for="reg-batch-select-all" style="font-size: var(--text-sm); cursor: pointer">全选</label>
+        <span style="font-size: var(--text-sm); margin-left: 8px"
+          >已选 <b>{{ selectedIds.size }}</b> 项</span
+        >
+      </div>
+      <div style="display: flex; gap: 8px">
+        <button class="btn btn-sm btn-secondary" :disabled="batchReindexing" @click="handleBatchReindex">
+          <span v-if="batchReindexing" class="btn-spinner-sm"></span>
+          {{ batchReindexing ? '索引中...' : '批量索引' }}
+        </button>
+        <button class="btn btn-sm btn-ghost-danger" @click="showBatchDeleteConfirm = true">批量删除</button>
+        <button class="btn btn-sm btn-ghost" @click="clearSelection">取消</button>
+      </div>
+    </div>
+
     <div v-if="loading" class="status-msg">搜索中...</div>
     <div v-else-if="error" class="status-msg error">
       <span>{{ error }}</span>
@@ -245,9 +327,12 @@ async function handleReindexOne(reg) {
       <table class="data-table">
         <thead>
           <tr>
+            <th v-if="authStore.isAdmin" style="width: 40px; text-align: center">
+              <input type="checkbox" :checked="isAllSelected" @change="toggleSelectAll" />
+            </th>
             <th>标题</th>
             <th>分类</th>
-            <th>状态</th>
+            <th v-if="authStore.isAdmin">状态</th>
             <th>生效日期</th>
             <th v-if="authStore.isAdmin">操作</th>
           </tr>
@@ -256,15 +341,18 @@ async function handleReindexOne(reg) {
           <tr
             v-for="reg in regulations"
             :key="reg.id"
-            @click="selectedReg = reg"
             style="cursor: pointer"
             class="hover-row"
+            @click="selectedReg = reg"
           >
+            <td v-if="authStore.isAdmin" style="text-align: center" @click.stop>
+              <input type="checkbox" :checked="selectedIds.has(reg.id)" @change="toggleSelect(reg.id)" />
+            </td>
             <td class="td-title" :title="reg.title">{{ reg.title }}</td>
             <td>
               <span class="badge badge-info">{{ reg.category || '未分类' }}</span>
             </td>
-            <td>
+            <td v-if="authStore.isAdmin">
               <span v-if="reg.is_vectorized" class="badge badge-success">已索引</span>
               <span v-else class="badge badge-warning">未索引</span>
             </td>
@@ -273,9 +361,11 @@ async function handleReindexOne(reg) {
               <button
                 v-if="!reg.is_vectorized"
                 class="btn btn-sm btn-primary"
+                :disabled="indexingIds.has(reg.id)"
                 @click.stop="handleReindexOne(reg)"
               >
-                索引
+                <span v-if="indexingIds.has(reg.id)" class="btn-spinner-sm"></span>
+                {{ indexingIds.has(reg.id) ? '索引中...' : '索引' }}
               </button>
               <button class="btn btn-sm btn-secondary" @click.stop="openEditForm(reg)">编辑</button>
               <button class="btn btn-sm btn-ghost-danger" @click.stop="handleDeleteClick(reg)">删除</button>
@@ -335,6 +425,13 @@ async function handleReindexOne(reg) {
       @confirm="handleDeleteConfirm"
       @cancel="showDeleteConfirm = false"
     />
+    <ConfirmDialog
+      :show="showBatchDeleteConfirm"
+      title="批量删除确认"
+      :message="`确定要删除选中的 ${selectedIds.size} 条规章吗？此操作不可恢复。`"
+      @confirm="handleBatchDelete"
+      @cancel="showBatchDeleteConfirm = false"
+    />
   </div>
 </template>
 
@@ -354,6 +451,16 @@ async function handleReindexOne(reg) {
 .search-input {
   flex: 1;
   min-width: 200px;
+}
+
+.filter-select {
+  width: auto;
+  min-width: 120px;
+}
+
+.search-bar .select-menu {
+  width: auto;
+  min-width: 130px;
 }
 
 .hover-row:hover {
@@ -390,6 +497,18 @@ async function handleReindexOne(reg) {
   .search-bar .btn {
     width: 100%;
   }
+}
+
+.btn-spinner-sm {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+  vertical-align: middle;
+  margin-right: 3px;
 }
 
 .btn-spinner {

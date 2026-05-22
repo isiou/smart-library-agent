@@ -21,12 +21,16 @@ watch(() => route.path, closeSidebar)
 
 <template>
   <div class="app-layout">
-    <SideBar :isOpen="sidebarOpen" @close="closeSidebar" />
+    <SideBar :is-open="sidebarOpen" @close="closeSidebar" />
     <div v-if="sidebarOpen" class="sidebar-overlay" @click="closeSidebar"></div>
     <div class="main-area">
       <NavBar :sidebar-open="sidebarOpen" @toggle-sidebar="toggleSidebar" />
       <main class="content">
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <Transition name="fade" mode="out-in">
+            <component :is="Component" />
+          </Transition>
+        </router-view>
       </main>
     </div>
   </div>
@@ -80,5 +84,16 @@ watch(() => route.path, closeSidebar)
   .content {
     padding: var(--space-4);
   }
+}
+
+/* Route transition */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
 }
 </style>

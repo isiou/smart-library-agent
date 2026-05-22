@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import * as knowledgeApi from '../api/knowledge'
+import { getApiError } from '../utils/error'
 
 export const useKnowledgeStore = defineStore('knowledge', () => {
   const entries = ref([])
@@ -10,7 +11,6 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   let _pendingRequest = null
 
   async function fetchEntries(params = {}) {
-    // Deduplicate concurrent requests — reuse in-flight promise
     const key = JSON.stringify(params)
     if (_pendingRequest && _pendingRequest.key === key) return _pendingRequest.promise
     loading.value = true
@@ -22,7 +22,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
       entries.value = result.items
       total.value = result.total
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message
+      error.value = getApiError(e)
     } finally {
       loading.value = false
       if (_pendingRequest?.promise === promise) _pendingRequest = null

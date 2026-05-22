@@ -1,11 +1,18 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useAuthStore } from '../../stores/auth'
 import * as memoryApi from '../../api/memory'
 import AppIcon from '../common/AppIcon.vue'
 
 const emit = defineEmits(['close'])
 const authStore = useAuthStore()
+
+function handleEsc(e) {
+  if (e.key === 'Escape') emit('close')
+}
+
+onMounted(() => document.addEventListener('keydown', handleEsc))
+onUnmounted(() => document.removeEventListener('keydown', handleEsc))
 
 const profile = ref(null)
 const loading = ref(true)
@@ -21,7 +28,7 @@ async function loadProfile() {
   error.value = ''
   try {
     profile.value = await memoryApi.getProfile()
-  } catch (e) {
+  } catch {
     error.value = '加载失败'
   } finally {
     loading.value = false
@@ -57,40 +64,47 @@ onMounted(loadProfile)
 <template>
   <div class="memory-panel">
     <div class="panel-header">
-      <h3>长期记忆</h3>
-      <button class="btn btn-ghost" @click="emit('close')">
-        <AppIcon name="x" :size="16" />
+      <div class="panel-header-left">
+        <AppIcon name="user" :size="16" />
+        <h3>长期记忆</h3>
+      </div>
+      <button class="btn-close" @click="emit('close')">
+        <AppIcon name="x" :size="14" />
       </button>
     </div>
 
     <div v-if="loading" class="panel-body">
-      <div class="status-msg">加载中...</div>
+      <div class="state-empty">
+        <div class="state-spinner"></div>
+        <p>加载中...</p>
+      </div>
     </div>
+
     <div v-else-if="error" class="panel-body">
-      <div class="status-msg error">{{ error }}</div>
-      <button class="btn btn-secondary" @click="loadProfile">重试</button>
+      <div class="state-empty">
+        <AppIcon name="alert-circle" :size="28" class="state-icon error" />
+        <p>{{ error }}</p>
+        <button class="btn btn-ghost" @click="loadProfile">重试</button>
+      </div>
     </div>
+
     <div v-else-if="profile" class="panel-body">
-      <!-- User Info -->
       <section class="mem-section">
-        <h4>用户画像</h4>
-        <div class="mem-row">
-          <span class="label">姓名</span><span>{{ profile.full_name }}</span>
-        </div>
-        <div class="mem-row" v-if="profile.department">
-          <span class="label">院系</span><span>{{ profile.department }}</span>
-        </div>
-        <div class="mem-row" v-if="profile.major">
-          <span class="label">专业</span><span>{{ profile.major }}</span>
-        </div>
-        <div class="mem-row" v-if="profile.grade">
-          <span class="label">年级</span><span>{{ profile.grade }}</span>
+        <div class="section-label">用户画像</div>
+        <div class="profile-card">
+          <div class="profile-avatar">{{ (profile.full_name || '?')[0] }}</div>
+          <div class="profile-info">
+            <div class="profile-name">{{ profile.full_name }}</div>
+            <div v-if="profile.department" class="profile-meta">{{ profile.department }}</div>
+            <div v-if="profile.major || profile.grade" class="profile-meta">
+              {{ [profile.major, profile.grade].filter(Boolean).join(' · ') }}
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- Preference Tags -->
       <section class="mem-section">
-        <h4>偏好标签</h4>
+        <div class="section-label">偏好标签</div>
         <div v-if="profile.tags && profile.tags.length > 0" class="tag-list">
           <span
             v-for="t in profile.tags"
@@ -105,9 +119,8 @@ onMounted(loadProfile)
         <div v-else class="empty-hint">暂无偏好标签</div>
       </section>
 
-      <!-- Borrowing -->
       <section class="mem-section">
-        <h4>借阅偏好</h4>
+        <div class="section-label">借阅偏好</div>
         <div v-if="profile.borrowing_categories && profile.borrowing_categories.length > 0" class="tag-list">
           <span v-for="cat in profile.borrowing_categories" :key="cat" class="tag-chip tag-category">
             {{ categoryNames[cat] || cat }}
@@ -116,11 +129,10 @@ onMounted(loadProfile)
         <div v-else class="empty-hint">暂无借阅记录</div>
       </section>
 
-      <!-- Recent Recommendations -->
       <section class="mem-section">
-        <h4>推荐历史</h4>
+        <div class="section-label">推荐历史</div>
         <div v-if="profile.recent_recommendations && profile.recent_recommendations.length > 0">
-          <div v-for="(rec, i) in profile.recent_recommendations.slice(0, 5)" :key="i" class="rec-item">
+          <div v-for="(rec, i) in profile.recent_recommendations.slice(0, 5)" :key="i" class="rec-card">
             <div class="rec-query">"{{ rec.query }}"</div>
             <div class="rec-books">
               <span
@@ -138,9 +150,17 @@ onMounted(loadProfile)
       </section>
     </div>
 
+    <div v-else class="panel-body">
+      <div class="state-empty">
+        <AppIcon name="user" :size="28" class="state-icon" />
+        <p>请登录后查看</p>
+      </div>
+    </div>
+
     <div class="panel-footer">
-      <button class="btn btn-danger btn-reset" :disabled="resetting" @click="handleReset">
-        {{ resetting ? '重置中...' : '重置全部记忆' }}
+      <button class="btn-reset" :disabled="resetting || !profile" @click="handleReset">
+        <AppIcon name="trash2" :size="12" />
+        {{ resetting ? '重置中...' : '清除全部记忆' }}
       </button>
     </div>
   </div>
@@ -158,14 +178,39 @@ onMounted(loadProfile)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-3) var(--space-4);
+  padding: 14px var(--space-4);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
 
-.panel-header h3 {
+.panel-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text);
+}
+
+.panel-header-left h3 {
   font-size: var(--text-base);
   font-weight: 600;
+}
+
+.btn-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+.btn-close:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .panel-body {
@@ -180,31 +225,62 @@ onMounted(loadProfile)
   flex-shrink: 0;
 }
 
+/* Section */
 .mem-section {
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-5);
 }
 
-.mem-section h4 {
-  font-size: var(--text-xs);
+.section-label {
+  font-size: 0.65rem;
   font-weight: 600;
   color: var(--color-text-muted);
   text-transform: uppercase;
+  letter-spacing: 0.06em;
   margin-bottom: var(--space-2);
-  padding-bottom: var(--space-1);
-  border-bottom: 1px solid var(--color-border-light);
 }
 
-.mem-row {
+/* Profile card */
+.profile-card {
   display: flex;
-  justify-content: space-between;
-  padding: 4px 0;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+}
+
+.profile-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: var(--text-base);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.profile-info {
+  min-width: 0;
+}
+
+.profile-name {
+  font-weight: 600;
   font-size: var(--text-sm);
+  color: var(--color-text);
 }
 
-.mem-row .label {
+.profile-meta {
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
+  margin-top: 1px;
 }
 
+/* Tags */
 .tag-list {
   display: flex;
   flex-wrap: wrap;
@@ -215,22 +291,65 @@ onMounted(loadProfile)
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 10px;
-  border-radius: var(--radius-full);
+  padding: 3px 10px;
+  border-radius: 20px;
   background: var(--color-primary-light);
   color: var(--color-primary);
-  font-size: var(--text-xs);
+  font-size: 0.7rem;
   font-weight: 500;
+  border: 1px solid transparent;
 }
 
 .tag-weight {
-  font-size: 10px;
-  opacity: 0.6;
+  font-size: 9px;
+  opacity: 0.5;
 }
 
 .tag-category {
-  background: var(--color-surface-hover);
+  background: transparent;
   color: var(--color-text-secondary);
+  border-color: var(--color-border);
+}
+
+/* States */
+.state-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-10) var(--space-4);
+  text-align: center;
+  color: var(--color-text-muted);
+  gap: var(--space-2);
+}
+
+.state-icon {
+  opacity: 0.4;
+  margin-bottom: var(--space-1);
+}
+.state-icon.error {
+  color: var(--color-error);
+  opacity: 0.7;
+}
+
+.state-spinner {
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+  margin-bottom: var(--space-2);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.state-empty p {
+  font-size: var(--text-sm);
 }
 
 .empty-hint {
@@ -239,14 +358,19 @@ onMounted(loadProfile)
   font-style: italic;
 }
 
-.rec-item {
-  margin-bottom: var(--space-2);
+/* Recommendation cards */
+.rec-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  margin-bottom: 6px;
 }
 
 .rec-query {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 
 .rec-books {
@@ -256,29 +380,41 @@ onMounted(loadProfile)
 }
 
 .rec-book {
-  font-size: var(--text-xs);
-  padding: 1px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-hover);
+  font-size: 0.7rem;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
 }
 
 .rec-book.accepted {
   color: var(--color-success);
+  border-color: var(--color-success);
 }
 
+/* Reset button */
 .btn-reset {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-muted);
   font-size: var(--text-sm);
+  cursor: pointer;
+  transition: all 0.15s;
 }
-
-.btn-danger {
-  background: var(--color-error-bg);
+.btn-reset:hover:not(:disabled) {
+  border-color: var(--color-error);
   color: var(--color-error);
-  border: 1px solid var(--color-error);
+  background: var(--color-error-bg);
 }
-
-.btn-danger:hover {
-  background: var(--color-error);
-  color: white;
+.btn-reset:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 </style>

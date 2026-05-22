@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import * as borrowingApi from '../api/borrowing'
+import { getApiError } from '../utils/error'
 
 export const useBorrowingStore = defineStore('borrowing', () => {
   const records = ref([])
@@ -13,7 +14,7 @@ export const useBorrowingStore = defineStore('borrowing', () => {
     try {
       records.value = await borrowingApi.getMyBorrowing()
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message
+      error.value = getApiError(e)
     } finally {
       loading.value = false
     }

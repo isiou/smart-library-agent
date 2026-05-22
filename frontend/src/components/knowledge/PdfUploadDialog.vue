@@ -58,104 +58,109 @@ function onDrop(e) {
 
 <template>
   <teleport to="body">
-    <div v-if="show" class="modal-overlay" @click.self="!uploading && emit('close')">
-      <div class="modal-panel upload-panel">
-        <div class="panel-top">
-          <AppIcon name="upload-cloud" :size="28" class="panel-icon" />
-          <div>
-            <h2>上传 PDF 文档</h2>
-            <p class="panel-desc">支持 PDF 格式，最大 {{ 50 }} MB</p>
-          </div>
-        </div>
-
-        <!-- Drop zone -->
-        <div class="drop-zone" :class="{ 'has-file': !!file }" @dragover.prevent @drop.prevent="onDrop">
-          <input type="file" accept=".pdf" @change="handleFileChange" />
-          <template v-if="!file">
-            <AppIcon name="file-text" :size="40" class="drop-icon" />
-            <p class="drop-text">拖拽 PDF 到此处，或<span class="drop-link">点击选择文件</span></p>
-          </template>
-          <div v-else class="file-card">
-            <AppIcon name="file-text" :size="24" class="file-card-icon" />
-            <div class="file-card-info">
-              <span class="file-card-name">{{ file.name }}</span>
-              <span class="file-card-size">{{ fileSize }}</span>
+    <Transition name="modal">
+      <div v-if="show" class="modal-overlay" @click.self="!uploading && emit('close')">
+        <div class="modal-panel upload-panel">
+          <div class="panel-top">
+            <AppIcon name="upload-cloud" :size="28" class="panel-icon" />
+            <div>
+              <h2>上传 PDF 文档</h2>
+              <p class="panel-desc">支持 PDF 格式，最大 {{ 50 }} MB</p>
             </div>
-            <button class="btn btn-ghost file-card-remove" @click.stop="file = null" title="移除">
+            <button class="panel-close" @click="emit('close')">
               <AppIcon name="x" :size="14" />
             </button>
           </div>
-        </div>
 
-        <!-- Options -->
-        <div class="options-row">
-          <div class="option">
-            <label class="option-label">分类</label>
-            <select v-model="category" class="form-select">
-              <option value="general">通用</option>
-              <option value="faq">常见问答</option>
-              <option value="regulation">规章制度</option>
-            </select>
+          <!-- Drop zone -->
+          <div class="drop-zone" :class="{ 'has-file': !!file }" @dragover.prevent @drop.prevent="onDrop">
+            <input type="file" accept=".pdf" @change="handleFileChange" />
+            <template v-if="!file">
+              <AppIcon name="file-text" :size="40" class="drop-icon" />
+              <p class="drop-text">拖拽 PDF 到此处，或<span class="drop-link">点击选择文件</span></p>
+            </template>
+            <div v-else class="file-card">
+              <AppIcon name="file-text" :size="24" class="file-card-icon" />
+              <div class="file-card-info">
+                <span class="file-card-name">{{ file.name }}</span>
+                <span class="file-card-size">{{ fileSize }}</span>
+              </div>
+              <button class="btn btn-ghost file-card-remove" title="移除" @click.stop="file = null">
+                <AppIcon name="x" :size="14" />
+              </button>
+            </div>
           </div>
-          <div class="option">
-            <label class="option-label">处理方式</label>
-            <label class="toggle-row" :class="{ active: refine }">
-              <input type="checkbox" v-model="refine" />
-              <span class="toggle-track">
-                <span class="toggle-thumb"></span>
-              </span>
-              <span class="toggle-text">AI 智能整理</span>
-            </label>
-          </div>
-        </div>
 
-        <div v-if="refine" class="refine-config">
-          <div class="provider-row">
-            <label class="provider-option" :class="{ active: refineProvider === 'ollama' }">
+          <!-- Options -->
+          <div class="options-row">
+            <div class="option">
+              <label class="option-label">分类</label>
+              <select v-model="category" class="form-select">
+                <option value="general">通用</option>
+                <option value="faq">常见问答</option>
+                <option value="regulation">规章制度</option>
+              </select>
+            </div>
+            <div class="option">
+              <label class="option-label">处理方式</label>
+              <label class="toggle-row" :class="{ active: refine }">
+                <input v-model="refine" type="checkbox" />
+                <span class="toggle-track">
+                  <span class="toggle-thumb"></span>
+                </span>
+                <span class="toggle-text">AI 智能整理</span>
+              </label>
+            </div>
+          </div>
+
+          <div v-if="refine" class="refine-config">
+            <div class="provider-row">
+              <label class="provider-option" :class="{ active: refineProvider === 'ollama' }">
+                <input
+                  type="radio"
+                  value="ollama"
+                  :checked="refineProvider === 'ollama'"
+                  @change="saveProvider('ollama')"
+                />
+                <span>Ollama 本地</span>
+              </label>
+              <label class="provider-option" :class="{ active: refineProvider === 'deepseek' }">
+                <input
+                  type="radio"
+                  value="deepseek"
+                  :checked="refineProvider === 'deepseek'"
+                  @change="saveProvider('deepseek')"
+                />
+                <span>DeepSeek API</span>
+              </label>
+            </div>
+            <div v-if="refineProvider === 'deepseek'" class="apikey-row">
               <input
-                type="radio"
-                value="ollama"
-                :checked="refineProvider === 'ollama'"
-                @change="saveProvider('ollama')"
+                :value="deepseekApiKey"
+                type="password"
+                class="form-input"
+                placeholder="输入 DeepSeek API Key"
+                @input="saveApiKey($event.target.value)"
               />
-              <span>Ollama 本地</span>
-            </label>
-            <label class="provider-option" :class="{ active: refineProvider === 'deepseek' }">
-              <input
-                type="radio"
-                value="deepseek"
-                :checked="refineProvider === 'deepseek'"
-                @change="saveProvider('deepseek')"
-              />
-              <span>DeepSeek API</span>
-            </label>
+            </div>
+            <div class="refine-hint">
+              <AppIcon name="bot" :size="14" />
+              <span v-if="refineProvider === 'deepseek'">DeepSeek 云端模型处理，效果更佳（需 API Key）</span>
+              <span v-else>本地 LLM 自动修正 OCR 乱码、合并断行、还原段落结构</span>
+            </div>
           </div>
-          <div v-if="refineProvider === 'deepseek'" class="apikey-row">
-            <input
-              :value="deepseekApiKey"
-              type="password"
-              class="form-input"
-              placeholder="输入 DeepSeek API Key"
-              @input="saveApiKey($event.target.value)"
-            />
-          </div>
-          <div class="refine-hint">
-            <AppIcon name="bot" :size="14" />
-            <span v-if="refineProvider === 'deepseek'">DeepSeek 云端模型处理，效果更佳（需 API Key）</span>
-            <span v-else>本地 LLM 自动修正 OCR 乱码、合并断行、还原段落结构</span>
-          </div>
-        </div>
 
-        <!-- Actions -->
-        <div class="actions-row">
-          <button class="btn btn-secondary" :disabled="uploading" @click="emit('close')">取消</button>
-          <button class="btn btn-primary upload-btn" :disabled="!file || uploading" @click="handleUpload">
-            <AppIcon v-if="uploading" name="loader" :size="16" />
-            {{ uploading ? '处理中...' : '开始上传' }}
-          </button>
+          <!-- Actions -->
+          <div class="actions-row">
+            <button class="btn btn-secondary" :disabled="uploading" @click="emit('close')">取消</button>
+            <button class="btn btn-primary upload-btn" :disabled="!file || uploading" @click="handleUpload">
+              <AppIcon v-if="uploading" name="loader" :size="16" />
+              {{ uploading ? '处理中...' : '开始上传' }}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </Transition>
   </teleport>
 </template>
 
@@ -169,6 +174,26 @@ function onDrop(e) {
   align-items: flex-start;
   gap: var(--space-4);
   margin-bottom: var(--space-5);
+}
+
+.panel-close {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.15s;
+}
+.panel-close:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .panel-icon {

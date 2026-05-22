@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import * as booksApi from '../api/books'
+import { getApiError } from '../utils/error'
 
 export const useBookStore = defineStore('books', () => {
   const results = ref([])
@@ -18,7 +19,7 @@ export const useBookStore = defineStore('books', () => {
       results.value = data.items
       total.value = data.total
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message
+      error.value = getApiError(e)
     } finally {
       loading.value = false
     }
@@ -29,7 +30,7 @@ export const useBookStore = defineStore('books', () => {
     try {
       selectedBook.value = await booksApi.getBook(id)
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message
+      error.value = getApiError(e)
     } finally {
       loading.value = false
     }
@@ -39,7 +40,7 @@ export const useBookStore = defineStore('books', () => {
     try {
       location.value = await booksApi.getBookLocation(id)
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message
+      error.value = getApiError(e)
     }
   }
 
