@@ -168,7 +168,9 @@ async function handleClearAllConfirm() {
 
       <div v-if="error" class="error-banner">
         <span>{{ error }}</span>
-        <button class="btn btn-ghost" @click="clearError"><AppIcon name="x" :size="14" /></button>
+        <button class="btn btn-ghost" @click="clearError">
+          <AppIcon name="x" :size="14" />
+        </button>
       </div>
 
       <ChatInput :disabled="isStreaming" @send="handleSend" />
@@ -334,6 +336,7 @@ async function handleClearAllConfirm() {
   .memory-sidebar {
     width: 100%;
   }
+
   .toggle-label {
     display: none;
   }

@@ -52,7 +52,6 @@ frontend/
     │   ├── memory.js             # 记忆/画像/反馈/重置
     │   └── regulations.js        # 规章 CRUD + 重建索引
     ├── views/
-    │   ├── LoginView.vue         # /login (guest only，组件内嵌调用)
     │   ├── ChatView.vue          # /chat (核心：对话 + 登录 + 记忆面板)
     │   ├── BookSearchView.vue    # /books
     │   ├── BorrowingView.vue     # /borrowing
@@ -74,7 +73,6 @@ frontend/
         │   ├── ChatBubble.vue        # 单条消息 (工具调用/源引用/推荐反馈)
         │   ├── ChatInput.vue         # 输入框 (Enter 发送)
         │   ├── MarkdownContent.vue   # Markdown 渲染 (markdown-it + highlight.js)
-        │   ├── StreamingText.vue     # 流式文本 + 光标
         │   ├── ToolCallCard.vue      # 工具调用卡片 (可折叠)
         │   ├── StepIndicator.vue     # 处理步骤胶囊
         │   └── MemoryPanel.vue       # 长期记忆侧边面板
@@ -87,7 +85,7 @@ frontend/
 
 | 路径               | 页面                | 认证 | 管理员 | 说明                         |
 | ------------------ | ------------------- | ---- | ------ | ---------------------------- |
-| `/login`           | LoginView           | 访客 | —      | 已登录用户自动跳转 /chat     |
+| `/login`           | LoginModal (弹窗)     | 访客 | —      | 触发登录弹窗后重定向 /chat   |
 | `/chat`            | ChatView            | 可选 | —      | 核心对话页                   |
 | `/books`           | BookSearchView      | 可选 | —      | 图书搜索                     |
 | `/borrowing`       | BorrowingView       | 是   | —      | 个人借阅记录                 |

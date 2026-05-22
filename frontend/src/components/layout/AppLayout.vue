@@ -21,7 +21,7 @@ watch(() => route.path, closeSidebar)
 
 <template>
   <div class="app-layout">
-    <SideBar :collapsed="sidebarOpen" @close="closeSidebar" />
+    <SideBar :isOpen="sidebarOpen" @close="closeSidebar" />
     <div v-if="sidebarOpen" class="sidebar-overlay" @click="closeSidebar"></div>
     <div class="main-area">
       <NavBar :sidebar-open="sidebarOpen" @toggle-sidebar="toggleSidebar" />

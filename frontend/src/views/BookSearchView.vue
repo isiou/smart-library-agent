@@ -191,9 +191,11 @@ const categoryLabels = {
   .book-grid {
     grid-template-columns: 1fr;
   }
+
   .search-bar {
     flex-direction: column;
   }
+
   .search-bar .btn {
     width: 100%;
   }

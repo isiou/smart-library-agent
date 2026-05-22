@@ -5,7 +5,7 @@ import { useAuthStore } from '../../stores/auth'
 import AppIcon from '../common/AppIcon.vue'
 
 defineProps({
-  collapsed: { type: Boolean, default: false },
+  isOpen: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['close'])
@@ -36,7 +36,7 @@ function isActive(name) {
 </script>
 
 <template>
-  <aside class="sidebar" :class="{ collapsed }">
+  <aside class="sidebar" :class="{ 'is-open': isOpen }">
     <div class="sidebar-brand">
       <AppIcon name="building" :size="22" />
       <span class="brand-text">AI 图书馆</span>
@@ -127,7 +127,7 @@ function isActive(name) {
     transform: translateX(-100%);
     box-shadow: var(--shadow-lg);
   }
-  .sidebar.collapsed {
+  .sidebar.is-open {
     transform: translateX(0);
   }
 }

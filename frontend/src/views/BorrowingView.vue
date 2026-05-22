@@ -37,80 +37,51 @@ function formatDate(iso) {
       <p>暂无借阅记录</p>
     </div>
 
-    <div v-else class="records-table">
-      <div class="table-header">
-        <span class="col-book">书名</span>
-        <span class="col-author">作者</span>
-        <span class="col-date">借阅日期</span>
-        <span class="col-date">到期日期</span>
-        <span class="col-date">归还日期</span>
-        <span class="col-status">状态</span>
-      </div>
-      <div v-for="rec in store.records" :key="rec.id" class="table-row">
-        <span class="col-book">{{ rec.book_title }}</span>
-        <span class="col-author">{{ rec.book_author || '—' }}</span>
-        <span class="col-date">{{ formatDate(rec.borrowed_at) }}</span>
-        <span class="col-date" :class="{ overdue: rec.status === 'overdue' }">
-          {{ formatDate(rec.due_date) }}
-        </span>
-        <span class="col-date">{{ formatDate(rec.returned_at) }}</span>
-        <span class="col-status">
-          <span class="badge" :class="statusClass(rec.status)">{{ statusLabel(rec.status) }}</span>
-        </span>
-      </div>
+    <div v-else class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>书名</th>
+            <th>作者</th>
+            <th class="hide-mobile">借阅日期</th>
+            <th>到期日期</th>
+            <th class="hide-mobile">归还日期</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="rec in store.records" :key="rec.id" class="hover-row">
+            <td class="td-title" :title="rec.book_title" style="font-weight: 500">{{ rec.book_title }}</td>
+            <td style="color: var(--color-text-secondary)">{{ rec.book_author || '—' }}</td>
+            <td class="hide-mobile" style="color: var(--color-text-secondary)">
+              {{ formatDate(rec.borrowed_at) }}
+            </td>
+            <td
+              :class="{ 'text-error': rec.status === 'overdue' }"
+              style="color: var(--color-text-secondary)"
+            >
+              {{ formatDate(rec.due_date) }}
+            </td>
+            <td class="hide-mobile" style="color: var(--color-text-secondary)">
+              {{ formatDate(rec.returned_at) }}
+            </td>
+            <td>
+              <span class="badge" :class="statusClass(rec.status)">{{ statusLabel(rec.status) }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </template>
 
 <style scoped>
-.borrowing-page {
-  /* padding and max-width provided by AppLayout */
+.hover-row:hover {
+  background: var(--color-surface-hover);
 }
 
-.records-table {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-}
-
-.table-header,
-.table-row {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr 1fr 80px;
-  gap: var(--space-3);
-  padding: 10px var(--space-4);
-  align-items: center;
-  font-size: var(--text-sm);
-}
-
-.table-header {
-  background: var(--color-bg);
-  color: var(--color-text-muted);
-  font-weight: 600;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.table-row {
-  border-bottom: 1px solid var(--color-border-light);
-}
-
-.table-row:last-child {
-  border-bottom: none;
-}
-
-.col-book {
-  font-weight: 500;
-  color: var(--color-text);
-}
-
-.col-author,
-.col-date {
-  color: var(--color-text-secondary);
-}
-
-.col-date.overdue {
-  color: var(--color-error);
+.text-error {
+  color: var(--color-error) !important;
   font-weight: 500;
 }
 
@@ -119,15 +90,7 @@ function formatDate(iso) {
     padding: var(--space-3);
   }
 
-  .table-header,
-  .table-row {
-    grid-template-columns: 2fr 1fr 80px;
-    gap: var(--space-1);
-    padding: 8px var(--space-3);
-  }
-
-  .col-author,
-  .col-date:nth-child(5) {
+  .hide-mobile {
     display: none;
   }
 }

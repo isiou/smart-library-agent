@@ -412,6 +412,46 @@ button:focus-visible {
   line-height: 1.6;
 }
 
+/* ---- Utility: Tables ---- */
+.table-wrap {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow-x: auto;
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.data-table th,
+.data-table td {
+  padding: 10px var(--space-4);
+  text-align: left;
+  white-space: nowrap;
+}
+.data-table th {
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-weight: 600;
+  border-bottom: 1px solid var(--color-border);
+}
+.data-table td {
+  border-bottom: 1px solid var(--color-border-light);
+}
+.data-table tr:last-child td {
+  border-bottom: none;
+}
+.td-title {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.td-actions {
+  display: flex;
+  gap: 6px;
+}
+
 /* ---- Animations ---- */
 @keyframes fadeIn {
   from {

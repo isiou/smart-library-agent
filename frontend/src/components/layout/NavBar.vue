@@ -40,9 +40,7 @@ const pageTitle = computed(() => {
 function handleLogout() {
   authStore.logout()
   chatStore.deleteAllSessions()
-  if (route.meta.requiresAuth) {
-    router.push('/chat')
-  }
+  window.location.reload()
 }
 </script>
 

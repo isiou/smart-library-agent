@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
+import AppIcon from './AppIcon.vue'
 
 const emit = defineEmits(['close'])
 
@@ -35,7 +36,11 @@ async function handleLogin() {
     chatStore.deleteAllSessions()
     emit('close')
   } catch (e) {
-    error.value = e.response?.data?.detail || '登录失败，请检查用户名和密码'
+    let msg = e.response?.data?.detail || '登录失败，请检查用户名和密码'
+    if (msg === 'Incorrect username or password') {
+      msg = '用户名或密码错误'
+    }
+    error.value = msg
   } finally {
     loading.value = false
   }
@@ -86,7 +91,10 @@ async function handleLogin() {
             autocomplete="current-password"
           />
         </div>
-        <div v-if="error" class="status-msg error">{{ error }}</div>
+        <div v-if="error" class="notice-banner error" style="gap: 8px; padding: 10px 14px">
+          <AppIcon name="alert-circle" :size="16" style="flex-shrink: 0" />
+          <span style="flex: 1">{{ error }}</span>
+        </div>
         <button type="submit" class="btn btn-primary login-btn" :disabled="loading">
           {{ loading ? '登录中...' : '登录' }}
         </button>

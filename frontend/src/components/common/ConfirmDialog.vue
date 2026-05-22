@@ -29,6 +29,7 @@ p {
   font-size: var(--text-base);
   margin-bottom: var(--space-5);
 }
+
 .actions {
   display: flex;
   justify-content: flex-end;

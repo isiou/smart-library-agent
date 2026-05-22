@@ -89,7 +89,7 @@ async function saveBook() {
   error.value = null
   try {
     const payload = { ...bookForm.value }
-    if (!payload.location_id) delete payload.location_id
+    if (payload.location_id === null || payload.location_id === '') delete payload.location_id
     if (editingBook.value) {
       await client.put(`/admin/books/${editingBook.value.id}`, payload)
     } else {
@@ -327,7 +327,7 @@ onMounted(fetchStats)
         <p>暂无图书</p>
       </div>
       <div v-else class="table-wrap">
-        <table class="admin-table">
+        <table class="data-table">
           <thead>
             <tr>
               <th>书名</th>
@@ -378,7 +378,7 @@ onMounted(fetchStats)
         <p>暂无用户</p>
       </div>
       <div v-else class="table-wrap">
-        <table class="admin-table">
+        <table class="data-table">
           <thead>
             <tr>
               <th>用户名</th>
@@ -416,7 +416,7 @@ onMounted(fetchStats)
         <p>暂无借阅记录</p>
       </div>
       <div v-else class="table-wrap">
-        <table class="admin-table">
+        <table class="data-table">
           <thead>
             <tr>
               <th>借阅人</th>
@@ -593,6 +593,7 @@ onMounted(fetchStats)
   gap: 0;
   border-bottom: 2px solid var(--color-border);
 }
+
 .tab-btn {
   padding: 8px 20px;
   border: none;
@@ -605,9 +606,11 @@ onMounted(fetchStats)
   margin-bottom: -2px;
   transition: all var(--transition-fast);
 }
+
 .tab-btn:hover {
   color: var(--color-text);
 }
+
 .tab-btn.active {
   color: var(--color-primary);
   border-bottom-color: var(--color-primary);
@@ -619,6 +622,7 @@ onMounted(fetchStats)
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: var(--space-4);
 }
+
 .stat-card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -626,15 +630,18 @@ onMounted(fetchStats)
   padding: var(--space-5);
   text-align: center;
 }
+
 .stat-icon {
   margin-bottom: var(--space-2);
   color: var(--color-primary);
 }
+
 .stat-value {
   font-size: var(--text-3xl);
   font-weight: 700;
   color: var(--color-text);
 }
+
 .stat-label {
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
@@ -646,44 +653,6 @@ onMounted(fetchStats)
   display: flex;
   justify-content: flex-end;
   margin-bottom: var(--space-3);
-}
-.table-wrap {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  overflow-x: auto;
-}
-.admin-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--text-sm);
-}
-.admin-table th,
-.admin-table td {
-  padding: 10px var(--space-4);
-  text-align: left;
-  white-space: nowrap;
-}
-.admin-table th {
-  background: var(--color-bg);
-  color: var(--color-text-muted);
-  font-weight: 600;
-  border-bottom: 1px solid var(--color-border);
-}
-.admin-table td {
-  border-bottom: 1px solid var(--color-border-light);
-}
-.admin-table tr:last-child td {
-  border-bottom: none;
-}
-.td-title {
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.td-actions {
-  display: flex;
-  gap: 6px;
 }
 .text-muted {
   color: var(--color-text-muted);
@@ -700,6 +669,7 @@ onMounted(fetchStats)
   justify-content: center;
   z-index: 1000;
 }
+
 .dialog-panel {
   width: 480px;
   max-width: 90vw;
@@ -708,16 +678,19 @@ onMounted(fetchStats)
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
 }
+
 .dialog-panel h3 {
   font-size: var(--text-lg);
   font-weight: 600;
   margin-bottom: var(--space-4);
 }
+
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-3);
 }
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -729,9 +702,11 @@ onMounted(fetchStats)
   .stats-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+
   .form-row {
     grid-template-columns: 1fr;
   }
+
   .dialog-panel {
     width: 95vw;
     padding: var(--space-4);

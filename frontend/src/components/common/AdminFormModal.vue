@@ -41,12 +41,19 @@ function handleSave() {
           <div v-for="f in fields" :key="f.key" class="form-group">
             <label>{{ f.label }}</label>
 
-            <input
-              v-if="f.type === 'text'"
-              v-model="form[f.key]"
-              class="form-input"
-              :placeholder="f.placeholder || ''"
-            />
+            <template v-if="f.type === 'text'">
+              <input
+                v-model="form[f.key]"
+                class="form-input"
+                :placeholder="f.placeholder || ''"
+                :list="f.options ? `list-${f.key}` : null"
+              />
+              <datalist v-if="f.options" :id="`list-${f.key}`">
+                <option v-for="o in f.options" :key="o.value || o" :value="o.value || o">
+                  {{ o.label || o }}
+                </option>
+              </datalist>
+            </template>
 
             <select v-else-if="f.type === 'select'" v-model="form[f.key]" class="form-select">
               <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>

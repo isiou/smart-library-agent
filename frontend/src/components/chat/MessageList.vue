@@ -41,16 +41,22 @@ function scrollToBottom(force = false) {
   })
 }
 
-// Messages length change: force for user messages + session switch;
+// Messages change: force for user messages + session switch;
 // respect followStream for assistant response appended
 watch(
-  () => props.messages.length,
-  (newLen, oldLen) => {
-    const appended = newLen === (oldLen || 0) + 1
-    const last = props.messages[newLen - 1]
-    const force = !appended || last?.role === 'user'
+  () => props.messages,
+  (newMsgs, oldMsgs) => {
+    if (newMsgs !== oldMsgs) {
+      // Session switch (new array reference)
+      nextTick(() => scrollToBottom(true))
+      return
+    }
+    // Message pushed
+    const last = newMsgs[newMsgs.length - 1]
+    const force = last?.role === 'user'
     nextTick(() => scrollToBottom(force))
   },
+  { deep: true },
 )
 
 // Single watcher: follow streaming content (text, tool calls, steps)

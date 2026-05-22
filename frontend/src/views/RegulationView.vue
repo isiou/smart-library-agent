@@ -40,26 +40,18 @@ const formFields = [
   {
     key: 'category',
     label: '分类',
-    type: 'select',
+    type: 'text',
+    placeholder: '请输入或选择分类（支持自定义）',
     options: [
-      { value: 'borrowing', label: '借阅规则' },
-      { value: 'conduct', label: '行为规范' },
-      { value: 'hours', label: '开放时间' },
-      { value: 'membership', label: '会员制度' },
+      { value: '借阅规则', label: '借阅规则' },
+      { value: '行为规范', label: '行为规范' },
+      { value: '开放时间', label: '开放时间' },
+      { value: '会员制度', label: '会员制度' },
     ],
   },
   { key: 'effective_date', label: '生效日期', type: 'date' },
   { key: 'content', label: '内容', type: 'textarea', rows: 10, placeholder: '请输入规章内容' },
 ]
-
-const categories = ['', 'borrowing', 'conduct', 'hours', 'membership']
-const categoryLabels = {
-  '': '全部分类',
-  borrowing: '借阅规则',
-  conduct: '行为规范',
-  hours: '开放时间',
-  membership: '会员制度',
-}
 
 onMounted(() => {
   doSearch()
@@ -198,9 +190,22 @@ async function handleReindexOne(reg) {
         placeholder="搜索规章制度..."
         @keydown.enter="doSearch"
       />
-      <select v-model="category" class="form-select" style="width: auto">
-        <option v-for="c in categories" :key="c" :value="c">{{ categoryLabels[c] }}</option>
-      </select>
+      <input
+        v-model="category"
+        type="text"
+        class="form-input search-input"
+        placeholder="输入分类筛选..."
+        style="max-width: 160px"
+        @keydown.enter="doSearch"
+        @change="doSearch"
+        list="reg-category-list"
+      />
+      <datalist id="reg-category-list">
+        <option value="借阅规则"></option>
+        <option value="行为规范"></option>
+        <option value="开放时间"></option>
+        <option value="会员制度"></option>
+      </datalist>
       <button class="btn btn-primary" @click="doSearch">搜索</button>
       <button v-if="authStore.isAdmin" class="btn btn-secondary" @click="openNewForm">+ 新建规章</button>
       <button
@@ -236,29 +241,48 @@ async function handleReindexOne(reg) {
       <p>未找到相关规章制度</p>
     </div>
 
-    <div v-else class="reg-list">
-      <div v-for="reg in regulations" :key="reg.id" class="reg-card" @click="selectedReg = reg">
-        <div class="reg-header">
-          <h3>{{ reg.title }}</h3>
-          <span class="badge badge-info">{{ categoryLabels[reg.category] || reg.category }}</span>
-          <span v-if="reg.is_vectorized" class="badge badge-success">已索引</span>
-          <span v-else class="badge badge-warning">未索引</span>
-        </div>
-        <p class="reg-preview">
-          {{ reg.content?.slice(0, 200) }}{{ reg.content?.length > 200 ? '...' : '' }}
-        </p>
-        <div class="reg-footer">
-          <span class="card-meta" v-if="reg.effective_date">生效: {{ reg.effective_date }}</span>
-          <span class="card-meta" v-else></span>
-          <div v-if="authStore.isAdmin" class="card-actions">
-            <button v-if="!reg.is_vectorized" class="act-btn" @click.stop="handleReindexOne(reg)">
-              索引
-            </button>
-            <button class="act-btn" @click.stop="openEditForm(reg)">编辑</button>
-            <button class="act-btn act-del" @click.stop="handleDeleteClick(reg)">删除</button>
-          </div>
-        </div>
-      </div>
+    <div v-else class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>标题</th>
+            <th>分类</th>
+            <th>状态</th>
+            <th>生效日期</th>
+            <th v-if="authStore.isAdmin">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="reg in regulations"
+            :key="reg.id"
+            @click="selectedReg = reg"
+            style="cursor: pointer"
+            class="hover-row"
+          >
+            <td class="td-title" :title="reg.title">{{ reg.title }}</td>
+            <td>
+              <span class="badge badge-info">{{ reg.category || '未分类' }}</span>
+            </td>
+            <td>
+              <span v-if="reg.is_vectorized" class="badge badge-success">已索引</span>
+              <span v-else class="badge badge-warning">未索引</span>
+            </td>
+            <td>{{ reg.effective_date || '—' }}</td>
+            <td v-if="authStore.isAdmin" class="td-actions" @click.stop>
+              <button
+                v-if="!reg.is_vectorized"
+                class="btn btn-sm btn-primary"
+                @click.stop="handleReindexOne(reg)"
+              >
+                索引
+              </button>
+              <button class="btn btn-sm btn-secondary" @click.stop="openEditForm(reg)">编辑</button>
+              <button class="btn btn-sm btn-ghost-danger" @click.stop="handleDeleteClick(reg)">删除</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
     <!-- Detail modal -->
@@ -267,7 +291,7 @@ async function handleReindexOne(reg) {
         <div class="modal-panel" style="max-width: 700px">
           <h2 style="font-size: var(--text-xl); margin-bottom: 4px">{{ selectedReg.title }}</h2>
           <span class="badge badge-info" style="margin-bottom: 16px; display: inline-block">
-            {{ categoryLabels[selectedReg.category] || selectedReg.category }}
+            {{ selectedReg.category || '未分类' }}
           </span>
           <div class="reg-content">{{ selectedReg.content }}</div>
           <div class="modal-actions">
@@ -326,93 +350,14 @@ async function handleReindexOne(reg) {
   gap: var(--space-3);
   flex-wrap: wrap;
 }
+
 .search-input {
   flex: 1;
   min-width: 200px;
 }
 
-.reg-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-/* Cards — identical to KnowledgeManageView */
-.reg-card {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-5);
-  cursor: pointer;
-  transition: box-shadow var(--transition-fast);
-}
-.reg-card:hover {
-  box-shadow: var(--shadow-md);
-}
-
-.reg-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-  flex-wrap: wrap;
-}
-.reg-header h3 {
-  font-size: var(--text-base);
-  font-weight: 600;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.reg-preview {
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  line-height: 1.6;
-}
-
-.reg-footer {
-  margin-top: var(--space-3);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-.card-meta {
-  flex-shrink: 0;
-}
-
-/* Hover-reveal actions */
-.card-actions {
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-.reg-card:hover .card-actions {
-  opacity: 1;
-}
-
-.act-btn {
-  padding: 2px 8px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-.act-btn:hover {
+.hover-row:hover {
   background: var(--color-surface-hover);
-  color: var(--color-text);
-}
-.act-del:hover {
-  background: var(--color-error-bg);
-  color: var(--color-error);
 }
 
 .reg-content {
@@ -431,6 +376,7 @@ async function handleReindexOne(reg) {
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border);
 }
+
 .modal-btns {
   display: flex;
   gap: var(--space-2);
@@ -440,17 +386,12 @@ async function handleReindexOne(reg) {
   .search-bar {
     flex-direction: column;
   }
+
   .search-bar .btn {
     width: 100%;
   }
-  .card-actions {
-    flex-direction: row;
-    padding: var(--space-2) var(--space-4);
-    border-left: none;
-    border-top: 1px solid var(--color-border);
-    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  }
 }
+
 .btn-spinner {
   display: inline-block;
   width: 12px;
