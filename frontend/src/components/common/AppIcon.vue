@@ -1,13 +1,28 @@
 <script setup>
-defineProps({
+import { computed } from 'vue'
+
+const props = defineProps({
   name: { type: String, required: true },
   size: { type: [Number, String], default: 20 },
 })
+
+// Names used by views whose glyph is drawn under a different id, so a stray
+// name renders the right picture instead of nothing at all (this component is a
+// bare v-if chain with no fallback branch).
+const ALIASES = {
+  check: 'check-circle',
+  'trash-2': 'trash2',
+  link: 'file-text',
+  upload: 'upload-cloud',
+  refresh: 'refresh-cw',
+}
+
+const resolved = computed(() => ALIASES[props.name] || props.name)
 </script>
 
 <template>
   <svg
-    v-if="name === 'building'"
+    v-if="resolved === 'building'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -26,7 +41,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'message-circle'"
+    v-else-if="resolved === 'message-circle'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -42,7 +57,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'book-open'"
+    v-else-if="resolved === 'book-open'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -57,7 +72,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'search'"
+    v-else-if="resolved === 'search'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -72,7 +87,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'clipboard-list'"
+    v-else-if="resolved === 'clipboard-list'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -90,7 +105,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'bar-chart'"
+    v-else-if="resolved === 'bar-chart'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -106,7 +121,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'file-text'"
+    v-else-if="resolved === 'file-text'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -124,7 +139,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'smartphone'"
+    v-else-if="resolved === 'smartphone'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -139,7 +154,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'upload-cloud'"
+    v-else-if="resolved === 'upload-cloud'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -155,7 +170,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'user'"
+    v-else-if="resolved === 'user'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -170,7 +185,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'bot'"
+    v-else-if="resolved === 'bot'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -189,7 +204,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'trash2'"
+    v-else-if="resolved === 'trash2'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -207,7 +222,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'x'"
+    v-else-if="resolved === 'x'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -222,7 +237,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'send'"
+    v-else-if="resolved === 'send'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -237,7 +252,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'loader'"
+    v-else-if="resolved === 'loader'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -252,7 +267,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'clock'"
+    v-else-if="resolved === 'clock'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -267,7 +282,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'check-circle'"
+    v-else-if="resolved === 'check-circle'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -282,7 +297,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'map-pin'"
+    v-else-if="resolved === 'map-pin'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -297,7 +312,7 @@ defineProps({
   </svg>
 
   <svg
-    v-else-if="name === 'plus'"
+    v-else-if="resolved === 'plus'"
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
@@ -309,6 +324,21 @@ defineProps({
   >
     <path d="M5 12h14" />
     <path d="M12 5v14" />
+  </svg>
+
+  <svg
+    v-else-if="resolved === 'refresh-cw'"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+    <path d="M21 3v6h-6" />
   </svg>
 </template>
 

@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import logging
 import random
 import re
@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from app.config import CATALOG_API_BASE, CATALOG_TIMEOUT
+
 
 logger = logging.getLogger(__name__)
 
@@ -26,11 +27,7 @@ def _build_search_body(
 ) -> dict[str, Any]:
     return {
         "searchWords": [
-            {
-                "fieldList": [
-                    {"fieldCode": field_code, "fieldValue": keyword, "$$hashKey": "5JT"}
-                ]
-            }
+            {"fieldList": [{"fieldCode": field_code, "fieldValue": keyword, "$$hashKey": "5JT"}]}
         ],
         "filters": [],
         "limiter": [],
@@ -48,11 +45,7 @@ def _build_search_body_with_year(
 ) -> dict[str, Any]:
     return {
         "searchWords": [
-            {
-                "fieldList": [
-                    {"fieldCode": field_code, "fieldValue": keyword, "$$hashKey": "5JT"}
-                ]
-            }
+            {"fieldList": [{"fieldCode": field_code, "fieldValue": keyword, "$$hashKey": "5JT"}]}
         ],
         "filters": [],
         "limiter": ["DT:2000/2026"],
@@ -96,13 +89,9 @@ def _parse_item_html(html: str) -> list[dict[str, str]]:
     return items
 
 
-async def _fetch_search(
-    client: httpx.AsyncClient, body: dict[str, Any]
-) -> dict[str, Any]:
+async def _fetch_search(client: httpx.AsyncClient, body: dict[str, Any]) -> dict[str, Any]:
     """Execute a single search request and fix encoding."""
-    resp = await client.post(
-        _SEARCH_URL, json=body, headers=_REQUEST_HEADERS, timeout=CATALOG_TIMEOUT
-    )
+    resp = await client.post(_SEARCH_URL, json=body, headers=_REQUEST_HEADERS, timeout=CATALOG_TIMEOUT)
     resp.raise_for_status()
     data = resp.json()
     return data
@@ -169,18 +158,14 @@ class CatalogService:
         if simplified and simplified != keyword:
             strategies.extend(
                 [
-                    _build_search_body_with_year(
-                        simplified, field_code="", page_size=page_size
-                    ),
+                    _build_search_body_with_year(simplified, field_code="", page_size=page_size),
                     _build_search_body(simplified, field_code="", page_size=page_size),
                 ]
             )
             first_word = simplified.split()[0] if simplified.split() else ""
             if first_word and len(first_word) < len(simplified):
                 strategies.append(
-                    _build_search_body_with_year(
-                        first_word, field_code="", page_size=page_size
-                    ),
+                    _build_search_body_with_year(first_word, field_code="", page_size=page_size),
                 )
                 strategies.append(
                     _build_search_body(first_word, field_code="", page_size=page_size),
@@ -229,9 +214,7 @@ class CatalogService:
     async def search(query: str, limit: int = 10) -> str:
         """Keyword search. Returns formatted text matching the db-mode output."""
         async with httpx.AsyncClient() as client:
-            items = await CatalogService._search_with_fallback(
-                client, query, page_size=max(limit, 10)
-            )
+            items = await CatalogService._search_with_fallback(client, query, page_size=max(limit, 10))
 
         if not items:
             return f"未找到与 {query} 相关的图书"
@@ -307,9 +290,7 @@ class CatalogService:
                         _build_search_body(author, page_size=5),
                     )
                 author_items = author_data.get("content", [])
-                other = [i for i in author_items if i.get("title") != b.get("title")][
-                    :3
-                ]
+                other = [i for i in author_items if i.get("title") != b.get("title")][:3]
                 if other:
                     books_str = ", ".join(f"《{i['title']}》" for i in other)
                     parts.append(f"\n该作者的其他馆藏: {books_str}")
@@ -325,17 +306,11 @@ class CatalogService:
                         client,
                         _build_search_body_with_year(doc_type, page_size=5),
                     )
-                cat_items = [
-                    i
-                    for i in cat_data.get("content", [])
-                    if i.get("title") != b.get("title")
-                ][:3]
+                cat_items = [i for i in cat_data.get("content", []) if i.get("title") != b.get("title")][:3]
                 if cat_items:
                     lines = [f"\n同类图书推荐 ({doc_type}):"]
                     for cb in cat_items:
-                        lines.append(
-                            f"  - 《{cb['title']}》 作者: {cb.get('author') or '未知'}"
-                        )
+                        lines.append(f"  - 《{cb['title']}》 作者: {cb.get('author') or '未知'}")
                     parts.append("\n".join(lines))
             except Exception:
                 logger.warning("Category search failed for %s", doc_type)
@@ -345,9 +320,7 @@ class CatalogService:
     # ---- Location ----
 
     @staticmethod
-    async def get_location(
-        marc_no: str = "", title: str = "", call_no: str = ""
-    ) -> str:
+    async def get_location(marc_no: str = "", title: str = "", call_no: str = "") -> str:
         """Search book by marc_no, title or call_no and return physical location / call number."""
         if marc_no:
             try:
@@ -364,7 +337,7 @@ class CatalogService:
                     c_no = h.get("callNo", "未知")
                     barcode = h.get("barcode", "未知")
                     lines.append(
-                        f"  {idx+1}. 索书号: {c_no} | 条码号: {barcode} "
+                        f"  {idx + 1}. 索书号: {c_no} | 条码号: {barcode} "
                         f"| 馆藏地: {loc_str} | 状态: {status_str}"
                     )
                 return "该书的馆藏位置如下：\n" + "\n".join(lines)
@@ -436,18 +409,13 @@ class CatalogService:
         async with httpx.AsyncClient() as client:
             if not keywords:
                 # No preferences — fetch recent books via broad query
-                items = await CatalogService._search_with_fallback(
-                    client, "图", page_size=8
-                )
+                items = await CatalogService._search_with_fallback(client, "图", page_size=8)
                 if not items:
                     return "暂时没有图书推荐数据"
                 return _format_online_books(items[:8])
 
             # Concurrent search per keyword
-            tasks = [
-                CatalogService._search_with_fallback(client, kw, page_size=6)
-                for kw in keywords
-            ]
+            tasks = [CatalogService._search_with_fallback(client, kw, page_size=6) for kw in keywords]
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
         # Merge, deduplicate, shuffle
@@ -477,10 +445,7 @@ def _extract_keywords(preferences: str) -> list[str]:
         return []
     parts = [
         p.strip()
-        for p in pref.replace("、", ",")
-        .replace("，", ",")
-        .replace("和", ",")
-        .split(",")
+        for p in pref.replace("、", ",").replace("，", ",").replace("和", ",").split(",")
         if p.strip()
     ]
     return parts[:5]  # max 5 concurrent searches

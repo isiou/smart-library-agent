@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted } from 'vue'
 import { useBorrowingStore } from '../stores/borrowing'
+import AiInsightPanel from '../components/common/AiInsightPanel.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 
 const store = useBorrowingStore()
@@ -10,11 +11,20 @@ onMounted(() => {
 })
 
 function statusLabel(status) {
-  return { borrowed: '借阅中', returned: '已归还', overdue: '已逾期' }[status] || status
+  return (
+    { borrowed: '借阅中', returned: '已归还', overdue: '已逾期', returned_late: '逾期归还' }[status] || status
+  )
 }
 
 function statusClass(status) {
-  return { borrowed: 'badge-info', returned: 'badge-success', overdue: 'badge-error' }[status] || ''
+  return (
+    {
+      borrowed: 'badge-info',
+      returned: 'badge-success',
+      overdue: 'badge-error',
+      returned_late: 'badge-error',
+    }[status] || ''
+  )
 }
 
 function formatDate(iso) {
@@ -25,6 +35,9 @@ function formatDate(iso) {
 
 <template>
   <div class="borrowing-page">
+    <!-- 阅读画像放在列表之前：先给解读，再看明细 -->
+    <AiInsightPanel scope="reader" hint="点右上角按钮，让 AI 根据你的借阅与偏好写一份阅读画像与建议。" />
+
     <div v-if="store.loading" class="status-msg">加载中...</div>
 
     <div v-else-if="store.error" class="status-msg error">
@@ -65,6 +78,10 @@ function formatDate(iso) {
 <style scoped>
 .borrowing-page {
   /* padding and max-width provided by AppLayout */
+}
+
+.borrowing-page > .ai-panel {
+  margin-bottom: var(--space-4);
 }
 
 .records-table {

@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from langchain_core.tools import tool
 
+
 BEIJING_TZ = timezone(timedelta(hours=8))
 
 WEEKDAY_NAMES = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]

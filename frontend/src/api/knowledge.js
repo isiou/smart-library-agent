@@ -1,5 +1,9 @@
 import client from './client'
 
+// Reindex/import run synchronously on the server and embed every entry, so the
+// shared 30s timeout is too short. 0 disables the client-side timeout.
+const LONG_REQUEST = { timeout: 0 }
+
 export async function listEntries(params = {}) {
   const { data } = await client.get('/knowledge', { params })
   return data
@@ -20,22 +24,17 @@ export async function deleteEntry(id) {
   return data
 }
 
-export async function uploadPdf(
-  file,
-  category = 'general',
-  refine = false,
-  refineProvider = 'ollama',
-  apiKey = '',
-) {
+export async function uploadPdf(file, category = 'general', refine = false, refineProvider = '') {
   const form = new FormData()
   form.append('file', file)
   form.append('category', category)
+  // Always send the flag. Previously nothing was sent when the toggle was off,
+  // so the server's `refine: bool = Form(True)` default won and the switch did
+  // nothing — PDFs were refined (and billed) even with it turned off.
+  form.append('refine', refine ? 'true' : 'false')
   if (refine) {
-    form.append('refine', 'true')
-    form.append('refine_provider', refineProvider)
-    if (refineProvider === 'deepseek' && apiKey) {
-      form.append('deepseek_api_key', apiKey)
-    }
+    // Empty means "use the server's REFINE_PROVIDER setting".
+    if (refineProvider) form.append('refine_provider', refineProvider)
   }
   const { data } = await client.post('/knowledge/upload-pdf', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
@@ -44,7 +43,7 @@ export async function uploadPdf(
 }
 
 export async function importWechat(body) {
-  const { data } = await client.post('/knowledge/import-wechat', body)
+  const { data } = await client.post('/knowledge/import-wechat', body, LONG_REQUEST)
   return data
 }
 
@@ -54,6 +53,8 @@ export async function reindexEntry(id) {
 }
 
 export async function reindexAll() {
-  const { data } = await client.post('/knowledge/reindex-all')
+  // Embedding every entry is synchronous server-side and can far exceed the 30s
+  // default, which aborted the client while the server kept working.
+  const { data } = await client.post('/knowledge/reindex-all', null, LONG_REQUEST)
   return data
 }

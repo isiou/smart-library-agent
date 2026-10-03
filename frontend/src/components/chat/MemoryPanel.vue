@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import { useAuthStore } from '../../stores/auth'
 import * as memoryApi from '../../api/memory'
 import AppIcon from '../common/AppIcon.vue'
@@ -50,6 +50,22 @@ const categoryNames = {
   philosophy: '哲学',
   art: '艺术',
 }
+
+// Reload whenever the identity changes. Mount-only loading left the panel
+// empty after login and, worse, still showing the previous user's name,
+// department, preference tags and borrowing history after logout.
+watch(
+  () => authStore.isAuthenticated,
+  (isAuthed) => {
+    if (isAuthed) {
+      loadProfile()
+    } else {
+      profile.value = null
+      error.value = ''
+      loading.value = false
+    }
+  },
+)
 
 onMounted(loadProfile)
 </script>

@@ -21,6 +21,9 @@ export const useChatStore = defineStore('chat', () => {
   const isStreaming = ref(false)
   const streamingSessionId = ref(null)
   const keepContext = ref(true)
+  // Virtual-librarian persona (Tier 1.4). Persisted so the choice survives a reload;
+  // an unknown/stale key is ignored by the backend and falls back to the default.
+  const persona = ref(localStorage.getItem('chat_persona') || '')
   const error = ref(null)
 
   // Per-session streaming state — survives session switches
@@ -31,6 +34,23 @@ export const useChatStore = defineStore('chat', () => {
     if (!streamStates.value[sid]) {
       streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null, callIndex: 0 }
     }
+  }
+
+  /**
+   * Clear one stream's fields IN PLACE.
+   *
+   * Replacing the whole `streamStates[sid]` object while another stream still
+   * holds a reference to the old one made that stream's live text, tool cards and
+   * citations invisible (it kept appending to the orphaned object).
+   */
+  function _resetStreamFields(st) {
+    if (!st) return
+    st.buffer = ''
+    st.toolCalls = []
+    st.sources = null
+    st.step = null
+    st.callIndex = 0
+    st.settled = true
   }
 
   // Computed: current session's streaming data
@@ -108,6 +128,35 @@ export const useChatStore = defineStore('chat', () => {
     await deleteSession(currentSessionId.value)
   }
 
+  /**
+   * Drop all LOCAL chat state without touching the server.
+   *
+   * This is what an identity change (login/logout) needs. The destructive
+   * `deleteAllSessions()` below must only be called from an explicit
+   * "clear all conversations" action by the user.
+   */
+  function clearLocalSessions() {
+    if (abortController.value) {
+      abortController.value.abort()
+      abortController.value = null
+    }
+    sessions.value = []
+    messages.value = {}
+    streamStates.value = {}
+    currentSessionId.value = null
+    isStreaming.value = false
+    streamingSessionId.value = null
+    error.value = null
+    _guestId = ''
+  }
+
+  /**
+   * Permanently delete every conversation of the signed-in user, server-side.
+   *
+   * DESTRUCTIVE. Never call this as part of a login/identity reset — doing so
+   * wiped an account's entire history merely because the user signed in (the
+   * auth flag flips to true first, so the request went out authenticated).
+   */
   async function deleteAllSessions() {
     if (abortController.value) {
       abortController.value.abort()
@@ -116,13 +165,7 @@ export const useChatStore = defineStore('chat', () => {
     if (authStore.isAuthenticated) {
       await chatApi.deleteAllSessions()
     }
-    sessions.value = []
-    messages.value = {}
-    streamStates.value = {}
-    currentSessionId.value = null
-    isStreaming.value = false
-    streamingSessionId.value = null
-    _guestId = ''
+    clearLocalSessions()
   }
 
   function clearStream() {
@@ -139,6 +182,13 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function sendMessage(content) {
+    // Re-entrancy guard. Two concurrent sends for the same session used to
+    // corrupt the shared stream state (the aborted one reset the object the live
+    // one was still appending to).
+    if (isStreaming.value) {
+      return
+    }
+
     try {
       if (!currentSessionId.value) {
         await createSession()
@@ -162,6 +212,10 @@ export const useChatStore = defineStore('chat', () => {
     st.toolCalls = []
     st.sources = null
     st.step = null
+    st.callIndex = 0
+    // Set by whichever terminal path handles this stream, so `finally` knows
+    // whether it still needs to persist a partial answer and reset the flags.
+    st.settled = false
 
     // Add user message to the captured session
     if (!messages.value[sid]) messages.value[sid] = []
@@ -175,6 +229,7 @@ export const useChatStore = defineStore('chat', () => {
     try {
       await chatApi.sendMessage(sid, content, keepContext.value, {
         signal,
+        persona: persona.value || undefined,
         onToken: (data) => {
           st.buffer += data.text
           st.step = null
@@ -188,7 +243,7 @@ export const useChatStore = defineStore('chat', () => {
             content: '',
             callIndex: st.callIndex,
           })
-          const label = data.tool === 'search_knowledge_base' ? '检索知识库' : `调用工具: ${data.tool}`
+          const label = data.tool === 'search_knowledge_base' ? '检索知识库/规章' : `调用工具: ${data.tool}`
           st.step = { text: label, status: 'running' }
         },
         onToolResult: (data) => {
@@ -213,6 +268,7 @@ export const useChatStore = defineStore('chat', () => {
           st.sources = data.items || []
         },
         onDone: (data) => {
+          st.settled = true
           const full = data.full_response
           const completedCalls = st.toolCalls.length > 0 ? [...st.toolCalls] : null
           const toolsUsedStr = completedCalls
@@ -227,8 +283,7 @@ export const useChatStore = defineStore('chat', () => {
             toolCalls: completedCalls,
             sources: st.sources,
           })
-          // Clear this session's streaming state
-          streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null, callIndex: 0 }
+          _resetStreamFields(st)
           if (abortController.value && abortController.value.signal === signal) {
             isStreaming.value = false
             streamingSessionId.value = null
@@ -236,6 +291,7 @@ export const useChatStore = defineStore('chat', () => {
           }
         },
         onError: (data) => {
+          st.settled = true
           // Save partial response
           if (st.buffer) {
             if (!messages.value[sid]) messages.value[sid] = []
@@ -253,10 +309,11 @@ export const useChatStore = defineStore('chat', () => {
             streamingSessionId.value = null
             abortController.value = null
           }
-          streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null, callIndex: 0 }
+          _resetStreamFields(st)
         },
       })
     } catch (e) {
+      st.settled = true
       // Save partial response
       if (st.buffer) {
         if (!messages.value[sid]) messages.value[sid] = []
@@ -274,7 +331,31 @@ export const useChatStore = defineStore('chat', () => {
         streamingSessionId.value = null
         abortController.value = null
       }
-      streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null, callIndex: 0 }
+      _resetStreamFields(st)
+    } finally {
+      // Guarantees the UI can never be left permanently "streaming".
+      //
+      // Flags used to be cleared only from onDone/onError/catch, so a stream that
+      // ended cleanly *without* a terminal frame (a dropped `done`, a proxy idle
+      // timeout, a worker restart) left the input disabled and the blinking
+      // bubble forever, and discarded the partial answer. Only this stream's own
+      // sentinel is touched, so a newer stream is never clobbered.
+      if (abortController.value && abortController.value.signal === signal) {
+        if (st.buffer && !st.settled) {
+          if (!messages.value[sid]) messages.value[sid] = []
+          messages.value[sid].push({
+            role: 'assistant',
+            content: st.buffer + '\n\n[响应未正常结束]',
+            tools_used: null,
+            toolCalls: st.toolCalls.length > 0 ? [...st.toolCalls] : null,
+            sources: st.sources,
+          })
+          error.value = error.value || '响应未正常结束，已保留收到的部分内容'
+        }
+        isStreaming.value = false
+        streamingSessionId.value = null
+        abortController.value = null
+      }
     }
   }
 
@@ -289,6 +370,7 @@ export const useChatStore = defineStore('chat', () => {
     ragSources,
     currentStep,
     keepContext,
+    persona,
     error,
     currentMessages,
     createSession,
@@ -297,6 +379,7 @@ export const useChatStore = defineStore('chat', () => {
     deleteSession,
     deleteCurrentSession,
     deleteAllSessions,
+    clearLocalSessions,
     sendMessage,
     clearStream,
   }

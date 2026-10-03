@@ -7,6 +7,7 @@ from app.database.session import get_session
 from app.schemas.borrowing import BorrowingRecordResponse
 from app.utils.auth import get_current_user
 
+
 router = APIRouter(prefix="/api/v1/borrowing", tags=["borrowing"])
 
 

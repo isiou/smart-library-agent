@@ -39,9 +39,7 @@ def get_log_config():
 
 async def main():
     log_config = get_log_config()
-    config = uvicorn.Config(
-        "app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config
-    )
+    config = uvicorn.Config("app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config)
     server = uvicorn.Server(config)
 
     # Graceful shutdown on Ctrl+C — suppress the CancelledError → KeyboardInterrupt

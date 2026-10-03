@@ -43,6 +43,33 @@ const routes = [
     component: () => import('../views/AdminDashboard.vue'),
     meta: { requiresAuth: true, requiresAdmin: true },
   },
+  // ---- Tier 1.2 学习社群 / 兴趣图谱 ----
+  {
+    path: '/community',
+    name: 'community',
+    component: () => import('../views/CommunityView.vue'),
+    meta: { requiresAuth: true },
+  },
+  // ---- Tier 2.5 特藏数字人文（阅读面向所有登录读者） ----
+  {
+    path: '/special',
+    name: 'special',
+    component: () => import('../views/SpecialCollectionView.vue'),
+  },
+  // ---- Tier 2.7 馆藏管理智能体（管理员） ----
+  {
+    path: '/insights',
+    name: 'insights',
+    component: () => import('../views/InsightsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true },
+  },
+  // ---- 空间维度（大赛四大维度之一；阅读面向所有登录读者） ----
+  {
+    path: '/space',
+    name: 'space',
+    component: () => import('../views/SpaceView.vue'),
+    meta: { requiresAuth: true },
+  },
   {
     path: '/:pathMatch(.*)*',
     redirect: '/chat',

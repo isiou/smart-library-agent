@@ -1,298 +1,331 @@
 # AI 图书馆智能系统部署指南
 
+本项目采用**单机原生部署**：后端是一个 FastAPI + LangGraph ReAct Agent 进程，前端是 Vue 3 的静态构建产物。所有数据落在本地磁盘（SQLite + ChromaDB + 上传目录），**不需要外部数据库服务，也不需要 Docker**。
+
+对话模型默认调用 **DeepSeek 在线 API**；向量化（`bge-m3`）与重排（`BAAI/bge-reranker-v2-m3`）固定使用本地模型以控制成本。
+
 ## 系统架构
 
 ```mermaid
 graph TD
     subgraph LAN [校园内网 LAN]
-        U1[用户浏览器<br>学生/教师]
+        U1[用户浏览器<br>学生 / 教师]
         U2[用户浏览器<br>管理员]
-        U3[用户浏览器<br>移动端]
 
-        Frontend[前端 Nginx<br>:5173 / :80<br>Vue 静态文件]
+        FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        Backend[后端 FastAPI<br>:8000<br>11 个工具<br>LangGraph]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>13 个工具 · 90 个 API]
 
-        DB[(数据库<br>SQLite / PostgreSQL)]
+        DB[(SQLite<br>data/library.db)]
+        CK[(会话检查点<br>data/checkpoints.db)]
+        VDB[(ChromaDB<br>data/chroma_db)]
+        UP[/上传文件<br>uploads/]
 
-        Ollama[Ollama GPU 服务器<br>:11434]
+        OL[Ollama :11434<br>嵌入模型 bge-m3]
+        RR[本地重排模型<br>BAAI/bge-reranker-v2-m3]
+        DS[DeepSeek API<br>api.deepseek.com]
 
-        Models[模型文件<br>qwen3.5 + bge-m3]
-
-        SearXNG[SearXNG Docker<br>:8080<br>可选联网搜索]
-
-        U1 --> Frontend
-        U2 --> Frontend
-        U3 --> Frontend
-
-        Frontend -- API 代理 --> Backend
-
-        Backend --> DB
-        Backend --> Ollama
-        Backend -.-> SearXNG
-
-        Ollama --> Models
+        U1 --> FE
+        U2 --> FE
+        FE -- /api 反向代理 --> BE
+        BE --> DB
+        BE --> CK
+        BE --> VDB
+        BE --> UP
+        BE -- 嵌入 --> OL
+        BE -- 重排 --> RR
+        BE -. 对话 / 文档精炼 .-> DS
     end
 ```
 
-## 硬件要求
+## 前置条件
 
-| 部署规模          | CPU   | 内存  | GPU (推荐)    | 磁盘        |
-| ----------------- | ----- | ----- | ------------- | ----------- |
-| 开发测试 (单用户) | 4 核  | 8 GB  | 无 (CPU 推理) | 20 GB       |
-| 小型 (10-50 人)   | 8 核  | 16 GB | RTX 3060 12GB | 50 GB SSD   |
-| 中型 (50-200 人)  | 16 核 | 32 GB | RTX 4090 24GB | 100 GB SSD  |
-| 大型 (200+ 人)    | 32 核 | 64 GB | 双 GPU / A100 | 200 GB NVMe |
+| 组件     | 版本 / 说明                                                      |
+| -------- | ---------------------------------------------------------------- |
+| Python   | **3.12+**（开发环境实测 3.14）                                   |
+| Node.js  | **20.19+**（Vite 8 要求；实测 24.x）                             |
+| npm      | **12.x**（`package.json` 已用 `packageManager` 固定，勿用 pnpm） |
+| Ollama   | 必需。提供嵌入模型 `bge-m3`；若用本地对话模型则还需 `qwen3.5:4b` |
+| DeepSeek | 默认对话与文档精炼 provider，需要一个 API Key                    |
+| 磁盘     | 约 3 GB（Ollama 模型约 1.1 GB + 重排模型约 2.2 GB + 数据）       |
 
-> **注意**: 如使用 CPU 推理，qwen3.5:4b 每次响应约 10-30 秒；GPU 推理约 2-5 秒。
+> 联网搜索默认走博查 API（`SEARCH_PROVIDER=bocha`），可选百度千帆或自建 SearXNG，**均不需要容器**。
 
-## 手动部署
-
-#### 1. 环境准备
-
-```bash
-# Linux — 安装 Ollama
-curl -fsSL https://ollama.com/install.sh | sh
-
-# Windows — 从 https://ollama.com 下载安装
-```
-
-#### 2. 拉取模型
-
-```bash
-# 一键拉取（Ollama + HuggingFace 镜像加速）
-cd backend
-python pull_models.py
-
-# 或手动拉取：
-# ollama pull qwen3.5:4b      # 轻量对话模型
-# ollama pull qwen3.5:14b     # 推荐对话模型（需更多显存）
-# ollama pull bge-m3          # 嵌入模型（必须）
-```
-
-#### 3. 后端部署
+## 1. 配置 DeepSeek API Key
 
 ```bash
 cd backend
-python3 -m venv .venv
-source .venv/bin/activate         # Linux
-# .venv\Scripts\Activate.ps1      # Windows
-
-pip install -r requirements.txt
-
-# 配置环境变量
-export SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")
-export HOST=0.0.0.0
-export PORT=8000
-
-# 初始化数据库
-python seed_data.py
-
-# 开发环境
-python run.py
-
-# 生产环境
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
+cp .env.example .env
 ```
 
-#### 4. 前端部署
+编辑 `backend/.env`，至少填写：
 
-**开发模式** (Vite 热更新):
+```dotenv
+DEEPSEEK_API_KEY=sk-xxxxxxxxxxxxxxxx
+```
+
+1. Key 申请地址：<https://platform.deepseek.com/>
+2. 保持 `LLM_PROVIDER=deepseek`（默认值），模型名默认 `deepseek-flash`
+3. 若需刷新模型名，对照 <https://api-docs.deepseek.com/quick_start/pricing>
+
+> **缺少 Key 时的行为**：应用**不会**静默回退到本地模型，而是在第一次对话请求时**快速失败**并给出可操作的错误信息（提示设置 `DEEPSEEK_API_KEY`，或改用 `LLM_PROVIDER=ollama`）。这是有意设计——否则你会以为在用 DeepSeek，实际跑的是本地小模型。
+
+**完全离线开发**（不接 DeepSeek）：
+
+```dotenv
+LLM_PROVIDER=ollama
+REFINE_PROVIDER=ollama
+```
+
+## 2. 安装依赖
+
+```bash
+cd backend
+python -m venv .venv
+
+# Linux / macOS
+.venv/bin/pip install -r requirements.txt
+
+# Windows
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 需要跑测试与 lint 时
+.venv/bin/pip install -r requirements-dev.txt -r requirements.txt
+```
+
+> 虚拟环境位于 **`backend/.venv`**，不是项目根目录。
+
+## 3. 安装 Ollama 并拉取模型
+
+```bash
+# 安装 Ollama：https://ollama.com/download
+ollama list
+
+# 嵌入模型是必需的（与对话用哪个 provider 无关）
+ollama pull bge-m3
+
+# 仅当 LLM_PROVIDER=ollama 时才需要本地对话模型
+ollama pull qwen3.5:4b
+```
+
+重排模型从 HuggingFace 下载，可用脚本一次完成：
+
+```bash
+cd backend
+.venv/Scripts/python.exe pull_models.py                  # 嵌入 + 重排
+.venv/Scripts/python.exe pull_models.py --reranker-only  # 只下重排
+.venv/Scripts/python.exe pull_models.py --all-models     # 连本地对话模型一起
+```
+
+`pull_models.py` 会依据 `LLM_PROVIDER` 自动跳过不需要的本地对话模型；若系统未安装 `ollama` 命令，脚本会打印提示并继续处理后续模型，不再中断。
+
+> **重排模型（约 2.2 GB）不下载也能用。** 后端启动时会**在后台线程**下载/加载它；在此期间 RAG 检索退化为按向量相似度排序，**不会阻塞请求**。日志中会出现 `Failed to load reranker model ... RAG will use simple score ordering`，下载完成后自动生效。
+
+> **若日志里的缓存路径是 `C:\Users\<你>\.cache\huggingface` 而不是 `backend/data/hf_cache`，说明 `HF_HOME` 没生效** —— 见下方表格与「故障排查」。这不是权限问题，而是环境变量的设置时机问题。
+
+### HuggingFace 下载设置
+
+| 变量          | 默认值                  | 说明                                                                                                                                                                                                                                            |
+| ------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HF_HOME`     | `backend/data/hf_cache` | 模型缓存目录。**不要用全局 `~/.cache/huggingface`**，部分 Windows 下该目录不可写（报 `WinError 5`）。**该变量由 `app/config.py` 设置，不要改到 `reranker_service.py` 里** —— `huggingface_hub` 在自身 import 时就把路径固化了，晚设置等于没设置 |
+| `HF_ENDPOINT` | （留空）                | 留空 = 官方 `huggingface.co`。`hf-mirror.com` 与当前 `huggingface_hub` **不兼容**（走 Xet CDN 会导致元数据校验失败），仅在确认可用时才设置                                                                                                      |
+
+## 4. 初始化数据
+
+```bash
+cd backend
+.venv/Scripts/python.exe seed_data.py
+```
+
+示例数据：3 个用户、8 个位置、22 本图书、8 条规章、11 条知识条目、7 条借阅记录、11 个偏好标签、2 条推荐记录。脚本会同时把知识条目与规章写入 ChromaDB。
+
+> **重要陷阱**：`seed_data.py` 在检测到库中已有图书时会**直接跳过**（打印 `Database already has N books, skipping seed.`），**不会**补做向量化。此时向量库是空的，RAG 检索会返回空结果。请改用管理端重建接口：
+>
+> ```bash
+> TOKEN=$(curl -s -X POST http://127.0.0.1:8000/api/v1/auth/login \
+>   -d 'username=admin&password=123456' | python -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+> curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/regulations/reindex-all
+> curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/knowledge/reindex-all
+> ```
+>
+> 或者（若界面上还没录入过自己的数据）删库重来最省事：
+>
+> ```bash
+> rm -f data/library.db && rm -rf data/chroma_db
+> .venv/Scripts/python.exe seed_data.py
+> ```
+
+### 导入图书馆开放数据（可选）
+
+大赛附件提供 9 份数据集（约 410 万行）。导入后系统才有真实馆藏与真实的分类需求洞察：
+
+```bash
+cd backend
+.venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars --dry-run  # 先看规模，不写库
+.venv/Scripts/python.exe scripts/import_lib_data.py --dataset all
+```
+
+| 数据集       | 产出                                             | 实测规模                   |
+| ------------ | ------------------------------------------------ | -------------------------- |
+| `scholars`   | 特藏「红树学人档案」+ 知识图谱三元组             | 10,417 条 + 约 40 万条关系 |
+| `books`      | 真实馆藏目录（书名/作者/ISBN/**索书号**/记录号） | 453,233 册                 |
+| `borrowings` | 分类级借阅需求洞察                               | 6 条洞察                   |
+| `space`      | 座位 / 研讨室 / 门禁使用洞察                               | 272,551 行 + 6 条洞察                   |
+
+导入后 `library.db` 约 **395 MB**，单次 `books` 导入约 **160 秒**。
+
+> **导入需要 `openpyxl`**（读 `.xlsx`），已在 `requirements.txt` 中。
+> 原始数据放在项目根的 `lib-data/`（约 107 MB，已 gitignore）。
+
+三点必须知道的数据事实：
+
+1. **读者标识是匿名化占位值**：读者数据 56,817 行只有 5,183 个唯一 ID，78.1% 对应多个院系。
+   因此个性化、兴趣图谱、生命周期**无法用这份数据验证**，只能靠真实登录用户。
+2. **借阅数据与馆藏目录的索书号交集仅 0.8%**（不同时期快照）。所以采购缺口只能做
+   **分类级**结论（如「U 交通运输需求 2.64×」），**不能**说某本书需求高。
+3. **导入是幂等的**，重复运行是更新而非重复插入；`--dry-run` 可先确认规模。
+
+## 5. 启动后端
+
+```bash
+cd backend
+.venv/Scripts/python.exe run.py      # Windows
+.venv/bin/python run.py              # Linux / macOS
+```
+
+访问 <http://127.0.0.1:8000/docs>（Swagger，90 个端点，14 个 router）。
+
+启动日志中会打印当前对话 provider，便于确认配置生效：
+
+```
+Chat provider: DeepSeek (deepseek-flash, thinking=disabled)
+```
+
+## 6. 构建并启动前端
 
 ```bash
 cd frontend
-npm install
-npm run dev:host
+npm ci          # 按 package-lock.json 安装（勿用 pnpm）
+npm run build   # 产物在 dist/
+npm run dev     # 开发模式：http://localhost:5173
 ```
 
-**生产模式** (Nginx):
-
-```bash
-cd frontend
-npm install
-npm run build
-# 将 dist/ 目录部署到 Nginx
-# Nginx 配置参考 nginx.conf
-# 配置 Nginx 反向代理 API 到后端 :8000
-```
-
-## Docker 部署
-
-系统已内置完整的生产级 Docker 部署配置，包括前后端分离、Nginx 优化反代、PostgreSQL 数据库支持以及 SearXNG 联网搜索（国内直连优化版）。
-
-**1. 准备环境**
-
-确保服务器已安装 [Docker](https://docs.docker.com/engine/install/) 和 [Docker Compose](https://docs.docker.com/compose/install/)。
-
-**2. 启动服务**
-在项目根目录（包含 `docker-compose.yml` 的目录）执行：
-
-```bash
-docker compose up -d --build
-```
-
-**3. 初始化数据库 (仅首次部署)**
-服务启动后，数据库会自动创建表结构，但不会包含管理员账号等初始数据。你需要在后端容器内运行初始化脚本：
-
-```bash
-docker exec -it library-backend python seed_data.py
-```
-*这将会创建默认账号（如 `admin`/`123456` 等），并将一些测试图书、规章制度等写入数据库及 ChromaDB 向量库中。*
-
-**4. 配置 GPU 加速 (可选)**
-如果宿主机配置了 NVIDIA GPU 且已安装 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)：
-- 打开 `docker-compose.yml`。
-- 取消 `ollama` 服务下 `deploy` 相关的注释，以允许容器调用 GPU。
-- 重启服务：`docker compose up -d`
-
-**5. 访问服务**
-- 访问前端应用：`http://服务器IP:80`
-- API 服务已被 Nginx 代理，后端应用：`http://服务器IP:8000` 依然可用于直接调试。
-- 默认管理员账号：`admin`，密码：`123456`。
-
-## 配置参考
-
-### 环境变量完整列表
-
-| 变量                 | 默认值                    | 生产环境建议                                                              |
-| -------------------- | ------------------------- | ------------------------------------------------------------------------- |
-| `SECRET_KEY`         | (内置)                    | **必须修改** — `python -c "import secrets; print(secrets.token_hex(32))"` |
-| `HOST`               | `127.0.0.1`               | `0.0.0.0` (允许内网访问)                                                  |
-| `PORT`               | `8000`                    | `8000`                                                                    |
-| `DATABASE_URL`       | `sqlite+aiosqlite:///...` | 多用户推荐 PostgreSQL                                                     |
-| `CHECKPOINT_BACKEND` | `sqlite`                  | 多用户推荐 `postgres`                                                     |
-| `OLLAMA_BASE_URL`    | `http://localhost:11434`  | 可以是其他 GPU 服务器地址                                                 |
-| `CHAT_MODEL`         | `qwen3.5:4b`              | 根据 GPU 选择: `qwen3.5:14b` 或 `qwen3.5:32b`                             |
-| `EMBEDDING_MODEL`    | `bge-m3`                  | 不变                                                                      |
-| `LLM_TEMPERATURE`    | `0.7`                     | `0.3` (更确定) ~ `1.0` (更随机)                                           |
-| `CORS_ORIGINS`       | `http://localhost:5173`   | 前端实际地址，用逗号分隔多个                                              |
-| `SEARXNG_BASE_URL`   | 不设置                    | `http://localhost:8080` (部署 SearXNG 后)                                 |
-| `RELOAD`             | `false`                   | 生产环境保持 `false`                                                      |
-| `MAX_UPLOAD_SIZE_MB` | `50`                      | 按需调整                                                                  |
-| `WORKERS`            | `4`                       | 通常设为 CPU 核心数 × 2                                                   |
-
-### Nginx 反向代理配置
-
-```nginx
-server {
-    listen 80;
-    server_name library.campus.edu.cn;  # 替换为实际域名或 IP
-
-    # 前端静态文件
-    root /opt/ai-library/frontend/dist;
-    index index.html;
-
-    # API 代理到后端
-    location /api/ {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-
-        # SSE 长连接支持
-        proxy_buffering off;
-        proxy_cache off;
-        proxy_read_timeout 300s;
-    }
-
-    # 前端 SPA 路由回退
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-}
-```
-
-## 部署场景
-
-### 场景 A: 单机部署 (最简单)
-
-```
-一台服务器运行所有服务
-├── Ollama (CPU 或 GPU)
-├── FastAPI 后端 (1-2 workers)
-├── SQLite 数据库
-└── Nginx 前端
-```
-
-适合: 小型图书馆 (< 50 并发)
-
-### 场景 B: 前后端分离
-
-```
-服务器 A (GPU)         服务器 B
-├── Ollama              ├── FastAPI 后端 (4 workers)
-└── 模型文件            ├── PostgreSQL
-                        ├── Nginx 前端
-                        └── SearXNG (可选)
-```
-
-适合: 中型图书馆 (50-200 并发)
-
-### 场景 C: 高可用集群
-
-```
-负载均衡 (Nginx/HAProxy)
-    ├── FastAPI 实例 1
-    ├── FastAPI 实例 2
-    └── FastAPI 实例 3
-
-PostgreSQL 主从复制
-Ollama 负载均衡 (多 GPU)
-共享存储 (NFS)
-```
-
-适合: 大型图书馆 (> 200 并发)
-
-## 验证部署
+## 7. 验证
 
 ```bash
 # 健康检查
-curl http://服务器IP:8000/api/v1/health
-# 预期: {"status":"ok","service":"AI Library System","version":"0.1.0"}
+curl http://127.0.0.1:8000/api/v1/health
 
-# 登录测试
-curl -X POST http://服务器IP:8000/api/v1/auth/login \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "username=admin&password=123456"
-# 预期: {"access_token":"...","token_type":"bearer","user":{...}}
-
-# 工具注册检查
-curl http://服务器IP:8000/docs  # Swagger 文档
+# 登录
+curl -X POST http://127.0.0.1:8000/api/v1/auth/login \
+  -d 'username=admin&password=123456'
 ```
 
-## 运维
+浏览器打开前端，用 `admin / 123456` 登录，然后：
 
-### 日常管理
+1. 问一个政策类问题，例如「图书超期怎么罚款」——应正常流式输出；
+2. 回答下方应出现 **「参考 N 条来源」**，展开可见条目名、分类、来源与相关度；
+3. 刷新页面后引用仍在（已落库到 `chat_messages.sources`）。
+
+检查向量库是否已填充：
 
 ```bash
-# 查看 Ollama 模型状态
-ollama list
-
-# 查看后端日志
-journalctl -u ai-library -f    # systemd
-# 或 tail -f /var/log/ai-library/app.log
-
-# 重启服务
-sudo systemctl restart ai-library
+cd backend
+.venv/Scripts/python.exe -c "from app.database.chroma import get_chroma_client as g;c=g();print([(x.name,c.get_collection(x.name).count()) for x in c.list_collections()])"
 ```
 
-### systemd 服务文件
+期望 `knowledge_entries` 与 `regulations` 均大于 0。
+
+## 性能调优：RAG 检索延迟
+
+跨编码器重排是检索链路上最慢的一环。实测（CPU）：
+
+| 环节                        | 耗时      |
+| --------------------------- | --------- |
+| 查询嵌入                    | ~0.2 s    |
+| ChromaDB 查询（10+10 候选） | ~0.05 s   |
+| **重排 20 个候选**          | **~32 s** |
+| 重排 8 个候选               | ~12 s     |
+| 重排 4 个候选               | ~6 s      |
+
+也就是说，默认配置下每次检索约 **12 秒**都花在重排上。以下两个变量用于权衡：
+
+| 变量                        | 默认 | 说明                                                                                |
+| --------------------------- | ---- | ----------------------------------------------------------------------------------- |
+| `RAG_RERANK_MAX_CANDIDATES` | `8`  | 送入重排器的候选上限（各 collection 先轮流交错取，再截断）。8 → 约 12 s，4 → 约 6 s |
+| `RAG_RERANK_ENABLED`        | `1`  | 设为 `0` **完全关闭重排**：检索约 0.3 s，仅按向量相似度排序                         |
+
+调低上限只影响排序精度，实测把 20 降到 8 后，Top-5 结果完全一致。
+
+## 环境变量参考
+
+完整清单见 [`backend/.env.example`](backend/.env.example)。
+
+| 变量                             | 默认值                                        | 说明                                                                                                        |
+| -------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `HOST` / `PORT`                  | `127.0.0.1` / `8000`                          | 监听地址与端口                                                                                              |
+| `RELOAD`                         | 空（关闭）                                    | `True` 开启热重载（仅开发）                                                                                 |
+| `SECRET_KEY`                     | 空 → 自动生成                                 | 留空时生成并写入 `data/.secret_key`；**生产必须显式设置**                                                   |
+| `DATABASE_URL`                   | 留空 → `<backend>/data/library.db`（**绝对路径**）         | **仅支持 SQLite**；其他方言启动即报错。**不要手写成相对路径** —— 那样库文件会随 cwd 变化                                                                       |
+| `LLM_PROVIDER`                   | `deepseek`                                    | `deepseek` 或 `ollama`                                                                                      |
+| `DEEPSEEK_API_KEY`               | 空                                            | 对话与文档精炼的 Key，**只在服务端读取，绝不从浏览器传入**                                                  |
+| `DEEPSEEK_MODEL`                 | `deepseek-flash`                              | 旧的 `deepseek-v4-flash` 为已退役别名                                                                       |
+| `DEEPSEEK_THINKING`              | `disabled`                                    | 思考模式。开启会使 `temperature` 失效，且带 tools 的请求必须逐轮回传 `reasoning_content`，否则 API 返回 400 |
+| `REFINE_PROVIDER`                | `deepseek`                                    | 文档精炼 provider；`ollama` 超过 60000 字符会拒绝处理                                                       |
+| `OLLAMA_BASE_URL`                | `http://localhost:11434`                      | Ollama 地址（嵌入始终用它）                                                                                 |
+| `EMBEDDING_MODEL`                | `bge-m3`                                      | 本地嵌入模型                                                                                                |
+| `CHAT_MODEL`                     | `qwen3.5:4b`                                  | 仅 `LLM_PROVIDER=ollama` 时的对话模型                                                                       |
+| `RERANKER_MODEL`                 | `BAAI/bge-reranker-v2-m3`                     | 重排模型（始终本地）                                                                                        |
+| `RAG_RERANK_ENABLED`             | `1`                                           | `0` 关闭重排                                                                                                |
+| `RAG_RERANK_MAX_CANDIDATES`      | `8`                                           | 重排候选上限                                                                                                |
+| `RAG_TOP_K` / `RAG_RERANK_TOP_K` | `10` / `5`                                    | 各 collection 召回数 / 最终保留数                                                                           |
+| `HF_HOME`                        | `backend/data/hf_cache`                       | 重排模型缓存目录（约 2 GB，**备份请排除**）                                                                 |
+| `HF_ENDPOINT`                    | 空                                            | 默认官方 huggingface.co                                                                                     |
+| `RERANKER_WAIT_SECONDS`          | `10.0`                                        | 重排未就绪时单次检索最多等待秒数（超时退化为相似度排序）                                                    |
+| `RERANKER_RETRY_COOLDOWN`        | `300.0`                                       | 加载失败后的重试冷却，避免每次请求都重试下载                                                                |
+| `BOOK_DATA_SOURCE`               | `db`                                          | `db` 本地库 / `online` 真实 OPAC                                                                            |
+| `CATALOG_API_BASE`               | `http://catalog.xujc.com`                     | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                                                    |
+| `SEARCH_PROVIDER`                | `bocha`                                       | `bocha` / `baidu` / `searxng` / `none`                                                                      |
+| `BOCHA_API_KEY`                  | 空                                            | 博查搜索 Key                                                                                                |
+| `BAIDU_API_KEY`                  | 空                                            | 百度千帆 Key（免费额度 100 次/天）                                                                          |
+| `SEARXNG_BASE_URL`               | `http://localhost:8080`                       | 仅 `SEARCH_PROVIDER=searxng` 时需要（需自建）                                                               |
+| `CORS_ORIGINS`                   | `http://localhost:5173,http://127.0.0.1:5173` | 前端跨域来源                                                                                                |
+| `MAX_UPLOAD_SIZE_MB`             | `50`                                          | 上传大小上限                                                                                                |
+
+## 联网搜索 provider 对比
+
+| Provider  | 免费额度             | 申请地址                               |
+| --------- | -------------------- | -------------------------------------- |
+| `bocha`   | 1000 次 / 3 个月试用 | <https://open.bochaai.com/>            |
+| `baidu`   | 100 次 / 天          | <https://cloud.baidu.com/doc/qianfan/> |
+| `searxng` | 自建免费             | 需自行部署，非必需                     |
+
+未配置凭据时，联网搜索工具会返回明确提示，**不会抛异常或静默失败**。
+
+## Nginx 反向代理（可选）
+
+示例配置见 [`frontend/nginx.example.conf`](frontend/nginx.example.conf)（代理到 `127.0.0.1:8000`）。
+
+关键点：
+
+- 静态站点指向 `frontend/dist`；
+- `/api` 反代到后端 `127.0.0.1:8000`；
+- **SSE 必须关闭缓冲**：`proxy_buffering off;`、`proxy_read_timeout 3600s;`（否则流式回答会一次性吐出）。
+
+## systemd 服务（Linux）
 
 ```ini
-# /etc/systemd/system/ai-library.service
 [Unit]
 Description=AI Library Backend
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
-User=www-data
+User=ailibrary
 WorkingDirectory=/opt/ai-library/backend
-EnvironmentFile=/opt/ai-library/.env
-ExecStart=/opt/ai-library/.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
+EnvironmentFile=/opt/ai-library/backend/.env
+ExecStart=/opt/ai-library/backend/.venv/bin/python run.py
 Restart=always
 RestartSec=5
 
@@ -300,27 +333,55 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-### 备份
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now ai-library
+sudo journalctl -u ai-library -f
+```
+
+> 建议**单进程**运行。SQLite 是单写者，ChromaDB 是嵌入式持久化客户端，多 worker 会互相争用同一批文件。需要更高并发时应先把 SQLite 换成客户端/服务端数据库，而不是简单加 worker。
+
+## 备份
+
+| 内容                          | 是否备份 | 说明                                                     |
+| ----------------------------- | -------- | -------------------------------------------------------- |
+| `backend/data/library.db`     | ✅       | 全部业务数据。**导入开放数据后约 395 MB**（45 万册馆藏） |
+| `backend/data/chroma_db/`     | ✅       | 向量索引（丢了可重建，但重建需重跑嵌入）                 |
+| `backend/data/.secret_key`    | ✅       | 不备份会导致所有 JWT 失效                                |
+| `backend/uploads/`            | ✅       | 上传的原始 PDF                                           |
+| `backend/data/checkpoints.db` | ❌       | 会话短时状态，每轮对话结束即清理，可不备                 |
+| `backend/data/hf_cache/`      | ❌       | 约 2 GB 模型缓存，可重新下载                             |
 
 ```bash
-# 数据库备份 (SQLite)
-cp backend/data/library.db "backup/library_$(date +%Y%m%d).db"
-cp backend/data/checkpoints.db "backup/checkpoints_$(date +%Y%m%d).db"
-
-# ChromaDB 备份
-cp -r backend/data/chroma_db "backup/chroma_$(date +%Y%m%d)/"
-
-# 上传文件备份
-cp -r backend/uploads "backup/uploads_$(date +%Y%m%d)/"
+tar czf backup-$(date +%F).tar.gz \
+  backend/data/library.db backend/data/chroma_db \
+  backend/data/.secret_key backend/uploads
 ```
 
 ## 故障排查
 
-| 症状       | 可能原因        | 解决                               |
-| ---------- | --------------- | ---------------------------------- |
-| 聊天无响应 | Ollama 未启动   | `ollama serve` 或检查 systemd 服务 |
-| 搜索结果少 | 嵌入模型未拉取  | `ollama pull bge-m3`               |
-| SSE 流中断 | Nginx 超时      | 增加 `proxy_read_timeout`          |
-| 内存不足   | 模型太大        | 换用 `qwen3.5:4b` 或增加 swap      |
-| 数据库锁   | SQLite 多写冲突 | 迁移到 PostgreSQL                  |
-| JWT 过期   | Token 7天失效   | 重新登录获取新 token               |
+| 现象                                                                | 原因                                                                     | 处理                                                                                                                                             |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 首次对话报 `DEEPSEEK_API_KEY is not set`                            | 未配置 Key                                                               | 在 `backend/.env` 填 Key，或设 `LLM_PROVIDER=ollama`                                                                                             |
+| 对话报 400 / 工具调用失败                                           | 思考模式下 `reasoning_content` 未回传                                    | 保持 `DEEPSEEK_THINKING=disabled`（默认）                                                                                                        |
+| 向量化日志出现 `failed to vectorize ... (status code: 503)`         | Ollama 未启动或模型未拉全                                                | 启动 Ollama，`ollama pull bge-m3`，然后重跑 reindex                                                                                              |
+| RAG 检索返回空                                                      | 向量库为空（seed 被跳过）                                                | 见「初始化数据」的陷阱说明，用 reindex 接口重建                                                                                                  |
+| 日志 `Failed to load reranker model`                                | 重排模型未下载或下载中                                                   | 属正常降级；等待后台下载完成，或 `pull_models.py --reranker-only`                                                                                |
+| 每次 RAG 检索花 10 秒以上                                           | 重排是 CPU 上最慢的一环                                                  | 调低 `RAG_RERANK_MAX_CANDIDATES`，或设 `RAG_RERANK_ENABLED=0`                                                                                    |
+| 重排报 `WinError 5 拒绝访问`，且日志路径含 `.cache\huggingface`     | `HF_HOME` 设置得太晚 —— `huggingface_hub` 在自身 import 时已固化缓存路径 | 确认 `HF_HOME` 在 `app/config.py` 中设置（而非 `reranker_service.py`）。`HF_HOME=backend/data/hf_cache` 且该目录已含约 2.2 GB 模型时，重启即恢复 |
+| 重排下载报 `Distant resource does not seem to be on huggingface.co` | 使用了 hf-mirror 镜像                                                    | 清空 `HF_ENDPOINT`，改走官方域名                                                                                                                 |
+| 前端 404 / 接口跨域                                                 | Nginx 或 CORS 配置                                                       | 检查反向代理 `/api` 与 `CORS_ORIGINS`                                                                                                            |
+| 流式回答一次性全出                                                  | 代理缓冲未关闭                                                           | 加 `proxy_buffering off;`                                                                                                                        |
+| 多个无关接口同时 500，日志 `database is locked`，连登录都失败       | 某个写操作长时间持有事务（历史上是馆藏分析把整张 `books` 表读进内存）    | 连接已设 `journal_mode=WAL` 与 `busy_timeout=15000`，写者不再阻塞读者。若仍复现，检查是否有新的全表扫描/长事务，而不是调大超时                   |
+
+## 开发与测试
+
+```bash
+cd backend
+.venv/Scripts/python.exe -m pytest -q                  # 376 个测试，全部离线
+.venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
+.venv/Scripts/python.exe -m ruff format --check        # 格式检查
+
+cd ../frontend
+npm run format:check
+```

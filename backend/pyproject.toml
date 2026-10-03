@@ -3,9 +3,17 @@ name = "ai-library-backend"
 version = "0.1.0"
 requires-python = ">=3.12"
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+# Keep pytest from picking up the vendored/third-party trees.
+norecursedirs = [".venv", "data", "uploads", "log", "__pycache__"]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 110
+# Bare `ruff check` / `ruff format` cover the application and the test suite.
+src = ["app", "tests"]
 
 [tool.ruff.lint]
 select = [
@@ -39,7 +47,11 @@ exclude = [
 [tool.ruff.lint.isort]
 known-first-party = ["app"]
 force-single-line = false
-lines-after-imports = 1
+# Must be 2 to stay compatible with the formatter (PEP 8 / black style puts two
+# blank lines before a top-level class or function). With 1, `ruff check` and
+# `ruff format` disagreed about every file that declares a class right after its
+# imports, so `ruff check` could never pass on this codebase.
+lines-after-imports = 2
 
 [tool.ruff.lint.pep8-naming]
 classmethod-decorators = ["classmethod"]

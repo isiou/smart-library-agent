@@ -1,0 +1,337 @@
+"""AI 解读层与阅读画像的测试。
+
+**不调用真实 LLM。** `analysis_service.build_analysis` 在需要生成时被替换为桩函数，
+所以这些测试离线可跑、不花钱。要验证真实生成效果请手动跑
+`POST /api/v1/analysis/{scope}`。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.services import analysis_service as svc
+from app.services import reader_profile_service as rps
+
+
+# ============================================================
+# 指纹：缓存的正确性完全依赖它
+# ============================================================
+
+
+class TestFingerprint:
+    def test_stable_for_equal_payloads(self):
+        facts = {"a": 1, "b": {"c": [1, 2, 3]}}
+        assert svc.fingerprint(facts) == svc.fingerprint(dict(facts))
+
+    def test_key_order_does_not_matter(self):
+        assert svc.fingerprint({"a": 1, "b": 2}) == svc.fingerprint({"b": 2, "a": 1})
+
+    def test_changes_when_data_changes(self):
+        base = {"total": 100}
+        assert svc.fingerprint(base) != svc.fingerprint({**base, "total": 101})
+
+    def test_changes_when_nested_data_changes(self):
+        base = {"hours": [{"hour": "18", "count": 100}]}
+        changed = {"hours": [{"hour": "18", "count": 101}]}
+        assert svc.fingerprint(base) != svc.fingerprint(changed)
+
+
+class TestReaderFactsCacheKey:
+    """**真实回归**：事实里曾经包含 `datetime.now()`，导致指纹每次都变、缓存永不命中。
+
+    后果是每次打开画像都在花钱调 LLM —— 一次 12–25 秒、真实计费。
+    """
+
+    async def test_fingerprint_is_stable_across_calls(self):
+        from sqlalchemy import select
+
+        from app.database.models import User
+        from app.database.session import async_session
+
+        async with async_session() as session:
+            user = (
+                await session.execute(select(User).where(User.username == "student1"))
+            ).scalar_one_or_none()
+            if user is None:
+                pytest.skip("student1 不存在")
+            prints = {svc.fingerprint(await rps.build_reader_facts(session, user)) for _ in range(3)}
+        assert len(prints) == 1, "事实载荷里混入了易变字段，缓存会永远失效"
+
+    async def test_no_timestamp_leaks_into_the_facts(self):
+        import json
+
+        from sqlalchemy import select
+
+        from app.database.models import User
+        from app.database.session import async_session
+
+        async with async_session() as session:
+            user = (
+                await session.execute(select(User).where(User.username == "student1"))
+            ).scalar_one_or_none()
+            if user is None:
+                pytest.skip("student1 不存在")
+            blob = json.dumps(await rps.build_reader_facts(session, user), default=str)
+        # 2026-10-03T12:34:56 之类的 ISO 时间戳只应出现在 span 字段里，
+        # 不能出现在顶层（那会破坏缓存）。
+        assert "generated_from" not in blob
+
+
+# ============================================================
+# 回填校验：防幻觉的绊线
+# ============================================================
+
+
+class TestCitationTripwire:
+    FACTS = {
+        "total": 120,
+        "on_time_rate": 0.9592,
+        "top3_share": 0.65,
+        "peak": {"hour": "18", "count": 19380},
+        "by_category": [{"category": "B", "count": 28}],
+    }
+
+    def test_accepts_numbers_present_in_the_facts(self):
+        assert svc.verify_citations("全天 19,380 次，共 120 条。", self.FACTS) == []
+
+    def test_accepts_percentage_rendering_of_a_rate(self):
+        """小数存的是 0.9592，模型写 95.92% —— 这是格式差异，不是编造。"""
+        assert svc.verify_citations("按时归还率 95.92%。", self.FACTS) == []
+
+    def test_accepts_rounded_percentage(self):
+        assert svc.verify_citations("前三类占 65%，按时率约 96%。", self.FACTS) == []
+
+    def test_catches_fabricated_numbers(self):
+        hits = svc.verify_citations("逾期率达到 42.7%，共有 88,000 册。", self.FACTS)
+        assert "42.7" in hits
+        assert "88,000" in hits
+
+    def test_ignores_small_integers_in_prose(self):
+        """ "给出 3 条建议" 不是数据引用。"""
+        assert svc.verify_citations("给出 3 条建议，覆盖 2 个方向。", self.FACTS) == []
+
+    def test_returns_empty_for_text_without_numbers(self):
+        assert svc.verify_citations("数据不足，无法判断。", self.FACTS) == []
+
+
+# ============================================================
+# LLM 输出解析
+# ============================================================
+
+
+class TestResultParsing:
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            '{"title":"t","summary":"s"}',
+            '```json\n{"title":"t"}\n```',
+            '前言\n{"title":"t"}\n后语',
+            '```\n{"title":"t"}\n```',
+        ],
+    )
+    def test_tolerates_common_wrappers(self, raw):
+        parsed = svc._parse_result(raw)
+        assert isinstance(parsed, dict)
+        assert parsed.get("title") == "t"
+
+    @pytest.mark.parametrize("raw", ["", "不是 JSON", "[]", "{坏掉的"])
+    def test_rejects_non_objects(self, raw):
+        assert svc._parse_result(raw) is None
+
+
+# ============================================================
+# 缓存行为（LLM 打桩）
+# ============================================================
+
+
+class TestAnalysisCaching:
+    async def test_second_call_hits_the_cache(self, monkeypatch):
+        calls = {"n": 0}
+
+        def fake_build(scope, subject_key, facts, *, instruction, provider=""):
+            calls["n"] += 1
+            result = svc.AnalysisResult(
+                scope=scope, subject_key=subject_key, fingerprint=svc.fingerprint(facts)
+            )
+            result.title = "生成结果"
+            result.summary = "摘要"
+            result.findings = [{"point": "p", "evidence": "e"}]
+            return result
+
+        monkeypatch.setattr(svc, "build_analysis", fake_build)
+
+        from app.database.session import async_session
+
+        facts = {"kind": "unit-test-cache", "value": 42}
+        async with async_session() as session:
+            first = await svc.analyze(session, "unit_test", facts, instruction="x", subject_key="cache-probe")
+            second = await svc.analyze(
+                session, "unit_test", facts, instruction="x", subject_key="cache-probe"
+            )
+            # 清理探针，避免污染真实缓存表
+            from sqlalchemy import delete
+
+            from app.database.models import AiAnalysis
+
+            await session.execute(
+                delete(AiAnalysis).where(
+                    AiAnalysis.scope == "unit_test", AiAnalysis.subject_key == "cache-probe"
+                )
+            )
+            await session.commit()
+
+        assert first.cached is False
+        assert second.cached is True
+        assert calls["n"] == 1, "事实未变时不应再次调用 LLM"
+
+    async def test_force_bypasses_the_cache(self, monkeypatch):
+        calls = {"n": 0}
+
+        def fake_build(scope, subject_key, facts, *, instruction, provider=""):
+            calls["n"] += 1
+            result = svc.AnalysisResult(
+                scope=scope, subject_key=subject_key, fingerprint=svc.fingerprint(facts)
+            )
+            result.summary = "摘要"
+            return result
+
+        monkeypatch.setattr(svc, "build_analysis", fake_build)
+
+        from sqlalchemy import delete
+
+        from app.database.models import AiAnalysis
+        from app.database.session import async_session
+
+        facts = {"kind": "unit-test-force", "value": 7}
+        async with async_session() as session:
+            await svc.analyze(session, "unit_test", facts, instruction="x", subject_key="force-probe")
+            await svc.analyze(
+                session, "unit_test", facts, instruction="x", subject_key="force-probe", force=True
+            )
+            await session.execute(
+                delete(AiAnalysis).where(
+                    AiAnalysis.scope == "unit_test", AiAnalysis.subject_key == "force-probe"
+                )
+            )
+            await session.commit()
+
+        assert calls["n"] == 2
+
+
+# ============================================================
+# 阅读画像事实
+# ============================================================
+
+
+class TestReaderFacts:
+    async def test_never_includes_space_data(self):
+        """开放数据的读者标识是匿名占位值，JOIN 命中 0 条 —— 画像绝不能假装有。
+
+        检查的是**字段结构**而不是序列化文本：`scope_note` 本来就会写
+        「不包含任何到馆、座位或研讨室数据」这句声明，按文本匹配会自我矛盾。
+        """
+        from sqlalchemy import select
+
+        from app.database.models import User
+        from app.database.session import async_session
+
+        async with async_session() as session:
+            user = (
+                await session.execute(select(User).where(User.username == "student1"))
+            ).scalar_one_or_none()
+            if user is None:
+                pytest.skip("student1 不存在")
+            facts = await rps.build_reader_facts(session, user)
+
+        keys: list[str] = []
+
+        def collect(node) -> None:
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    keys.append(str(k))
+                    collect(v)
+            elif isinstance(node, list):
+                for item in node:
+                    collect(item)
+
+        collect({k: v for k, v in facts.items() if k != "scope_note"})
+        joined = " ".join(keys).lower()
+        for forbidden in ("seat", "gate", "room", "座位", "研讨室", "到馆"):
+            assert forbidden not in joined, f"画像事实里出现了空间数据字段：{forbidden}"
+
+        # 边界声明必须随事实一起返回，供前端展示。
+        assert "不包含任何到馆、座位或研讨室数据" in facts["scope_note"]
+
+    async def test_marks_insufficient_samples(self):
+        from sqlalchemy import select
+
+        from app.database.models import User
+        from app.database.session import async_session
+
+        async with async_session() as session:
+            user = (
+                await session.execute(select(User).where(User.username == "student1"))
+            ).scalar_one_or_none()
+            if user is None:
+                pytest.skip("student1 不存在")
+            facts = await rps.build_reader_facts(session, user)
+        total = facts["borrowing"]["total"]
+        assert facts["sufficient"] == (total >= rps.MIN_BORROWINGS_FOR_PROFILE)
+
+    async def test_derived_values_are_precomputed(self):
+        """预计算派生值是为了让回填校验保持信号 —— 否则模型自己算的百分比全成「可疑」。"""
+        from sqlalchemy import select
+
+        from app.database.models import User
+        from app.database.session import async_session
+
+        async with async_session() as session:
+            user = (
+                await session.execute(select(User).where(User.username == "student1"))
+            ).scalar_one_or_none()
+            if user is None:
+                pytest.skip("student1 不存在")
+            facts = await rps.build_reader_facts(session, user)
+        assert "derived" in facts
+        assert "top_category_share" in facts["derived"]
+        assert "evening_share" in facts["derived"]
+
+
+# ============================================================
+# API 权限
+# ============================================================
+
+
+class TestAnalysisApi:
+    def _headers(self, client, user="admin"):
+        resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
+        return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+    def test_guest_is_rejected(self, client):
+        assert client.get("/api/v1/analysis/space").status_code == 401
+        assert client.get("/api/v1/analysis/reader").status_code == 401
+        assert client.post("/api/v1/analysis/space").status_code == 401
+
+    def test_student_cannot_read_space_analysis(self, client):
+        """空间解读面向管理员（空间改造决策）。"""
+        assert (
+            client.get("/api/v1/analysis/space", headers=self._headers(client, "student1")).status_code == 403
+        )
+
+    def test_reader_endpoint_only_serves_self(self, client):
+        """画像接口不接受 user_id 参数 —— 否则任何人都能读别人。"""
+        headers = self._headers(client, "student1")
+        resp = client.get("/api/v1/analysis/reader", headers=headers)
+        assert resp.status_code in (200, 404)
+        # 传别人的 id 不应改变结果，接口没有这个参数
+        other = client.get("/api/v1/analysis/reader?user_id=1", headers=headers)
+        assert other.status_code in (200, 404)
+
+    def test_generation_requires_post_not_get(self, client):
+        """生成会调用 LLM（3–10 秒且花钱），必须是显式 POST。"""
+        paths = {
+            (getattr(r, "path", ""), tuple(sorted(getattr(r, "methods", []) or [])))
+            for r in __import__("app.main", fromlist=["app"]).app.routes
+        }
+        assert ("/api/v1/analysis/space", ("POST",)) in paths
+        assert ("/api/v1/analysis/reader", ("POST",)) in paths

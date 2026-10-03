@@ -1,7 +1,9 @@
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
@@ -25,6 +27,7 @@ from app.schemas.admin import (
 )
 from app.utils.auth import get_password_hash, require_admin
 
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -33,25 +36,15 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 
 @router.get("/stats")
-async def get_stats(
-    session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)
-):
+async def get_stats(session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)):
     total_books = (await session.execute(select(func.count(Book.id)))).scalar()
-    total_regulations = (
-        await session.execute(select(func.count(Regulation.id)))
-    ).scalar()
-    total_knowledge = (
-        await session.execute(select(func.count(KnowledgeEntry.id)))
-    ).scalar()
-    total_sessions = (
-        await session.execute(select(func.count(ChatSession.id)))
-    ).scalar()
+    total_regulations = (await session.execute(select(func.count(Regulation.id)))).scalar()
+    total_knowledge = (await session.execute(select(func.count(KnowledgeEntry.id)))).scalar()
+    total_sessions = (await session.execute(select(func.count(ChatSession.id)))).scalar()
     total_users = (await session.execute(select(func.count(User.id)))).scalar()
     active_borrowing = (
         await session.execute(
-            select(func.count(BorrowingRecord.id)).where(
-                BorrowingRecord.status == "borrowed"
-            )
+            select(func.count(BorrowingRecord.id)).where(BorrowingRecord.status == "borrowed")
         )
     ).scalar()
 
@@ -105,7 +98,11 @@ async def update_book(
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
-    for k, v in body.model_dump(exclude_unset=True).items():
+    # exclude_none: an explicit JSON null used to be written through and blew up
+    # as a NOT NULL IntegrityError (500) or a response-validation error. Treat
+    # null as "leave unchanged", matching regulations.py / knowledge.py which
+    # already guard with `if body.x is not None`.
+    for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
         setattr(book, k, v)
     await session.commit()
     await session.refresh(book)
@@ -122,6 +119,19 @@ async def delete_book(
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
+
+    # Refuse rather than letting the foreign key fail as a 500.
+    borrowed = (
+        await session.execute(
+            select(func.count(BorrowingRecord.id)).where(BorrowingRecord.book_id == book_id)
+        )
+    ).scalar() or 0
+    if borrowed:
+        raise HTTPException(
+            status_code=409,
+            detail=f"该图书有 {borrowed} 条借阅记录，无法删除。请先处理借阅记录。",
+        )
+
     await session.delete(book)
     await session.commit()
     return {"deleted": True}
@@ -137,9 +147,7 @@ async def list_users(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    result = await session.execute(
-        select(User).order_by(User.id).offset((page - 1) * size).limit(size)
-    )
+    result = await session.execute(select(User).order_by(User.id).offset((page - 1) * size).limit(size))
     return result.scalars().all()
 
 
@@ -157,7 +165,7 @@ async def create_user(
 
     user = User(
         username=body.username,
-        password_hash=get_password_hash(body.password),
+        password_hash=await asyncio.to_thread(get_password_hash, body.password),
         full_name=body.full_name,
         role=body.role,
         department=body.department,
@@ -165,7 +173,13 @@ async def create_user(
         grade=body.grade,
     )
     session.add(user)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        # Lost a race against a concurrent create (the pre-check above cannot be
+        # atomic). Report the intended 409 instead of a 500.
+        await session.rollback()
+        raise HTTPException(status_code=409, detail="Username already exists") from exc
     await session.refresh(user)
     return user
 
@@ -181,7 +195,7 @@ async def update_user(
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    for k, v in body.model_dump(exclude_unset=True).items():
+    for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
         setattr(user, k, v)
     await session.commit()
     await session.refresh(user)
@@ -199,7 +213,7 @@ async def reset_user_password(
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    user.password_hash = get_password_hash(body.new_password)
+    user.password_hash = await asyncio.to_thread(get_password_hash, body.new_password)
     await session.commit()
     return {"status": "password_reset"}
 
@@ -251,9 +265,7 @@ async def return_book(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    result = await session.execute(
-        select(BorrowingRecord).where(BorrowingRecord.id == record_id)
-    )
+    result = await session.execute(select(BorrowingRecord).where(BorrowingRecord.id == record_id))
     record = result.scalar_one_or_none()
     if not record:
         raise HTTPException(status_code=404, detail="Record not found")
@@ -262,11 +274,31 @@ async def return_book(
 
     from datetime import UTC, datetime
 
+    # Lateness is judged in UTC against a naive local Date column, which can score
+    # a return made late in the local evening as on-time (or vice versa).
     now = datetime.now(UTC)
     record.returned_at = now
     if record.due_date and now.date() > record.due_date:
         record.status = "returned_late"
     else:
         record.status = "returned"
+
+    # Also free the book. Nothing anywhere reset Book.status, so a returned book
+    # stayed "borrowed" forever and GET /books/{id} kept reporting it unavailable.
+    book = (await session.execute(select(Book).where(Book.id == record.book_id))).scalar_one_or_none()
+    if book is not None:
+        # Only clear it if no other open borrowing still references this book.
+        still_out = (
+            await session.execute(
+                select(func.count(BorrowingRecord.id)).where(
+                    BorrowingRecord.book_id == record.book_id,
+                    BorrowingRecord.id != record.id,
+                    BorrowingRecord.status == "borrowed",
+                )
+            )
+        ).scalar() or 0
+        if not still_out:
+            book.status = "available"
+
     await session.commit()
-    return {"status": record.status, "record_id": record_id}
+    return {"status": record.status, "record_id": record_id, "book_status": book.status if book else None}

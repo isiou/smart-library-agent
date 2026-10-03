@@ -6,6 +6,7 @@ import { useAuthStore } from '../stores/auth'
 import MessageList from '../components/chat/MessageList.vue'
 import ChatInput from '../components/chat/ChatInput.vue'
 import MemoryPanel from '../components/chat/MemoryPanel.vue'
+import PersonaLifecycleBar from '../components/chat/PersonaLifecycleBar.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 
@@ -22,6 +23,7 @@ const {
   currentStep,
   sessions,
   keepContext,
+  persona,
   error,
 } = storeToRefs(store)
 
@@ -38,11 +40,20 @@ onMounted(async () => {
   }
 })
 
-// When auth state changes (login/logout), reload sessions to reflect new identity
+// Remember the chosen persona across reloads; the store reads it back at init.
+watch(persona, (value) => {
+  if (value) localStorage.setItem('chat_persona', value)
+  else localStorage.removeItem('chat_persona')
+})
+
+// When auth state changes (login/logout), reset local state and reload the
+// sessions that belong to the new identity. Deliberately local-only: calling the
+// API-backed deleteAllSessions() here deleted the account's whole history on
+// every sign-in.
 watch(
   () => authStore.isAuthenticated,
   async () => {
-    store.deleteAllSessions()
+    store.clearLocalSessions()
     try {
       await store.loadSessions()
     } catch {
@@ -126,6 +137,7 @@ async function handleClearAllConfirm() {
           }}
         </span>
         <div class="header-actions">
+          <PersonaLifecycleBar v-model="persona" />
           <label class="context-toggle" title="保留跨轮对话上下文">
             <span class="toggle-label">上下文</span>
             <input type="checkbox" :checked="keepContext" @change="toggleContext" />

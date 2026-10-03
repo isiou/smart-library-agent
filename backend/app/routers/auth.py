@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
@@ -7,6 +9,7 @@ from app.database.models import User
 from app.database.session import get_session
 from app.utils.auth import create_access_token, verify_password
 
+
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
@@ -15,11 +18,15 @@ async def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     session: AsyncSession = Depends(get_session),
 ):
-    result = await session.execute(
-        select(User).where(User.username == form_data.username)
-    )
+    result = await session.execute(select(User).where(User.username == form_data.username))
     user = result.scalar_one_or_none()
-    if not user or not verify_password(form_data.password, user.password_hash):
+
+    # bcrypt is deliberately slow (~50-250ms). Off-load it so a login cannot
+    # stall the event loop for every other request.
+    password_ok = user is not None and await asyncio.to_thread(
+        verify_password, form_data.password, user.password_hash
+    )
+    if not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",

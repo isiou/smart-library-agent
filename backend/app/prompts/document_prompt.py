@@ -60,8 +60,3 @@ JSON_ENTRIES_PROMPT = (
     "- JSON格式严格正确（双引号、逗号、括号必须配对）。\n"
     "- 如果文档只有一个主题，返回包含一个元素的数组。"
 )
-
-# -- Backward compatibility aliases --
-
-REFINE_PROMPT = REFINE_PROMPTS["default"]
-DEEPSEEK_JSON_PROMPT = JSON_ENTRIES_PROMPT

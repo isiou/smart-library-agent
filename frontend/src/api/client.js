@@ -1,5 +1,6 @@
 import axios from 'axios'
 import config from '../config'
+import { handleUnauthorized } from './session'
 
 const client = axios.create({
   baseURL: config.apiBaseUrl,
@@ -20,11 +21,10 @@ client.interceptors.response.use(
   async (error) => {
     const { config: reqConfig } = error
     if (error.response?.status === 401) {
-      localStorage.removeItem('auth_token')
-      localStorage.removeItem('auth_user')
-      import('../router').then(({ default: router }) => {
-        router.push('/login')
-      })
+      // Clears storage AND resyncs the auth store + opens the login prompt.
+      // Doing only the former left the UI looking signed in while every request
+      // silently failed.
+      await handleUnauthorized()
     } else if (reqConfig) {
       const status = error.response?.status
       const isNetworkOrServerError = !error.response || status >= 500 || status === 429

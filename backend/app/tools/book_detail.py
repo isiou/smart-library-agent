@@ -2,9 +2,13 @@ from langchain_core.tools import tool
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
-from app.config import BOOK_DATA_SOURCE, escape_like
 from app.database.models import Book
 from app.database.session import async_session
+from app.tools.common import format_location, is_online_mode, like_pattern, status_label
+
+
+# How many "author's other works" / "same category" suggestions to append.
+_MAX_SUGGESTIONS = 3
 
 
 @tool
@@ -16,18 +20,16 @@ async def get_book_detail(title: str) -> str:
     重要指令：遇到书名含有特殊标点时如《三体Ⅱ·黑暗森林》时，为了提高命中率请剔除特殊标点转为空格再查询，如传入“三体 黑暗森林”。
     如果在尝试后仍未找到相关图书，请不要再尝试过度分割书名（如“三体 Ⅱ 黑暗森林”），过多分割会导致查询结果为空。
     """
-
-    if BOOK_DATA_SOURCE == "online":
+    if is_online_mode():
         from app.services.catalog_service import CatalogService
 
         return await CatalogService.get_detail(title)
 
     async with async_session() as session:
-        # 1. Find the book (exact or close match)
         stmt = (
             select(Book)
             .options(joinedload(Book.location))
-            .where(Book.title.like(f"%{escape_like(title)}%", escape="\\"))
+            .where(Book.title.like(like_pattern(title), escape="\\"))
             .limit(1)
         )
         result = await session.execute(stmt)
@@ -35,62 +37,45 @@ async def get_book_detail(title: str) -> str:
         if not book:
             return f"未找到《{title}》的详细信息"
 
-        parts: list[str] = []
-
-        # Full book info
-        loc_str = (
-            f"{book.location.floor}F {book.location.section}区 {book.location.shelf}号书架"
-            if book.location
-            else "未录入"
-        )
-        status_label = {
-            "available": "可借",
-            "borrowed": "已借出",
-            "reserved": "已预约",
-        }.get(book.status, book.status)
-        parts.append(
+        parts: list[str] = [
             f"《{book.title}》\n"
             f"  作者: {book.author or '未知'} | 出版社: {book.publisher or '未知'}\n"
-            f"  ISBN: {book.isbn or 'N/A'} | 分类: {book.category or '未分类'}\n"
-            f"  位置: {loc_str} | 状态: {status_label}\n"
+            f"  索书号: {book.call_no or 'N/A'} | 分类: {book.category or '未分类'}\n"
+            f"  位置: {format_location(book.location, book.call_no)} | 状态: {status_label(book.status)}\n"
             f"  简介: {book.description or '暂无简介'}"
-        )
+        ]
 
-        # 2. Author's other books
+        # Author's other works
         if book.author:
-            other_author = await session.execute(
-                select(Book.title, Book.category)
-                .where(Book.author == book.author, Book.id != book.id)
-                .limit(3)
-            )
-            author_books = other_author.all()
-            if author_books:
-                books_str = ", ".join(f"《{b.title}》" for b in author_books)
-                parts.append(f"\n该作者的其他馆藏: {books_str}")
+            others = (
+                await session.execute(
+                    select(Book.title)
+                    .where(Book.author == book.author, Book.id != book.id)
+                    .limit(_MAX_SUGGESTIONS)
+                )
+            ).all()
+            if others:
+                parts.append("\n该作者的其他馆藏: " + ", ".join(f"《{b.title}》" for b in others))
 
-        # 3. Same category books
+        # Same-category suggestions
         if book.category:
-            cat_books_result = await session.execute(
-                select(Book.title, Book.author, Book.status)
-                .where(Book.category == book.category, Book.id != book.id)
-                .order_by(func.random())
-                .limit(3)
-            )
-            cat_books = cat_books_result.all()
-            if cat_books:
+            same_category = (
+                await session.execute(
+                    select(Book.title, Book.author, Book.status)
+                    .where(Book.category == book.category, Book.id != book.id)
+                    .order_by(func.random())
+                    .limit(_MAX_SUGGESTIONS)
+                )
+            ).all()
+            if same_category:
                 lines = [f"\n同类图书推荐 ({book.category}):"]
-                for cb in cat_books:
-                    s = {
-                        "available": "可借",
-                        "borrowed": "已借出",
-                        "reserved": "已预约",
-                    }.get(cb.status, cb.status)
-                    lines.append(
-                        f"  - 《{cb.title}》 作者: {cb.author or '未知'} [{s}]"
-                    )
+                lines.extend(
+                    f"  - 《{cb.title}》 作者: {cb.author or '未知'} [{status_label(cb.status)}]"
+                    for cb in same_category
+                )
                 parts.append("\n".join(lines))
 
-        return "\n".join(parts)
+    return "\n".join(parts)
 
 
 book_detail_tool = get_book_detail

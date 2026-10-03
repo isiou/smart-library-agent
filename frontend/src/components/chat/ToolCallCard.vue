@@ -10,17 +10,22 @@ defineProps({
 
 const expanded = ref(true)
 
+// Tool names must match backend/app/tools/registry.py.
 const TOOL_META = {
   get_current_datetime: { icon: 'clock', label: '查询时间' },
-  get_my_preferences: { icon: 'user', label: '查询偏好' },
   search_books: { icon: 'search', label: '检索图书' },
+  get_book_detail: { icon: 'file-text', label: '图书详情' },
   get_book_location: { icon: 'map-pin', label: '查找位置' },
   recommend_books: { icon: 'book-open', label: '推荐图书' },
-  search_knowledge_base: { icon: 'file-text', label: '检索知识库' },
-  query_regulations: { icon: 'clipboard-list', label: '查询规章' },
+  search_knowledge_base: { icon: 'clipboard-list', label: '检索知识库/规章' },
   search_books_online: { icon: 'upload-cloud', label: '在线搜索' },
   remember_user_preference: { icon: 'plus', label: '记录偏好' },
   log_recommendation_feedback: { icon: 'check-circle', label: '记录反馈' },
+  // Tier 1.1 / 2.5 / 2.7 — keep in sync with the backend registry.
+  generate_reading_promotion: { icon: 'send', label: '生成阅读推广' },
+  special_collection_search: { icon: 'building', label: '检索特藏' },
+  collection_insights: { icon: 'bar-chart', label: '分析馆藏' },
+  space_utilization: { icon: 'map-pin', label: '分析空间使用' },
 }
 
 function meta(name) {

@@ -1,142 +1,369 @@
 # AI 图书馆智能系统
 
-基于 Ollama 本地大模型的智能图书馆助手，支持图书检索、规章查询、个性化推荐和长期记忆。
+基于大模型与 RAG 的智能图书馆助手：图书检索、规章查询、个性化推荐、长期记忆、联网补充，
+并面向「设计 2030 年的图书馆」扩展了虚拟馆员人格、全生命周期服务、特藏数字人文与馆藏智能体。
+
+对话默认接入 **DeepSeek 在线 API**，可切换为本地 Ollama 离线运行；向量化与重排始终用本地模型以控制成本。
+
+---
 
 ## 技术栈
 
-| 层       | 技术                                 |
-| -------- | ------------------------------------ |
-| 对话模型 | `qwen3.5:4b`（Ollama 本地）          |
-| 向量化   | `bge-m3`（BAAI 多语言嵌入）          |
-| 重排序   | `bge-reranker-v2-m3`（CrossEncoder） |
-| 后端框架 | FastAPI + Uvicorn（Python async，纯同步代码运行于线程池） |
-| LLM 编排 | LangChain + LangGraph（ReAct Agent） |
-| 向量库   | ChromaDB（嵌入式持久化）             |
-| 业务库   | SQLite + SQLAlchemy async（11 张表） |
-| 认证     | JWT (HS256) + bcrypt                 |
-| 前端框架 | Vue 3 + Vite + Pinia + Vue Router    |
-| Python   | 3.12+                                |
+| 层       | 技术                                                                 |
+| -------- | -------------------------------------------------------------------- |
+| 对话模型 | `deepseek-flash`（DeepSeek API，默认）／`qwen3.5:4b`（Ollama，可选） |
+| LLM 编排 | LangChain + LangGraph（ReAct Agent，**13 个工具**）                  |
+| 向量化   | `bge-m3`（Ollama 本地嵌入）                                          |
+| 重排序   | `bge-reranker-v2-m3`（本地 CrossEncoder）                            |
+| 向量库   | ChromaDB（嵌入式持久化，**5 个 collection**）                        |
+| 业务库   | SQLite + SQLAlchemy async（**25 张表**，仅支持 SQLite）              |
+| 后端框架 | FastAPI + Uvicorn（Python 3.12+）                                    |
+| 认证     | JWT (HS256) + bcrypt                                                 |
+| 联网搜索 | 可插拔 Provider：博查／百度千帆／SearXNG（均无需容器）               |
+| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（**10 个页面**）                    |
+
+---
 
 ## 快速启动
 
 ```bash
-# 1. 拉取模型（Ollama + HuggingFace 镜像加速）
+# 1. 后端依赖（虚拟环境位于 backend/.venv，不在项目根目录）
 cd backend
-../.venv/Scripts/python pull_models.py
+python -m venv .venv                                              # 如尚未创建
+.venv/Scripts/python.exe -m pip install -r requirements.txt      # Windows
+# .venv/bin/pip install -r requirements.txt                      # Linux/macOS
 
-# 2. 初始化
-../.venv/Scripts/pip install -r requirements.txt
-../.venv/Scripts/python seed_data.py
+# 2. 配置 DeepSeek API Key（对话与文档精炼的默认 Provider）
+#    在 backend/.env 中写入：DEEPSEEK_API_KEY=sk-xxxxxxxxxxxx
+#    获取地址：https://platform.deepseek.com/
+#    没有 Key？设 LLM_PROVIDER=ollama 即可用本地模型离线运行。
 
-# 3. 启动后端 (http://127.0.0.1:8000, Swagger: /docs)
-../.venv/Scripts/python run.py
+# 3. 灌入示例数据（无需 Ollama 也能跑通；向量化失败会告警并跳过）
+.venv/Scripts/python.exe seed_data.py
 
-# 4. 启动前端 (http://localhost:5173)
-cd ../frontend
-npm install && npm run dev
+# 4. 启动后端 (http://127.0.0.1:8000, Swagger: /docs)
+.venv/Scripts/python.exe run.py
 ```
+
+```bash
+# 5. 启动前端 (http://localhost:5173)
+cd frontend
+npm ci && npm run dev
+```
+
+> **务必用 `.venv/Scripts/python.exe` 启动，不要用 `py` 或裸 `python`。**
+> 两者可能解析到系统解释器，而 `.venv` 的 `pyvenv.cfg` 是
+> `include-system-site-packages = false`，会直接 `ModuleNotFoundError`。
 
 **测试账号**：
 
-| 账号       | 密码     | 角色   | 说明                              |
-| ---------- | -------- | ------ | --------------------------------- |
-| `admin`    | `123456` | 管理员 | 完整权限                          |
-| `student1` | `123456` | 学生   | 张三，软件工程，偏好科幻/编程     |
-| `student2` | `123456` | 学生   | 李四，中国古代文学，偏好古典/历史 |
+| 账号       | 密码     | 角色   | 说明                          |
+| ---------- | -------- | ------ | ----------------------------- |
+| `admin`    | `123456` | 管理员 | 完整权限                      |
+| `student1` | `123456` | 学生   | 张三，软件工程，偏好科幻/编程 |
+| `student2` | `123456` | 学生   | 李四，大一，中国古代文学      |
+
+> `seed_data.py` 只在数据库为空时插入数据。重复运行会提示「已有 N 本图书，跳过」。
+
+**可选：导入图书馆开放数据**（真实馆藏 / 学者库 / 借阅需求，约 107 MB，见
+[开放数据导入](#开放数据导入)）：
+
+```bash
+cd backend
+.venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars --dry-run
+.venv/Scripts/python.exe scripts/import_lib_data.py --dataset all
+```
+
+---
 
 ## 功能
 
 ### 智能对话（核心）
 
-- 自然语言图书检索、规章查询、借阅咨询
-- **11 个工具**：时间查询、偏好画像、图书搜索、图书详情、位置查询、馆内推荐、知识库 RAG、规章查询、联网搜索、偏好记忆、推荐反馈
-- **SSE 流式通信**：前端采用原生 `fetch` + `AbortController` 实现，提供对流的精准中断和长连接控制。
-- **长期记忆**：跨会话持久化用户画像、偏好标签（带权重）、借阅历史。
-- **游客模式**：借助 FastAPI 的 `get_optional_user` 依赖，未登录用户可顺畅浏览图书、规章及体验对话（不持久化）。
+- 自然语言图书检索、规章查询、借阅咨询、个性化荐书。
+- **13 个工具**：时间查询、图书搜索、图书详情、位置查询、馆内推荐、知识库与规章检索
+  （单工具 `scope` 参数同时覆盖两类数据）、联网搜索、偏好记忆、推荐反馈、
+  **阅读推广生成**、**特藏检索**、**馆藏分析**。
+- **SSE 流式通信**：前端用原生 `fetch` + `AbortController`，支持精确中断；帧按空行分隔解析。
+- **引用溯源**：RAG 命中时推送 `sources` 事件，回答下方展示「参考 N 条来源」面板
+  （条目名、分类、来源、相关度），随消息落库，刷新后仍可见。
+- **长期记忆**：跨会话持久化用户画像、偏好标签（带权重）、借阅历史；记忆工具**在工具内部直接落库**。
+- **游客模式**：未登录可浏览图书、规章、特藏并体验对话（**不持久化**，回合结束即清理 checkpoint）。
+
+#### 虚拟馆员人格
+
+三套人格（**厦小嘉** 全能参考咨询 / **嘉小书** 阅读陪伴 / **南扬** 学术支持），
+各自声明服务场景与多模态能力。人格属于 **system prompt**：每个人格编译一张独立的
+LangGraph 图，共享模型、工具、checkpointer 与 store。
+
+多模态用浏览器 **Web Speech API**（语音输入 / 朗读），零密钥、音频不出本机；
+不支持的浏览器会自动隐藏入口。
+
+#### 全生命周期读者服务
+
+按 `User.grade` 推导 8 个服务阶段（新生 / 大二 / 大三 / 大四 / 研究生 / 教师 / 校友 / 通用），
+每轮对话注入该阶段的服务重点。年级同时接受**入学年份**（`2024`、`2024级`、`24`）与**标签**（`大三`、`研一`、`校友`）。
 
 ### 个性化推荐
 
-- 结合院系/专业/借阅记录/偏好标签，自动生成个性化推荐关键词。
-- 推荐 → 兴趣 → 详情展开 → 反馈记录的完整链路。
-- **反馈匹配机制**：用户兴趣反馈会自动检索匹配该用户最近的 20 条 `RecommendationRecord`（推荐记录），精准更新其偏好权重。
+- 结合院系/专业/借阅记录/偏好标签生成个性化推荐关键词。
+- 完整链路：推荐 → 兴趣 → 详情展开 → 反馈记录。
+- **反馈匹配**：反馈会匹配该用户最近 20 条 `RecommendationRecord`，精准更新偏好权重。
 
-### 图书检索 & 规章管理 (支持 OPAC 集成)
+### 兴趣图谱与学习社群
 
-- 多字段搜索（书名/作者/ISBN/分类）+ 物理位置。
-- **真实 OPAC 数据对接**：通过配置 `BOOK_DATA_SOURCE=online`，系统图书查询（详情/位置/检索/推荐）可实时路由并调用真实的 OPAC API（如 `http://catalog.xujc.com`）。
-- 管理员可增删改本地存储的图书和规章制度。
+用**偏好标签 + 借阅类目 + 历史检索词**经 `bge-m3` 向量化后做余弦相似度，
+产出学习伙伴撮合与可解释的社群聚类（每个社群锚定一个可命名的主题，成员按到主题质心的相似度决定）。
+附带读者—兴趣二分图可视化。嵌入不可用时自动退化为标签重叠度，并在响应中标注。
 
-### 借阅管理
+### 特藏数字人文
 
-- 个人借阅记录查看
-- 管理员可管理全部借阅记录、确认归还
+围绕闽南地方文献 / 红树学人档案 / 语言文化资料：
+
+- **独立表 + 独立 Chroma collection**，避免通用 FAQ 稀释特藏检索。
+- **语义检索** + 结构化检索两条路径。
+- **知识图谱**：`(主体, 关系, 客体)` 三元组，每条带 `source_span` 原文依据；重新抽取是**替换**而非追加。
+  图谱约 40 万条边，而单次响应上限 1000 —— 因此提供三档筛选：**按关系类型**、
+  **聚焦某个学者/机构的自我网络**、**每页边数**。没有筛选这张图无法渲染。
+- **AI 虚拟策展**：只能引用藏品清单内的 `item_id`，虚构条目会被丢弃。
+
+### AI 辅导与馆藏管理
+
+- **图书馆辅导问答**：以 `scope` 单工具同时覆盖知识库与规章制度。
+- **馆藏分析**（管理员）：「馆藏分析」页面读取快照，展示采购建议、闲置盘点、编目重复与分类缺口，
+  每条洞察带 `evidence` 数据依据与判定阈值，便于复核。需求侧缺口来自开放数据导入（见下）。
+
+### 空间使用分析
+
+围绕大赛「空间」维度，用图书馆开放数据的四份空间类数据集回答**分布级**问题：
+
+- **入馆高峰**：分时人流（165,656 次刷卡，18 个小时），识别高峰与低谷时段并给出排班建议。
+- **座位区域分布**：区域 / 楼层 / 时段 / 状态四维统计（49,466 条预约），
+  识别冷热区、超时签退率（5.8%）与预约未到率（4.5%）。
+- **研讨室利用**：8 间房间的预约量与平均到组人数（17,429 条预约），标记低效房间。
+- **到馆频次结构**：40,000 名读者的累计到馆分布（人均 94.8 次 vs 中位数 24 次），
+  揭示使用集中在少数重度读者身上。
+
+> **数据边界**：这是**历史快照**（座位 2022 年、研讨室 2018 年起、门禁 2024 年），
+> **不是实时空位**。读者标识是匿名占位值，因此所有结论都是楼层/区域/时段/院系级的分布，
+> 页面与工具都会明确说明这两点。
+
+### AI 解读层（空间解读 / 个人阅读画像）
+
+**事实由确定性计算产出，AI 只写解读。** 数字永远来自 SQL 聚合，大模型不生成任何数字，
+只把已经算准的数据讲成人话 —— 所以幻觉没有藏身之处。
+
+- **空间解读**（管理员）：把 18 组聚合事实交给模型，产出针对本馆数据的分析与建议。
+- **个人阅读画像**（读者本人）：只用该用户自己的借阅、偏好与推荐反馈。
+  开放数据里的读者标识是匿名占位值、与账号无法关联，因此画像**不含**到馆/座位/研讨室数据，
+  这一点随结果一起返回，不会被误读。
+
+三条工程约束：
+
+1. **按钮触发，绝不自动调用** —— 一次 3–10 秒且真实计费。所以生成走 `POST`，读取走 `GET`；
+2. **结果落库缓存**，键是 `(scope, subject_key)`，`fingerprint` 为输入事实的哈希 ——
+   数据一变指纹就变，旧解读自动失效，不会拿过期结论糊弄人；
+3. **回填校验**：输出里出现、但输入事实中没有的数字会被列出来提示。
+   它是绊线而非证明 —— 无法区分「模型正确推算的百分比」与「编造」，
+   所以事实构建器会预先把常见百分比算好，让这个列表保持信号。
+
+> AI 解读与确定性洞察在页面上**并排显示**：两者是观点与事实的关系，不能互相替代。
+
+### 图书检索 & 规章管理（支持 OPAC 集成）
+
+- 多字段搜索（**书名 / 作者 / ISBN / 索书号 / 书目记录号**）+ 物理位置。
+- **架位回退**：中文图书馆按索书号排架，因此无独立架位记录时直接显示「按索书号 X 排架」。
+- **真实 OPAC 对接**：设 `BOOK_DATA_SOURCE=online` 后，图书查询实时路由到真实 OPAC API。
+- 管理员可增删改本地图书与规章制度。
 
 ### 知识库（管理员）
 
-- 创建/编辑/删除条目，PDF 上传自动向量化，微信公众号文章导入
-- DeepSeek 精炼 + 向量索引管理
+- 创建/编辑/删除条目，PDF 上传自动向量化，微信公众号文章导入。
+- 大文档走 DeepSeek 精炼 + 结构化拆分，每个条目对应 **1 个向量**。
+- PDF 处理失败会标记 `failed`，不会静默成功。
+- **导入公众号文章**时会检测「环境异常」验证页并拒绝入库（微信对非浏览器请求返回 HTTP 200 的验证页）。
+
+### 借阅管理
+
+- 个人借阅记录查看；管理员可管理全部记录并确认归还（归还同时释放 `Book.status`）。
 
 ### 管理仪表盘（管理员）
 
-- 概览统计（图书/规章/知识/借阅/用户/会话）
-- 图书管理（CRUD）
-- 用户管理（CRUD + 重置密码）
-- 借阅管理（全部记录 + 归还）
+- 概览统计、图书管理、用户管理（含重置密码）、借阅管理。
+
+---
 
 ## API 端点一览
 
-| 前缀                  | 端点数量 | 认证             | Admin  |
-| --------------------- | -------- | ---------------- | ------ |
-| `/api/v1/health`      | 1        | 否               | —      |
-| `/api/v1/auth`        | 1        | 否               | —      |
-| `/api/v1/chat`        | 6        | 可选（游客）     | —      |
-| `/api/v1/books`       | 3        | 可选（游客）     | —      |
-| `/api/v1/regulations` | 7        | GET 可选，CUD 需 | CUD 需 |
-| `/api/v1/borrowing`   | 1        | 是               | —      |
-| `/api/v1/knowledge`   | 9        | GET 可选，CUD 需 | CUD 需 |
-| `/api/v1/memory`      | 7        | 是               | —      |
-| `/api/v1/admin`       | 11       | 是               | 是     |
+共 **90 个**端点，14 个路由模块。
 
-Swagger 文档：`http://localhost:8000/docs`
+| 前缀                          | 端点数 | 认证             | Admin  |
+| ----------------------------- | ------ | ---------------- | ------ |
+| `/api/v1/health`              | 1      | 否               | —      |
+| `/api/v1/auth`                | 1      | 否               | —      |
+| `/api/v1/chat`                | 6      | 可选（游客）     | —      |
+| `/api/v1/books`               | 3      | 可选（游客）     | —      |
+| `/api/v1/regulations`         | 7      | GET 可选，CUD 需 | CUD 需 |
+| `/api/v1/borrowing`           | 1      | 是               | —      |
+| `/api/v1/knowledge`           | 9      | **是**           | 是     |
+| `/api/v1/memory`              | 7      | 是               | —      |
+| `/api/v1/persona`             | 4      | 部分公开         | —      |
+| `/api/v1/community`           | 7      | 是               | 图谱需 |
+| `/api/v1/special-collections` | 17     | 读需登录         | 写需   |
+| `/api/v1/space`             | 8      | 是               | 重算需 |
+| `/api/v1/insights`            | 4      | 是               | 是     |
+| `/api/v1/analysis`          | 4      | 是               | 空间需 |
+| `/api/v1/admin`               | 11     | 是               | 是     |
+| **合计**                      | **90** |                  |        |
 
-## 环境变量
+Swagger 文档：`http://127.0.0.1:8000/docs`
 
-| 变量                 | 默认值                         | 说明                                      |
-| -------------------- | ------------------------------ | ----------------------------------------- |
-| `OLLAMA_BASE_URL`    | `http://localhost:11434`       | Ollama 服务地址                           |
-| `CHAT_MODEL`         | `qwen3.5:4b`                   | LLM 对话模型                              |
-| `EMBEDDING_MODEL`    | `bge-m3`                       | 嵌入模型                                  |
-| `LLM_TEMPERATURE`    | `0.7`                          | LLM 温度参数                              |
-| `SECRET_KEY`         | (内置)                         | JWT 签名密钥（生产环境必须覆盖）          |
-| `CORS_ORIGINS`       | `http://localhost:5173`        | 前端跨域来源                              |
-| `DATABASE_URL`       | `sqlite+aiosqlite:///../data/` | 数据库连接（支持 PostgreSQL/MySQL 切换）  |
-| `CHECKPOINT_BACKEND` | `sqlite`                       | Checkpoint 后端（默认依赖 AsyncSqliteSaver，可选 `postgres`） |
-| `BOOK_DATA_SOURCE`   | `db`                           | 图书数据源（`db` 为本地数据库，`online` 为真实 OPAC 接口） |
-| `CATALOG_API_BASE`   | (无)                           | 当 BOOK_DATA_SOURCE 为 online 时的 OPAC 系统地址，例如 `http://catalog.xujc.com` |
-| `SEARXNG_BASE_URL`   | `http://localhost:8080`        | SearXNG 联网搜索地址                      |
-| `DEEPSEEK_MODEL`     | `deepseek-v4-flash`            | DeepSeek 文档精炼模型                     |
-| `DEEPSEEK_BASE_URL`  | `https://api.deepseek.com`     | DeepSeek API 地址                         |
-| `HF_ENDPOINT`        | `https://hf-mirror.com`        | HuggingFace 镜像站                        |
-| `VITE_API_BASE_URL`  | `http://localhost:8000/api/v1` | 前端 API 地址                             |
+---
 
 ## 权限矩阵
 
-| 角色   | 可见页面                               | 权限                                         |
-| ------ | -------------------------------------- | -------------------------------------------- |
-| 游客   | 智能对话、图书检索、规章查询（3 页）   | 浏览和对话，不持久化                         |
-| 学生   | 智能对话、图书检索、规章查询、借阅记录 | 查看 + 对话 + 个性化                         |
-| 管理员 | 全部 7 页                              | 全部操作（含知识库/规章/图书/用户/借阅管理） |
+| 角色   | 可见页面                                           | 权限                                              |
+| ------ | -------------------------------------------------- | ------------------------------------------------- |
+| 游客   | 智能对话、图书检索、规章查询、特藏数字人文（4 页） | 浏览和对话，不持久化                              |
+| 学生   | 上述 + 借阅记录、学习社群、空间使用（7 页）                  | 查看 + 对话 + 个性化                              |
+| 管理员 | 全部 **10 个页面**                                  | 全部操作（含知识库/规章/图书/用户/借阅/馆藏分析） |
+
+> 登录页不是独立路由：`/login` 会跳转到 `/chat`，登录通过导航栏弹窗完成（`?login=1`）。
+
+---
+
+## 环境变量
+
+完整清单见 [`backend/.env.example`](backend/.env.example)。常用的：
+
+| 变量                        | 默认值                                        | 说明                                                                           |
+| --------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------ |
+| `LLM_PROVIDER`              | `deepseek`                                    | 对话 Provider：`deepseek` 或 `ollama`                                          |
+| `DEEPSEEK_API_KEY`          | (无)                                          | 必填（`LLM_PROVIDER=deepseek` 时）                                             |
+| `DEEPSEEK_MODEL`            | `deepseek-flash`                              | 注意 `deepseek-v4-flash` 是已退役别名                                          |
+| `DEEPSEEK_THINKING`         | `disabled`                                    | 思考模式，开启会使 `temperature` 失效并显著增加延迟                            |
+| `REFINE_PROVIDER`           | `deepseek`                                    | 文档精炼 Provider：`deepseek` 或 `ollama`                                      |
+| `OLLAMA_BASE_URL`           | `http://localhost:11434`                      | Ollama 地址（嵌入始终用它）                                                    |
+| `EMBEDDING_MODEL`           | `bge-m3`                                      | 本地嵌入模型                                                                   |
+| `RERANKER_MODEL`            | `BAAI/bge-reranker-v2-m3`                     | 本地重排模型                                                                   |
+| `RAG_RERANK_ENABLED`        | `1`                                           | 设为 `0` 完全关闭重排（检索 ~0.3s，仅按向量相似度排序）                        |
+| `RAG_RERANK_MAX_CANDIDATES` | `8`                                           | 送入重排器的候选上限；CPU 上约 1.6s/候选，8→约 12s，4→约 6s                    |
+| `RAG_TOP_K`                 | `10`                                          | 向量召回条数                                                                   |
+| `RAG_RERANK_TOP_K`          | `5`                                           | 重排后保留条数                                                                 |
+| `HF_HOME`                   | `backend/data/hf_cache`                       | 模型缓存目录（全局 `~/.cache/huggingface` 在部分 Windows 上不可写）            |
+| `HF_ENDPOINT`               | (留空)                                        | **默认用官方 huggingface.co**；`hf-mirror.com` 与当前 `huggingface_hub` 不兼容 |
+| `SECRET_KEY`                | (自动生成)                                    | 留空时生成并保存到 `data/.secret_key`；生产必须显式设置                        |
+| `DATABASE_URL`              | 留空 → `<backend>/data/library.db`（**绝对路径**）         | **仅支持 SQLite**；其他方言启动即报错。**不要手写成相对路径** —— 那样库文件会随 cwd 变化                                          |
+| `BOOK_DATA_SOURCE`          | `db`                                          | 图书数据源：`db` 本地库，`online` 真实 OPAC                                    |
+| `CATALOG_API_BASE`          | `http://catalog.xujc.com`                     | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                       |
+| `SEARCH_PROVIDER`           | `bocha`                                       | 联网搜索：`bocha`／`baidu`／`searxng`／`none`                                  |
+| `BOCHA_API_KEY`             | (无)                                          | 博查搜索 Key（`SEARCH_PROVIDER=bocha` 时）                                     |
+| `BAIDU_API_KEY`             | (无)                                          | 百度千帆 Key（`SEARCH_PROVIDER=baidu` 时）                                     |
+| `CORS_ORIGINS`              | `http://localhost:5173,http://127.0.0.1:5173` | 前端跨域来源                                                                   |
+| `MAX_UPLOAD_SIZE_MB`        | `50`                                          | 上传大小上限                                                                   |
+
+---
+
+## 开放数据导入
+
+大赛附件提供 9 份数据集（约 410 万行）。导入工具是
+[`backend/scripts/import_lib_data.py`](backend/scripts/import_lib_data.py)：
+
+```bash
+--dataset scholars     # 学者库 → 特藏「红树学人档案」+ 知识图谱
+--dataset books        # 图书数据.csv → 真实馆藏目录
+--dataset borrowings   # 图书借阅数据 → 分类级需求洞察
+--dataset space        # 座位 / 研讨室 / 门禁 → 空间使用洞察
+--dataset all
+```
+
+**已导入规模**：10,417 位学人 + 约 40 万条关系、453,233 册馆藏目录、6 条馆藏洞察、
+空间数据 272,551 行（座位 49,466 / 研讨室 17,429 / 门禁 165,656 / 入馆人次 40,000）。
+（关系条数会随重跑导入略有变化 —— 导入对每个学者是**替换**三元组，不是累加。）
+
+几点必须知道的事实：
+
+- **读者标识是匿名化占位值，不是真实主键。** 读者数据 56,817 行只有 5,183 个唯一 ID
+  （复用 11×），78.1% 的 ID 对应多个院系。因此**个性化、兴趣图谱、生命周期无法用这份数据验证**，
+  只能用真实登录用户。书、空间、时间、论文维度是真实可用的。
+- **知识图谱不调用 LLM。** 学者库的关系本来就是列（作者/单位/期刊/日期），
+  由 `build_triples()` 确定性生成，`confidence="high"` 且带精确 `source_span`。
+  LLM 抽取留给非结构化语料（公众号文章、PDF 正文）。
+- **两个解析陷阱**（已由 `tests/test_lib_data.py` 锁住）：
+  1. 作者单位里机构在 `[...]` **之后**，方括号内是作者名；
+  2. 「论文分类」是**文献类型**（Article/Review/…），不是学科分类。
+- **借阅数据与馆藏目录索书号交集仅 0.8%**（不同时期快照），所以采购缺口只能说
+  「U 类需求 2.64×」，**不能**说「某本书需求高」。
+- **导入是幂等的**（`source_url = "libdata:scholar:<规范化名>"`），重复运行是更新而非重复插入。
+- **导入后需要补建特藏向量索引**（导入本身不建）：
+  `POST /api/v1/special-collections/reindex`，或调用
+  `special_collection_service.reindex_items()`。10,417 条约需 25 分钟（约 8 条/秒）。
+- **原始数据不入库**：`lib-data/`（约 107 MB）已在 `.gitignore` 中。
+
+### 演示数据（可选）
+
+开放数据里的读者标识是匿名占位值，**无法与登录账号关联**（实测 JOIN 命中 0 条），
+所以「个人阅读画像」这类功能在真实数据上没有足够样本。用生成器补齐：
+
+```bash
+cd backend
+.venv/Scripts/python.exe scripts/generate_demo_data.py --students 300 --borrowings 120
+.venv/Scripts/python.exe scripts/generate_demo_data.py --reset      # 一键清除
+```
+
+生成的是**演示数据，不是真实读者行为**，页面上应如实标注。借阅记录引用
+**真实馆藏**书目，且每个虚拟读者被赋予主修方向、时段偏好与兴趣漂移 ——
+纯随机的记录里没有可分析的模式，画像功能会显得毫无价值。
+
+所有虚拟用户以 `demo_` 开头，`--reset` 只删除他们，**不触碰**真实的 453K 馆藏、
+10,417 条学者档案与空间数据。
+
+---
+
+## 联网搜索：摆脱容器依赖
+
+联网搜索是可插拔 Provider，全部是纯 HTTP 调用，不需要 Docker：
+
+| Provider  | 免费额度           | 申请地址                             |
+| --------- | ------------------ | ------------------------------------ |
+| `bocha`   | 1000 次/3 个月试用 | https://open.bochaai.com/            |
+| `baidu`   | 100 次/天          | https://cloud.baidu.com/doc/qianfan/ |
+| `searxng` | 自建免费           | 需自行部署，非必需                   |
+
+未配置凭据时，联网搜索工具返回明确提示，而不是抛异常或静默失败。
+
+---
+
+## 开发与测试
+
+```bash
+cd backend
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt
+.venv/Scripts/python.exe -m pytest -q                    # 376 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
+.venv/Scripts/python.exe -m ruff format --check          # 格式检查
+```
+
+测试覆盖：文档清洗与 JSON 解析、搜索 Provider 响应映射与降级、Provider 选择与 fail-fast、
+反馈标题匹配、**工具注册表漂移防护（断言恰好 13 个工具，且每个都在提示词里被提及）**、
+生命周期阶段推导、兴趣图谱与余弦相似度、人格构建、开放数据解析（含上述两个陷阱）、
+公众号验证页拦截、**图书编号（索书号/记录号）检索与架位回退**。
+
+人工验收请用 **[TEST_PLAN.md](TEST_PLAN.md)**（Web 操作版，115 条用例 + 6 个端到端场景）。
+
+---
 
 ## 部署
 
-校园内网部署请参阅 **[DEPLOY.md](DEPLOY.md)**，包含：
+原生部署（无需 Docker）请参阅 **[DEPLOY.md](DEPLOY.md)**：
 
-- 系统架构图（单机 / 分离 / 集群）
-- Docker Compose 一键部署
-- 手动部署（Linux / Windows）
-- Nginx 反向代理配置
-- systemd 服务配置
+- 单机原生部署（Windows / Linux）
+- Nginx 反向代理（示例见 [`frontend/nginx.example.conf`](frontend/nginx.example.conf)）
+- systemd 服务单元
+- 环境变量与模型 / API Key 准备
 - 备份与故障排查
+
+---
 
 ## 项目结构
 
@@ -145,29 +372,37 @@ ai-library-ollama/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py              # FastAPI + lifespan
-│   │   ├── config.py            # 配置常量
-│   │   ├── database/            # models, sqlite, chroma
-│   │   ├── routers/             # 9 个路由模块（36 个端点）
-│   │   ├── services/            # Agent, RAG, Memory, Checkpoint...
-│   │   │   └── executors/       # AgentExecutor ABC + 实现
-│   │   ├── prompts/             # 系统提示 + 工具指导 + 文档精炼提示 + format_test.md
-│   │   ├── tools/               # 11 个 LangChain @tool (含 registry)
-│   │   ├── schemas/             # Pydantic v2 模型 (含 memory.py)
-│   │   └── utils/               # Auth, Chunker, SSE, Context, SQL
+│   │   ├── config.py            # 配置常量（env-driven；HF_HOME 必须在这里设置）
+│   │   ├── database/            # session(SQLite/WAL)、models(25 张表)、chroma(5 个 collection)
+│   │   ├── routers/             # 14 个路由模块（90 个端点）
+│   │   ├── services/            # 17 个服务：agent、llm_factory、rag、document、
+│   │   │   │                    #   memory、lifecycle、interest_graph、promotion、
+│   │   │   │                    #   special_collection、collection_insight、lib_data…
+│   │   │   └── search/          # 可插拔联网搜索 Provider
+│   │   ├── prompts/             # 系统提示 + 工具指导 + 人格 + 文档精炼提示
+│   │   ├── tools/               # 12 个 LangChain @tool (+ common/registry)
+│   │   ├── schemas/             # 10 个 Pydantic v2 模块
+│   │   └── utils/               # auth、chunker、sse、context、sql
+│   ├── scripts/
+│   │   └── import_lib_data.py   # 图书馆开放数据导入 CLI
+│   ├── tests/                   # 13 个离线 pytest 模块（376 项）
+│   ├── requirements.txt         # 仅直接依赖（下界约束）
+│   ├── requirements-dev.txt     # ruff / pytest
 │   ├── seed_data.py
-│   └── requirements.txt
+│   └── pull_models.py           # 拉取本地模型（仅 ollama/嵌入/重排需要）
 ├── frontend/
 │   └── src/
-│       ├── views/               # 7 个页面
-│       ├── components/          # layout/chat/common/knowledge
+│       ├── views/               # 10 个页面
+│       ├── components/          # layout / chat / common / knowledge
 │       ├── stores/              # 5 个 Pinia Store
-│       ├── api/                 # 8 个 API 模块
+│       ├── api/                 # 14 个 API 模块
 │       └── router/              # 路由 + 守卫
-├── .env.example                 # 环境变量模板
-├── DEPLOY.md                    # 部署文档
-├── CLAUDE.md                    # AI 助手指南 (Claude Code)
-├── AGENTS.md                    # AI 助手指南 (OpenCode)
+├── http/                        # OPAC 接口调试样例（.http）
+├── lib-data/                    # 图书馆开放数据原始文件（gitignored，约 107 MB）
+├── AGENTS.md                    # AI 助手指南（唯一事实源）
+├── TEST_PLAN.md                 # 用户测试方案（Web 操作版）
+├── DEPLOY.md                    # 原生部署文档
 └── README.md
 ```
 
-详细文档见 `backend/README.md`、`frontend/README.md` 和 `DEPLOY.md`。
+详细文档见 [`backend/README.md`](backend/README.md) 与 [`frontend/README.md`](frontend/README.md)。

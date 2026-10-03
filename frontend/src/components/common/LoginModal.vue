@@ -31,8 +31,10 @@ async function handleLogin() {
   error.value = ''
   try {
     await authStore.login(username.value.trim(), password.value)
-    // Reset chat state: clear guest data, then reload for authenticated user
-    chatStore.deleteAllSessions()
+    // Identity changed: drop the guest's local state only. This must NOT call
+    // deleteAllSessions() — that hits the API and would wipe the account's entire
+    // saved history every time the user signs in.
+    chatStore.clearLocalSessions()
     emit('close')
   } catch (e) {
     error.value = e.response?.data?.detail || '登录失败，请检查用户名和密码'

@@ -1,0 +1,166 @@
+"""AI 解读层的 API。
+
+设计上与确定性分析**刻意分开**：
+
+* 确定性洞察用 `GET`（读快照，快、免费、可复核）；
+* AI 解读用 `POST`（要调用 LLM，3–10 秒且花钱）—— **绝不随页面加载自动触发**。
+
+`GET` 只读取上次生成的结果，没有就返回 404 让前端提示"点按钮生成"。
+
+权限：空间解读面向管理员（空间改造决策）；阅读画像只面向本人，
+`user_id` 一律从 token 取，**不接受前端传参** —— 否则任何人都能读别人的画像。
+"""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database.session import get_session
+from app.schemas.analysis import AnalysisOut
+from app.services import analysis_service as svc
+from app.services import reader_profile_service as rps
+from app.services import space_service as space
+from app.utils.auth import get_current_user, require_admin
+
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/v1/analysis", tags=["analysis"])
+
+
+def _reader_instruction(user) -> str:
+    return (
+        f"下面是读者「{user.full_name or user.username}」"
+        f"（{user.department or '未知院系'} / {user.grade or '未知年级'}）"
+        "在本馆的借阅与偏好统计。请为他写一份阅读画像。"
+        "重点关注：阅读兴趣的集中度、借阅的时段与星期习惯、"
+        "兴趣随时间的变化、归还纪律，以及可以给他的具体下一步建议。"
+        "语气对读者本人说话，务实、不说教。"
+        "如果数据量不足（sufficient 为 false），要明确说明样本太少、结论仅供参考。"
+    )
+
+
+# ============================================================
+# 空间解读（管理员）
+# ============================================================
+
+
+@router.get("/space", response_model=AnalysisOut)
+async def get_space_analysis(
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """读取上次生成的空间 AI 解读。未生成过则 404（前端提示点按钮）。"""
+    cached = await svc.load_cached(session, svc.SCOPE_SPACE, "")
+    if cached is None:
+        raise HTTPException(status_code=404, detail="尚未生成空间 AI 解读")
+    return AnalysisOut(
+        scope=cached.scope,
+        subject_key=cached.subject_key,
+        title=cached.title or "",
+        summary=cached.summary or "",
+        findings=cached.findings or [],
+        actions=cached.actions or [],
+        cited_numbers=cached.cited_numbers or [],
+        provider=cached.provider or "",
+        cached=True,
+        stale=False,
+        generated_at=cached.created_at.isoformat() if cached.created_at else "",
+    )
+
+
+@router.post("/space", response_model=AnalysisOut)
+async def generate_space_analysis(
+    force: bool = Query(default=False, description="忽略缓存强制重新生成"),
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """生成/刷新空间 AI 解读。
+
+    事实先由 SQL 聚合算出，再交给 LLM 解读 —— LLM 不产生任何数字。
+    输入事实未变时直接返回缓存，不会重复花钱。
+    """
+    try:
+        facts = await space.build_analysis_facts(session)
+    except Exception as exc:
+        logger.exception("space facts failed")
+        raise HTTPException(status_code=503, detail=f"空间数据读取失败：{exc}") from exc
+
+    result = await svc.analyze(
+        session,
+        svc.SCOPE_SPACE,
+        facts,
+        instruction=space._SPACE_INSTRUCTION,
+        force=force,
+    )
+    return AnalysisOut(stale=False, **result.to_dict())
+
+
+# ============================================================
+# 阅读画像（本人）
+# ============================================================
+
+
+@router.get("/reader", response_model=AnalysisOut)
+async def get_reader_analysis(
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_current_user),
+):
+    """读取本人的画像。只能读自己的 —— user_id 来自 token。"""
+    cached = await svc.load_cached(session, svc.SCOPE_READER, str(current_user.id))
+    if cached is None:
+        raise HTTPException(status_code=404, detail="尚未生成阅读画像")
+    return AnalysisOut(
+        scope=cached.scope,
+        subject_key=cached.subject_key,
+        title=cached.title or "",
+        summary=cached.summary or "",
+        findings=cached.findings or [],
+        actions=cached.actions or [],
+        cited_numbers=cached.cited_numbers or [],
+        provider=cached.provider or "",
+        cached=True,
+        stale=False,
+        generated_at=cached.created_at.isoformat() if cached.created_at else "",
+    )
+
+
+@router.post("/reader", response_model=AnalysisOut)
+async def generate_reader_analysis(
+    force: bool = Query(default=False, description="忽略缓存强制重新生成"),
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_current_user),
+):
+    """生成/刷新**本人**的阅读画像。
+
+    只使用该读者自己的借阅、偏好与推荐反馈。开放数据中的读者标识是匿名化占位值，
+    与账号无法关联，因此画像**不包含**到馆、座位或研讨室数据 —— 这一点会随结果
+    一起返回（`scope_note`），避免使用者误以为画像涵盖了全部行为。
+    """
+    try:
+        facts = await rps.build_reader_facts(session, current_user)
+    except Exception as exc:
+        logger.exception("reader facts failed")
+        raise HTTPException(status_code=503, detail=f"借阅数据读取失败：{exc}") from exc
+
+    if not facts["borrowing"]["total"]:
+        raise HTTPException(
+            status_code=422,
+            detail="你还没有借阅记录，暂时无法生成阅读画像。",
+        )
+
+    result = await svc.analyze(
+        session,
+        svc.SCOPE_READER,
+        facts,
+        instruction=_reader_instruction(current_user),
+        subject_key=str(current_user.id),
+        force=force,
+    )
+    payload = AnalysisOut(**result.to_dict())
+    # Surface the data boundary on the payload itself, not just in the docs.
+    payload.scope_note = facts["scope_note"]
+    payload.sufficient = facts["sufficient"]
+    return payload

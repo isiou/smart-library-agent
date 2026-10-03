@@ -2,6 +2,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.config import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE
 
+
 # Separators ordered by priority — Q&A and list boundaries split before sentence boundaries.
 # This preserves Q&A pairs and numbered items as coherent units.
 SEPARATORS = [
@@ -28,9 +29,7 @@ SEPARATORS = [
 ]
 
 
-def create_splitter(
-    chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = DEFAULT_CHUNK_OVERLAP
-):
+def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = DEFAULT_CHUNK_OVERLAP):
     return RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
@@ -40,9 +39,7 @@ def create_splitter(
     )
 
 
-def chunk_text(
-    text: str, chunk_size: int | None = None, chunk_overlap: int | None = None
-) -> list[str]:
+def chunk_text(text: str, chunk_size: int | None = None, chunk_overlap: int | None = None) -> list[str]:
     kwargs = {}
     if chunk_size is not None:
         kwargs["chunk_size"] = chunk_size

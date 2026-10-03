@@ -39,6 +39,20 @@ const recommendedBooks = computed(() => {
 const feedbackGiven = ref({})
 const expandedSource = ref(null)
 
+// Backend `source` values are storage identifiers; show something readable.
+const SOURCE_LABELS = {
+  pdf: 'PDF 上传',
+  wechat: '公众号文章',
+  manual: '手工录入',
+  chat: '对话记录',
+  feedback: '推荐反馈',
+  unknown: '未知来源',
+}
+
+function sourceLabel(source) {
+  return SOURCE_LABELS[source] || source
+}
+
 async function handleFeedback(bookTitle, interested) {
   feedbackGiven.value[bookTitle] = interested
   try {
@@ -111,9 +125,10 @@ async function handleFeedback(bookTitle, interested) {
         <div v-if="expandedSource" class="sources-list">
           <div v-for="(src, i) in sources" :key="i" class="source-item">
             <span class="source-index">#{{ src.index || i + 1 }}</span>
+            <span class="source-title">{{ src.title || src.category || '未命名条目' }}</span>
             <span class="source-meta">
-              <span v-if="src.category" class="source-cat">{{ src.category }}</span>
-              <span v-if="src.source" class="source-src">{{ src.source }}</span>
+              <span v-if="src.title && src.category" class="source-cat">{{ src.category }}</span>
+              <span v-if="src.source" class="source-src">{{ sourceLabel(src.source) }}</span>
             </span>
             <span class="source-score">{{ ((src.score || 0) * 100).toFixed(0) }}%</span>
           </div>
@@ -310,8 +325,21 @@ async function handleFeedback(bookTitle, interested) {
   font-weight: 600;
   color: var(--color-primary);
 }
+.source-title {
+  color: var(--color-text);
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .source-meta {
   color: var(--color-text-muted);
+  display: inline-flex;
+  gap: 6px;
+}
+.source-cat,
+.source-src {
+  opacity: 0.75;
 }
 .source-score {
   color: var(--color-success);

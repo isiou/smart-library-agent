@@ -9,15 +9,22 @@ from app.database.chroma import close_chromadb, init_chromadb
 from app.database.session import close_database, init_database
 from app.routers import (
     admin,
+    analysis,
     auth,
     books,
     borrowing,
     chat,
+    community,
     health,
+    insights,
     knowledge,
     memory,
+    persona,
     regulations,
+    space,
+    special_collection,
 )
+
 
 _background_tasks: set[asyncio.Task] = set()
 
@@ -35,30 +42,35 @@ async def lifespan(app: FastAPI):
     await init_database()
     await asyncio.to_thread(init_chromadb)
 
-    from app.config import SECRET_KEY
-
-    if SECRET_KEY == "b7663695c2b4f20f3ea4ce3a70a9a43d2bf1661062cdeb3cb0c6639ddaa387a4":
-        import logging
-
-        logging.getLogger("app.main").critical(
-            "SECRET_KEY env var is not set! Using hardcoded default — "
-            "anyone with access to the source code can forge valid JWTs. "
-            "Set the SECRET_KEY environment variable in production."
-        )
+    from app.services.agent_service import AgentService
+    from app.services.llm_factory import provider_label
     from app.services.reranker_service import RerankerService
     from app.tools.registry import ToolRegistry
 
     ToolRegistry.initialize_defaults()
-    import threading
 
-    threading.Thread(target=RerankerService._ensure_model, daemon=True).start()
+    import logging
+
+    logging.getLogger("app.main").info("Chat provider: %s", provider_label())
+
+    # Kick off the reranker download/load in the background. Reranking degrades to
+    # simple score ordering until it is ready; it never blocks a request.
+    RerankerService.warm_up_async()
+
     yield
+
     # Cancel pending background tasks
     for task in list(_background_tasks):
         task.cancel()
     if _background_tasks:
         await asyncio.gather(*_background_tasks, return_exceptions=True)
-    close_chromadb()
+
+    # Close the agent's checkpoint connection too. AgentService.shutdown() existed
+    # but had no caller, so the aiosqlite handle (and its WAL) stayed open until
+    # process exit.
+    await AgentService.shutdown()
+    # ChromaDB is synchronous, so closing it must not run on the event loop.
+    await asyncio.to_thread(close_chromadb)
     await close_database()
 
 
@@ -81,6 +93,12 @@ app.include_router(borrowing.router)
 app.include_router(regulations.router)
 app.include_router(admin.router)
 app.include_router(memory.router)
+app.include_router(community.router)
+app.include_router(special_collection.router)
+app.include_router(insights.router)
+app.include_router(persona.router)
+app.include_router(space.router)
+app.include_router(analysis.router)
 
 
 @app.get("/")

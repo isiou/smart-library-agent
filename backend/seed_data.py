@@ -2,6 +2,7 @@ import asyncio
 import os
 import sys
 
+
 sys.path.insert(0, os.path.dirname(__file__))
 
 from datetime import date, datetime
@@ -78,6 +79,9 @@ async def seed():
         # Check if already seeded
         count = (await session.execute(select(func.count(Book.id)))).scalar()
         if count and count > 0:
+            # Commit the users first: this early return used to exit before any
+            # commit, silently rolling back the freshly flushed test accounts.
+            await session.commit()
             print(f"Database already has {count} books, skipping seed.")
             return
 
@@ -601,7 +605,8 @@ async def seed():
             ),
             KnowledgeEntry(
                 title="开馆时间",
-                content=("""
+                content=(
+                    """
                     开放时间
                     1. 平日开放时间：07:00-23:00
 
@@ -613,7 +618,8 @@ async def seed():
                     周一至周五 08:00-12:00，13:00-17:00
 
                     2. 短时开放时间：08:00-17:00
-                    （寒暑假及国家法定节假日短时开放，具体以图书馆公告为准）"""),
+                    （寒暑假及国家法定节假日短时开放，具体以图书馆公告为准）"""
+                ),
                 category="faq",
                 source="manual",
             ),
@@ -760,39 +766,17 @@ async def seed():
 
         # --- Preference Tags (learned from borrowing + chat) ---
         preference_tags = [
-            UserPreferenceTag(
-                user_id=users[1].id, tag="科幻", weight=5, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="算法", weight=4, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="Python", weight=4, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="深度学习", weight=3, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="人工智能", weight=3, source="explicit"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="刘慈欣", weight=3, source="chat"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="古典文学", weight=5, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="历史", weight=4, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="诗歌", weight=3, source="explicit"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="哲学", weight=2, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="小说", weight=3, source="explicit"
-            ),
+            UserPreferenceTag(user_id=users[1].id, tag="科幻", weight=5, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="算法", weight=4, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="Python", weight=4, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="深度学习", weight=3, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="人工智能", weight=3, source="explicit"),
+            UserPreferenceTag(user_id=users[1].id, tag="刘慈欣", weight=3, source="chat"),
+            UserPreferenceTag(user_id=users[2].id, tag="古典文学", weight=5, source="borrowing"),
+            UserPreferenceTag(user_id=users[2].id, tag="历史", weight=4, source="borrowing"),
+            UserPreferenceTag(user_id=users[2].id, tag="诗歌", weight=3, source="explicit"),
+            UserPreferenceTag(user_id=users[2].id, tag="哲学", weight=2, source="borrowing"),
+            UserPreferenceTag(user_id=users[2].id, tag="小说", weight=3, source="explicit"),
         ]
         session.add_all(preference_tags)
 
@@ -835,6 +819,7 @@ async def seed():
                             "entry_id": str(entry.id),
                             "chunk_index": i,
                             "total_chunks": len(chunks),
+                            "title": entry.title,
                             "source": entry.source,
                             "category": entry.category,
                         }
@@ -858,6 +843,7 @@ async def seed():
                             "entry_id": str(reg.id),
                             "chunk_index": i,
                             "total_chunks": len(chunks),
+                            "title": reg.title,
                             "source": "manual",
                             "category": reg.category,
                         }
@@ -871,9 +857,7 @@ async def seed():
                     )
                     reg.is_vectorized = True
                 except Exception as e:
-                    print(
-                        f"  Warning: failed to vectorize regulation '{reg.title}': {e}"
-                    )
+                    print(f"  Warning: failed to vectorize regulation '{reg.title}': {e}")
 
         await session.commit()
 
@@ -882,9 +866,7 @@ async def seed():
         print(f"  - {len(locations)} locations")
         print(f"  - {len(books)} books")
         print(f"  - {len(regulations)} regulations")
-        print(
-            f"  - {len(knowledge_entries)} knowledge entries ({vec_count} vectorized)"
-        )
+        print(f"  - {len(knowledge_entries)} knowledge entries ({vec_count} vectorized)")
         print(f"  - {len(borrowing_records)} borrowing records")
         print(f"  - {len(preference_tags)} preference tags")
         print(f"  - {len(recommendation_records)} recommendation records")

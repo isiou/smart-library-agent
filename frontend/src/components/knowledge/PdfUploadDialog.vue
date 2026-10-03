@@ -11,10 +11,10 @@ const emit = defineEmits(['close', 'upload'])
 const file = ref(null)
 const category = ref('general')
 const refine = ref(true)
-// NOTE: API key stored in sessionStorage — cleared when browser closes.
-// For production, consider a backend proxy instead of client-side API key storage.
-const refineProvider = ref(localStorage.getItem('refine_provider') || 'ollama')
-const deepseekApiKey = ref(sessionStorage.getItem('deepseek_api_key') || '')
+// Which model refines the document is a server-side setting (REFINE_PROVIDER).
+// The DeepSeek API key lives in the backend environment (DEEPSEEK_API_KEY) and
+// is never sent from the browser.
+const refineProvider = ref(localStorage.getItem('refine_provider') || '')
 
 watch(
   () => props.show,
@@ -25,12 +25,8 @@ watch(
 
 function saveProvider(val) {
   refineProvider.value = val
-  localStorage.setItem('refine_provider', val)
-}
-
-function saveApiKey(val) {
-  deepseekApiKey.value = val
-  sessionStorage.setItem('deepseek_api_key', val)
+  if (val) localStorage.setItem('refine_provider', val)
+  else localStorage.removeItem('refine_provider')
 }
 
 function handleFileChange(e) {
@@ -39,7 +35,7 @@ function handleFileChange(e) {
 
 function handleUpload() {
   if (!file.value) return
-  emit('upload', file.value, category.value, refine.value, refineProvider.value, deepseekApiKey.value)
+  emit('upload', file.value, category.value, refine.value, refineProvider.value)
 }
 
 const fileSize = computed(() => {
@@ -111,14 +107,9 @@ function onDrop(e) {
 
         <div v-if="refine" class="refine-config">
           <div class="provider-row">
-            <label class="provider-option" :class="{ active: refineProvider === 'ollama' }">
-              <input
-                type="radio"
-                value="ollama"
-                :checked="refineProvider === 'ollama'"
-                @change="saveProvider('ollama')"
-              />
-              <span>Ollama 本地</span>
+            <label class="provider-option" :class="{ active: refineProvider === '' }">
+              <input type="radio" value="" :checked="refineProvider === ''" @change="saveProvider('')" />
+              <span>跟随服务器配置</span>
             </label>
             <label class="provider-option" :class="{ active: refineProvider === 'deepseek' }">
               <input
@@ -129,20 +120,25 @@ function onDrop(e) {
               />
               <span>DeepSeek API</span>
             </label>
-          </div>
-          <div v-if="refineProvider === 'deepseek'" class="apikey-row">
-            <input
-              :value="deepseekApiKey"
-              type="password"
-              class="form-input"
-              placeholder="输入 DeepSeek API Key"
-              @input="saveApiKey($event.target.value)"
-            />
+            <label class="provider-option" :class="{ active: refineProvider === 'ollama' }">
+              <input
+                type="radio"
+                value="ollama"
+                :checked="refineProvider === 'ollama'"
+                @change="saveProvider('ollama')"
+              />
+              <span>Ollama 本地</span>
+            </label>
           </div>
           <div class="refine-hint">
             <AppIcon name="bot" :size="14" />
-            <span v-if="refineProvider === 'deepseek'">DeepSeek 云端模型处理，效果更佳（需 API Key）</span>
-            <span v-else>本地 LLM 自动修正 OCR 乱码、合并断行、还原段落结构</span>
+            <span v-if="refineProvider === 'deepseek'">
+              DeepSeek 云端模型处理，效果更佳；密钥由后端环境变量 DEEPSEEK_API_KEY 提供
+            </span>
+            <span v-else-if="refineProvider === 'ollama'">
+              本地 LLM 自动修正 OCR 乱码、合并断行、还原段落结构；大文档会超出本地模型上下文
+            </span>
+            <span v-else> 使用后端 REFINE_PROVIDER 设置（默认 DeepSeek）；无需在此填写密钥 </span>
           </div>
         </div>
 

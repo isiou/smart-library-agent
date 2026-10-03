@@ -19,6 +19,12 @@ const allNavItems = [
   { path: '/books', name: 'books', label: '图书检索', icon: 'search' },
   { path: '/borrowing', name: 'borrowing', label: '借阅记录', icon: 'file-text', authRequired: true },
   { path: '/regulations', name: 'regulations', label: '规章查询', icon: 'clipboard-list' },
+  // 特藏面向所有读者（含游客）—— 地方文献是公共资源
+  { path: '/special', name: 'special', label: '特藏数字人文', icon: 'building' },
+  { path: '/community', name: 'community', label: '学习社群', icon: 'user', authRequired: true },
+  // 空间使用面向所有登录读者（选座参考）—— 游客不可见
+  { path: '/space', name: 'space', label: '空间使用', icon: 'map-pin', authRequired: true },
+  { path: '/insights', name: 'insights', label: '馆藏分析', icon: 'bar-chart', adminOnly: true },
   { path: '/admin', name: 'admin', label: '管理仪表盘', icon: 'bar-chart', adminOnly: true },
 ]
 

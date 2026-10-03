@@ -1,5 +1,8 @@
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
@@ -21,7 +24,12 @@ from app.services.memory_store import reset_user_memory
 from app.services.recommendation_feedback_service import record_recommendation_feedback
 from app.utils.auth import get_current_user
 
+
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
+
+# `data` is an untyped dict that used to be merged verbatim, so any authenticated
+# user could store an arbitrarily large blob in one request.
+MAX_CONTEXT_BYTES = 32 * 1024
 
 
 @router.post("/context/clear")
@@ -92,14 +100,11 @@ async def get_context(
 ):
     """获取用户指定类型的上下文。context_type: persistent 或 short_term"""
     if context_type not in ("persistent", "short_term"):
-        raise HTTPException(
-            status_code=400, detail="context_type must be 'persistent' or 'short_term'"
-        )
+        raise HTTPException(status_code=400, detail="context_type must be 'persistent' or 'short_term'")
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace
-            == f"users/{current_user.id}/context/{context_type}",
+            UserMemoryEntry.namespace == f"users/{current_user.id}/context/{context_type}",
         )
     )
     entry = result.scalar_one_or_none()
@@ -117,14 +122,18 @@ async def update_context(
 ):
     """创建或更新用户上下文。"""
     if body.context_type not in ("persistent", "short_term"):
+        raise HTTPException(status_code=400, detail="context_type must be 'persistent' or 'short_term'")
+    if len(json.dumps(body.data, ensure_ascii=False)) > MAX_CONTEXT_BYTES:
         raise HTTPException(
-            status_code=400, detail="context_type must be 'persistent' or 'short_term'"
+            status_code=413,
+            detail=f"上下文过大（上限 {MAX_CONTEXT_BYTES} 字节）",
         )
+
+    namespace = f"users/{current_user.id}/context/{body.context_type}"
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace
-            == f"users/{current_user.id}/context/{body.context_type}",
+            UserMemoryEntry.namespace == namespace,
         )
     )
     entry = result.scalar_one_or_none()
@@ -136,12 +145,31 @@ async def update_context(
         session.add(
             UserMemoryEntry(
                 user_id=current_user.id,
-                namespace=f"users/{current_user.id}/context/{body.context_type}",
+                namespace=namespace,
                 key="context",
                 value=body.data,
             )
         )
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        # Two concurrent requests both saw "no row" and both inserted; the loser
+        # hit uq_user_memory_ns_key and surfaced as an unhandled 500. Retry as an
+        # update against the row the winner created.
+        await session.rollback()
+        result = await session.execute(
+            select(UserMemoryEntry).where(
+                UserMemoryEntry.user_id == current_user.id,
+                UserMemoryEntry.namespace == namespace,
+            )
+        )
+        entry = result.scalar_one_or_none()
+        if entry is None:
+            raise HTTPException(status_code=409, detail="Concurrent update, please retry") from exc
+        existing = dict(entry.value or {})
+        existing.update(body.data)
+        entry.value = existing
+        await session.commit()
     return {"status": "updated"}
 
 
@@ -157,10 +185,7 @@ async def get_profile(
         .where(UserPreferenceTag.user_id == current_user.id)
         .order_by(UserPreferenceTag.weight.desc())
     )
-    tags = [
-        {"tag": t.tag, "weight": t.weight, "source": t.source}
-        for t in tag_result.scalars().all()
-    ]
+    tags = [{"tag": t.tag, "weight": t.weight, "source": t.source} for t in tag_result.scalars().all()]
 
     # Borrowing categories
     borrow_result = await session.execute(
@@ -226,9 +251,7 @@ async def recommendation_feedback(
     if body.interested:
         from app.services.memory_store import upsert_preference_tag
 
-        await upsert_preference_tag(
-            current_user.id, title_clean, source="feedback", delta=2
-        )
+        await upsert_preference_tag(current_user.id, title_clean, source="feedback", delta=2)
     return {
         "status": "recorded",
         "book_title": title_clean,

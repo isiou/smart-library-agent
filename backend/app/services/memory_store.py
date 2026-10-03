@@ -13,9 +13,10 @@ from langgraph.store.base import (
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from app.config import escape_like
 from app.database.models import UserMemoryEntry, UserPreferenceTag
 from app.database.session import async_session
+from app.utils.sql import escape_like
+
 
 _mem_logger = logging.getLogger(__name__)
 
@@ -44,9 +45,7 @@ def _namespace_prefix_filter(column, namespace: str):
     )
 
 
-def _matches_query_filter(
-    value: dict[str, Any] | None, query_filter: dict[str, Any]
-) -> bool:
+def _matches_query_filter(value: dict[str, Any] | None, query_filter: dict[str, Any]) -> bool:
     if not isinstance(value, dict):
         return False
     return all(value.get(key) == expected for key, expected in query_filter.items())
@@ -74,9 +73,7 @@ class LibraryMemoryStore(BaseStore):
     ) -> None:
         user_id = _user_id_from_namespace(namespace)
         if user_id is None:
-            raise ValueError(
-                "LibraryMemoryStore namespaces must start with ('users', user_id)"
-            )
+            raise ValueError("LibraryMemoryStore namespaces must start with ('users', user_id)")
 
         ns_str = _namespace_to_str(namespace)
         async with async_session() as session:
@@ -148,9 +145,7 @@ class LibraryMemoryStore(BaseStore):
             )
 
     async def _aget_preferences(self, session, user_id: int, key: str) -> Item | None:
-        result = await session.execute(
-            select(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id)
-        )
+        result = await session.execute(select(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id))
         tags = result.scalars().all()
         if not tags:
             return None
@@ -194,9 +189,7 @@ class LibraryMemoryStore(BaseStore):
             if user_id is not None:
                 stmt = stmt.where(UserMemoryEntry.user_id == user_id)
             if ns_str:
-                stmt = stmt.where(
-                    _namespace_prefix_filter(UserMemoryEntry.namespace, ns_str)
-                )
+                stmt = stmt.where(_namespace_prefix_filter(UserMemoryEntry.namespace, ns_str))
             if not query_filter:
                 stmt = stmt.limit(limit).offset(offset)
             result = await session.execute(stmt)
@@ -209,11 +202,9 @@ class LibraryMemoryStore(BaseStore):
                     ns_str,
                     len(entries),
                 )
-                entries = [
-                    entry
-                    for entry in entries
-                    if _matches_query_filter(entry.value, query_filter)
-                ][offset : offset + limit]
+                entries = [entry for entry in entries if _matches_query_filter(entry.value, query_filter)][
+                    offset : offset + limit
+                ]
 
             return [
                 Item(
@@ -227,14 +218,10 @@ class LibraryMemoryStore(BaseStore):
             ]
 
     async def abatch(self, ops: Iterable[Op]) -> list[Result]:
-        raise NotImplementedError(
-            "Use individual async methods (aput, aget, asearch, etc.)"
-        )
+        raise NotImplementedError("Use individual async methods (aput, aget, asearch, etc.)")
 
     def batch(self, ops: Iterable[Op]) -> list[Result]:
-        raise NotImplementedError(
-            "Use individual async methods (aput, aget, asearch, etc.)"
-        )
+        raise NotImplementedError("Use individual async methods (aput, aget, asearch, etc.)")
 
     async def alist_namespaces(
         self,
@@ -250,9 +237,7 @@ class LibraryMemoryStore(BaseStore):
         async with async_session() as session:
             stmt = select(UserMemoryEntry.namespace.distinct())
             if ns_str:
-                stmt = stmt.where(
-                    _namespace_prefix_filter(UserMemoryEntry.namespace, ns_str)
-                )
+                stmt = stmt.where(_namespace_prefix_filter(UserMemoryEntry.namespace, ns_str))
             result = await session.execute(stmt)
             rows = result.scalars().all()
             seen = set()
@@ -270,9 +255,7 @@ class LibraryMemoryStore(BaseStore):
 
 
 # Helper functions for chat router to manage memory
-async def upsert_preference_tag(
-    user_id: int, tag: str, source: str = "chat", delta: int = 1
-):
+async def upsert_preference_tag(user_id: int, tag: str, source: str = "chat", delta: int = 1):
     """Increment a preference tag's weight, or create it."""
     from sqlalchemy.exc import IntegrityError
 
@@ -289,9 +272,7 @@ async def upsert_preference_tag(
             await session.commit()
             return
 
-        session.add(
-            UserPreferenceTag(user_id=user_id, tag=tag, weight=delta, source=source)
-        )
+        session.add(UserPreferenceTag(user_id=user_id, tag=tag, weight=delta, source=source))
         try:
             await session.commit()
         except IntegrityError:
@@ -364,10 +345,6 @@ async def get_user_profile_text(user_id: int) -> str:
 async def reset_user_memory(user_id: int):
     """Delete all long-term memory for a user."""
     async with async_session() as session:
-        await session.execute(
-            delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id)
-        )
-        await session.execute(
-            delete(UserMemoryEntry).where(UserMemoryEntry.user_id == user_id)
-        )
+        await session.execute(delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id))
+        await session.execute(delete(UserMemoryEntry).where(UserMemoryEntry.user_id == user_id))
         await session.commit()

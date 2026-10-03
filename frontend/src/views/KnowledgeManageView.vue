@@ -241,10 +241,10 @@ onUnmounted(() => {
   }
 })
 
-async function handlePdfUpload(file, category, refine, refineProvider, apiKey) {
+async function handlePdfUpload(file, category, refine, refineProvider) {
   uploadingPdf.value = true
   try {
-    await store.uploadPdf(file, category, refine, refineProvider, apiKey)
+    await store.uploadPdf(file, category, refine, refineProvider)
     showPdfUpload.value = false
     loadEntries()
     let pollCount = 0

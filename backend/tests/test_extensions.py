@@ -1,0 +1,382 @@
+"""Tier 1 扩展功能的离线测试。
+
+覆盖：全生命周期阶段推导（T1.3）、虚拟馆员人格（T1.4）、兴趣图谱与社群匹配（T1.2）、
+阅读推广的提示词与解析（T1.1，不调用真实 LLM）。
+
+这些都是**纯函数**测试：不触网、不调模型、不写库，因此可以随测试套件离线运行。
+"""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from app.prompts.persona import DEFAULT_PERSONA, PERSONAS, build_persona_block, get_persona, list_personas
+from app.services import interest_graph_service as igs
+from app.services.lifecycle_service import (
+    ALUMNI,
+    FACULTY,
+    FRESHMAN,
+    GRADUATE,
+    JUNIOR,
+    SENIOR,
+    SOPHOMORE,
+    UNKNOWN,
+    build_lifecycle_block,
+    infer_stage,
+)
+
+
+# ============================================================
+# T1.3 全生命周期
+# ============================================================
+
+
+class TestLifecycleInference:
+    NOW = datetime(2026, 10, 3, tzinfo=UTC)
+
+    @pytest.mark.parametrize(
+        ("grade", "expected"),
+        [
+            ("2026", FRESHMAN),  # 入学当年
+            ("2025", SOPHOMORE),
+            ("2024", JUNIOR),
+            ("2023", SENIOR),
+            ("2022", GRADUATE),  # 第 5 年
+            ("2021", GRADUATE),
+            ("2019", ALUMNI),  # 第 8 年，已毕业
+            ("26", FRESHMAN),  # 两位年份
+            ("2024级", JUNIOR),  # 带后缀
+        ],
+    )
+    def test_matriculation_year(self, grade, expected):
+        assert infer_stage(grade, "student", now=self.NOW).key == expected
+
+    @pytest.mark.parametrize(
+        ("grade", "expected"),
+        [
+            ("大一", FRESHMAN),
+            ("大二在读", SOPHOMORE),
+            ("大三", JUNIOR),
+            ("大四", SENIOR),
+            ("研一", GRADUATE),
+            ("博士", GRADUATE),
+            ("校友", ALUMNI),
+        ],
+    )
+    def test_explicit_label(self, grade, expected):
+        assert infer_stage(grade, "student", now=self.NOW).key == expected
+
+    def test_role_wins_over_grade(self):
+        """教师即使填了年级也应按身份判定。"""
+        assert infer_stage("2024", "teacher", now=self.NOW).key == FACULTY
+        assert infer_stage(None, "teacher", now=self.NOW).key == FACULTY
+
+    @pytest.mark.parametrize("grade", [None, "", "   ", "未知", "abc"])
+    def test_unknown_falls_back(self, grade):
+        assert infer_stage(grade, "student", now=self.NOW).key == UNKNOWN
+
+    def test_implausible_year_falls_back(self):
+        """1980 不是入学年份，不应被当成入学 46 年。"""
+        assert infer_stage("1980", "student", now=self.NOW).key == UNKNOWN
+        assert infer_stage("2099", "student", now=self.NOW).key == UNKNOWN
+
+    def test_every_stage_has_focus(self):
+        for key in (FRESHMAN, SOPHOMORE, JUNIOR, SENIOR, GRADUATE, FACULTY, ALUMNI, UNKNOWN):
+            stage = infer_stage(
+                {"freshman": "大一", "sophomore": "大二", "junior": "大三", "senior": "大四"}.get(
+                    key, "研一"
+                ),
+                "student",
+                now=self.NOW,
+            )
+            assert stage.focus, f"{key} has no service focus"
+
+    def test_block_contains_marker_and_focus(self):
+        stage = infer_stage("大一", "student", now=self.NOW)
+        block = build_lifecycle_block(stage, department="信息科学与技术学院", major="计算机")
+        assert "[读者生命周期" in block
+        assert "信息科学与技术学院" in block
+        assert "入馆教育" in block
+
+
+# ============================================================
+# T1.4 虚拟馆员人格
+# ============================================================
+
+
+class TestPersona:
+    def test_default_is_stable(self):
+        """默认人格必须存在，否则 agent 构建会退回未知 key。"""
+        assert DEFAULT_PERSONA in PERSONAS
+
+    def test_unknown_key_falls_back_to_default(self):
+        assert get_persona("does-not-exist").key == DEFAULT_PERSONA
+        assert get_persona(None).key == DEFAULT_PERSONA
+        assert get_persona("").key == DEFAULT_PERSONA
+
+    def test_case_insensitive(self):
+        assert get_persona("XIAOJIA").key == "xiaojia"
+
+    def test_personas_are_complete(self):
+        """每个馆员都必须有形象、场景与多模态声明——赛题明确要求这三项。"""
+        for persona in PERSONAS.values():
+            assert persona.name
+            assert persona.scenarios, f"{persona.key} missing service scenarios"
+            assert persona.modalities, f"{persona.key} missing modalities"
+            assert persona.avatar, f"{persona.key} missing avatar"
+            assert persona.greeting
+
+    def test_block_keeps_fact_rules_subordinate(self):
+        """人格只应影响语气，不能放松事实性要求。"""
+        block = build_persona_block(get_persona("jiashu"))
+        assert "不改变任何事实性要求" in block
+        assert "必须来自工具结果" in block
+        assert "嘉小书" in block
+
+    def test_list_serialises(self):
+        items = list_personas()
+        assert len(items) == len(PERSONAS)
+        assert all({"key", "name", "scenarios", "modalities"} <= set(i) for i in items)
+
+
+# ============================================================
+# T1.2 兴趣图谱与社群
+# ============================================================
+
+
+def _profile(uid: int, *, vector=None, tags=(), cats=(), dept=None) -> igs.InterestProfile:
+    return igs.InterestProfile(
+        user_id=uid,
+        username=f"u{uid}",
+        full_name=f"读者{uid}",
+        department=dept,
+        major=None,
+        grade=None,
+        tags=list(tags),
+        categories=list(cats),
+        vector=vector,
+    )
+
+
+class TestSimilarity:
+    def test_cosine_basics(self):
+        assert igs.cosine([1.0, 0.0], [1.0, 0.0]) == pytest.approx(1.0)
+        assert igs.cosine([1.0, 0.0], [0.0, 1.0]) == pytest.approx(0.0)
+        assert igs.cosine([1.0, 0.0], [-1.0, 0.0]) == pytest.approx(-1.0)
+
+    def test_cosine_degenerate_inputs(self):
+        """零向量与长度不一致必须返回 0.0，不能抛异常或返回 NaN。"""
+        assert igs.cosine([], [1.0]) == 0.0
+        assert igs.cosine([0.0, 0.0], [1.0, 1.0]) == 0.0
+        assert igs.cosine([1.0], [1.0, 2.0]) == 0.0
+
+    def test_term_overlap_fallback(self):
+        a = _profile(1, tags=["科幻", "物理"])
+        b = _profile(2, tags=["科幻", "化学"])
+        assert igs.term_overlap(a, b) == pytest.approx(1 / 3)
+
+    def test_similarity_uses_vectors_when_present(self):
+        a = _profile(1, vector=[1.0, 0.0], tags=["科幻"])
+        b = _profile(2, vector=[1.0, 0.0], tags=["完全不同的词"])
+        # Vectors win: identical vectors => 1.0 even with no shared terms.
+        assert igs.similarity(a, b) == pytest.approx(1.0)
+
+    def test_similarity_falls_back_without_vectors(self):
+        a = _profile(1, tags=["科幻", "物理"])
+        b = _profile(2, tags=["科幻", "物理"])
+        assert igs.similarity(a, b) == pytest.approx(1.0)
+
+
+class TestPeerMatching:
+    def test_excludes_self_and_sorts_desc(self):
+        me = _profile(1, tags=["科幻", "物理", "数学"])
+        near = _profile(2, tags=["科幻", "物理", "数学"])
+        far = _profile(3, tags=["烹饪"])
+        matches = igs.match_peers(me, [me, near, far], limit=5)
+        assert [m["user_id"] for m in matches] == [2]
+        assert matches[0]["shared_interests"]
+
+    def test_respects_limit(self):
+        me = _profile(1, tags=["科幻"])
+        others = [_profile(i, tags=["科幻"]) for i in range(2, 12)]
+        assert len(igs.match_peers(me, [me, *others], limit=3)) == 3
+
+    def test_no_matches_returns_empty(self):
+        me = _profile(1, tags=["科幻"])
+        other = _profile(2, tags=["园艺"])
+        assert igs.match_peers(me, [me, other]) == []
+
+
+class TestCommunities:
+    def test_singleton_theme_is_not_a_community(self):
+        """只有一个读者的兴趣不构成社群。"""
+        profiles = [_profile(1, tags=["冷门主题"]), _profile(2, tags=["另一个"])]
+        assert igs.build_communities(profiles) == []
+
+    def test_shared_theme_forms_community(self):
+        profiles = [
+            _profile(1, tags=["科幻", "物理"]),
+            _profile(2, tags=["科幻", "数学"]),
+            _profile(3, tags=["科幻"]),
+        ]
+        communities = igs.build_communities(profiles)
+        assert communities, "shared theme should form a community"
+        sci = next(c for c in communities if c.theme == "科幻")
+        assert len(sci.members) == 3
+        assert sci.name == "科幻研读社"
+
+    def test_members_sorted_by_affinity(self):
+        profiles = [
+            _profile(1, vector=[1.0, 0.0, 0.0], tags=["科幻", "物理"]),
+            _profile(2, vector=[0.9, 0.1, 0.0], tags=["科幻", "化学"]),
+        ]
+        communities = igs.build_communities(profiles)
+        assert communities
+        affinities = [aff for _, aff in communities[0].members]
+        assert affinities == sorted(affinities, reverse=True)
+
+    def test_centroid_handles_missing_vectors(self):
+        assert igs._centroid([]) is None
+        assert igs._centroid([[], []]) is None
+        assert igs._centroid([[1.0, 2.0], [3.0, 4.0]]) == pytest.approx([2.0, 3.0])
+
+
+class TestGraph:
+    def test_graph_shape(self):
+        profiles = [
+            _profile(1, tags=["科幻", "物理"], vector=[1.0, 0.0]),
+            _profile(2, tags=["科幻", "数学"], vector=[1.0, 0.0]),
+        ]
+        communities = igs.build_communities(profiles)
+        graph = igs.build_graph(profiles, communities)
+
+        kinds = {n["kind"] for n in graph["nodes"]}
+        assert kinds == {"reader", "theme"}
+        assert any(e["kind"] == "interest" for e in graph["edges"])
+        # Identical vectors (cosine 1.0) must produce a peer edge.
+        assert any(e["kind"] == "peer" for e in graph["edges"])
+        assert graph["communities"]
+
+    def test_reader_nodes_carry_community(self):
+        profiles = [
+            _profile(1, tags=["科幻", "物理"]),
+            _profile(2, tags=["科幻", "数学"]),
+        ]
+        communities = igs.build_communities(profiles)
+        graph = igs.build_graph(profiles, communities)
+        readers = [n for n in graph["nodes"] if n["kind"] == "reader"]
+        assert readers[0]["community"] == "科幻"
+
+
+class TestProfileText:
+    def test_profile_text_labels_sections(self):
+        profile = _profile(1, tags=["科幻"], cats=["I247"], dept="信息学院")
+        text = profile.profile_text()
+        assert "院系:信息学院" in text
+        assert "偏好:科幻" in text
+        assert "借阅类目:I247" in text
+
+    def test_terms_dedupe_and_cap(self):
+        profile = igs.InterestProfile(
+            user_id=1,
+            username="u",
+            full_name=None,
+            department=None,
+            major=None,
+            grade=None,
+            tags=["科幻", "科幻"],
+            categories=["科幻", "I247"],
+            keywords=["科幻"],
+        )
+        assert profile.terms == ["科幻", "I247"]
+
+    def test_display_name_falls_back_to_username(self):
+        assert _profile(1).display_name == "读者1"
+        profile = _profile(2)
+        profile.full_name = None
+        assert profile.display_name == "u2"
+
+
+# ============================================================
+# T1.1 阅读推广（提示词层面，不调 LLM）
+# ============================================================
+
+
+class TestPromotionPrompts:
+    def test_all_kinds_have_prompts(self):
+        from app.services.promotion_service import _PROMPTS, KINDS
+
+        assert set(KINDS) == set(_PROMPTS), "every kind needs a prompt"
+
+    def test_prompts_forbid_fabrication(self):
+        """提示词必须明确禁止编造书目信息——这是我们区别于"直接问大模型"的地方。"""
+        from app.services.promotion_service import _SYSTEM
+
+        assert "不要编造" in _SYSTEM or "不得编造" in _SYSTEM
+        assert "只使用提供的馆藏信息" in _SYSTEM
+
+    def test_unfound_book_block_warns(self):
+        from app.services.promotion_service import _render_book_block
+
+        block = _render_book_block({"title": "不存在的书", "found": False}, 0)
+        assert "未在馆藏中检索到" in block
+        assert "不要编造" in block
+
+    def test_found_book_block_includes_holdings(self):
+        from app.services.promotion_service import _render_book_block
+
+        block = _render_book_block(
+            {
+                "found": True,
+                "title": "三体",
+                "author": "刘慈欣",
+                "publisher": "重庆出版社",
+                "category": "I247",
+                "description": "科幻小说",
+                "status": "available",
+            },
+            7,
+        )
+        assert "三体" in block
+        assert "刘慈欣" in block
+        assert "借阅次数：7" in block
+
+
+# ============================================================
+# 微信非文章内容检测（附带修复）
+# ============================================================
+
+
+class TestNonArticleDetection:
+    def test_detects_captcha_wall(self):
+        from app.services.document_service import DocumentService
+
+        wall = "环境异常\n当前环境异常，完成验证后即可继续访问。\n去验证"
+        assert DocumentService.looks_like_non_article(wall) is not None
+
+    def test_detects_deleted_post(self):
+        from app.services.document_service import DocumentService
+
+        assert DocumentService.looks_like_non_article("该内容已被发布者删除") is not None
+
+    def test_detects_too_short(self):
+        from app.services.document_service import DocumentService
+
+        assert DocumentService.looks_like_non_article("短") is not None
+
+    def test_accepts_real_article(self):
+        from app.services.document_service import DocumentService
+
+        article = (
+            "第二届 AI 应用创新大赛\n主题：设计2030年的嘉庚学院图书馆\n"
+            "当下人工智能飞速发展，深刻变革知识服务模式与学术研究业态。"
+            "面向2030发展愿景，高校图书馆已然突破传统藏书借阅职能。"
+        )
+        assert DocumentService.looks_like_non_article(article) is None
+
+    def test_marker_far_into_text_is_ignored(self):
+        """特征词只在前 2000 字内判定，避免正文里偶然提到"环境异常"被误杀。"""
+        from app.services.document_service import DocumentService
+
+        article = "正常的图书馆公告正文。" * 200 + "环境异常"
+        assert DocumentService.looks_like_non_article(article) is None

@@ -39,7 +39,11 @@ const pageTitle = computed(() => {
 
 function handleLogout() {
   authStore.logout()
-  chatStore.deleteAllSessions()
+  // Local-only reset. `deleteAllSessions()` would call the API, and although the
+  // token is already cleared here (so it currently no-ops), relying on that
+  // ordering is fragile — a future reorder would delete the user's history on
+  // logout.
+  chatStore.clearLocalSessions()
   if (route.meta.requiresAuth) {
     router.push('/chat')
   }

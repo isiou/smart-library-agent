@@ -49,8 +49,8 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     total.value--
   }
 
-  async function uploadPdf(file, category, refine = false, refineProvider = 'ollama', apiKey = '') {
-    return await knowledgeApi.uploadPdf(file, category, refine, refineProvider, apiKey)
+  async function uploadPdf(file, category, refine = false, refineProvider = '') {
+    return await knowledgeApi.uploadPdf(file, category, refine, refineProvider)
   }
 
   async function importWechat(body) {

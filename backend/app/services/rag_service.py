@@ -1,15 +1,33 @@
+"""Retrieval-augmented generation over ChromaDB.
+
+Embeddings come from Ollama (``bge-m3``) and reranking from a local
+CrossEncoder. ChromaDB's client is synchronous, so callers must run these
+methods in a worker thread (``asyncio.to_thread``) — see ``app/tools``.
+"""
+
+from __future__ import annotations
+
 import logging
 
-from app.config import RAG_RERANK_TOP_K, RAG_TOP_K
-from app.database.chroma import get_or_create_collection
+from app.config import (
+    RAG_RERANK_ENABLED,
+    RAG_RERANK_MAX_CANDIDATES,
+    RAG_RERANK_TOP_K,
+    RAG_TOP_K,
+)
+from app.database.chroma import get_chroma_client, get_or_create_collection
 from app.services.embedding_service import EmbeddingService
 from app.services.reranker_service import RerankerService
 
+
 logger = logging.getLogger(__name__)
+
+KNOWLEDGE_COLLECTION = "knowledge_entries"
+REGULATIONS_COLLECTION = "regulations"
 
 
 def _safe_int(value: object) -> int | None:
-    """Safely convert a value to int, returning None on failure."""
+    """Convert to int, returning None on failure."""
     if value is None or value == "":
         return None
     try:
@@ -20,46 +38,98 @@ def _safe_int(value: object) -> int | None:
 
 class RAGService:
     @staticmethod
+    def _embed_query(query: str) -> list[float]:
+        return EmbeddingService.get_instance().embed(query)
+
+    @staticmethod
+    def _query_one(collection_name: str, embedding: list[float], top_k: int) -> tuple[list[str], list[dict]]:
+        """Return (documents, metadatas) from one collection."""
+        results = get_or_create_collection(collection_name).query(
+            query_embeddings=[embedding],
+            n_results=top_k,
+            include=["documents", "metadatas", "distances"],
+        )
+        documents = results.get("documents", [[]])[0]
+        metadatas = results.get("metadatas", [[]])[0]
+        return documents, metadatas
+
+    @staticmethod
     def retrieve(
-        query: str, collection_name: str = "knowledge_entries", top_k: int | None = None
+        query: str,
+        collection_name: str = KNOWLEDGE_COLLECTION,
+        top_k: int | None = None,
     ) -> dict:
-        """Search and return context text + source metadata.
+        """Search a single collection and return context text plus source metadata.
 
         Returns:
-            {"context": "...", "sources": [{"title": "...", "entry_id": 1, "score": 0.85}, ...]}
+            {"context": "...", "sources": [{"title", "entry_id", "score", ...}, ...]}
+        """
+        return RAGService.retrieve_multi(query, [collection_name], top_k=top_k)
+
+    @staticmethod
+    def retrieve_multi(
+        query: str,
+        collection_names: list[str],
+        top_k: int | None = None,
+    ) -> dict:
+        """Search several collections with ONE embedding, then rerank jointly.
+
+        This is what lets the two previously separate RAG tools collapse into one:
+        asking about policy used to embed the query twice and rerank twice.
         """
         if top_k is None:
             top_k = RAG_TOP_K
 
-        embedding_svc = EmbeddingService.get_instance()
-        query_embedding = embedding_svc.embed(query)
+        # Embed once, reuse for every collection.
+        query_embedding = RAGService._embed_query(query)
 
-        collection = get_or_create_collection(collection_name)
-        results = collection.query(
-            query_embeddings=[query_embedding],
-            n_results=top_k,
-            include=["documents", "metadatas", "distances"],
-        )
+        per_collection: list[list[tuple[str, dict]]] = []
+        for name in collection_names:
+            try:
+                docs, metas = RAGService._query_one(name, query_embedding, top_k)
+            except Exception as e:
+                logger.warning("Vector search failed for collection %s: %s", name, e)
+                continue
+            per_collection.append(list(zip(docs, metas, strict=False)))
 
-        documents = results.get("documents", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
-        if not documents:
+        if not per_collection:
             return {"context": "", "sources": []}
 
-        reranked = RerankerService.rerank_with_indices(
-            query, documents, RAG_RERANK_TOP_K
-        )
+        # Interleave round-robin before capping, so a cap never starves one
+        # collection (regulations alone would otherwise fill every slot).
+        candidates: list[tuple[str, dict]] = []
+        for i in range(max(len(group) for group in per_collection)):
+            for group in per_collection:
+                if i < len(group):
+                    candidates.append(group[i])
 
-        context_parts = []
-        sources = []
+        if len(candidates) > RAG_RERANK_MAX_CANDIDATES:
+            candidates = candidates[:RAG_RERANK_MAX_CANDIDATES]
+
+        documents = [doc for doc, _ in candidates]
+        metadatas = [meta for _, meta in candidates]
+
+        # The cross-encoder costs ~1.6s per candidate on CPU, so it is bounded by
+        # RAG_RERANK_MAX_CANDIDATES and can be switched off entirely.
+        if RAG_RERANK_ENABLED:
+            reranked = RerankerService.rerank_with_indices(query, documents, RAG_RERANK_TOP_K)
+        else:
+            # Keep vector-search order, with descending synthetic relevance.
+            reranked = [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(documents[:RAG_RERANK_TOP_K])]
+
+        context_parts: list[str] = []
+        sources: list[dict] = []
         for i, (doc, score, orig_idx) in enumerate(reranked, 1):
             context_parts.append(f"[参考 {i}] (相关度: {score:.2f})\n{doc}")
             meta = metadatas[orig_idx] if orig_idx < len(metadatas) else {}
             sources.append(
                 {
                     "index": i,
-                    "score": round(score, 3),
-                    "entry_id": (_safe_int(meta.get("entry_id"))),
+                    "score": round(float(score), 3),
+                    "entry_id": _safe_int(meta.get("entry_id")),
+                    # `title` gives the UI a meaningful citation label. Vectors
+                    # embedded before it was stored simply omit it.
+                    "title": (meta.get("title") or "").strip(),
                     "source": meta.get("source", ""),
                     "category": meta.get("category", ""),
                 }
@@ -71,62 +141,63 @@ class RAGService:
         }
 
     @staticmethod
-    def embed_and_store(
-        texts: list[str],
-        metadatas: list[dict],
-        title: str = "",
-        collection_name: str = "knowledge_entries",
-    ) -> None:
-        if not texts:
-            return
-
-        enriched_texts = [f"[{title}]\n{t}" for t in texts] if title else texts
-
-        embedding_svc = EmbeddingService.get_instance()
-        embeddings = embedding_svc.embed_batch(enriched_texts)
-
-        collection = get_or_create_collection(collection_name)
-        import uuid
-
-        ids = [
-            f"{collection_name}_{meta.get('entry_id', '')}_{uuid.uuid4().hex[:8]}"
-            for meta in metadatas
-        ]
-        collection.add(
-            ids=ids,
-            embeddings=embeddings,
-            documents=enriched_texts,
-            metadatas=metadatas,
-        )
-
-    @staticmethod
-    def embed_one_entry(
+    def replace_entry_vectors(
+        *,
         entry_id: int,
         content: str,
         title: str = "",
         category: str = "general",
-        collection_name: str = "knowledge_entries",
         source: str = "",
-    ) -> None:
-        """Embed a single knowledge entry as ONE vector — no chunking.
+        collection_name: str = KNOWLEDGE_COLLECTION,
+        chunked: bool = False,
+        chunk_size: int | None = None,
+        chunk_overlap: int | None = None,
+    ) -> int:
+        """Replace an entry's vectors, computing embeddings *before* deleting.
 
-        1 entry = 1 vector = 1 complete document in ChromaDB.
+        This is the single safe path for (re)indexing one entry, and it replaces
+        the delete-then-embed sequence that used to be duplicated across six call
+        sites. That order was a silent data-loss bug: deleting first and then
+        failing to embed (Ollama down, timeout, oversized input) removed the entry
+        from search while the database still said ``is_vectorized = True`` and the
+        API still returned 200.
+
+        Embedding is the step that fails, so it runs first: if it raises, the
+        previously indexed vectors are untouched and the caller can report a
+        genuine error with a clean index.
+
+        Returns the number of vectors written (0 when the content is empty).
         """
-        if not content.strip():
-            return
+        content = (content or "").strip()
+        if not content:
+            return 0
 
         src = (source or "").strip() or "unknown"
-        enriched = f"[{title}]\n{content}" if title else content
-        embedding_svc = EmbeddingService.get_instance()
-        embedding = embedding_svc.embed(enriched)
-
         collection = get_or_create_collection(collection_name)
-        doc_id = f"{collection_name}_{entry_id}_v1"
-        collection.add(
-            ids=[doc_id],
-            embeddings=[embedding],
-            documents=[enriched],
-            metadatas=[
+
+        if chunked:
+            from app.utils.chunker import chunk_text
+
+            chunks = chunk_text(content, chunk_size, chunk_overlap)
+            if not chunks:
+                return 0
+            documents = [f"[{title}]\n{c}" if title else c for c in chunks]
+            metadatas = [
+                {
+                    "entry_id": str(entry_id),
+                    "chunk_index": i,
+                    "total_chunks": len(documents),
+                    "title": title,
+                    "source": src,
+                    "category": category,
+                    "vectorization_version": "0",
+                }
+                for i in range(len(documents))
+            ]
+            ids = [f"{collection_name}_{entry_id}_c{i}" for i in range(len(documents))]
+        else:
+            documents = [f"[{title}]\n{content}" if title else content]
+            metadatas = [
                 {
                     "entry_id": str(entry_id),
                     "source": src,
@@ -134,29 +205,63 @@ class RAGService:
                     "vectorization_version": "1",
                     "title": title,
                 }
-            ],
+            ]
+            ids = [f"{collection_name}_{entry_id}_v1"]
+
+        # --- failure-prone step first: nothing is destroyed if this raises ---
+        embeddings = EmbeddingService.get_instance().embed_batch(documents)
+
+        # --- only now touch the existing vectors ---
+        RAGService.delete_entry_vectors(entry_id, collection_name)
+        collection.add(
+            ids=ids,
+            embeddings=embeddings,
+            documents=documents,
+            metadatas=metadatas,
+        )
+        return len(documents)
+
+    @staticmethod
+    def embed_and_store(
+        texts: list[str],
+        metadatas: list[dict],
+        title: str = "",
+        collection_name: str = KNOWLEDGE_COLLECTION,
+    ) -> None:
+        """Embed and store several chunks without touching existing vectors.
+
+        Kept for seeding and bulk paths; per-entry (re)indexing should use
+        :meth:`replace_entry_vectors` so a failure cannot destroy the old index.
+        """
+        if not texts:
+            return
+
+        import uuid
+
+        enriched_texts = [f"[{title}]\n{t}" for t in texts] if title else texts
+        embeddings = EmbeddingService.get_instance().embed_batch(enriched_texts)
+
+        ids = [f"{collection_name}_{meta.get('entry_id', '')}_{uuid.uuid4().hex[:8]}" for meta in metadatas]
+        get_or_create_collection(collection_name).add(
+            ids=ids,
+            embeddings=embeddings,
+            documents=enriched_texts,
+            metadatas=metadatas,
         )
 
     @staticmethod
-    def delete_entry_vectors(
-        entry_id: int, collection_name: str = "knowledge_entries"
-    ) -> int:
-        """Delete all vectors for an entry (both old chunk format and new v1 format)."""
+    def delete_entry_vectors(entry_id: int, collection_name: str = KNOWLEDGE_COLLECTION) -> int:
+        """Delete every vector belonging to an entry (legacy chunked and v1)."""
         collection = get_or_create_collection(collection_name)
-        vector_ids = RAGService._find_entry_vector_ids(
-            collection, entry_id, collection_name
-        )
+        vector_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
         if not vector_ids:
             return 0
-
         collection.delete(ids=sorted(vector_ids))
         return len(vector_ids)
 
     @staticmethod
-    def clear_collection_vectors(collection_name: str = "knowledge_entries") -> int:
-        """Delete every vector in a collection and return the number removed."""
-        from app.database.chroma import get_chroma_client
-
+    def clear_collection_vectors(collection_name: str = KNOWLEDGE_COLLECTION) -> int:
+        """Delete every vector in a collection and return how many were removed."""
         client = get_chroma_client()
         try:
             collection = client.get_collection(collection_name)
@@ -165,22 +270,16 @@ class RAGService:
             client.get_or_create_collection(collection_name)
             return count
         except Exception:
+            logger.warning("Could not clear collection %s", collection_name)
             return 0
 
     @staticmethod
-    def _find_entry_vector_ids(
-        collection, entry_id: int, collection_name: str
-    ) -> set[str]:
-        """Find vectors by metadata."""
+    def _find_entry_vector_ids(collection, entry_id: int, collection_name: str) -> set[str]:
+        """Find an entry's vector ids by metadata (handles str and int forms)."""
         vector_ids: set[str] = set()
-        entry_id_str = str(entry_id)
-
-        for metadata_value in (entry_id_str, entry_id):
+        for metadata_value in (str(entry_id), entry_id):
             try:
-                results = collection.get(
-                    where={"entry_id": metadata_value},
-                    include=["metadatas"],
-                )
+                results = collection.get(where={"entry_id": metadata_value}, include=["metadatas"])
             except Exception as e:
                 logger.debug(
                     "Vector metadata lookup failed for entry %s in %s with value %r: %s",
@@ -190,14 +289,5 @@ class RAGService:
                     e,
                 )
                 continue
-
             vector_ids.update(results.get("ids") or [])
-
         return vector_ids
-
-    @staticmethod
-    def delete_from_collection(
-        entry_id: int, collection_name: str = "knowledge_entries"
-    ) -> int:
-        """Deprecated: use delete_entry_vectors instead."""
-        return RAGService.delete_entry_vectors(entry_id, collection_name)

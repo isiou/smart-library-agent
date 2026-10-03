@@ -1,0 +1,233 @@
+<script setup>
+/**
+ * AI 解读面板（空间解读 / 阅读画像共用）。
+ *
+ * 三条设计约束体现在这个组件里：
+ * 1. **按钮触发，绝不自动生成** —— 一次调用 3–10 秒且真实计费；
+ * 2. **与确定性结论并排**，并且明确标注这是 AI 生成的观点，不是事实；
+ * 3. **可疑数字要显式提示** —— 回填校验发现输入事实之外的数字时不隐藏。
+ */
+import { onMounted, ref } from 'vue'
+
+import * as api from '../../api/analysis'
+import AppIcon from './AppIcon.vue'
+
+const props = defineProps({
+  scope: { type: String, required: true }, // 'space' | 'reader'
+  canGenerate: { type: Boolean, default: true },
+  hint: { type: String, default: '' },
+})
+
+const analysis = ref(null)
+const loading = ref(false)
+const error = ref('')
+
+function describe(err) {
+  const detail = err?.response?.data?.detail
+  if (err?.response?.status === 404) return ''
+  return detail || err?.message || 'AI 解读生成失败'
+}
+
+async function loadCached() {
+  try {
+    analysis.value = props.scope === 'space' ? await api.getSpaceAnalysis() : await api.getReaderAnalysis()
+  } catch {
+    // 404 是正常状态：还没生成过。不当作错误展示。
+    analysis.value = null
+  }
+}
+
+async function generate(force = false) {
+  loading.value = true
+  error.value = ''
+  try {
+    analysis.value =
+      props.scope === 'space'
+        ? await api.generateSpaceAnalysis(force)
+        : await api.generateReaderAnalysis(force)
+  } catch (err) {
+    error.value = describe(err)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadCached)
+defineExpose({ generate })
+</script>
+
+<template>
+  <section class="ai-panel">
+    <header class="ai-head">
+      <h3>
+        <AppIcon name="bot" :size="16" />
+        AI 解读
+        <small>AI 生成的观点，不是事实 —— 上方确定性结论才是数据</small>
+      </h3>
+      <div class="ai-actions">
+        <button v-if="canGenerate" class="btn" :disabled="loading" @click="generate(!!analysis)">
+          <AppIcon name="refresh-cw" :size="14" />
+          {{ loading ? '生成中…' : analysis ? '重新生成' : '生成解读' }}
+        </button>
+      </div>
+    </header>
+
+    <p v-if="error" class="ai-error">{{ error }}</p>
+
+    <p v-if="loading" class="ai-loading">
+      <AppIcon name="loader" :size="14" />
+      正在调用大模型解读数据（约 10–30 秒）…
+    </p>
+
+    <p v-else-if="!analysis" class="ai-empty">
+      {{ hint || '尚未生成。点击右上角按钮，让 AI 基于上面的数据写一段解读。' }}
+    </p>
+
+    <template v-else>
+      <p v-if="analysis.stale" class="ai-warn">数据已更新，这份解读可能已过期，建议重新生成。</p>
+
+      <p v-if="analysis.cited_numbers && analysis.cited_numbers.length" class="ai-warn">
+        ⚠️ 以下数字未直接出现在输入数据中（可能是模型自行推算的百分比/合计，也可能是编造）：
+        <code>{{ analysis.cited_numbers.join('、') }}</code>
+        —— 请以上方确定性结论为准。
+      </p>
+
+      <p v-if="analysis.sufficient === false" class="ai-warn">样本量偏少，以下结论仅供参考。</p>
+
+      <h4 v-if="analysis.title" class="ai-title">{{ analysis.title }}</h4>
+      <p v-if="analysis.summary" class="ai-summary">{{ analysis.summary }}</p>
+
+      <div v-if="analysis.findings?.length" class="ai-block">
+        <h5>发现</h5>
+        <ul>
+          <li v-for="(f, i) in analysis.findings" :key="i">
+            <span class="point">{{ f.point }}</span>
+            <span v-if="f.evidence" class="evidence">依据：{{ f.evidence }}</span>
+          </li>
+        </ul>
+      </div>
+
+      <div v-if="analysis.actions?.length" class="ai-block">
+        <h5>建议</h5>
+        <ul>
+          <li v-for="(a, i) in analysis.actions" :key="i">
+            <span class="point">{{ a.action }}</span>
+            <span v-if="a.rationale" class="evidence">理由：{{ a.rationale }}</span>
+          </li>
+        </ul>
+      </div>
+
+      <p class="ai-meta">
+        <template v-if="analysis.cached">（读取缓存，未重复调用大模型）</template>
+        <template v-if="analysis.generated_at"
+          >生成于 {{ analysis.generated_at.slice(0, 19).replace('T', ' ') }}</template
+        >
+      </p>
+      <p v-if="analysis.scope_note" class="ai-scope">{{ analysis.scope_note }}</p>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.ai-panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-primary);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+}
+.ai-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.ai-head h3 {
+  font-size: 14px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ai-head h3 small {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+.ai-title {
+  font-size: 15px;
+  margin: 8px 0 6px;
+}
+.ai-summary {
+  font-size: 13px;
+  line-height: 1.75;
+  margin: 0 0 12px;
+}
+.ai-block {
+  margin-bottom: 12px;
+}
+.ai-block h5 {
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.ai-block ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.ai-block li {
+  margin-bottom: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.point {
+  display: block;
+}
+.evidence {
+  display: block;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: 2px;
+}
+.ai-error {
+  color: var(--color-error);
+  font-size: 12.5px;
+  margin: 6px 0;
+}
+.ai-warn {
+  background: var(--color-warning-bg);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 6px 0;
+}
+.ai-warn code {
+  font-size: 11.5px;
+}
+.ai-loading,
+.ai-empty {
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.ai-meta {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  margin: 8px 0 0;
+}
+.ai-scope {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  line-height: 1.6;
+  margin: 6px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-light);
+}
+</style>

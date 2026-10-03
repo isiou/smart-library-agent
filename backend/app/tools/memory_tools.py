@@ -1,73 +1,25 @@
+"""Long-term memory tools.
+
+These tools previously returned success strings without writing anything — the
+actual persistence happened through a hardcoded name list in ``routers/chat.py``
+that intercepted tool calls. Any other caller (or a different executor) silently
+lost the data. They now write through to the database themselves.
+
+``get_my_preferences`` was removed: ``AgentService._build_user_context`` already
+injects the same reader profile automatically, and the system prompt explicitly
+told the model not to call it.
+"""
+
+from __future__ import annotations
+
+import logging
+
 from langchain_core.tools import tool
-from sqlalchemy import func, select
+
+from app.utils.context import current_user_id
 
 
-@tool
-async def get_my_preferences() -> str:
-    """
-    获取当前登录用户的阅读偏好体系。
-    包含：阅读标签偏好、历史借阅记录、自填兴趣等信息。
-    当用户说出“给我推荐一些书”、“根据我的喜好推荐”、“最近有什么新鲜的书”时等，应当首先调用此工具获取用户的画像标签。
-    获取到用户画像后，结合用户的需求提取特征关键词，再次调度 recommend_books 为其推荐书籍。
-    """
-    from app.database.models import Book, BorrowingRecord, User, UserPreferenceTag
-    from app.database.session import async_session
-    from app.utils.context import current_user_id
-
-    user_id = current_user_id.get()
-    if not user_id:
-        return "无法获取用户偏好：未登录"
-
-    async with async_session() as session:
-        # User interests from profile
-        user_result = await session.execute(select(User).where(User.id == user_id))
-        user = user_result.scalar_one_or_none()
-        if not user:
-            return "用户不存在"
-
-        parts: list[str] = []
-
-        # 1. Interests from user profile
-        prefs = user.preferences or {}
-        interests = prefs.get("interests", [])
-        if interests:
-            parts.append(f"- 兴趣领域: {', '.join(interests)}")
-
-        # 2. Preference tags with weights
-        tag_result = await session.execute(
-            select(UserPreferenceTag)
-            .where(UserPreferenceTag.user_id == user_id)
-            .order_by(UserPreferenceTag.weight.desc())
-        )
-        tags = tag_result.scalars().all()
-        if tags:
-            tag_lines = ", ".join(f"{t.tag}(权重{t.weight})" for t in tags)
-            parts.append(f"- 偏好标签: {tag_lines}")
-
-        # 3. Borrowing history categories
-        borrow_result = await session.execute(
-            select(Book.category, func.count(Book.id).label("cnt"))
-            .join(BorrowingRecord, BorrowingRecord.book_id == Book.id)
-            .where(BorrowingRecord.user_id == user_id)
-            .group_by(Book.category)
-            .order_by(func.count(Book.id).desc())
-            .limit(8)
-        )
-        cat_rows = borrow_result.all()
-        if cat_rows:
-            cat_lines = ", ".join(f"{row[0]}({row[1]}本)" for row in cat_rows)
-            parts.append(f"- 借阅历史: {cat_lines}")
-
-        # 4. Department / major context
-        if user.department:
-            parts.append(f"- 院系: {user.department}")
-        if user.major:
-            parts.append(f"- 专业: {user.major}")
-
-        if not parts:
-            return "暂无偏好数据，建议询问用户感兴趣的图书类型或作者"
-
-        return "用户偏好画像: \n" + "\n".join(parts)
+logger = logging.getLogger(__name__)
 
 
 @tool
@@ -80,7 +32,20 @@ async def remember_user_preference(tag: str, detail: str = "") -> str:
         tag: 核心偏好的标签词。尽量简短例如“科幻”、“Python编程”、“刘慈欣”、“悬疑推理”等。
         detail: 非必要。补充说明详情，例如“用户表示想深入学习机器学习的推荐系统方向”。
     """
-    return f"已记录偏好: [{tag}] {detail}".strip()
+    user_id = current_user_id.get()
+    if not user_id:
+        return "无法记录偏好：当前为游客模式，登录后才会持久化记忆"
+
+    from app.services.memory_store import upsert_preference_tag
+
+    try:
+        await upsert_preference_tag(user_id, tag, source="chat")
+    except Exception:
+        logger.exception("Failed to persist preference tag %r for user %s", tag, user_id)
+        return f"记录偏好失败：[{tag}]，请稍后重试"
+
+    suffix = f"（{detail}）" if detail else ""
+    return f"已记录偏好: [{tag}]{suffix}"
 
 
 @tool
@@ -93,10 +58,33 @@ async def log_recommendation_feedback(book_title: str, interested: bool = True) 
         book_title: 被评价的具体图书标题字符串。
         interested: bool 布尔值。用户如果是正面态度为 True 感兴趣，负面态度为 False 不感兴趣。
     """
+    user_id = current_user_id.get()
+    if not user_id:
+        return "无法记录反馈：当前为游客模式，登录后才会持久化记忆"
+
+    if not (book_title or "").strip():
+        return "无法记录反馈：缺少图书标题"
+
+    from app.database.session import async_session
+    from app.services.recommendation_feedback_service import (
+        record_recommendation_feedback,
+    )
+
+    try:
+        async with async_session() as session:
+            matched = await record_recommendation_feedback(session, user_id, book_title, interested)
+    except Exception:
+        logger.exception("Failed to persist recommendation feedback for user %s", user_id)
+        return f"记录反馈失败：对《{book_title}》"
+
     status = "感兴趣" if interested else "不感兴趣"
-    return f"已记录反馈: 对《{book_title}》{status}"
+    if matched:
+        return f"已记录反馈: 对《{book_title}》{status}"
+
+    # No matching RecommendationRecord (feedback can arrive long after the
+    # recommendation) — a standalone record was written, so it is still persisted.
+    return f"已记录反馈: 对《{book_title}》{status}（未匹配到历史推荐记录，已单独存档）"
 
 
-get_my_preferences_tool = get_my_preferences
 remember_user_preference_tool = remember_user_preference
 log_recommendation_feedback_tool = log_recommendation_feedback
