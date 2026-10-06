@@ -122,10 +122,34 @@ async def _run_migrations(conn) -> None:
     books_cols = await get_column_names("books")
     if "marc_no" not in books_cols:
         await conn.execute(text("ALTER TABLE books ADD COLUMN marc_no VARCHAR(64)"))
-        await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_books_marc_no ON books (marc_no)"))
+    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_books_marc_no ON books (marc_no)"))
     if "call_no" not in books_cols:
         await conn.execute(text("ALTER TABLE books ADD COLUMN call_no VARCHAR(64)"))
-        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_books_call_no ON books (call_no)"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_books_call_no ON books (call_no)"))
+
+    # activities: AI 整理所需的列。
+    #
+    # 这一组是**必须**走迁移的：`activities` 表在本轮之前就已经建出来了，
+    # 而 `Base.metadata.create_all` 只创建缺失的**表**，绝不会给已有表加列 ——
+    # 缺了这一段，任何已有数据库的人在第一次插入活动时就会撞上
+    # `table activities has no column named content_raw`。
+    activities_cols = await get_column_names("activities")
+    if activities_cols:
+        for column, ddl in (
+            ("content_raw", "TEXT"),
+            ("refine_status", "VARCHAR(20) DEFAULT 'pending'"),
+            ("refined_at", "DATETIME"),
+            ("refine_provider", "VARCHAR(20)"),
+            ("refine_notes", "TEXT"),
+            ("field_evidence", "JSON"),
+            ("field_verified", "JSON"),
+            ("field_confidence", "JSON"),
+        ):
+            if column not in activities_cols:
+                await conn.execute(text(f"ALTER TABLE activities ADD COLUMN {column} {ddl}"))
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_activities_refine_status ON activities (refine_status)")
+        )
 
 
 async def init_database() -> None:

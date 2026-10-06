@@ -57,6 +57,11 @@ export async function getGraphStats() {
   return data
 }
 
+export async function getScholarProfile(id) {
+  const { data } = await client.get(`/special-collections/${id}/profile`)
+  return data
+}
+
 export async function getItemTriples(id) {
   const { data } = await client.get(`/special-collections/${id}/triples`)
   return data
@@ -71,6 +76,24 @@ export async function rebuildGraph(collectionType = '') {
   const { data } = await client.post('/special-collections/graph/rebuild', null, {
     ...LONG_REQUEST,
     params: collectionType ? { collection_type: collectionType } : {},
+  })
+  return data
+}
+
+/**
+ * 为特藏建立向量索引。
+ *
+ * 导入只写 SQLite 行、`is_vectorized` 保持 False —— **索引不会自动建立**。
+ * 未分块 + 正文截断到 `BULK_EMBED_MAX_CONTENT`，10,417 条约 25 分钟，
+ * 所以走长超时；嵌入失败不会删掉已有向量（`replace_entry_vectors` 先算后删）。
+ */
+export async function reindexSpecial({ limit = null, force = false } = {}) {
+  const params = {}
+  if (limit) params.limit = limit
+  if (force) params.force = true
+  const { data } = await client.post('/special-collections/reindex', null, {
+    ...LONG_REQUEST,
+    params,
   })
   return data
 }

@@ -14,6 +14,9 @@
     # 同时建立向量索引（慢：要调 bge-m3，建议配合 --limit）
     .venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars --embed --limit 200
 
+    # 全量：馆藏目录 → 借阅需求 → 空间 → 学者库（顺序有依赖，不要打乱）
+    .venv/Scripts/python.exe scripts/import_lib_data.py --dataset all
+
 设计要点：
 
 * **幂等**：以 `libdata:scholar:<规范名>` 为外部键，重跑是更新不是重复插入。
@@ -46,6 +49,10 @@ SEAT_CSV = "座位系统数据/座位预约.csv"
 ROOM_XLSX = "研讨室数据/研讨室预约.xlsx"
 GATE_XLSX = "门禁刷卡数据/门禁刷卡.xlsx"
 VISIT_XLSX = "门禁入馆数据/门禁入馆人次.xlsx"
+# 备考联盟：考研/考公/司法/雅思托福的长期备考座位登记。
+# 该文件有两张表，「预约登记」是超集，Sheet1 是它的严格子集（多一列学期代码），
+# 所以只导前者 —— 两张都导会重复计数。
+EXAM_XLSX = "备考联盟数据/备考联盟.xlsx"
 
 # 空间类数据集统一按「整表替换」导入（见 space_service._replace_dataset）。
 # 已知边界：入馆人次表只覆盖 56,817 名读者中的 40,000 人，其余行在源文件里是空的。
@@ -54,6 +61,7 @@ SPACE_FILES = (
     ("study rooms", ROOM_XLSX),
     ("gate access", GATE_XLSX),
     ("gate visit counts", VISIT_XLSX),
+    ("exam prep", EXAM_XLSX),
 )
 
 
@@ -218,18 +226,27 @@ async def run_books(args: argparse.Namespace) -> int:
     print(f"[1/2] reading {path.name} ({path.stat().st_size / 1024 / 1024:.0f} MB) ...")
     started = time.time()
 
-    rows = list(books_svc.iter_catalog_rows(path, limit=args.limit))
-    print(f"      parsed {len(rows):,} catalog rows in {time.time() - started:.1f}s")
-
-    # Report the class mapping before writing, since a wrong mapping would be silent.
+    # First pass computes the small category summary without retaining hundreds
+    # of thousands of ORM input records in memory. A second pass streams rows to
+    # the transactional batch importer below.
     from collections import Counter
 
-    classes = Counter(r.category for r in rows)
+    classes: Counter = Counter()
+    sample_rows = []
+    parsed_count = 0
+    for row in books_svc.iter_catalog_rows(path, limit=args.limit):
+        parsed_count += 1
+        classes[row.category] += 1
+        if len(sample_rows) < 2:
+            sample_rows.append(row)
+    print(f"      parsed {parsed_count:,} catalog rows in {time.time() - started:.1f}s")
+
+    # Report the class mapping before writing, since a wrong mapping would be silent.
     unclassified = classes.pop(None, 0)
     print(f"      classified: {sum(classes.values()):,}   unclassified: {unclassified:,}")
     print(f"      top classes: {classes.most_common(5)}")
     print("      sample:")
-    for row in rows[:2]:
+    for row in sample_rows:
         print(f"        marc_no={row.marc_no[:14]}… call_no={row.call_no!r} category={row.category!r}")
         print(f"        title={row.title[:60]!r}")
 
@@ -243,6 +260,7 @@ async def run_books(args: argparse.Namespace) -> int:
         if done % (args.batch_size * 20) == 0:
             print(f"      {done:>9,} rows")
 
+    rows = books_svc.iter_catalog_rows(path, limit=args.limit)
     stats = await books_svc.import_catalog(async_session, rows, batch_size=args.batch_size, progress=progress)
 
     print("\nresult:")
@@ -300,6 +318,7 @@ async def run_space(args: argparse.Namespace) -> int:
         ROOM_XLSX: ("study_room_reservations", space.import_study_rooms, space.iter_room_rows),
         GATE_XLSX: ("gate_accesses", space.import_gate_accesses, space.iter_gate_rows),
         VISIT_XLSX: ("gate_visit_counts", space.import_gate_visit_counts, space.iter_visit_rows),
+        EXAM_XLSX: ("exam_prep_registrations", space.import_exam_prep, space.iter_exam_rows),
     }
 
     # Pass 1: parse only, so a broken parser is caught before anything is written.
@@ -372,8 +391,13 @@ async def main() -> int:
     if args.dataset == "space":
         return await run_space(args)
     if args.dataset == "all":
-        # Catalog must come first: the demand analysis counts holdings by class.
-        for step in (run_books, run_borrowings, run_space):
+        # Order matters:
+        # 1. 馆藏目录 must come first — the demand analysis counts holdings by class,
+        #    so running it before the catalog would compare borrowings against nothing.
+        # 2. scholars was previously **missing here**: `--dataset all` skipped the
+        #    scholar library entirely, so anyone expecting a full import got an empty
+        #    特藏. Keep it last because it is the slowest (~3 min).
+        for step in (run_books, run_borrowings, run_space, run_scholars):
             code = await step(args)
             if code != 0:
                 return code

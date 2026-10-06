@@ -75,7 +75,18 @@ export function sendMessage(
   sessionId,
   content,
   keepContext = false,
-  { onToken, onDone, onError, onMetadata, onToolCall, onToolResult, onSources, signal, persona },
+  {
+    onToken,
+    onDone,
+    onError,
+    onMetadata,
+    onToolCall,
+    onToolResult,
+    onSources,
+    signal,
+    persona,
+    useReaderProfile = true,
+  },
 ) {
   const handlers = { onToken, onDone, onError, onMetadata, onToolCall, onToolResult, onSources }
 
@@ -86,6 +97,7 @@ export function sendMessage(
   }
 
   const body = { session_id: sessionId, content, keep_context: keepContext }
+  body.use_reader_profile = useReaderProfile
   // Virtual-librarian persona (Tier 1.4). Omitted when unset so the backend default
   // applies rather than sending an empty string.
   if (persona) body.persona = persona

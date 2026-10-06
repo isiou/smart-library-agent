@@ -16,6 +16,18 @@ const routes = [
     component: () => import('../views/ChatView.vue'),
   },
   {
+    path: '/latest-news',
+    name: 'latest-news',
+    component: () => import('../views/LatestNewsView.vue'),
+    meta: { title: '最新消息' },
+  },
+  {
+    path: '/sources/:collection/:id',
+    name: 'source-detail',
+    component: () => import('../views/SourceDetailView.vue'),
+    meta: { title: '来源详情' },
+  },
+  {
     path: '/knowledge',
     name: 'knowledge',
     component: () => import('../views/KnowledgeManageView.vue'),
@@ -50,7 +62,15 @@ const routes = [
     component: () => import('../views/CommunityView.vue'),
     meta: { requiresAuth: true },
   },
-  // ---- Tier 2.5 特藏数字人文（阅读面向所有登录读者） ----
+  // ---- Tier 2.5 特藏数字人文（阅读面向所有读者，包括游客） ----
+  // 学者档案做成独立路由而不是抽展：可以收藏、可以分享链接，
+  // 也给「论文列表 + 关系 + 同机构学人」并排展示留出空间。
+  {
+    path: '/special/scholar/:id',
+    name: 'scholar-profile',
+    component: () => import('../views/ScholarProfileView.vue'),
+    meta: { title: '学者档案' },
+  },
   {
     path: '/special',
     name: 'special',
@@ -68,6 +88,13 @@ const routes = [
     path: '/space',
     name: 'space',
     component: () => import('../views/SpaceView.vue'),
+    meta: { requiresAuth: true },
+  },
+  // ---- 活动中心（学生可读、管理员可改，所以不加 requiresAdmin） ----
+  {
+    path: '/activities',
+    name: 'activities',
+    component: () => import('../views/ActivityCenterView.vue'),
     meta: { requiresAuth: true },
   },
   {

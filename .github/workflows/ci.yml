@@ -1,0 +1,130 @@
+name: CI
+
+# 文档里的计数漂移过多次 —— 加一个端点/表/测试模块，README 里的数字就悄悄错了，
+# 而所有测试仍然全绿。所以这个 workflow 除了跑测试，还会**核对文档数字与代码实际计数**。
+#
+# 前端构建也在这里：CSS 变量名写错、Vue 里引用了不存在的图标、相对路径写错，
+# 都只有构建能发现（lint 与测试都不会报）。
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (pytest + ruff + docs)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    env:
+      # CI 上不联网、不调用真实 LLM。测试套件本来就是离线的；
+      # 这两个变量确保即使某条路径意外触网也会走降级分支而不是挂住。
+      LLM_PROVIDER: ollama
+      SEARCH_PROVIDER: none
+      # 必须是 >= 32 字节，否则 app/config.py 会在 import 阶段直接抛错
+      # （`_MIN_SECRET_KEY_BYTES`）。这里踩过一次：初版用了 25 字节的占位值，
+      # CI 会在收集测试之前就挂掉。仓库里已知泄漏的密钥同样会被拒绝。
+      SECRET_KEY: ci-placeholder-not-a-real-secret-0123456789abcdef
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements-dev.txt ]; then
+            pip install -r requirements.txt
+            pip install -r requirements-dev.txt
+          else
+            pip install -r requirements.txt
+            pip install pytest pytest-asyncio ruff
+          fi
+
+      - name: Lint
+        run: python -m ruff check
+
+      - name: Format check
+        run: python -m ruff format --check
+
+      # 放在测试之前：数字漂移的反馈比一个失败的断言更容易读懂，
+      # 而且失败时不需要等整套测试跑完。
+      - name: Docs match the code
+        run: python scripts/check_docs.py
+
+      - name: Docs check selftest
+        # 一个「没有正则命中、于是永远通过」的检查比没有检查更糟。
+        run: python scripts/check_docs.py --selftest
+
+      - name: Tests
+        run: python -m pytest -q
+
+  frontend:
+    name: Frontend (build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 仓库用 packageManager 固定了 npm 版本；不要改成 pnpm。
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # 图谱布局没法靠「构建通过」保证质量 —— 节点重叠、标签叠成一团、
+      # 内容被画布边缘切掉，这些构建都不会报错。这个脚本对纯函数布局模块
+      # 跑一遍真实形态的数据并数重叠，是唯一能拦住布局退化的东西。
+      - name: Graph model (selection / labels)
+        run: node scripts/verify_graph_model.mjs
+
+      # 布局参数退化时页面不会报错，只是节点叠成一团、标签全部消失。
+      # 实际发生过：手写布局的数值被直接搬进 Cytoscape 的 cose（量纲完全不同），
+      # 30 个节点每一对都重叠，靠 fit 放大 5.8 倍显示。这个检查用 graphModel.js 里
+      # 的**真实参数**跑 headless 布局并断言渲染后的像素尺寸。
+      - name: Graph render quality
+        run: node scripts/verify_graph_render.mjs
+
+      # **不合法的 Cytoscape 选择器不会报错，而是匹配所有元素。**
+      # 
+ode[showLabel = false]（布尔值该用 [!attr]）让 label: '' 作用到了
+      # 每个节点上，整个图谱一个标签都不显示，而构建、测试、控制台都没有提示。
+      - name: Cytoscape selectors
+        run: node scripts/verify_cytoscape_selectors.mjs
+
+      # 「入口在用户不会去看的地方」和「没有入口」一样糟。
+      # 「建立向量索引」曾被放进知识图谱 tab，而「未索引」标签在特藏资源 tab 上。
+      - name: Admin entry placement
+        run: node scripts/verify_admin_entry_placement.mjs
+
+      # 模板引用了脚本里不存在的标识符时，构建**照样通过**，页面上那块直接空白。
+      # 实测踩到过：重构 GraphCanvas 时漏改一处模板引用，图谱区域整个渲染成空，
+      # 而 build / ruff / prettier 全绿。这个脚本用 SSR 真正执行组件，让错误自己暴露。
+      - name: Components actually render
+        run: node scripts/verify_components_render.mjs
+
+      - name: Format check
+        run: npx prettier --check "src/**/*.{js,vue,css}" "scripts/**/*.mjs"

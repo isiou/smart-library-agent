@@ -9,6 +9,11 @@ export async function listEntries(params = {}) {
   return data
 }
 
+export async function getEntry(id) {
+  const { data } = await client.get(`/knowledge/${id}`)
+  return data
+}
+
 export async function createEntry(body) {
   const { data } = await client.post('/knowledge', body)
   return data

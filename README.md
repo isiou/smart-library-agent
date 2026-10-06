@@ -12,19 +12,57 @@
 | 层       | 技术                                                                 |
 | -------- | -------------------------------------------------------------------- |
 | 对话模型 | `deepseek-flash`（DeepSeek API，默认）／`qwen3.5:4b`（Ollama，可选） |
-| LLM 编排 | LangChain + LangGraph（ReAct Agent，**13 个工具**）                  |
+| LLM 编排 | LangChain + LangGraph（ReAct Agent，**15 个工具**）                  |
 | 向量化   | `bge-m3`（Ollama 本地嵌入）                                          |
 | 重排序   | `bge-reranker-v2-m3`（本地 CrossEncoder）                            |
 | 向量库   | ChromaDB（嵌入式持久化，**5 个 collection**）                        |
-| 业务库   | SQLite + SQLAlchemy async（**25 张表**，仅支持 SQLite）              |
+| 业务库   | SQLite + SQLAlchemy async（**29 张表**，仅支持 SQLite）              |
 | 后端框架 | FastAPI + Uvicorn（Python 3.12+）                                    |
 | 认证     | JWT (HS256) + bcrypt                                                 |
 | 联网搜索 | 可插拔 Provider：博查／百度千帆／SearXNG（均无需容器）               |
-| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（**10 个页面**）                    |
+| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（**14 个页面**）                    |
 
 ---
 
 ## 快速启动
+
+### 一键启动（推荐）
+
+```bash
+python start.py
+```
+
+一条命令做完这些事，**已经就绪的步骤会自动跳过**：
+
+1. 检查环境（Python 3.12+ / Node 20.19+ / npm / Ollama）
+2. 装依赖（建 `backend/.venv`、`pip install`、`npm ci`）
+3. 建演示数据（示例馆藏 / 虚拟用户 / 中文特藏 / 社群 / 展线 / 推广 / 活动）
+4. 拉 Ollama 模型并**建立向量索引**
+5. 起后端与前端，打印访问地址与演示账号
+
+```bash
+python start.py --full        # 数据用完整档：另加约 410 万行真实开放数据（需 lib-data/）
+python start.py --reinit      # 强制重建演示数据（幂等，不会碰真实数据）
+python start.py --no-install  # 跳过依赖检查（已装好的机器上更快）
+python start.py --backend-only
+```
+
+> **第 4 步里的「建立向量索引」是最容易漏的一步。** 导入只写 SQLite 行，
+> 索引不会自动建立 —— 忘了它，语义检索一条都搜不到，而且**没有任何报错**。
+> `start.py` 把它和其余步骤一起做掉。
+
+只想要数据、不起服务：
+
+```bash
+cd backend
+.venv/Scripts/python.exe scripts/init_demo.py            # 轻量档，约 1-2 分钟
+.venv/Scripts/python.exe scripts/init_demo.py --full     # 含真实开放数据，约 3-5 分钟
+```
+
+`init_demo.py` 结束时**逐项核对每个功能是否真的有数据**（615 项），
+而不是只报告「脚本跑完了」——「说成功」和「页面上有东西」是两件事。
+
+### 手动分步
 
 ```bash
 # 1. 后端依赖（虚拟环境位于 backend/.venv，不在项目根目录）
@@ -40,6 +78,9 @@ python -m venv .venv                                              # 如尚未创
 
 # 3. 灌入示例数据（无需 Ollama 也能跑通；向量化失败会告警并跳过）
 .venv/Scripts/python.exe seed_data.py
+
+# 把每个功能都填满演示数据（中文特藏 / 社群 / 策展 / 推广 / 记忆 / 活动）
+.venv/Scripts/python.exe scripts/seed_demo.py
 
 # 4. 启动后端 (http://127.0.0.1:8000, Swagger: /docs)
 .venv/Scripts/python.exe run.py
@@ -81,8 +122,8 @@ cd backend
 ### 智能对话（核心）
 
 - 自然语言图书检索、规章查询、借阅咨询、个性化荐书。
-- **13 个工具**：时间查询、图书搜索、图书详情、位置查询、馆内推荐、知识库与规章检索
-  （单工具 `scope` 参数同时覆盖两类数据）、联网搜索、偏好记忆、推荐反馈、
+- **15 个工具**：时间查询、图书搜索、图书详情、位置查询、馆内推荐、知识库与规章检索
+  （单工具 `scope` 参数同时覆盖两类数据）、联网搜索、偏好记忆、推荐反馈、最新消息检索、
   **阅读推广生成**、**特藏检索**、**馆藏分析**。
 - **SSE 流式通信**：前端用原生 `fetch` + `AbortController`，支持精确中断；帧按空行分隔解析。
 - **引用溯源**：RAG 命中时推送 `sources` 事件，回答下方展示「参考 N 条来源」面板
@@ -126,6 +167,7 @@ LangGraph 图，共享模型、工具、checkpointer 与 store。
   图谱约 40 万条边，而单次响应上限 1000 —— 因此提供三档筛选：**按关系类型**、
   **聚焦某个学者/机构的自我网络**、**每页边数**。没有筛选这张图无法渲染。
 - **AI 虚拟策展**：只能引用藏品清单内的 `item_id`，虚构条目会被丢弃。
+- 管理员在特藏页的「资源管理」中可新增、编辑、删除条目并重新抽取关系；编辑来源正文时旧关系会清除，避免图谱继续展示过期依据。
 
 ### AI 辅导与馆藏管理
 
@@ -169,6 +211,51 @@ LangGraph 图，共享模型、工具、checkpointer 与 store。
 
 > AI 解读与确定性洞察在页面上**并排显示**：两者是观点与事实的关系，不能互相替代。
 
+### 活动中心（学生可读、管理员可改）
+
+三种来源写同一张表，所以页面上的展示、筛选、排序完全一致：
+
+| 来源             | 说明                                                             | 需要凭据 |
+| ---------------- | ---------------------------------------------------------------- | -------- |
+| `manual`         | 管理员在页面上手动录入或编辑                                     | 否       |
+| `wechat_import`  | 管理员**批量粘贴**公众号链接，逐条抓取正文                        | **否**   |
+| `wechat_sync`    | 走微信公众号 API 批量拉取（可插拔 Provider，未配置则降级并给提示） | 是       |
+
+- **抓取来的活动一律先入草稿。** 正文里的时间地点是按正则尽力识别的，会识别错；
+  如果直接发布，一个错日期就会以「确定」的样子展示给学生。管理员核对后再一键发布。
+- **草稿对学生不可见**，包括单条读取（返回 404 而不是 403 —— 403 会泄露
+  「这里有一个你看不到的东西」）。查询参数 `include_unpublished` 对非管理员**不生效**，
+  否则一个参数就能绕过发布流程。
+- 「即将开始 / 进行中 / 往期」按时间筛选。**没有结束时间的活动按「当天结束」处理**，
+  而不是「永远进行中」—— 后者会让 2020 年的活动在 2025 年仍显示为进行中。
+- 对话助手也能查：`list_activities` 工具，同样只返回已发布的活动。
+
+### 最新消息
+
+- 游客和登录读者均可浏览图书馆官网的最新资讯、通知公告与讲座信息；后端每小时同步，管理员可手动触发。
+- 新抓取的文章经 AI 内容审核后才公开并供 `search_latest_news` 检索；审核失败时保留待审，管理员可编辑、发布或撤下。
+- 页面和对话引用保留图书馆官网文章链接，可直接打开原文；未发布内容不会进入读者查询或 Agent 检索。
+
+#### 导入后的 AI 整理
+
+导入只负责把正文抓下来（快）；**AI 整理在后台跑**（一条 8–20 秒），
+一次调用同时完成两件事：
+
+| | 做什么 |
+| --- | --- |
+| **重排正文** | 修 OCR 错字、修复被硬换行切断的句子、正确分段、去掉「点击上方蓝字关注」这类推广语与页眉页脚 |
+| **抽取字段** | 开始/结束时间、地点、主办方、类型、一句话摘要 |
+
+**每个字段都要求 AI 给出原文依据，并回填校验。** 依据片段必须逐字出现在原文里
+（做空白归一化，所以跨硬换行的正确依据不会被误判）。这是绊线而不是证明：它挡得住
+「编一个日期并顺手编一句依据」，挡不住「引用真实文字但理解错了」—— 后者需要人工核对。
+
+**依据通不过校验的字段会被自动降级为草稿**（值保留，不清空），
+所以一个追溯不到出处的时间不会未经核对就展示给学生。管理员在详情里能看到每个字段的
+原文依据与置信度，核对后一键发布。
+
+原文永远保留在 `content_raw` 里，AI 的改写不会销毁来源。
+
 ### 图书检索 & 规章管理（支持 OPAC 集成）
 
 - 多字段搜索（**书名 / 作者 / ISBN / 索书号 / 书目记录号**）+ 物理位置。
@@ -195,7 +282,7 @@ LangGraph 图，共享模型、工具、checkpointer 与 store。
 
 ## API 端点一览
 
-共 **90 个**端点，14 个路由模块。
+共 **100 个**端点，16 个路由模块。
 
 | 前缀                          | 端点数 | 认证             | Admin  |
 | ----------------------------- | ------ | ---------------- | ------ |
@@ -226,7 +313,7 @@ Swagger 文档：`http://127.0.0.1:8000/docs`
 | ------ | -------------------------------------------------- | ------------------------------------------------- |
 | 游客   | 智能对话、图书检索、规章查询、特藏数字人文（4 页） | 浏览和对话，不持久化                              |
 | 学生   | 上述 + 借阅记录、学习社群、空间使用（7 页）                  | 查看 + 对话 + 个性化                              |
-| 管理员 | 全部 **10 个页面**                                  | 全部操作（含知识库/规章/图书/用户/借阅/馆藏分析） |
+| 管理员 | 全部 **14 个页面**                                  | 全部操作（含知识库/规章/图书/用户/借阅/馆藏分析） |
 
 > 登录页不是独立路由：`/login` 会跳转到 `/chat`，登录通过导航栏弹窗完成（`?login=1`）。
 
@@ -278,7 +365,7 @@ Swagger 文档：`http://127.0.0.1:8000/docs`
 ```
 
 **已导入规模**：10,417 位学人 + 约 40 万条关系、453,233 册馆藏目录、6 条馆藏洞察、
-空间数据 272,551 行（座位 49,466 / 研讨室 17,429 / 门禁 165,656 / 入馆人次 40,000）。
+空间与备考数据 290,221 行（座位 49,466 / 研讨室 17,429 / 门禁 165,656 / 入馆人次 40,000 / 备考联盟 17,670）。
 （关系条数会随重跑导入略有变化 —— 导入对每个学者是**替换**三元组，不是累加。）
 
 几点必须知道的事实：
@@ -339,13 +426,13 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt
-.venv/Scripts/python.exe -m pytest -q                    # 376 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 615 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 ```
 
 测试覆盖：文档清洗与 JSON 解析、搜索 Provider 响应映射与降级、Provider 选择与 fail-fast、
-反馈标题匹配、**工具注册表漂移防护（断言恰好 13 个工具，且每个都在提示词里被提及）**、
+反馈标题匹配、**工具注册表漂移防护（断言恰好 15 个工具，且每个都在提示词里被提及）**、
 生命周期阶段推导、兴趣图谱与余弦相似度、人格构建、开放数据解析（含上述两个陷阱）、
 公众号验证页拦截、**图书编号（索书号/记录号）检索与架位回退**。
 
@@ -373,29 +460,32 @@ ai-library-ollama/
 │   ├── app/
 │   │   ├── main.py              # FastAPI + lifespan
 │   │   ├── config.py            # 配置常量（env-driven；HF_HOME 必须在这里设置）
-│   │   ├── database/            # session(SQLite/WAL)、models(25 张表)、chroma(5 个 collection)
-│   │   ├── routers/             # 14 个路由模块（90 个端点）
+│   │   ├── database/            # session(SQLite/WAL)、models(29 张表)、chroma(5 个 collection)
+│   │   ├── routers/             # 17 个路由模块（107 个端点）
 │   │   ├── services/            # 17 个服务：agent、llm_factory、rag、document、
 │   │   │   │                    #   memory、lifecycle、interest_graph、promotion、
 │   │   │   │                    #   special_collection、collection_insight、lib_data…
 │   │   │   └── search/          # 可插拔联网搜索 Provider
 │   │   ├── prompts/             # 系统提示 + 工具指导 + 人格 + 文档精炼提示
-│   │   ├── tools/               # 12 个 LangChain @tool (+ common/registry)
+│   │   ├── tools/               # 15 个 LangChain @tool (+ common/registry)
 │   │   ├── schemas/             # 10 个 Pydantic v2 模块
 │   │   └── utils/               # auth、chunker、sse、context、sql
 │   ├── scripts/
 │   │   └── import_lib_data.py   # 图书馆开放数据导入 CLI
-│   ├── tests/                   # 13 个离线 pytest 模块（376 项）
+│   ├── tests/                   # 24 个离线 pytest 模块（615 项）
 │   ├── requirements.txt         # 仅直接依赖（下界约束）
 │   ├── requirements-dev.txt     # ruff / pytest
 │   ├── seed_data.py
+├── scripts/seed_demo.py          # 把每个功能都填满演示数据
+├── scripts/fetch_demo_sources.py # 从 Wikidata 抓取闽南语料（CC0）
+├── scripts/verify_demo_seed.py   # 填充/幂等/重置 的完整循环验证
 │   └── pull_models.py           # 拉取本地模型（仅 ollama/嵌入/重排需要）
 ├── frontend/
 │   └── src/
-│       ├── views/               # 10 个页面
+│       ├── views/               # 14 个页面
 │       ├── components/          # layout / chat / common / knowledge
 │       ├── stores/              # 5 个 Pinia Store
-│       ├── api/                 # 14 个 API 模块
+│       ├── api/                 # 16 个 API 模块
 │       └── router/              # 路由 + 守卫
 ├── http/                        # OPAC 接口调试样例（.http）
 ├── lib-data/                    # 图书馆开放数据原始文件（gitignored，约 107 MB）

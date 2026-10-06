@@ -38,6 +38,10 @@ class BookCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     author: str | None = Field(None, max_length=100)
     isbn: str | None = Field(None, max_length=20)
+    # 索书号与书目记录号。缺了它们，管理端新增的书无法通过 `search_books` 的
+    # 编号检索命中 —— 而那正是 45 万册导入馆藏唯一的精确检索入口。
+    marc_no: str | None = Field(None, max_length=40)
+    call_no: str | None = Field(None, max_length=60)
     publisher: str | None = Field(None, max_length=100)
     category: str | None = Field(None, max_length=50)
     description: str | None = None
@@ -51,11 +55,24 @@ class BookCreate(BaseModel):
             raise ValueError(f"status must be one of {', '.join(BOOK_STATUSES)}")
         return v
 
+    @field_validator("marc_no", "call_no")
+    @classmethod
+    def blank_to_none(cls, v: str | None) -> str | None:
+        """An untouched form field posts "", which would break the unique index.
+
+        `marc_no` is UNIQUE, and SQLite treats the empty string as a real value —
+        so two books saved with a blank field would collide where two NULLs would not.
+        """
+        text = (v or "").strip()
+        return text or None
+
 
 class BookUpdate(BaseModel):
     title: str | None = Field(None, min_length=1, max_length=200)
     author: str | None = Field(None, max_length=100)
     isbn: str | None = Field(None, max_length=20)
+    marc_no: str | None = Field(None, max_length=40)
+    call_no: str | None = Field(None, max_length=60)
     publisher: str | None = Field(None, max_length=100)
     category: str | None = Field(None, max_length=50)
     description: str | None = None
@@ -75,6 +92,8 @@ class BookAdminResponse(BaseModel):
     title: str
     author: str | None = None
     isbn: str | None = None
+    marc_no: str | None = None
+    call_no: str | None = None
     publisher: str | None = None
     category: str | None = None
     status: str

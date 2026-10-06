@@ -101,6 +101,9 @@ const rendered = computed(() => {
 }
 
 .markdown-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
   margin: 0.5em 0;
   font-size: 0.9em;

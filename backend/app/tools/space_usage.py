@@ -33,15 +33,10 @@ _KIND_LABELS = {
 
 @tool
 async def space_utilization(kind: str = "") -> str:
-    """分析图书馆空间使用情况：入馆高峰、座位区域分布、时段需求、研讨室利用率。
-
-    适用场景：读者问「图书馆什么时候人少」「哪个区座位好抢」；
-    馆员问「空间怎么改造」「研讨室够不够用」「高峰时段要不要加人」。
-
-    Args:
-        kind: 可选，只看某一类：peak_hours（高峰）/ area_imbalance（区域）/
-            slot_demand（时段）/ timeout_rate（纪律）/ room_utilization（研讨室）/
-            gate_flow（到馆频次）。
+    """用途：分析历史空间数据中的入馆高峰、座位分布、时段需求和研讨室利用情况。
+    适用场景：用户询问空间使用规律、座位区域需求、研讨室利用或备考空间规划时调用。
+    参数：kind 可选限定 peak_hours、area_imbalance、slot_demand、timeout_rate、room_utilization、gate_flow 或 exam_prep。
+    边界：需要登录；结果为历史分布分析，不是实时空位，也不提供个人到馆信息。
     """
     uid = current_user_id.get()
     if uid is None:

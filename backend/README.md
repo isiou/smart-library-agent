@@ -12,7 +12,7 @@
 | 嵌入     | 本地 Ollama `bge-m3`（`OllamaEmbeddings`）                               |
 | 重排序   | `sentence-transformers` `CrossEncoder`，`BAAI/bge-reranker-v2-m3`        |
 | 向量库   | ChromaDB（**5 个 collection**，本地持久化）                              |
-| 关系库   | SQLite + SQLAlchemy async（**25 张表**，**仅支持 SQLite**）              |
+| 关系库   | SQLite + SQLAlchemy async（**29 张表**，**仅支持 SQLite**）              |
 | 认证     | JWT (**HS256**) + bcrypt                                                 |
 | 文档     | pypdf + BeautifulSoup4 + openpyxl（开放数据导入用）                      |
 | 联网搜索 | 可插拔 Provider：博查 / 百度千帆 / SearXNG                               |
@@ -59,15 +59,15 @@ backend/
 ├── requirements-dev.txt         # ruff + pytest
 ├── pyproject.toml               # 项目元信息 + ruff / pytest 配置
 ├── .env.example                 # 环境变量示范
-├── tests/                       # 376 个离线测试（13 个模块）
+├── tests/                       # 615 个离线测试（24 个模块）
 └── app/
-    ├── main.py                  # FastAPI app + lifespan + 14 个 router 注册
+    ├── main.py                  # FastAPI app + lifespan + 17 个 router 注册
     ├── config.py                # 全部配置常量（加载 backend/.env）
     ├── database/
     │   ├── models.py            # 19 个 SQLAlchemy ORM 模型
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 5 个 collection
-    ├── routers/                 # 14 个模块，90 个端点
+    ├── routers/                 # 17 个模块，107 个端点
     │   ├── health.py            # 1
     │   ├── auth.py              # 1
     │   ├── chat.py              # 6（会话 CRUD + SSE 消息流）
@@ -115,8 +115,8 @@ backend/
     │   ├── chat_prompt.py       # 系统提示 + 工具指导
     │   ├── persona.py           # 3 套虚拟馆员人格（形象/语气/场景/多模态声明）
     │   └── document_prompt.py   # 文档精炼/解析提示
-    ├── tools/                   # 12 个 LangChain @tool（+ common/registry）
-    │   ├── registry.py          # ToolRegistry（注册 13 个工具）
+    ├── tools/                   # 15 个 LangChain @tool（+ common/registry）
+    │   ├── registry.py          # ToolRegistry（注册 15 个工具）
     │   ├── common.py            # 图书工具的公共分发、编号匹配与架位格式化
     │   ├── utility_tools.py     # get_current_datetime
     │   ├── book_search.py       # search_books（含索书号/记录号）
@@ -191,7 +191,7 @@ backend/
 
 ## API 端点
 
-共 **90 个端点，分布在 14 个 router** 中。
+共 **107 个端点，分布在 17 个 router** 中。
 
 ### Health（1）
 
@@ -320,19 +320,19 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 | 方法 | 路径                                | 认证 | Admin | 说明                                    |
 | ---- | ----------------------------------- | ---- | ----- | --------------------------------------- |
-| GET  | `/api/v1/insights/collection`       | 是   | 是    | 馆藏分析报告。**默认读快照**（`refresh=false`） |
+| GET  | `/api/v1/insights/collection`       | 是   | 是    | 馆藏分析报告，只读最近一次快照             |
 | GET  | `/api/v1/insights/collection/summary` | 是 | 是    | 快照分类计数                            |
 | POST | `/api/v1/insights/collection/refresh` | 是 | 是    | 显式重新分析                            |
 | GET  | `/api/v1/insights/thresholds`       | 是   | 是    | 当前判定阈值（让结论可复核）            |
 
-> `GET /collection` 的 `refresh` **默认 false**：一次全量分析会写库，不应由 GET 在每次打开页面时隐式触发。
+> GET 只读快照；需要重新分析时调用显式 POST `/collection/refresh`。
 
 ### Space（8）
 
 | 方法 | 路径                        | 认证 | Admin | 说明                                        |
 | ---- | --------------------------- | ---- | ----- | ------------------------------------------- |
 | GET  | `/api/v1/space/overview`    | 是   | —     | 数据集规模 + 洞察数 + **数据边界说明**      |
-| GET  | `/api/v1/space/insights`    | 是   | —     | 空间洞察（默认读快照）                      |
+| GET  | `/api/v1/space/insights`    | 是   | —     | 空间洞察，只读最近快照（无快照时返回空）      |
 | POST | `/api/v1/space/refresh`     | 是   | 是    | 显式重算                                    |
 | GET  | `/api/v1/space/seats`       | 是   | —     | 座位分布：区域 / 楼层 / 时段 / 状态         |
 | GET  | `/api/v1/space/rooms`       | 是   | —     | 研讨室预约量与平均到组人数                  |
@@ -530,7 +530,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 重算只替换自己拥有的类型，否则会把真实缺口覆盖成基于 7 条种子借阅的无意义结果
 （曾产生过 48512× 这种算术正确但毫无意义的倍率）。
 
-## 工具列表（12 个）
+## 工具列表（15 个）
 
 | #  | 名称                          | 说明                                              | 类型          |
 | -- | ----------------------------- | ------------------------------------------------- | ------------- |
@@ -547,6 +547,8 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | 11 | `special_collection_search`   | 特藏检索（只搜特藏，与通用知识库分开）            | async         |
 | 12 | `collection_insights`         | 馆藏分析（采购建议 / 盘点结论）                   | async         |
 | 13 | `space_utilization`           | 空间使用（高峰/区域/时段/研讨室）                 | async         |
+| 14 | `list_activities`             | 查询已发布的图书馆活动                            | async         |
+| 15 | `search_latest_news`          | 检索已审核发布的官网资讯、通知与讲座              | async         |
 
 - `search_knowledge_base` 用 `scope="all"`（默认）只嵌入一次即可同时检索规章制度与知识库，避免两次 RAG 往返。
 - 工具在 `ToolRegistry.initialize_defaults()` 中注册。新增/删除工具需要同步三处：`registry.py`、
@@ -593,6 +595,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | ----------------------- | -------------------------------------------------- | ---------------------------------------- |
 | `HOST` / `PORT`         | `127.0.0.1` / `8000`                               | 监听地址                                 |
 | `RELOAD`                | 未设置时 `false`                                   | 热重载（`1/true/yes`）                   |
+| `TRUSTED_PROXY_IPS`     | 空                                                 | 可信反向代理 IP/CIDR；仅其 `X-Forwarded-For` 用于游客限流 |
 | `SECRET_KEY`            | 留空 → 自动生成                                    | JWT 密钥，持久化到 `data/.secret_key`    |
 | `DATABASE_URL`          | 留空 → `sqlite+aiosqlite:///` + `<backend>/data/library.db` | **仅 SQLite**，其他取值导入即报错 |
 | `LLM_PROVIDER`          | `deepseek`                                         | `deepseek` / `ollama`                    |
@@ -647,7 +650,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 376 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 615 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```

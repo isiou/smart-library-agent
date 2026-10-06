@@ -7,6 +7,7 @@ An optional ``backend/.env`` file is loaded automatically (see ``backend/.env.ex
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import secrets
@@ -73,6 +74,18 @@ _SECRET_KEY_FILE = os.path.join(_DATA_DIR, ".secret_key")
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = _env_num("PORT", int, "8000", minimum=1, maximum=65535)
 RELOAD = os.getenv("RELOAD", "").lower() in ("1", "true", "yes")
+# Only trust forwarding headers from explicitly configured reverse proxies.
+# A comma-separated list may contain IP addresses or CIDRs; empty means direct
+# peer addresses are used, which is the safe default.
+TRUSTED_PROXY_IPS = os.getenv("TRUSTED_PROXY_IPS", "").strip()
+try:
+    TRUSTED_PROXY_NETWORKS = tuple(
+        ipaddress.ip_network(value.strip(), strict=False)
+        for value in TRUSTED_PROXY_IPS.split(",")
+        if value.strip()
+    )
+except ValueError as exc:
+    raise ValueError("TRUSTED_PROXY_IPS must contain valid IP addresses or CIDRs") from exc
 
 # ============================================================
 # Database — SQLite only
@@ -80,6 +93,24 @@ RELOAD = os.getenv("RELOAD", "").lower() in ("1", "true", "yes")
 # This project is SQLite-only. Postgres/MySQL support (and the coupling that came
 # with it) was removed deliberately; see backend/README.md.
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{SQLITE_DB_PATH}")
+
+
+def sqlite_file_path() -> str:
+    """`DATABASE_URL` 实际指向的那个 SQLite 文件。
+
+    **数据脚本必须用它，不要拼 `data/library.db`。**
+
+    脚本容易出现「写库走 `DATABASE_URL`、读参考数据走硬编码路径」的错配：
+    `seed_demo.py` 曾经从硬编码的 `data/library.db` 取真实书籍池，
+    再把借阅记录写进 `DATABASE_URL` 指向的库。两者不同时要么外键失败，
+    要么更糟 —— 凑巧存在同名 id，于是静默生成指向错误书籍的记录。
+    """
+    if DATABASE_URL.startswith("sqlite"):
+        _, _, tail = DATABASE_URL.partition(":///")
+        if tail:
+            return tail
+    return SQLITE_DB_PATH
+
 
 # ============================================================
 # LLM provider selection
@@ -235,6 +266,16 @@ BAIDU_API_KEY = os.getenv("BAIDU_API_KEY", "").strip()
 BAIDU_SEARCH_URL = os.getenv("BAIDU_SEARCH_URL", "https://qianfan.baidubce.com/v2/ai_search/web_search")
 
 SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL", "http://localhost:8080")
+
+# --- 微信公众号同步（活动中心）-----------------------------------------
+#   "api"  — 微信官方 API，需已认证服务号 + WECHAT_APPID / WECHAT_SECRET
+#   "none" — 默认。自动同步关闭，但活动中心的「批量导入链接」照样可用（零凭据）
+#
+# 默认取 none 而不是 api：没有凭据时选 api 只会得到一条必然失败的路径，
+# 而 none 会给出可操作的提示（去配凭据，或用批量粘贴）。
+WECHAT_SYNC_PROVIDER = _env_str("WECHAT_SYNC_PROVIDER", "none", allowed=("api", "none", "off", "disabled"))
+WECHAT_APPID = os.getenv("WECHAT_APPID", "").strip()
+WECHAT_SECRET = os.getenv("WECHAT_SECRET", "").strip()
 
 # ============================================================
 # Auth (JWT)

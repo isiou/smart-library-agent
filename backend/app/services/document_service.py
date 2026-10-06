@@ -11,11 +11,14 @@ The API key is read from ``DEEPSEEK_API_KEY``; it is never passed in per request
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
+import socket
 import time
 import unicodedata
+from urllib.parse import urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -31,7 +34,11 @@ from app.config import (
     MAX_LLM_INPUT_CHARS,
     REFINE_PROVIDER,
 )
-from app.prompts import JSON_ENTRIES_PROMPT, REFINE_PROMPTS
+from app.prompts import (
+    ACTIVITY_REFINE_PROMPT,
+    JSON_ENTRIES_PROMPT,
+    REFINE_PROMPTS,
+)
 from app.utils.chunker import chunk_text
 
 
@@ -83,6 +90,32 @@ def _fallback_split_entries(text: str) -> list[dict]:
         if title or content:
             entries.append({"title": title or f"条目{i + 1}", "content": content or title})
     return entries
+
+
+def _parse_activity_response(raw: str) -> dict | None:
+    """Parse the activity-refinement JSON, tolerating fences and surrounding prose.
+
+    Returns ``None`` (not ``{}``) so the caller can distinguish "the model answered
+    badly" from "the model answered with empty fields" — the first means keep the raw
+    text, the second is a legitimate outcome (nothing was found in the article).
+
+    注意 `_FENCE_RE` 定义在 `special_collection_service` 里，本模块没有那个常量，
+    所以这里自己剥围栏 —— 不要跨模块引用一个私有名。
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None
+    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    if fence:
+        text = fence.group(1).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        parsed = json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def _parse_json_response(response_text: str) -> list[dict]:
@@ -315,8 +348,6 @@ class DocumentService:
         (cloud metadata) and ``file:``/``ftp:`` schemes. Admin-only, but that is
         exactly the pivot an SSRF is used for.
         """
-        from urllib.parse import urlsplit
-
         candidate = (url or "").strip()
         if not candidate:
             raise ValueError("请提供文章 URL")
@@ -329,8 +360,6 @@ class DocumentService:
             raise ValueError("URL 缺少主机名")
 
         # Block loopback / private / link-local / reserved literals.
-        import ipaddress
-
         try:
             ip = ipaddress.ip_address(host)
         except ValueError:
@@ -392,6 +421,25 @@ class DocumentService:
         junk.
         """
         url = DocumentService.validate_wechat_url(url)
+        host = urlsplit(url).hostname
+        try:
+            addresses = {
+                ipaddress.ip_address(result[4][0])
+                for result in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            }
+        except (OSError, ValueError) as exc:
+            raise ValueError("无法解析公众号文章域名") from exc
+        if not addresses or any(not address.is_global for address in addresses):
+            raise ValueError("不允许访问内网或本机地址")
+        # This fetcher imports official public-account articles. Restricting the
+        # actual request to WeChat's article host also blocks attacker-owned public
+        # domains that could answer DNS differently between validation and connect.
+        if host != "mp.weixin.qq.com":
+            raise ValueError("仅支持 mp.weixin.qq.com 公众号文章链接")
+        parts = urlsplit(url)
+        allowed_port = 80 if parts.scheme == "http" else 443
+        if parts.port not in (None, allowed_port):
+            raise ValueError("公众号文章链接使用了不支持的端口")
         headers = {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -400,10 +448,19 @@ class DocumentService:
             )
         }
         try:
-            with httpx.Client(headers=headers, timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+            with httpx.Client(
+                headers=headers,
+                timeout=httpx.Timeout(30.0, connect=10.0),
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
                 response = client.get(url)
+                if response.is_redirect or response.status_code in (300, 301, 302, 303, 307, 308):
+                    raise ValueError("公众号文章链接不允许重定向")
                 response.raise_for_status()
                 html_text = response.text
+        except ValueError:
+            raise
         except httpx.HTTPError as e:
             raise ValueError(f"无法访问公众号文章: {e!s}") from e
 
@@ -499,6 +556,42 @@ class DocumentService:
             provider,
         )
         return _call_llm(prompt, raw_text, provider)
+
+    @staticmethod
+    def refine_activity(raw_text: str, provider: str = "") -> dict:
+        """整理活动正文并抽取结构化字段，**一次调用**完成两件事。
+
+        为什么不复用 `refine_document`：那个返回纯文本，而这里还需要结构化的
+        时间/地点/主办。拆成两次调用在批量导入时会翻倍计费（20 条链接 = 40 次调用），
+        而模型读同一篇正文时本来就能同时做这两件事。
+
+        返回的字典里每个字段都带 `*_evidence`，调用方必须用
+        `activity_service.verify_evidence` 回填校验 —— 一个编造的时间会以「确定」
+        的样子展示给学生，所以 AI 说的每句话都要能在原文里找到出处。
+
+        解析失败时返回 `{"content": raw_text, ...}`（原文原样返回）而不是抛异常：
+        整理失败不该让导入整体失败，原文仍然可用。
+        """
+        if not raw_text.strip():
+            return {"content": raw_text}
+
+        provider = normalize_refine_provider(provider)
+        text = _truncate(raw_text, _char_limit(provider))
+
+        try:
+            raw = _call_llm(ACTIVITY_REFINE_PROMPT, text, provider)
+        except Exception as exc:
+            logger.warning("Activity refinement failed: %s", exc)
+            raise
+
+        parsed = _parse_activity_response(raw)
+        if parsed is None:
+            logger.warning("Activity refinement returned unparseable output; keeping the original")
+            return {"content": raw_text, "parse_failed": True}
+        # 模型没给 content 时退回原文，绝不写空 —— 正文是活动的本体。
+        if not (parsed.get("content") or "").strip():
+            parsed["content"] = raw_text
+        return parsed
 
     @staticmethod
     def parse_document_to_entries(refined_text: str, provider: str = "") -> list[dict]:

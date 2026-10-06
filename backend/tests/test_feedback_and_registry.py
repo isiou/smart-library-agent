@@ -80,6 +80,10 @@ class TestToolRegistry:
             "collection_insights",
             # 空间维度（大赛四大维度之一）
             "space_utilization",
+            # 活动中心
+            "list_activities",
+            # 官网最新消息
+            "search_latest_news",
         }
 
     def test_every_registered_tool_is_documented_in_the_prompt(self):

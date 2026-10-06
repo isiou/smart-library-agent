@@ -21,6 +21,8 @@ class MessageRequest(BaseModel):
     # matches the UI (the chat view always sent keep_context=true, making the old
     # False default unreachable in practice).
     keep_context: bool = True
+    # Reader profile use is explicit and independently controllable from chat history.
+    use_reader_profile: bool = True
     # Virtual-librarian persona (Tier 1.4). Unknown values fall back to the default
     # rather than erroring, so an older client keeps working.
     persona: str | None = Field(default=None, max_length=40)

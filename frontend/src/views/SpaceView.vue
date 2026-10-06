@@ -126,6 +126,10 @@ onMounted(load)
         <span class="lbl">入馆人次覆盖读者</span>
       </div>
       <div class="stat">
+        <span class="num">{{ overview.exam.toLocaleString() }}</span>
+        <span class="lbl">备考联盟登记</span>
+      </div>
+      <div class="stat">
         <span class="num">{{ overview.insights }}</span>
         <span class="lbl">空间洞察</span>
       </div>
@@ -289,7 +293,15 @@ onMounted(load)
             </div>
           </div>
           <div class="card">
-            <h4>按院系（刷卡次数）</h4>
+            <h4>
+              按院系（刷卡次数）
+              <small v-if="gate.department_coverage?.truncated">
+                前 {{ gate.department_coverage.listed_departments }} / 共
+                {{ gate.department_coverage.distinct_departments }} 个院系，另有
+                {{ gate.department_coverage.other_departments_records.toLocaleString() }}
+                次未列出
+              </small>
+            </h4>
             <div v-for="row in gate.by_department" :key="row.label" class="bar-row">
               <span class="bar-label" :title="row.label">{{ row.label }}</span>
               <span class="bar"><i :style="{ width: barWidth(row.count, gate.by_department) }" /></span>

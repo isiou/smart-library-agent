@@ -49,6 +49,8 @@ const bookForm = ref({
   title: '',
   author: '',
   isbn: '',
+  marc_no: '',
+  call_no: '',
   publisher: '',
   category: '',
   status: 'available',
@@ -76,6 +78,8 @@ function openBookDialog(book) {
       title: '',
       author: '',
       isbn: '',
+      marc_no: '',
+      call_no: '',
       publisher: '',
       category: '',
       status: 'available',
@@ -478,6 +482,21 @@ onMounted(fetchStats)
           <div class="form-group">
             <label>分类</label>
             <input v-model="bookForm.category" class="form-input" />
+          </div>
+        </div>
+        <!--
+          索书号与书目记录号：导入的 45 万册馆藏唯一的精确检索入口就是这两个字段。
+          表单里缺了它们，管理端新增的书就永远搜不到 —— 演示「新增书 → 按编号查」
+          这条链路时会断在这里。
+        -->
+        <div class="form-row">
+          <div class="form-group">
+            <label>索书号</label>
+            <input v-model="bookForm.call_no" class="form-input" placeholder="如 I247.5/628.99" />
+          </div>
+          <div class="form-group">
+            <label>书目记录号</label>
+            <input v-model="bookForm.marc_no" class="form-input" placeholder="如 M00001234（需唯一）" />
           </div>
         </div>
         <div class="form-row">

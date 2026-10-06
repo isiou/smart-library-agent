@@ -1,0 +1,120 @@
+<script setup>
+import { onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import * as knowledgeApi from '../api/knowledge'
+import * as regulationApi from '../api/regulations'
+import * as specialApi from '../api/specialCollection'
+import * as latestNewsApi from '../api/latestNews'
+import MarkdownContent from '../components/chat/MarkdownContent.vue'
+import AppIcon from '../components/common/AppIcon.vue'
+import { categoryLabel, sourceLabel } from '../utils/displayLabels'
+
+const route = useRoute()
+const router = useRouter()
+const entry = ref(null)
+const loading = ref(true)
+const error = ref('')
+
+const COLLECTION_LABELS = {
+  knowledge_entries: '图书馆知识库',
+  regulations: '图书馆规章制度',
+  special_collections: '图书馆特藏',
+  latest_news: '图书馆最新消息',
+}
+
+function externalHttpUrl(value) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : ''
+  } catch {
+    return ''
+  }
+}
+
+async function loadSource() {
+  loading.value = true
+  error.value = ''
+  entry.value = null
+  try {
+    const { collection, id } = route.params
+    if (collection === 'knowledge_entries') entry.value = await knowledgeApi.getEntry(id)
+    else if (collection === 'regulations') entry.value = await regulationApi.getRegulation(id)
+    else if (collection === 'special_collections') entry.value = await specialApi.getItem(id)
+    else if (collection === 'latest_news') entry.value = await latestNewsApi.getLatestNews(id)
+    else error.value = '不支持的来源类型'
+  } catch (e) {
+    error.value = e.response?.status === 404 ? '这条来源不存在或已被移除' : '来源详情加载失败，请稍后重试'
+  } finally {
+    loading.value = false
+  }
+}
+
+function goBack() {
+  if (window.history.state?.back) router.back()
+  else router.push('/chat')
+}
+
+onMounted(loadSource)
+watch(() => [route.params.collection, route.params.id], loadSource)
+</script>
+
+<template>
+  <main class="source-page">
+    <header class="source-page-header">
+      <button type="button" class="back-button" @click="goBack">
+        <AppIcon name="arrow-left" :size="17" />
+        返回对话
+      </button>
+      <span>引用来源详情</span>
+    </header>
+
+    <section class="source-card">
+      <div v-if="loading" class="source-state">正在加载来源内容…</div>
+      <div v-else-if="error" class="source-state source-error">
+        <AppIcon name="info" :size="20" />
+        <span>{{ error }}</span>
+      </div>
+      <template v-else-if="entry">
+        <div class="source-kicker">{{ COLLECTION_LABELS[route.params.collection] }}</div>
+        <h1>{{ entry.title || '未命名来源' }}</h1>
+        <div class="source-metadata">
+          <span v-if="entry.category">{{ categoryLabel(entry.category) }}</span>
+          <span v-if="entry.source">{{ sourceLabel(entry.source) }}</span>
+          <span v-if="entry.effective_date">生效日期：{{ entry.effective_date }}</span>
+          <span v-if="entry.published_at">发布日期：{{ new Date(entry.published_at).toLocaleDateString('zh-CN') }}</span>
+          <span v-if="entry.creator">{{ entry.creator }}</span>
+        </div>
+        <div class="source-content">
+          <MarkdownContent :text="entry.content || entry.description || '该来源暂无可展示的正文。'" />
+        </div>
+        <a
+          v-if="externalHttpUrl(entry.source_url)"
+          class="original-link"
+          :href="externalHttpUrl(entry.source_url)"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          查看原始网页
+          <AppIcon name="upload-cloud" :size="14" />
+        </a>
+      </template>
+    </section>
+  </main>
+</template>
+
+<style scoped>
+.source-page { min-height: calc(100vh - var(--navbar-height)); padding: 24px; background: var(--color-bg); }
+.source-page-header { display: flex; align-items: center; gap: 16px; max-width: 960px; margin: 0 auto 18px; color: var(--color-text-muted); font-size: var(--text-sm); }
+.back-button { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); cursor: pointer; }
+.back-button:hover { border-color: var(--color-primary); color: var(--color-primary); }
+.source-card { max-width: 960px; min-height: 240px; margin: 0 auto; padding: clamp(20px, 4vw, 40px); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-sm); }
+.source-kicker { color: var(--color-primary); font-size: var(--text-sm); font-weight: 600; }
+.source-card h1 { margin: 10px 0 12px; color: var(--color-text); font-size: clamp(22px, 3vw, 30px); }
+.source-metadata { display: flex; flex-wrap: wrap; gap: 8px; color: var(--color-text-muted); font-size: var(--text-xs); }
+.source-metadata span { padding: 4px 9px; border-radius: var(--radius-full); background: var(--color-bg); }
+.source-content { margin-top: 26px; color: var(--color-text); line-height: 1.8; overflow-wrap: anywhere; }
+.source-state { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 200px; color: var(--color-text-muted); }
+.source-error { color: var(--color-error); }
+.original-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 24px; color: var(--color-primary); font-size: var(--text-sm); }
+@media (max-width: 640px) { .source-page { padding: 14px; } .source-page-header { gap: 10px; } }
+</style>

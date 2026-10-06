@@ -24,6 +24,7 @@ from app.database.models import (
 from app.database.session import get_session
 from app.schemas.space import (
     CountItem,
+    DepartmentCoverageOut,
     GateFlowOut,
     RoomUsageItem,
     RoomUsageOut,
@@ -85,32 +86,22 @@ async def space_thresholds(_user=Depends(get_current_user)):
 
 @router.get("/insights", response_model=SpaceInsightReportOut)
 async def space_insights(
-    refresh: bool = Query(
-        default=False,
-        description="重新分析并覆盖快照。默认 false：读取上次结果。",
-    ),
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
     """空间洞察列表。默认读快照；重算请用 POST /space/refresh。"""
     try:
-        if refresh:
-            drafts = await svc.analyze_space_usage(session, persist=True)
-        else:
-            rows = await svc.load_persisted_insights(session)
-            if not rows:
-                drafts = await svc.analyze_space_usage(session, persist=True)
-            else:
-                drafts = [
-                    svc.SpaceInsightDraft(
-                        kind=r.kind,
-                        severity=r.severity or "info",
-                        title=r.title,
-                        detail=r.detail or "",
-                        evidence=r.evidence or {},
-                    )
-                    for r in rows
-                ]
+        rows = await svc.load_persisted_insights(session)
+        drafts = [
+            svc.SpaceInsightDraft(
+                kind=r.kind,
+                severity=r.severity or "info",
+                title=r.title,
+                detail=r.detail or "",
+                evidence=r.evidence or {},
+            )
+            for r in rows
+        ]
     except Exception as exc:
         logger.exception("space analysis failed")
         raise HTTPException(status_code=503, detail=f"空间分析失败：{exc}") from exc
@@ -234,12 +225,22 @@ async def gate_flow(
     total = (await session.execute(select(func.count(GateAccess.id)))).scalar() or 0
     by_hour = await svc._gate_by_hour(session)
     by_gate = await svc._gate_by_gate(session)
-    by_department = await svc._gate_by_department(session, limit=department_limit)
+    dept = await svc._gate_by_department(session, limit=department_limit)
     return GateFlowOut(
         total=total,
         by_hour=[CountItem(label=f"{h['hour']}:00", count=h["count"]) for h in by_hour],
         by_gate=_counts([(g["gate"], g["count"]) for g in by_gate]),
-        by_department=_counts([(d["department"], d["count"]) for d in by_department]),
+        by_department=_counts([(d["department"], d["count"]) for d in dept["listed"]]),
+        # 明细是**截断**的。不把覆盖率一起返回，使用者会以为差额是数据缺失
+        # （AI 解读就曾这样误判）。前端据此显示「前 N / 共 M 个院系」。
+        department_coverage=DepartmentCoverageOut(
+            distinct_departments=dept["distinct_departments"],
+            listed_departments=dept["listed_departments"],
+            total_records=dept["total_records"],
+            listed_records=dept["listed_records"],
+            other_departments_records=dept["other_departments_records"],
+            truncated=dept["truncated"],
+        ),
         visit_stats=await svc._visit_stats(session),
         date_range=await _date_range(session, GateAccess.accessed_at),
     )

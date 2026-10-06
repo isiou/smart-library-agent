@@ -23,6 +23,7 @@ const {
   currentStep,
   sessions,
   keepContext,
+  useReaderProfile,
   persona,
   error,
 } = storeToRefs(store)
@@ -31,6 +32,7 @@ const showDeleteConfirm = ref(false)
 const deletingSessionId = ref(null)
 const deletingSessionTitle = ref('')
 const showMemoryPanel = ref(false)
+const personaInfo = ref(null)
 
 onMounted(async () => {
   try {
@@ -44,6 +46,10 @@ onMounted(async () => {
 watch(persona, (value) => {
   if (value) localStorage.setItem('chat_persona', value)
   else localStorage.removeItem('chat_persona')
+})
+
+watch(useReaderProfile, (value) => {
+  localStorage.setItem('chat_reader_profile', String(value))
 })
 
 // When auth state changes (login/logout), reset local state and reload the
@@ -86,8 +92,9 @@ async function newChat() {
   }
 }
 
-function toggleContext() {
-  keepContext.value = !keepContext.value
+function togglePreference(key) {
+  if (key === 'context') keepContext.value = !keepContext.value
+  if (key === 'profile') useReaderProfile.value = !useReaderProfile.value
 }
 
 function confirmDelete(session) {
@@ -137,10 +144,15 @@ async function handleClearAllConfirm() {
           }}
         </span>
         <div class="header-actions">
-          <PersonaLifecycleBar v-model="persona" />
-          <label class="context-toggle" title="保留跨轮对话上下文">
+          <PersonaLifecycleBar v-model="persona" v-model:persona-info="personaInfo" />
+          <label class="context-toggle" :title="authStore.isAuthenticated ? (useReaderProfile ? '荐书时可参考你的阅读画像；不会用于无关问题' : '已关闭阅读画像个性化') : '登录后可使用个人阅读画像'">
+            <span class="toggle-label">个性化</span>
+            <input type="checkbox" :checked="useReaderProfile" :disabled="!authStore.isAuthenticated" @change="togglePreference('profile')" />
+            <span class="toggle-slider"></span>
+          </label>
+          <label class="context-toggle history-toggle" title="保留跨轮对话上下文">
             <span class="toggle-label">上下文</span>
-            <input type="checkbox" :checked="keepContext" @change="toggleContext" />
+            <input type="checkbox" :checked="keepContext" @change="togglePreference('context')" />
             <span class="toggle-slider"></span>
           </label>
           <button
@@ -175,6 +187,7 @@ async function handleClearAllConfirm() {
         :tool-calls="toolCalls"
         :rag-sources="ragSources"
         :current-step="currentStep"
+        :persona-info="personaInfo"
         @send="handleSend"
       />
 
@@ -277,6 +290,7 @@ async function handleClearAllConfirm() {
 
 /* Context toggle switch */
 .context-toggle {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -291,7 +305,21 @@ async function handleClearAllConfirm() {
 }
 
 .context-toggle input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+
+.context-toggle:focus-within .toggle-slider {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.context-toggle input:disabled + .toggle-slider {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .toggle-slider {
@@ -349,6 +377,9 @@ async function handleClearAllConfirm() {
   .toggle-label {
     display: none;
   }
+  .chat-header { padding: var(--space-2) var(--space-3); gap: var(--space-2); }
+  .header-actions { gap: 4px; }
+  .session-title { max-width: 24vw; font-size: var(--text-sm); }
 }
 
 .error-banner {

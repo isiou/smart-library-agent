@@ -7,15 +7,19 @@
  *   2. 知识图谱可视化（力导向图，可点边查看原文依据）
  *   3. AI 辅助虚拟策展（生成展线，可沿动线浏览）
  *
- * 图谱没有引入 d3/echarts：语料规模不大，自己算一个确定性的环形种子 + 力导向迭代
- * 可以避免为一张图增加 ~200KB 依赖，也让布局完全可控（同一份数据每次渲染一致）。
+ * 图谱由 GraphCanvas / Cytoscape 渲染；本页面负责资源检索、管理与功能间联动。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import * as api from '../api/specialCollection'
+import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import AppIcon from '../components/common/AppIcon.vue'
+import GraphCanvas from '../components/special/GraphCanvas.vue'
+import ItemDetailDrawer from '../components/special/ItemDetailDrawer.vue'
+import { categoryLabel } from '../utils/displayLabels'
 
 const auth = useAuthStore()
+const router = useRouter()
 
 const tab = ref('items')
 const loading = ref(false)
@@ -34,7 +38,39 @@ const semanticHits = ref([])
 
 const graph = ref({ nodes: [], edges: [], triple_count: 0 })
 const graphStats = ref(null)
-const selectedEdge = ref(null)
+
+// 建立索引可能跑很久（10,417 条约 25 分钟），要给出进行中的反馈
+const reindexing = ref(false)
+const notice = ref('')
+const editingItemId = ref(null)
+const savingItem = ref(false)
+const extractingItemId = ref(null)
+const resourceForm = ref(emptyResourceForm())
+
+function emptyResourceForm() {
+  return {
+    title: '',
+    collection_type: 'minnan',
+    creator: '',
+    era: '',
+    language: 'zh',
+    carrier: '',
+    description: '',
+    content: '',
+    source_url: '',
+    keywords: '',
+  }
+}
+
+/** 未索引的条目数 —— 决定要不要提醒管理员去建立索引。 */
+const unindexedCount = computed(() => {
+  if (!graphStats.value) return 0
+  return Math.max((graphStats.value.items || 0) - (graphStats.value.indexed || 0), 0)
+})
+// 详情抽展（修复「无法显示详细档案」：卡片原本不可点击，没有任何详情入口）
+const detailItemId = ref(null)
+// 从详情里点「在图谱中聚焦」时把节点 id 传给图谱组件
+const focusNodeId = ref('')
 
 // 图谱有约 40 万条边，单次响应上限 1000。筛选是让图可读的主要手段。
 const predicateFilter = ref('')
@@ -108,8 +144,112 @@ function applyFilters() {
 /** Single-statement handlers only: Prettier splits multi-statement `@click` bodies
  *  onto separate lines and drops the separator, which makes them invalid JS. */
 function goToPage(delta) {
-  page.value += delta
+  page.value = Math.max(1, page.value + delta)
   loadItems()
+}
+
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
+
+/** 869 页靠点「下一页」是走不完的 —— 必须能直接跳到某一页。 */
+function jumpToPage(value) {
+  const target = Number(value)
+  if (!Number.isFinite(target) || target <= 0) return
+  page.value = Math.min(Math.round(target), totalPages.value)
+  loadItems()
+}
+
+function changeSize(value) {
+  size.value = Number(value)
+  page.value = 1
+  loadItems()
+}
+
+function startCreateResource() {
+  editingItemId.value = null
+  resourceForm.value = emptyResourceForm()
+}
+
+async function startEditResource(item) {
+  const fullItem = await guard(() => api.getItem(item.id))
+  if (!fullItem) return
+  editingItemId.value = item.id
+  resourceForm.value = {
+    ...emptyResourceForm(),
+    ...fullItem,
+    keywords: Array.isArray(fullItem.keywords)
+      ? fullItem.keywords.join('，')
+      : fullItem.keywords && typeof fullItem.keywords === 'object'
+        ? JSON.stringify(fullItem.keywords)
+        : '',
+  }
+}
+
+async function saveResource() {
+  const form = resourceForm.value
+  if (!form.title.trim()) {
+    error.value = '请填写资源题名'
+    return
+  }
+  savingItem.value = true
+  error.value = ''
+  try {
+    let keywords = form.keywords.split(/[，,、]/).map((word) => word.trim()).filter(Boolean)
+    if (editingItemId.value && form.keywords.trim().startsWith('{')) {
+      try {
+        keywords = JSON.parse(form.keywords)
+      } catch {
+        error.value = '结构化关键词 JSON 格式无效'
+        return
+      }
+    }
+    const payload = {
+      ...form,
+      title: form.title.trim(),
+      keywords,
+    }
+    if (editingItemId.value) {
+      await api.updateItem(editingItemId.value, payload)
+      notice.value = '资源已更新；题名、责任者或正文变化后，请重新抽取关系。'
+    } else {
+      await api.createItem(payload)
+      notice.value = '资源已创建。'
+    }
+    startCreateResource()
+    await loadItems()
+    await loadGraphStats()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '保存资源失败'
+  } finally {
+    savingItem.value = false
+  }
+}
+
+async function extractResource(item) {
+  extractingItemId.value = item.id
+  error.value = ''
+  try {
+    const result = await api.extractItem(item.id)
+    notice.value = `「${item.title}」已抽取 ${result?.triples ?? 0} 条关系。`
+    await loadItems()
+    await loadGraphStats()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '关系抽取失败'
+  } finally {
+    extractingItemId.value = null
+  }
+}
+
+async function removeResource(item) {
+  if (!window.confirm(`确定删除「${item.title}」？此操作会同时删除该资源的向量和关系数据。`)) return
+  error.value = ''
+  try {
+    await api.deleteItem(item.id)
+    notice.value = '资源及其关联数据已删除。'
+    await loadItems()
+    await loadGraphStats()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '删除资源失败'
+  }
 }
 
 /** Switch tab and lazily load what that tab needs. */
@@ -133,8 +273,18 @@ async function loadGraph() {
   const data = await guard(() => api.getGraph(params))
   if (data) {
     graph.value = data
-    layout()
   }
+}
+
+/** 点「从这里开始」的实体 —— 走和后端筛选同一条路径。 */
+function focusSubject(name) {
+  subjectFilter.value = subjectFilter.value === name ? '' : name
+  loadGraph()
+}
+
+function clearSubject() {
+  subjectFilter.value = ''
+  loadGraph()
 }
 
 async function loadGraphStats() {
@@ -145,6 +295,27 @@ async function loadGraphStats() {
 async function loadExhibitions() {
   const data = await guard(() => api.listExhibitions())
   if (Array.isArray(data)) exhibitions.value = data
+}
+
+/** 从展线停靠点直接打开学者档案。 */
+function openStopProfile(stop) {
+  const itemId = stop.item_id ?? stop.id
+  if (itemId) router.push({ name: 'scholar-profile', params: { id: itemId } })
+}
+
+/**
+ * 从展线停靠点跳到知识图谱并聚焦该学者。
+ *
+ * 这里要把「谁」写进后端的 subject 筛选中再载图 —— 直接设 focusNodeId 是没用的，
+ * 因为那位学者可能根本不在当前这份图数据里（这正是之前「聚焦后空白」的成因）。
+ */
+function openStopInGraph(stop) {
+  if (!stop.creator) return
+  subjectFilter.value = stop.creator
+  detailItemId.value = null
+  focusNodeId.value = ''
+  tab.value = 'graph'
+  loadGraph()
 }
 
 async function openExhibition(id) {
@@ -162,130 +333,109 @@ async function makeExhibition() {
   }
 }
 
+/**
+ * 建立向量索引。
+ *
+ * 开放数据导入只写 SQLite 行，索引必须显式触发；新条目因此可能暂时无法参与语义检索。
+ */
+async function reindexAll() {
+  reindexing.value = true
+  notice.value = ''
+  try {
+    const result = await api.reindexSpecial()
+    const done = result?.indexed ?? result?.count ?? 0
+    const failed = result?.failed ?? 0
+    notice.value = `已建立索引 ${done} 条` + (failed ? `，失败 ${failed} 条（可重试）` : '') + '。'
+    await loadItems()
+    await loadGraphStats()
+  } catch (e) {
+    error.value = e.response?.data?.detail || e.message || '建立索引失败'
+  } finally {
+    reindexing.value = false
+  }
+}
+
 async function rebuildAll() {
   await guard(() => api.rebuildGraph(typeFilter.value))
   await loadGraph()
   await loadGraphStats()
 }
 
-// ---------------- 力导向布局 ----------------
-// 确定性实现：先按类型分环放种子位置，再做固定轮数的斥力/引力迭代。
-// 不使用随机数，保证同一份数据每次渲染结果一致（演示时可复现）。
-const WIDTH = 900
-const HEIGHT = 520
-const positions = ref({})
+// ---------------- 详情与图谱联动 ----------------
 
-function layout() {
-  const nodes = graph.value.nodes || []
-  if (!nodes.length) {
-    positions.value = {}
+/**
+ * 打开条目详情。
+ *
+ * 学人档案走**独立页面**：它有论文列表、关系、同机构学人三块内容，
+ * 挤在抽展的窄栏里读起来很累，而独立页面还能收藏、能分享链接。
+ * 其他特藏内容量小，抽展就够了。
+ */
+function openDetail(item) {
+  if (item.collection_type === 'hongshu') {
+    router.push({ name: 'scholar-profile', params: { id: item.id } })
     return
   }
-
-  const cx = WIDTH / 2
-  const cy = HEIGHT / 2
-
-  const byKind = {}
-  nodes.forEach((n) => {
-    const k = n.kind || 'concept'
-    byKind[k] = byKind[k] || []
-    byKind[k].push(n)
-  })
-
-  const pos = {}
-  Object.keys(byKind).forEach((kind, ki) => {
-    const group = byKind[kind]
-    const radius = 150 + ki * 26
-    group.forEach((node, gi) => {
-      const angle = (gi / Math.max(group.length, 1)) * Math.PI * 2 + ki * 0.7
-      pos[node.id] = {
-        x: cx + Math.cos(angle) * radius,
-        y: cy + Math.sin(angle) * radius,
-      }
-    })
-  })
-
-  const edges = graph.value.edges || []
-  const ITERATIONS = 260
-  for (let step = 0; step < ITERATIONS; step += 1) {
-    const cooling = 1 - step / ITERATIONS
-
-    for (let i = 0; i < nodes.length; i += 1) {
-      for (let j = i + 1; j < nodes.length; j += 1) {
-        const a = pos[nodes[i].id]
-        const b = pos[nodes[j].id]
-        let dx = b.x - a.x
-        let dy = b.y - a.y
-        let dist = Math.sqrt(dx * dx + dy * dy)
-        if (dist < 0.01) {
-          // 完全重合时给一个确定性的微小偏移，避免除零
-          dx = (i % 3) - 1 || 0.5
-          dy = (j % 3) - 1 || 0.5
-          dist = 1
-        }
-        const force = (9000 / (dist * dist)) * cooling
-        const fx = (dx / dist) * force
-        const fy = (dy / dist) * force
-        a.x -= fx
-        a.y -= fy
-        b.x += fx
-        b.y += fy
-      }
-    }
-
-    edges.forEach((edge) => {
-      const a = pos[edge.source]
-      const b = pos[edge.target]
-      if (!a || !b) return
-      const dx = b.x - a.x
-      const dy = b.y - a.y
-      const dist = Math.sqrt(dx * dx + dy * dy) || 1
-      const force = (dist - 90) * 0.012 * cooling
-      const fx = (dx / dist) * force
-      const fy = (dy / dist) * force
-      a.x += fx
-      a.y += fy
-      b.x -= fx
-      b.y -= fy
-    })
-
-    nodes.forEach((n) => {
-      const p = pos[n.id]
-      p.x += (cx - p.x) * 0.006 * cooling
-      p.y += (cy - p.y) * 0.006 * cooling
-      p.x = Math.min(Math.max(p.x, 30), WIDTH - 30)
-      p.y = Math.min(Math.max(p.y, 30), HEIGHT - 30)
-    })
-  }
-
-  positions.value = pos
+  detailItemId.value = item.id
 }
 
-const drawnEdges = computed(() => {
-  const pos = positions.value
-  return (graph.value.edges || [])
-    .map((edge, i) => {
-      const a = pos[edge.source]
-      const b = pos[edge.target]
-      if (!a || !b) return null
-      return { ...edge, key: i, x1: a.x, y1: a.y, x2: b.x, y2: b.y }
-    })
-    .filter(Boolean)
-})
+/**
+ * 学人卡片上显示结构化信息。
+ *
+ * `description` 本来就是结构化的（`共 184 篇论文；发表年份 2011–2020；主要单位：…`），
+ * 直接截断显示会把最有用的两个数字埋在一段话里。这里只做展示解析，
+ * 真值以档案页为准。
+ */
+function paperCountOf(item) {
+  const matched = /共\s*(\d+)\s*篇/.exec(item.description || '')
+  return matched ? Number(matched[1]) : null
+}
 
-const drawnNodes = computed(() => {
-  const pos = positions.value
-  return (graph.value.nodes || [])
-    .map((n) => {
-      const p = pos[n.id]
-      return p ? { ...n, x: p.x, y: p.y } : null
-    })
-    .filter(Boolean)
-})
+function yearRangeOf(item) {
+  const matched = /发表年份\s*([\d–\-—~]+)/.exec(item.description || '')
+  return matched ? matched[1] : ''
+}
 
-/** Edge labels are prefixed "kind:name" — show just the name. */
-function nodeLabel(id) {
-  return String(id).split(':').slice(1).join(':') || id
+function orgsOf(item) {
+  const matched = /主要单位[：:]\s*([^；]+)/.exec(item.description || '')
+  if (!matched) return []
+  return matched[1]
+    .split(/[、,，]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+}
+
+function closeDetail() {
+  detailItemId.value = null
+}
+
+/** 从详情跳到图谱并聚焦该实体（图谱节点 id 形如 `person:林鹏`）。 */
+function focusInGraph(nodeId) {
+  // **必须先关掉抽展**：它是 `position: fixed; inset: 0; z-index: 60`，
+  // 不关就整个盖住图谱 —— 用户点了按钮只看到抽展还在，会以为按钮没反应。
+  detailItemId.value = null
+  focusNodeId.value = ''
+  tab.value = 'graph'
+  // 值必须**每次都变**，否则连续聚焦同一个实体会因为值相同而不触发子组件的 watcher。
+  // 先置空再赋值（用 nextTick 保证中间态被观察到），这样重复点击也有反馈。
+  nextTick(() => {
+    focusNodeId.value = nodeId
+  })
+  if (!graph.value.nodes.length) {
+    loadGraph()
+  }
+}
+
+/** 图谱里点「查看完整档案」：反查特藏条目并打开。 */
+async function openDetailByName(nodeId) {
+  const name = String(nodeId).split(':').slice(1).join(':')
+  if (!name) return
+  keyword.value = name
+  page.value = 1
+  await loadItems()
+  tab.value = 'items'
+  const hit = items.value.find((it) => it.creator === name || it.title === name)
+  if (hit) detailItemId.value = hit.id
 }
 
 onMounted(async () => {
@@ -302,20 +452,38 @@ onMounted(async () => {
         <h1><AppIcon name="building" :size="22" /> 特藏数字人文</h1>
         <p class="sub">闽南地方文献 · 红树学人档案 · 语言文化资料 —— 整理、知识图谱与 AI 策展</p>
       </div>
-      <div v-if="graphStats" class="stats">
-        <span
-          ><strong>{{ graphStats.items }}</strong> 件特藏</span
-        >
-        <span
-          ><strong>{{ graphStats.triples }}</strong> 条关系</span
-        >
+      <div class="head-right">
+        <div v-if="graphStats" class="stats">
+          <span
+            ><strong>{{ graphStats.items }}</strong> 件特藏</span
+          >
+          <span
+            ><strong>{{ graphStats.triples }}</strong> 条关系</span
+          >
+        </div>
+        <!--
+          建立索引是**整个特藏页**的管理操作，所以放在页头而不是某个 tab 的筛选栏里。
+          早先它只出现在「知识图谱」tab —— 而「未索引」标签是在「特藏资源」tab 的卡片上，
+          于是问题出现在一个地方、按钮在另一个地方，用户根本找不到。
+          入口必须和它要解决的问题放在一起。
+        -->
+        <div v-if="auth.isAdmin" class="admin-actions">
+          <span v-if="unindexedCount" class="unindexed">{{ unindexedCount }} 条未索引</span>
+          <span v-else-if="graphStats" class="indexed-ok">已全部索引</span>
+          <button class="btn btn-secondary btn-sm" :disabled="reindexing" @click="reindexAll">
+            <AppIcon name="refresh-cw" :size="13" />
+            {{ reindexing ? '建立索引中…' : '建立向量索引' }}
+          </button>
+        </div>
       </div>
     </header>
 
     <div v-if="error" class="alert">{{ error }}</div>
+    <div v-if="notice" class="notice">{{ notice }}</div>
 
     <nav class="tabs">
       <button :class="{ active: tab === 'items' }" @click="openTab('items')">特藏资源</button>
+      <button v-if="auth.isAdmin" :class="{ active: tab === 'manage' }" @click="openTab('manage')">资源管理</button>
       <button :class="{ active: tab === 'graph' }" @click="openTab('graph')">知识图谱</button>
       <button :class="{ active: tab === 'curation' }" @click="openTab('curation')">AI 虚拟策展</button>
     </nav>
@@ -343,7 +511,7 @@ onMounted(async () => {
       <div v-if="semanticHits.length" class="semantic-hits">
         <h4>语义检索结果</h4>
         <div v-for="hit in semanticHits" :key="hit.item_id" class="hit">
-          <span class="badge">{{ hit.collection_type || '特藏' }}</span>
+          <span class="badge">{{ categoryLabel(hit.collection_type) || '特藏资料' }}</span>
           <strong>{{ hit.title }}</strong>
           <span v-if="hit.score != null" class="score">相似度 {{ hit.score }}</span>
           <p>{{ hit.snippet }}</p>
@@ -356,7 +524,13 @@ onMounted(async () => {
       </p>
 
       <div v-else class="item-grid">
-        <article v-for="item in items" :key="item.id" class="item-card">
+        <article
+          v-for="item in items"
+          :key="item.id"
+          class="item-card clickable"
+          title="点击查看完整档案"
+          @click="openDetail(item)"
+        >
           <span class="badge" :style="{ background: colorOf(item.collection_type) }">
             {{ item.collection_type_label }}
           </span>
@@ -366,7 +540,20 @@ onMounted(async () => {
             <span v-if="item.era">· {{ item.era }}</span>
             <span v-if="item.carrier">· {{ item.carrier }}</span>
           </p>
-          <p class="desc">{{ (item.description || item.content || '').slice(0, 120) }}</p>
+
+          <!-- 学人档案：把最有用的两个数字从一段描述里提出来 -->
+          <p v-if="paperCountOf(item)" class="highlights">
+            <span class="hl"
+              ><b>{{ paperCountOf(item) }}</b> 篇论文</span
+            >
+            <span v-if="yearRangeOf(item)" class="hl">{{ yearRangeOf(item) }}</span>
+          </p>
+          <p v-if="orgsOf(item).length" class="orgs">
+            <span v-for="org in orgsOf(item)" :key="org" class="org-chip">{{ org }}</span>
+          </p>
+          <p v-if="!paperCountOf(item)" class="desc">
+            {{ (item.description || item.content || '').slice(0, 120) }}
+          </p>
           <footer>
             <span class="tag">{{ item.triple_count }} 条关系</span>
             <span v-if="!item.is_vectorized" class="tag warn">未索引</span>
@@ -374,10 +561,97 @@ onMounted(async () => {
         </article>
       </div>
 
-      <div v-if="total > size" class="pager">
+      <div v-if="total > 8" class="pager">
+        <select :value="size" class="page-size" @change="changeSize($event.target.value)">
+          <option :value="12">12 条/页</option>
+          <option :value="24">24 条/页</option>
+          <option :value="48">48 条/页</option>
+        </select>
         <button :disabled="page <= 1" @click="goToPage(-1)">上一页</button>
-        <span>{{ page }} / {{ Math.ceil(total / size) }}</span>
-        <button :disabled="page * size >= total" @click="goToPage(1)">下一页</button>
+        <span class="jump">
+          第
+          <input
+            :value="page"
+            class="page-input"
+            type="number"
+            min="1"
+            :max="totalPages"
+            @change="jumpToPage($event.target.value)"
+          />
+          / {{ totalPages }} 页
+        </span>
+        <button :disabled="page >= totalPages" @click="goToPage(1)">下一页</button>
+        <span class="muted small">共 {{ total }} 条</span>
+      </div>
+    </section>
+
+    <!-- 管理能力复用现有管理员 CRUD API；普通读者仍只看到公开资源。 -->
+    <section v-if="tab === 'manage' && auth.isAdmin" class="panel manage-panel">
+      <div class="manage-heading">
+        <div>
+          <h2>{{ editingItemId ? '编辑特藏资源' : '新增特藏资源' }}</h2>
+          <p class="muted small">保存后会同步重建该条目的向量索引；来源 URL 可留空。</p>
+        </div>
+        <button class="btn btn-secondary" type="button" @click="startCreateResource">新建资源</button>
+      </div>
+      <form class="resource-form" @submit.prevent="saveResource">
+        <label>题名 *<input v-model="resourceForm.title" required maxlength="200" /></label>
+        <label>
+          类别
+          <select v-model="resourceForm.collection_type">
+            <option v-for="t in types" :key="t.value" :value="t.value">{{ t.label }}</option>
+          </select>
+        </label>
+        <label>责任者<input v-model="resourceForm.creator" maxlength="120" /></label>
+        <label>年代<input v-model="resourceForm.era" maxlength="60" /></label>
+        <label>语言<input v-model="resourceForm.language" maxlength="40" /></label>
+        <label>载体<input v-model="resourceForm.carrier" maxlength="40" /></label>
+        <label class="wide">来源 URL<input v-model="resourceForm.source_url" maxlength="500" type="url" /></label>
+        <label class="wide">关键词（用逗号分隔）<input v-model="resourceForm.keywords" /></label>
+        <label class="wide">简介<textarea v-model="resourceForm.description" rows="3" /></label>
+        <label class="wide">正文<textarea v-model="resourceForm.content" rows="8" /></label>
+        <div class="form-actions wide">
+          <button class="btn" type="submit" :disabled="savingItem">
+            {{ savingItem ? '保存中…' : editingItemId ? '保存修改' : '创建资源' }}
+          </button>
+          <button class="btn btn-secondary" type="button" @click="startCreateResource">清空表单</button>
+        </div>
+      </form>
+      <h3>现有资源（{{ total }}）</h3>
+      <div class="filters">
+        <input v-model="keyword" placeholder="按题名 / 责任者 / 年代检索" @keyup.enter="applyFilters" />
+        <select v-model="typeFilter" @change="applyFilters">
+          <option value="">全部类别</option>
+          <option v-for="t in types" :key="t.value" :value="t.value">{{ t.label }}</option>
+        </select>
+        <button class="btn" type="button" @click="applyFilters">检索</button>
+      </div>
+      <div class="manage-list">
+        <div v-for="item in items" :key="item.id" class="manage-row">
+          <div>
+            <strong>{{ item.title }}</strong>
+            <p class="muted small">
+              {{ item.collection_type_label }} · {{ item.creator || '未填写责任者' }} ·
+              {{ item.is_vectorized ? '已索引' : '未索引' }}
+            </p>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-secondary btn-sm" type="button" @click="startEditResource(item)">编辑</button>
+            <button
+              class="btn btn-secondary btn-sm"
+              type="button"
+              :disabled="extractingItemId === item.id"
+              @click="extractResource(item)"
+            >{{ extractingItemId === item.id ? '抽取中…' : '抽取关系' }}</button>
+            <button class="btn btn-danger btn-sm" type="button" @click="removeResource(item)">删除</button>
+          </div>
+        </div>
+        <p v-if="!items.length" class="muted">没有匹配的资源。</p>
+      </div>
+      <div class="pagination">
+        <button class="btn btn-secondary btn-sm" :disabled="page <= 1" @click="goToPage(-1)">上一页</button>
+        <span>第 {{ page }} / {{ totalPages }} 页</span>
+        <button class="btn btn-secondary btn-sm" :disabled="page >= totalPages" @click="goToPage(1)">下一页</button>
       </div>
     </section>
 
@@ -423,53 +697,45 @@ onMounted(async () => {
         暂无关系数据。请先录入特藏资料，再点击「重新抽取关系」。
       </div>
 
-      <div v-else class="graph-wrap">
-        <svg :viewBox="`0 0 ${WIDTH} ${HEIGHT}`" class="graph">
-          <line
-            v-for="edge in drawnEdges"
-            :key="edge.key"
-            :x1="edge.x1"
-            :y1="edge.y1"
-            :x2="edge.x2"
-            :y2="edge.y2"
-            :class="{ selected: selectedEdge && selectedEdge.key === edge.key }"
-            @click="selectedEdge = edge"
-          />
-          <g v-for="node in drawnNodes" :key="node.id">
-            <circle
-              :cx="node.x"
-              :cy="node.y"
-              :r="8 + Math.min(node.degree || 0, 8)"
-              :fill="colorOf(node.kind)"
-            />
-            <text :x="node.x" :y="node.y - 14" text-anchor="middle">{{ node.label }}</text>
-          </g>
-        </svg>
+      <!--
+        有数据时的整个分支放在 <template v-else> 里。
 
-        <aside class="edge-detail">
-          <h4>关系详情</h4>
-          <template v-if="selectedEdge">
-            <p class="rel">
-              <b>{{ nodeLabel(selectedEdge.source) }}</b>
-              — {{ selectedEdge.label }} →
-              <b>{{ nodeLabel(selectedEdge.target) }}</b>
-            </p>
-            <p class="muted small">原文依据：</p>
-            <blockquote>{{ selectedEdge.evidence || '（未记录原文片段）' }}</blockquote>
-          </template>
-          <p v-else class="muted small">点击图中的连线查看关系与原文依据。</p>
+        早先这里是「entry 一个 v-if、GraphCanvas 一个 v-else」，中间插进 entry 之后，
+        **GraphCanvas 的 v-else 配对到了 entry 上**：有数据时 entry 显示、画布被隐藏，
+        没数据时反而画布渲染。条件整个反了，而构建与 SSR 都发现不了。
+        用显式的 <template v-else> 包住整段，后续再往里插东西也不会悄悄偷走配对。
+      -->
+      <template v-else>
+        <!--
+          先给一个起点。原来直接甩一张图出来，读者不知道从哪下手 ——
+          默认子图本就是「关联度最高的若干实体」，列出来点一个就展开。
+        -->
+        <div v-if="graphStats" class="entry">
+          <span class="entry-label">从这里开始：</span>
+          <button
+            v-for="subject in graphStats.top_subjects.slice(0, 8)"
+            :key="subject.name"
+            class="entry-chip"
+            :class="{ active: subjectFilter === subject.name }"
+            @click="focusSubject(subject.name)"
+          >
+            {{ subject.name }}<em>{{ subject.count }}</em>
+          </button>
+          <button v-if="subjectFilter" class="btn btn-secondary btn-sm" @click="clearSubject">
+            清除聚焦
+          </button>
+        </div>
 
-          <template v-if="graphStats">
-            <h4>高频主体</h4>
-            <ul class="subjects">
-              <li v-for="s in graphStats.top_subjects" :key="s.name">
-                {{ s.name }} <span class="muted">{{ s.count }}</span>
-              </li>
-            </ul>
-          </template>
-        </aside>
-      </div>
+        <GraphCanvas
+          :nodes="graph.nodes"
+          :edges="graph.edges"
+          :focus-node-id="focusNodeId"
+          @select-node="openDetailByName"
+        />
+      </template>
     </section>
+
+    <ItemDetailDrawer :item-id="detailItemId" @close="closeDetail" @focus-in-graph="focusInGraph" />
 
     <!-- ---------------- 虚拟策展 ---------------- -->
     <section v-if="tab === 'curation'" class="panel">
@@ -519,6 +785,22 @@ onMounted(async () => {
                 <template v-if="stop.era"> · {{ stop.era }}</template>
               </p>
               <p>{{ stop.caption }}</p>
+              <!--
+                展线原本是个死胡同：只显示题名与说明，没法从「这条展线提到了这位学者」
+                走到学者的档案，也看不到他在知识图谱里的位置。
+              -->
+              <div class="stop-actions">
+                <button
+                  v-if="stop.collection_type === 'hongshu'"
+                  class="btn btn-secondary btn-sm"
+                  @click="openStopProfile(stop)"
+                >
+                  <AppIcon name="user" :size="13" /> 查看学者档案
+                </button>
+                <button v-if="stop.creator" class="btn btn-secondary btn-sm" @click="openStopInGraph(stop)">
+                  <AppIcon name="target" :size="13" /> 在图谱中查看
+                </button>
+              </div>
             </li>
           </ol>
         </div>
@@ -621,6 +903,198 @@ select {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: var(--space-4);
+}
+.manage-heading,
+.manage-row,
+.row-actions,
+.form-actions,
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.manage-heading { margin-bottom: var(--space-4); }
+.manage-heading h2 { margin: 0 0 var(--space-1); }
+.manage-list { border-top: 1px solid var(--color-border); }
+.manage-row { padding: var(--space-3) 0; border-bottom: 1px solid var(--color-border); }
+.manage-row p { margin: var(--space-1) 0 0; }
+.resource-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-5); }
+.resource-form label { display: grid; gap: var(--space-1); font-size: var(--text-sm); color: var(--color-text-secondary); }
+.resource-form input,
+.resource-form textarea,
+.resource-form select { width: 100%; font: inherit; }
+.resource-form textarea { resize: vertical; }
+.resource-form .wide { grid-column: 1 / -1; }
+.form-actions { justify-content: flex-start; }
+.pagination { justify-content: center; padding: var(--space-4) 0; }
+.btn-danger { border-color: var(--color-danger, #c0392b); background: var(--color-danger, #c0392b); color: #fff; }
+@media (max-width: 640px) {
+  .resource-form { grid-template-columns: 1fr; }
+  .resource-form .wide { grid-column: auto; }
+  .manage-row { align-items: flex-start; }
+}
+/* ---- 图谱入口：给读者一个明确的起点 ---- */
+.entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+}
+.entry-label {
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  margin-right: 2px;
+}
+.entry-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: 13px;
+  cursor: pointer;
+  color: var(--color-text-secondary);
+}
+.entry-chip:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.entry-chip.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #fff;
+}
+.entry-chip em {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+/* ---- 分页：869 页必须能跳 ---- */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  font-size: 13px;
+}
+.page-size {
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font-size: 12.5px;
+}
+.jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-text-secondary);
+}
+.page-input {
+  width: 62px;
+  padding: 5px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  text-align: center;
+  font-size: 12.5px;
+}
+
+/* ---- 学人卡片：把论文数与单位提出来 ---- */
+.highlights {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0 0 6px;
+}
+.hl {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  border-radius: 10px;
+  padding: 2px 9px;
+}
+.hl b {
+  color: var(--color-primary);
+  font-size: 13px;
+}
+.orgs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+.org-chip {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border-light);
+  border-radius: 9px;
+  padding: 1px 7px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.head-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.admin-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.indexed-ok {
+  font-size: 12px;
+  color: var(--color-success);
+}
+
+.unindexed {
+  font-size: 12px;
+  color: var(--color-warning);
+  align-self: center;
+}
+
+.notice {
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  background: var(--color-bg);
+  border-left: 3px solid var(--color-success);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.item-card.clickable {
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.item-card.clickable:hover {
+  border-color: var(--color-primary);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.07);
 }
 .item-card {
   border: 1px solid var(--color-border);

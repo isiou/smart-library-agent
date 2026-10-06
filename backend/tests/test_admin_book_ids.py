@@ -1,0 +1,140 @@
+"""Admin book identifiers: the form → search chain.
+
+Regression cover for a gap that made `--dataset`-imported catalogues unreachable from
+the UI: `BookCreate`/`BookUpdate` had no `marc_no`/`call_no`, so a book added through
+the admin dashboard could never be found by its call number — the only precise lookup
+the 45 万册 imported holdings support.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+
+@pytest.fixture
+def admin_headers(client):
+    resp = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+class TestAdminBookIdentifiers:
+    def test_create_accepts_and_returns_identifiers(self, client, admin_headers):
+        body = {
+            "title": "测试编号书",
+            "author": "测试",
+            "status": "available",
+            "marc_no": "TESTMARC9001",
+            "call_no": "I247.5/TEST9001",
+        }
+        resp = client.post("/api/v1/admin/books", json=body, headers=admin_headers)
+        assert resp.status_code == 201, resp.text
+        created = resp.json()
+        try:
+            assert created["marc_no"] == "TESTMARC9001"
+            assert created["call_no"] == "I247.5/TEST9001"
+        finally:
+            client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
+
+    def test_new_book_is_findable_by_call_no(self, client, admin_headers):
+        """这正是补齐 schema 要打通的链路。"""
+        body = {
+            "title": "索书号检索验证书",
+            "status": "available",
+            "marc_no": "TESTMARC9002",
+            "call_no": "TP311.5/TEST9002",
+        }
+        created = client.post("/api/v1/admin/books", json=body, headers=admin_headers).json()
+        try:
+            by_call = client.get(
+                "/api/v1/books/search", params={"q": "TP311.5/TEST9002"}, headers=admin_headers
+            ).json()
+            assert by_call["total"] >= 1
+            assert "索书号检索验证书" in [b["title"] for b in by_call["items"]]
+
+            by_marc = client.get(
+                "/api/v1/books/search", params={"q": "TESTMARC9002"}, headers=admin_headers
+            ).json()
+            assert by_marc["total"] >= 1
+        finally:
+            client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
+
+    def test_blank_marc_no_does_not_collide(self, client, admin_headers):
+        """`marc_no` 有唯一索引。未填写的表单会提交 ""，而 SQLite 把空串当真实值 ——
+        两本空编号的书会撞索引，两本 NULL 则不会。validator 必须把空串转成 None。
+        """
+        ids = []
+        try:
+            for title in ("空编号书甲", "空编号书乙"):
+                resp = client.post(
+                    "/api/v1/admin/books",
+                    json={"title": title, "status": "available", "marc_no": "", "call_no": ""},
+                    headers=admin_headers,
+                )
+                assert resp.status_code == 201, f"{title}: {resp.text}"
+                ids.append(resp.json()["id"])
+                assert resp.json()["marc_no"] is None
+            assert len(set(ids)) == 2
+        finally:
+            for book_id in ids:
+                client.delete(f"/api/v1/admin/books/{book_id}", headers=admin_headers)
+
+    def test_update_can_set_identifiers(self, client, admin_headers):
+        created = client.post(
+            "/api/v1/admin/books",
+            json={"title": "待补编号的书", "status": "available"},
+            headers=admin_headers,
+        ).json()
+        try:
+            updated = client.put(
+                f"/api/v1/admin/books/{created['id']}",
+                json={"call_no": "B222.22/TEST9003", "marc_no": "TESTMARC9003"},
+                headers=admin_headers,
+            )
+            assert updated.status_code == 200, updated.text
+            assert updated.json()["call_no"] == "B222.22/TEST9003"
+        finally:
+            client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
+
+    def test_update_with_null_keeps_existing_identifiers(self, client, admin_headers):
+        """清空字段提交 null 不应把已有编号抹掉（`exclude_none=True` 的语义）。"""
+        created = client.post(
+            "/api/v1/admin/books",
+            json={
+                "title": "编号保持测试",
+                "status": "available",
+                "marc_no": "TESTMARC9004",
+                "call_no": "K204.2/TEST9004",
+            },
+            headers=admin_headers,
+        ).json()
+        try:
+            resp = client.put(
+                f"/api/v1/admin/books/{created['id']}",
+                json={"call_no": None, "marc_no": None, "title": "编号保持测试(改名)"},
+                headers=admin_headers,
+            )
+            assert resp.status_code == 200
+            assert resp.json()["call_no"] == "K204.2/TEST9004"
+        finally:
+            client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
+
+
+class TestSeedBookIdentifiers:
+    """种子书原本没有编号，演示时全显示 N/A。"""
+
+    def test_assignment_is_deterministic_and_unique(self):
+        from seed_data import assign_book_identifiers
+
+        class FakeBook:
+            def __init__(self, title):
+                self.title = title
+                self.call_no = None
+                self.marc_no = None
+
+        books = [FakeBook("三体"), FakeBook("红楼梦"), FakeBook("未知的书")]
+        assign_book_identifiers(books)
+
+        assert books[0].call_no == "I247.55/1"
+        assert books[1].call_no == "I242.4/2", "红楼梦应是章回小说 I242.4，不是散文 I267"
+        assert books[2].call_no.startswith("Z429"), "未知书名退回综合类而不是崩溃"
+        assert len({b.marc_no for b in books}) == 3, "marc_no 必须唯一"

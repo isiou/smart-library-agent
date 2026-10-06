@@ -183,11 +183,10 @@ def _format_books(books: list[Book]) -> str:
 @tool
 async def recommend_books(preferences: str = "") -> str:
     """
-    进行图书推荐，当用户表示“给我推荐一些书”时等使用。
-    参数 preferences 为用户偏好关键词或兴趣描述，支持多个用逗号分隔，
-    例如“科幻、计算机”表示同时推荐科幻和计算机类书籍。
-    preferences 也可以是自然语言描述，如“想学习机器学习”等。
-    若用户消息中已包含系统注入的读者画像段落，请从中提炼关键词传入本工具。
+    用途：根据主题或阅读偏好推荐图书馆馆藏。
+    适用场景：用户主动请求荐书，或希望按兴趣、主题、学习目标筛选图书。
+    参数：preferences 为简短关键词或偏好描述；多个方向用逗号、顿号或“和”分隔，例如“科幻、计算机”。
+    个性化：若当前消息包含系统提供的读者画像，可提炼相关偏好；不得声称读取未提供的个人信息。
     """
     if is_online_mode():
         from app.services.catalog_service import CatalogService

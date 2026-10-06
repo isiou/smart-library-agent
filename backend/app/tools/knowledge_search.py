@@ -37,15 +37,10 @@ _EMPTY_MESSAGES = {
 @tool
 async def search_knowledge_base(query: str, scope: str = "all") -> str:
     """
-    通过 RAG 检索搜索图书馆规章制度与知识库，获取正式政策、处罚条款、服务指南和常规问答。
-
-    参数 scope 用于限定检索范围，取值：
-        "all"（默认，推荐）    — 同时检索规章制度与知识库，一次性返回最相关结果；
-        "regulations"          — 仅检索正式规章制度（借阅超期、丢书赔偿、开馆时间、罚款金额等）；
-        "knowledge"            — 仅检索知识库（办证指南、操作步骤、常见问答等）。
-    除非用户明确只要某一类信息，否则使用默认值 "all" 即可，不要重复调用本工具。
-
-    参数 query 为自然语言搜索查询，尽量保持问题意图完整，例如“图书超期怎么罚款”。
+    用途：检索图书馆规章制度与服务知识库，为回答提供可追溯依据。
+    适用场景：用户询问借阅规则、开放时间、办事流程、服务指南或常见问题。
+    参数：query 为完整的自然语言问题；scope 为检索范围，可选 all（默认）、regulations（正式规章）或 knowledge（服务知识）。
+    使用方式：除非用户明确限定信息类型，使用 scope="all" 一次检索即可，不要为同一问题重复调用。
     """
     resolved_scope = (scope or "all").strip().lower()
     collections = _SCOPES.get(resolved_scope)

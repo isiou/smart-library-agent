@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.database.session import async_session
 from app.services import special_collection_service as scs
 
@@ -101,8 +103,15 @@ class TestGraphApiFilters:
         resp = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
-    def test_graph_requires_login(self, client):
-        assert client.get("/api/v1/special-collections/graph").status_code == 401
+    def test_graph_is_browsable_by_guests_but_rejects_bad_credentials(self, client):
+        assert client.get("/api/v1/special-collections/graph").status_code == 200
+        assert (
+            client.get(
+                "/api/v1/special-collections/graph",
+                headers={"Authorization": "Bearer invalid-token"},
+            ).status_code
+            == 401
+        )
 
     def test_limit_bounds_are_enforced(self, client):
         headers = self._token(client)
@@ -207,3 +216,135 @@ class TestReindexEndpoint:
 
         source = inspect.getsource(scs.replace_entry_vectors.__self__ if False else scs.index_item)
         assert "replace_entry_vectors" in source
+
+
+class TestPredicateNormalisation:
+    """LLM 抽取会产生近义谓词，让图谱筛选出现重复选项。
+
+    实测修正前有 12 类谓词，其中 8 类其实是同一批关系的不同写法
+    （发表于 / 发表论文于 / 发表期刊为 / 发表年份 …）。
+    """
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("发表于", "发表"),
+            ("发表论文于", "发表"),
+            ("发表期刊为", "刊载于"),
+            ("刊载", "刊载于"),
+            ("刊登于", "刊载于"),
+            ("任职", "任职于"),
+            ("就职于", "任职于"),
+            ("著作有", "著有"),
+            ("撰写", "著有"),
+            ("发表年份", "发表日期"),
+            ("年份为", "发表日期"),
+            ("收录", "收录于"),
+            ("类别为", "特藏类别为"),
+        ],
+    )
+    def test_synonyms_collapse(self, raw, expected):
+        assert scs.normalize_predicate(raw) == expected
+
+    @pytest.mark.parametrize("canonical", ["发表", "发表日期", "刊载于", "任职于", "著有", "收录于"])
+    def test_canonical_forms_are_untouched(self, canonical):
+        """确定性生成的三元组已经是规范写法，归一化不得改写它们。"""
+        assert scs.normalize_predicate(canonical) == canonical
+
+    def test_unknown_predicates_pass_through(self):
+        assert scs.normalize_predicate("某个新关系") == "某个新关系"
+
+    def test_blank_is_blank(self):
+        assert scs.normalize_predicate("") == ""
+        assert scs.normalize_predicate("   ") == ""
+
+    def test_parser_applies_normalisation(self):
+        """归一化必须在解析时生效，否则新抽取的数据又会写出近义谓词。"""
+        raw = (
+            '[{"subject":"甲","predicate":"发表于","object":"某刊",'
+            '"subject_type":"person","object_type":"work","evidence":"原文"}]'
+        )
+        triples = scs._parse_triples(raw)
+        assert len(triples) == 1
+        assert triples[0].predicate == "发表"
+
+    def test_existing_data_is_normalised(self):
+        """库里不应再残留近义谓词。"""
+        import asyncio
+
+        from app.database.session import async_session
+
+        async def check() -> list[str]:
+            from sqlalchemy import select
+
+            from app.database.models import KnowledgeTriple
+
+            async with async_session() as session:
+                rows = (await session.execute(select(KnowledgeTriple.predicate).distinct())).scalars().all()
+            return [p for p in rows if p and scs.normalize_predicate(p) != p]
+
+        leftovers = asyncio.run(check())
+        assert not leftovers, f"仍存在未归一的谓词：{leftovers}"
+
+
+class TestEntityIdentity:
+    """同一个实体只能有一个节点。
+
+    节点 id 是 `{kind}:{name}`，而同一个名字在不同三元组里可能带着不同类型 ——
+    「厦门大学嘉庚学院」作为主语时是 `concept`（默认值），作为「图书馆 所属机构为 …」
+    的宾语时是 `org`。于是同一实体裂成两个节点，**图谱被静默切成两簇**，
+    看起来毫无关系。用户看到的现象是「信息怎么这么离散」。
+
+    名字本身就是这个图谱的身份：三元组里存的是字符串，没有实体表。
+    所以这些用例盯着「一个名字 = 一个节点」。
+    """
+
+    async def test_no_duplicate_labels_in_ego_network(self):
+        async with async_session() as session:
+            net = await scs.load_graph(session, subject="厦门大学嘉庚学院", limit=60)
+        labels = [n["label"] for n in net["nodes"]]
+        duplicates = sorted({label for label in labels if labels.count(label) > 1})
+        assert not duplicates, f"同一实体裂成了多个节点：{duplicates}"
+
+    async def test_ego_network_is_one_connected_component(self):
+        """裂成两个节点时图谱会变成互不相连的两块 —— 这是最直观的症状。"""
+        async with async_session() as session:
+            net = await scs.load_graph(session, subject="厦门大学嘉庚学院", limit=60)
+        assert net["nodes"], "嘉庚学院的自我网络是空的"
+
+        adjacency: dict[str, set[str]] = {n["id"]: set() for n in net["nodes"]}
+        for edge in net["edges"]:
+            adjacency[edge["source"]].add(edge["target"])
+            adjacency[edge["target"]].add(edge["source"])
+
+        seen: set[str] = set()
+        stack = [next(iter(adjacency))]
+        while stack:
+            node_id = stack.pop()
+            if node_id in seen:
+                continue
+            seen.add(node_id)
+            stack.extend(adjacency[node_id] - seen)
+
+        isolated = set(adjacency) - seen
+        assert not isolated, f"有 {len(isolated)} 个节点与主体不相连：{sorted(isolated)[:5]}"
+
+    async def test_specific_kind_wins_over_concept(self):
+        """合并时保留最具体的类型，不要被默认的 `concept` 覆盖。"""
+        async with async_session() as session:
+            net = await scs.load_graph(session, subject="厦门大学嘉庚学院", limit=60)
+        hub = [n for n in net["nodes"] if n["label"] == "厦门大学嘉庚学院"]
+        assert len(hub) == 1, "嘉庚学院应该有且只有一个节点"
+        assert hub[0]["kind"] == "org", (
+            f"类型应为 org（更具体），实际是 {hub[0]['kind']} —— 合并时没有按具体程度取类型"
+        )
+
+    async def test_every_node_has_a_kind_prefix(self):
+        """前端 `kindOf()` 靠 `kind:name` 取类型上色，格式不能变。"""
+        async with async_session() as session:
+            net = await scs.load_graph(session, limit=50)
+        for node in net["nodes"]:
+            assert ":" in node["id"], f"节点 id 缺少类型前缀：{node['id']}"
+            prefix, _, name = node["id"].partition(":")
+            assert prefix == node["kind"], f"{node['id']} 的前缀与 kind 不一致"
+            assert name == node["label"], f"{node['id']} 的名称部分与 label 不一致"

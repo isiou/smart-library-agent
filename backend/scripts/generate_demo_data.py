@@ -45,6 +45,8 @@ BACKEND = pathlib.Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
+from app.config import sqlite_file_path  # noqa: E402
+
 
 logger = logging.getLogger(__name__)
 
@@ -256,7 +258,8 @@ async def run(args: argparse.Namespace) -> int:
     from app.utils.auth import get_password_hash
 
     rng = random.Random(args.seed)
-    db_path = BACKEND / "data" / "library.db"
+    # 与写入端同源：见 app.config.sqlite_file_path 的说明
+    db_path = pathlib.Path(sqlite_file_path())
     db = sqlite3.connect(str(db_path))
     db.execute("PRAGMA temp_store=MEMORY")
 

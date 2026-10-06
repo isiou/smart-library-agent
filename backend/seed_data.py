@@ -26,6 +26,53 @@ from app.services.rag_service import RAGService
 from app.utils.auth import get_password_hash
 
 
+# 种子书的中图法类号。
+#
+# 种子书原本没有编号，演示时全部显示 `N/A`，于是「按索书号查书」这条链路在
+# **示例数据**上走不通 —— 只有导入的 45 万册才有编号。
+#
+# 为什么不按 `category` 派生：种子书的分类是英文 demo 标签（`fiction` / `science`），
+# 粒度远粗于中图法。一对多映射会产出**看似合理但错误**的号 —— 红楼梦被归到 I267
+# （散文）而不是 I242.4（章回小说），懂图书馆的人一眼能看出。所以逐本精确指定。
+CLCN_BY_TITLE = {
+    "三体": "I247.55",
+    "三体II：黑暗森林": "I247.55",
+    "三体III：死神永生": "I247.55",
+    "百年孤独": "I775.45",
+    "红楼梦": "I242.4",
+    "高等数学（第七版）": "O13",
+    "普林斯顿微积分读本": "O172",
+    "费恩曼物理学讲义": "O4",
+    "算法导论（第三版）": "TP301.6",
+    "深度学习": "TP181",
+    "Python编程：从入门到实践": "TP311.561",
+    "史记": "K204.2",
+    "万历十五年": "K248.09",
+    "人类简史": "K02",
+    "论语译注": "B222.22",
+    "道德经": "B223.12",
+    "苏菲的世界": "B1",
+    "艺术的故事": "J110.9",
+    "美的历程": "B83-092",
+    "时间简史": "P159",
+    "设计模式：可复用面向对象软件的基础": "TP311.5",
+    "我与地坛": "I267",
+}
+
+
+def assign_book_identifiers(books) -> None:
+    """Give each seed book a call number and a bibliographic record number.
+
+    ``marc_no`` must be unique (the column carries a unique index), so the record
+    number is derived from the position in ``books`` rather than the class — two
+    novels would otherwise collide on the same generated number.
+    """
+    for index, book in enumerate(books, start=1):
+        base = CLCN_BY_TITLE.get(book.title or "", "Z429")
+        book.call_no = f"{base}/{index}"
+        book.marc_no = f"SEED{index:04d}"
+
+
 async def seed():
     ensure_directories()
     await init_database()
@@ -323,6 +370,9 @@ async def seed():
             ),
         ]
         session.add_all(books)
+
+        # --- 索书号 / 书目记录号 ---
+        assign_book_identifiers(books)
 
         # --- Regulations ---
         regulations = [

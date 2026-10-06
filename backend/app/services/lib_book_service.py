@@ -28,7 +28,7 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from app.database.models import Book, CollectionInsight
 
@@ -333,8 +333,14 @@ async def import_demand_insights(
 
     # Holdings come from the imported catalog.
     async with session_factory() as session:
-        rows = (await session.execute(select(Book.category))).scalars().all()
-    holdings_by_class: Counter = Counter(c for c in rows if c)
+        rows = (
+            await session.execute(
+                select(Book.category, func.count(Book.id))
+                .where(Book.category.is_not(None), Book.category != "")
+                .group_by(Book.category)
+            )
+        ).all()
+    holdings_by_class: Counter = Counter({category: count for category, count in rows})
 
     insights = build_demand_insights(
         holdings_by_class,

@@ -21,15 +21,10 @@ logger = logging.getLogger(__name__)
 
 @tool
 async def special_collection_search(query: str, collection_type: str = "", top_k: int = 5) -> str:
-    """检索图书馆特藏资源（闽南地方文献、红树学人档案、语言文化资料）。
-
-    当读者询问地方文献、校史人物、闽南文化、特藏手稿/古籍/档案相关内容时使用。
-    与 search_knowledge_base 不同：本工具只检索特藏，不会返回通用 FAQ 或规章制度。
-
-    Args:
-        query: 检索词，中文关键词效果最好。
-        collection_type: 可选，限定特藏类别：minnan / hongshu / language。
-        top_k: 返回条数，默认 5。
+    """用途：检索图书馆特藏，包括闽南地方文献、学人档案和语言文化资料。
+    适用场景：用户询问地方文献、校史人物、闽南文化或特藏手稿、古籍、档案时调用。
+    参数：query 为检索词；collection_type 可限定类别（minnan / hongshu / language）；top_k 为返回条数，默认 5。
+    边界：本工具不检索通用服务问答或规章；回答应标明信息来自特藏。
     """
     query = (query or "").strip()
     if not query:
@@ -59,16 +54,19 @@ async def special_collection_search(query: str, collection_type: str = "", top_k
     # alongside the answer (same mechanism search_knowledge_base uses).
     collector = get_sources_collector()
     if collector is not None:
-        for hit in hits:
-            collector.add(
+        collector.add(
+            [
                 {
                     "title": hit.get("title") or "特藏资料",
                     "score": hit.get("score"),
                     "source": "特藏",
                     "category": hit.get("collection_type") or "特藏",
                     "entry_id": hit.get("item_id"),
+                    "collection": "special_collections",
                 }
-            )
+                for hit in hits
+            ]
+        )
 
     lines = [f"特藏检索「{query}」共 {len(hits)} 条：", ""]
     for i, hit in enumerate(hits, 1):

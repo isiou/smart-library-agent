@@ -21,6 +21,8 @@ export const useChatStore = defineStore('chat', () => {
   const isStreaming = ref(false)
   const streamingSessionId = ref(null)
   const keepContext = ref(true)
+  // Profile use is independent from chat-history retention and can be turned off.
+  const useReaderProfile = ref(localStorage.getItem('chat_reader_profile') !== 'false')
   // Virtual-librarian persona (Tier 1.4). Persisted so the choice survives a reload;
   // an unknown/stale key is ignored by the backend and falls back to the default.
   const persona = ref(localStorage.getItem('chat_persona') || '')
@@ -230,6 +232,7 @@ export const useChatStore = defineStore('chat', () => {
       await chatApi.sendMessage(sid, content, keepContext.value, {
         signal,
         persona: persona.value || undefined,
+        useReaderProfile: useReaderProfile.value,
         onToken: (data) => {
           st.buffer += data.text
           st.step = null
@@ -243,8 +246,7 @@ export const useChatStore = defineStore('chat', () => {
             content: '',
             callIndex: st.callIndex,
           })
-          const label = data.tool === 'search_knowledge_base' ? '检索知识库/规章' : `调用工具: ${data.tool}`
-          st.step = { text: label, status: 'running' }
+          st.step = { text: '正在查找相关资料', status: 'running' }
         },
         onToolResult: (data) => {
           // Match newest running tool call for this tool name
@@ -262,7 +264,7 @@ export const useChatStore = defineStore('chat', () => {
               callIndex: -1,
             })
           }
-          st.step = { text: `完成: ${data.tool}`, status: 'done' }
+          st.step = { text: '资料已查到，正在整理回答', status: 'done' }
         },
         onSources: (data) => {
           st.sources = data.items || []
@@ -370,6 +372,7 @@ export const useChatStore = defineStore('chat', () => {
     ragSources,
     currentStep,
     keepContext,
+    useReaderProfile,
     persona,
     error,
     currentMessages,

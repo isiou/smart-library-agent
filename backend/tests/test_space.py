@@ -389,3 +389,65 @@ class TestSpaceTool:
         finally:
             current_user_id.reset(token)
         assert "登录" in result
+
+
+class TestDepartmentCoverage:
+    """**真实回归**：院系明细是 Top-N，但接口曾把截断的列表当成完整数据返回。
+
+    后果不是界面错，而是**结论错**：AI 解读算出院系之和 142,882 与门禁总量
+    165,656 相差 22,774（13.7%），于是判定「13.7% 的记录院系缺失」。
+    数据其实一条不缺（27 个院系、无一为空），差额就是被 `limit` 截掉的 17 个院系。
+
+    暴露一个截断的列表而不标注，等于邀请这种误读。
+    """
+
+    def _token(self, client):
+        resp = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
+        return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+    async def test_breakdown_reconciles_with_the_total(self):
+        from app.database.session import async_session
+        from app.services import space_service as svc
+
+        async with async_session() as session:
+            dept = await svc._gate_by_department(session, limit=10)
+        assert dept["listed_records"] + dept["other_departments_records"] == dept["total_records"]
+        assert dept["listed_departments"] <= dept["distinct_departments"]
+
+    async def test_truncation_is_flagged(self):
+        from app.database.session import async_session
+        from app.services import space_service as svc
+
+        async with async_session() as session:
+            small = await svc._gate_by_department(session, limit=3)
+            huge = await svc._gate_by_department(session, limit=1000)
+        assert small["truncated"] is True
+        assert huge["truncated"] is False
+        assert huge["other_departments_records"] == 0, "取全量时不应有未列出的院系"
+
+    async def test_no_department_is_actually_missing(self):
+        """数据本身完整 —— 这一点正是当初被误判的地方。"""
+        from sqlalchemy import func, select
+
+        from app.database.models import GateAccess
+        from app.database.session import async_session
+
+        async with async_session() as session:
+            total = (await session.execute(select(func.count(GateAccess.id)))).scalar() or 0
+            blank = (
+                await session.execute(
+                    select(func.count(GateAccess.id)).where(
+                        (GateAccess.department.is_(None)) | (GateAccess.department == "")
+                    )
+                )
+            ).scalar() or 0
+        assert blank == 0, f"{blank:,} 条门禁记录院系为空 —— 与「数据完整」的结论不符"
+        assert total > 0
+
+    def test_api_exposes_coverage(self, client):
+        resp = client.get("/api/v1/space/gate", headers=self._token(client))
+        assert resp.status_code == 200
+        coverage = resp.json().get("department_coverage")
+        assert coverage is not None, "缺少覆盖率，使用者会把差额误判为数据缺失"
+        listed = sum(item["count"] for item in resp.json()["by_department"])
+        assert listed + coverage["other_departments_records"] == coverage["total_records"]

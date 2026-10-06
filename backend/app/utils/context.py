@@ -37,6 +37,7 @@ class SourcesCollector:
         """
         for source in sources:
             key = (
+                source.get("collection"),
                 source.get("entry_id"),
                 source.get("source"),
                 source.get("category"),

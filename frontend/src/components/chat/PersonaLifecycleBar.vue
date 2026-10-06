@@ -13,7 +13,7 @@ import AppIcon from '../common/AppIcon.vue'
 const props = defineProps({
   modelValue: { type: String, default: '' },
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'update:persona-info'])
 
 const personas = ref([])
 const defaultPersona = ref('')
@@ -27,6 +27,7 @@ const current = computed(
 
 function choose(key) {
   emit('update:modelValue', key)
+  emit('update:persona-info', personas.value.find((p) => p.key === key) || null)
   open.value = false
 }
 
@@ -51,9 +52,9 @@ onMounted(async () => {
     const data = await api.listPersonas()
     personas.value = data.items || []
     defaultPersona.value = data.default || ''
-    if (!props.modelValue && defaultPersona.value) {
-      emit('update:modelValue', defaultPersona.value)
-    }
+    const selected = personas.value.find((p) => p.key === props.modelValue) || personas.value.find((p) => p.key === defaultPersona.value) || null
+    if (selected && selected.key !== props.modelValue) emit('update:modelValue', selected.key)
+    emit('update:persona-info', selected)
   } catch (e) {
     error.value = e.response?.data?.detail || e.message || '无法加载馆员人格'
   }
@@ -67,8 +68,8 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="persona-bar">
-    <button class="persona-chip" :title="current?.tagline" @click="open = !open">
+  <div class="persona-bar" @keydown.esc="open = false">
+    <button class="persona-chip" :title="current?.tagline" :aria-expanded="open" aria-haspopup="listbox" @click="open = !open">
       <AppIcon :name="current?.avatar || 'bot'" :size="16" />
       <span>{{ current?.name || '馆员' }}</span>
       <span class="caret">▾</span>
@@ -79,12 +80,15 @@ onMounted(async () => {
       <span>{{ lifecycle.stage.label }}</span>
     </div>
 
-    <div v-if="open" class="persona-menu">
+    <div v-if="open" class="persona-menu" role="listbox" aria-label="选择虚拟馆员">
       <p class="menu-title">选择虚拟馆员</p>
+      <p class="menu-intro">选择回应风格；馆藏与规章等事实仍以检索结果为准。</p>
       <button
         v-for="p in personas"
         :key="p.key"
         class="persona-option"
+        role="option"
+        :aria-selected="p.key === modelValue"
         :class="{ active: p.key === modelValue }"
         @click="choose(p.key)"
       >
@@ -94,9 +98,7 @@ onMounted(async () => {
           <span class="tagline">{{ p.tagline }}</span>
         </div>
         <p class="scenarios">服务场景：{{ p.scenarios.join(' · ') }}</p>
-        <p class="modalities">
-          交互方式：{{ p.modalities.map(modalityLabel).join(' / ') }}
-        </p>
+        <p class="modalities">交互方式：{{ p.modalities.map(modalityLabel).join(' / ') }}</p>
       </button>
 
       <div v-if="lifecycle" class="lifecycle-note">
@@ -150,9 +152,10 @@ onMounted(async () => {
 .persona-menu {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
+  left: auto;
+  right: 0;
   z-index: 30;
-  width: 340px;
+  width: min(380px, calc(100vw - 24px));
   max-height: 70vh;
   overflow-y: auto;
   padding: var(--space-3);
@@ -167,6 +170,12 @@ onMounted(async () => {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--color-text-muted);
+}
+.menu-intro {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
 }
 .persona-option {
   display: block;
@@ -192,6 +201,8 @@ onMounted(async () => {
 .tagline {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+  margin-left: auto;
+  text-align: right;
 }
 .persona-option p {
   margin: var(--space-1) 0 0;

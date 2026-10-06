@@ -6,8 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import CORS_ORIGINS, ensure_directories
 from app.database.chroma import close_chromadb, init_chromadb
-from app.database.session import close_database, init_database
+from app.database.session import async_session, close_database, init_database
 from app.routers import (
+    activities,
     admin,
     analysis,
     auth,
@@ -17,6 +18,7 @@ from app.routers import (
     community,
     health,
     insights,
+    latest_news,
     knowledge,
     memory,
     persona,
@@ -56,6 +58,10 @@ async def lifespan(app: FastAPI):
     # Kick off the reranker download/load in the background. Reranking degrades to
     # simple score ordering until it is ready; it never blocks a request.
     RerankerService.warm_up_async()
+
+    from app.services.latest_news_service import hourly_sync_loop
+
+    track_background_task(hourly_sync_loop(async_session))
 
     yield
 
@@ -99,6 +105,8 @@ app.include_router(insights.router)
 app.include_router(persona.router)
 app.include_router(space.router)
 app.include_router(analysis.router)
+app.include_router(activities.router)
+app.include_router(latest_news.router)
 
 
 @app.get("/")

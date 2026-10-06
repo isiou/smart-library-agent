@@ -15,6 +15,7 @@ const authStore = useAuthStore()
 
 const allNavItems = [
   { path: '/chat', name: 'chat', label: '智能对话', icon: 'message-circle' },
+  { path: '/latest-news', name: 'latest-news', label: '最新消息', icon: 'calendar' },
   { path: '/knowledge', name: 'knowledge', label: '知识库', icon: 'book-open', adminOnly: true },
   { path: '/books', name: 'books', label: '图书检索', icon: 'search' },
   { path: '/borrowing', name: 'borrowing', label: '借阅记录', icon: 'file-text', authRequired: true },
@@ -24,6 +25,8 @@ const allNavItems = [
   { path: '/community', name: 'community', label: '学习社群', icon: 'user', authRequired: true },
   // 空间使用面向所有登录读者（选座参考）—— 游客不可见
   { path: '/space', name: 'space', label: '空间使用', icon: 'map-pin', authRequired: true },
+  // 活动中心同样面向所有登录读者：学生只读，管理员在页面内直接编辑
+  { path: '/activities', name: 'activities', label: '活动中心', icon: 'calendar', authRequired: true },
   { path: '/insights', name: 'insights', label: '馆藏分析', icon: 'bar-chart', adminOnly: true },
   { path: '/admin', name: 'admin', label: '管理仪表盘', icon: 'bar-chart', adminOnly: true },
 ]

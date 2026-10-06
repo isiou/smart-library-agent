@@ -25,7 +25,7 @@ from app.schemas.knowledge import (
 )
 from app.services.document_service import DocumentService
 from app.services.rag_service import RAGService
-from app.utils.auth import get_current_user, require_admin
+from app.utils.auth import get_current_user, get_optional_user, require_admin
 from app.utils.sql import escape_like
 
 
@@ -80,6 +80,19 @@ async def list_entries(
         "total": total,
         "page": page,
     }
+
+
+@router.get("/{entry_id}", response_model=KnowledgeEntryResponse)
+async def get_entry(
+    entry_id: int,
+    session: AsyncSession = Depends(get_session),
+    _current_user=Depends(get_optional_user),
+):
+    """读取单条知识库来源，供对话引用链接查看原文。"""
+    entry = await session.get(KnowledgeEntry, entry_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Knowledge entry not found")
+    return KnowledgeEntryResponse.model_validate(entry)
 
 
 @router.post("", response_model=KnowledgeEntryResponse, status_code=201)
@@ -568,11 +581,6 @@ async def reindex_entry(
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Entry not found")
-
-    try:
-        await asyncio.to_thread(RAGService.delete_entry_vectors, entry_id)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Reindex failed (delete): {e}") from e
 
     try:
         written = await asyncio.to_thread(_vectorize_entry, entry)

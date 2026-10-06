@@ -39,40 +39,26 @@ def _report(insights: list[cis.Insight]) -> InsightReportOut:
 @router.get("/collection", response_model=InsightReportOut)
 async def collection_report(
     kind: str = Query(default=""),
-    refresh: bool = Query(
-        default=False,
-        description=(
-            "重新分析并覆盖快照。默认 false：读取上次结果。一次全量分析会写库，"
-            "不应该由一个 GET 在每次打开页面时隐式触发。"
-        ),
-    ),
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
     """馆藏分析报告（采购建议 / 闲置盘点 / 编目重复 / 结构性缺口）。
 
-    默认读取上次的快照；要重新计算请显式传 ``refresh=true``，或调用
+    默认只读上次的快照；要重新计算请调用
     ``POST /insights/collection/refresh``（前端「重新分析」按钮走这个）。
     """
     try:
-        if refresh:
-            insights = await cis.run_analysis(session, persist=True)
-        else:
-            rows = await cis.load_persisted(session)
-            if not rows:
-                # First ever visit: nothing cached, so compute once.
-                insights = await cis.run_analysis(session, persist=True)
-            else:
-                insights = [
-                    cis.Insight(
-                        kind=row.kind,
-                        severity=row.severity or "info",
-                        title=row.title,
-                        detail=row.detail or "",
-                        evidence=row.evidence or {},
-                    )
-                    for row in rows
-                ]
+        rows = await cis.load_persisted(session)
+        insights = [
+            cis.Insight(
+                kind=row.kind,
+                severity=row.severity or "info",
+                title=row.title,
+                detail=row.detail or "",
+                evidence=row.evidence or {},
+            )
+            for row in rows
+        ]
     except Exception as exc:
         logger.exception("collection analysis failed")
         raise HTTPException(status_code=503, detail=f"馆藏分析失败：{exc}") from exc
@@ -96,7 +82,7 @@ async def refresh_collection(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """显式触发一次分析（与 GET 的 refresh=true 等价，便于按按钮触发）。"""
+    """显式触发一次分析。"""
     insights = await cis.run_analysis(session, persist=True)
     return _report(insights)
 

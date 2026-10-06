@@ -33,10 +33,7 @@ logger = logging.getLogger(__name__)
 # regulations) skip it so the prompt stays small and tool-arg extraction stays clean.
 _PERSONALIZATION_KEYWORDS = (
     "推荐",
-    "喜欢",
     "想看",
-    "兴趣",
-    "偏好",
     "随便",
     "介绍几本",
     "有什么书",
@@ -51,6 +48,10 @@ _PERSONALIZATION_KEYWORDS = (
     "找本书",
     "推荐本",
     "哪本好",
+    "按我的",
+    "根据我的",
+    "结合我的",
+    "适合我的",
 )
 
 
@@ -81,6 +82,24 @@ def _extract_text(chunk: Any) -> str:
                     parts.append(text)
         return "".join(parts)
     return ""
+
+
+def _has_tool_calls(output: Any) -> bool:
+    """Whether a completed model response is an intermediate tool-call turn."""
+    if output is None:
+        return False
+    if isinstance(output, dict):
+        calls = output.get("tool_calls") or output.get("invalid_tool_calls")
+        if calls:
+            return True
+        # Some wrappers expose the message inside a generation envelope.
+        for generation_group in output.get("generations") or []:
+            for generation in generation_group:
+                message = generation.get("message") if isinstance(generation, dict) else getattr(generation, "message", None)
+                if _has_tool_calls(message):
+                    return True
+        return False
+    return bool(getattr(output, "tool_calls", None) or getattr(output, "invalid_tool_calls", None))
 
 
 class AgentService:
@@ -146,6 +165,7 @@ class AgentService:
         session_id: str | None = None,
         keep_context: bool = False,
         persona: str | None = None,
+        use_reader_profile: bool = True,
     ) -> AsyncIterator[dict]:
         """Execute the agent and stream normalised events.
 
@@ -155,6 +175,8 @@ class AgentService:
             session_id: Session UUID, used as the LangGraph ``thread_id``.
             keep_context: Pass the full history when True, else only the last turn.
             persona: Virtual-librarian persona key (Tier 1.4).
+            use_reader_profile: Whether to include the signed-in reader profile for
+                recommendation-style queries. This is separate from chat history.
 
         Yields dicts shaped ``{"type": ..., "data": {...}}`` with event types
         ``metadata``, ``token``, ``tool_call``, ``tool_result``, ``error``, ``done``.
@@ -192,7 +214,7 @@ class AgentService:
             context_parts.append(lifecycle_block)
 
         # Inject the reader profile only for recommendation-style queries.
-        if _is_personalization_query(content):
+        if use_reader_profile and _is_personalization_query(content):
             user_context = await cls._build_user_context(user)
             if user_context:
                 context_parts.append(user_context)
@@ -205,6 +227,10 @@ class AgentService:
         yield {"type": "metadata", "data": {"status": "processing"}}
 
         full_response = ""
+        # Buffer each model invocation until its end event tells us whether it
+        # requested tools. Tool-call turns can contain transient prose that must
+        # not be concatenated with the final answer.
+        model_text_buffers: dict[str, list[str]] = {}
         try:
             async with asyncio.timeout(120):
                 async for event in agent.astream_events(
@@ -242,11 +268,22 @@ class AgentService:
                             },
                         }
 
+                    elif kind == "on_chat_model_start":
+                        model_text_buffers[event.get("run_id", "")] = []
+
                     elif kind == "on_chat_model_stream":
                         token = _extract_text(event.get("data", {}).get("chunk"))
                         if token:
-                            full_response += token
-                            yield {"type": "token", "data": {"text": token}}
+                            run_id = event.get("run_id", "")
+                            model_text_buffers.setdefault(run_id, []).append(token)
+
+                    elif kind == "on_chat_model_end":
+                        run_id = event.get("run_id", "")
+                        buffered_tokens = model_text_buffers.pop(run_id, [])
+                        if not _has_tool_calls(event.get("data", {}).get("output")):
+                            for token in buffered_tokens:
+                                full_response += token
+                                yield {"type": "token", "data": {"text": token}}
 
         except Exception as e:  # surface provider/network failures to the client
             logger.exception("Agent stream failed for session %s", session_id)

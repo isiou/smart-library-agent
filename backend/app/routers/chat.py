@@ -1,8 +1,9 @@
+import asyncio
 import logging
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +17,7 @@ from app.schemas.chat import (
     SessionResponse,
 )
 from app.services.agent_service import AgentService
+from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user
 from app.utils.context import SourcesCollector, current_sources, current_user_id
 from app.utils.sse import sse_event
@@ -149,11 +151,17 @@ async def delete_all_sessions(
 
 @router.post("/messages")
 async def send_message(
+    request: Request,
     body: MessageRequest,
     db: AsyncSession = Depends(get_session),
     current_user: User | None = Depends(get_optional_user),
 ):
     is_guest = current_user is None
+
+    # Every message costs a real DeepSeek call, and this endpoint is open to guests
+    # by design. Without a limit, an anonymous caller can drain the API quota —
+    # see app/utils/rate_limit.py. Checked before any DB or LLM work.
+    rate_limit.check(request, current_user)
 
     # The checkpoint thread id is derived from the session id, so an unvalidated
     # client-supplied value let an unauthenticated caller name *another user's*
@@ -191,13 +199,12 @@ async def send_message(
         messages_result = await db.execute(
             select(ChatMessage)
             .where(ChatMessage.session_id == body.session_id)
-            .order_by(ChatMessage.created_at)
+            .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+            .limit(MAX_HISTORY_MESSAGES)
         )
-        history = messages_result.scalars().all()
-        # Tail-window the history: it used to be the entire session with no cap,
-        # so a long conversation grew without bound in both tokens and memory.
-        if len(history) > MAX_HISTORY_MESSAGES:
-            history = history[-MAX_HISTORY_MESSAGES:]
+        # Apply the history window in SQL. Loading every message in a long-running
+        # session only to discard all but the tail wastes memory and DB work.
+        history = list(reversed(messages_result.scalars().all()))
         chat_history = [{"role": m.role, "content": m.content} for m in history]
     else:
         chat_history = [{"role": "user", "content": body.content}]
@@ -227,6 +234,7 @@ async def send_message(
                 session_id=thread_id,
                 keep_context=body.keep_context,
                 persona=body.persona,
+                use_reader_profile=body.use_reader_profile,
             ):
                 etype = event.get("type", "")
                 data = event.get("data", {})
@@ -254,8 +262,28 @@ async def send_message(
             detail, ref = _error_detail(exc)
             stream_error = {"detail": detail, "ref": ref}
         finally:
-            current_user_id.reset(token_user)
-            current_sources.reset(token_sources)
+            # StreamingResponse can cancel this generator when a client disconnects.
+            # Put checkpoint cleanup here so cancellation follows the same path.
+            try:
+                cleanup_task = asyncio.create_task(AgentService.clear_session_state(thread_id))
+                try:
+                    await asyncio.shield(cleanup_task)
+                except asyncio.CancelledError:
+                    # Wait for the shielded cleanup before allowing a quick retry
+                    # to reuse the same checkpoint thread.
+                    try:
+                        await cleanup_task
+                    except Exception:
+                        logger.warning("Checkpoint cleanup failed during stream cancellation")
+                    raise
+                except Exception:
+                    logger.warning(
+                        "Could not clear checkpoint for thread %s; the next turn may see duplicated history",
+                        thread_id,
+                    )
+            finally:
+                current_user_id.reset(token_user)
+                current_sources.reset(token_sources)
 
         # Citations must reach the client before the terminal frame, because the
         # client attaches them to the assistant message it builds on `done`.
@@ -264,17 +292,6 @@ async def send_message(
         sources = sources_collector.items
         if sources:
             yield sse_event("sources", {"items": sources})
-
-        # Always drop the checkpoint for this turn. Doing it only on the success
-        # path meant a failed turn left its state behind and the *next* turn
-        # re-appended the same history on top of it, duplicating the context.
-        try:
-            await AgentService.clear_session_state(thread_id)
-        except Exception:
-            logger.warning(
-                "Could not clear checkpoint for thread %s; the next turn may see duplicated history",
-                thread_id,
-            )
 
         if stream_error is not None:
             # Persist whatever was produced so the question is not left without an

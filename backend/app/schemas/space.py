@@ -14,6 +14,9 @@ class SpaceOverviewOut(BaseModel):
     rooms: int = 0
     gate: int = 0
     readers: int = 0
+    # 备考联盟登记数。**必须在这里声明** —— service 返回了它，但 schema 没这个
+    # 字段时 Pydantic 会静默丢弃，概览页就永远看不到（与 by_predicate 同一类 bug）。
+    exam: int = 0
     insights: int = 0
     # 数据边界说明，直接展示给使用者，避免把 40,000 当成全部读者。
     note: str = ""
@@ -66,6 +69,22 @@ class RoomUsageOut(BaseModel):
     date_range: dict[str, str | None] = Field(default_factory=dict)
 
 
+class DepartmentCoverageOut(BaseModel):
+    """院系明细的覆盖率。
+
+    明细列表是 Top-N，**不是全部**。不返回覆盖率，使用者（包括 AI 解读）会把
+    「列出之和 < 总数」误判为数据缺失 —— 这个误判真实发生过一次，
+    实际原因是 `limit` 截断，数据本身一条不缺。
+    """
+
+    distinct_departments: int = 0
+    listed_departments: int = 0
+    total_records: int = 0
+    listed_records: int = 0
+    other_departments_records: int = 0
+    truncated: bool = False
+
+
 class GateFlowOut(BaseModel):
     """门禁人流分布。"""
 
@@ -73,6 +92,7 @@ class GateFlowOut(BaseModel):
     by_hour: list[CountItem] = Field(default_factory=list)
     by_gate: list[CountItem] = Field(default_factory=list)
     by_department: list[CountItem] = Field(default_factory=list)
+    department_coverage: DepartmentCoverageOut | None = None
     visit_stats: dict[str, Any] = Field(default_factory=dict)
     date_range: dict[str, str | None] = Field(default_factory=dict)
 

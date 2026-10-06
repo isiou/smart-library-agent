@@ -8,6 +8,7 @@ methods in a worker thread (``asyncio.to_thread``) — see ``app/tools``.
 from __future__ import annotations
 
 import logging
+import uuid
 
 from app.config import (
     RAG_RERANK_ENABLED,
@@ -90,7 +91,12 @@ class RAGService:
             except Exception as e:
                 logger.warning("Vector search failed for collection %s: %s", name, e)
                 continue
-            per_collection.append(list(zip(docs, metas, strict=False)))
+            per_collection.append(
+                [
+                    (doc, {**meta, "_collection": name})
+                    for doc, meta in zip(docs, metas, strict=False)
+                ]
+            )
 
         if not per_collection:
             return {"context": "", "sources": []}
@@ -127,6 +133,7 @@ class RAGService:
                     "index": i,
                     "score": round(float(score), 3),
                     "entry_id": _safe_int(meta.get("entry_id")),
+                    "collection": meta.get("_collection", ""),
                     # `title` gives the UI a meaningful citation label. Vectors
                     # embedded before it was stored simply omit it.
                     "title": (meta.get("title") or "").strip(),
@@ -169,17 +176,21 @@ class RAGService:
         Returns the number of vectors written (0 when the content is empty).
         """
         content = (content or "").strip()
-        if not content:
-            return 0
-
         src = (source or "").strip() or "unknown"
         collection = get_or_create_collection(collection_name)
+
+        # Empty content is a real replacement too: retaining the old vectors
+        # would keep deleted/cleared text searchable after the row was edited.
+        if not content:
+            RAGService.delete_entry_vectors(entry_id, collection_name)
+            return 0
 
         if chunked:
             from app.utils.chunker import chunk_text
 
             chunks = chunk_text(content, chunk_size, chunk_overlap)
             if not chunks:
+                RAGService.delete_entry_vectors(entry_id, collection_name)
                 return 0
             documents = [f"[{title}]\n{c}" if title else c for c in chunks]
             metadatas = [
@@ -194,7 +205,7 @@ class RAGService:
                 }
                 for i in range(len(documents))
             ]
-            ids = [f"{collection_name}_{entry_id}_c{i}" for i in range(len(documents))]
+            ids = [f"{collection_name}_{entry_id}_{uuid.uuid4().hex}" for _ in documents]
         else:
             documents = [f"[{title}]\n{content}" if title else content]
             metadatas = [
@@ -206,19 +217,30 @@ class RAGService:
                     "title": title,
                 }
             ]
-            ids = [f"{collection_name}_{entry_id}_v1"]
+            ids = [f"{collection_name}_{entry_id}_{uuid.uuid4().hex}"]
 
         # --- failure-prone step first: nothing is destroyed if this raises ---
         embeddings = EmbeddingService.get_instance().embed_batch(documents)
 
-        # --- only now touch the existing vectors ---
-        RAGService.delete_entry_vectors(entry_id, collection_name)
-        collection.add(
-            ids=ids,
-            embeddings=embeddings,
-            documents=documents,
-            metadatas=metadatas,
-        )
+        # Stage the replacement under fresh IDs first. Chroma writes can fail;
+        # keeping old IDs until the new batch is accepted prevents an index gap.
+        old_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
+        try:
+            collection.add(ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas)
+        except Exception:
+            try:
+                collection.delete(ids=ids)
+            except Exception:
+                logger.warning("Could not clean partially written vectors for entry %s", entry_id)
+            raise
+        if old_ids:
+            try:
+                collection.delete(ids=list(old_ids))
+            except Exception:
+                # New vectors are already live; surface cleanup failure so the
+                # caller can report it while retaining a searchable replacement.
+                logger.exception("Could not remove superseded vectors for entry %s", entry_id)
+                raise
         return len(documents)
 
     @staticmethod

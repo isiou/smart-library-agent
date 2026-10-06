@@ -44,13 +44,10 @@ _KIND_LABELS = {
 
 @tool
 async def generate_reading_promotion(book_title: str, kind: str = KIND_REVIEW) -> str:
-    """生成阅读推广内容：书评（review）、荐书文案（recommendation）或读书会策划案（activity）。
-
-    生成内容基于真实馆藏数据（作者、出版社、分类、借阅热度），不会编造书目信息。
-
-    Args:
-        book_title: 书名，可以是部分书名（如「三体」）。
-        kind: 产出类型，取值 review / recommendation / activity，默认 review。
+    """用途：基于馆藏信息生成书评、荐书文案或读书会策划案。
+    适用场景：用户明确要求创作阅读推广内容时调用。
+    参数：book_title 为书名或部分书名；kind 为 review（书评）、recommendation（荐书文案）或 activity（活动策划），默认 review。
+    使用限制：仅使用真实馆藏书目信息；需要登录后生成并保存。
     """
     kind = (kind or KIND_REVIEW).strip().lower()
     if kind not in KINDS:

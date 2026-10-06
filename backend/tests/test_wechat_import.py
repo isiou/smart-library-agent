@@ -113,6 +113,13 @@ def mock_wechat(monkeypatch):
             return real_client(*args, **kwargs)
 
         monkeypatch.setattr(httpx, "Client", factory)
+        import app.services.document_service as ds
+
+        monkeypatch.setattr(
+            ds.socket,
+            "getaddrinfo",
+            lambda *args, **kwargs: [(None, None, None, None, ("93.184.216.34", 0))],
+        )
 
     return install
 
@@ -146,6 +153,68 @@ class TestScrapeWechatUrl:
         mock_wechat("<html></html>", status=404)
         with pytest.raises(ValueError, match="无法访问公众号文章"):
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/missing")
+
+    def test_rejects_private_dns_answer_before_request(self, monkeypatch):
+        import app.services.document_service as ds
+
+        monkeypatch.setattr(
+            ds.socket,
+            "getaddrinfo",
+            lambda *args, **kwargs: [(None, None, None, None, ("10.0.0.4", 0))],
+        )
+        with pytest.raises(ValueError, match="不允许访问内网或本机地址"):
+            DocumentService.scrape_wechat_url("https://example.com/article")
+
+    def test_redirects_are_not_followed(self, mock_wechat):
+        mock_wechat("", status=302)
+        with pytest.raises(ValueError, match="不允许重定向"):
+            DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/redirect")
+
+    def test_redirect_with_a_target_is_not_followed(self, monkeypatch):
+        """**带 Location 的重定向**才是真正危险的那种，必须单独覆盖。
+
+        上面那个用例返回的是**没有 Location 的 302** —— httpx 无法跟随一个没有目标的
+        重定向，所以 `follow_redirects` 设成 True 或 False 结果都一样，
+        真正拦住它的是后面的状态码判断。
+
+        后果是：那个用例**无论 `follow_redirects=False` 在不在都会通过**，
+        于是这道防线实际上没有测试覆盖。把设置改成 `True` 后，
+        `http://169.254.169.254/`（云元数据）这类目标会被真实请求到，而测试抓不到。
+        变异测试发现过这一点。
+
+        这里用带 Location 的 302，确保「不跟随重定向」这一行为本身被守住。
+        """
+        import httpx
+
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(str(request.url))
+            if str(request.url) == "https://mp.weixin.qq.com/s/redirect":
+                return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest/"})
+            return httpx.Response(200, text="<html><body><div id='js_content'>内网内容</div></body></html>")
+
+        real_client = httpx.Client
+
+        def factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return real_client(*args, **kwargs)
+
+        monkeypatch.setattr(httpx, "Client", factory)
+        import app.services.document_service as ds
+
+        monkeypatch.setattr(
+            ds.socket,
+            "getaddrinfo",
+            lambda *args, **kwargs: [(None, None, None, None, ("93.184.216.34", 0))],
+        )
+
+        with pytest.raises(ValueError, match="不允许重定向"):
+            DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/redirect")
+
+        # 最有力的断言：内网地址**一次都没有被请求过**。
+        # 只看是否抛异常会漏掉「先跟随、再因为别的原因报错」这种情形。
+        assert not any("169.254.169.254" in url for url in seen), f"重定向目标被真实请求了：{seen}"
 
     def test_validation_runs_before_any_request(self, mock_wechat):
         """SSRF 目标必须在发起请求之前就被拒绝。"""

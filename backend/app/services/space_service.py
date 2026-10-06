@@ -30,6 +30,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import logging
 from collections.abc import Iterable, Iterator
@@ -43,6 +44,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.database.models import (
+    ExamPrepRegistration,
     GateAccess,
     GateVisitCount,
     SeatReservation,
@@ -397,17 +399,37 @@ async def _gate_by_gate(session: AsyncSession) -> list[dict]:
     return [{"gate": g, "count": c} for g, c in rows]
 
 
-async def _gate_by_department(session: AsyncSession, limit: int = 10) -> list[dict]:
+async def _gate_by_department(session: AsyncSession, limit: int = 10) -> dict:
+    """Top-N departments. **The list is truncated** — the caller must say so.
+
+    It used to return a bare list, and an AI reading the facts correctly noticed that
+    the listed departments summed to 142,882 against a 165,656 total, then attributed
+    the 13.7% gap to missing data. The data was complete (27 departments, none blank);
+    the gap was simply the 17 departments cut off by ``limit``. Exposing a truncated
+    list without labelling it invites exactly that misreading, so the coverage now
+    travels with the data.
+    """
     rows = (
         await session.execute(
             select(GateAccess.department, func.count(GateAccess.id))
             .where(GateAccess.department.is_not(None), GateAccess.department != "")
             .group_by(GateAccess.department)
             .order_by(func.count(GateAccess.id).desc())
-            .limit(limit)
         )
     ).all()
-    return [{"department": d, "count": c} for d, c in rows]
+    listed = [{"department": d, "count": c} for d, c in rows[:limit]]
+    total_records = sum(c for _, c in rows)
+    listed_count = sum(item["count"] for item in listed)
+    return {
+        "listed": listed,
+        "distinct_departments": len(rows),
+        "listed_departments": len(listed),
+        "total_records": total_records,
+        "listed_records": listed_count,
+        # 明细不闭合时的差额，明确标注为「未列出的院系」而不是「数据缺失」。
+        "other_departments_records": total_records - listed_count,
+        "truncated": len(rows) > len(listed),
+    }
 
 
 async def _room_usage(session: AsyncSession) -> list[dict]:
@@ -470,9 +492,10 @@ def build_space_insights(
     seat_status: dict[str, int],
     gate_by_hour: list[dict],
     gate_by_gate: list[dict],
-    gate_by_department: list[dict],
+    gate_by_department: dict,
     room_usage: list[dict],
     visit_stats: dict,
+    exam_stats: dict | None = None,
 ) -> list[SpaceInsightDraft]:
     """Turn aggregates into insight drafts. No database access."""
     drafts: list[SpaceInsightDraft] = []
@@ -645,6 +668,43 @@ def build_space_insights(
             )
         )
 
+    # ---- 7) 备考群体 ----
+    if exam_stats and exam_stats.get("registrations"):
+        by_type = exam_stats.get("by_type") or []
+        top = by_type[0] if by_type else None
+        repeats = exam_stats.get("repeat_students", 0)
+        students = exam_stats.get("students", 0)
+        share = exam_stats.get("repeat_share", 0.0)
+        years = exam_stats.get("by_year") or []
+        peak_year = max(years, key=lambda y: y["count"]) if years else None
+        drafts.append(
+            SpaceInsightDraft(
+                kind="exam_prep",
+                severity="medium",
+                title=(
+                    f"备考联盟 {exam_stats['registrations']:,} 条登记 / {students:,} 名学生"
+                    + (f"，{top['type']} 占 {top['count'] / exam_stats['registrations']:.0%}" if top else "")
+                ),
+                detail=(
+                    ("登记类型：" + "、".join(f"{t['type']} {t['count']:,}" for t in by_type[:4]) + "。")
+                    if by_type
+                    else ""
+                )
+                + (
+                    f"其中 {repeats:,} 人（{share:.0%}）登记了不止一次，"
+                    "说明相当一部分人是**连续多个学期**备考 —— 他们要的是能长期固定的座位，"
+                    "而现有座位是 3 小时时段制，每 3 小时要重新抢一次。"
+                    "建议在备考高峰学期划出固定的备考专区，用学期制而非时段制分配。"
+                )
+                + (
+                    f"登记量最高的是 {peak_year['year']} 年（{peak_year['count']:,} 条）。"
+                    if peak_year
+                    else ""
+                ),
+                evidence={"exam_stats": exam_stats},
+            )
+        )
+
     return drafts[:MAX_INSIGHTS]
 
 
@@ -660,6 +720,7 @@ async def analyze_space_usage(session: AsyncSession, *, persist: bool = True) ->
         gate_by_department=await _gate_by_department(session),
         room_usage=await _room_usage(session),
         visit_stats=await _visit_stats(session),
+        exam_stats=await _exam_stats(session),
     )
 
     if persist:
@@ -690,7 +751,132 @@ async def overview_counts(session: AsyncSession) -> dict:
     rooms = (await session.execute(select(func.count(StudyRoomReservation.id)))).scalar() or 0
     gate = (await session.execute(select(func.count(GateAccess.id)))).scalar() or 0
     readers = (await session.execute(select(func.count(GateVisitCount.id)))).scalar() or 0
-    return {"seats": seats, "rooms": rooms, "gate": gate, "readers": readers}
+    exam = (await session.execute(select(func.count(ExamPrepRegistration.id)))).scalar() or 0
+    return {"seats": seats, "rooms": rooms, "gate": gate, "readers": readers, "exam": exam}
+
+
+def iter_exam_rows(path: Path) -> Iterator[dict]:
+    """备考联盟「预约登记」表（17,670 条）。
+
+    另一张 Sheet1 是它的严格子集，只是多了学期代码，所以**不在这里产出记录** ——
+    两张都导会重复计数。`load_exam_term_codes` 单独读取学期代码用于补充字段。
+    """
+    rows = _xlsx_rows(path, sheet="预约登记", header_row=1)
+    header = [_clean(v) for v in next(rows, ())]
+    index = {name: i for i, name in enumerate(header) if name}
+    for row in rows:
+        if not any(row):
+            continue
+        student = _clean(_cell(row, index, "学号"))
+        if not student:
+            continue
+        yield {
+            "student_id": student[:40],
+            "prep_type": _clean(_cell(row, index, "备考类型"))[:30],
+            "grade": _clean(_cell(row, index, "年级"))[:20],
+            "enroll_year": _clean(_cell(row, index, "入学年份"))[:10],
+            "graduate_year": _clean(_cell(row, index, "毕业年份"))[:10],
+            "gender": _clean(_cell(row, index, "性别"))[:4],
+            "registered_at": parse_datetime(_cell(row, index, "预约时间")),
+        }
+
+
+def load_exam_term_codes(path: Path) -> dict[tuple[str, str], str]:
+    """``(学号, 时间)`` → 学期代码。Sheet1 只用来补这个字段。"""
+    out: dict[tuple[str, str], str] = {}
+    rows = _xlsx_rows(path, sheet="Sheet1", header_row=1)
+    for row in rows:
+        if not row or len(row) < 7:
+            continue
+        term, student, _kind = _clean(row[0]), _clean(row[1]), _clean(row[2])
+        when = parse_datetime(row[6])
+        if student and when:
+            out[(student, when.isoformat())] = term[:20]
+    return out
+
+
+async def import_exam_prep(session_factory, path: Path) -> int:
+    """Import the exam-prep register, enriched with term codes where available."""
+    terms = await asyncio.to_thread(load_exam_term_codes, path)
+    rows = []
+    for row in iter_exam_rows(path):
+        when = row.get("registered_at")
+        row["term_code"] = terms.get((row["student_id"], when.isoformat()), "") if when else ""
+        rows.append(row)
+    return await _replace_dataset(session_factory, ExamPrepRegistration, rows)
+
+
+async def _exam_stats(session: AsyncSession) -> dict:
+    """备考群体的规模与构成。全部是聚合值。"""
+    total = (await session.execute(select(func.count(ExamPrepRegistration.id)))).scalar() or 0
+    if not total:
+        return {"registrations": 0}
+
+    students = (
+        await session.execute(select(func.count(func.distinct(ExamPrepRegistration.student_id))))
+    ).scalar() or 0
+
+    by_type = (
+        await session.execute(
+            select(ExamPrepRegistration.prep_type, func.count(ExamPrepRegistration.id))
+            .where(ExamPrepRegistration.prep_type != "")
+            .group_by(ExamPrepRegistration.prep_type)
+            .order_by(func.count(ExamPrepRegistration.id).desc())
+        )
+    ).all()
+
+    by_gender = (
+        await session.execute(
+            select(ExamPrepRegistration.gender, func.count(ExamPrepRegistration.id))
+            .where(ExamPrepRegistration.gender != "")
+            .group_by(ExamPrepRegistration.gender)
+        )
+    ).all()
+
+    # Registrations per calendar year — the shape of exam-prep demand over time.
+    year = func.strftime("%Y", ExamPrepRegistration.registered_at)
+    by_year = (
+        await session.execute(
+            select(year, func.count(ExamPrepRegistration.id))
+            .where(ExamPrepRegistration.registered_at.is_not(None))
+            .group_by(year)
+            .order_by(year)
+        )
+    ).all()
+
+    # Students registering more than once are the long-haul group: they need a seat
+    # for consecutive terms, which the 3-hour slot system does not serve well.
+    repeats = (
+        await session.execute(
+            select(func.count()).select_from(
+                select(ExamPrepRegistration.student_id)
+                .group_by(ExamPrepRegistration.student_id)
+                .having(func.count(ExamPrepRegistration.id) > 1)
+                .subquery()
+            )
+        )
+    ).scalar() or 0
+
+    span = (
+        await session.execute(
+            select(
+                func.min(ExamPrepRegistration.registered_at),
+                func.max(ExamPrepRegistration.registered_at),
+            )
+        )
+    ).one()
+
+    return {
+        "registrations": total,
+        "students": students,
+        "repeat_students": repeats,
+        "repeat_share": round(repeats / max(students, 1), 4),
+        "by_type": [{"type": t, "count": n} for t, n in by_type],
+        "by_gender": [{"gender": g, "count": n} for g, n in by_gender],
+        "by_year": [{"year": y, "count": n} for y, n in by_year if y],
+        "span_from": str(span[0]) if span[0] else None,
+        "span_to": str(span[1]) if span[1] else None,
+    }
 
 
 async def build_analysis_facts(session: AsyncSession) -> dict:
@@ -715,6 +901,7 @@ async def build_analysis_facts(session: AsyncSession) -> dict:
         "gate_by_gate": await _gate_by_gate(session),
         "gate_by_department": await _gate_by_department(session, limit=10),
         "visit_stats": await _visit_stats(session),
+        "exam_prep": await _exam_stats(session),
         "seat_by_area": await _seat_by_area(session),
         "seat_by_floor": await _seat_by_floor(session),
         "seat_by_slot": await _seat_by_slot(session),

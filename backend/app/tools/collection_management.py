@@ -27,13 +27,10 @@ _KIND_LABELS = {
 
 @tool
 async def collection_insights(kind: str = "") -> str:
-    """分析馆藏数据，给出采购建议与馆藏盘点结论。
-
-    适用场景：馆员询问"哪些书需要补充""馆藏结构有什么问题"；
-    读者询问"图书馆某类书是不是太少了"。仅基于借阅与馆藏数据，不需要硬件。
-
-    Args:
-        kind: 可选，只看某一类：purchase（采购）/ idle（闲置）/ duplicate（重复）/ category_gap（结构缺口）。
+    """用途：依据馆藏与借阅数据分析采购建议、闲置、重复编目和类别缺口。
+    适用场景：馆员咨询馆藏运营，或读者询问馆藏结构与资源缺口时调用。
+    参数：kind 可选限定 purchase（采购）、idle（闲置）、duplicate（重复）或 category_gap（结构缺口）。
+    边界：仅依据现有馆藏和借阅记录，不代表馆内阅览、破损或丢失情况。
     """
     uid = current_user_id.get()
     if uid is None:

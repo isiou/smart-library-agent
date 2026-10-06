@@ -18,15 +18,10 @@ _MAX_MATCHES = 3
 @tool
 async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "") -> str:
     """
-    查询指定图书在图书馆中具体物理书架位置与在架借阅状态。
-
-    参数：
-    call_no: 索书号，如 I247.55/286 等，如果在上下文获取到或者用户明确提供，则使用此参数。注意需准确区分 marc_no 和 call_no。
-    marc_no: 图书系统编号（书目记录号），唯一标识一本图书。在查询过程中若上下文有待查图书的 marc_no 时务必优先使用 marc_no 参数进行查询。
-    title: 图书书名，查询精度较低，仅当无 marc_no 且无 call_no 时使用。
-
-    重要指令：由于书名常自带奇特标点（如《三体.Ⅲ》），单用 title 极易查无此书，故优先使用 call_no 和 marc_no 进行查询。
-    两种书目模式下 marc_no 与 call_no 均可用。
+    用途：查询图书的馆藏位置与借阅状态。
+    适用场景：用户询问某本书在哪里、是否在架，或已知索书号/书目记录号。
+    参数：call_no 为索书号；marc_no 为书目记录号；title 为书名。至少提供一项。
+    匹配顺序：优先使用已知的 marc_no 或 call_no；只有缺少编号时才用 title。不要混淆 marc_no 与 call_no。
     """
     if not marc_no and not title and not call_no:
         return "请提供 marc_no 或 call_no 或 title 参数"

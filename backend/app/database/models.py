@@ -510,6 +510,146 @@ class SpaceInsight(Base):
     created_at = Column(DateTime, default=func.now())
 
 
+class ExamPrepRegistration(Base):
+    """备考联盟登记记录（考研 / 考公 / 司法 / 雅思托福）。
+
+    数据源：备考联盟数据/备考联盟.xlsx，工作表「预约登记」，17,670 条，
+    覆盖 9,893 名学生，时间跨度 2011-09 → 2024-09。
+
+    **只导「预约登记」这一张表。** 另一张 Sheet1 是它的严格子集
+    （交集 7,649 = Sheet1 的全部学号，且没有一条不在预约登记里），
+    只是多了「学期代码」列 —— 两张都导会重复计数。学期代码用来给已有记录补字段。
+
+    与座位预约的区别：座位预约是 3 小时时段制的**日常**占座，备考联盟是
+    按学期登记的**长期**备考座位。后者恰好暴露了当前时段制的一个缺口 ——
+    备考学生需要的是能长期固定的位置，而不是每 3 小时抢一次。
+    """
+
+    __tablename__ = "exam_prep_registrations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    # 匿名化占位标识，仅用于去重与统计。
+    student_id = Column(String(40), index=True)
+    # 考研 / 考公务员 / 司法考试 / 考雅思托福
+    prep_type = Column(String(30), index=True)
+    grade = Column(String(20), index=True)
+    enroll_year = Column(String(10))
+    graduate_year = Column(String(10))
+    gender = Column(String(4))
+    registered_at = Column(DateTime, index=True)
+    # 来自 Sheet1 的补充字段，可能为空。
+    term_code = Column(String(20), index=True)
+    created_at = Column(DateTime, default=func.now())
+
+
+class Activity(Base):
+    """图书馆活动（讲座 / 展览 / 读书会 / 培训 / 竞赛）。
+
+    为什么是独立表而不是复用 `knowledge_entries` 加个 category：活动有**时间**和
+    **地点**这两个决定性字段。没有 `start_at` 就排不了「最近的活动」，也无法区分
+    「即将开始」与「已结束」—— 而这两件事正是活动目录页面的全部意义。
+    知识条目是「一段可检索的文本」，活动是「一件在特定时间地点发生的事」。
+
+    三种来源（`source`）：
+    * `manual` —— 管理员在页面上手动录入或编辑；
+    * `wechat_import` —— 管理员粘贴公众号链接，逐条抓取正文（复用已有的
+      `DocumentService.scrape_wechat_url`）；
+    * `wechat_sync` —— 走微信公众号 API 批量拉取（需凭据，见 `app/services/wechat/`）。
+
+    三种来源写的是同一张表，所以页面上的展示与筛选完全一致 ——
+    来源只影响字段的初始填充，不影响后续编辑。
+    """
+
+    __tablename__ = "activities"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(300), nullable=False)
+    # 列表页展示的一句话摘要，可为空（此时前端截取 content）。
+    summary = Column(String(500))
+    content = Column(Text)
+
+    # 活动时间。start_at 建索引：列表默认按它排序，「即将开始」也靠它筛选。
+    start_at = Column(DateTime, index=True)
+    end_at = Column(DateTime)
+    # 全天活动没有具体时刻，用它区分「09:00 开始」与「当天开始」。
+    all_day = Column(Boolean, default=False)
+
+    location = Column(String(200))
+    organizer = Column(String(200))
+    # 讲座 / 展览 / 读书会 / 培训 / 竞赛 / 其他
+    kind = Column(String(30), default="其他", index=True)
+    registration_url = Column(String(500))
+    cover_image_url = Column(String(500))
+
+    # manual / wechat_import / wechat_sync
+    source = Column(String(20), default="manual", nullable=False, index=True)
+    source_url = Column(String(500))
+    # published / draft / cancelled —— 学生只看得到 published。
+    status = Column(String(20), default="published", nullable=False, index=True)
+
+    # 向量化状态：活动正文可以进 RAG，便于助手引用原文。
+    is_vectorized = Column(Boolean, default=False)
+
+    # ---- AI 整理 ----
+    # `content` 存放整理后的正文；`content_raw` 永远保留抓取到的原文。
+    # **AI 改写不得销毁来源** —— 整理可能改错，没有原文就无法复核。
+    content_raw = Column(Text)
+    # pending / running / done / failed / skipped
+    refine_status = Column(String(20), default="pending", index=True)
+    refined_at = Column(DateTime)
+    refine_provider = Column(String(20))
+    # AI 自报的不确定之处（哪些字段没找到、哪里存疑），直接展示给管理员
+    refine_notes = Column(Text)
+    # 每个字段的原文依据 {"start_at": "...原文片段...", ...}
+    field_evidence = Column(JSON)
+    # 回填校验结果 {"start_at": true/false, ...} —— false 表示依据在原文里找不到
+    field_verified = Column(JSON)
+    # AI 自报的置信度 {"start_at": "high"/"medium"/"low", ...}
+    field_confidence = Column(JSON)
+
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
+    created_at = Column(DateTime, default=func.now())
+    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+
+
+class LatestNews(Base):
+    """从图书馆官网三个资讯栏目同步的消息。"""
+
+    __tablename__ = "latest_news"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    category = Column(String(20), nullable=False, index=True)  # latest / notice / lecture
+    title = Column(String(500), nullable=False)
+    summary = Column(Text)
+    content = Column(Text)
+    source_url = Column(String(1000), nullable=False, unique=True)
+    published_at = Column(DateTime, index=True)
+    status = Column(String(20), default="pending", nullable=False, index=True)
+    review_reason = Column(Text)
+    reviewed_at = Column(DateTime)
+    last_seen_at = Column(DateTime, index=True)
+    created_at = Column(DateTime, default=func.now())
+    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+
+
+class LatestNewsSyncRun(Base):
+    """持久化最近同步状态，便于页面和运维查看自动同步结果。"""
+
+    __tablename__ = "latest_news_sync_runs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    trigger = Column(String(20), nullable=False)  # scheduled / manual
+    status = Column(String(20), nullable=False, default="running")
+    started_at = Column(DateTime, nullable=False, default=func.now())
+    finished_at = Column(DateTime)
+    fetched = Column(Integer, default=0)
+    added = Column(Integer, default=0)
+    published = Column(Integer, default=0)
+    rejected = Column(Integer, default=0)
+    pending = Column(Integer, default=0)
+    error = Column(Text)
+
+
 class AiAnalysis(Base):
     """AI 解读层的缓存。
 

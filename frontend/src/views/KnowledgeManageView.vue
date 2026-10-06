@@ -7,6 +7,7 @@ import PdfUploadDialog from '../components/knowledge/PdfUploadDialog.vue'
 import WechatImportDialog from '../components/knowledge/WechatImportDialog.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
+import { sourceLabel } from '../utils/displayLabels'
 
 const store = useKnowledgeStore()
 const authStore = useAuthStore()
@@ -79,8 +80,6 @@ function onPageSizeChange() {
   clearSelection()
   loadEntries()
 }
-
-const sourceLabels = { manual: '手动', pdf: 'PDF', wechat: '公众号' }
 
 const formFields = [
   { key: 'title', label: '标题', type: 'text', placeholder: '请输入标题' },
@@ -427,7 +426,7 @@ async function handleReindexAll() {
               <span v-if="entry.is_vectorized" class="km-tag km-tag-ok">已索引</span>
               <span v-else-if="!entry.content" class="km-tag km-tag-busy">处理中</span>
               <span v-else class="km-tag km-tag-warn">未索引</span>
-              <span class="km-tag km-tag-src">{{ sourceLabels[entry.source] || entry.source }}</span>
+              <span class="km-tag km-tag-src">{{ sourceLabel(entry.source) }}</span>
             </div>
           </div>
           <!-- middle: description -->
@@ -495,7 +494,7 @@ async function handleReindexAll() {
           <div class="km-modal-tags">
             <span class="km-tag km-tag-cat">{{ selectedEntry.category || '未分类' }}</span>
             <span class="km-tag km-tag-src">{{
-              sourceLabels[selectedEntry.source] || selectedEntry.source
+              sourceLabel(selectedEntry.source)
             }}</span>
             <span v-if="selectedEntry.is_vectorized" class="km-tag km-tag-ok">已索引</span>
             <span v-else-if="!selectedEntry.content" class="km-tag km-tag-busy">处理中</span>

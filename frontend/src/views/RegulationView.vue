@@ -12,6 +12,7 @@ import {
 import AdminFormModal from '../components/common/AdminFormModal.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
+import { categoryLabel } from '../utils/displayLabels'
 
 const authStore = useAuthStore()
 
@@ -53,14 +54,6 @@ const formFields = [
 ]
 
 const categories = ['', 'borrowing', 'conduct', 'hours', 'membership']
-const categoryLabels = {
-  '': '全部分类',
-  borrowing: '借阅规则',
-  conduct: '行为规范',
-  hours: '开放时间',
-  membership: '会员制度',
-}
-
 onMounted(() => {
   doSearch()
 })
@@ -199,7 +192,7 @@ async function handleReindexOne(reg) {
         @keydown.enter="doSearch"
       />
       <select v-model="category" class="form-select" style="width: auto">
-        <option v-for="c in categories" :key="c" :value="c">{{ categoryLabels[c] }}</option>
+        <option v-for="c in categories" :key="c" :value="c">{{ c ? categoryLabel(c) : '全部分类' }}</option>
       </select>
       <button class="btn btn-primary" @click="doSearch">搜索</button>
       <button v-if="authStore.isAdmin" class="btn btn-secondary" @click="openNewForm">+ 新建规章</button>
@@ -240,7 +233,7 @@ async function handleReindexOne(reg) {
       <div v-for="reg in regulations" :key="reg.id" class="reg-card" @click="selectedReg = reg">
         <div class="reg-header">
           <h3>{{ reg.title }}</h3>
-          <span class="badge badge-info">{{ categoryLabels[reg.category] || reg.category }}</span>
+          <span class="badge badge-info">{{ categoryLabel(reg.category) }}</span>
           <span v-if="reg.is_vectorized" class="badge badge-success">已索引</span>
           <span v-else class="badge badge-warning">未索引</span>
         </div>
@@ -267,7 +260,7 @@ async function handleReindexOne(reg) {
         <div class="modal-panel" style="max-width: 700px">
           <h2 style="font-size: var(--text-xl); margin-bottom: 4px">{{ selectedReg.title }}</h2>
           <span class="badge badge-info" style="margin-bottom: 16px; display: inline-block">
-            {{ categoryLabels[selectedReg.category] || selectedReg.category }}
+            {{ categoryLabel(selectedReg.category) }}
           </span>
           <div class="reg-content">{{ selectedReg.content }}</div>
           <div class="modal-actions">

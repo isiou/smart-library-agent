@@ -5,6 +5,7 @@ import MarkdownContent from './MarkdownContent.vue'
 import ToolCallCard from './ToolCallCard.vue'
 import StepIndicator from './StepIndicator.vue'
 import AppIcon from '../common/AppIcon.vue'
+import { categoryLabel, sourceLabel } from '../../utils/displayLabels'
 
 const props = defineProps({
   message: { type: Object, required: true },
@@ -24,14 +25,12 @@ const allToolCalls = computed(() =>
 const displayContent = computed(() => (props.isStreaming ? props.streamText : props.message.content))
 
 const recommendedBooks = computed(() => {
+  if (!allToolCalls.value.some((tc) => tc.tool === 'recommend_books') || !displayContent.value) return []
   const books = []
-  for (const tc of allToolCalls.value) {
-    if (tc.tool === 'recommend_books' && tc.status !== 'running' && tc.content) {
-      const matches = tc.content.matchAll(/《([^》]+)》/g)
-      for (const m of matches) {
-        if (!books.includes(m[1])) books.push(m[1])
-      }
-    }
+  const matches = displayContent.value.matchAll(/《([^》]+)》/g)
+  for (const m of matches) {
+    if (!books.includes(m[1])) books.push(m[1])
+    if (books.length === 3) break
   }
   return books
 })
@@ -39,18 +38,22 @@ const recommendedBooks = computed(() => {
 const feedbackGiven = ref({})
 const expandedSource = ref(null)
 
-// Backend `source` values are storage identifiers; show something readable.
-const SOURCE_LABELS = {
-  pdf: 'PDF 上传',
-  wechat: '公众号文章',
-  manual: '手工录入',
-  chat: '对话记录',
-  feedback: '推荐反馈',
-  unknown: '未知来源',
+const COLLECTION_LABELS = {
+  knowledge_entries: '知识库',
+  regulations: '规章制度',
+  special_collections: '特藏资料',
+  latest_news: '图书馆最新消息',
 }
 
-function sourceLabel(source) {
-  return SOURCE_LABELS[source] || source
+function sourceLink(source) {
+  if (source.collection === 'latest_news') {
+    const newsId = Number(source.entry_id)
+    return Number.isSafeInteger(newsId) && newsId > 0 ? `/sources/latest_news/${newsId}` : ''
+  }
+  const id = Number(source.entry_id)
+  if (!Number.isSafeInteger(id) || id < 1) return ''
+  if (!COLLECTION_LABELS[source.collection]) return ''
+  return `/sources/${source.collection}/${id}`
 }
 
 async function handleFeedback(bookTitle, interested) {
@@ -70,7 +73,7 @@ async function handleFeedback(bookTitle, interested) {
       <AppIcon v-else name="bot" :size="18" />
     </div>
     <div class="bubble-body">
-      <StepIndicator v-if="!isUser && currentStep" :step="currentStep" />
+      <StepIndicator v-if="!isUser && currentStep && allToolCalls.length === 0" :step="currentStep" />
 
       <div v-if="allToolCalls.length > 0" class="tool-calls-container">
         <ToolCallCard
@@ -123,15 +126,23 @@ async function handleFeedback(bookTitle, interested) {
           <span class="sources-arrow">{{ expandedSource ? '▾' : '▸' }}</span>
         </button>
         <div v-if="expandedSource" class="sources-list">
-          <div v-for="(src, i) in sources" :key="i" class="source-item">
-            <span class="source-index">#{{ src.index || i + 1 }}</span>
-            <span class="source-title">{{ src.title || src.category || '未命名条目' }}</span>
+          <RouterLink
+            v-for="(src, i) in sources"
+            :key="`${src.collection || ''}:${src.entry_id || src.title || i}`"
+            :to="sourceLink(src) || '/chat'"
+            class="source-item"
+            :class="{ 'source-item-disabled': !sourceLink(src) }"
+            :aria-disabled="!sourceLink(src)"
+            @click="!sourceLink(src) && $event.preventDefault()"
+          >
+            <span class="source-title">{{ src.title || '查看来源资料' }}</span>
             <span class="source-meta">
-              <span v-if="src.title && src.category" class="source-cat">{{ src.category }}</span>
+              <span class="source-type">{{ COLLECTION_LABELS[src.collection] || '参考资料' }}</span>
+              <span v-if="src.category" class="source-cat">{{ categoryLabel(src.category) }}</span>
               <span v-if="src.source" class="source-src">{{ sourceLabel(src.source) }}</span>
             </span>
-            <span class="source-score">{{ ((src.score || 0) * 100).toFixed(0) }}%</span>
-          </div>
+            <AppIcon v-if="sourceLink(src)" name="arrow-left" :size="12" class="source-link-icon" />
+          </RouterLink>
         </div>
       </div>
     </div>
@@ -178,19 +189,29 @@ async function handleFeedback(bookTitle, interested) {
 }
 
 .bubble-body {
-  max-width: 72%;
+  width: min(88%, 960px);
+  max-width: 960px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.chat-bubble.user .bubble-body {
+  width: fit-content;
+  max-width: min(78%, 760px);
 }
 
 .tool-calls-container {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
 }
 
 .bubble-text {
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 10px 16px;
   border-radius: var(--radius-lg);
   font-size: var(--text-base);
@@ -311,20 +332,29 @@ async function handleFeedback(bookTitle, interested) {
 }
 
 .source-item {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg);
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
   font-size: var(--text-xs);
+  color: var(--color-text);
+  text-decoration: none;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.source-item[href]:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+.source-item-disabled {
+  cursor: default;
+  pointer-events: none;
 }
 
-.source-index {
-  font-weight: 600;
-  color: var(--color-primary);
-}
 .source-title {
   color: var(--color-text);
   max-width: 22ch;
@@ -336,19 +366,16 @@ async function handleFeedback(bookTitle, interested) {
   color: var(--color-text-muted);
   display: inline-flex;
   gap: 6px;
+  flex-wrap: wrap;
 }
+.source-type { color: var(--color-primary); font-weight: 600; }
 .source-cat,
 .source-src {
   opacity: 0.75;
 }
-.source-score {
-  color: var(--color-success);
-  font-weight: 500;
-}
-
+.source-link-icon { color: var(--color-primary); flex: 0 0 auto; transform: rotate(180deg); }
 @media (max-width: 767px) {
-  .bubble-body {
-    max-width: 85%;
-  }
+  .bubble-body { width: 88%; }
+  .chat-bubble.user .bubble-body { width: fit-content; max-width: 82%; }
 }
 </style>

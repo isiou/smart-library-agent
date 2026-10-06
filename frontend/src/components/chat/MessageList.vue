@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import ChatBubble from './ChatBubble.vue'
 import AppIcon from '../common/AppIcon.vue'
 
@@ -12,9 +12,34 @@ const props = defineProps({
   toolCalls: { type: Array, default: () => [] },
   ragSources: { type: Array, default: null },
   currentStep: { type: Object, default: null },
+  personaInfo: { type: Object, default: null },
 })
 
 const listRef = ref(null)
+
+const suggestedQuestions = computed(() => {
+  const suggestions = {
+    xiaojia: [
+      '帮我找一本适合入门的人工智能书',
+      '《三体》第二部在哪里可以借到？',
+      '图书馆最近有什么阅读活动？',
+      '图书馆开放时间是什么？',
+    ],
+    jiashu: [
+      '我最近读不进去，有什么轻松的书推荐吗？',
+      '陪我一起拆解《小王子》里最打动人的一段',
+      '读完一本书后，怎么把感受整理成自己的想法？',
+      '给我一个每天读 15 分钟的小计划',
+    ],
+    nanyang: [
+      '我想研究数字人文，如何把选题缩小到可执行？',
+      '如何检索生成式人工智能对高等教育的影响？',
+      '帮我梳理一份文献综述的结构提纲',
+      '有哪些方法可以判断一篇论文是否适合作为核心文献？',
+    ],
+  }
+  return suggestions[props.personaInfo?.key] || suggestions.xiaojia
+})
 
 const showLoading = () => props.isStreaming && !props.streamText && props.toolCalls.length === 0
 
@@ -76,16 +101,21 @@ onUnmounted(() => {
 <template>
   <div class="message-list" ref="listRef" @scroll="onScroll">
     <div v-if="messages.length === 0 && !isStreaming" class="welcome">
-      <AppIcon name="building" :size="40" class="welcome-icon" />
-      <h2>AI 图书馆助手</h2>
-      <p>可以问我关于图书检索、馆藏位置、规章制度、借阅推荐等问题</p>
+      <div class="welcome-orb"><AppIcon :name="personaInfo?.avatar || 'bot'" :size="34" class="welcome-icon" /></div>
+      <span class="welcome-eyebrow">{{ personaInfo?.tagline || '图书馆智能服务' }}</span>
+      <h2>{{ personaInfo?.name || '虚拟馆员' }}</h2>
+      <p>{{ personaInfo?.greeting || '可以问我关于图书检索、馆藏位置、规章制度与阅读推荐的问题。' }}</p>
+      <p class="welcome-hint">你可以随时切换馆员风格，也可以关闭阅读画像个性化。</p>
       <div class="welcome-hints">
         <span>试试问：</span>
-        <button class="hint-chip" @click="$emit('send', '三体小说第二部在哪里')">"三体第二部在哪里"</button>
-        <button class="hint-chip" @click="$emit('send', '推荐一些小说')">"推荐一些小说"</button>
-        <button class="hint-chip" @click="$emit('send', '最近有什么活动')">"最近有什么活动"</button>
-        <button class="hint-chip" @click="$emit('send', '图书馆开放时间')">"图书馆开放时间"</button>
-        <button class="hint-chip" @click="$emit('send', '2026年有什么新书')">"2026年有什么新书"</button>
+        <button
+          v-for="question in suggestedQuestions"
+          :key="question"
+          class="hint-chip"
+          @click="$emit('send', question)"
+        >
+          {{ question }}
+        </button>
       </div>
     </div>
 
@@ -118,6 +148,17 @@ onUnmounted(() => {
   overflow-y: auto;
   padding: var(--space-4) var(--space-5);
 }
+.welcome-orb {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  margin: 0 auto 18px;
+  border-radius: 22px;
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+.welcome-eyebrow { color: var(--color-primary); font-size: var(--text-xs); font-weight: 700; }
 
 /* Loading animation */
 .loading-row {
@@ -187,26 +228,41 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: var(--space-12) var(--space-4);
-  height: 100%;
+  width: 100%;
+  max-width: 760px;
+  min-height: 100%;
+  height: auto;
+  margin: auto;
+  padding: clamp(28px, 6vh, 64px) 20px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .welcome-icon {
   color: var(--color-primary);
-  margin-bottom: var(--space-4);
+  margin-bottom: 0;
 }
 
 .welcome h2 {
-  font-size: var(--text-xl);
+  font-size: clamp(28px, 3vw, 36px);
   font-weight: 600;
   color: var(--color-text);
-  margin-bottom: var(--space-2);
+  margin: 10px 0 8px;
 }
 
 .welcome p {
   color: var(--color-text-secondary);
-  font-size: var(--text-base);
-  margin-bottom: var(--space-6);
+  font-size: var(--text-sm);
+  margin: 0 auto 12px;
+  line-height: 1.7;
+}
+
+.welcome > p.welcome-hint {
+  margin: 2px auto 22px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 
 .welcome-hints {
@@ -214,13 +270,13 @@ onUnmounted(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
+  gap: 8px;
   font-size: var(--text-sm);
   color: var(--color-text-muted);
 }
 
 .hint-chip {
-  padding: 6px 14px;
+  padding: 8px 14px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
   background: var(--color-surface);
@@ -228,6 +284,11 @@ onUnmounted(() => {
   font-size: var(--text-sm);
   cursor: pointer;
   transition: all var(--transition-fast);
+}
+
+.hint-chip:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .hint-chip:hover {
@@ -241,7 +302,17 @@ onUnmounted(() => {
     padding: var(--space-3);
   }
   .welcome h2 {
-    font-size: var(--text-lg);
+    font-size: 27px;
+  }
+  .welcome {
+    padding: 28px 8px;
+  }
+  .welcome-hints {
+    gap: 6px;
+  }
+  .hint-chip {
+    padding: 7px 11px;
+    font-size: var(--text-xs);
   }
 }
 </style>

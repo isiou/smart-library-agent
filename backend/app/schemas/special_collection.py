@@ -14,7 +14,9 @@ class SpecialCollectionCreate(BaseModel):
     description: str | None = None
     content: str | None = None
     source_url: str | None = Field(None, max_length=500)
-    keywords: list[str] | None = None
+    # Imported open-data records keep provenance in a structured JSON object;
+    # administrators must be able to edit those records without losing shape.
+    keywords: list[str] | dict | None = None
 
 
 class SpecialCollectionUpdate(BaseModel):
@@ -27,7 +29,7 @@ class SpecialCollectionUpdate(BaseModel):
     description: str | None = None
     content: str | None = None
     source_url: str | None = Field(None, max_length=500)
-    keywords: list[str] | None = None
+    keywords: list[str] | dict | None = None
 
 
 class SpecialCollectionOut(BaseModel):
@@ -85,6 +87,51 @@ class TripleOut(BaseModel):
     item_id: int | None = None
 
 
+class PaperOut(BaseModel):
+    title: str
+    venue: str = ""
+    year: str = ""
+
+
+class CountOut(BaseModel):
+    name: str
+    count: int
+
+
+class PeerOut(BaseModel):
+    item_id: int
+    name: str
+    shared_orgs: int
+
+
+class ScholarProfileOut(BaseModel):
+    """学者完整档案。
+
+    **每个字段都必须在这里列全。** Pydantic 会静默丢弃模型里没有的键 ——
+    `GraphStatsOut` 曾经漏了 `by_predicate`，于是前端筛选下拉框永远是空的，
+    而接口返回 200、测试全绿。`test_scholar_profile_keys_match_schema` 锁住这一点。
+    """
+
+    item_id: int
+    title: str
+    creator: str | None = None
+    era: str | None = None
+    carrier: str | None = None
+    language: str | None = None
+    description: str | None = None
+    source_url: str | None = None
+    is_vectorized: bool = False
+    paper_count: int = 0
+    papers: list[PaperOut] = []
+    year_min: str = ""
+    year_max: str = ""
+    year_distribution: list[CountOut] = []
+    venues: list[CountOut] = []
+    orgs: list[CountOut] = []
+    peers: list[PeerOut] = []
+    relations: list[TripleOut] = []
+
+
 class GraphOut(BaseModel):
     nodes: list[dict]
     edges: list[dict]
@@ -94,6 +141,9 @@ class GraphOut(BaseModel):
 class GraphStatsOut(BaseModel):
     items: int
     triples: int
+    # 已建立向量索引的条数。**必须在这里显式声明** —— Pydantic 会静默丢弃模型里没有的键，
+    # `by_predicate` 就这样消失过一次，导致筛选下拉框永远是空的。
+    indexed: int = 0
     by_type: list[dict]
     top_subjects: list[dict]
     # The graph holds ~400k edges while one response caps at 1,000, so the UI needs the

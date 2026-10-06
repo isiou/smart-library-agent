@@ -272,13 +272,12 @@ async def return_book(
     if record.status != "borrowed":
         raise HTTPException(status_code=400, detail="Book is not currently borrowed")
 
-    from datetime import UTC, datetime
+    from datetime import UTC, datetime, timedelta, timezone
 
-    # Lateness is judged in UTC against a naive local Date column, which can score
-    # a return made late in the local evening as on-time (or vice versa).
     now = datetime.now(UTC)
     record.returned_at = now
-    if record.due_date and now.date() > record.due_date:
+    library_today = now.astimezone(timezone(timedelta(hours=8))).date()
+    if record.due_date and library_today > record.due_date:
         record.status = "returned_late"
     else:
         record.status = "returned"

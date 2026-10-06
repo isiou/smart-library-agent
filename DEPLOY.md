@@ -14,7 +14,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>13 个工具 · 90 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>15 个工具 · 107 个 API]
 
         DB[(SQLite<br>data/library.db)]
         CK[(会话检查点<br>data/checkpoints.db)]
@@ -193,7 +193,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-访问 <http://127.0.0.1:8000/docs>（Swagger，90 个端点，14 个 router）。
+访问 <http://127.0.0.1:8000/docs>（Swagger，107 个端点，17 个 router）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -265,6 +265,7 @@ cd backend
 | -------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `HOST` / `PORT`                  | `127.0.0.1` / `8000`                          | 监听地址与端口                                                                                              |
 | `RELOAD`                         | 空（关闭）                                    | `True` 开启热重载（仅开发）                                                                                 |
+| `TRUSTED_PROXY_IPS`              | 空                                            | 可信反向代理 IP/CIDR 白名单；仅配置后才读取其 `X-Forwarded-For`，如 `127.0.0.1,10.0.0.0/8`                 |
 | `SECRET_KEY`                     | 空 → 自动生成                                 | 留空时生成并写入 `data/.secret_key`；**生产必须显式设置**                                                   |
 | `DATABASE_URL`                   | 留空 → `<backend>/data/library.db`（**绝对路径**）         | **仅支持 SQLite**；其他方言启动即报错。**不要手写成相对路径** —— 那样库文件会随 cwd 变化                                                                       |
 | `LLM_PROVIDER`                   | `deepseek`                                    | `deepseek` 或 `ollama`                                                                                      |
@@ -358,6 +359,31 @@ tar czf backup-$(date +%F).tar.gz \
   backend/data/.secret_key backend/uploads
 ```
 
+## 对话限流
+
+`POST /api/v1/chat/messages` 对游客开放（有意的产品设计），但每条消息都会真实调用
+DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把额度烧光。
+
+内置的内存滑动窗口限流（`app/utils/rate_limit.py`）：
+
+| 身份     | 限流键     | 额度          |
+| -------- | ---------- | ------------- |
+| 游客     | 客户端 IP  | 10 分钟 20 条 |
+| 登录用户 | 账号 id    | 10 分钟 60 条 |
+
+超限返回 **429** 并带 `Retry-After` 头。
+
+**游客按 IP 而不是 `session_id`**：后者由客户端自带、可以随手更换，拿它限流等于没限流。
+
+> ⚠️ **这是进程内计数，前提是单进程部署。** 本项目本就单进程（SQLite 单写者 +
+> 嵌入式 ChromaDB，多 worker 会互相争用）。若将来加 worker，必须先把计数换成
+> Redis 之类的共享存储，否则额度会按 worker 数翻倍。
+
+额度常量在 `app/utils/rate_limit.py` 顶部的 `GUEST_LIMIT` / `USER_LIMIT`，
+按需调整即可，没有环境变量。
+
+---
+
 ## 故障排查
 
 | 现象                                                                | 原因                                                                     | 处理                                                                                                                                             |
@@ -378,7 +404,7 @@ tar czf backup-$(date +%F).tar.gz \
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 376 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 615 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 

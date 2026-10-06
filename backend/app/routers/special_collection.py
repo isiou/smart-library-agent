@@ -2,7 +2,7 @@
 
 赛题方向「（三）2 数字人文与特藏活化」：特藏整理、知识图谱、AI 辅助策展。
 
-读写权限分开：检索面向所有登录读者（特藏本来就是给读者用的），
+读写权限分开：检索面向所有读者（包括游客，特藏本来就是给读者用的），
 录入、重建图谱与策展生成需要管理员。
 """
 
@@ -26,6 +26,7 @@ from app.schemas.special_collection import (
     ExhibitionOut,
     GraphOut,
     GraphStatsOut,
+    ScholarProfileOut,
     SpecialCollectionCreate,
     SpecialCollectionImportRequest,
     SpecialCollectionOut,
@@ -35,7 +36,7 @@ from app.schemas.special_collection import (
 )
 from app.services import special_collection_service as scs
 from app.services.document_service import DocumentService
-from app.utils.auth import get_current_user, require_admin
+from app.utils.auth import get_current_user, get_optional_user, require_admin
 from app.utils.sql import escape_like
 
 
@@ -90,7 +91,7 @@ async def search(
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=100),
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    _current_user=Depends(get_optional_user),
 ):
     """按元数据检索特藏（结构化检索）。
 
@@ -134,7 +135,7 @@ async def search(
 async def semantic_search(
     q: str = Query(..., min_length=1),
     top_k: int = Query(default=5, ge=1, le=20),
-    current_user=Depends(get_current_user),
+    _current_user=Depends(get_optional_user),
 ):
     """特藏语义检索（向量 + 元数据）。"""
     try:
@@ -155,7 +156,7 @@ async def graph(
     subject: str | None = Query(default=None, description="以某个实体为中心的自我网络（匹配起点或终点）"),
     limit: int = Query(default=300, ge=1, le=1000),
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    _current_user=Depends(get_optional_user),
 ):
     """知识图谱邻接数据（供前端力导向图渲染）。
 
@@ -178,7 +179,7 @@ async def graph(
 @router.get("/graph/stats", response_model=GraphStatsOut)
 async def graph_stats(
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    _current_user=Depends(get_optional_user),
 ):
     return GraphStatsOut(**await scs.graph_stats(session))
 
@@ -186,7 +187,7 @@ async def graph_stats(
 @router.get("/exhibitions", response_model=list[ExhibitionOut])
 async def list_exhibitions(
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    _current_user=Depends(get_optional_user),
 ):
     rows = (
         (await session.execute(select(Exhibition).order_by(Exhibition.id.desc()).limit(50))).scalars().all()
@@ -209,7 +210,7 @@ async def list_exhibitions(
 async def get_exhibition(
     exhibition_id: int,
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    _current_user=Depends(get_optional_user),
 ):
     """一条展线，展项按动线顺序返回，并带上藏品元数据。"""
     row = (
@@ -397,7 +398,16 @@ async def update_item(
     if body.collection_type is not None and body.collection_type not in scs.COLLECTION_TYPES:
         raise HTTPException(status_code=422, detail="Unknown collection_type")
 
-    for field_name, value in body.model_dump(exclude_unset=True, exclude_none=True).items():
+    updates = body.model_dump(exclude_unset=True, exclude_none=True)
+    graph_source_changed = any(
+        field_name in updates and updates[field_name] != getattr(item, field_name)
+        for field_name in ("title", "creator", "content")
+    )
+    if graph_source_changed:
+        # Existing relations cite the old source text. Remove them in the same
+        # transaction as the edit so the graph cannot present stale evidence.
+        await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id))
+    for field_name, value in updates.items():
         setattr(item, field_name, value)
     await session.commit()
     await session.refresh(item)
@@ -448,7 +458,7 @@ async def delete_item(
 async def get_item(
     item_id: int,
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    _current_user=Depends(get_optional_user),
 ):
     item = (
         await session.execute(select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
@@ -463,7 +473,7 @@ async def get_item(
 async def item_triples(
     item_id: int,
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    _current_user=Depends(get_optional_user),
 ):
     rows = (
         (
@@ -488,6 +498,22 @@ async def item_triples(
         )
         for row in rows
     ]
+
+
+@router.get("/{item_id}/profile", response_model=ScholarProfileOut)
+async def scholar_profile_endpoint(
+    item_id: int,
+    session: AsyncSession = Depends(get_session),
+):
+    """学者的完整档案：论文列表、期刊分布、机构，以及同机构的其他学人。
+
+    论文从 `content` 确定性解析（不是 AI 生成）—— 学人档案的正文每行就是一篇论文。
+    同机构学人来自 `任职于` 三元组，是数据里真实存在的关系。
+    """
+    profile = await scs.scholar_profile(session, item_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="特藏条目不存在")
+    return profile
 
 
 @router.post("/{item_id}/extract")

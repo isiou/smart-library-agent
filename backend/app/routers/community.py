@@ -64,11 +64,17 @@ async def list_communities(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """全部兴趣社群（按成员数降序）。"""
+    """社群目录公开聚合信息；详细成员只向该社群成员展示。"""
     profiles = await igs.build_profiles(session)
     communities = igs.build_communities(profiles)
     by_id = {p.user_id: p for p in profiles}
-    return [CommunityOut(**c.to_dict(by_id)) for c in communities]
+    result = []
+    for community in communities:
+        payload = community.to_dict(by_id)
+        if not any(uid == current_user.id for uid, _ in community.members):
+            payload["members"] = []
+        result.append(CommunityOut(**payload))
+    return result
 
 
 @router.get("/graph", response_model=InterestGraphOut)
