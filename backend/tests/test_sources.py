@@ -421,7 +421,13 @@ class TestRouterIntegration:
 
     @staticmethod
     def _stub_agent(monkeypatch, published_sources):
-        async def fake_run_stream(messages, user=None, session_id=None, keep_context=False, persona=None):
+        # `**kwargs` on purpose: the router gained `use_reader_profile` (and will gain
+        # more), and a stub with a fixed signature turns each such addition into a
+        # `TypeError` that the router's `except Exception` swallows into an error frame.
+        # That is not hypothetical — it made all three tests below assert against the
+        # *failure* branch while still passing, so nothing guarded "`sources` is emitted
+        # before `done`", the one contract the frontend's citation panel depends on.
+        async def fake_run_stream(messages, **kwargs):
             # Exactly what search_knowledge_base does: look the collector up
             # inside the agent's execution and publish citations to it.
             collector = get_sources_collector()

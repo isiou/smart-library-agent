@@ -39,26 +39,30 @@ def _report(insights: list[cis.Insight]) -> InsightReportOut:
 @router.get("/collection", response_model=InsightReportOut)
 async def collection_report(
     kind: str = Query(default=""),
+    refresh: bool = Query(default=False, description="只做不落库的重算；不写数据库"),
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """馆藏分析报告（采购建议 / 闲置盘点 / 编目重复 / 结构性缺口）。
+    """馆藏分析报告（采购建议 / 闲置盘点 / 编目重复）。
 
-    默认只读上次的快照；要重新计算请调用
-    ``POST /insights/collection/refresh``（前端「重新分析」按钮走这个）。
+    默认只读上次的快照；`refresh=true` 会**在不落库的前提下**重算一份（GET 不写库），
+    要真正更新快照请调用 ``POST /insights/collection/refresh``。
     """
     try:
-        rows = await cis.load_persisted(session)
-        insights = [
-            cis.Insight(
-                kind=row.kind,
-                severity=row.severity or "info",
-                title=row.title,
-                detail=row.detail or "",
-                evidence=row.evidence or {},
-            )
-            for row in rows
-        ]
+        if refresh:
+            insights = await cis.run_analysis(session, persist=False)
+        else:
+            rows = await cis.load_persisted(session)
+            insights = [
+                cis.Insight(
+                    kind=row.kind,
+                    severity=row.severity or "info",
+                    title=row.title,
+                    detail=row.detail or "",
+                    evidence=row.evidence or {},
+                )
+                for row in rows
+            ]
     except Exception as exc:
         logger.exception("collection analysis failed")
         raise HTTPException(status_code=503, detail=f"馆藏分析失败：{exc}") from exc
@@ -79,11 +83,28 @@ async def collection_summary(
 
 @router.post("/collection/refresh", response_model=InsightReportOut)
 async def refresh_collection(
+    kind: str = Query(default="", description="只重算该类别；留空表示全部"),
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """显式触发一次分析。"""
-    insights = await cis.run_analysis(session, persist=True)
+    """显式触发一次分析并落库。
+
+    `kind` 是**真的限定**：被排除的类别既不会重算，也不会被删除重建，
+    因此只刷新 `purchase` 不会顺带覆盖闲置与编目结论。
+
+    `category_gap` / `borrowed_hot` 不归本服务（它们来自开放数据导入），
+    传进来会得到 422 —— 否则调用方以为按类别刷新了，实际那一类被静默丢掉。
+    """
+    if kind and kind not in cis.OWNED_KINDS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"kind={kind!r} 不归本服务负责；可选：{', '.join(cis.OWNED_KINDS)}。"
+                "category_gap / borrowed_hot 来自开放数据导入"
+                "（scripts/import_lib_data.py --dataset borrowings）。"
+            ),
+        )
+    insights = await cis.run_analysis(session, persist=True, kinds=(kind,) if kind else None)
     return _report(insights)
 
 
@@ -91,13 +112,16 @@ async def refresh_collection(
 async def thresholds(
     _admin=Depends(require_admin),
 ):
-    """当前使用的判定阈值——让结论可解释、可复核。"""
+    """当前使用的判定阈值——让结论可解释、可复核。
+
+    只列出本服务真正使用的阈值。``category_gap_ratio`` 已移除：本服务不产出
+    ``category_gap``（那条归开放数据导入 ``lib_book_service``）。
+    """
     return {
         "idle_days": cis.IDLE_DAYS,
         "active_days": cis.ACTIVE_DAYS,
         "high_demand_borrows": cis.HIGH_DEMAND_BORROWS,
         "low_copies": cis.LOW_COPIES,
-        "category_gap_ratio": cis.CATEGORY_GAP_RATIO,
         "note": (
             "指标仅基于借阅记录，不含馆内阅览、破损与丢失情况；"
             "闲置判定使用最后一次借阅时间，从未借阅的图书直接计入闲置。"

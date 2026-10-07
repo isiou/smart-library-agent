@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { extractErrorMessage } from '../api/client'
 import { useKnowledgeStore } from '../stores/knowledge'
 import { useAuthStore } from '../stores/auth'
 import AdminFormModal from '../components/common/AdminFormModal.vue'
@@ -8,6 +9,8 @@ import WechatImportDialog from '../components/knowledge/WechatImportDialog.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import { sourceLabel } from '../utils/displayLabels'
+// 卡片与弹窗的日期沿用本地化格式（2026/3/5），共享层的默认输出是 ISO 日期。
+import { formatDate } from '../utils/format'
 
 const store = useKnowledgeStore()
 const authStore = useAuthStore()
@@ -120,9 +123,6 @@ function goToPage(p) {
   loadEntries()
 }
 
-function getErrorMessage(e, fallback) {
-  return e.response?.data?.detail || e.message || fallback
-}
 function showNotice(type, message) {
   notice.value = { type, message }
 }
@@ -154,17 +154,6 @@ function editAndClearSelection(entry) {
   handleEdit(entry)
 }
 
-function fmtDateSafe(dateStr) {
-  if (!dateStr) return '—'
-  try {
-    const d = new Date(dateStr)
-    if (isNaN(d.getTime())) return '—'
-    return d.toLocaleDateString('zh-CN')
-  } catch {
-    return '—'
-  }
-}
-
 async function handleSave(data) {
   formSaving.value = true
   formError.value = ''
@@ -177,7 +166,7 @@ async function handleSave(data) {
     showForm.value = false
     loadEntries()
   } catch (e) {
-    formError.value = e.response?.data?.detail || e.message || '保存失败'
+    formError.value = extractErrorMessage(e, '保存失败')
   } finally {
     formSaving.value = false
   }
@@ -199,7 +188,7 @@ async function handleDeleteConfirm() {
     clearSelection()
     loadEntries()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '删除失败'
+    error.value = extractErrorMessage(e, '删除失败')
   }
 }
 
@@ -246,6 +235,10 @@ async function handlePdfUpload(file, category, refine, refineProvider) {
     await store.uploadPdf(file, category, refine, refineProvider)
     showPdfUpload.value = false
     loadEntries()
+    // 轮询是权宜之计：后端已有 GET /knowledge/upload-pdf/{entry_id}/status
+    // （返回 { entry_id, status, is_vectorized }），但 src/api/knowledge.js 还没有对应包装，
+    // 这里只能反复拉列表、按「source=pdf 且正文为空」猜上传是否结束。
+    // 待补包装后改为按 uploadPdf 返回的 entry_id 查状态。
     let pollCount = 0
     if (pdfPollInterval.value) clearInterval(pdfPollInterval.value)
     pdfPollInterval.value = setInterval(async () => {
@@ -258,7 +251,7 @@ async function handlePdfUpload(file, category, refine, refineProvider) {
       }
     }, 3000)
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || 'PDF上传失败'
+    error.value = extractErrorMessage(e, 'PDF上传失败')
   } finally {
     uploadingPdf.value = false
   }
@@ -270,7 +263,7 @@ async function handleWechatImport(data) {
     showWechatImport.value = false
     loadEntries()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '微信导入失败'
+    error.value = extractErrorMessage(e, '微信导入失败')
   }
 }
 
@@ -282,7 +275,7 @@ async function handleReindexEntry(entry) {
     entry.is_vectorized = true
     showNotice('success', `「${entry.title}」索引重建成功`)
   } catch (e) {
-    showNotice('error', `「${entry.title}」索引重建失败：${getErrorMessage(e, '重建索引失败')}`)
+    showNotice('error', `「${entry.title}」索引重建失败：${extractErrorMessage(e, '重建索引失败')}`)
   }
 }
 
@@ -295,7 +288,7 @@ async function handleReindexAll() {
     showReindexAllNotice(result)
     await loadEntries()
   } catch (e) {
-    showNotice('error', `全部重建索引失败：${getErrorMessage(e, '全部重建索引失败')}`)
+    showNotice('error', `全部重建索引失败：${extractErrorMessage(e, '全部重建索引失败')}`)
   } finally {
     reindexing.value = false
   }
@@ -304,7 +297,7 @@ async function handleReindexAll() {
 
 <template>
   <div class="km-root">
-    <!-- Toolbar -->
+    <!-- 工具栏 -->
     <div class="km-bar">
       <div class="km-bar-left">
         <div class="km-search-wrap">
@@ -348,7 +341,7 @@ async function handleReindexAll() {
       </div>
     </div>
 
-    <!-- Batch bar -->
+    <!-- 批量操作栏 -->
     <transition name="slide-down">
       <div v-if="authStore.isAdmin && selectMode" class="km-batch">
         <div class="km-batch-left">
@@ -378,7 +371,7 @@ async function handleReindexAll() {
       </div>
     </transition>
 
-    <!-- Notice / Error -->
+    <!-- 提示 / 错误 -->
     <div v-if="error" class="km-notice km-notice-err">
       <span>{{ error }}</span>
       <button class="km-notice-close" @click="error = ''">
@@ -392,7 +385,7 @@ async function handleReindexAll() {
       </button>
     </div>
 
-    <!-- Loading / Empty -->
+    <!-- 加载中 / 空状态 -->
     <div v-if="store.loading" class="km-status">加载中...</div>
     <div v-else-if="store.entries.length === 0" class="km-empty">
       <AppIcon name="file-text" :size="36" />
@@ -400,7 +393,7 @@ async function handleReindexAll() {
       <p class="km-empty-hint">点击「新建条目」或「上传 PDF」添加内容</p>
     </div>
 
-    <!-- Card list -->
+    <!-- 卡片列表 -->
     <div v-else class="km-cards">
       <article
         v-for="entry in store.entries"
@@ -410,7 +403,7 @@ async function handleReindexAll() {
         @click="selectedEntry = entry"
       >
         <div class="km-card-inner">
-          <!-- top row: check + title + tags -->
+          <!-- 第一行：勾选框 + 标题 + 标签 -->
           <div class="km-card-row1">
             <span
               v-if="authStore.isAdmin"
@@ -429,13 +422,13 @@ async function handleReindexAll() {
               <span class="km-tag km-tag-src">{{ sourceLabel(entry.source) }}</span>
             </div>
           </div>
-          <!-- middle: description -->
+          <!-- 中间：简介 -->
           <p class="km-card-desc">
             {{ entry.content?.slice(0, 300) }}{{ entry.content?.length > 300 ? '…' : '' }}
           </p>
-          <!-- bottom row: date left, actions right -->
+          <!-- 底部：日期在左、操作在右 -->
           <div class="km-card-row3">
-            <span class="km-card-date">{{ fmtDateSafe(entry.created_at) }}</span>
+            <span class="km-card-date">{{ formatDate(entry.created_at, { style: 'locale' }) }}</span>
             <div v-if="authStore.isAdmin" class="km-card-acts">
               <button
                 v-if="!entry.is_vectorized && entry.content"
@@ -452,7 +445,7 @@ async function handleReindexAll() {
       </article>
     </div>
 
-    <!-- Pagination -->
+    <!-- 分页 -->
     <div class="km-pager" :class="{ visible: store.total > 0 }">
       <div class="km-pager-left">
         <select v-model="pageSize" class="km-select km-select-sm" @change="onPageSizeChange">
@@ -486,23 +479,21 @@ async function handleReindexAll() {
       <span class="km-pager-total">共 {{ store.total }} 条</span>
     </div>
 
-    <!-- Detail modal -->
+    <!-- 详情弹窗 -->
     <teleport to="body">
       <div v-if="selectedEntry" class="km-modal-bg" @click.self="selectedEntry = null">
         <div class="km-modal">
           <h2 class="km-modal-title">{{ selectedEntry.title }}</h2>
           <div class="km-modal-tags">
             <span class="km-tag km-tag-cat">{{ selectedEntry.category || '未分类' }}</span>
-            <span class="km-tag km-tag-src">{{
-              sourceLabel(selectedEntry.source)
-            }}</span>
+            <span class="km-tag km-tag-src">{{ sourceLabel(selectedEntry.source) }}</span>
             <span v-if="selectedEntry.is_vectorized" class="km-tag km-tag-ok">已索引</span>
             <span v-else-if="!selectedEntry.content" class="km-tag km-tag-busy">处理中</span>
             <span v-else class="km-tag km-tag-warn">未索引</span>
           </div>
           <pre class="km-modal-text">{{ selectedEntry.content }}</pre>
           <div class="km-modal-foot">
-            <span class="km-modal-date">{{ fmtDateSafe(selectedEntry.created_at) }}</span>
+            <span class="km-modal-date">{{ formatDate(selectedEntry.created_at, { style: 'locale' }) }}</span>
             <div class="km-modal-acts">
               <button
                 v-if="authStore.isAdmin"
@@ -518,7 +509,7 @@ async function handleReindexAll() {
       </div>
     </teleport>
 
-    <!-- Modals -->
+    <!-- 弹窗 -->
     <AdminFormModal
       :show="showForm"
       :title="editingEntry ? '编辑条目' : '新建条目'"
@@ -559,7 +550,7 @@ async function handleReindexAll() {
 
 <style scoped>
 /* ========================================
-   Root & shared tokens
+   根容器与共用控件（按钮 / 下拉 / spinner）
    ======================================== */
 .km-root {
   display: flex;
@@ -661,7 +652,7 @@ async function handleReindexAll() {
 }
 
 /* ========================================
-   Top bar
+   顶部工具栏
    ======================================== */
 .km-bar {
   display: flex;
@@ -715,7 +706,7 @@ async function handleReindexAll() {
 }
 
 /* ========================================
-   Batch bar
+   批量操作栏
    ======================================== */
 .km-batch {
   display: flex;
@@ -791,7 +782,7 @@ async function handleReindexAll() {
 }
 
 /* ========================================
-   Notices
+   提示条
    ======================================== */
 .km-notice {
   display: flex;
@@ -828,7 +819,7 @@ async function handleReindexAll() {
 }
 
 /* ========================================
-   States
+   加载与空状态
    ======================================== */
 .km-status,
 .km-empty {
@@ -842,13 +833,14 @@ async function handleReindexAll() {
   font-size: 14px;
 }
 
-.km-empty-hint {
-  font-size: 12px !important;
+/* 比 `.km-empty p` 更具体，不需要 !important 覆盖上一行的字号 */
+.km-empty p.km-empty-hint {
+  font-size: 12px;
   opacity: 0.6;
 }
 
 /* ========================================
-   Cards
+   卡片
    ======================================== */
 .km-cards {
   display: flex;
@@ -886,7 +878,7 @@ async function handleReindexAll() {
   padding: 16px 18px;
 }
 
-/* row 1: check + title + tags */
+/* 第一行：勾选框 + 标题 + 标签 */
 .km-card-row1 {
   display: flex;
   align-items: flex-start;
@@ -938,20 +930,20 @@ async function handleReindexAll() {
   justify-content: flex-end;
 }
 
-/* row 2: description */
+/* 第二行：简介 */
 .km-card-desc {
   font-size: 13px;
   color: var(--color-text-secondary);
   line-height: 1.65;
   margin: 0 0 10px 30px;
-  /* 30px left to align with title (20px check + 10px gap) */
+  /* 左缩进 30px，缩进到标题那一列的下方 */
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-/* row 3: date + actions */
+/* 第三行：日期 + 操作 */
 .km-card-row3 {
   display: flex;
   align-items: center;
@@ -998,7 +990,7 @@ async function handleReindexAll() {
   color: var(--color-error);
 }
 
-/* tags */
+/* 标签 */
 .km-tag {
   display: inline-flex;
   align-items: center;
@@ -1037,7 +1029,7 @@ async function handleReindexAll() {
 }
 
 /* ========================================
-   Pagination
+   分页
    ======================================== */
 .km-pager {
   display: flex;
@@ -1094,7 +1086,7 @@ async function handleReindexAll() {
 }
 
 /* ========================================
-   Detail modal
+   详情弹窗
    ======================================== */
 .km-modal-bg {
   position: fixed;
@@ -1163,14 +1155,8 @@ async function handleReindexAll() {
 }
 
 /* ========================================
-   Misc
+   其它
    ======================================== */
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 @keyframes pulse {
   0%,
   100% {

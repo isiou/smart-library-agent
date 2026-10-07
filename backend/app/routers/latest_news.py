@@ -1,3 +1,5 @@
+"""最新消息端点：官网栏目消息的公开读取、管理员审核与手动同步。"""
+
 from __future__ import annotations
 
 from datetime import datetime

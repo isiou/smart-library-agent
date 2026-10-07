@@ -34,14 +34,31 @@ def _validate_role(v: str | None) -> str | None:
 
 
 # --- Book CRUD ---
-class BookCreate(BaseModel):
+class _BookIdentifierFields(BaseModel):
+    """索书号与书目记录号，创建与更新**共用**这一段。
+
+    缺了它们，管理端新增的书无法通过 `search_books` 的编号检索命中 ——
+    而那正是 45 万册导入馆藏唯一的精确检索入口。
+
+    `marc_no` 是 **UNIQUE** 列，而 SQLite 把空串当作真实值：两条空串会撞唯一索引，
+    两条 NULL 不会。所以空串必须统一归一为 None。原先这段校验只写在 `BookCreate` 上，
+    更新路径（PUT /admin/books/{id}）能把 `""` 写进唯一列。
+    """
+
+    marc_no: str | None = Field(None, max_length=40)
+    call_no: str | None = Field(None, max_length=60)
+
+    @field_validator("marc_no", "call_no")
+    @classmethod
+    def blank_to_none(cls, v: str | None) -> str | None:
+        text = (v or "").strip()
+        return text or None
+
+
+class BookCreate(_BookIdentifierFields):
     title: str = Field(..., min_length=1, max_length=200)
     author: str | None = Field(None, max_length=100)
     isbn: str | None = Field(None, max_length=20)
-    # 索书号与书目记录号。缺了它们，管理端新增的书无法通过 `search_books` 的
-    # 编号检索命中 —— 而那正是 45 万册导入馆藏唯一的精确检索入口。
-    marc_no: str | None = Field(None, max_length=40)
-    call_no: str | None = Field(None, max_length=60)
     publisher: str | None = Field(None, max_length=100)
     category: str | None = Field(None, max_length=50)
     description: str | None = None
@@ -55,24 +72,11 @@ class BookCreate(BaseModel):
             raise ValueError(f"status must be one of {', '.join(BOOK_STATUSES)}")
         return v
 
-    @field_validator("marc_no", "call_no")
-    @classmethod
-    def blank_to_none(cls, v: str | None) -> str | None:
-        """An untouched form field posts "", which would break the unique index.
 
-        `marc_no` is UNIQUE, and SQLite treats the empty string as a real value —
-        so two books saved with a blank field would collide where two NULLs would not.
-        """
-        text = (v or "").strip()
-        return text or None
-
-
-class BookUpdate(BaseModel):
+class BookUpdate(_BookIdentifierFields):
     title: str | None = Field(None, min_length=1, max_length=200)
     author: str | None = Field(None, max_length=100)
     isbn: str | None = Field(None, max_length=20)
-    marc_no: str | None = Field(None, max_length=40)
-    call_no: str | None = Field(None, max_length=60)
     publisher: str | None = Field(None, max_length=100)
     category: str | None = Field(None, max_length=50)
     description: str | None = None

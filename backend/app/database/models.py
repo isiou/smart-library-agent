@@ -1,3 +1,5 @@
+"""SQLAlchemy ORM 模型：业务数据、特藏数字人文、空间、活动与 AI 解读的全部表定义。"""
+
 import uuid
 
 from sqlalchemy import (
@@ -113,13 +115,13 @@ class KnowledgeEntry(Base):
     source = Column(String(20), nullable=False)
     source_url = Column(String(500))
     is_vectorized = Column(Boolean, default=False)
-    status = Column(String(20), default="completed")  # processing / completed / failed
+    status = Column(String(20), default="completed")  # 取值：processing / completed / failed
     vectorization_version = Column(Integer, default=0)  # 0=旧格式(chunk), 1=新格式(单向量)
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
 
-# 常见问答表
+# 对话会话表
 class ChatSession(Base):
     __tablename__ = "chat_sessions"
 
@@ -148,8 +150,14 @@ class ChatMessage(Base):
     content = Column(Text, nullable=False)
     tools_used = Column(Text)
     retrieved_docs = Column(Text)
-    # Structured RAG citations: [{index, title, score, entry_id, source, category}]
+    # 结构化 RAG 引用：[{index, title, score, entry_id, source, category}]
     sources = Column(JSON)
+    # 这条用户消息携带的附件名。只存名字：附件正文是「随这一次提问注入」的，
+    # 会话历史里回放整篇正文既浪费又可能早已过期（进程内暂存有 TTL）。
+    attachment_name = Column(String(200))
+    # 助手消息的思考内容与耗时（「已思考（用时 N 秒）」）。开着「深度思考」才有。
+    reasoning = Column(Text)
+    reasoning_seconds = Column(Integer)
     created_at = Column(DateTime, default=func.now())
 
     session = relationship("ChatSession", back_populates="messages")
@@ -161,7 +169,12 @@ class BorrowingRecord(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    book_id = Column(Integer, ForeignKey("books.id"), nullable=False)
+    # `book_id` 必须有索引：`collection_insight_service._idle_counts` 要在 45 万册
+    # 馆藏上做 `NOT EXISTS(... WHERE borrowing_records.book_id = books.id)`，缺索引时
+    # 退化成 45 万次 correlated 全表扫描 —— 实测单条查询 38.9 秒（两条合计 76 秒），
+    # 而加上索引是 0.09 秒（457 倍）。存量库由 `session._run_migrations` 的
+    # `CREATE INDEX IF NOT EXISTS` 补上。
+    book_id = Column(Integer, ForeignKey("books.id"), nullable=False, index=True)
     borrowed_at = Column(DateTime, default=func.now())
     returned_at = Column(DateTime, nullable=True)
     due_date = Column(Date, nullable=False)
@@ -178,7 +191,7 @@ class BorrowingRecord(Base):
     book = relationship("Book", back_populates="borrowing_records")
 
 
-# 用户偏好标签表（带权重，随时间学习）
+# 用户偏好标签表（带权重；来源见 `source` 列）
 class UserPreferenceTag(Base):
     __tablename__ = "user_preference_tags"
 
@@ -186,7 +199,12 @@ class UserPreferenceTag(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     tag = Column(String(50), nullable=False)
     weight = Column(Integer, default=1)
-    source = Column(String(30), default="chat")  # explicit, borrowing, chat, interaction
+    # 来源标记，无约束，取值与写入方一一对应：
+    #   chat      = 对话记忆工具（`app/tools/memory_tools.py`）
+    #   feedback  = 推荐反馈（`POST /memory/recommendation/feedback`）
+    #   borrowing = 由借阅记录派生（`POST /memory/rebuild`，及演示数据播种）
+    #   explicit  = 演示数据里人工指定的偏好（`scripts/seed_demo.py`）
+    source = Column(String(30), default="chat")
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
@@ -233,18 +251,17 @@ class UserMemoryEntry(Base):
 
 
 class SpecialCollectionItem(Base):
-    """一条特藏资源。
+    """特藏的一条资源。
 
-    Separate from ``KnowledgeEntry`` on purpose: 特藏 has provenance (creator /
-    era / language / holding) that the general knowledge base does not model, and
-    it feeds the knowledge graph and virtual exhibitions.
+    刻意不复用 ``KnowledgeEntry``：特藏带创作者 / 年代 / 语种 / 载体等来源信息，
+    通用知识库不建模这些字段，而知识图谱与虚拟策展要靠它们。
     """
 
     __tablename__ = "special_collection_items"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     title = Column(String(200), nullable=False)
-    # minnan (闽南地方文献) / hongshu (红树学人档案) / language (语言文化) / other
+    # 取值：minnan(闽南地方文献) / hongshu(红树学人档案) / language(语言文化) / other
     collection_type = Column(String(30), nullable=False, default="other", index=True)
     creator = Column(String(120))
     era = Column(String(60))
@@ -265,11 +282,10 @@ class SpecialCollectionItem(Base):
 
 
 class KnowledgeTriple(Base):
-    """A (subject, predicate, object) fact extracted from 特藏 text.
+    """从特藏正文抽取出的一个 (主语, 谓语, 宾语) 事实。
 
-    Stored relationally rather than in a graph DB: the corpus is small, SQLite is
-    already the only database here, and the frontend only needs an adjacency list
-    to draw the graph.
+    关系化存储而不是上图谱数据库：语料规模小，SQLite 已经是本项目唯一的库，
+    而前端画图只需要一份邻接表。
     """
 
     __tablename__ = "knowledge_triples"
@@ -279,11 +295,13 @@ class KnowledgeTriple(Base):
     subject = Column(String(200), nullable=False, index=True)
     predicate = Column(String(80), nullable=False)
     object = Column(String(200), nullable=False, index=True)
-    # person / place / org / work / event / time / concept
+    # 取值：person / place / org / work / event / time / concept
     subject_type = Column(String(30), default="concept")
     object_type = Column(String(30), default="concept")
     confidence = Column(String(10), default="medium")
-    # 原文依据，便于溯源（评审很在意"可溯源"）
+    # 原文依据，便于溯源（评审很在意「可溯源」）。
+    # 同一列在两个端点里叫两个名字：`GET /graph` 的边上叫 `evidence`，
+    # `GET /{id}/triples` 里叫 `source_span`。新增消费方请两个都认。
     source_span = Column(Text)
     created_at = Column(DateTime, default=func.now())
 
@@ -299,7 +317,7 @@ class Exhibition(Base):
     title = Column(String(200), nullable=False)
     theme = Column(String(200))
     narrative = Column(Text)
-    # [{item_id, title, caption, order}]
+    # 结构：[{item_id, title, caption, order}]
     stops = Column(JSON)
     provider = Column(String(20))
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
@@ -309,7 +327,7 @@ class Exhibition(Base):
 
 
 class ExhibitionStop(Base):
-    """A single station on an exhibition route."""
+    """展线大纲上的一个站点。"""
 
     __tablename__ = "exhibition_stops"
 
@@ -337,7 +355,7 @@ class ReadingPromotion(Base):
     __tablename__ = "reading_promotions"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    # review / recommendation / activity
+    # 取值：review / recommendation / activity
     kind = Column(String(20), nullable=False, index=True)
     book_title = Column(String(200))
     title = Column(String(300))
@@ -364,7 +382,7 @@ class CommunityGroup(Base):
 
 
 class CommunityMember(Base):
-    """A user's affinity to a community."""
+    """用户对某个社群的兴趣度。"""
 
     __tablename__ = "community_members"
 
@@ -373,7 +391,9 @@ class CommunityMember(Base):
         Integer, ForeignKey("community_groups.id", ondelete="CASCADE"), nullable=False, index=True
     )
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    # 0..1 cosine similarity between the user's interest vector and the group centroid
+    # 兴趣向量与社群质心的余弦相似度（0..1），存成 3 位小数的字符串（前端按百分比展示）。
+    # 没有嵌入向量时不是余弦值，而是按词项数的退化估计 `1/len(terms)`，
+    # 见 `interest_graph_service`。
     affinity = Column(String(10))
     created_at = Column(DateTime, default=func.now())
 
@@ -389,7 +409,7 @@ class CollectionInsight(Base):
     __tablename__ = "collection_insights"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    # purchase / idle / duplicate / category_gap
+    # 取值：purchase / idle / duplicate / category_gap
     kind = Column(String(30), nullable=False, index=True)
     severity = Column(String(10), default="info")
     title = Column(String(300), nullable=False)
@@ -501,7 +521,7 @@ class SpaceInsight(Base):
     __tablename__ = "space_insights"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    # peak_hours / area_imbalance / timeout_rate / room_utilization / gate_flow
+    # 取值：peak_hours / area_imbalance / timeout_rate / room_utilization / gate_flow
     kind = Column(String(30), nullable=False, index=True)
     severity = Column(String(10), default="info")
     title = Column(String(300), nullable=False)
@@ -581,7 +601,7 @@ class Activity(Base):
     registration_url = Column(String(500))
     cover_image_url = Column(String(500))
 
-    # manual / wechat_import / wechat_sync
+    # 取值：manual / wechat_import / wechat_sync
     source = Column(String(20), default="manual", nullable=False, index=True)
     source_url = Column(String(500))
     # published / draft / cancelled —— 学生只看得到 published。
@@ -594,7 +614,7 @@ class Activity(Base):
     # `content` 存放整理后的正文；`content_raw` 永远保留抓取到的原文。
     # **AI 改写不得销毁来源** —— 整理可能改错，没有原文就无法复核。
     content_raw = Column(Text)
-    # pending / running / done / failed / skipped
+    # 取值：pending / running / done / failed / skipped
     refine_status = Column(String(20), default="pending", index=True)
     refined_at = Column(DateTime)
     refine_provider = Column(String(20))
@@ -618,7 +638,7 @@ class LatestNews(Base):
     __tablename__ = "latest_news"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    category = Column(String(20), nullable=False, index=True)  # latest / notice / lecture
+    category = Column(String(20), nullable=False, index=True)  # 取值：latest / notice / lecture
     title = Column(String(500), nullable=False)
     summary = Column(Text)
     content = Column(Text)
@@ -638,7 +658,7 @@ class LatestNewsSyncRun(Base):
     __tablename__ = "latest_news_sync_runs"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    trigger = Column(String(20), nullable=False)  # scheduled / manual
+    trigger = Column(String(20), nullable=False)  # 取值：scheduled / manual
     status = Column(String(20), nullable=False, default="running")
     started_at = Column(DateTime, nullable=False, default=func.now())
     finished_at = Column(DateTime)
@@ -664,7 +684,7 @@ class AiAnalysis(Base):
     __tablename__ = "ai_analyses"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    # space / reader / dashboard / acquisition
+    # 取值：space / reader / dashboard / acquisition
     scope = Column(String(30), nullable=False, index=True)
     # 读者画像用 user_id；空间/仪表盘用空串（全局唯一一条当前解读）
     subject_key = Column(String(60), nullable=False, default="")

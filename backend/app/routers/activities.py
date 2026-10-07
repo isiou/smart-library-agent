@@ -119,9 +119,13 @@ async def update_activity(
     activity = await svc.get_activity(session, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")
-    activity = await svc.update_activity(
-        session, activity, body.model_dump(exclude_unset=True, exclude_none=True)
-    )
+    try:
+        activity = await svc.update_activity(
+            session, activity, body.model_dump(exclude_unset=True, exclude_none=True)
+        )
+    except ValueError as exc:
+        # 时间顺序只有服务层看得见（要与库里已有的另一端比较），所以在这里转成 422。
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return ActivityOut.model_validate(activity)
 
 
@@ -151,9 +155,7 @@ async def import_urls(
     """
     if not body.urls:
         raise HTTPException(status_code=422, detail="请至少提供一个链接")
-    result = await svc.import_from_urls(
-        session, body.urls, user=current_user, kind=body.kind
-    )
+    result = await svc.import_from_urls(session, body.urls, user=current_user, kind=body.kind)
     # 导入是快的（只抓正文）；AI 整理慢，放后台跑，请求立刻返回。
     ids = [item["id"] for item in result["imported"]]
     if ids and body.refine:

@@ -20,7 +20,7 @@
 | 后端框架 | FastAPI + Uvicorn（Python 3.12+）                                    |
 | 认证     | JWT (HS256) + bcrypt                                                 |
 | 联网搜索 | 可插拔 Provider：博查／百度千帆／SearXNG（均无需容器）               |
-| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（**14 个页面**）                    |
+| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（**15 个页面**）                   |
 
 ---
 
@@ -42,7 +42,7 @@ python start.py
 
 ```bash
 python start.py --full        # 数据用完整档：另加约 410 万行真实开放数据（需 lib-data/）
-python start.py --reinit      # 强制重建演示数据（幂等，不会碰真实数据）
+python start.py --reset       # 强制重建演示数据（幂等，不会碰真实数据）
 python start.py --no-install  # 跳过依赖检查（已装好的机器上更快）
 python start.py --backend-only
 ```
@@ -126,10 +126,24 @@ cd backend
   （单工具 `scope` 参数同时覆盖两类数据）、联网搜索、偏好记忆、推荐反馈、最新消息检索、
   **阅读推广生成**、**特藏检索**、**馆藏分析**。
 - **SSE 流式通信**：前端用原生 `fetch` + `AbortController`，支持精确中断；帧按空行分隔解析。
+- **提问时的三个开关**（输入框内，与设置项分开）：
+  **深度思考**（本轮启用模型推理，更慢更贵；已在带工具调用的轮次验证可用）、
+  **联网搜索**（本轮允许模型联网补充馆藏与规章之外的信息，并要求标注来源）、
+  **附件**（上传 PDF / Word / 文本，服务端抽取正文后就文件内容提问，仅对当次消息有效）。
+- **思考过程可见**：开着深度思考时，回答上方是一条**过程时间线** ——
+  思考与工具调用按发生顺序交错排列（先想了什么 → 查了什么 → 又想了什么 → 再查什么），
+  进行中是「正在思考…」/「正在检索资料…」，回答开始后自动收起为
+  「已思考（用时 N 秒）」，可随时手动展开回看。思考内容与耗时随消息落库，刷新后仍能查看。
 - **引用溯源**：RAG 命中时推送 `sources` 事件，回答下方展示「参考 N 条来源」面板
   （条目名、分类、来源、相关度），随消息落库，刷新后仍可见。
+- **会话标题由模型生成**：首轮结束时根据用户的第一句话概括出不超过 16 字的标题并入库，
+  而不是截取第一句话的前 50 个字符 —— 后者会让侧栏里全是「帮我找几本关于闽南文化的书，最……」。
+  生成与回答**并发**执行，因此不抬高首字延迟；模型不可用时退回首句截断，标题永不为空。
 - **长期记忆**：跨会话持久化用户画像、偏好标签（带权重）、借阅历史；记忆工具**在工具内部直接落库**。
-- **游客模式**：未登录可浏览图书、规章、特藏并体验对话（**不持久化**，回合结束即清理 checkpoint）。
+  独立的 `/memory` 页面可查看全部记忆，并支持两个操作：**按借阅记录重新生成**偏好标签
+  （只替换「由借阅派生」的那一类，不碰你在对话里表达的偏好与推荐反馈），以及**清空全部记忆**。
+- **游客模式**：未登录可浏览图书、规章、特藏并体验对话（**不持久化**，回合结束即清理 checkpoint；
+  游客会话不落库，因此没有标题）。
 
 #### 虚拟馆员人格
 
@@ -209,17 +223,18 @@ LangGraph 图，共享模型、工具、checkpointer 与 store。
    它是绊线而非证明 —— 无法区分「模型正确推算的百分比」与「编造」，
    所以事实构建器会预先把常见百分比算好，让这个列表保持信号。
 
-> AI 解读与确定性洞察在页面上**并排显示**：两者是观点与事实的关系，不能互相替代。
+> 空间解读页里 **AI 解读置顶**，确定性洞察与判定阈值在下方作为它的数据依据：
+> 两者是观点与事实的关系，不能互相替代。
 
 ### 活动中心（学生可读、管理员可改）
 
 三种来源写同一张表，所以页面上的展示、筛选、排序完全一致：
 
-| 来源             | 说明                                                             | 需要凭据 |
-| ---------------- | ---------------------------------------------------------------- | -------- |
-| `manual`         | 管理员在页面上手动录入或编辑                                     | 否       |
-| `wechat_import`  | 管理员**批量粘贴**公众号链接，逐条抓取正文                        | **否**   |
-| `wechat_sync`    | 走微信公众号 API 批量拉取（可插拔 Provider，未配置则降级并给提示） | 是       |
+| 来源            | 说明                                                               | 需要凭据 |
+| --------------- | ------------------------------------------------------------------ | -------- |
+| `manual`        | 管理员在页面上手动录入或编辑                                       | 否       |
+| `wechat_import` | 管理员**批量粘贴**公众号链接，逐条抓取正文                         | **否**   |
+| `wechat_sync`   | 走微信公众号 API 批量拉取（可插拔 Provider，未配置则降级并给提示） | 是       |
 
 - **抓取来的活动一律先入草稿。** 正文里的时间地点是按正则尽力识别的，会识别错；
   如果直接发布，一个错日期就会以「确定」的样子展示给学生。管理员核对后再一键发布。
@@ -241,10 +256,10 @@ LangGraph 图，共享模型、工具、checkpointer 与 store。
 导入只负责把正文抓下来（快）；**AI 整理在后台跑**（一条 8–20 秒），
 一次调用同时完成两件事：
 
-| | 做什么 |
-| --- | --- |
+|              | 做什么                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------- |
 | **重排正文** | 修 OCR 错字、修复被硬换行切断的句子、正确分段、去掉「点击上方蓝字关注」这类推广语与页眉页脚 |
-| **抽取字段** | 开始/结束时间、地点、主办方、类型、一句话摘要 |
+| **抽取字段** | 开始/结束时间、地点、主办方、类型、一句话摘要                                               |
 
 **每个字段都要求 AI 给出原文依据，并回填校验。** 依据片段必须逐字出现在原文里
 （做空白归一化，所以跨硬换行的正确依据不会被误判）。这是绊线而不是证明：它挡得住
@@ -282,26 +297,28 @@ LangGraph 图，共享模型、工具、checkpointer 与 store。
 
 ## API 端点一览
 
-共 **100 个**端点，16 个路由模块。
+共 **108 个**端点，17 个路由模块。
 
 | 前缀                          | 端点数 | 认证             | Admin  |
 | ----------------------------- | ------ | ---------------- | ------ |
 | `/api/v1/health`              | 1      | 否               | —      |
 | `/api/v1/auth`                | 1      | 否               | —      |
 | `/api/v1/chat`                | 6      | 可选（游客）     | —      |
-| `/api/v1/books`               | 3      | 可选（游客）     | —      |
+| `/api/v1/books`               | 4      | 可选（游客）     | —      |
 | `/api/v1/regulations`         | 7      | GET 可选，CUD 需 | CUD 需 |
 | `/api/v1/borrowing`           | 1      | 是               | —      |
-| `/api/v1/knowledge`           | 9      | **是**           | 是     |
-| `/api/v1/memory`              | 7      | 是               | —      |
+| `/api/v1/knowledge`           | 10     | **是**           | 是     |
+| `/api/v1/memory`              | 8      | 是               | —      |
 | `/api/v1/persona`             | 4      | 部分公开         | —      |
-| `/api/v1/community`           | 7      | 是               | 图谱需 |
-| `/api/v1/special-collections` | 17     | 读需登录         | 写需   |
-| `/api/v1/space`             | 8      | 是               | 重算需 |
+| `/api/v1/community`           | 5      | 是               | 图谱需 |
+| `/api/v1/special-collections` | 18     | 读需登录         | 写需   |
+| `/api/v1/space`               | 8      | 是               | 重算需 |
 | `/api/v1/insights`            | 4      | 是               | 是     |
-| `/api/v1/analysis`          | 4      | 是               | 空间需 |
+| `/api/v1/analysis`            | 4      | 是               | 空间需 |
 | `/api/v1/admin`               | 11     | 是               | 是     |
-| **合计**                      | **90** |                  |        |
+| `/api/v1/activities`          | 10     | 读需登录         | 写需   |
+| `/api/v1/latest-news`         | 5      | 可选（游客）     | 同步需 |
+| **合计**                      | **106** |                 |        |
 
 Swagger 文档：`http://127.0.0.1:8000/docs`
 
@@ -312,8 +329,8 @@ Swagger 文档：`http://127.0.0.1:8000/docs`
 | 角色   | 可见页面                                           | 权限                                              |
 | ------ | -------------------------------------------------- | ------------------------------------------------- |
 | 游客   | 智能对话、图书检索、规章查询、特藏数字人文（4 页） | 浏览和对话，不持久化                              |
-| 学生   | 上述 + 借阅记录、学习社群、空间使用（7 页）                  | 查看 + 对话 + 个性化                              |
-| 管理员 | 全部 **14 个页面**                                  | 全部操作（含知识库/规章/图书/用户/借阅/馆藏分析） |
+| 学生   | 上述 + 借阅记录、学习社群、空间使用（7 页）        | 查看 + 对话 + 个性化                              |
+| 管理员 | 全部 **15 个页面**                                 | 全部操作（含知识库/规章/图书/用户/借阅/馆藏分析） |
 
 > 登录页不是独立路由：`/login` 会跳转到 `/chat`，登录通过导航栏弹窗完成（`?login=1`）。
 
@@ -323,31 +340,31 @@ Swagger 文档：`http://127.0.0.1:8000/docs`
 
 完整清单见 [`backend/.env.example`](backend/.env.example)。常用的：
 
-| 变量                        | 默认值                                        | 说明                                                                           |
-| --------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------ |
-| `LLM_PROVIDER`              | `deepseek`                                    | 对话 Provider：`deepseek` 或 `ollama`                                          |
-| `DEEPSEEK_API_KEY`          | (无)                                          | 必填（`LLM_PROVIDER=deepseek` 时）                                             |
-| `DEEPSEEK_MODEL`            | `deepseek-flash`                              | 注意 `deepseek-v4-flash` 是已退役别名                                          |
-| `DEEPSEEK_THINKING`         | `disabled`                                    | 思考模式，开启会使 `temperature` 失效并显著增加延迟                            |
-| `REFINE_PROVIDER`           | `deepseek`                                    | 文档精炼 Provider：`deepseek` 或 `ollama`                                      |
-| `OLLAMA_BASE_URL`           | `http://localhost:11434`                      | Ollama 地址（嵌入始终用它）                                                    |
-| `EMBEDDING_MODEL`           | `bge-m3`                                      | 本地嵌入模型                                                                   |
-| `RERANKER_MODEL`            | `BAAI/bge-reranker-v2-m3`                     | 本地重排模型                                                                   |
-| `RAG_RERANK_ENABLED`        | `1`                                           | 设为 `0` 完全关闭重排（检索 ~0.3s，仅按向量相似度排序）                        |
-| `RAG_RERANK_MAX_CANDIDATES` | `8`                                           | 送入重排器的候选上限；CPU 上约 1.6s/候选，8→约 12s，4→约 6s                    |
-| `RAG_TOP_K`                 | `10`                                          | 向量召回条数                                                                   |
-| `RAG_RERANK_TOP_K`          | `5`                                           | 重排后保留条数                                                                 |
-| `HF_HOME`                   | `backend/data/hf_cache`                       | 模型缓存目录（全局 `~/.cache/huggingface` 在部分 Windows 上不可写）            |
-| `HF_ENDPOINT`               | (留空)                                        | **默认用官方 huggingface.co**；`hf-mirror.com` 与当前 `huggingface_hub` 不兼容 |
-| `SECRET_KEY`                | (自动生成)                                    | 留空时生成并保存到 `data/.secret_key`；生产必须显式设置                        |
-| `DATABASE_URL`              | 留空 → `<backend>/data/library.db`（**绝对路径**）         | **仅支持 SQLite**；其他方言启动即报错。**不要手写成相对路径** —— 那样库文件会随 cwd 变化                                          |
-| `BOOK_DATA_SOURCE`          | `db`                                          | 图书数据源：`db` 本地库，`online` 真实 OPAC                                    |
-| `CATALOG_API_BASE`          | `http://catalog.xujc.com`                     | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                       |
-| `SEARCH_PROVIDER`           | `bocha`                                       | 联网搜索：`bocha`／`baidu`／`searxng`／`none`                                  |
-| `BOCHA_API_KEY`             | (无)                                          | 博查搜索 Key（`SEARCH_PROVIDER=bocha` 时）                                     |
-| `BAIDU_API_KEY`             | (无)                                          | 百度千帆 Key（`SEARCH_PROVIDER=baidu` 时）                                     |
-| `CORS_ORIGINS`              | `http://localhost:5173,http://127.0.0.1:5173` | 前端跨域来源                                                                   |
-| `MAX_UPLOAD_SIZE_MB`        | `50`                                          | 上传大小上限                                                                   |
+| 变量                        | 默认值                                             | 说明                                                                                     |
+| --------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `LLM_PROVIDER`              | `deepseek`                                         | 对话 Provider：`deepseek` 或 `ollama`                                                    |
+| `DEEPSEEK_API_KEY`          | (无)                                               | 必填（`LLM_PROVIDER=deepseek` 时）                                                       |
+| `DEEPSEEK_MODEL`            | `deepseek-flash`                                   | 注意 `deepseek-v4-flash` 是已退役别名                                                    |
+| `DEEPSEEK_THINKING`         | `disabled`                                         | 思考模式，开启会使 `temperature` 失效并显著增加延迟                                      |
+| `REFINE_PROVIDER`           | `deepseek`                                         | 文档精炼 Provider：`deepseek` 或 `ollama`                                                |
+| `OLLAMA_BASE_URL`           | `http://localhost:11434`                           | Ollama 地址（嵌入始终用它）                                                              |
+| `EMBEDDING_MODEL`           | `bge-m3`                                           | 本地嵌入模型                                                                             |
+| `RERANKER_MODEL`            | `BAAI/bge-reranker-v2-m3`                          | 本地重排模型                                                                             |
+| `RAG_RERANK_ENABLED`        | `1`                                                | 设为 `0` 完全关闭重排（检索 ~0.3s，仅按向量相似度排序）                                  |
+| `RAG_RERANK_MAX_CANDIDATES` | `8`                                                | 送入重排器的候选上限；CPU 上约 1.6s/候选，8→约 12s，4→约 6s                              |
+| `RAG_TOP_K`                 | `10`                                               | 向量召回条数                                                                             |
+| `RAG_RERANK_TOP_K`          | `5`                                                | 重排后保留条数                                                                           |
+| `HF_HOME`                   | `backend/data/hf_cache`                            | 模型缓存目录（全局 `~/.cache/huggingface` 在部分 Windows 上不可写）                      |
+| `HF_ENDPOINT`               | `https://hf-mirror.com`                          | **默认国内镜像**；`off` 切回官方                                                        |
+| `SECRET_KEY`                | (自动生成)                                         | 留空时生成并保存到 `data/.secret_key`；生产必须显式设置                                  |
+| `DATABASE_URL`              | 留空 → `<backend>/data/library.db`（**绝对路径**） | **仅支持 SQLite**；其他方言启动即报错。**不要手写成相对路径** —— 那样库文件会随 cwd 变化 |
+| `BOOK_DATA_SOURCE`          | `db`                                               | 图书数据源：`db` 本地库，`online` 真实 OPAC                                              |
+| `CATALOG_API_BASE`          | `http://catalog.xujc.com`                          | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                                 |
+| `SEARCH_PROVIDER`           | `bocha`                                            | 联网搜索：`bocha`／`baidu`／`searxng`／`none`                                            |
+| `BOCHA_API_KEY`             | (无)                                               | 博查搜索 Key（`SEARCH_PROVIDER=bocha` 时）                                               |
+| `BAIDU_API_KEY`             | (无)                                               | 百度千帆 Key（`SEARCH_PROVIDER=baidu` 时）                                               |
+| `CORS_ORIGINS`              | `http://localhost:5173,http://127.0.0.1:5173`      | 前端跨域来源                                                                             |
+| `MAX_UPLOAD_SIZE_MB`        | `50`                                               | 上传大小上限                                                                             |
 
 ---
 
@@ -426,17 +443,15 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt
-.venv/Scripts/python.exe -m pytest -q                    # 615 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 667 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 ```
 
 测试覆盖：文档清洗与 JSON 解析、搜索 Provider 响应映射与降级、Provider 选择与 fail-fast、
-反馈标题匹配、**工具注册表漂移防护（断言恰好 15 个工具，且每个都在提示词里被提及）**、
+反馈标题匹配、**工具注册表漂移防护（断言工具名集合，且每个工具都出现在提示词的「场景 → 工具速查」表里）**、
 生命周期阶段推导、兴趣图谱与余弦相似度、人格构建、开放数据解析（含上述两个陷阱）、
 公众号验证页拦截、**图书编号（索书号/记录号）检索与架位回退**。
-
-人工验收请用 **[TEST_PLAN.md](TEST_PLAN.md)**（Web 操作版，115 条用例 + 6 个端到端场景）。
 
 ---
 
@@ -460,39 +475,53 @@ ai-library-ollama/
 │   ├── app/
 │   │   ├── main.py              # FastAPI + lifespan
 │   │   ├── config.py            # 配置常量（env-driven；HF_HOME 必须在这里设置）
-│   │   ├── database/            # session(SQLite/WAL)、models(29 张表)、chroma(5 个 collection)
-│   │   ├── routers/             # 17 个路由模块（107 个端点）
-│   │   ├── services/            # 17 个服务：agent、llm_factory、rag、document、
+│   │   ├── lib_data.py          # lib-data/ 目录布局的唯一来源（不要在别处拼文件名）
+│   │   ├── cli/support.py       # 脚本共用工具（输出、子进程、路径、API 调用）
+│   │   ├── database/            # session(SQLite/WAL)、models(29 张表)、chroma(3 个 collection)
+│   │   ├── routers/             # 17 个路由模块（108 个端点）
+│   │   ├── services/            # 24 个服务：agent、llm_factory、rag、document、
 │   │   │   │                    #   memory、lifecycle、interest_graph、promotion、
 │   │   │   │                    #   special_collection、collection_insight、lib_data…
 │   │   │   └── search/          # 可插拔联网搜索 Provider
 │   │   ├── prompts/             # 系统提示 + 工具指导 + 人格 + 文档精炼提示
 │   │   ├── tools/               # 15 个 LangChain @tool (+ common/registry)
-│   │   ├── schemas/             # 10 个 Pydantic v2 模块
-│   │   └── utils/               # auth、chunker、sse、context、sql
-│   ├── scripts/
-│   │   └── import_lib_data.py   # 图书馆开放数据导入 CLI
-│   ├── tests/                   # 24 个离线 pytest 模块（615 项）
+│   │   ├── schemas/             # 14 个 Pydantic v2 模块
+│   │   └── utils/               # auth、chunker、sse、context、sql、json_extract
+│   ├── scripts/                 # 数据与运维脚本（见下）
+│   ├── tests/                   # 26 个离线 pytest 模块
 │   ├── requirements.txt         # 仅直接依赖（下界约束）
 │   ├── requirements-dev.txt     # ruff / pytest
-│   ├── seed_data.py
-├── scripts/seed_demo.py          # 把每个功能都填满演示数据
-├── scripts/fetch_demo_sources.py # 从 Wikidata 抓取闽南语料（CC0）
-├── scripts/verify_demo_seed.py   # 填充/幂等/重置 的完整循环验证
+│   ├── run.py                   # uvicorn 入口（日志轮转）
+│   ├── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 │   └── pull_models.py           # 拉取本地模型（仅 ollama/嵌入/重排需要）
 ├── frontend/
+│   ├── scripts/                 # 图模型 / Cytoscape / 组件渲染的前端守卫（npm run verify）
 │   └── src/
-│       ├── views/               # 14 个页面
-│       ├── components/          # layout / chat / common / knowledge
+│       ├── views/               # 15 个页面
+│       ├── components/          # layout / chat / common / knowledge / special
 │       ├── stores/              # 5 个 Pinia Store
 │       ├── api/                 # 16 个 API 模块
+│       ├── composables/         # useSpeech（Web Speech API）
 │       └── router/              # 路由 + 守卫
-├── http/                        # OPAC 接口调试样例（.http）
-├── lib-data/                    # 图书馆开放数据原始文件（gitignored，约 107 MB）
+├── lib-data/                    # 图书馆开放数据（gitignored，约 107 MB，ASCII 布局见 backend/app/lib_data.py）
 ├── AGENTS.md                    # AI 助手指南（唯一事实源）
-├── TEST_PLAN.md                 # 用户测试方案（Web 操作版）
-├── DEPLOY.md                    # 原生部署文档
+├── DEPLOY.md                    # 唯一部署文档（原生部署 + 反向代理 + systemd）
+├── start.py                     # 一键启动：环境 → 依赖 → 数据 → 前后端
 └── README.md
 ```
+
+`backend/scripts/` 下的脚本：
+
+| 脚本 | 作用 |
+| ---- | ---- |
+| `init_demo.py` | 演示数据总入口，结束时逐项核对每个功能是否真的有数据 |
+| `seed_data.py` | 示例馆藏 / 管理员 / 知识条目 / 规章（不需要 Ollama） |
+| `seed_demo.py` | 把每个功能都填满演示数据；`--reset` 只删自己造的行 |
+| `fetch_demo_sources.py` | 从 Wikidata 抓取闽南语料（需联网，只需跑一次） |
+| `import_lib_data.py` | 图书馆开放数据导入 CLI（scholars / books / borrowings / space / all） |
+| `migrate_lib_data_layout.py` | 把 `lib-data/` 迁移到 ASCII 布局（默认试运行） |
+| `verify_demo_seed.py` | 填充 / 幂等 / 重置 的完整循环验证，并比对真实数据是否被改动 |
+| `check_docs.py` | 文档计数与实际代码的一致性检查 |
+| `generate_demo_data.py` | 虚拟读者与行为的**生成函数**（由 `seed_demo.py` 调用，不是命令行入口） |
 
 详细文档见 [`backend/README.md`](backend/README.md) 与 [`frontend/README.md`](frontend/README.md)。

@@ -11,9 +11,8 @@ const emit = defineEmits(['close', 'upload'])
 const file = ref(null)
 const category = ref('general')
 const refine = ref(true)
-// Which model refines the document is a server-side setting (REFINE_PROVIDER).
-// The DeepSeek API key lives in the backend environment (DEEPSEEK_API_KEY) and
-// is never sent from the browser.
+// 整理用哪个模型由服务端 `REFINE_PROVIDER` 决定，此处只允许单次上传覆盖它。
+// DeepSeek 密钥保存在后端环境变量（DEEPSEEK_API_KEY）里，从不下发到浏览器。
 const refineProvider = ref(localStorage.getItem('refine_provider') || '')
 
 watch(
@@ -64,7 +63,7 @@ function onDrop(e) {
           </div>
         </div>
 
-        <!-- Drop zone -->
+        <!-- 拖拽上传区 -->
         <div class="drop-zone" :class="{ 'has-file': !!file }" @dragover.prevent @drop.prevent="onDrop">
           <input type="file" accept=".pdf" @change="handleFileChange" />
           <template v-if="!file">
@@ -83,7 +82,7 @@ function onDrop(e) {
           </div>
         </div>
 
-        <!-- Options -->
+        <!-- 分类与处理方式 -->
         <div class="options-row">
           <div class="option">
             <label class="option-label">分类</label>
@@ -142,7 +141,7 @@ function onDrop(e) {
           </div>
         </div>
 
-        <!-- Actions -->
+        <!-- 操作按钮 -->
         <div class="actions-row">
           <button class="btn btn-secondary" :disabled="uploading" @click="emit('close')">取消</button>
           <button class="btn btn-primary upload-btn" :disabled="!file || uploading" @click="handleUpload">
@@ -185,7 +184,7 @@ function onDrop(e) {
   margin: 0;
 }
 
-/* Drop zone */
+/* 拖拽区 */
 .drop-zone {
   position: relative;
   border: 2px dashed var(--color-border);
@@ -232,7 +231,7 @@ function onDrop(e) {
   font-weight: 500;
 }
 
-/* File card */
+/* 已选文件卡片 */
 .file-card {
   display: flex;
   align-items: center;
@@ -274,7 +273,7 @@ function onDrop(e) {
   color: var(--color-error);
 }
 
-/* Options row */
+/* 选项行 */
 .options-row {
   display: flex;
   gap: var(--space-4);
@@ -296,7 +295,7 @@ function onDrop(e) {
   letter-spacing: 0.03em;
 }
 
-/* AI toggle */
+/* AI 整理开关 */
 .toggle-row {
   display: flex;
   align-items: center;
@@ -343,7 +342,7 @@ function onDrop(e) {
   color: var(--color-text);
 }
 
-/* Refine hint */
+/* 整理方式提示 */
 .refine-config {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -382,15 +381,6 @@ function onDrop(e) {
   display: none;
 }
 
-.apikey-row {
-  margin-bottom: var(--space-2);
-}
-
-.apikey-row input {
-  font-size: var(--text-sm);
-  font-family: var(--font-mono);
-}
-
 .refine-hint {
   display: flex;
   align-items: center;
@@ -403,7 +393,7 @@ function onDrop(e) {
   margin-bottom: var(--space-4);
 }
 
-/* Actions */
+/* 操作按钮 */
 .actions-row {
   display: flex;
   justify-content: flex-end;

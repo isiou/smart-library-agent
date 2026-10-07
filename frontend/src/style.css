@@ -1,4 +1,4 @@
-/* ===== Design System: AI Library ===== */
+/* ===== 设计令牌：AI Library ===== */
 
 *,
 *::before,
@@ -8,30 +8,34 @@
   padding: 0;
 }
 
-/* ---- Light theme (default) ---- */
+/* ---- 亮色主题（默认）---- */
 :root {
-  /* Primary palette */
+  /* 主色 */
   --color-primary: #2563eb;
   --color-primary-hover: #1d4ed8;
   --color-primary-light: #eff6ff;
   --color-primary-ring: rgba(37, 99, 235, 0.15);
 
-  /* Surfaces */
+  /* 表面与底色 */
   --color-bg: #f1f5f9;
+  /* 内嵌区块底色（代码块 / 标签 / 画布底 / 选中项）：取 --color-surface 与 --color-bg
+     的中间调，比卡片沉一点、比页面底色浅一点。此前有 4 处写成
+     var(--color-bg-subtle, #浅色)，令牌未定义，于是回退值在暗色主题下照样生效，
+     面板始终发白。 */
+  --color-bg-subtle: #f8fafc;
   --color-surface: #ffffff;
   --color-surface-hover: #f8fafc;
-  --color-surface-raised: #ffffff;
 
-  /* Text */
+  /* 文字 */
   --color-text: #0f172a;
   --color-text-secondary: #475569;
   --color-text-muted: #94a3b8;
 
-  /* Borders */
+  /* 边框 */
   --color-border: #e2e8f0;
   --color-border-light: #f1f5f9;
 
-  /* Semantic */
+  /* 语义色 */
   --color-success: #16a34a;
   --color-success-bg: #dcfce7;
   --color-warning: #d97706;
@@ -41,20 +45,21 @@
   --color-info: #2563eb;
   --color-info-bg: #eff6ff;
 
-  /* Shadows */
+  /* 阴影 */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
   --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
   --shadow-overlay: 0 20px 25px -5px rgba(0, 0, 0, 0.15);
 
-  /* Radii */
+  /* 圆角 */
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
-  --radius-xl: 16px;
+  /* 大圆角只给对话输入框这类「整块容器」用；按钮与卡片仍用 lg 及以下 */
+  --radius-xl: 20px;
   --radius-full: 9999px;
 
-  /* Spacing scale */
+  /* 间距刻度 */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -62,10 +67,9 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
-  --space-10: 40px;
   --space-12: 48px;
 
-  /* Typography scale */
+  /* 字号刻度 */
   --text-xs: 0.75rem;
   --text-sm: 0.8125rem;
   --text-base: 0.9375rem;
@@ -77,20 +81,24 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans SC', sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', Consolas, 'Liberation Mono', monospace;
 
-  /* Layout */
+  /* 布局 */
   --sidebar-width: 240px;
   --navbar-height: 56px;
   --content-max: 1280px;
+  /* 对话页的会话列宽：消息、页头、输入区共用同一列宽，三者才能左右对齐。
+     只给消息区限宽、页头和输入区铺满是常见的「差一口气」——
+     气泡右侧会空出一大块，而且和上下两块对不齐。 */
+  --chat-column: 860px;
 
-  /* Transitions */
+  /* 过渡 */
   --transition-fast: 150ms ease;
   --transition-normal: 200ms ease;
 
-  /* Overlay */
+  /* 遮罩 */
   --overlay-bg: rgba(15, 23, 42, 0.45);
 }
 
-/* ---- Dark theme ---- */
+/* ---- 暗色主题 ---- */
 @media (prefers-color-scheme: dark) {
   :root {
     --color-primary: #3b82f6;
@@ -99,9 +107,9 @@
     --color-primary-ring: rgba(59, 130, 246, 0.25);
 
     --color-bg: #0f172a;
+    --color-bg-subtle: #172032;
     --color-surface: #1e293b;
     --color-surface-hover: #273548;
-    --color-surface-raised: #273548;
 
     --color-text: #f1f5f9;
     --color-text-secondary: #94a3b8;
@@ -124,7 +132,7 @@
   }
 }
 
-/* ---- Base ---- */
+/* ---- 基础 ---- */
 html {
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
@@ -162,7 +170,7 @@ select {
   color: inherit;
 }
 
-/* ---- Utility: Focus ring ---- */
+/* ---- 工具类：聚焦描边 ---- */
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
@@ -171,7 +179,7 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
-/* ---- Utility: Modal overlay pattern ---- */
+/* ---- 工具类：弹窗遮罩 ---- */
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -203,7 +211,15 @@ button:focus-visible {
   margin-bottom: var(--space-5);
 }
 
-/* ---- Utility: Form elements ---- */
+/* 贴右满高变体（抽展）。BaseModal 的 align="right" 用它：保留抽展贴边、
+   无内边距、不虚化遮罩的形态。 */
+.modal-overlay--right {
+  justify-content: flex-end;
+  padding: 0;
+  backdrop-filter: none;
+}
+
+/* ---- 工具类：表单元素 ---- */
 .form-group {
   margin-bottom: var(--space-4);
 }
@@ -243,7 +259,11 @@ button:focus-visible {
   min-height: 100px;
 }
 
-/* ---- Utility: Buttons ---- */
+/* ---- 工具类：按钮 ---- */
+/* .btn 默认就是实心主色按钮。此前这里没有 background / color，裸 class="btn" 渲染成
+   透明文字按钮，于是 InsightsView / CommunityView / SpecialCollectionView 各自复制了
+   一份实心样式（作用域样式还管不到子组件内部，AiInsightPanel 的按钮就一直没上色）。
+   透明变体改用 .btn.ghost。 */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -254,6 +274,8 @@ button:focus-visible {
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
   font-weight: 500;
+  background: var(--color-primary);
+  color: #fff;
   transition: all var(--transition-fast);
   white-space: nowrap;
 }
@@ -263,14 +285,28 @@ button:focus-visible {
   cursor: not-allowed;
 }
 
-.btn-primary {
-  background: var(--color-primary);
-  color: #fff;
-}
-
+.btn:hover:not(:disabled),
 .btn-primary:hover:not(:disabled) {
   background: var(--color-primary-hover);
   box-shadow: var(--shadow-md);
+}
+
+/* 透明变体：保留主色文字与主色描边，用于「次级动作」。与既有的 .btn-ghost 不是同一个
+   类名（后者是中性灰的无边框图标按钮），两者并存是有意的。 */
+.btn.ghost {
+  background: transparent;
+  border: 1px solid var(--color-primary);
+  color: var(--color-primary);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: var(--color-primary-light);
+  box-shadow: none;
+}
+
+.btn-primary {
+  background: var(--color-primary);
+  color: #fff;
 }
 
 .btn-secondary {
@@ -317,13 +353,39 @@ button:focus-visible {
   color: var(--color-error);
 }
 
-/* ---- Utility: Small button variant ---- */
+/* ---- 工具类：小号按钮 ---- */
 .btn-sm {
   padding: 4px 12px;
   font-size: var(--text-xs);
 }
 
-/* ---- Utility: Status badges ---- */
+/* ---- 工具类：面板 ---- */
+/* 面板容器。此前四个视图各写一份：CommunityView / InsightsView 用
+   radius-lg + space-5 + space-4 外边距，ScholarProfileView 用 radius-md +
+   space-4 + space-3 —— 同一种东西三种尺寸，这里统一取前者（多数的写法）。
+   注意 SpaceView 的同名 .panel 是纯布局的 flex 列（里面装 .insight 卡片），
+   不是面板，不能吃这条规则，见报告里的改名补丁。 */
+.panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  margin-bottom: var(--space-4);
+}
+
+/* ---- 工具类：文本 ---- */
+/* .muted 在六个文件里逐字相同；.small 有两种写法 —— 三处视图用 var(--text-sm)（13px），
+   三处组件写死 12px。统一取 var(--text-sm)：它是有令牌的写法，且是多数派。
+   小一号的正文（--text-base 15px）在 13px 下仍可读，12px 则接近 --text-xs。 */
+.muted {
+  color: var(--color-text-muted);
+}
+
+.small {
+  font-size: var(--text-sm);
+}
+
+/* ---- 工具类：状态徽章 ---- */
 .badge {
   display: inline-flex;
   align-items: center;
@@ -353,7 +415,7 @@ button:focus-visible {
   color: var(--color-info);
 }
 
-/* ---- Utility: Status messages ---- */
+/* ---- 工具类：状态提示 ---- */
 .status-msg {
   text-align: center;
   padding: var(--space-12) var(--space-4);
@@ -390,7 +452,7 @@ button:focus-visible {
   padding: 4px;
 }
 
-/* ---- Utility: Empty state ---- */
+/* ---- 工具类：空状态 ---- */
 .empty-state {
   display: flex;
   flex-direction: column;
@@ -401,18 +463,13 @@ button:focus-visible {
   color: var(--color-text-muted);
 }
 
-.empty-state .icon {
-  font-size: 2.5rem;
-  margin-bottom: var(--space-3);
-}
-
 .empty-state p {
   font-size: var(--text-base);
   max-width: 400px;
   line-height: 1.6;
 }
 
-/* ---- Animations ---- */
+/* ---- 动画 ---- */
 @keyframes fadeIn {
   from {
     opacity: 0;
@@ -460,7 +517,7 @@ button:focus-visible {
   }
 }
 
-/* ---- Scrollbar ---- */
+/* ---- 滚动条 ---- */
 ::-webkit-scrollbar {
   width: 6px;
 }
@@ -478,7 +535,7 @@ button:focus-visible {
   background: var(--color-text-secondary);
 }
 
-/* ---- Responsive breakpoints (reference) ---- */
-/* Mobile:  < 768px  — single column, sidebar collapsed */
-/* Tablet:  768px–1024px — partial sidebar, adaptive grids */
-/* Desktop: > 1024px — full sidebar, multi-column */
+/* ---- 响应式断点（备忘）---- */
+/* 手机：< 768px —— 单列，侧栏收起 */
+/* 平板：768px–1024px —— 侧栏部分展开，栅格自适应 */
+/* 桌面：> 1024px —— 侧栏完整，多列 */

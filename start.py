@@ -18,7 +18,7 @@
 
 ```bash
 python start.py                 # 全流程；已就绪的步骤自动跳过
-python start.py --reinit        # 强制重建数据（幂等，不会碰真实数据）
+python start.py --reset         # 强制重建数据（幂等，不会碰真实数据）
 python start.py --full          # 数据用完整档（含约 410 万行真实开放数据）
 python start.py --no-install    # 不检查依赖（快，适合已经装好的机器）
 python start.py --backend-only  # 只起后端
@@ -30,7 +30,7 @@ python start.py --backend-only  # 只起后端
 
 - **不修改任何源码**，也不碰 `.env`（缺少配置时只提示该配什么）
 - **不碰 git**
-- 不删数据：`--reinit` 走的也是各脚本自己的重置逻辑（按 `demo:` / `demo_` 标记删除）
+- 不删数据：`--reset` 走的也是各脚本自己的重置逻辑（按 `demo:` / `demo_` 标记删除）
 """
 
 from __future__ import annotations
@@ -41,7 +41,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 
@@ -49,9 +48,9 @@ ROOT = Path(__file__).resolve().parent
 BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 
-sys.path.insert(0, str(BACKEND / "scripts"))
+sys.path.insert(0, str(BACKEND))
 
-import setup_lib as L  # noqa: E402,N812
+from app.cli import support as L  # noqa: E402,N812
 
 
 FRONTEND_DEFAULT_PORT = 5173
@@ -68,7 +67,7 @@ def parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    parser.add_argument("--reinit", action="store_true", help="强制重建演示数据")
+    parser.add_argument("--reset", action="store_true", help="强制重建演示数据（幂等，不碰真实数据）")
     parser.add_argument("--full", action="store_true", help="数据用完整档（含真实开放数据）")
     parser.add_argument("--no-install", action="store_true", help="跳过依赖安装检查")
     parser.add_argument("--backend-only", action="store_true", help="只起后端")
@@ -77,7 +76,7 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def check_environment() -> bool:
+def check_environment(args: argparse.Namespace) -> bool:
     """只报告，不阻断 —— 缺什么由对应的步骤明确说出来。"""
     L.title("环境检查")
     fatal = False
@@ -121,12 +120,8 @@ def check_environment() -> bool:
 
     print()
     L.info(f"仓库：{ROOT}")
-    L.info(f"后端：{L.backend_base(args_port_holder[0])}")
+    L.info(f"后端：{L.backend_base(args.port)}")
     return not fatal
-
-
-#: 让 check_environment 能读到 --port；在 main 里填。
-args_port_holder: list[int | None] = [None]
 
 
 # ---------------------------------------------------------------------------
@@ -219,13 +214,12 @@ def ensure_data(args: argparse.Namespace) -> bool:
     L.step("演示数据")
     db_path = L.sqlite_path()
 
-    if db_path.exists() and not args.reinit:
+    if db_path.exists() and not args.reset:
         # 库在，还要确认它真的有东西 —— 一个建好但空着的库比没有库更难排查
         import sqlite3
 
         try:
-            con = sqlite3.connect(db_path)
-            con.execute("PRAGMA temp_store=MEMORY")
+            con = L.connect_sqlite(db_path)
             users = con.execute("select count(*) from users").fetchone()[0]
             specials = con.execute("select count(*) from special_collection_items").fetchone()[0]
             books = con.execute("select count(*) from books").fetchone()[0]
@@ -264,7 +258,7 @@ def ensure_data(args: argparse.Namespace) -> bool:
         )
         if users and specials and (not args.full or full_data_ready):
             L.ok(f"数据库已就绪（{db_path.name}：{users} 个用户、{specials} 条特藏）")
-            L.info("要重建请加 --reinit")
+            L.info("要重建请加 --reset")
             return True
 
         if users and specials and args.full and not full_data_ready:
@@ -278,7 +272,7 @@ def ensure_data(args: argparse.Namespace) -> bool:
     argv = ["--yes"]
     if args.full:
         argv.append("--full")
-    if args.reinit:
+    if args.reset:
         argv.append("--reset")
 
     result = L.run_python("scripts/init_demo.py", *argv)
@@ -294,30 +288,8 @@ def ensure_data(args: argparse.Namespace) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def start_backend(args: argparse.Namespace) -> L.Service | None:
-    base = L.backend_base(args.port)
-    if L.http_ok(f"{base}/docs", timeout=1.5):
-        L.warn(f"{base} 上已经有后端在跑，不再启动新的")
-        return None
-
-    log_dir = BACKEND / "log"
-    log_dir.mkdir(exist_ok=True)
-    log_path = log_dir / "start_backend.log"
-    handle = log_path.open("w", encoding="utf-8", errors="replace", newline="")
-
-    env = L.child_env({"PORT": str(args.port)} if args.port else None)
-    proc = subprocess.Popen(
-        [str(L.interpreter()), str(BACKEND / "run.py")],
-        cwd=str(BACKEND),
-        env=env,
-        stdout=handle,
-        stderr=subprocess.STDOUT,
-    )
-    return L.Service("backend", proc, log_path)
-
-
 def start_frontend() -> L.Service | None:
-    if any_ok(local_urls(FRONTEND_DEFAULT_PORT)):
+    if L.any_http_ok(L.local_urls(FRONTEND_DEFAULT_PORT)):
         L.warn(f"端口 {FRONTEND_DEFAULT_PORT} 上已经有前端在跑，不再启动新的")
         return None
 
@@ -346,41 +318,6 @@ def start_frontend() -> L.Service | None:
     return L.Service("frontend", proc, log_path)
 
 
-def any_ok(urls: list[str], timeout: float = 1.5) -> bool:
-    """任一地址有响应就算活着。
-
-    **不能只试 127.0.0.1。** Vite 绑 `localhost` 时在本机会解析到 IPv6 的 `::1`，
-    只试 IPv4 会一直等不到 —— 前端明明跑着，脚本却报「没就绪」。
-    """
-    return any(L.http_ok(url, timeout=timeout) for url in urls)
-
-
-def local_urls(port: int, path: str = "/") -> list[str]:
-    return [
-        f"http://127.0.0.1:{port}{path}",
-        f"http://[::1]:{port}{path}",
-        f"http://localhost:{port}{path}",
-    ]
-
-
-def wait_ready(service: L.Service, url: str, *, label: str, timeout: float = 120.0) -> bool:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if service.proc.poll() is not None:
-            L.fail(f"{label}进程已退出（退出码 {service.proc.returncode}），日志尾部：")
-            if service.log:
-                L._tail(service.log, 15)
-            return False
-        # url 可能是单个地址，也可能是空格分隔的多个候选
-        if any_ok(url.split()):
-            return True
-        time.sleep(1.0)
-    L.fail(f"{label} {timeout:.0f} 秒内没有就绪，日志尾部：")
-    if service.log:
-        L._tail(service.log, 15)
-    return False
-
-
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
@@ -389,10 +326,9 @@ def wait_ready(service: L.Service, url: str, *, label: str, timeout: float = 120
 def main() -> int:
     L.setup_console()
     args = parse_args()
-    args_port_holder[0] = args.port
 
     L.title("AI 图书馆 · 一键启动")
-    if not check_environment():
+    if not check_environment(args):
         L.fail("环境检查未通过，先解决上面标 [XX] 的问题")
         return 1
 
@@ -413,10 +349,10 @@ def main() -> int:
         L.step("启动服务")
         backend_base = L.backend_base(args.port)
         if not args.frontend_only:
-            backend = start_backend(args)
+            backend = L.start_backend(port=args.port, log_name="start_backend.log")
             if backend:
                 services.append(backend)
-                if not wait_ready(backend, f"{backend_base}/docs", label="后端"):
+                if not L.wait_ready(backend, [f"{backend_base}/docs"], label="后端"):
                     return 1
                 L.ok(f"后端就绪：{backend_base}")
 
@@ -425,15 +361,20 @@ def main() -> int:
             frontend = start_frontend()
             if frontend:
                 services.append(frontend)
-                if not wait_ready(
-                    frontend, " ".join(local_urls(FRONTEND_DEFAULT_PORT)), label="前端", timeout=180
+                if not L.wait_ready(
+                    frontend, L.local_urls(FRONTEND_DEFAULT_PORT), label="前端", timeout=180
                 ):
                     return 1
                 L.ok(f"前端就绪：{frontend_url}")
 
         report(backend_base, args)
 
-        # 前台等待，Ctrl+C 退出
+        if not services:
+            # 两个服务都已经在跑（复用了既有的），前台等待没有意义
+            L.info("没有需要托管的新进程，退出。")
+            return 0
+
+        # 前台等待，Ctrl+C 退出。这是全脚本唯一的常驻循环，受子进程存活约束。
         while True:
             for service in services:
                 if service.proc.poll() is not None:

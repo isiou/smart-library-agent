@@ -1,3 +1,5 @@
+"""后端 API 服务入口：按 `app.config` 的配置启动 uvicorn。"""
+
 import asyncio
 import copy
 import os
@@ -25,11 +27,11 @@ def get_log_config():
         "formatter": "default",
     }
 
-    # Let uvicorn format and send to file
+    # 格式化交给 uvicorn，日志同时写文件。
     custom_log_config["loggers"]["uvicorn"]["handlers"].append("file_handler")
     custom_log_config["loggers"]["uvicorn.access"]["handlers"].append("file_handler")
 
-    # Root logger for all other app logs
+    # 根 logger 承接其余应用日志。
     custom_log_config["loggers"][""] = {
         "handlers": ["default", "file_handler"],
         "level": "INFO",
@@ -42,8 +44,8 @@ async def main():
     config = uvicorn.Config("app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config)
     server = uvicorn.Server(config)
 
-    # Graceful shutdown on Ctrl+C — suppress the CancelledError → KeyboardInterrupt
-    # chain that asyncio.run() produces on Python 3.14+
+    # Ctrl+C 优雅退出：压掉 Python 3.14+ 上 asyncio.run() 产生的
+    # CancelledError → KeyboardInterrupt 链。
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
 

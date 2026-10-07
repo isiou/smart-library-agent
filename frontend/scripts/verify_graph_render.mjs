@@ -24,7 +24,6 @@
  *
  * 用法：
  *   node scripts/verify_graph_render.mjs            # 回归检查（CI 用）
- *   node scripts/verify_graph_render.mjs --sweep    # 额外扫一遍候选参数，供调参用
  */
 
 import cytoscape from 'cytoscape'

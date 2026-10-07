@@ -54,6 +54,23 @@ def _counts(rows) -> list[CountItem]:
     return [CountItem(label=str(label), count=int(count)) for label, count in rows if label]
 
 
+def _thresholds_payload() -> dict:
+    """七个判定阈值的统一载荷。
+
+    ``/space/insights``、``/space/thresholds``、``/space/refresh`` 三处必须给出
+    **同一份**阈值：只暴露其中几个，使用者就无法复核其余结论是怎么来的。
+    """
+    return {
+        "peak_hour_ratio": svc.PEAK_HOUR_RATIO,
+        "quiet_hour_ratio": svc.QUIET_HOUR_RATIO,
+        "area_imbalance_ratio": svc.AREA_IMBALANCE_RATIO,
+        "area_negligible_share": svc.AREA_NEGLIGIBLE_SHARE,
+        "timeout_rate_alert": svc.TIMEOUT_RATE_ALERT,
+        "release_rate_alert": svc.RELEASE_RATE_ALERT,
+        "room_underused_share": svc.ROOM_UNDERUSED_SHARE,
+    }
+
+
 async def _date_range(session: AsyncSession, column) -> dict:
     row = (await session.execute(select(func.min(column), func.max(column)).where(column.is_not(None)))).one()
     lo, hi = row
@@ -73,35 +90,42 @@ async def space_overview(
 @router.get("/thresholds", response_model=SpaceThresholdsOut)
 async def space_thresholds(_user=Depends(get_current_user)):
     """判定阈值，便于复核页面上每一条结论是怎么来的。"""
-    return SpaceThresholdsOut(
-        peak_hour_ratio=svc.PEAK_HOUR_RATIO,
-        quiet_hour_ratio=svc.QUIET_HOUR_RATIO,
-        area_imbalance_ratio=svc.AREA_IMBALANCE_RATIO,
-        area_negligible_share=svc.AREA_NEGLIGIBLE_SHARE,
-        timeout_rate_alert=svc.TIMEOUT_RATE_ALERT,
-        release_rate_alert=svc.RELEASE_RATE_ALERT,
-        room_underused_share=svc.ROOM_UNDERUSED_SHARE,
-    )
+    return SpaceThresholdsOut(**_thresholds_payload())
 
 
 @router.get("/insights", response_model=SpaceInsightReportOut)
 async def space_insights(
+    refresh: bool = Query(default=False, description="只做不落库的重算；不写数据库"),
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
-    """空间洞察列表。默认读快照；重算请用 POST /space/refresh。"""
+    """空间洞察列表。
+
+    默认读快照；`refresh=true` 会**在不落库的前提下**重算一份（GET 不写库）。
+    重算要对四份空间数据集做全表聚合，因此额外要求管理员 ——
+    一个查询参数不该让任意登录用户发起昂贵计算。
+    要真正更新快照请用 ``POST /space/refresh``。
+    """
+    if refresh and getattr(_user, "role", None) != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="重算空间洞察需要管理员权限；读取快照不需要。",
+        )
     try:
-        rows = await svc.load_persisted_insights(session)
-        drafts = [
-            svc.SpaceInsightDraft(
-                kind=r.kind,
-                severity=r.severity or "info",
-                title=r.title,
-                detail=r.detail or "",
-                evidence=r.evidence or {},
-            )
-            for r in rows
-        ]
+        if refresh:
+            drafts = await svc.analyze_space_usage(session, persist=False)
+        else:
+            rows = await svc.load_persisted_insights(session)
+            drafts = [
+                svc.SpaceInsightDraft(
+                    kind=r.kind,
+                    severity=r.severity or "info",
+                    title=r.title,
+                    detail=r.detail or "",
+                    evidence=r.evidence or {},
+                )
+                for r in rows
+            ]
     except Exception as exc:
         logger.exception("space analysis failed")
         raise HTTPException(status_code=503, detail=f"空间分析失败：{exc}") from exc
@@ -113,12 +137,7 @@ async def space_insights(
         total=len(drafts),
         by_severity=by_severity,
         items=[SpaceInsightOut(id=i, **d.__dict__) for i, d in enumerate(drafts)],
-        thresholds={
-            "peak_hour_ratio": svc.PEAK_HOUR_RATIO,
-            "area_imbalance_ratio": svc.AREA_IMBALANCE_RATIO,
-            "timeout_rate_alert": svc.TIMEOUT_RATE_ALERT,
-            "release_rate_alert": svc.RELEASE_RATE_ALERT,
-        },
+        thresholds=_thresholds_payload(),
     )
 
 
@@ -136,7 +155,7 @@ async def space_refresh(
         total=len(drafts),
         by_severity=by_severity,
         items=[SpaceInsightOut(id=i, **d.__dict__) for i, d in enumerate(drafts)],
-        thresholds={"peak_hour_ratio": svc.PEAK_HOUR_RATIO},
+        thresholds=_thresholds_payload(),
     )
 
 

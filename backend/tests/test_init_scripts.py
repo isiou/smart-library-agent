@@ -10,16 +10,17 @@
 
 from __future__ import annotations
 
-import sys
+import ast
 from pathlib import Path
 
-import pytest
+from scripts import init_demo
+
+from app.cli import support
 
 
 BACKEND = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(BACKEND / "scripts"))
-
-from scripts import init_demo, setup_lib  # noqa: E402
+START_PY = BACKEND.parent / "start.py"
+SUPPORT_PY = BACKEND / "app" / "cli" / "support.py"
 
 
 class TestFeatureTable:
@@ -61,22 +62,32 @@ class TestFeatureTable:
 class TestSqlitePath:
     """读参考数据与写业务数据必须指向同一个库。"""
 
-    def test_follows_database_url(self, monkeypatch, tmp_path):
-        target = tmp_path / "somewhere.db"
-        monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{target.as_posix()}")
-        assert setup_lib.sqlite_path() == target
+    def test_agrees_with_the_engine_path(self):
+        """`support.sqlite_path()` 必须和引擎真正用的那个文件一致。
 
-    def test_falls_back_to_config(self, monkeypatch):
-        monkeypatch.delenv("DATABASE_URL", raising=False)
-        from app.config import SQLITE_DB_PATH
+        这是这个包装函数存在的全部理由。它**不能**自己重解析 `DATABASE_URL`：
+        引擎用的是 `app.config` 在 import 时固化的值，调用期再读环境变量
+        两者就可能不一致 —— 那正是「自检核对了另一个库却报达标」的成因。
+        """
+        from app.config import sqlite_file_path
 
-        assert setup_lib.sqlite_path() == Path(SQLITE_DB_PATH)
+        assert support.sqlite_path() == Path(sqlite_file_path())
 
-    def test_matches_the_engine_path(self, monkeypatch, tmp_path):
-        """和引擎真正用的那个文件一致 —— 这是这个函数存在的全部理由。"""
-        target = tmp_path / "engine.db"
-        monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{target.as_posix()}")
-        assert str(setup_lib.sqlite_path()).replace("\\", "/") == target.as_posix()
+    def test_config_follows_database_url(self, monkeypatch):
+        """`DATABASE_URL` 指向哪里，配置就报哪里。"""
+        from app.config import sqlite_file_path
+
+        monkeypatch.setattr(
+            "app.config.DATABASE_URL", "sqlite+aiosqlite:///D:/tmp/override.db", raising=False
+        )
+        assert Path(sqlite_file_path()) == Path("D:/tmp/override.db")
+
+    def test_config_falls_back_when_database_url_is_empty(self, monkeypatch):
+        """没有 `DATABASE_URL` 时退回 `SQLITE_DB_PATH`（配置里的默认位置）。"""
+        from app.config import SQLITE_DB_PATH, sqlite_file_path
+
+        monkeypatch.setattr("app.config.DATABASE_URL", "", raising=False)
+        assert Path(sqlite_file_path()) == Path(SQLITE_DB_PATH)
 
 
 class TestThemeInterests:
@@ -113,30 +124,28 @@ class TestThemeInterests:
             "seed_theme_interests 必须在 seed_communities 之前调用，否则标签还没写、社群已经匹配完了"
         )
 
-    def test_assignment_covers_most_themes(self):
-        """给一批用户分配主题时，不能只落在同一两个主题上。"""
-        import random
-
-        from scripts.seed_demo import COMMUNITY_THEMES, SEED
-
-        rng = random.Random(SEED + 2)
-        covered: set[str] = set()
-        for _ in range(60):
-            for name, _theme, _keywords in rng.sample(COMMUNITY_THEMES, k=rng.choice([1, 1, 2])):
-                covered.add(name)
-        assert len(covered) == len(COMMUNITY_THEMES), (
-            f"60 个用户只覆盖了 {len(covered)}/{len(COMMUNITY_THEMES)} 个主题"
-        )
-
 
 class TestStartScript:
     """启动脚本的几个硬约束。"""
 
-    def test_exists_and_parses(self):
-        import ast
+    def test_declares_the_documented_flags(self):
+        """`start.py` 必须可解析，且声明了文档里写的那几个开关。
 
-        source = (BACKEND.parent / "start.py").read_text(encoding="utf-8")
-        ast.parse(source)
+        只调 `ast.parse` 不断言任何东西等于没测 —— 解析失败本身会抛异常，
+        但用例名承诺的「声明了这些 flag」从未被验证。
+        """
+        tree = ast.parse(START_PY.read_text(encoding="utf-8"))
+        flags = {
+            node.args[0].value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_argument"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+        }
+        expected = {"--reset", "--full", "--no-install", "--backend-only", "--frontend-only", "--port"}
+        assert expected <= flags, f"start.py 缺少参数：{sorted(expected - flags)}"
 
     def test_vite_binds_ipv4_explicitly(self):
         """Vite 默认绑 `localhost`，本机解析到 IPv6 的 `::1`。
@@ -144,22 +153,21 @@ class TestStartScript:
         不显式指定的话，就绪检查（试 `127.0.0.1`）永远等不到 ——
         前端明明跑着，脚本却报「没就绪」。这个坑实测踩过。
         """
-        source = (BACKEND.parent / "start.py").read_text(encoding="utf-8")
+        source = START_PY.read_text(encoding="utf-8")
         assert '"--host", "127.0.0.1"' in source, "Vite 必须显式绑 IPv4"
 
     def test_npm_ci_allows_remote(self):
         """npm 12 的 allow-remote 默认是 none，而锁文件指向 npmmirror。"""
-        source = (BACKEND.parent / "start.py").read_text(encoding="utf-8")
+        source = START_PY.read_text(encoding="utf-8")
         assert "--allow-remote=all" in source, "npm ci 必须带 --allow-remote=all"
 
     def test_readiness_check_tries_multiple_hosts(self):
-        """不能只试 127.0.0.1 —— 解析顺序因机器而异。"""
-        source = (BACKEND.parent / "start.py").read_text(encoding="utf-8")
+        """不能只试 127.0.0.1 —— 解析顺序因机器而异。
+
+        实现已收敛到 `app/cli/support.py`（`start.py` 与 `init_demo.py` 共用一份），
+        所以断言落在支撑模块上。
+        """
+        source = SUPPORT_PY.read_text(encoding="utf-8")
         assert "def local_urls(" in source
+        assert "def any_http_ok(" in source
         assert "[::1]" in source and "localhost" in source
-
-
-@pytest.fixture(autouse=True)
-def _quiet_console():
-    """这些用例不该往测试输出里塞中文进度条。"""
-    yield

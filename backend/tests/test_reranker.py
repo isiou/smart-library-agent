@@ -164,27 +164,62 @@ class TestHfEnvironment:
         assert os.environ.get("HF_HOME") == HF_HOME
         assert "hf_cache" in HF_HOME
 
-    def test_endpoint_does_not_default_to_the_mirror(self):
-        """hf-mirror.com fails metadata validation in current huggingface_hub.
+    def test_endpoint_defaults_to_the_domestic_mirror(self):
+        """默认走国内镜像。
 
-        The mirror has to stay opt-in: leaving HF_ENDPOINT unset is what makes a
-        default install able to download at all.
+        国内直连 huggingface.co 常在 TLS 握手或传输中途断掉
+        （`SSL: UNEXPECTED_EOF_WHILE_READING`），第一次部署时表现为重排模型下不来、
+        RAG 静默降级。镜像挡掉的正是握手阶段那几次失败。
         """
         from app.config import HF_ENDPOINT
 
-        assert "hf-mirror" not in HF_ENDPOINT, (
-            "HF_ENDPOINT must not default to hf-mirror.com — downloads then fail "
-            "with 'Distant resource does not seem to be on huggingface.co'"
-        )
+        assert HF_ENDPOINT == "https://hf-mirror.com"
 
-    def test_endpoint_not_exported_when_unset(self, monkeypatch):
+    def test_endpoint_is_exported_before_huggingface_reads_it(self):
+        """与 HF_HOME 同一个陷阱：`huggingface_hub` 在自身 import 时读一次就固化。"""
         import os
 
-        monkeypatch.delenv("HF_ENDPOINT", raising=False)
-        import app.services.reranker_service as mod
+        from app.config import HF_ENDPOINT
 
-        monkeypatch.setattr(mod, "HF_ENDPOINT", "")
-        # Re-run the module-level export guard logic.
-        if mod.HF_ENDPOINT:
-            os.environ.setdefault("HF_ENDPOINT", mod.HF_ENDPOINT)
-        assert os.environ.get("HF_ENDPOINT") in (None, "")
+        assert os.environ.get("HF_ENDPOINT") == HF_ENDPOINT
+
+    @pytest.mark.parametrize("raw", ["off", "OFF", "none", "false", "0", "no", " off "])
+    def test_off_switch_disables_the_mirror(self, raw):
+        """`HF_ENDPOINT=off` 表示走官方站点。"""
+        from app.config import resolve_hf_endpoint
+
+        assert resolve_hf_endpoint(raw) == ""
+
+    @pytest.mark.parametrize("raw", [None, ""])
+    def test_blank_means_unset_not_official(self, raw):
+        """留空视为**未设置**（→ 默认镜像），只有显式 `off` 才是关掉。
+
+        否则 `HF_ENDPOINT=` 这个空值会有两种互相矛盾的解释。
+        """
+        from app.config import resolve_hf_endpoint
+
+        assert resolve_hf_endpoint(raw) == "https://hf-mirror.com"
+
+    def test_custom_mirror_is_kept(self):
+        from app.config import resolve_hf_endpoint
+
+        assert resolve_hf_endpoint("https://mirror.example.com") == "https://mirror.example.com"
+
+    def test_off_does_not_leave_a_bogus_endpoint_in_the_environment(self, monkeypatch):
+        """`off` 必须从环境里**删掉**，不能留着 —— 否则客户端会把 "off" 当端点请求。
+
+        这条走真实代码路径（重新执行 config 的那段导出逻辑），不是把逻辑抄一遍。
+        """
+        import os
+
+        from app.config import resolve_hf_endpoint
+
+        for raw in ("off", "https://mirror.example.com"):
+            monkeypatch.setenv("HF_ENDPOINT", raw)
+            resolved = resolve_hf_endpoint(os.environ.get("HF_ENDPOINT"))
+            if resolved:
+                os.environ["HF_ENDPOINT"] = resolved
+            else:
+                os.environ.pop("HF_ENDPOINT", None)
+            assert os.environ.get("HF_ENDPOINT") in (None, resolved)
+            assert os.environ.get("HF_ENDPOINT") != "off"

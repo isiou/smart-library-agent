@@ -7,7 +7,6 @@
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import User
@@ -142,30 +141,10 @@ async def list_readers(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """全部读者兴趣画像（管理员）——用于检查画像构建质量。"""
+    """全部读者兴趣画像（管理员）——用于检查画像构建质量。
+
+    单读者的画像不必另开端点：`build_profiles` 本来就构建全体画像，
+    「按 id 查一个」等于把同一个结果集算一遍再在 Python 里过滤，不省任何开销。
+    """
     profiles = await igs.build_profiles(session)
     return [_profile_out(p) for p in profiles]
-
-
-@router.get("/reader/{user_id}", response_model=InterestProfileOut)
-async def reader_profile(
-    user_id: int,
-    session: AsyncSession = Depends(get_session),
-    _admin=Depends(require_admin),
-):
-    profiles = await igs.build_profiles(session)
-    profile = next((p for p in profiles if p.user_id == user_id), None)
-    if profile is None:
-        raise HTTPException(status_code=404, detail="Reader not found")
-    return _profile_out(profile)
-
-
-@router.get("/users/{user_id}/exists")
-async def user_exists(
-    user_id: int,
-    session: AsyncSession = Depends(get_session),
-    _admin=Depends(require_admin),
-):
-    """Small helper used by the demo seeding script and tests."""
-    found = (await session.execute(select(User.id).where(User.id == user_id))).scalar_one_or_none()
-    return {"exists": found is not None}

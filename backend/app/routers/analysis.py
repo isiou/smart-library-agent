@@ -160,7 +160,7 @@ async def generate_reader_analysis(
         force=force,
     )
     payload = AnalysisOut(**result.to_dict())
-    # Surface the data boundary on the payload itself, not just in the docs.
+    # 把数据边界写在载荷本身上，而不只是写在文档里。
     payload.scope_note = facts["scope_note"]
     payload.sufficient = facts["sufficient"]
     return payload

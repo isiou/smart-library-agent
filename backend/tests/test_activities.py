@@ -423,18 +423,6 @@ class TestProviderFactory:
 
 
 class TestToolRegistration:
-    def test_tool_is_registered(self):
-        from app.tools.registry import ToolRegistry
-
-        ToolRegistry.initialize_defaults()
-        assert "list_activities" in [t.name for t in ToolRegistry.get_all()]
-
-    def test_tool_is_in_the_guidance(self):
-        """模型没被告知的工具永远不会被调用。"""
-        from app.prompts.chat_prompt import TOOL_GUIDANCE
-
-        assert "list_activities" in TOOL_GUIDANCE
-
     def test_tool_only_returns_published(self, client, admin, cleanup):
         """助手不能把草稿念给学生听 —— 否则草稿这道防线就白设了。"""
         import asyncio

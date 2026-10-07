@@ -1,37 +1,36 @@
+/**
+ * 登录态：token 与用户对象。
+ *
+ * 持久化键名只在 `utils/session.js` 里出现 —— 路由守卫在组件挂载之前就要读它，
+ * 所以不能依赖本 store 的初始化时机。store 里留一份 token / user 只是给模板用的
+ * 响应式副本。
+ */
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import * as authApi from '../api/auth'
+import { clearSession, getToken, getUser, setSession } from '../utils/session'
 
 export const useAuthStore = defineStore('auth', () => {
-  const token = ref(localStorage.getItem('auth_token') || null)
-  let parsedUser = null
-  try {
-    parsedUser = JSON.parse(localStorage.getItem('auth_user') || 'null')
-  } catch {
-    parsedUser = null
-  }
-  const user = ref(parsedUser)
+  const token = ref(getToken())
+  const user = ref(getUser())
 
   const isAuthenticated = computed(() => !!token.value)
   const isAdmin = computed(() => user.value?.role === 'admin')
-  const username = computed(() => user.value?.username || '')
   const displayName = computed(() => user.value?.full_name || user.value?.username || '')
 
   async function login(username, password) {
     const response = await authApi.login(username, password)
     token.value = response.access_token
     user.value = response.user
-    localStorage.setItem('auth_token', response.access_token)
-    localStorage.setItem('auth_user', JSON.stringify(response.user))
+    setSession(response.access_token, response.user)
     return response
   }
 
   function logout() {
     token.value = null
     user.value = null
-    localStorage.removeItem('auth_token')
-    localStorage.removeItem('auth_user')
+    clearSession()
   }
 
-  return { token, user, isAuthenticated, isAdmin, username, displayName, login, logout }
+  return { token, user, isAuthenticated, isAdmin, displayName, login, logout }
 })

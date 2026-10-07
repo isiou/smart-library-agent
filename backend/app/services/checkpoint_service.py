@@ -1,10 +1,7 @@
-"""LangGraph checkpointer lifecycle.
+"""LangGraph checkpointer 的生命周期。
 
-SQLite-only: ``AsyncSqliteSaver`` persisted at ``data/checkpoints.db``.
-``thread_id`` = chat session id, giving per-session state isolation.
-
-(The former ``CHECKPOINT_BACKEND=postgres`` path, its URI rewriting and
-credential masking were removed along with Postgres support.)
+只用 SQLite：``AsyncSqliteSaver`` 落在 ``data/checkpoints.db``。``thread_id`` 就是对话
+会话 id，从而做到按会话隔离状态。
 """
 
 from __future__ import annotations
@@ -20,17 +17,17 @@ logger = logging.getLogger(__name__)
 
 
 class CheckpointService:
-    """Owns the shared async checkpointer and its connection."""
+    """持有共享的异步 checkpointer 及其连接。"""
 
     _saver = None
     _conn = None
-    # Safe to construct at import time: since Python 3.10 asyncio primitives bind to
-    # the running loop on first use, not at construction.
+    # 可以在 import 时构造：Python 3.10 起 asyncio 原语在**首次使用**时才绑定事件
+    # 循环，不在构造时绑定。
     _init_lock = asyncio.Lock()
 
     @classmethod
     async def get_saver(cls):
-        """Return the shared async checkpointer, initialising it on first use."""
+        """返回共享的异步 checkpointer，首次使用时初始化。"""
         if cls._saver is not None:
             return cls._saver
 
@@ -60,14 +57,14 @@ class CheckpointService:
 
     @classmethod
     async def delete_thread(cls, thread_id: str) -> None:
-        """Delete all checkpoint rows for one conversation thread."""
+        """删除某一个对话线程的全部 checkpoint 行。"""
         saver = await cls.get_saver()
         await saver.adelete_thread(thread_id)
         logger.debug("Cleared checkpoint for thread %s", thread_id)
 
     @classmethod
     async def reset(cls) -> None:
-        """Close and clear the shared checkpointer (app shutdown)."""
+        """关闭并清空共享 checkpointer（应用关闭时调用）。"""
         async with cls._init_lock:
             if cls._conn is not None:
                 await cls._conn.close()

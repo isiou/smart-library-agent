@@ -60,7 +60,7 @@ class ApiWechatProvider(WechatProvider):
 
     @classmethod
     async def _get_token(cls, *, force: bool = False) -> str:
-        """Fetch (and cache) an access_token."""
+        """获取并缓存 access_token。"""
         now = time.monotonic()
         if not force and cls._token and now < cls._token_expires_at:
             return cls._token
@@ -105,7 +105,7 @@ class ApiWechatProvider(WechatProvider):
 
     @classmethod
     def reset_token_cache(cls) -> None:
-        """Drop the cached token. For tests, and for forcing a re-auth."""
+        """丢弃缓存的 token。供测试使用，也可用来强制重新鉴权。"""
         cls._token = ""
         cls._token_expires_at = 0.0
 
@@ -184,7 +184,7 @@ class ApiWechatProvider(WechatProvider):
 
     @staticmethod
     async def _scrape(url: str) -> str:
-        """Reuse the single-URL scraper so both paths produce identical text."""
+        """复用单 URL 抓取器，保证两条路径产出完全一致的正文。"""
         from app.services.document_service import DocumentService
 
         try:
@@ -196,7 +196,7 @@ class ApiWechatProvider(WechatProvider):
 
 
 def _format_ts(value) -> str:
-    """Unix seconds -> local-ish ISO string. Empty when absent."""
+    """Unix 秒 -> 近似本地的 ISO 字符串；缺值时返回空串。"""
     from datetime import UTC, datetime
 
     try:

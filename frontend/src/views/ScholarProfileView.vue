@@ -273,13 +273,6 @@ const VISIBLE_RELATIONS = 10
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
-.panel {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-4);
-  margin-bottom: var(--space-3);
-}
 .panel h3 {
   margin: 0 0 var(--space-3);
   font-size: 15px;
@@ -450,12 +443,6 @@ const VISIBLE_RELATIONS = 10
   font-size: 12.5px;
   word-break: break-all;
   color: var(--color-primary);
-}
-.muted {
-  color: var(--color-text-muted);
-}
-.small {
-  font-size: 12px;
 }
 .pad {
   padding: var(--space-5);

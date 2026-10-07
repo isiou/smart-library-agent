@@ -1,32 +1,18 @@
-"""特藏数字人文（Tier 2.5）。
+"""特藏数字人文（Tier 2.5）：特藏语义检索、知识图谱抽取与 AI 辅助虚拟策展。
 
-赛题方向「（三）2 数字人文与特藏活化」——围绕本校特色馆藏（闽南地方文献、
-红树学人档案、语言文化资料），实现：
-  1. 特藏的数字化整理与语义检索
-  2. 历史文献的**知识图谱构建**
-  3. **AI 辅助特藏展览策划**（虚拟策展）
+三条贯穿全模块的约束：
 
-Why this matters more than the other extensions: the competition repeatedly names the
-library's own special collections (闽南地方文献 / 红树学人档案 / 语言文化) as the thing
-that makes a proposal 嘉庚-specific. Without it the project reads as a generic library
-chatbot that happens to be deployed here.
-
-Design:
-  * Special collections live in their own table *and* their own Chroma collection, so
-    retrieval is scoped and generic FAQ text cannot dilute a 特藏 query.
-  * The knowledge graph is stored relationally as triples. The corpus is small, SQLite
-    is already the only database, and the frontend only needs an adjacency list —
-    a graph database would add an operational dependency for no benefit here.
-  * Triples carry ``source_span`` so every edge is traceable to the original text.
-    Reviewers care about 可溯源, and it also makes hallucinated relations visible.
-
-Blocking by design (embedding + LLM); callers use ``asyncio.to_thread``.
+* 特藏存在**独立的表**和**独立的 Chroma collection**（``special_collections``）里，
+  检索因此被限定在特藏范围内，通用 FAQ 文本不会稀释特藏查询。
+* 知识图谱以三元组关系化存储，每条边带 ``source_span`` 以便溯源到原文；这也让编造
+  出来的关系无处藏身。不引入图数据库：语料规模小、SQLite 已是唯一数据库、前端只
+  需要邻接表，多一个运维依赖没有任何收益。
+* 刻意保持同步阻塞（嵌入 + LLM），调用方用 ``asyncio.to_thread``。
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from dataclasses import dataclass
@@ -37,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import Exhibition, ExhibitionStop, KnowledgeTriple, SpecialCollectionItem
 from app.services.document_service import generate_text
 from app.services.rag_service import RAGService
+from app.utils.json_extract import extract_json_array, extract_json_object
 
 
 logger = logging.getLogger(__name__)
@@ -81,18 +68,14 @@ class Triple:
 
 
 def build_item_text(item: SpecialCollectionItem, *, max_content_chars: int | None = None) -> str:
-    """The text embedded for a special-collection item.
+    """特藏条目送去嵌入的文本。
 
-    Metadata is prefixed rather than appended so the embedding is dominated by the
-    descriptive fields — a query like "红树学人 手稿" should match on the catalogue
-    data even when the body text never repeats those words.
+    元数据**前置**而不是后置，让嵌入向量由著录字段主导：查询「红树学人 手稿」应当
+    命中著录数据，即使正文字面从未出现这些词。
 
-    ``max_content_chars`` truncates the body. The bulk-index path uses it: an imported
-    学人 record's ``content`` is that scholar's **entire paper list**, and embedding tens
-    of thousands of characters per record measured at ~1 record/s through Ollama
-    (an estimated 2.8 hours for 10,417 records). Truncating to the first couple of
-    thousand characters keeps topical matching — a scholar is still findable by their
-    research area — at a fraction of the cost.
+    ``max_content_chars`` 截断正文。批量索引路径会用到它：导入的学人记录 ``content``
+    是该学者的**完整论文列表**，整篇嵌入实测只有 ~1 条/秒（10,417 条约需 2.8 小时）。
+    截到前两千字符仍能保住主题匹配 —— 学者依然能按研究方向被检索到 —— 成本降到零头。
     """
     parts = [f"题名：{item.title}"]
     if item.creator:
@@ -114,18 +97,16 @@ def build_item_text(item: SpecialCollectionItem, *, max_content_chars: int | Non
 
 
 def index_item(item: SpecialCollectionItem, *, chunked: bool = True) -> int:
-    """(Re)index one special-collection item. Returns vectors written.
+    """（重新）索引单个特藏条目，返回写入的向量数。
 
-    ``chunked=False`` embeds the item as a **single** vector. That matters for the
-    bulk-imported 学人 records: their ``content`` is the scholar's full paper list, so
-    chunking produced ~64 vectors each — 10,417 scholars became ~667,000 vectors, which
-    is far too slow to embed through Ollama and is what destabilised the vector store
-    (one 64-vector upsert into a fresh collection left its metadata segment and vector
-    segment out of sync, and the collection became unreadable).
+    ``chunked=False`` 把条目嵌成**单个**向量。批量导入的学人记录必须这样：它们的
+    ``content`` 是完整论文列表，分块会让每条记录产生 ~64 个向量 —— 10,417 位学者变成
+    ~667,000 个向量，既慢到无法通过 Ollama 嵌入，也正是它把向量库写坏的（一次
+    64 向量的 upsert 打进新建集合，就让 metadata segment 与 vector segment 失去同步，
+    整个集合不可读）。
 
-    One vector per scholar is also the right granularity: the search is over *scholars*,
-    not individual papers — per-paper lookup is already served structurally by the
-    knowledge graph.
+    一位学者一个向量也是正确的粒度：检索的对象是**学者**而不是单篇论文，逐篇查询已经
+    由知识图谱结构化地承担了。
     """
     return RAGService.replace_entry_vectors(
         entry_id=item.id,
@@ -146,22 +127,19 @@ async def reindex_items(
     batch_size: int = 200,
     progress=None,
 ) -> dict:
-    """Build vector indexes for special-collection items in bulk.
+    """批量建立特藏条目的向量索引。
 
-    This fills a real gap: imported items arrive with ``is_vectorized=False``, and
-    before this there was **no bulk path** — the only way was re-running the whole
-    import, which re-parses the 9 MB spreadsheet to regenerate rows that are already
-    correct. Knowledge entries and regulations already had ``reindex-all``; 特藏 did not,
-    so the 10,417 imported 学人 items were invisible to semantic search.
+    导入只写 SQLite 行，条目落地时 ``is_vectorized=False``，索引必须由这里显式建立
+    （**不要**靠重跑导入代替：那会重新解析 9 MB 表格，只为再生成一遍本来就正确的行）。
 
-    ``index_item`` goes through ``RAGService.replace_entry_vectors``, which embeds
-    *before* deleting, so a failed embed never removes an item from retrieval.
+    ``index_item`` 走 ``RAGService.replace_entry_vectors``，它在删除旧向量**之前**先算
+    嵌入，所以嵌入失败不会让条目从检索里消失。
 
-    ChromaDB and the embedding call are synchronous, so each item runs in a worker
-    thread — blocking the event loop here would stall every other request.
+    ChromaDB 与嵌入调用都是同步的，所以每条都在工作线程里跑 —— 在这里阻塞事件循环会
+    拖住所有其他请求。
 
-    ``chunked`` defaults to **False** for this bulk path; see ``index_item``. Chunking
-    10,417 scholar records produced ~667,000 vectors and broke the vector store.
+    批量路径固定 ``chunked=False``，理由见 ``index_item``：分块索引 10,417 条学人记录
+    会产生 ~667,000 个向量并把向量库写坏。
     """
     from sqlalchemy import select as _select
 
@@ -182,7 +160,7 @@ async def reindex_items(
         try:
             written = await asyncio.to_thread(index_item, item, chunked=False)
         except Exception as exc:
-            # One bad item must not abort a 10k-row rebuild.
+            # 单条出错不能中断上万行的重建。
             logger.warning("reindex failed for item %s: %s", item.id, exc)
             stats["errors"] += 1
         else:
@@ -204,7 +182,7 @@ async def reindex_items(
 
 
 def retrieve_special(query: str, *, top_k: int = 5) -> list[dict]:
-    """Semantic search within 特藏 only."""
+    """只在特藏范围内做语义检索。"""
     from app.database.chroma import get_or_create_collection
     from app.services.embedding_service import EmbeddingService
 
@@ -269,8 +247,6 @@ _TRIPLE_SYSTEM = (
     "- 最多输出 20 条，优先人物—地点、人物—机构、人物—著作、著作—年代这类关系。\n"
 )
 
-_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.MULTILINE)
-
 # 谓词归一化表。
 #
 # 没有它，LLM 抽取会产生一堆近义谓词，图谱写出来是这样：
@@ -313,10 +289,9 @@ PREDICATE_ALIASES = {
 
 
 def normalize_predicate(predicate: str) -> str:
-    """Map a free-form relation onto the canonical vocabulary.
+    """把自由填写的谓词映射到规范词表。
 
-    Applied on the LLM extraction path only — see ``PREDICATE_ALIASES`` for why the
-    deterministic import is deliberately left alone.
+    只作用于 LLM 抽取路径；为什么不动确定性导入的三元组，见 ``PREDICATE_ALIASES``。
     """
     text = (predicate or "").strip()
     if not text:
@@ -329,23 +304,11 @@ def normalize_predicate(predicate: str) -> str:
 
 
 def _parse_triples(raw: str) -> list[Triple]:
-    """Parse the model's JSON, tolerating code fences and stray prose."""
-    text = _FENCE_RE.sub("", raw or "").strip()
-    if not text:
-        return []
-
-    data = None
+    """解析模型的 JSON，容忍代码围栏与多余散文。"""
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        # Fall back to the first [...] block.
-        start, end = text.find("["), text.rfind("]")
-        if start != -1 and end > start:
-            try:
-                data = json.loads(text[start : end + 1])
-            except json.JSONDecodeError:
-                return []
-    if not isinstance(data, list):
+        data = extract_json_array(raw or "")
+    except ValueError:
+        # 解析不出就当作「本轮没抽到关系」，不阻断其余流程。
         return []
 
     out: list[Triple] = []
@@ -353,7 +316,7 @@ def _parse_triples(raw: str) -> list[Triple]:
         if not isinstance(entry, dict):
             continue
         subject = str(entry.get("subject") or "").strip()
-        # Normalise before the emptiness check: an alias that maps to "" is malformed.
+        # 必须在空值检查**之前**归一化：别名可能映射成 ""，那属于畸形输入。
         predicate = normalize_predicate(str(entry.get("predicate") or ""))
         obj = str(entry.get("object") or "").strip()
         if not (subject and predicate and obj):
@@ -377,7 +340,7 @@ def _parse_triples(raw: str) -> list[Triple]:
 
 
 def extract_triples_for_item(item: SpecialCollectionItem, *, provider: str = "") -> list[Triple]:
-    """Run relation extraction over one item (blocking)."""
+    """对单个条目做关系抽取（同步阻塞）。"""
     body = build_item_text(item)
     if len(body.strip()) < 20:
         return []
@@ -391,10 +354,9 @@ async def rebuild_graph_for_item(
     *,
     provider: str = "",
 ) -> int:
-    """Replace an item's triples. Returns how many are stored.
+    """**替换**某条目的三元组，返回入库条数。
 
-    Replaces rather than appends: re-running extraction would otherwise accumulate
-    near-duplicates and the graph would drift from the text.
+    替换而不是追加：重跑抽取若只追加，会不断堆积近重复边，图谱逐渐偏离原文。
     """
     import asyncio
 
@@ -428,15 +390,14 @@ async def load_graph(
     subject: str | None = None,
     limit: int = 300,
 ) -> dict:
-    """Adjacency data for the knowledge-graph visualisation.
+    """知识图谱可视化所需的邻接数据。
 
-    The graph holds ~403k edges while the API caps a response at 1,000 (default 300) —
-    a browser cannot render more, and "show everything" would be unreadable anyway. The
-    filters are therefore the feature, not a nicety: ``predicate`` narrows to one
-    relation type (发表 / 刊载于 / 任职于 …), and ``subject`` zooms to one entity's
-    ego-network. Both must be pushed into SQL — filtering 403k rows in Python after
-    loading them would repeat the mistake that locked the database during the
-    collection-analysis incident.
+    图谱有 ~403k 条边，而单次响应上限 1000（默认 300）—— 浏览器渲染不了更多，「全量
+    展示」本来也读不出来。所以筛选**才是功能**，不是锦上添花：``predicate`` 收窄到一种
+    关系（发表 / 刊载于 / 任职于 …），``subject`` 聚焦到一个实体的自我网络。
+
+    两者都必须下推到 SQL：先把 40 万行读进 Python 再过滤，就是当年把数据库锁死的
+    馆藏分析事故的重演。
     """
     query = select(KnowledgeTriple)
     if item_id is not None:
@@ -448,7 +409,7 @@ async def load_graph(
     if predicate:
         query = query.where(KnowledgeTriple.predicate == predicate)
     if subject:
-        # Match either endpoint so one query gives the full ego-network.
+        # 主语与宾语两端都匹配，一次查询就拿到完整的自我网络。
         query = query.where((KnowledgeTriple.subject == subject) | (KnowledgeTriple.object == subject))
     query = query.order_by(KnowledgeTriple.id).limit(limit)
 
@@ -526,13 +487,11 @@ async def load_graph(
 
 
 async def normalize_all_predicates(session: AsyncSession) -> dict:
-    """Rewrite non-canonical predicates in place.
+    """就地改写非规范谓词。
 
-    Cheaper and safer than re-extraction: re-running the LLM would cost a call per
-    item and could change the relations themselves, while this only relabels the few
-    rows whose predicate is a synonym. Deterministic rows already use the canonical
-    vocabulary, so `normalize_predicate` leaves them untouched — which matters, since
-    400k imported triples must keep matching the numbers in the docs.
+    比重跑抽取更便宜也更安全：再调一次 LLM 是每条一次计费，还可能改掉关系本身；这里
+    只给少数同义谓词换标签。确定性导入的行本来就是规范词表，``normalize_predicate``
+    会原样留下 —— 这一点很关键，40 万条已入库三元组必须继续与文档里的数字对得上。
     """
     from sqlalchemy import select as _select
 
@@ -571,10 +530,9 @@ async def graph_stats(session: AsyncSession) -> dict:
         )
     ).all()
 
-    # Only *people* may appear here. `subject` also holds paper titles (from the
-    # 刊载于 / 发表日期 edges), so grouping on subject alone surfaced mega-author
-    # papers instead of scholars — the Global Burden of Disease studies carry ~900
-    # co-authors each and completely swamped the list.
+    # 这里只能出现**人**。`subject` 同时也装论文题名（来自 `刊载于` / `发表日期` 边），
+    # 只按 subject 分组会把巨型合作论文顶上来而不是学者 —— 全球疾病负担研究每篇近
+    # 900 位共同作者，会完全淹没榜单。
     top_subjects = (
         await session.execute(
             select(KnowledgeTriple.subject, func.count(KnowledgeTriple.id).label("n"))
@@ -585,8 +543,7 @@ async def graph_stats(session: AsyncSession) -> dict:
         )
     ).all()
 
-    # The graph UI needs this to offer meaningful filters: with 403k edges the user
-    # must narrow by relation type before anything is renderable.
+    # 图谱界面要靠它提供有意义的筛选项：40 万条边，用户必须先按关系类型收窄才画得出来。
     by_predicate = (
         await session.execute(
             select(KnowledgeTriple.predicate, func.count(KnowledgeTriple.id).label("n"))
@@ -656,18 +613,10 @@ def _render_catalogue(items: list[SpecialCollectionItem]) -> str:
 
 
 def _parse_curation(raw: str, valid_ids: set[int]) -> CurationResult | None:
-    text = _FENCE_RE.sub("", raw or "").strip()
-    data = None
     try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        start, end = text.find("{"), text.rfind("}")
-        if start != -1 and end > start:
-            try:
-                data = json.loads(text[start : end + 1])
-            except json.JSONDecodeError:
-                return None
-    if not isinstance(data, dict):
+        data = extract_json_object(raw or "")
+    except ValueError:
+        # 解析不出就返回 None，调用方据此放弃这次策展结果。
         return None
 
     stops: list[dict] = []
@@ -678,7 +627,7 @@ def _parse_curation(raw: str, valid_ids: set[int]) -> CurationResult | None:
             item_id = int(raw_stop.get("item_id"))
         except (TypeError, ValueError):
             continue
-        # Guard against invented ids — the prompt forbids them, but a model can slip.
+        # 挡住编造的 id：提示词已禁止虚构藏品，但模型仍可能失手。
         if item_id not in valid_ids:
             continue
         stops.append(
@@ -707,7 +656,7 @@ async def generate_exhibition(
     provider: str = "",
     user_id: int | None = None,
 ) -> Exhibition | None:
-    """AI 辅助策展：pick items and build a route with a narrative."""
+    """AI 辅助策展：挑选藏品并组织出带叙述的参观动线。"""
     import asyncio
 
     query = select(SpecialCollectionItem)

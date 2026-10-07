@@ -21,7 +21,7 @@ const rendered = computed(() => {
 </template>
 
 <style>
-/* ---- Markdown content styles (unscoped for v-html penetration) ---- */
+/* ---- Markdown 正文样式（不能用 scoped：内容由 v-html 注入）---- */
 .markdown-body {
   line-height: 1.75;
   word-break: break-word;
@@ -67,7 +67,7 @@ const rendered = computed(() => {
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--color-bg);
-  border: 1px solid var(--color-border-light, var(--color-border));
+  border: 1px solid var(--color-border-light);
 }
 
 .markdown-body pre {
@@ -126,7 +126,7 @@ const rendered = computed(() => {
   margin: 0.8em 0;
 }
 
-/* Streaming buffer */
+/* 流式缓冲块 */
 .stream-buffer {
   margin: 0.5em 0;
   padding: 10px 14px;
@@ -140,7 +140,7 @@ const rendered = computed(() => {
   white-space: pre-wrap;
 }
 
-/* Dark mode adjustments */
+/* 暗色主题微调 */
 @media (prefers-color-scheme: dark) {
   .markdown-body pre code,
   .stream-buffer {

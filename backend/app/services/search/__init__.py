@@ -1,12 +1,12 @@
-"""Online search providers.
+"""联网搜索 Provider。
 
-Providers are plain async HTTP clients — no container (SearXNG was previously
-required, which meant Docker just to answer "what's new in sci-fi?").
-Selected with ``SEARCH_PROVIDER``; see ``factory.py``.
+Provider 就是普通的异步 HTTP 客户端，不需要容器
+（早先硬依赖 SearXNG，等于为了回答「最近有什么科幻」也要先跑 Docker）。
+由 ``SEARCH_PROVIDER`` 选择，见 ``factory.py``。
 """
 
-from app.services.search.base import SearchProvider, SearchResult
+from app.services.search.base import SearchProvider, SearchProviderError, SearchResult
 from app.services.search.factory import get_search_provider
 
 
-__all__ = ["SearchProvider", "SearchResult", "get_search_provider"]
+__all__ = ["SearchProvider", "SearchProviderError", "SearchResult", "get_search_provider"]

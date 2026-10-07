@@ -20,6 +20,7 @@ import { ref, watch } from 'vue'
 
 import * as api from '../../api/specialCollection'
 import AppIcon from '../common/AppIcon.vue'
+import BaseModal from '../common/BaseModal.vue'
 import { categoryLabel } from '../../utils/displayLabels'
 
 const props = defineProps({
@@ -92,131 +93,112 @@ const VISIBLE_TRIPLES = 12
 </script>
 
 <template>
-  <div v-if="itemId" class="drawer-mask" @click.self="emit('close')">
-    <aside class="drawer">
+  <BaseModal v-if="itemId" align="right" :title="item?.title || '加载中…'" @close="emit('close')">
+    <template #header>
       <header class="drawer-head">
         <h3>{{ item?.title || '加载中…' }}</h3>
         <button class="icon-btn" title="关闭" @click="emit('close')">
           <AppIcon name="x" :size="16" />
         </button>
       </header>
+    </template>
 
-      <p v-if="error" class="error">{{ error }}</p>
-      <p v-else-if="loading" class="muted pad">加载中…</p>
+    <p v-if="error" class="error">{{ error }}</p>
+    <p v-else-if="loading" class="muted pad">加载中…</p>
 
-      <div v-else-if="item" class="drawer-body">
-        <div class="badges">
-          <span class="badge">{{ typeLabel(item.collection_type) }}</span>
-          <span v-if="item.status" class="badge">{{ item.status }}</span>
-          <span v-if="item.is_vectorized" class="badge ok">已索引</span>
-          <span v-else class="badge warn">未索引（语义检索命中不到）</span>
-        </div>
-
-        <!-- 1) 标识信息 -->
-        <dl class="fields">
-          <template v-if="item.creator">
-            <dt>责任者</dt>
-            <dd>{{ item.creator }}</dd>
-          </template>
-          <template v-if="item.era">
-            <dt>年代</dt>
-            <dd>{{ item.era }}</dd>
-          </template>
-          <template v-if="item.carrier">
-            <dt>载体</dt>
-            <dd>{{ item.carrier }}</dd>
-          </template>
-          <template v-if="item.language">
-            <dt>语种</dt>
-            <dd>{{ item.language }}</dd>
-          </template>
-          <template v-if="item.keywords && item.keywords.length">
-            <dt>关键词</dt>
-            <dd>
-              <span v-for="k in item.keywords" :key="k" class="tag">{{ k }}</span>
-            </dd>
-          </template>
-        </dl>
-
-        <p v-if="item.description" class="desc">{{ item.description }}</p>
-
-        <!-- 2) 关系 -->
-        <section class="block">
-          <h4>
-            <AppIcon name="target" :size="14" /> 抽取出的关系
-            <span class="muted">（{{ triples.length }} 条）</span>
-          </h4>
-          <p v-if="!triples.length" class="muted small">
-            还没有关系。可在「特藏资源」里对该条目执行「重新抽取关系」。
-          </p>
-          <ul v-else class="triples">
-            <li
-              v-for="(t, i) in triples.slice(0, showAllTriples ? triples.length : VISIBLE_TRIPLES)"
-              :key="i"
-            >
-              <span class="triple-head">
-                <b>{{ t.subject }}</b>
-                <em>{{ t.predicate }}</em>
-                <b>{{ t.object }}</b>
-              </span>
-              <span v-if="evidenceOf(t)" class="evidence">依据：{{ evidenceOf(t) }}</span>
-            </li>
-          </ul>
-          <button
-            v-if="triples.length > VISIBLE_TRIPLES"
-            class="btn btn-secondary btn-sm"
-            @click="showAllTriples = !showAllTriples"
-          >
-            {{ showAllTriples ? '收起' : `展开其余 ${triples.length - VISIBLE_TRIPLES} 条` }}
-          </button>
-          <button
-            v-if="item.creator"
-            class="btn btn-secondary btn-sm"
-            @click="emit('focus-in-graph', `person:${item.creator}`)"
-          >
-            <AppIcon name="target" :size="13" /> 在图谱中聚焦 {{ item.creator }}
-          </button>
-        </section>
-
-        <!-- 3) 全文 -->
-        <section class="block">
-          <h4>
-            <AppIcon name="file-text" :size="14" /> 档案全文
-            <span class="muted">（{{ contentLines.length }} 段 / {{ (item.content || '').length }} 字）</span>
-          </h4>
-          <p v-if="!contentLines.length" class="muted small">该条目没有正文。</p>
-          <ol v-else class="content">
-            <li v-for="(line, i) in contentLines" :key="i">{{ line }}</li>
-          </ol>
-        </section>
-
-        <!-- 4) 来源 -->
-        <section v-if="item.source_url" class="block">
-          <h4><AppIcon name="info" :size="14" /> 来源</h4>
-          <a :href="item.source_url" target="_blank" rel="noreferrer">{{ item.source_url }}</a>
-        </section>
+    <div v-else-if="item" class="drawer-body">
+      <div class="badges">
+        <span class="badge">{{ typeLabel(item.collection_type) }}</span>
+        <span v-if="item.status" class="badge">{{ item.status }}</span>
+        <span v-if="item.is_vectorized" class="badge ok">已索引</span>
+        <span v-else class="badge warn">未索引（语义检索命中不到）</span>
       </div>
-    </aside>
-  </div>
+
+      <!-- 1) 标识信息 -->
+      <dl class="fields">
+        <template v-if="item.creator">
+          <dt>责任者</dt>
+          <dd>{{ item.creator }}</dd>
+        </template>
+        <template v-if="item.era">
+          <dt>年代</dt>
+          <dd>{{ item.era }}</dd>
+        </template>
+        <template v-if="item.carrier">
+          <dt>载体</dt>
+          <dd>{{ item.carrier }}</dd>
+        </template>
+        <template v-if="item.language">
+          <dt>语种</dt>
+          <dd>{{ item.language }}</dd>
+        </template>
+        <template v-if="item.keywords && item.keywords.length">
+          <dt>关键词</dt>
+          <dd>
+            <span v-for="k in item.keywords" :key="k" class="tag">{{ k }}</span>
+          </dd>
+        </template>
+      </dl>
+
+      <p v-if="item.description" class="desc">{{ item.description }}</p>
+
+      <!-- 2) 关系 -->
+      <section class="block">
+        <h4>
+          <AppIcon name="target" :size="14" /> 抽取出的关系
+          <span class="muted">（{{ triples.length }} 条）</span>
+        </h4>
+        <p v-if="!triples.length" class="muted small">
+          还没有关系。可在「特藏资源」里对该条目执行「重新抽取关系」。
+        </p>
+        <ul v-else class="triples">
+          <li v-for="(t, i) in triples.slice(0, showAllTriples ? triples.length : VISIBLE_TRIPLES)" :key="i">
+            <span class="triple-head">
+              <b>{{ t.subject }}</b>
+              <em>{{ t.predicate }}</em>
+              <b>{{ t.object }}</b>
+            </span>
+            <span v-if="evidenceOf(t)" class="evidence">依据：{{ evidenceOf(t) }}</span>
+          </li>
+        </ul>
+        <button
+          v-if="triples.length > VISIBLE_TRIPLES"
+          class="btn btn-secondary btn-sm"
+          @click="showAllTriples = !showAllTriples"
+        >
+          {{ showAllTriples ? '收起' : `展开其余 ${triples.length - VISIBLE_TRIPLES} 条` }}
+        </button>
+        <button
+          v-if="item.creator"
+          class="btn btn-secondary btn-sm"
+          @click="emit('focus-in-graph', `person:${item.creator}`)"
+        >
+          <AppIcon name="target" :size="13" /> 在图谱中聚焦 {{ item.creator }}
+        </button>
+      </section>
+
+      <!-- 3) 全文 -->
+      <section class="block">
+        <h4>
+          <AppIcon name="file-text" :size="14" /> 档案全文
+          <span class="muted">（{{ contentLines.length }} 段 / {{ (item.content || '').length }} 字）</span>
+        </h4>
+        <p v-if="!contentLines.length" class="muted small">该条目没有正文。</p>
+        <ol v-else class="content">
+          <li v-for="(line, i) in contentLines" :key="i">{{ line }}</li>
+        </ol>
+      </section>
+
+      <!-- 4) 来源 -->
+      <section v-if="item.source_url" class="block">
+        <h4><AppIcon name="info" :size="14" /> 来源</h4>
+        <a :href="item.source_url" target="_blank" rel="noreferrer">{{ item.source_url }}</a>
+      </section>
+    </div>
+  </BaseModal>
 </template>
 
 <style scoped>
-.drawer-mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  justify-content: flex-end;
-  z-index: 60;
-}
-.drawer {
-  width: min(680px, 100%);
-  height: 100%;
-  background: var(--color-surface);
-  display: flex;
-  flex-direction: column;
-  box-shadow: -4px 0 18px rgba(0, 0, 0, 0.18);
-}
 .drawer-head {
   display: flex;
   align-items: flex-start;
@@ -354,12 +336,7 @@ const VISIBLE_TRIPLES = 12
   word-break: break-all;
   color: var(--color-primary);
 }
-.muted {
-  color: var(--color-text-muted);
-}
-.small {
-  font-size: 12px;
-}
+/* .muted / .small 已提到 style.css（六个文件里的同一份） */
 .pad {
   padding: var(--space-4);
 }

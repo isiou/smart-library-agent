@@ -15,7 +15,7 @@ function closeSidebar() {
   sidebarOpen.value = false
 }
 
-// Close sidebar on route change (mobile)
+// 移动端切路由时收起侧边栏
 watch(() => route.path, closeSidebar)
 </script>
 
@@ -25,7 +25,7 @@ watch(() => route.path, closeSidebar)
     <div v-if="sidebarOpen" class="sidebar-overlay" @click="closeSidebar"></div>
     <div class="main-area">
       <NavBar :sidebar-open="sidebarOpen" @toggle-sidebar="toggleSidebar" />
-      <main class="content">
+      <main class="content" :class="{ 'content--bleed': route.meta.fullBleed }">
         <router-view />
       </main>
     </div>
@@ -53,7 +53,22 @@ watch(() => route.path, closeSidebar)
   margin: 0 auto;
 }
 
-/* Mobile sidebar overlay */
+/* 需要铺满整块的页面（对话页）在路由上声明 `meta.fullBleed`。
+   普通内容页仍受 `--content-max` 约束：正文行长超过一定宽度就难读。
+   对话页是例外 —— 它的可用宽度本身就是产品体验的一部分。 */
+.content--bleed {
+  padding: 0;
+  max-width: none;
+  display: flex;
+  min-height: 0;
+}
+
+.content--bleed > * {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 移动端侧边栏遮罩 */
 .sidebar-overlay {
   display: none;
 }
@@ -69,7 +84,7 @@ watch(() => route.path, closeSidebar)
   }
 }
 
-/* Push main content when sidebar is visible on desktop */
+/* 桌面端侧边栏常驻，主内容区让出它的宽度 */
 @media (min-width: 1024px) {
   .main-area {
     margin-left: var(--sidebar-width);

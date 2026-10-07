@@ -28,6 +28,10 @@ _KIND_LABELS = {
     "timeout_rate": "使用纪律",
     "room_utilization": "研讨室利用",
     "gate_flow": "到馆频次",
+    # docstring 里列出了 `exam_prep`，映射表却漏了它，于是模型按文档筛选出来的
+    # 那条结论会渲染成英文 key「[exam_prep]」。这条正是备考专区的依据
+    # （63.5% 的备考学生登记过不止一次），不该以未翻译的形式出现在回答里。
+    "exam_prep": "备考群体",
 }
 
 
@@ -47,7 +51,10 @@ async def space_utilization(kind: str = "") -> str:
     try:
         async with async_session() as session:
             counts = await svc.overview_counts(session)
-            drafts = await svc.analyze_space_usage(session, persist=True)
+            # `persist=False`：`analyze_space_usage(persist=True)` 会先
+            # `delete(SpaceInsight)` 再重写整张表，而那是显式入口
+            # `POST /api/v1/space/refresh` 的职责。工具只读地算一份快照。
+            drafts = await svc.analyze_space_usage(session, persist=False)
     except Exception as exc:
         logger.exception("space analysis failed")
         return f"空间分析失败：{exc}"

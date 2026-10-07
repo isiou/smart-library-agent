@@ -124,8 +124,10 @@ async def search(
     )
 
     counts = await _triple_counts(session, [r.id for r in rows])
+    # 传模型对象而不是 `.model_dump()` 的 dict：dict 会绕过 response_model 校验，
+    # 使检索接口与详情接口对同一实体的校验强度不一致。
     return SpecialCollectionSearchOut(
-        items=[_to_out(r, counts.get(r.id, 0)).model_dump() for r in rows],
+        items=[_to_out(r, counts.get(r.id, 0)) for r in rows],
         total=total,
         page=page,
     )
@@ -404,8 +406,8 @@ async def update_item(
         for field_name in ("title", "creator", "content")
     )
     if graph_source_changed:
-        # Existing relations cite the old source text. Remove them in the same
-        # transaction as the edit so the graph cannot present stale evidence.
+        # 已有的关系引用的是旧原文。在同一个事务里连它们一起删掉，
+        # 图谱才不会继续展示过期的依据。
         await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id))
     for field_name, value in updates.items():
         setattr(item, field_name, value)
@@ -441,8 +443,7 @@ async def delete_item(
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    # Vectors first: a failure here must not leave the row deleted with orphaned
-    # vectors still answering queries.
+    # 先删向量：这里失败不能变成「行已删、孤儿向量还在应答查询」。
     try:
         await asyncio.to_thread(scs.RAGService.delete_entry_vectors, item_id, scs.SPECIAL_COLLECTION_CHROMA)
     except Exception as exc:

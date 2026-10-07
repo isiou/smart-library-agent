@@ -70,17 +70,17 @@ _AUTHOR_SPLIT_RE = re.compile(r"[;；]")
 
 
 def parse_authors(raw: str) -> list[str]:
-    """Split a semicolon-delimited author list.
+    """按分号切分作者列表。
 
-    Format is ``"Guo, W. D.; Yang, L. Y.; Hong, H. S."`` — note the comma inside
-    each name, so the separator must be ``;`` only.
+    格式是 ``"Guo, W. D.; Yang, L. Y.; Hong, H. S."`` —— 注意每个名字内部也有逗号，
+    所以分隔符只能是 ``;``。
     """
     if not raw:
         return []
     out: list[str] = []
     for part in _AUTHOR_SPLIT_RE.split(raw):
         name = part.strip().rstrip(".").strip()
-        # Drop obvious noise rather than creating junk graph nodes.
+        # 明显的噪声直接丢掉，不要拿它去建图谱节点。
         if not name or len(name) > 60:
             continue
         out.append(name)
@@ -88,23 +88,22 @@ def parse_authors(raw: str) -> list[str]:
 
 
 def parse_affiliations(raw: str) -> list[str]:
-    """Extract **institution** names from an affiliation string.
+    """从作者单位字符串里提取**机构**名。
 
-    Returns the text *following* each ``[...]`` block, reduced to the leading
-    organisation name (everything before the first comma). This is trap #1 above:
-    the bracketed part holds author names, not institutions.
+    取每个 ``[...]`` 块**之后**的文本，并截到首个逗号为止的机构名。这就是上面的陷阱 1：
+    方括号里装的是作者名，不是机构。
     """
     if not raw:
         return []
 
     out: list[str] = []
     for match in _AFFILIATION_RE.finditer(raw):
-        # "Xiamen Univ, State Key Lab..., Xiamen 361005, China" -> "Xiamen Univ"
+        # 形如 "Xiamen Univ, State Key Lab..., Xiamen 361005, China" -> 取 "Xiamen Univ"
         org = match.group(1).strip()
         if not org:
             continue
         org = org.split(",")[0].strip().rstrip(".").strip()
-        # Guard against a bracketed author list being picked up as an org.
+        # 防止把方括号里的作者名单当成机构收进来。
         if not org or len(org) > 80 or len(org) < 2:
             continue
         if org not in out:
@@ -113,10 +112,9 @@ def parse_affiliations(raw: str) -> list[str]:
 
 
 def normalize_author(name: str) -> str:
-    """Canonical form used as the idempotency key.
+    """用作幂等键的规范形式。
 
-    Case- and punctuation-insensitive so "Lin, Boqiang" and "LIN, BOQIANG" do not
-    become two scholars.
+    忽略大小写与标点，避免 "Lin, Boqiang" 与 "LIN, BOQIANG" 变成两位学者。
     """
     return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", (name or "").lower())
 
@@ -126,7 +124,7 @@ def external_key_for(author: str) -> str:
 
 
 def parse_year(raw: str) -> str:
-    """First four digits of a date-ish string, else ''."""
+    """取类日期字符串的前四位数字，取不到返回 ''。"""
     match = re.match(r"\s*(\d{4})", raw or "")
     return match.group(1) if match else ""
 
@@ -148,7 +146,7 @@ class Paper:
 
 @dataclass
 class Scholar:
-    """One 学人 and the papers attributed to them."""
+    """一位学人及其名下的论文。"""
 
     display_name: str
     papers: list[Paper] = field(default_factory=list)
@@ -179,10 +177,9 @@ class Scholar:
 
 
 def build_content(scholar: Scholar, *, limit: int = 200) -> str:
-    """Render a scholar's paper list as the item body.
+    """把学者的论文列表渲染成条目正文。
 
-    Capped because a handful of authors have >700 papers; the body is for
-    display and chunked embedding, not for exhaustive storage.
+    有上限：少数作者有 700 篇以上论文；正文是给展示与嵌入用的，不做穷尽存储。
     """
     lines = []
     for paper in scholar.papers[:limit]:
@@ -213,17 +210,16 @@ def build_description(scholar: Scholar) -> str:
 
 
 def build_triples(scholar: Scholar) -> list[dict[str, Any]]:
-    """Generate graph triples **from the structured columns** (no LLM).
+    """**从结构化列**生成图谱三元组（不调用 LLM）。
 
-    Relations emitted:
+    产出的关系：
 
     * ``学人 —任职于→ 机构``      (person → org)
     * ``学人 —发表→ 论文``        (person → work)
     * ``论文 —刊载于→ 期刊``      (work → work)
     * ``论文 —发表日期→ 年份``    (work → time)
 
-    ``source_span`` records the raw field value so every edge is traceable to the
-    source row rather than to a model's recollection.
+    ``source_span`` 记录的是原始字段值，所以每条边都溯源到源数据行，而不是模型的回忆。
     """
     triples: list[dict[str, Any]] = []
     me = scholar.display_name
@@ -299,11 +295,10 @@ SCHOLAR_COLUMNS = {
 
 
 def _cell(row: tuple, index: dict[str, int], key: str) -> str:
-    """Read one logical column out of a raw xlsx row.
+    """从一行原始 xlsx 里读出某个逻辑列。
 
-    A module-level helper rather than a closure defined inside the read loop: a
-    closure captures ``row``/``index`` by reference and would only work because it
-    happens to be called before the next iteration rebinds them (ruff B023).
+    刻意做成模块级函数，而不是在读循环内部定义闭包：闭包按引用捕获 ``row`` / ``index``，
+    它「能用」只是因为恰好在下一轮重新绑定之前被调用（ruff B023）。
     """
     pos = index.get(SCHOLAR_COLUMNS[key])
     if pos is None or pos >= len(row) or row[pos] is None:
@@ -312,7 +307,7 @@ def _cell(row: tuple, index: dict[str, int], key: str) -> str:
 
 
 def iter_scholar_rows(path, *, limit: int | None = None) -> Iterator[Paper]:
-    """Stream ``Paper`` records out of the 学者库 workbook."""
+    """从学者库工作簿里流式产出 ``Paper`` 记录。"""
     from openpyxl import load_workbook
 
     workbook = load_workbook(path, read_only=True, data_only=True)
@@ -350,11 +345,10 @@ def iter_scholar_rows(path, *, limit: int | None = None) -> Iterator[Paper]:
 
 
 def group_by_scholar(papers: Iterable[Paper], *, min_papers: int) -> list[Scholar]:
-    """Group papers by author, keeping only authors above ``min_papers``.
+    """按作者聚合论文，只保留论文数达到 ``min_papers`` 的作者。
 
-    Most of the 114k author strings are one-off co-authors; a 学人档案 is only
-    meaningful for people with a sustained publication record, and the cap also
-    keeps the knowledge graph readable.
+    11.4 万个作者字符串里绝大多数是一次性合作者；学人档案只对持续发表的人有意义，
+    这个下限同时也让知识图谱保持可读。
     """
     index: dict[str, Scholar] = {}
     for paper in papers:
@@ -405,28 +399,23 @@ async def import_scholars(
     embed: bool = False,
     progress=None,
 ) -> ImportStats:
-    """Upsert scholars as 特藏 items and rebuild their triples.
+    """把学者 upsert 成特藏条目并重建其三元组。
 
-    Idempotent: matching is by ``source_url`` external key. Triples are replaced
-    per item, so re-running never accumulates near-duplicates.
+    幂等：以 ``source_url`` 外部键匹配。三元组按条目整体替换，所以重跑不会堆积近似重复。
 
-    **One session per batch, deliberately.** An earlier version kept a single
-    session for the whole run and committed every 500 scholars. That failed on the
-    first commit boundary with ``sqlite3.OperationalError: unable to open database
-    file``: a ~15k-row transaction needs SQLite temp storage, which is unavailable
-    when the OS temp directory is unwritable, and the error misleadingly blames the
-    database file. Bounded transactions also keep the identity map from growing to
-    300k objects, and release the connection between batches.
+    **每批一个 session 是刻意的。** 旧版整轮共用一个 session、每 500 位学者 commit 一次，
+    结果在第一个 commit 边界就报 ``sqlite3.OperationalError: unable to open database
+    file``：约 1.5 万行的事务需要 SQLite 临时存储，而本机 OS 临时目录不可写，报错信息
+    还误导性地指向数据库文件。有界事务同时避免了 identity map 涨到 30 万个对象，并在
+    批次之间释放连接。
 
-    ``session_factory`` is an ``async_sessionmaker`` (passed in rather than imported
-    so tests can supply their own).
+    ``session_factory`` 做成参数传入（而不是在这里 import），方便测试注入自己的。
     """
     stats = ImportStats(scholars=len(scholars))
     if not scholars:
         return stats
 
-    # Existing external keys, fetched once as plain strings — holding every ORM
-    # object for the whole run is what we are avoiding.
+    # 已存在的外部键一次取完，且只取字符串 —— 整轮持有全部 ORM 对象正是要避开的事。
     async with session_factory() as session:
         known = set(
             (
@@ -496,7 +485,7 @@ async def import_scholars(
                             setattr(item, field_name, value)
                         stats.updated += 1
 
-                    # Replace the item's graph edges wholesale.
+                    # 整体替换该条目的图谱边。
                     await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id))
                     triples = build_triples(scholar)
                     for triple in triples:
@@ -508,7 +497,11 @@ async def import_scholars(
 
                         from app.services.special_collection_service import index_item
 
-                        written = await asyncio.to_thread(index_item, item)
+                        # **必须 `chunked=False`。** 学人条目的 content 是完整论文列表，
+                        # 分块后每位学者约 64 个向量：既慢到约 1 条/秒，又会让新集合的
+                        # metadata segment 与 vector segment 失去同步，整个集合变成不可读。
+                        # 与 `reindex_items(chunked=False)` 走同一条安全路径。
+                        written = await asyncio.to_thread(index_item, item, chunked=False)
                         item.is_vectorized = written > 0
                         stats.embedded += 1 if written else 0
 

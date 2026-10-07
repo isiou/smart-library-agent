@@ -1,3 +1,10 @@
+/**
+ * 馆藏分析（Tier 2.7）与馆员人格 / 生命周期（Tier 1.3、1.4）接口。
+ *
+ * 聚合分析在整张 books 表上做，且会写库，所以读缓存与重算是两个函数：
+ * 页面加载只读快照，重算必须由按钮显式触发。端点背后是 `insights.py`、
+ * `persona.py`。
+ */
 import client from './client'
 
 // ---- Tier 2.7 馆藏管理智能体 ----
@@ -26,11 +33,6 @@ export async function refreshCollection(kind = '') {
   return data
 }
 
-export async function getSummary() {
-  const { data } = await client.get('/insights/collection/summary')
-  return data
-}
-
 export async function getThresholds() {
   const { data } = await client.get('/insights/thresholds')
   return data
@@ -45,10 +47,5 @@ export async function listPersonas() {
 
 export async function getMyLifecycle() {
   const { data } = await client.get('/persona/lifecycle')
-  return data
-}
-
-export async function listStages() {
-  const { data } = await client.get('/persona/lifecycle/stages')
   return data
 }

@@ -318,13 +318,6 @@ onMounted(async () => {
   margin: 0;
   font-size: var(--text-sm);
 }
-.panel {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-5);
-  margin-bottom: var(--space-4);
-  background: var(--color-surface);
-}
 .panel h2 {
   margin: 0 0 var(--space-3);
   font-size: var(--text-lg);
@@ -338,7 +331,7 @@ onMounted(async () => {
 .chip {
   padding: 2px var(--space-3);
   border-radius: 999px;
-  background: var(--color-bg-subtle, #eef2ff);
+  background: var(--color-bg-subtle);
   color: var(--color-primary);
   font-size: var(--text-sm);
 }
@@ -408,7 +401,7 @@ onMounted(async () => {
 .graph {
   width: 100%;
   height: auto;
-  background: var(--color-bg-subtle, #fafafa);
+  background: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
 }
@@ -424,18 +417,6 @@ onMounted(async () => {
   font-size: 10px;
   fill: var(--color-text);
 }
-.btn {
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-primary);
-  background: var(--color-primary);
-  color: #fff;
-  cursor: pointer;
-}
-.btn.ghost {
-  background: transparent;
-  color: var(--color-primary);
-}
 .alert {
   padding: var(--space-3);
   border-radius: var(--radius-md);
@@ -448,12 +429,6 @@ onMounted(async () => {
   background: #fffbeb;
   border-color: #fde68a;
   color: #92400e;
-}
-.muted {
-  color: var(--color-text-muted);
-}
-.small {
-  font-size: var(--text-sm);
 }
 @media (max-width: 800px) {
   .peer-list li {

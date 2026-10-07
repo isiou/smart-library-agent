@@ -1,3 +1,5 @@
+"""借阅端点：当前登录用户的借阅记录。"""
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession

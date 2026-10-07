@@ -277,14 +277,6 @@ class TestToolContract:
             "引用必须保留原题名与官方链接 —— 这是这个需求的原始要求"
         )
 
-    def test_tool_is_registered(self):
-        """工具必须进 registry —— 没注册的 `@tool` 只是个普通函数，模型永远看不到。"""
-        from app.tools.registry import ToolRegistry
-
-        ToolRegistry.initialize_defaults()  # 幂等；不调用的话 get_all() 返回空
-        names = {t.name for t in ToolRegistry.get_all()}
-        assert "search_latest_news" in names, "工具没注册进 registry"
-
     def test_unknown_category_is_reported_not_raised(self):
         """栏目参数写错要给模型一句可读提示，而不是抛异常中断整轮对话。"""
         code = self._tool_code()

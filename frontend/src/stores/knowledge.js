@@ -1,6 +1,13 @@
+/**
+ * 知识库管理页的状态。
+ *
+ * 列表请求做了并发去重：翻页与筛选会连续触发 `fetchEntries`，重复的同一份参数
+ * 复用进行中的 Promise，避免后到的响应覆盖先到的结果。
+ */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import * as knowledgeApi from '../api/knowledge'
+import { extractErrorMessage } from '../api/client'
 
 export const useKnowledgeStore = defineStore('knowledge', () => {
   const entries = ref([])
@@ -10,7 +17,6 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   let _pendingRequest = null
 
   async function fetchEntries(params = {}) {
-    // Deduplicate concurrent requests — reuse in-flight promise
     const key = JSON.stringify(params)
     if (_pendingRequest && _pendingRequest.key === key) return _pendingRequest.promise
     loading.value = true
@@ -22,7 +28,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
       entries.value = result.items
       total.value = result.total
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message
+      error.value = extractErrorMessage(e)
     } finally {
       loading.value = false
       if (_pendingRequest?.promise === promise) _pendingRequest = null

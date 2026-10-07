@@ -1,3 +1,5 @@
+"""基于 SQLAlchemy 的 LangGraph 长期记忆 Store 及其用户记忆辅助函数。"""
+
 from __future__ import annotations
 
 import logging
@@ -52,14 +54,14 @@ def _matches_query_filter(value: dict[str, Any] | None, query_filter: dict[str, 
 
 
 class LibraryMemoryStore(BaseStore):
-    """SQLAlchemy-backed LangGraph Store for cross-session long-term memory.
+    """基于 SQLAlchemy 的 LangGraph Store，承载跨会话的长期记忆。
 
-    Namespace convention:
-      ("users", "{user_id}", "profile")      -> user profile summary
-      ("users", "{user_id}", "preferences")  -> preference tags with weights
-      ("users", "{user_id}", "borrowing")    -> borrowing history summary
-      ("users", "{user_id}", "interests")    -> extracted interests from chat
-      ("users", "{user_id}", "context")      -> user-saved persistent context
+    命名空间约定：
+      ("users", "{user_id}", "profile")      -> 用户画像摘要
+      ("users", "{user_id}", "preferences")  -> 带权重的偏好标签
+      ("users", "{user_id}", "borrowing")    -> 借阅历史摘要
+      ("users", "{user_id}", "interests")    -> 从对话中抽取的兴趣
+      ("users", "{user_id}", "context")      -> 用户自行保存的持久上下文
     """
 
     async def aput(
@@ -122,7 +124,7 @@ class LibraryMemoryStore(BaseStore):
 
         ns_str = _namespace_to_str(namespace)
         async with async_session() as session:
-            # Handle preferences namespace specially — aggregate from tags table
+            # preferences 命名空间特殊处理 —— 从标签表现算。
             if len(namespace) >= 3 and namespace[2] == "preferences":
                 return await self._aget_preferences(session, user_id, key)
 
@@ -232,7 +234,7 @@ class LibraryMemoryStore(BaseStore):
         limit: int = 100,
         offset: int = 0,
     ) -> list[tuple[str, ...]]:
-        """List child namespaces under a given prefix."""
+        """列出给定前缀下的子命名空间。"""
         ns_str = _namespace_to_str(prefix)
         async with async_session() as session:
             stmt = select(UserMemoryEntry.namespace.distinct())
@@ -254,9 +256,9 @@ class LibraryMemoryStore(BaseStore):
             return namespaces[offset : offset + limit]
 
 
-# Helper functions for chat router to manage memory
+# 供 chat 路由管理记忆的辅助函数
 async def upsert_preference_tag(user_id: int, tag: str, source: str = "chat", delta: int = 1):
-    """Increment a preference tag's weight, or create it."""
+    """偏好标签的权重自增，不存在则新建。"""
     from sqlalchemy.exc import IntegrityError
 
     async with async_session() as session:
@@ -277,7 +279,7 @@ async def upsert_preference_tag(user_id: int, tag: str, source: str = "chat", de
             await session.commit()
         except IntegrityError:
             await session.rollback()
-            # Another request created the same tag concurrently — update instead
+            # 另一个请求并发建了同一个标签 —— 改成累加。
             async with async_session() as retry_session:
                 retry_result = await retry_session.execute(
                     select(UserPreferenceTag).where(
@@ -292,7 +294,7 @@ async def upsert_preference_tag(user_id: int, tag: str, source: str = "chat", de
 
 
 async def get_user_profile_text(user_id: int) -> str:
-    """Build a natural-language profile summary string from user data."""
+    """按用户数据拼出自然语言的画像摘要字符串。"""
     from app.database.models import Book, BorrowingRecord, User
 
     async with async_session() as session:
@@ -314,7 +316,7 @@ async def get_user_profile_text(user_id: int) -> str:
         if interests:
             parts.append(f"兴趣: {', '.join(interests)}")
 
-        # Preference tags with weights
+        # 带权重的偏好标签
         tag_result = await session.execute(
             select(UserPreferenceTag)
             .where(UserPreferenceTag.user_id == user_id)
@@ -326,7 +328,7 @@ async def get_user_profile_text(user_id: int) -> str:
             tag_str = ", ".join(f"{t.tag}" for t in tags)
             parts.append(f"偏好标签: {tag_str}")
 
-        # Borrowing history categories
+        # 借阅历史的类目分布
         borrow_result = await session.execute(
             select(Book.category, func.count(Book.id).label("cnt"))
             .join(BorrowingRecord, BorrowingRecord.book_id == Book.id)
@@ -343,7 +345,7 @@ async def get_user_profile_text(user_id: int) -> str:
 
 
 async def reset_user_memory(user_id: int):
-    """Delete all long-term memory for a user."""
+    """删除某用户的全部长期记忆。"""
     async with async_session() as session:
         await session.execute(delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id))
         await session.execute(delete(UserMemoryEntry).where(UserMemoryEntry.user_id == user_id))

@@ -80,7 +80,7 @@ _PROMPTS = {
 
 
 async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, int]:
-    """Gather real holdings facts for a title, plus its borrow count."""
+    """取该题名的真实馆藏事实，外加它的借阅次数。"""
     result = await session.execute(select(Book).where(Book.title.ilike(f"%{book_title.strip()}%")).limit(1))
     book = result.scalar_one_or_none()
     if book is None:
@@ -135,7 +135,7 @@ async def run_generate(
     provider: str = "",
     extra: str = "",
 ) -> PromotionResult:
-    """Generate one promotion artefact grounded in real holdings data."""
+    """基于真实馆藏数据生成一份推广产物。"""
     import asyncio
 
     kind = (kind or KIND_REVIEW).strip().lower()

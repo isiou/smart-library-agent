@@ -25,13 +25,13 @@ const query = ref('')
 const category = ref('')
 const selectedReg = ref(null)
 
-// Form state
+// 表单状态
 const showForm = ref(false)
 const editingReg = ref(null)
 const formError = ref('')
 const formSaving = ref(false)
 
-// Delete confirm state
+// 重建索引与删除确认状态
 const reindexing = ref(false)
 const showDeleteConfirm = ref(false)
 const deletingReg = ref(null)
@@ -95,7 +95,7 @@ function showReindexAllNotice(result) {
   }
 }
 
-// --- Admin: Form handlers ---
+// --- 管理员：表单处理 ---
 
 function openNewForm() {
   editingReg.value = null
@@ -254,7 +254,7 @@ async function handleReindexOne(reg) {
       </div>
     </div>
 
-    <!-- Detail modal -->
+    <!-- 详情弹窗 -->
     <teleport to="body">
       <div v-if="selectedReg" class="modal-overlay" @click.self="selectedReg = null">
         <div class="modal-panel" style="max-width: 700px">
@@ -285,7 +285,7 @@ async function handleReindexOne(reg) {
       </div>
     </teleport>
 
-    <!-- Modals -->
+    <!-- 弹窗 -->
     <AdminFormModal
       :show="showForm"
       :title="editingReg ? '编辑规章' : '新建规章'"
@@ -330,7 +330,7 @@ async function handleReindexOne(reg) {
   gap: var(--space-3);
 }
 
-/* Cards — identical to KnowledgeManageView */
+/* 卡片外壳。与 KnowledgeManageView 的卡片长得像，但**不共用样式**，改一边不会同步另一边。 */
 .reg-card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -378,7 +378,7 @@ async function handleReindexOne(reg) {
   flex-shrink: 0;
 }
 
-/* Hover-reveal actions */
+/* 悬停才显示的操作 */
 .card-actions {
   display: flex;
   gap: 2px;

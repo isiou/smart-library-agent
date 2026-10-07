@@ -81,7 +81,9 @@ watch(() => [route.params.collection, route.params.id], loadSource)
           <span v-if="entry.category">{{ categoryLabel(entry.category) }}</span>
           <span v-if="entry.source">{{ sourceLabel(entry.source) }}</span>
           <span v-if="entry.effective_date">生效日期：{{ entry.effective_date }}</span>
-          <span v-if="entry.published_at">发布日期：{{ new Date(entry.published_at).toLocaleDateString('zh-CN') }}</span>
+          <span v-if="entry.published_at"
+            >发布日期：{{ new Date(entry.published_at).toLocaleDateString('zh-CN') }}</span
+          >
           <span v-if="entry.creator">{{ entry.creator }}</span>
         </div>
         <div class="source-content">
@@ -103,18 +105,98 @@ watch(() => [route.params.collection, route.params.id], loadSource)
 </template>
 
 <style scoped>
-.source-page { min-height: calc(100vh - var(--navbar-height)); padding: 24px; background: var(--color-bg); }
-.source-page-header { display: flex; align-items: center; gap: 16px; max-width: 960px; margin: 0 auto 18px; color: var(--color-text-muted); font-size: var(--text-sm); }
-.back-button { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); cursor: pointer; }
-.back-button:hover { border-color: var(--color-primary); color: var(--color-primary); }
-.source-card { max-width: 960px; min-height: 240px; margin: 0 auto; padding: clamp(20px, 4vw, 40px); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-sm); }
-.source-kicker { color: var(--color-primary); font-size: var(--text-sm); font-weight: 600; }
-.source-card h1 { margin: 10px 0 12px; color: var(--color-text); font-size: clamp(22px, 3vw, 30px); }
-.source-metadata { display: flex; flex-wrap: wrap; gap: 8px; color: var(--color-text-muted); font-size: var(--text-xs); }
-.source-metadata span { padding: 4px 9px; border-radius: var(--radius-full); background: var(--color-bg); }
-.source-content { margin-top: 26px; color: var(--color-text); line-height: 1.8; overflow-wrap: anywhere; }
-.source-state { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 200px; color: var(--color-text-muted); }
-.source-error { color: var(--color-error); }
-.original-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 24px; color: var(--color-primary); font-size: var(--text-sm); }
-@media (max-width: 640px) { .source-page { padding: 14px; } .source-page-header { gap: 10px; } }
+.source-page {
+  min-height: calc(100vh - var(--navbar-height));
+  padding: 24px;
+  background: var(--color-bg);
+}
+.source-page-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 960px;
+  margin: 0 auto 18px;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.back-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.back-button:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.source-card {
+  max-width: 960px;
+  min-height: 240px;
+  margin: 0 auto;
+  padding: clamp(20px, 4vw, 40px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+.source-kicker {
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.source-card h1 {
+  margin: 10px 0 12px;
+  color: var(--color-text);
+  font-size: clamp(22px, 3vw, 30px);
+}
+.source-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.source-metadata span {
+  padding: 4px 9px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg);
+}
+.source-content {
+  margin-top: 26px;
+  color: var(--color-text);
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.source-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 200px;
+  color: var(--color-text-muted);
+}
+.source-error {
+  color: var(--color-error);
+}
+.original-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 24px;
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+}
+@media (max-width: 640px) {
+  .source-page {
+    padding: 14px;
+  }
+  .source-page-header {
+    gap: 10px;
+  }
+}
 </style>

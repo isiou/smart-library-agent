@@ -1,23 +1,25 @@
+"""文本分块：按中文问答、列表与章节边界切分文档，供向量化使用。"""
+
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.config import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE
 
 
-# Separators ordered by priority — Q&A and list boundaries split before sentence boundaries.
-# This preserves Q&A pairs and numbered items as coherent units.
+# 分隔符按优先级排列：问答与列表边界先于句子边界切分，这样一组问答或一个编号条目
+# 不会被拆散成孤立片段。
 SEPARATORS = [
-    # FAQ / Q&A patterns (highest priority)
-    r"\n\d+[\.\、\)）]\s",  # "1. ", "2、", "3）"
-    r"\n[一二三四五六七八九十]+[、．.]\s",  # "一、", "二."
-    r"\n[（\(]\d+[）\)]\s",  # "（1）", "(2)"
-    r"\nQ\d*[：:]\s",  # "Q1:", "Q："
-    r"\nA\d*[：:]\s",  # "A1:", "A："
-    r"\n问[：:]\s",  # "问："
-    r"\n答[：:]\s",  # "答："
-    # Section headers
+    # FAQ / 问答边界（优先级最高）
+    r"\n\d+[\.\、\)）]\s",  # 匹配 "1. " / "2、" / "3）"
+    r"\n[一二三四五六七八九十]+[、．.]\s",  # 匹配 "一、" / "二."
+    r"\n[（\(]\d+[）\)]\s",  # 匹配 "（1）" / "(2)"
+    r"\nQ\d*[：:]\s",  # 匹配 "Q1:" / "Q："
+    r"\nA\d*[：:]\s",  # 匹配 "A1:" / "A："
+    r"\n问[：:]\s",  # 匹配 "问："
+    r"\n答[：:]\s",  # 匹配 "答："
+    # 章节标题
     r"\n第[一二三四五六七八九十\d]+[章节条款][：:\s]",
     r"\n[一二三四五六七八九十]+[、,，]\s",
-    # Standard separators
+    # 通用分隔符
     "\n\n",
     "\n",
     "。",

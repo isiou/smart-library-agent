@@ -1,16 +1,12 @@
-"""
-Pull required models for the AI Library system.
+"""拉取本系统运行所需的模型。
 
-Ollama models are pulled via `ollama pull`.
-Reranker model is downloaded from HuggingFace (mirror via HF_ENDPOINT).
+Ollama 模型走 `ollama pull`；重排模型从 HuggingFace 下载（可用 HF_ENDPOINT 走镜像）。
+嵌入模型始终需要（嵌入始终在本地跑），对话模型只在 LLM_PROVIDER=ollama 时需要。
 
-The embedding model is always needed (embeddings stay local). The chat model is
-only needed when LLM_PROVIDER=ollama.
-
-Usage:
-    python pull_models.py                 # embedding + reranker
-    python pull_models.py --all-models    # also the local chat model
-    python pull_models.py --reranker-only # just the reranker
+用法：
+    python pull_models.py                 # 嵌入 + 重排
+    python pull_models.py --all-models    # 连本地对话模型一起
+    python pull_models.py --reranker-only # 只下重排
 """
 
 import argparse
@@ -37,8 +33,8 @@ def pull_ollama(model: str) -> bool:
             errors="replace",
         )
     except FileNotFoundError:
-        # The `ollama` CLI is not installed/on PATH. Previously this crashed the
-        # whole script with an unhandled traceback before the reranker step.
+        # `ollama` CLI 没装或不在 PATH 上。旧版会在这里抛未捕获的 traceback 崩掉整个
+        # 脚本，连重排那一步都跑不到。
         print("FAILED")
         print(
             "    `ollama` CLI not found on PATH. Install Ollama "
@@ -62,10 +58,9 @@ def pull_ollama(model: str) -> bool:
 
 
 def ensure_reranker() -> bool:
-    """Download/load the reranker via RerankerService.
+    """通过 RerankerService 下载/加载重排模型。
 
-    That service owns the HF_ENDPOINT / HF_HOME handling, so the download behaves
-    identically here and at application startup.
+    HF_ENDPOINT / HF_HOME 的处理归那个服务所有，所以这里的下载行为与应用启动时完全一致。
     """
     where = HF_ENDPOINT or "huggingface.co (default)"
     print(f"  Downloading {RERANKER_MODEL} from {where} ...", end=" ", flush=True)
@@ -92,9 +87,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # The embedding model is always required — embeddings stay local regardless of
-    # which chat provider is configured. The chat model is only needed when the
-    # local provider is selected.
+    # 嵌入模型始终必需 —— 无论配置了哪个对话 provider，嵌入都在本地跑。
+    # 对话模型只在选中本地 provider 时才需要。
     ollama_models = [EMBEDDING_MODEL]
     if args.reranker_only:
         ollama_models = []

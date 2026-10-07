@@ -1,4 +1,4 @@
-"""Per-request context propagated into agent tool execution."""
+"""请求级上下文，随 ContextVar 传入 Agent 工具的执行过程。"""
 
 from __future__ import annotations
 
@@ -9,18 +9,15 @@ current_user_id: contextvars.ContextVar[int | None] = contextvars.ContextVar("cu
 
 
 class SourcesCollector:
-    """Collects RAG citations for one chat request.
+    """收集单次对话请求的 RAG 引用。
 
-    Tools can only return a string to the model, so there is no channel to hand
-    structured citations (entry id, title, score) back to the HTTP handler from
-    inside a tool. Instead the handler puts a collector in a ContextVar and the
-    retrieval tool appends to it.
+    工具只能向模型返回字符串，没有别的通道把结构化引用（条目 id、标题、分数）
+    交回 HTTP 处理器；因此由处理器把一个收集器放进 ContextVar，检索工具往里追加。
 
-    Why this works across the agent's task boundaries: ``contextvars`` are copied
-    into child tasks, and the copy holds *references* to the same objects. So
-    mutating the collector from inside the agent's task is visible to the handler
-    that created it — even though reassigning the ContextVar itself would not be.
-    (``current_user_id`` relies on the same propagation, in the other direction.)
+    为什么能跨 Agent 的任务边界生效：``contextvars`` 会被**复制**进子任务，而副本
+    持有的是同一批对象的**引用**。所以在 Agent 任务里改收集器，创建它的处理器能看到；
+    反过来，给 ContextVar 本身重新赋值是看不到的。
+    （``current_user_id`` 走同一条传播路径，只是方向相反。）
     """
 
     __slots__ = ("_items", "_seen")
@@ -30,10 +27,9 @@ class SourcesCollector:
         self._seen: set[tuple] = set()
 
     def add(self, sources: list[dict]) -> None:
-        """Merge newly retrieved citations, de-duplicating and renumbering.
+        """合并新检索到的引用，去重并重新编号。
 
-        The agent may call the retrieval tool more than once in one turn; the
-        user should see one clean, consistently numbered list.
+        一轮里 Agent 可能多次调用检索工具，而用户应该只看到一份编号连续的清单。
         """
         for source in sources:
             key = (
@@ -52,7 +48,7 @@ class SourcesCollector:
 
     @property
     def items(self) -> list[dict]:
-        """A copy, so callers cannot mutate the collector's state by accident."""
+        """返回副本，避免调用方无意间改到收集器内部状态。"""
         return [dict(item) for item in self._items]
 
     def __len__(self) -> int:
@@ -65,5 +61,5 @@ current_sources: contextvars.ContextVar[SourcesCollector | None] = contextvars.C
 
 
 def get_sources_collector() -> SourcesCollector | None:
-    """Return the active collector, if this request created one."""
+    """返回本次请求的收集器；不是对话请求则为 None。"""
     return current_sources.get()

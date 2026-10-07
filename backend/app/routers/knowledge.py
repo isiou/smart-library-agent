@@ -1,3 +1,5 @@
+"""知识库端点：条目的增删改查、PDF 上传处理流水线与向量重建。"""
+
 import asyncio
 import contextlib
 import logging
@@ -34,15 +36,15 @@ router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
 
 
 # ============================================================
-# CRUD endpoints
+# 条目增删改查
 # ============================================================
 
 
 @router.get("")
 async def list_entries(
-    # Bounded: without these, `size=-1` reached SQLAlchemy as `LIMIT -1`, which
-    # SQLite treats as "no limit" and returned the whole table (every row carrying
-    # the full PDF/WeChat `content`). Sibling endpoints were already bounded.
+    # 必须有上界：否则 `size=-1` 会以 `LIMIT -1` 传到 SQLAlchemy，而 SQLite 把
+    # 它当成「不限量」，整张表连同每行的 PDF/公众号全文 `content` 一起返回。
+    # 同类端点早已加上界，这里曾经没有。
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=100),
     q: str = "",
@@ -106,8 +108,8 @@ async def create_entry(
         content=body.content,
         category=body.category,
         source=body.source,
-        # Record the vector format up front so a later reindex does not have to
-        # guess (entries created here used to default to 0 = legacy chunked).
+        # 建条目时就把向量格式写清楚，后续重建索引不必猜
+        # （这里创建的条目曾经默认 0 = 旧的分块格式）。
         vectorization_version=VECTORIZATION_VERSION_CURRENT,
     )
     session.add(entry)
@@ -117,14 +119,14 @@ async def create_entry(
     try:
         written = await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
-        # Creation succeeded, indexing did not. Say so honestly instead of
-        # reporting is_vectorized=True with no vectors.
+        # 条目建好了，索引没建成。如实报告，不能在没有向量的情况下报
+        # is_vectorized=True。
         logger.warning("Vectorization failed for entry %s: %s", entry.id, e)
         entry.is_vectorized = False
         await session.commit()
-        # The commit expires the instance (updated_at is maintained by the DB),
-        # so re-load it before serialising — otherwise pydantic triggers a lazy
-        # load outside the async greenlet and raises MissingGreenlet.
+        # `updated_at` 由库里的 `onupdate=func.now()` 维护，提交后 SQLAlchemy 无法
+        # 预知该值，属性因此过期；序列化前重新加载，否则 pydantic 会在 async
+        # greenlet 之外触发懒加载并抛 MissingGreenlet。
         await session.refresh(entry)
         return KnowledgeEntryResponse.model_validate(entry)
 
@@ -157,9 +159,8 @@ async def update_entry(
     await session.refresh(entry)
 
     try:
-        # replace_entry_vectors embeds before deleting, so a failure here keeps
-        # the previously indexed vectors rather than silently removing the entry
-        # from search while the API returned 200.
+        # replace_entry_vectors 先算嵌入再删旧向量，所以这里失败时原有向量分毫未动，
+        # 不会出现「条目从检索中消失，而 API 返回 200」。
         written = await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
         entry.is_vectorized = False
@@ -199,7 +200,7 @@ async def delete_entry(
 
 
 # ============================================================
-# PDF upload — unified pipeline
+# PDF 上传 —— 统一流水线
 # ============================================================
 
 
@@ -212,17 +213,16 @@ async def upload_pdf(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """Upload a PDF and process it in the background.
+    """上传 PDF 并转入后台处理。
 
-    ``refine_provider`` defaults to the server-side ``REFINE_PROVIDER`` setting;
-    the DeepSeek API key is read from the environment, never from the request.
+    ``refine_provider`` 默认取服务端的 ``REFINE_PROVIDER``；DeepSeek API key 只从
+    环境变量读，绝不从请求里取。
     """
-    # --- Validate ---
+    # --- 校验 ---
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
 
-    # Read in chunks so an oversized upload is rejected early instead of being
-    # fully buffered into memory first.
+    # 分块读取：超限的上传要尽早拒绝，而不是先整个读进内存。
     max_bytes = MAX_UPLOAD_SIZE_MB * 1024 * 1024
     chunks: list[bytes] = []
     total = 0
@@ -236,12 +236,11 @@ async def upload_pdf(
     if not content.startswith(b"%PDF-"):
         raise HTTPException(status_code=400, detail="File does not appear to be a valid PDF")
 
-    # --- Save file ---
+    # --- 保存文件 ---
     import aiofiles
 
-    # Sanitise the client-supplied name: it is stored in `title` and used in the
-    # on-disk filename. os.path.basename already defeats traversal, but strip
-    # control characters and cap the length too.
+    # 清洗客户端传来的文件名：它既写进 `title`，也用于磁盘上的文件名。
+    # os.path.basename 已经能挡住目录穿越，这里再剥掉控制字符并限制长度。
     raw_name = os.path.basename(file.filename or "upload.pdf")
     raw_name = re.sub(r"[\x00-\x1f\x7f]", "", raw_name)[:120]
     safe_filename = f"{uuid.uuid4().hex}_{raw_name}"
@@ -249,12 +248,10 @@ async def upload_pdf(
     async with aiofiles.open(file_path, "wb") as f:
         await f.write(content)
 
-    # --- Create placeholder entry + launch the background task ---
-    # From here on, any failure must clean up BOTH the saved file and the
-    # placeholder row. Previously nothing did: a failure between the write above
-    # and the task launch leaked the upload and left a permanent
-    # status='processing' row that the client could never address (it never
-    # received the entry_id).
+    # --- 建占位条目 + 启动后台任务 ---
+    # 从这里开始，任何失败都要同时清理保存的文件与占位行。此前两者都不清理：
+    # 在上面这次写入与任务启动之间出错，会漏下已上传的文件，并留下一条永远
+    # status='processing' 的行 —— 客户端拿不到 entry_id，也就永远查不到它。
     from app.main import track_background_task
 
     title = raw_name.replace(".pdf", "")
@@ -285,9 +282,8 @@ async def upload_pdf(
             )
         )
     except Exception as e:
-        # Roll back the half-applied upload: drop the saved file and the
-        # placeholder row so nothing is leaked and no unreachable
-        # status='processing' entry is left behind.
+        # 回滚这次只做了一半的上传：删掉已保存的文件与占位行，
+        # 既不漏文件，也不留下查不到的 status='processing' 条目。
         with contextlib.suppress(OSError):
             os.remove(file_path)
         if entry_id is not None:
@@ -321,7 +317,7 @@ async def get_pdf_status(
 
 
 # ============================================================
-# Background PDF processing — unified 5-step pipeline
+# 后台 PDF 处理 —— 统一的五步流水线
 # ============================================================
 
 
@@ -333,10 +329,9 @@ async def _process_pdf_task(
     refine: bool,
     refine_provider: str,
 ):
-    """Unified PDF pipeline: extract → clean → refine → parse → embed.
+    """统一的 PDF 流水线：提取 → 清洗 → 整理 → 解析 → 嵌入。
 
-    No chunking. Each knowledge entry gets one vector.
-    On failure, marks the placeholder entry with status="failed".
+    不分块，每条知识条目对应一个向量。失败时把占位条目标为 status="failed"。
     """
     from app.database.models import KnowledgeEntry
     from app.database.session import async_session as bg_session_factory
@@ -344,24 +339,24 @@ async def _process_pdf_task(
     refine_provider = refine_provider or REFINE_PROVIDER
 
     try:
-        # Step 1: Extract text from PDF
+        # 步骤 1：从 PDF 提取文本
         raw_text = await asyncio.to_thread(DocumentService.extract_text_from_pdf, file_path)
         logger.info("Step 1: extracted %d chars from PDF", len(raw_text))
 
-        # Step 2: Clean text
+        # 步骤 2：清洗文本
         cleaned_text = await asyncio.to_thread(DocumentService.clean_text, raw_text)
         logger.info("Step 2: cleaned text (%d → %d chars)", len(raw_text), len(cleaned_text))
 
         if not refine:
-            # No refinement: store cleaned text as a single entry with one vector.
+            # 不整理：清洗后的文本作为一个条目、一个向量入库。
             async with bg_session_factory() as bg_session:
                 result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
                 entry = result.scalar_one_or_none()
                 if entry:
                     entry.content = cleaned_text
                     entry.vectorization_version = VECTORIZATION_VERSION_CURRENT
-                    # Commit BEFORE embedding: holding the SQLite write lock across
-                    # an Ollama round-trip blocks every other writer.
+                    # 先提交再嵌入：把 SQLite 写锁跨在一次 Ollama 往返上，
+                    # 会阻塞所有其他写者。
                     await bg_session.commit()
 
             try:
@@ -388,7 +383,7 @@ async def _process_pdf_task(
             logger.info("PDF %s processed (no refine): 1 entry, %d vector(s)", entry_id, written)
             return
 
-        # Step 3: AI Refine (full text, no chunking)
+        # 步骤 3：AI 整理（全文，不分块）
         refined_text = await asyncio.to_thread(
             DocumentService.refine_document,
             cleaned_text,
@@ -401,25 +396,23 @@ async def _process_pdf_task(
             refine_provider,
         )
 
-        # Step 4: Parse into structured entries
+        # 步骤 4：解析成结构化条目
         entries = await asyncio.to_thread(
             DocumentService.parse_document_to_entries,
             refined_text,
             refine_provider,
         )
         if not entries:
-            # Fallback: treat the entire refined text as one entry
+            # 兜底：把整理后的全文当作一个条目
             entries = [{"title": title, "content": refined_text}]
         logger.info("Step 4: parsed %d entries", len(entries))
 
-        # Step 5: write every row FIRST, then embed with no transaction open.
+        # 步骤 5：先把所有行写完，再在没有打开事务的情况下嵌入。
         #
-        # This loop used to flush and embed alternately inside a single open write
-        # transaction, so the SQLite write lock was held across every Ollama
-        # round-trip. A PDF yielding N entries held the lock for N network calls,
-        # and any concurrent writer (e.g. another user sending a chat message)
-        # failed with "database is locked" — measured at ~5.5s against the default
-        # 5s busy timeout.
+        # 这个循环曾经在同一个打开的写事务里交替 flush 和嵌入，于是 SQLite 写锁被
+        # 跨在每一次 Ollama 往返上：一个产出 N 条目的 PDF 会把锁按住 N 次网络调用，
+        # 任何并发写入（例如另一个用户发一条对话消息）都报 "database is locked" ——
+        # 实测约 5.5 秒，已经超过默认的 5 秒 busy timeout。
         targets: list[tuple[int, str, str]] = []
         async with bg_session_factory() as bg_session:
             result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
@@ -427,7 +420,7 @@ async def _process_pdf_task(
 
             for i, ed in enumerate(entries):
                 if i == 0 and placeholder is not None:
-                    # Reuse the placeholder for the first entry.
+                    # 第一条复用占位条目。
                     placeholder.title = ed["title"]
                     placeholder.content = ed["content"]
                     placeholder.category = category
@@ -449,10 +442,10 @@ async def _process_pdf_task(
                 await bg_session.flush()
                 targets.append((target_entry.id, ed["title"], ed["content"]))
 
-            # Release the write lock before any embedding starts.
+            # 在任何嵌入开始之前释放写锁。
             await bg_session.commit()
 
-        # Embed each entry outside a transaction, then record the result briefly.
+        # 逐条在事务之外嵌入，只短暂回写结果。
         embedded = 0
         for target_id, target_title, target_content in targets:
             try:
@@ -475,7 +468,7 @@ async def _process_pdf_task(
             async with bg_session_factory() as bg_session:
                 row = await bg_session.get(KnowledgeEntry, target_id)
                 if row is not None:
-                    # Honest: an entry whose embed failed is not "vectorized".
+                    # 如实记录：嵌入失败的条目不叫「已向量化」。
                     row.is_vectorized = written > 0
                     await bg_session.commit()
 
@@ -496,7 +489,7 @@ async def _process_pdf_task(
                 placeholder.content = "处理失败：请重新上传或联系管理员检查日志。"
                 await bg_session.commit()
     finally:
-        # Clean up uploaded file
+        # 清理已上传的文件
         import contextlib
 
         with contextlib.suppress(OSError):
@@ -504,7 +497,7 @@ async def _process_pdf_task(
 
 
 # ============================================================
-# WeChat import
+# 公众号导入
 # ============================================================
 
 
@@ -543,9 +536,8 @@ async def import_wechat(
     await session.refresh(entry)
 
     try:
-        # Embed BEFORE reporting success. Previously the row was committed first
-        # and the embed call was unguarded, so a failure returned 500 while the
-        # entry stayed visible in the knowledge list permanently unindexed.
+        # 先嵌入再报成功。此前是先提交行、嵌入不设保护，于是嵌入失败会返回 500，
+        # 而条目仍留在知识库列表里、永远没有索引。
         written = await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
         entry.is_vectorized = False
@@ -567,7 +559,7 @@ async def import_wechat(
 
 
 # ============================================================
-# Reindex endpoints
+# 重建索引端点
 # ============================================================
 
 
@@ -605,16 +597,13 @@ async def reindex_all(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """Rebuild the whole knowledge collection.
+    """重建整个知识 collection。
 
-    Each entry is rebuilt through ``replace_entry_vectors``, which embeds *before*
-    deleting that entry's old vectors. The collection is no longer cleared up
-    front, so a failing embedding backend can no longer wipe the entire index and
-    still return 200.
+    每条都走 ``replace_entry_vectors``，它**先算嵌入再删该条目的旧向量**。集合不再
+    在开头被清空，所以嵌入后端故障时既不会毁掉整个索引，也不可能照样返回 200。
 
-    A non-2xx status is returned when nothing could be indexed; a partial success
-    returns 200 with an explicit ``failed`` count and per-entry errors, so a caller
-    cannot mistake it for a clean run.
+    一条都索引不了时返回非 2xx；部分成功返回 200，但带上明确的 ``failed`` 计数与逐条
+    错误，调用方不会把它误当成一次干净的重建。
     """
     result = await session.execute(select(KnowledgeEntry))
     entries = result.scalars().all()
@@ -658,27 +647,25 @@ async def reindex_all(
 
 
 # ============================================================
-# Internal: vectorize a single entry (old + new format)
+# 内部：向量化单条条目（新旧两种格式）
 # ============================================================
 
 
 def _vectorize_entry(entry: KnowledgeEntry, *, upgrade: bool = False) -> int:
-    """(Re)index one entry. Returns the number of vectors written.
+    """（重新）索引一条条目，返回写入的向量数。
 
-    Returns 0 when there is nothing to index (empty content), so callers can tell
-    "skipped" apart from "indexed" instead of reporting success for both — the
-    previous version returned None and every caller then set
-    ``is_vectorized = True`` regardless.
+    无可索引内容（正文为空）时返回 0，调用方才能把「跳过」与「已索引」分开 ——
+    而不是两者都报成功：旧版本返回 None，于是每个调用方都无条件把
+    ``is_vectorized`` 置为 True。
 
-    ``upgrade=True`` forces the current single-vector format and records it on the
-    entry; the version is written here (not by the caller afterwards) so a row can
-    never claim a format its vectors do not have.
+    ``upgrade=True`` 强制使用当前的单向量格式并记到条目上；版本号在这里写入
+    （不是由调用方事后补写），这样一行永远不会声称自己是它并非的格式。
 
-    Embedding happens inside :meth:`RAGService.replace_entry_vectors`, which
-    computes embeddings before deleting, so a failure leaves the old index intact.
+    嵌入发生在 :meth:`RAGService.replace_entry_vectors` 内部，它先算嵌入再删除，
+    因此失败时旧索引保持完整。
     """
     version = VECTORIZATION_VERSION_CURRENT if upgrade else getattr(entry, "vectorization_version", 0)
-    # Version 0 rows hold legacy chunked vectors; version 1+ is one vector per entry.
+    # 版本 0 的行存的是遗留的分块向量；版本 1 及以上是每条一个向量。
     chunked = version < VECTORIZATION_VERSION_CURRENT
 
     written = RAGService.replace_entry_vectors(

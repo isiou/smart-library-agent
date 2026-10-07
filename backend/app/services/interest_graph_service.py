@@ -1,19 +1,13 @@
 """兴趣图谱与学习社群匹配（Tier 1.2）。
 
-赛题方向「（四）1 AI 驱动的学习社群构建」要求：兴趣图谱与社群智能匹配、学术沙龙与
-读书会的智能策划、协作学习的 AI 撮合。
+素材本来就在库里、只是没被这样用过：``UserPreferenceTag(tag, weight, source)``、每位
+读者的借阅历史（可推出主题类目）与历史推荐关键词。本服务用**现有的** ``bge-m3``
+嵌入把它们变成每人的兴趣向量 —— 不新增模型、不新增向量库、不新增依赖。
 
-The raw material was already in the database and completely unused for this purpose:
-``UserPreferenceTag(tag, weight, source)``, each reader's borrowing history (which
-yields subject categories) and their past recommendation keywords. This service turns
-those into a per-reader interest vector with the *existing* ``bge-m3`` embedding model
-— no new model, no new vector store, no new dependency.
+全模块同步（嵌入服务本身就是同步设计），端点通过 ``asyncio.to_thread`` 调用。
 
-Everything here is synchronous (it calls the embedding service, which is synchronous by
-design); routers invoke it through ``asyncio.to_thread``.
-
-Similarity is plain cosine over 1024-dim vectors. The corpus is tens of readers, so a
-hand-written loop is faster than the import risk of pulling in numpy/scipy here.
+相似度是 1024 维向量上的普通余弦。语料只有几十位读者，手写循环比为这点计算引入
+numpy/scipy 更划算。
 """
 
 from __future__ import annotations
@@ -39,13 +33,13 @@ from app.services.embedding_service import EmbeddingService
 
 logger = logging.getLogger(__name__)
 
-# A theme needs at least this many interested readers before it becomes a community.
+# 一个主题至少要有这么多位感兴趣的读者，才够格成为一个社群。
 MIN_COMMUNITY_SIZE = 2
-# Minimum cosine similarity for a reader to be considered part of a community.
+# 读者被算作社群成员所需的最小余弦相似度。
 MIN_AFFINITY = 0.35
-# Maximum communities kept (largest first) so the graph stays readable.
+# 最多保留这么多个社群（按人数降序），以免图谱挤得看不清。
 MAX_COMMUNITIES = 8
-# Top interest terms per reader used to build the profile text.
+# 构建画像文本时每位读者取用的兴趣词上限。
 MAX_TERMS_PER_USER = 12
 
 
@@ -68,7 +62,7 @@ class InterestProfile:
 
     @property
     def terms(self) -> list[str]:
-        """Ordered, de-duplicated interest terms with tags weighted first."""
+        """有序、去重的兴趣词，标签排在借阅类目与关注词之前。"""
         seen: list[str] = []
         for term in [*self.tags, *self.categories, *self.keywords]:
             if term and term not in seen:
@@ -76,12 +70,10 @@ class InterestProfile:
         return seen[:MAX_TERMS_PER_USER]
 
     def profile_text(self) -> str:
-        """The text that actually gets embedded.
+        """真正送去嵌入的文本。
 
-        Labelled ('偏好:' / '借阅类目:') rather than a bare bag of words, so the
-        embedding separates intent (what they like) from behaviour (what they read).
-        Department/major are included because subject interest correlates strongly
-        with them in a university library.
+        带标签（'偏好:' / '借阅类目:'）而不是一串裸词，让嵌入把意图（喜欢什么）与行为
+        （读了什么）分开。带上院系/专业是因为在高校图书馆里学科兴趣与两者高度相关。
         """
         parts: list[str] = []
         if self.department:
@@ -140,7 +132,7 @@ class Community:
 
 
 def cosine(a: list[float], b: list[float]) -> float:
-    """Cosine similarity; 0.0 when either vector is degenerate."""
+    """余弦相似度；任一向量退化时返回 0.0。"""
     if not a or not b or len(a) != len(b):
         return 0.0
     dot = na = nb = 0.0
@@ -168,12 +160,12 @@ def _centroid(vectors: list[list[float]]) -> list[float] | None:
 
 
 # ============================================================
-# Profile construction
+# 画像构建
 # ============================================================
 
 
 async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[InterestProfile]:
-    """Build an interest profile per reader from tags, borrowing and past searches."""
+    """按标签、借阅历史与历史检索为每位读者构建兴趣画像。"""
     users = (await session.execute(select(User))).scalars().all()
     if not users:
         return []
@@ -208,7 +200,7 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
     for user in users:
         user_tags = sorted(tags.get(user.id, []), key=lambda kv: kv[1], reverse=True)
         user_cats = [c for c, _ in categories.get(user.id, Counter()).most_common(6)]
-        # De-duplicate keywords while keeping first-seen order.
+        # 关键词去重，并保持首次出现的顺序。
         seen: set[str] = set()
         user_kw: list[str] = []
         for kw in keywords.get(user.id, []):
@@ -233,8 +225,8 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
     if embed:
         texts = [p.profile_text() for p in profiles]
         try:
-            # bge-m3 embedding is synchronous and can take seconds per batch, so it
-            # must not run on the event loop (same rule as ChromaDB access).
+            # bge-m3 嵌入是同步的，一批可能耗时数秒，绝不能跑在事件循环上
+            # （与访问 ChromaDB 同一条规则）。
             embedder = EmbeddingService.get_instance()
 
             def _embed() -> list[list[float]]:
@@ -243,19 +235,19 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
             vectors = await asyncio.to_thread(_embed)
             for profile, vector in zip(profiles, vectors, strict=False):
                 profile.vector = vector
-        except Exception as exc:  # embedding backend down: degrade to term overlap
+        except Exception as exc:  # 嵌入后端不可用：降级为兴趣词重合度
             logger.warning("Interest embedding unavailable, falling back to term overlap: %s", exc)
 
     return profiles
 
 
 # ============================================================
-# Matching
+# 匹配
 # ============================================================
 
 
 def term_overlap(a: InterestProfile, b: InterestProfile) -> float:
-    """Jaccard-ish fallback similarity when embeddings are unavailable."""
+    """嵌入不可用时的兜底相似度（类 Jaccard）。"""
     ta, tb = set(a.terms), set(b.terms)
     if not ta or not tb:
         return 0.0
@@ -274,7 +266,7 @@ def match_peers(
     *,
     limit: int = 5,
 ) -> list[dict]:
-    """学习伙伴撮合：readers most similar to ``me``, with the reasons why."""
+    """学习伙伴撮合：返回与 ``me`` 最相似的读者，并给出理由。"""
     scored: list[tuple[float, InterestProfile]] = []
     for other in others:
         if other.user_id == me.user_id:
@@ -307,13 +299,11 @@ def build_communities(
     min_affinity: float = MIN_AFFINITY,
     max_communities: int = MAX_COMMUNITIES,
 ) -> list[Community]:
-    """Cluster readers into interest communities.
+    """把读者聚成兴趣社群。
 
-    Deliberately explainable rather than a black-box clustering: every community is
-    anchored on a concrete, *nameable* theme (a tag or borrowing category shared by
-    at least ``min_size`` readers), and membership is decided by cosine similarity to
-    that theme's centroid. A competition demo needs to justify each group, which
-    k-means with an arbitrary k cannot do.
+    刻意做成**可解释**的，而不是黑箱聚类：每个社群都锚在一个具体、**叫得出名字**的主题
+    上（被至少 ``min_size`` 位读者共同拥有的标签或借阅类目），成员资格由与该主题质心的
+    余弦相似度决定。参赛演示需要为每个群体给出说法，k-means 那种任意 k 做不到这一点。
     """
     counts: Counter = Counter()
     for profile in profiles:
@@ -334,7 +324,7 @@ def build_communities(
         for profile in interested:
             affinity = cosine(profile.vector, centroid) if profile.vector and centroid else 0.0
             if not profile.vector:
-                # No embedding: accept on term evidence alone, flagged as such.
+                # 没有嵌入向量时只凭兴趣词证据接纳，并据此标记。
                 affinity = 1.0 / max(len(profile.terms), 1)
             if affinity >= min_affinity:
                 members.append((profile.user_id, affinity))
@@ -363,11 +353,10 @@ def build_communities(
 
 
 def build_graph(profiles: list[InterestProfile], communities: list[Community]) -> dict:
-    """Adjacency data for the frontend force-directed interest graph.
+    """前端力导向兴趣图谱所需的邻接数据。
 
-    Nodes are readers and interest themes; edges are 'reader → has interest' and
-    'reader ↔ reader' (above a similarity floor) so the graph shows both the themes
-    and the actual peer connections.
+    节点是读者与兴趣主题；边是「读者 → 有兴趣」与「读者 ↔ 读者」（相似度高于下限），
+    于是图谱既看得出主题，也看得出真实的同伴连接。
     """
     member_of = {uid: community.theme for community in communities for uid, _ in community.members}
     theme_nodes: Counter = Counter()

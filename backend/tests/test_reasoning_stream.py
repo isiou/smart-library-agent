@@ -1,0 +1,63 @@
+"""流式分片的文本抽取：回答与思考必须分开。
+
+守一条底线：**思考内容绝不能混进回答**。混进去的表现不是报错，而是用户看到
+一段「我先想想……好，答案是……」的奇怪回答；而漏抽思考的表现是「深度思考」
+开着却什么都不显示。两个方向都静默，所以两侧都要断言。
+
+`_extract_text` / `_extract_reasoning` 都是纯函数，不需要模型也不需要数据库。
+"""
+
+from __future__ import annotations
+
+from langchain_core.messages import AIMessage
+
+from app.services.agent_service import _extract_reasoning, _extract_text
+
+
+def _chunk(*, content=None, reasoning: str | None = None) -> AIMessage:
+    kwargs = {"reasoning_content": reasoning} if reasoning is not None else {}
+    return AIMessage(content=content if content is not None else "", additional_kwargs=kwargs)
+
+
+class TestExtractReasoning:
+    def test_reads_reasoning_from_additional_kwargs(self):
+        """DeepSeek 的思考走 `additional_kwargs["reasoning_content"]`。"""
+        assert _extract_reasoning(_chunk(reasoning="先看题目")) == "先看题目"
+
+    def test_reads_reasoning_content_block(self):
+        """开了 output_version 的客户端会把思考放进 content 的内容块。"""
+        chunk = _chunk(content=[{"type": "reasoning", "text": "块里的推理"}])
+        assert _extract_reasoning(chunk) == "块里的推理"
+
+    def test_reads_thinking_content_block(self):
+        chunk = _chunk(content=[{"type": "thinking", "text": "另一种块名"}])
+        assert _extract_reasoning(chunk) == "另一种块名"
+
+    def test_plain_chunk_has_no_reasoning(self):
+        assert _extract_reasoning(_chunk(content="普通回答")) == ""
+
+    def test_text_blocks_are_not_mistaken_for_reasoning(self):
+        chunk = _chunk(content=[{"type": "text", "text": "正文"}])
+        assert _extract_reasoning(chunk) == ""
+
+    def test_empty_reasoning_is_ignored(self):
+        assert _extract_reasoning(_chunk(reasoning="")) == ""
+
+
+class TestExtractText:
+    def test_reads_plain_string_content(self):
+        assert _extract_text(_chunk(content="你好")) == "你好"
+
+    def test_reads_text_blocks(self):
+        chunk = _chunk(content=[{"type": "text", "text": "一"}, "二"])
+        assert _extract_text(chunk) == "一二"
+
+    def test_reasoning_never_leaks_into_the_answer(self):
+        """两个函数在同一个分片上必须各取各的 —— 这是「思考不混进回答」的唯一保障。"""
+        chunk = _chunk(content="答案", reasoning="内心独白")
+        assert _extract_text(chunk) == "答案"
+        assert _extract_reasoning(chunk) == "内心独白"
+
+    def test_reasoning_block_is_skipped(self):
+        chunk = _chunk(content=[{"type": "reasoning", "text": "推理"}])
+        assert _extract_text(chunk) == ""

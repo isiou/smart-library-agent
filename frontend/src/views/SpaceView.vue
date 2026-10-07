@@ -29,7 +29,7 @@ const TABS = [
 
 const SEVERITY_LABEL = { high: '需关注', medium: '建议改进', info: '参考' }
 
-/** Run a call, surfacing failures instead of silently showing empty state. */
+/** 统一包装接口调用：失败时给出原因，而不是静默显示一片空状态。 */
 async function guard(fn) {
   try {
     return await fn()
@@ -70,7 +70,7 @@ async function recompute() {
   loading.value = false
 }
 
-/** Percentage of the largest bar, so every bar chart scales without a library. */
+/** 相对该组最大值的百分比宽度：不引图表库也能让所有柱按同一比例缩放。 */
 function barWidth(value, series) {
   const max = Math.max(...(series || []).map((i) => i.count), 1)
   return `${Math.max((value / max) * 100, 1.5)}%`
@@ -147,7 +147,14 @@ onMounted(load)
     </nav>
 
     <!-- ---------------- 空间洞察 ---------------- -->
-    <section v-if="activeTab === 'insights'" class="panel">
+    <section v-if="activeTab === 'insights'" class="panel-stack">
+      <!-- AI 解读置顶：先给结论与建议，下面的确定性洞察与阈值是它的数据依据。 -->
+      <AiInsightPanel
+        scope="space"
+        :can-generate="auth.isAdmin"
+        hint="尚未生成空间解读。管理员可点右上角按钮，让 AI 基于本页的空间数据写一段分析与建议。"
+      />
+
       <p v-if="!insights?.items?.length" class="empty">暂无空间洞察。</p>
       <article v-for="item in insights?.items || []" :key="item.kind" class="insight">
         <div class="insight-head">
@@ -171,17 +178,10 @@ onMounted(load)
           <li>预约未到预警：≥ {{ (thresholds.release_rate_alert * 100).toFixed(0) }}%</li>
         </ul>
       </div>
-
-      <!-- AI 解读放在确定性洞察之后：事实在上、观点在下，对照清晰 -->
-      <AiInsightPanel
-        scope="space"
-        :can-generate="auth.isAdmin"
-        hint="尚未生成空间解读。管理员可点右上角按钮，让 AI 基于上面的数据写一段分析与建议。"
-      />
     </section>
 
     <!-- ---------------- 座位使用 ---------------- -->
-    <section v-else-if="activeTab === 'seats'" class="panel">
+    <section v-else-if="activeTab === 'seats'" class="panel-stack">
       <p v-if="!seatTotal" class="empty">暂无座位预约数据。</p>
       <template v-else>
         <div class="grid">
@@ -226,7 +226,7 @@ onMounted(load)
     </section>
 
     <!-- ---------------- 研讨室 ---------------- -->
-    <section v-else-if="activeTab === 'rooms'" class="panel">
+    <section v-else-if="activeTab === 'rooms'" class="panel-stack">
       <p v-if="!rooms?.rooms?.length" class="empty">暂无研讨室预约数据。</p>
       <template v-else>
         <table class="tbl">
@@ -265,7 +265,7 @@ onMounted(load)
     </section>
 
     <!-- ---------------- 门禁人流 ---------------- -->
-    <section v-else class="panel">
+    <section v-else class="panel-stack">
       <p v-if="!gate?.by_hour?.length" class="empty">暂无门禁数据。</p>
       <template v-else>
         <div class="card">
@@ -443,7 +443,7 @@ onMounted(load)
   border-bottom-color: var(--color-primary);
   font-weight: 600;
 }
-.panel {
+.panel-stack {
   display: flex;
   flex-direction: column;
   gap: 14px;

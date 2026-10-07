@@ -74,10 +74,10 @@ def _year_from(text: str, fallback: int) -> int:
 
 
 def parse_datetime_hint(text: str, *, today: datetime | None = None) -> datetime | None:
-    """Best-effort extraction of the first plausible activity datetime.
+    """尽力抽取第一个看起来像活动时间的日期时间。
 
-    Returns ``None`` rather than guessing when nothing matches — an empty field is
-    recoverable by the admin, a wrong date is not (it reaches students looking certain).
+    匹配不上时返回 ``None`` 而不猜一个：空字段管理员还能补，错的日期不能 —— 它会以
+    「确定」的样子送到学生面前。
     """
     if not text:
         return None
@@ -169,7 +169,7 @@ def guess_kind(title: str, text: str = "") -> str:
 
 
 def extract_activity_fields(article: dict, *, today: datetime | None = None) -> dict:
-    """Turn a scraped article into Activity columns + a review flag list."""
+    """把抓取到的文章转成 Activity 字段 + 待核对字段清单。"""
     title = (article.get("title") or "").strip() or "未命名活动"
     content = article.get("content") or ""
     blob = f"{title}\n{content}"
@@ -208,7 +208,7 @@ def extract_activity_fields(article: dict, *, today: datetime | None = None) -> 
 
 
 def _apply_when(stmt, when: str, now: datetime):
-    """upcoming / ongoing / past — 「最近的活动」靠这几个筛选成立。
+    """upcoming / ongoing / past 三种筛选 —— 「最近的活动」靠它们成立。
 
     关于 `end_at` 为空：**不能当作「永远进行中」**。早先写成
     ``end_at IS NULL OR end_at >= now``，于是 2020 年那条没有结束时间的活动
@@ -300,9 +300,19 @@ async def create_activity(session: AsyncSession, data: dict, *, user: User | Non
 
 
 async def update_activity(session: AsyncSession, activity: Activity, data: dict) -> Activity:
+    """按 `data` 更新一条活动。
+
+    **必须在这里校验时间顺序，schema 校验不到。** Pydantic 的 `end_after_start`
+    只能看到本次请求载荷：只传 `end_at` 时它无法与**库里已有的** `start_at`
+    比较。而「进行中 / 往期」两个筛选靠 `coalesce(end_at, start_at + 1 天)`
+    划分，`end_at < start_at` 会让一条活动同时落进 upcoming 与 past、
+    且永远不在 ongoing。
+    """
     for key, value in data.items():
         if hasattr(Activity, key):
             setattr(activity, key, value)
+    if activity.start_at and activity.end_at and activity.end_at < activity.start_at:
+        raise ValueError("end_at 不能早于 start_at（时间顺序会在筛选里自相矛盾）")
     await session.commit()
     await session.refresh(activity)
     return activity
@@ -314,7 +324,7 @@ async def delete_activity(session: AsyncSession, activity: Activity) -> None:
 
 
 async def _existing_source_urls(session: AsyncSession, urls: list[str]) -> set[str]:
-    """Already-imported URLs, so re-running a sync does not duplicate rows."""
+    """已导入过的 URL 集合，重跑同步不会产生重复行。"""
     if not urls:
         return set()
     rows = (
@@ -392,8 +402,8 @@ async def import_from_urls(
             "source": SOURCE_WECHAT_IMPORT,
             "source_url": url,
             "cover_image_url": fields["cover_image_url"],
-            # Scraped content always enters the review queue as a draft. The
-            # caller cannot publish machine-extracted event details on import.
+            # 抓取到的内容一律先进审核队列当草稿：调用方不得在导入时就把机器抽取的
+            # 活动信息发布出去。
             "status": "draft",
             "created_by": user.id if user else None,
         }
@@ -514,7 +524,7 @@ _REFINED_TIME_FIELDS = ("start_at", "end_at")
 
 
 def _normalise_for_match(text: str) -> str:
-    """Collapse all whitespace so a snippet still matches across hard line breaks.
+    """压掉所有空白，让依据片段能跨越硬换行匹配上。
 
     公众号正文常把一句话硬折成多行，而 AI 引用依据时会写成连续的一行。
     不做归一化的话，一个**正确**的依据会因为换行差异被判为「找不到」，
@@ -524,15 +534,14 @@ def _normalise_for_match(text: str) -> str:
 
 
 def verify_evidence(parsed: dict, raw_text: str) -> dict[str, bool]:
-    """Check that each field's cited evidence really occurs in the source text.
+    """检查每个字段引用的依据是否真的出现在原文里。
+
+    返回 field -> 依据是否命中的映射。完全没有依据的字段也记 ``False``：「没有依据」和
+    「依据是假的」对学生来说是同一件事 —— 都不该直接展示。
 
     这是一个**绊线，不是证明**。它挡住的是「AI 编了一个日期并顺手编了一句依据」——
     编造的依据几乎不可能逐字出现在原文里。它挡不住的是 AI 引用了一段真实存在、
     但被它理解错了的文字；那只能靠管理员核对。
-
-    Returns a mapping of field -> whether its evidence was found. A field with no
-    evidence at all is reported as ``False``: 「没有依据」和「依据是假的」对学生来说
-    是同一件事 —— 都不该直接展示。
     """
     haystack = _normalise_for_match(raw_text)
     result: dict[str, bool] = {}
@@ -548,7 +557,7 @@ def verify_evidence(parsed: dict, raw_text: str) -> dict[str, bool]:
 
 
 def _parse_ai_datetime(value) -> datetime | None:
-    """Accept the formats the model actually produces, reject everything else."""
+    """只接受模型实际会产出的日期格式，其余一律拒绝。"""
     text = str(value or "").strip()
     if not text:
         return None
@@ -569,7 +578,7 @@ def _parse_ai_datetime(value) -> datetime | None:
 
 
 def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") -> dict:
-    """Write the model's output back onto the activity. Returns a change summary.
+    """把模型输出写回活动，返回变更摘要。
 
     **原文永不丢弃**：第一次整理时把当前 `content` 存进 `content_raw`，
     此后整理只覆盖 `content`。整理会出错，没有原文就无法复核。
@@ -600,6 +609,15 @@ def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") ->
             continue
         setattr(activity, field, value)
         changed.append(field)
+
+    # AI 抽取的时间同样要过顺序检查：这条写入路径绕过所有 schema，
+    # 一个抽错的结束时间会让活动同时出现在「即将开始」与「往期」里。
+    # 清掉 end_at（而不是丢弃整条整理结果）—— 保留开始时间与其余字段。
+    if activity.start_at and activity.end_at and activity.end_at < activity.start_at:
+        logger.warning("refinement produced end_at < start_at for activity %s; clearing end_at", activity.id)
+        activity.end_at = None
+        if "end_at" in changed:
+            changed.append("end_at->cleared")
 
     verified = verify_evidence(parsed, raw_source)
     unverified = [f for f, ok in verified.items() if not ok]

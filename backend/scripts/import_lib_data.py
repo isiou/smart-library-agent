@@ -40,28 +40,27 @@ BACKEND = pathlib.Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-DEFAULT_LIB_DATA = BACKEND.parent / "lib-data"
-SCHOLARS_XLSX = "学者库数据/学者库数据.xlsx"
-CATALOG_CSV = "借阅数据/图书数据.csv"
+from app import lib_data  # noqa: E402
 
-# 空间维度（大赛四大维度之一）。原始文件按数据集类别分目录存放。
-SEAT_CSV = "座位系统数据/座位预约.csv"
-ROOM_XLSX = "研讨室数据/研讨室预约.xlsx"
-GATE_XLSX = "门禁刷卡数据/门禁刷卡.xlsx"
-VISIT_XLSX = "门禁入馆数据/门禁入馆人次.xlsx"
-# 备考联盟：考研/考公/司法/雅思托福的长期备考座位登记。
-# 该文件有两张表，「预约登记」是超集，Sheet1 是它的严格子集（多一列学期代码），
-# 所以只导前者 —— 两张都导会重复计数。
-EXAM_XLSX = "备考联盟数据/备考联盟.xlsx"
+
+# 数据集路径**只从 `app.lib_data` 取**：这里以前硬编码一份、`lib_book_service`
+# 又硬编码一份，目录一改名就有一半代码读不到数据，而且不报错。
+DEFAULT_LIB_DATA = lib_data.DEFAULT_LIB_DATA_DIR
+SCHOLARS_XLSX = lib_data.DATASETS["scholars"]
+CATALOG_CSV = lib_data.DATASETS["catalog"]
+
+# 空间维度（大赛四大维度之一）。备考联盟文件有两张表：「预约登记」是超集，
+# Sheet1 是它的严格子集（只多一列学期代码），所以只导前者 —— 两张都导会重复计数。
+SEAT_CSV = lib_data.DATASETS["seat_reservations"]
+ROOM_XLSX = lib_data.DATASETS["study_rooms"]
+GATE_XLSX = lib_data.DATASETS["gate_accesses"]
+VISIT_XLSX = lib_data.DATASETS["gate_visits"]
+EXAM_XLSX = lib_data.DATASETS["exam_prep"]
 
 # 空间类数据集统一按「整表替换」导入（见 space_service._replace_dataset）。
 # 已知边界：入馆人次表只覆盖 56,817 名读者中的 40,000 人，其余行在源文件里是空的。
-SPACE_FILES = (
-    ("seat reservations", SEAT_CSV),
-    ("study rooms", ROOM_XLSX),
-    ("gate access", GATE_XLSX),
-    ("gate visit counts", VISIT_XLSX),
-    ("exam prep", EXAM_XLSX),
+SPACE_FILES = tuple(
+    (name.replace("_", " "), lib_data.DATASETS[name]) for name in lib_data.SPACE_DATASET_NAMES
 )
 
 
@@ -149,7 +148,7 @@ async def run_scholars(args: argparse.Namespace) -> int:
         print("NOTE: no author reached the threshold; lower --min-papers")
         return 0
 
-    # Sanity-check the two parsing traps on real rows before writing anything.
+    # 写库之前，先用真实数据行核对那两个解析陷阱。
     sample = next((s for s in scholars if s.institutions), None)
     print("[3/4] parse sanity check")
     if sample is not None:
@@ -167,7 +166,7 @@ async def run_scholars(args: argparse.Namespace) -> int:
 
     if args.dry_run:
         print("[4/4] dry-run: nothing written")
-        # Show one fully rendered example so the shape is inspectable.
+        # 完整渲染一个样例，便于检查产物形状。
         if sample is not None:
             from app.services.lib_data_service import (
                 build_content,
@@ -195,7 +194,7 @@ async def run_scholars(args: argparse.Namespace) -> int:
 
     def progress(done: int, total: int) -> None:
         pct = done / total * 100
-        # ASCII-only: the console here is GBK and would mangle a Chinese progress line.
+        # 只用 ASCII：本机控制台是 GBK，中文进度行会变成乱码。
         print(f"      {done:>7,}/{total:,}  {pct:5.1f}%")
 
     stats = await svc.import_scholars(
@@ -214,7 +213,7 @@ async def run_scholars(args: argparse.Namespace) -> int:
 
 
 async def run_books(args: argparse.Namespace) -> int:
-    """Import the real catalog (453k records) into the books table."""
+    """把真实馆藏目录（45.3 万条）导入 books 表。"""
     from app.database.session import async_session
     from app.services import lib_book_service as books_svc
 
@@ -226,9 +225,8 @@ async def run_books(args: argparse.Namespace) -> int:
     print(f"[1/2] reading {path.name} ({path.stat().st_size / 1024 / 1024:.0f} MB) ...")
     started = time.time()
 
-    # First pass computes the small category summary without retaining hundreds
-    # of thousands of ORM input records in memory. A second pass streams rows to
-    # the transactional batch importer below.
+    # 第一遍只算体量很小的类目汇总，不把几十万条 ORM 输入记录留在内存里；
+    # 第二遍才把行流式交给下面的分批事务导入器。
     from collections import Counter
 
     classes: Counter = Counter()
@@ -241,7 +239,7 @@ async def run_books(args: argparse.Namespace) -> int:
             sample_rows.append(row)
     print(f"      parsed {parsed_count:,} catalog rows in {time.time() - started:.1f}s")
 
-    # Report the class mapping before writing, since a wrong mapping would be silent.
+    # 写库之前先报告类目映射：映射错了不会有任何报错。
     unclassified = classes.pop(None, 0)
     print(f"      classified: {sum(classes.values()):,}   unclassified: {unclassified:,}")
     print(f"      top classes: {classes.most_common(5)}")
@@ -271,7 +269,7 @@ async def run_books(args: argparse.Namespace) -> int:
 
 
 async def run_borrowings(args: argparse.Namespace) -> int:
-    """Derive demand-side insights from the borrowing snapshot (aggregate only)."""
+    """从借阅快照推导需求侧洞察（只做聚合）。"""
     from app.database.session import async_session
     from app.services import lib_book_service as books_svc
 
@@ -296,11 +294,10 @@ async def run_borrowings(args: argparse.Namespace) -> int:
 
 
 async def run_space(args: argparse.Namespace) -> int:
-    """Import the four space datasets and produce distribution-level insights.
+    """导入四份空间数据集并产出分布级洞察。
 
-    Every conclusion here is aggregate (floor / area / hour / department). The reader
-    ids in this data are anonymised placeholders, so no per-person conclusion is
-    emitted — see the space_service module docstring.
+    这里每条结论都是聚合级（楼层 / 区域 / 小时 / 院系）。数据里的读者标识是匿名占位值，
+    因此不产出任何针对个人的结论 —— 见 space_service 的模块 docstring。
     """
     from app.database.session import async_session
     from app.services import space_service as space
@@ -321,7 +318,7 @@ async def run_space(args: argparse.Namespace) -> int:
         EXAM_XLSX: ("exam_prep_registrations", space.import_exam_prep, space.iter_exam_rows),
     }
 
-    # Pass 1: parse only, so a broken parser is caught before anything is written.
+    # 第一遍只解析：解析器坏掉时，能在写入任何东西之前就被抓住。
     print("[1/2] parse check")
     parsed: dict[str, list] = {}
     for label, rel in SPACE_FILES:
@@ -346,9 +343,8 @@ async def run_space(args: argparse.Namespace) -> int:
         return 0
 
     print("[2/2] importing (full replace per dataset) ...")
-    # The space tables are new; unlike the other datasets this script may be the
-    # first thing to run against an existing library.db, so make sure the schema
-    # exists. init_database() is create_all + migrations, both idempotent.
+    # 空间表是新增的：与其他数据集不同，本脚本很可能是第一个跑在既有 library.db 上的
+    # 东西，所以必须先确保 schema 存在。init_database() = create_all + 迁移，两者都幂等。
     from app.database.session import init_database
 
     await init_database()
@@ -369,7 +365,7 @@ async def run_space(args: argparse.Namespace) -> int:
     )
     print(f"  insights: {len(drafts)}")
     for draft in drafts:
-        # ASCII-only label; the Chinese title may not survive a GBK console.
+        # 标签只用 ASCII；中文标题在 GBK 控制台下可能变乱码。
         print(f"    [{draft.kind}/{draft.severity}] {draft.title[:64]}")
     print(f"  elapsed: {time.time() - started:.1f}s")
     print("\n  Open /space in the UI, or GET /api/v1/space/insights")
@@ -382,6 +378,16 @@ async def main() -> int:
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",
     )
+
+    leftovers = lib_data.legacy_leftovers(args.lib_data)
+    if leftovers:
+        # 旧布局还在：直接说清楚要跑哪个脚本，而不是让解析静默得到 0 条。
+        print("ERROR: found the legacy lib-data layout (ASCII layout expected):")
+        for path in leftovers:
+            print(f"  {path}")
+        print("  Run first: .venv/Scripts/python.exe scripts/migrate_lib_data_layout.py --apply")
+        return 2
+
     if args.dataset == "scholars":
         return await run_scholars(args)
     if args.dataset == "books":
@@ -391,12 +397,10 @@ async def main() -> int:
     if args.dataset == "space":
         return await run_space(args)
     if args.dataset == "all":
-        # Order matters:
-        # 1. 馆藏目录 must come first — the demand analysis counts holdings by class,
-        #    so running it before the catalog would compare borrowings against nothing.
-        # 2. scholars was previously **missing here**: `--dataset all` skipped the
-        #    scholar library entirely, so anyone expecting a full import got an empty
-        #    特藏. Keep it last because it is the slowest (~3 min).
+        # 顺序有依赖：
+        # 1. 馆藏目录必须最先 —— 需求分析按类目统计馆藏，先跑它会变成对着空表比较。
+        # 2. 学者库必须留在列表里（曾经**漏掉过**：`--dataset all` 完全跳过学者库，
+        #    期望全量导入的人只拿到一份空特藏）。放最后是因为它最慢（约 3 分钟）。
         for step in (run_books, run_borrowings, run_space, run_scholars):
             code = await step(args)
             if code != 0:

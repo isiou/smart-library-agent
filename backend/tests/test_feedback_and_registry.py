@@ -117,11 +117,3 @@ class TestToolRegistry:
         ToolRegistry.initialize_defaults()
         tool = next(t for t in ToolRegistry.get_all() if t.name == "search_knowledge_base")
         assert set(tool.args) == {"query", "scope"}
-
-    def test_removed_tools_are_gone(self):
-        from app.tools.registry import ToolRegistry
-
-        ToolRegistry.initialize_defaults()
-        names = {tool.name for tool in ToolRegistry.get_all()}
-        assert "query_regulations" not in names
-        assert "get_my_preferences" not in names

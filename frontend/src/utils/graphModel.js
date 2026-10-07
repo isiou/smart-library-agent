@@ -192,7 +192,7 @@ export function pickLayout(nodeCount, hasFocus) {
   // **每一对都重叠（435/435）**，靠 fit 放大 5.82 倍显示，
   // 于是节点画出来 212px、标签被放大到 63px。
   //
-  // 下面这组是跑 `scripts/measure_graph_render.mjs` 扫出来的：0 重叠、
+  // 下面这组是对着 `scripts/verify_graph_render.mjs` 逐个试出来的：0 重叠、
   // 包围盒 791x771（fit 0.80x），字号反推 13.7 时渲染约 11px。
   return {
     name: 'cose',

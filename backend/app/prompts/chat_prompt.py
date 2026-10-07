@@ -1,12 +1,10 @@
-"""Chat agent system prompt and tool guidance.
+"""对话 Agent 的系统提示词与工具速查表。
 
-``CHAT_SYSTEM_PROMPT`` and ``TOOL_GUIDANCE`` are concatenated in
-``app/services/agent_service.py``. Keep the wording here aligned with
-``AgentService._build_user_context`` — the reader-profile prefix and the
-``[用户当前问题]`` marker below are matched literally in code.
+``CHAT_SYSTEM_PROMPT`` 与 ``TOOL_GUIDANCE`` 在 ``app/services/agent_service.py`` 里拼接。
+这里的措辞必须与 ``AgentService._build_user_context`` 对齐：读者画像前缀与下面的
+``[用户当前问题]`` 标记在代码里是**字面匹配**的。
 
-Tool names referenced here must exist in ``app/tools/registry.py``; the names are
-also referenced by the frontend's tool metadata.
+这里提到的工具名必须存在于 ``app/tools/registry.py``，前端工具元数据也引用这些名字。
 """
 
 CHAT_SYSTEM_PROMPT = (
@@ -42,6 +40,16 @@ TOOL_GUIDANCE = (
     "- 书在哪一层、哪个架位、具体馆藏状态 → get_book_location\n"
     "- 借阅规则/罚款/正式制度条文，以及办事流程/常见问题/服务说明 → search_knowledge_base\n"
     "- 今天日期/星期几、与「当前时间」相关 → get_current_datetime\n"
+    "- 照我的专业/偏好/借阅历史荐书 → recommend_books\n"
+    "- 外版新书、网络平台、非馆藏榜单（馆内检索已无法满足）→ search_books_online\n"
+    "- 用户明确、稳定地表达阅读偏好，或对刚推荐的某本书表态 → remember_user_preference / "
+    "log_recommendation_feedback\n"
+    "- 写推荐语、书单导语、阅读推广文案 → generate_reading_promotion\n"
+    "- 闽南地方文献、学人档案、语言文化资料、特藏手稿古籍 → special_collection_search\n"
+    "- 图书馆官网的资讯/通知公告/讲座信息 → search_latest_news\n"
+    "- 馆内有活动吗、最近有什么讲座 → list_activities\n"
+    "- 采购建议、闲置复本、编目重复、馆藏结构性问题（馆员视角）→ collection_insights\n"
+    "- 座位/研讨室/门禁的分布与高峰、空间利用率 → space_utilization\n"
     "\n"
     '- search_knowledge_base 的 scope 参数：默认 "all" 会同时检索规章制度与知识库并综合排序；'
     '只有用户明确只要某一类信息时才分别传 "regulations" 或 "knowledge"。'

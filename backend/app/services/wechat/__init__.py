@@ -22,7 +22,7 @@ from app.services.wechat.base import (
 
 
 class _NullProvider(WechatProvider):
-    """Used when no official-account credentials exist."""
+    """没有任何公众号凭据时使用。"""
 
     name = "none"
 
@@ -49,11 +49,10 @@ _PROVIDERS: dict[str, type[WechatProvider]] = {
 
 
 def get_provider() -> WechatProvider:
-    """Return the configured provider.
+    """返回当前配置的 Provider。
 
-    Falls back to ``none`` when the requested provider lacks credentials, so the
-    caller always gets an object that can explain itself rather than an exception
-    at import time.
+    所请求的 Provider 缺凭据时退回 ``none``，调用方因此总能拿到一个能自我解释的对象，
+    而不是在 import 时吃到异常。
     """
     cls = _PROVIDERS.get((WECHAT_SYNC_PROVIDER or "none").strip().lower(), _NullProvider)
     if cls is not _NullProvider and not cls.is_configured():
@@ -62,7 +61,7 @@ def get_provider() -> WechatProvider:
 
 
 def provider_status() -> dict:
-    """What the admin UI shows: which provider is active and what it needs."""
+    """管理界面展示的内容：当前启用哪个 Provider、它还需要什么。"""
     provider = get_provider()
     return {
         "provider": provider.name,

@@ -1,7 +1,7 @@
 import client from './client'
 
-// Reindex/import run synchronously on the server and embed every entry, so the
-// shared 30s timeout is too short. 0 disables the client-side timeout.
+// 重新索引与导入在服务端同步执行并逐条算嵌入，远超共享的 30s 超时。
+// timeout: 0 表示不设客户端超时。
 const LONG_REQUEST = { timeout: 0 }
 
 export async function listEntries(params = {}) {
@@ -33,12 +33,11 @@ export async function uploadPdf(file, category = 'general', refine = false, refi
   const form = new FormData()
   form.append('file', file)
   form.append('category', category)
-  // Always send the flag. Previously nothing was sent when the toggle was off,
-  // so the server's `refine: bool = Form(True)` default won and the switch did
-  // nothing — PDFs were refined (and billed) even with it turned off.
+  // 关闭时也必须显式传 false：曾因不传而落到服务端 `refine: bool = Form(True)`
+  // 的默认值，开关等于失效 —— 关掉了照样整理、照样计费。
   form.append('refine', refine ? 'true' : 'false')
   if (refine) {
-    // Empty means "use the server's REFINE_PROVIDER setting".
+    // 留空表示沿用服务端的 REFINE_PROVIDER 设置。
     if (refineProvider) form.append('refine_provider', refineProvider)
   }
   const { data } = await client.post('/knowledge/upload-pdf', form, {
@@ -58,8 +57,8 @@ export async function reindexEntry(id) {
 }
 
 export async function reindexAll() {
-  // Embedding every entry is synchronous server-side and can far exceed the 30s
-  // default, which aborted the client while the server kept working.
+  // 服务端同步为每个条目算嵌入，可能远超 30s 默认值 —— 客户端会先行中断，
+  // 而服务端仍在继续跑。
   const { data } = await client.post('/knowledge/reindex-all', null, LONG_REQUEST)
   return data
 }

@@ -1,6 +1,7 @@
 """图书馆开放数据：馆藏目录与借阅需求导入。
 
-`图书数据.csv`（453,233 册）→ `Book` 表。`图书借阅数据.xlsx`（36,908 条）→ 需求侧洞察。
+`catalog/books.csv`（453,233 册）→ `Book` 表。`borrowings/borrowings.xlsx`（36,908 条）
+→ 需求侧洞察。两者路径都取自 `app.lib_data`（不要在这里拼文件名）。
 
 ## 为什么借阅数据不写成 BorrowingRecord
 
@@ -31,6 +32,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, func, select
 
 from app.database.models import Book, CollectionInsight
+from app.lib_data import lib_data_path
 
 
 logger = logging.getLogger(__name__)
@@ -71,11 +73,10 @@ _CALLNO_CLASS_RE = re.compile(r"^\s*([A-Za-z])")
 
 
 def classify_callno(call_no: str) -> str | None:
-    """Map a call number to a 中图法 class label, e.g. ``I247.5/628`` -> ``I 文学``.
+    """把索书号映射成中图法类目标签，如 ``I247.5/628`` -> ``I 文学``。
 
-    Returns ``None`` when the call number is empty or does not start with a letter
-    (some records use numeric or other schemes) — those are excluded from the
-    category analysis rather than bucketed into a misleading "其他".
+    索书号为空或不以字母开头时返回 ``None``（部分记录用数字或其它编号体系）—— 这些记录
+    被排除在分类分析之外，而不是塞进一个误导性的「其他」。
     """
     match = _CALLNO_CLASS_RE.match(call_no or "")
     if not match:
@@ -98,7 +99,7 @@ class CatalogRow:
 
 
 def iter_catalog_rows(path, *, limit: int | None = None) -> Iterator[CatalogRow]:
-    """Stream the catalog CSV. 80 MB, so it is read incrementally, never loaded whole."""
+    """流式读取馆藏目录 CSV。文件 80 MB，只能增量读，绝不整体载入。"""
     with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
         reader = csv.DictReader(fh)
         yielded = 0
@@ -108,7 +109,7 @@ def iter_catalog_rows(path, *, limit: int | None = None) -> Iterator[CatalogRow]
             if not marc_no:
                 continue
             if not title:
-                # title is NOT NULL; one row in the source has no title.
+                # title 是 NOT NULL；源数据里恰好有 1 行没有题名。
                 title = "(无题名)"
 
             call_no = (row.get("CALLNO") or "").strip()
@@ -153,12 +154,12 @@ async def import_catalog(
     batch_size: int = 1000,
     progress=None,
 ) -> BookImportStats:
-    """Upsert catalog rows into ``books``, keyed by ``marc_no``.
+    """把馆藏目录 upsert 进 ``books``，以 ``marc_no`` 为键。
 
-    One session per batch, same as the scholars import: bounded transactions avoid
-    the SQLite temp-storage failure and keep the identity map small.
+    每批一个 session，与学者库导入同理：有界事务既避开 SQLite 临时存储故障，也让
+    identity map 保持小。
 
-    Existing books without a ``marc_no`` (the seeded demo rows) are left untouched.
+    没有 ``marc_no`` 的既有图书（播种的演示行）不受影响。
     """
     stats = BookImportStats()
     buffer: list[CatalogRow] = []
@@ -225,7 +226,7 @@ class DemandRow:
 
 
 def iter_demand_rows(path) -> Iterator[DemandRow]:
-    """Stream 借阅记录 for the demand signal (no dates available)."""
+    """流式读取借阅记录以提取需求信号（**没有日期列**可用）。"""
     from openpyxl import load_workbook
 
     workbook = load_workbook(path, read_only=True, data_only=True)
@@ -247,9 +248,9 @@ def build_demand_insights(
     demand_by_class: Counter,
     hot_titles: list[tuple[str, int]],
 ) -> list[dict]:
-    """Turn class-level supply/demand counters into insight payloads.
+    """把类目级的供需计数转成洞察载荷。
 
-    Pure function so the thresholds and arithmetic are unit-testable.
+    做成纯函数，阈值与算术才可单测。
     """
     insights: list[dict] = []
 
@@ -320,18 +321,18 @@ async def import_demand_insights(
     lib_data_dir,
     progress=None,
 ) -> dict:
-    """Compute and store demand-side insights from the borrowing snapshot."""
+    """根据借阅快照计算并落库需求侧洞察。"""
     demand_by_class: Counter = Counter()
     titles: Counter = Counter()
 
-    for row in iter_demand_rows(lib_data_dir / "图书借阅数据.xlsx"):
+    for row in iter_demand_rows(lib_data_path("borrowings", lib_data_dir)):
         label = classify_callno(row.call_no)
         if label:
             demand_by_class[label] += 1
         if row.title:
             titles[row.title] += 1
 
-    # Holdings come from the imported catalog.
+    # 馆藏侧数据来自已导入的馆藏目录。
     async with session_factory() as session:
         rows = (
             await session.execute(
@@ -340,7 +341,7 @@ async def import_demand_insights(
                 .group_by(Book.category)
             )
         ).all()
-    holdings_by_class: Counter = Counter({category: count for category, count in rows})
+    holdings_by_class: Counter = Counter(dict(rows))
 
     insights = build_demand_insights(
         holdings_by_class,
@@ -349,8 +350,7 @@ async def import_demand_insights(
     )
 
     async with session_factory() as session:
-        # Replace only the kinds this import owns, so insights produced by the
-        # on-demand analyser (idle / duplicate) are not wiped.
+        # 只替换本次导入负责的类别，避免抹掉按需分析器产出的洞察（idle / duplicate）。
         await session.execute(
             delete(CollectionInsight).where(CollectionInsight.kind.in_(["category_gap", "borrowed_hot"]))
         )

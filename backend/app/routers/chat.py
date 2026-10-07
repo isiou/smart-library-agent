@@ -1,9 +1,11 @@
+"""对话端点：会话管理、SSE 流式消息（含游客路径）与历史读取。"""
+
 import asyncio
 import logging
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,11 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import ChatMessage, ChatSession, User
 from app.database.session import get_session
 from app.schemas.chat import (
+    AttachmentResponse,
     MessageRequest,
     MessageResponse,
     SessionCreate,
     SessionResponse,
 )
+from app.services import attachment_service, chat_title_service
 from app.services.agent_service import AgentService
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user
@@ -27,22 +31,24 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
-# Bounded, opaque id: no path separators, no whitespace, no unbounded length.
+# 有界的、无结构的 id：不含路径分隔符与空白，长度也封顶。
 _VALID_SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
-# The frontend generates guest ids as `guest-<random>`; requiring the prefix keeps
-# an unauthenticated caller from naming a real UUID session.
+# 前端生成的游客 id 形如 `guest-<random>`；强制这个前缀可以避免未登录调用方
+# 拿真实会话的 UUID 当自己的会话 id。
 _GUEST_SESSION_ID = re.compile(r"^guest-[A-Za-z0-9_-]{4,58}$")
 
-# Upper bound on how much prior conversation is replayed to the model. The full
-# session used to be re-sent on every turn with no ceiling.
+#: 回放给模型的历史消息条数上限。此前每一轮都把整段会话重发，没有任何上界。
 MAX_HISTORY_MESSAGES = 40
+
+#: 单个附件的原始字节上限。抽取后的文本另有 `attachment_service.MAX_ATTACHMENT_CHARS` 上限。
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 
 def _checkpoint_thread_id(session_id: str, user: User | None) -> str:
-    """Namespace the LangGraph thread id by principal.
+    """按主体给 LangGraph 的 thread id 加命名空间。
 
-    Was the raw client-supplied session id, which meant a guest could address
-    another user's conversation state by guessing/knowing its UUID.
+    它曾经就是客户端传来的裸会话 id，于是游客只要知道（或猜到）别人的 UUID，
+    就能操作那个人的会话状态。
     """
     if user is None:
         return f"guest:{session_id}"
@@ -50,15 +56,40 @@ def _checkpoint_thread_id(session_id: str, user: User | None) -> str:
 
 
 def _error_detail(exc: Exception) -> tuple[str, str]:
-    """Log an internal error and return a safe (client_detail, correlation_id).
+    """记录内部错误，返回可安全外传的 (客户端说明, 关联编号)。
 
-    Raw provider/SQLAlchemy/httpx exception text was returned to clients on an
-    endpoint reachable without authentication, leaking upstream hostnames, file
-    paths and model ids.
+    此前会把 provider / SQLAlchemy / httpx 的原始异常文本返回给客户端，而这是一个
+    无需认证即可访问的端点 —— 上游主机名、文件路径、模型 id 都会随之泄露。
     """
     ref = uuid.uuid4().hex[:12]
     logger.exception("chat stream failed (ref=%s)", ref)
     return f"生成回答时出错，请稍后重试（错误编号 {ref}）", ref
+
+
+async def _settle_title(
+    task: asyncio.Task,
+    first_message: str,
+    chat_session: ChatSession,
+    db: AsyncSession,
+) -> str:
+    """等标题任务落地（**有界等待**），写库并返回最终标题。
+
+    超时或失败一律退回 `chat_title_service.fallback_title()`，所以标题永不为空；
+    写库失败只记日志 —— 标题是装饰性信息，不该让一轮已经答完的对话变成失败。
+    """
+    try:
+        title = await asyncio.wait_for(task, timeout=chat_title_service.TITLE_WAIT_SECONDS)
+    except Exception:
+        # TimeoutError 也走这里：超时会取消这个任务，然后退回首句截断。
+        logger.warning("会话标题未就绪，改用首句截断")
+        title = ""
+    title = (title or "").strip() or chat_title_service.fallback_title(first_message)
+    try:
+        chat_session.title = title
+        await db.commit()
+    except Exception:
+        logger.exception("会话标题写库失败")
+    return title
 
 
 @router.post("/sessions", response_model=SessionResponse, status_code=201)
@@ -67,8 +98,8 @@ async def create_session(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    # `body: SessionCreate = SessionCreate()` shared one mutable instance across
-    # every request; a later mutation would have leaked between them.
+    # `body: SessionCreate = SessionCreate()` 会让所有请求共用同一个可变实例，
+    # 之后任何一次修改都会串到别的请求上。
     chat_session = ChatSession(title=(body.title if body else None), user_id=current_user.id)
     session.add(chat_session)
     await session.commit()
@@ -115,8 +146,8 @@ async def delete_session(
         raise HTTPException(status_code=404, detail="Session not found")
     await db.delete(chat_session)
     await db.commit()
-    # Drop the conversation's checkpoint too, otherwise the thread lingers and a
-    # later session reusing the id would resume stale state.
+    # 连会话的 checkpoint 一起删掉，否则线程会残留，之后复用同一 id 的会话
+    # 会从过期状态继续。
     try:
         await AgentService.clear_session_state(_checkpoint_thread_id(session_id, current_user))
     except Exception:
@@ -129,7 +160,7 @@ async def delete_all_sessions(
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """Delete every session of the current user (destructive, explicit action)."""
+    """删除当前用户的全部会话（破坏性操作，需显式触发）。"""
     result = await db.execute(select(ChatSession).where(ChatSession.user_id == current_user.id))
     sessions = result.scalars().all()
     for s in sessions:
@@ -143,10 +174,41 @@ async def delete_all_sessions(
         except Exception:
             failed += 1
     if failed:
-        # Reported rather than silently suppressed: stale threads make the next
-        # turn re-append to old state.
+        # 上报而不是静默吞掉：残留的线程会让下一轮把历史重复追加。
         logger.warning("Could not clear %d/%d session checkpoints", failed, len(sessions))
     return {"deleted": True, "count": len(sessions), "checkpoints_failed": failed}
+
+
+@router.post("/attachments", response_model=AttachmentResponse)
+async def upload_attachment(
+    request: Request,
+    file: UploadFile = File(...),
+    current_user: User | None = Depends(get_optional_user),
+):
+    """上传附件并抽取纯文本。
+
+    与对话一致地对游客开放，因此**同样受限流约束** —— 解析 PDF 是 CPU 活，
+    不限流的话匿名调用方可以拿它打满 CPU。抽取本身走 `asyncio.to_thread`，
+    它是同步的 CPU 密集操作，直接在事件循环里跑会卡住所有并发请求。
+    """
+    rate_limit.check(request, current_user)
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=422, detail="文件是空的")
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        limit_mb = MAX_ATTACHMENT_BYTES // 1024 // 1024
+        raise HTTPException(status_code=413, detail=f"文件过大，上限 {limit_mb} MB")
+
+    try:
+        text = await asyncio.to_thread(attachment_service.extract_text, file.filename or "", data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        logger.exception("附件抽取失败: %s", file.filename)
+        raise HTTPException(status_code=422, detail="这个文件无法解析") from None
+
+    return attachment_service.put(file.filename or "附件", text)
 
 
 @router.post("/messages")
@@ -158,16 +220,15 @@ async def send_message(
 ):
     is_guest = current_user is None
 
-    # Every message costs a real DeepSeek call, and this endpoint is open to guests
-    # by design. Without a limit, an anonymous caller can drain the API quota —
-    # see app/utils/rate_limit.py. Checked before any DB or LLM work.
+    # 每条消息都会真实调用 DeepSeek，而这个端点按产品设计对游客开放。没有限流时，
+    # 匿名调用方可以把 API 额度刷光 —— 见 app/utils/rate_limit.py。
+    # 这里在任何数据库或 LLM 操作之前检查。
     rate_limit.check(request, current_user)
 
-    # The checkpoint thread id is derived from the session id, so an unvalidated
-    # client-supplied value let an unauthenticated caller name *another user's*
-    # session and append to (or resume from) that conversation's state. Guests
-    # must use the frontend's own `guest-…` namespace, and every thread id is
-    # additionally namespaced by principal below.
+    # checkpoint 的 thread id 由会话 id 推导，所以未校验的客户端输入会让未登录
+    # 调用方指到**别人的**会话，并往那个会话的状态里追加内容（或从它继续）。
+    # 游客必须使用前端自带的 `guest-…` 命名空间，而且下面每个 thread id 还会
+    # 再按主体加一层命名空间。
     if not _VALID_SESSION_ID.match(body.session_id):
         raise HTTPException(status_code=400, detail="Invalid session_id")
     if is_guest and not _GUEST_SESSION_ID.match(body.session_id):
@@ -175,6 +236,13 @@ async def send_message(
             status_code=403,
             detail="Guest sessions must use a 'guest-' session id",
         )
+
+    # 附件在这里解析一次，之后整轮都用这份文本。id 不存在（过期或伪造）时按
+    # 「没有附件」处理并明确告知前端，而不是静默丢掉 —— 用户会以为文件传上去了。
+    # 必须在写用户消息**之前**取，那条记录要带上附件名。
+    attachment = attachment_service.get(body.attachment_id)
+    if body.attachment_id and attachment is None:
+        logger.info("附件 %s 不存在或已过期，本轮按无附件处理", body.attachment_id)
 
     if not is_guest:
         result = await db.execute(
@@ -187,12 +255,15 @@ async def send_message(
         if not chat_session:
             raise HTTPException(status_code=404, detail="Session not found")
 
-        user_msg = ChatMessage(session_id=body.session_id, role="user", content=body.content)
+        user_msg = ChatMessage(
+            session_id=body.session_id,
+            role="user",
+            content=body.content,
+            attachment_name=attachment["name"] if attachment else None,
+        )
         db.add(user_msg)
 
         chat_session.updated_at = func.now()
-        if not chat_session.title:
-            chat_session.title = body.content.strip()[:50]
 
         await db.commit()
 
@@ -202,8 +273,8 @@ async def send_message(
             .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
             .limit(MAX_HISTORY_MESSAGES)
         )
-        # Apply the history window in SQL. Loading every message in a long-running
-        # session only to discard all but the tail wastes memory and DB work.
+        # 历史窗口在 SQL 里截取：长会话里把全部消息读出来再丢掉除尾部以外的部分，
+        # 既浪费内存也浪费数据库开销。
         history = list(reversed(messages_result.scalars().all()))
         chat_history = [{"role": m.role, "content": m.content} for m in history]
     else:
@@ -211,16 +282,25 @@ async def send_message(
 
     thread_id = _checkpoint_thread_id(body.session_id, current_user)
 
+    # 标题由模型生成，**与回答并发**：生成一次约 0.5–1.5 秒，串在回答之前会直接
+    # 抬高首字延迟；并发跑则通常被回答本身的时间覆盖掉。入库与告知前端在回合末尾
+    # （见 `_settle_title`），所以失败也不会影响这一轮回答。
+    # 游客的会话不落库，没有标题可存，因此这里只对已登录用户启动。
+    title_task: asyncio.Task | None = None
+    if not is_guest and not chat_session.title:
+        title_task = asyncio.create_task(chat_title_service.generate_session_title(body.content))
+
     async def generate():
         yield sse_event("metadata", {"session_id": body.session_id})
 
         full_response = ""
+        full_reasoning = ""
+        reasoning_seconds: int | None = None
         tools_used = None
         retrieved_docs = None
 
-        # Collects RAG citations produced inside the retrieval tool; see
-        # app/utils/context.py for why a ContextVar holding a mutable object
-        # is the mechanism that works across the agent's task boundaries.
+        # 收集检索工具产出的 RAG 引用；ContextVar 持有可变对象之所以能跨 Agent 的
+        # 任务边界生效，见 app/utils/context.py。
         sources_collector = SourcesCollector()
 
         uid = current_user.id if current_user else None
@@ -235,6 +315,9 @@ async def send_message(
                 keep_context=body.keep_context,
                 persona=body.persona,
                 use_reader_profile=body.use_reader_profile,
+                deep_think=body.deep_think,
+                web_search=body.web_search,
+                attachment=attachment,
             ):
                 etype = event.get("type", "")
                 data = event.get("data", {})
@@ -245,6 +328,10 @@ async def send_message(
                     text = data.get("text", "")
                     full_response += text
                     yield sse_event("token", {"text": text})
+                elif etype == "reasoning":
+                    # 思考内容与回答分开走：前端把它渲染成「已思考」折叠块。
+                    full_reasoning += data.get("text", "")
+                    yield sse_event("reasoning", {"text": data.get("text", "")})
                 elif etype == "tool_call":
                     yield sse_event("tool_call", data)
                 elif etype == "tool_result":
@@ -257,20 +344,20 @@ async def send_message(
                     stream_error = data
                     break
                 elif etype == "done":
-                    pass
+                    # 服务端算出的思考时长（权威值，会落库），随终止帧带回来。
+                    reasoning_seconds = data.get("reasoning_seconds")
         except Exception as exc:
             detail, ref = _error_detail(exc)
             stream_error = {"detail": detail, "ref": ref}
         finally:
-            # StreamingResponse can cancel this generator when a client disconnects.
-            # Put checkpoint cleanup here so cancellation follows the same path.
+            # 客户端断开时 StreamingResponse 会取消这个生成器；把 checkpoint 清理
+            # 放在这里，取消走的就是同一条路径。
             try:
                 cleanup_task = asyncio.create_task(AgentService.clear_session_state(thread_id))
                 try:
                     await asyncio.shield(cleanup_task)
                 except asyncio.CancelledError:
-                    # Wait for the shielded cleanup before allowing a quick retry
-                    # to reuse the same checkpoint thread.
+                    # 等被 shield 的清理跑完，别让紧接着的重试复用同一个 checkpoint 线程。
                     try:
                         await cleanup_task
                     except Exception:
@@ -285,17 +372,22 @@ async def send_message(
                 current_user_id.reset(token_user)
                 current_sources.reset(token_sources)
 
-        # Citations must reach the client before the terminal frame, because the
-        # client attaches them to the assistant message it builds on `done`.
-        # Emitted on the failure path too: they used to be dropped whenever the
-        # stream errored, even though the retrieval had already succeeded.
+        # 标题必须在 `done` 之前发出：前端在终结帧里把它写回会话列表。
+        # 失败路径同样发 —— 标题已经生成并入库了，没有理由丢掉。
+        if title_task is not None:
+            title = await _settle_title(title_task, body.content, chat_session, db)
+            if title:
+                yield sse_event("title", {"session_id": body.session_id, "title": title})
+
+        # 引用必须先于终止帧到达客户端：客户端在 `done` 里把引用挂到它构建的助手
+        # 消息上。失败路径同样要发 —— 此前只要流出错引用就被丢掉，
+        # 即使检索早已成功。
         sources = sources_collector.items
         if sources:
             yield sse_event("sources", {"items": sources})
 
         if stream_error is not None:
-            # Persist whatever was produced so the question is not left without an
-            # answer, then report the failure in a terminal frame.
+            # 把已经产出的内容落库，别让问题连半截回答都没有，然后在终止帧里报失败。
             if not is_guest and full_response:
                 db.add(
                     ChatMessage(
@@ -305,6 +397,9 @@ async def send_message(
                         tools_used=tools_used,
                         retrieved_docs=retrieved_docs,
                         sources=sources or None,
+                        # 思考过程同样落库：中断了也是这次回答的一部分。
+                        reasoning=full_reasoning or None,
+                        reasoning_seconds=reasoning_seconds,
                     )
                 )
                 try:
@@ -314,8 +409,7 @@ async def send_message(
             yield sse_event("error", stream_error)
             return
 
-        # Save the assistant message.
-        # (Memory tools persist themselves — see app/tools/memory_tools.py.)
+        # 记忆工具自己落库（见 app/tools/memory_tools.py），这里不要再加一层按工具名拦截。
         if is_guest:
             yield sse_event("done", {"full_response": full_response})
         else:
@@ -327,11 +421,21 @@ async def send_message(
                     tools_used=tools_used,
                     retrieved_docs=retrieved_docs,
                     sources=sources or None,
+                    reasoning=full_reasoning or None,
+                    reasoning_seconds=reasoning_seconds,
                 )
                 db.add(assistant_msg)
                 await db.commit()
 
-                yield sse_event("done", {"full_response": full_response})
+                # 终止帧带上权威的思考时长：前端自己按帧计时会有网络抖动，
+                # 落库的值才是刷新后要显示的那个。
+                yield sse_event(
+                    "done",
+                    {
+                        "full_response": full_response,
+                        "reasoning_seconds": reasoning_seconds,
+                    },
+                )
             except Exception as exc:
                 logger.exception("Post-stream persistence failed for session %s", body.session_id)
                 yield sse_event("error", {"detail": _error_detail(exc)[0]})
@@ -353,8 +457,7 @@ async def get_messages(
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """Get message history for a session. Requires authentication and session ownership."""
-    # Verify session belongs to current user
+    """读取某会话的消息历史；需要认证且必须是会话所有者。"""
     result = await db.execute(
         select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
     )
@@ -375,6 +478,9 @@ async def get_messages(
             tools_used=m.tools_used,
             retrieved_docs=m.retrieved_docs,
             sources=m.sources,
+            attachment_name=m.attachment_name,
+            reasoning=m.reasoning,
+            reasoning_seconds=m.reasoning_seconds,
             created_at=m.created_at.isoformat(),
         )
         for m in messages

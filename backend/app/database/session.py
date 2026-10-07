@@ -1,11 +1,8 @@
-"""Async database session management.
+"""数据库会话与建表/迁移。
 
-SQLite only. ``DATABASE_URL`` must be a ``sqlite+aiosqlite://`` URL; anything
-else fails fast at import time rather than silently degrading. Postgres/MySQL
-support was removed along with the extra services it required.
-
-SQLite is single-writer, so the connection pool is ``NullPool`` — each session
-gets its own short-lived connection, avoiding cross-task sharing of one handle.
+只支持 SQLite：``DATABASE_URL`` 必须是 ``sqlite+aiosqlite://``，其他方言在 import
+时直接失败，而不是静默降级。SQLite 是单写者，所以连接池用 ``NullPool`` ——
+每个会话各自持有一条短连接，避免一个句柄被多个任务共享。
 """
 
 from collections.abc import AsyncGenerator
@@ -38,39 +35,33 @@ engine = create_async_engine(
 
 @event.listens_for(engine.sync_engine, "connect")
 def _set_sqlite_pragma(dbapi_connection, connection_record):
-    """Per-connection SQLite settings.
+    """逐连接的 SQLite 设置。五条 PRAGMA 一条都不能删。
 
-    ``foreign_keys``: SQLite does not enforce foreign keys unless asked to, per
-    connection.
+    ``foreign_keys``：SQLite 默认不强制外键，且是按连接生效的。
 
-    ``temp_store=MEMORY``: keep SQLite's temporary b-tree storage in memory rather
-    than in files under the OS temp directory. Without it, a large single
-    transaction (seen while bulk-importing the library's open data: ~15k rows in
-    one commit) fails with ``sqlite3.OperationalError: unable to open database
-    file`` on machines where the temp directory is unavailable or read-only —
-    an error that misleadingly points at the database file rather than at temp
-    storage. Sorting and grouping for the insights queries benefit too.
+    ``temp_store=MEMORY``：把 SQLite 的临时 b-tree 放在内存里，而不是系统临时目录下的
+    文件。缺了它，大事务（批量导入开放数据时实测约 1.5 万行一次提交）会在临时目录
+    不可用或只读的机器上失败并报 ``sqlite3.OperationalError: unable to open database
+    file`` —— 错误信息指向数据库文件，真实原因却在临时存储。洞察类查询的排序与分组
+    也一并受益。
 
-    ``journal_mode=WAL``: **the default rollback-journal mode lets one writer block
-    every reader.** A heavy write therefore made unrelated requests fail with
-    ``database is locked`` — including login, which only needs
-    ``SELECT ... FROM users``. That is exactly what happened when the collection
-    analysis pinned the database (see ``collection_insight_service``). WAL allows
-    concurrent readers alongside one writer, so a slow write degrades only itself.
+    ``journal_mode=WAL``：**默认的 rollback-journal 模式下，一个写者会阻塞所有读者。**
+    于是一次重写入会让不相干的请求报 ``database is locked``，连只需要
+    ``SELECT ... FROM users`` 的登录都失败 —— 馆藏分析把库锁死时就是这样
+    （见 ``collection_insight_service``）。WAL 允许读者与单个写者并发，慢写入只拖慢自己。
 
-    ``busy_timeout=15000``: wait up to 15s for a lock instead of failing at the
-    Python default (5s), which is short for a write that still has to finish.
+    ``busy_timeout=15000``：等锁最多 15 秒，而不是用 Python 默认的 5 秒 ——
+    对一个还没写完的写入来说 5 秒太短。
 
-    ``synchronous=NORMAL`` is the recommended pairing with WAL: it keeps durability
-    against application crashes (the realistic failure mode here) while avoiding an
-    fsync on every commit.
+    ``synchronous=NORMAL``：WAL 的推荐搭配。既保住应用崩溃（本项目现实中的失败模式）
+    下的持久性，又省掉每次提交的 fsync。
     """
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA temp_store=MEMORY")
     cursor.execute("PRAGMA busy_timeout=15000")
-    # journal_mode persists in the database file; setting it per connection is
-    # harmless and makes a fresh database adopt it on first connect.
+    # journal_mode 会持久化在数据库文件里；逐连接设置无害，还让新库在首次连接时
+    # 就采用它。
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA synchronous=NORMAL")
     cursor.close()
@@ -80,10 +71,10 @@ async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit
 
 
 async def _run_migrations(conn) -> None:
-    """Add columns to pre-existing tables when they are missing.
+    """给存量表补缺失的列与索引。
 
-    A lightweight stand-in for a migration tool, kept because users have SQLite
-    databases created before these columns existed.
+    轻量的迁移工具替代品，必须保留：用户手上存在建表更早的 SQLite 库，而
+    ``create_all`` 只创建缺失的**表**，既不加列也不补索引。
     """
     from sqlalchemy import inspect
 
@@ -111,10 +102,18 @@ async def _run_migrations(conn) -> None:
             text("ALTER TABLE knowledge_entries ADD COLUMN vectorization_version INTEGER DEFAULT 0")
         )
 
-    # chat_messages: structured RAG citations for the "参考 N 条来源" panel
+    # chat_messages：对话「参考 N 条来源」面板用的结构化 RAG 引用
     messages_cols = await get_column_names("chat_messages")
     if "sources" not in messages_cols:
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN sources JSON"))
+    # 附件名：刷新后仍要能看到「这条消息带过哪个文件」，见 ChatMessage.attachment_name。
+    if "attachment_name" not in messages_cols:
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN attachment_name VARCHAR(200)"))
+    # 思考内容与耗时：同样要能回放，否则刷新后「已思考」整块消失。
+    if "reasoning" not in messages_cols:
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN reasoning TEXT"))
+    if "reasoning_seconds" not in messages_cols:
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN reasoning_seconds INTEGER"))
 
     # books: 图书馆开放数据导入需要书目记录号与索书号。
     # marc_no 是导入的幂等键，因此需要唯一索引；存量行全为 NULL，SQLite 允许
@@ -126,6 +125,20 @@ async def _run_migrations(conn) -> None:
     if "call_no" not in books_cols:
         await conn.execute(text("ALTER TABLE books ADD COLUMN call_no VARCHAR(64)"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_books_call_no ON books (call_no)"))
+
+    # borrowing_records: `book_id` 的索引。
+    #
+    # `create_all` 只建缺失的**表**，不会给已有表补索引，所以存量库必须在这里补。
+    # 缺了它的代价是实测过的：`collection_insight_service._idle_counts` 在 453,255 册
+    # 馆藏上做 `NOT EXISTS(... WHERE borrowing_records.book_id = books.id)`，而
+    # `borrowing_records` 当时只有 user_id 索引 —— QUERY PLAN 是
+    # `SCAN books (453,255 行) / CORRELATED SCALAR SUBQUERY / SCAN borrowing_records`，
+    # 单条 38.87 秒、两条 76 秒。加上索引后是 0.09 秒（**457 倍**），索引构建 0.01 秒。
+    # 这条路径是对话工具 `collection_insights` 每轮都会走的，所以它同时也是一处
+    # 「一次提问阻塞数据库 99 秒」的根因。
+    await conn.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_borrowing_records_book_id ON borrowing_records (book_id)")
+    )
 
     # activities: AI 整理所需的列。
     #

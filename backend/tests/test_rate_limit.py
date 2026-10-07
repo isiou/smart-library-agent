@@ -164,6 +164,11 @@ class TestChatEndpoint:
         真正的 LLM 调用在本套件里是离线的，会以其他方式失败。"""
         resp = client.post(
             "/api/v1/chat/messages",
-            json={"session_id": "guest-ratelimit-test", "message": "你好", "keep_context": False},
+            # 字段名必须是 `content`（`schemas/chat.py::MessageRequest`）。这里曾经写成
+            # `message`，于是请求必然 422，而 `assert != 429` 恒真 —— 一条**无论限流器
+            # 是否接线都会通过**的断言。下面的 `!= 422` 是防止它再次退化：只断言
+            # "没被限流" 而不确认 "请求真的通过了校验"，等于什么都没测。
+            json={"session_id": "guest-ratelimit-test", "content": "你好", "keep_context": False},
         )
+        assert resp.status_code != 422, "request must pass validation for this assertion to mean anything"
         assert resp.status_code != 429

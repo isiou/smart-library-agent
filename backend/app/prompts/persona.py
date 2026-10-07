@@ -1,21 +1,11 @@
 """虚拟馆员人格层（Tier 1.4）。
 
-赛题方向「（二）2 智能参考咨询与智慧馆员」要求方案包含：**虚拟馆员形象与人格设定**、
-多模态交互方式（语音、文字、表情）、服务场景规划（参考咨询、入馆引导、情感陪伴等）。
+人格是**数据**而不是代码：每个预设声明身份、语气、适用服务场景，以及前端映射到头像的
+token。``DEFAULT_PERSONA`` 保持既有的「厦小嘉」定位，保证不回归。
 
-The agent already had a good "reference desk" core (an LLM with retrieval tools); what
-it lacked was a *persona layer*. ``CHAT_SYSTEM_PROMPT`` is a single hard-coded voice,
-so every interaction sounded the same and the "形象与人格设定" requirement had nothing
-to point at.
-
-Design: a persona is data, not code. Each preset declares an identity, an interaction
-style, the service scenarios it is intended for, and an avatar token the frontend maps
-to a visual. ``DEFAULT_PERSONA`` keeps the existing 厦小嘉 identity so nothing regresses.
-
-Multimodal (语音/表情) is handled client-side with the Web Speech API — see
-``frontend/src/composables/useSpeech.js`` — because that needs no server round-trip,
-no API key and no audio storage. This module exposes the *capability declaration* so the
-UI knows which modalities a persona supports.
+多模态（语音 / 表情）在客户端用 Web Speech API 实现，见
+``frontend/src/composables/useSpeech.js``；本模块只导出能力声明，供前端判断某个人格
+支持哪些模态。
 """
 
 from __future__ import annotations
@@ -116,7 +106,7 @@ DEFAULT_PERSONA = "xiaojia"
 
 
 def get_persona(key: str | None) -> Persona:
-    """Look up a persona, falling back to the default for unknown/blank keys."""
+    """查找人格；key 未知或为空时回退到默认人格。"""
     if not key:
         return PERSONAS[DEFAULT_PERSONA]
     return PERSONAS.get(key.strip().lower(), PERSONAS[DEFAULT_PERSONA])
@@ -127,10 +117,10 @@ def list_personas() -> list[dict]:
 
 
 def build_persona_block(persona: Persona) -> str:
-    """Render the persona as a prompt block.
+    """把人格渲染成提示词块。
 
-    Injected *before* ``CHAT_SYSTEM_PROMPT`` so the base prompt's hard rules
-    (grounding, citation discipline, scope) still win on conflict.
+    注入在 ``CHAT_SYSTEM_PROMPT`` **之前**，这样基础提示词的硬性规则（接地、引用纪律、
+    范围）在冲突时仍然优先。
     """
     rules = "\n".join(f"- {r}" for r in persona.style_rules)
     scenarios = "、".join(persona.scenarios)

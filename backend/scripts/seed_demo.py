@@ -1195,21 +1195,29 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
         delete(UserMemoryEntry).where(UserMemoryEntry.value.like('%"seed_demo"%')),
     )
 
-    # 这三类按 source_url / 前缀认，因此即使 manifest 丢了也能删干净
+    # 特藏与活动按 `source_url` 前缀认人，因此即使 manifest 丢了也能删干净。
     await drop(
         "活动",
         delete(Activity).where(Activity.source_url.like(f"{DEMO_URL_PREFIX}activity:%")),
     )
-    await drop(
-        "特藏",
-        delete(SpecialCollectionItem).where(
-            SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}wikidata:%")
-        ),
+    # demo 特藏的三元组按**归属**（item_id）认，不靠 source_span 里的文字。
+    # 原先写成 `source_span LIKE '%Wikidata %'`：既漏掉人工语料的三元组
+    # （它们没有这个字样，只能靠外键 CASCADE 顺带删掉），又可能在真实学人的
+    # 依据里偶然命中「Wikidata 」而**误删真实数据**。归属由 item_id 决定，是确定的。
+    # 必须排在删除特藏条目之前 —— 条目一删，外键就把三元组带走了。
+    demo_item_ids = select(SpecialCollectionItem.id).where(
+        SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}%")
     )
-    # 学人档案的三元组是真实导入的，这里只删 demo 特藏名下可能残留的关系
     await drop(
         "demo 三元组",
-        delete(KnowledgeTriple).where(KnowledgeTriple.source_span.like("%Wikidata %")),
+        delete(KnowledgeTriple).where(KnowledgeTriple.item_id.in_(demo_item_ids)),
+    )
+    # **特藏必须覆盖整个 `demo:` 家族。** 曾经这里只写 `demo:wikidata:%`，
+    # 于是每跑一次 --reset 都会漏掉全部人工语料（`demo:curated:%`）——
+    # 目前是 4 条，语料一扩就会更多，而且不报错。
+    await drop(
+        "特藏",
+        delete(SpecialCollectionItem).where(SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}%")),
     )
 
     # 用户：沿用 generate_demo_data 的 demo_ 前缀约定。

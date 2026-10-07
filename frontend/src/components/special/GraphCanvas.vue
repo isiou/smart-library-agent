@@ -113,7 +113,7 @@ const legendKinds = computed(() => {
 })
 
 // ---------------------------------------------------------------
-// Cytoscape
+// Cytoscape 渲染
 // ---------------------------------------------------------------
 
 /** 节点大小随度数增长但取平方根 —— 线性增长会让枢纽吃掉整个画布。 */
@@ -731,12 +731,7 @@ blockquote {
   font-size: 12px;
   color: var(--color-error);
 }
-.muted {
-  color: var(--color-text-muted);
-}
-.small {
-  font-size: 12px;
-}
+/* .muted / .small 已提到 style.css（六个文件里的同一份） */
 @media (max-width: 1000px) {
   .graph-body {
     grid-template-columns: 1fr;

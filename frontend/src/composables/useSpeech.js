@@ -29,8 +29,8 @@ export function useSpeech() {
   let recognition = null
 
   /**
-   * Start dictation. `onResult` receives the final transcript.
-   * Returns false when unsupported, so callers can hide/disable the button.
+   * 开始听写，最终转写文本交给 `onResult`。
+   * 不支持时返回 false，调用方据此隐藏或禁用入口。
    */
   function startListening(onResult, lang = 'zh-CN') {
     const Recognition = getSpeechRecognition()
@@ -60,7 +60,7 @@ export function useSpeech() {
       if (transcript) onResult(transcript)
     }
     recognition.onerror = (event) => {
-      // "no-speech" and "aborted" are normal user outcomes, not failures.
+      // "no-speech" 与 "aborted" 是用户的正常操作结果，不是故障。
       if (!['no-speech', 'aborted'].includes(event.error)) {
         error.value = `语音识别失败：${event.error}`
       }
@@ -86,18 +86,17 @@ export function useSpeech() {
       try {
         recognition.stop()
       } catch {
-        /* already stopped */
+        /* 已经停了 */
       }
     }
     listening.value = false
   }
 
-  /** Speak `text`. Strips markdown so symbols are not read aloud. */
+  /** 朗读 `text`：先剥掉 markdown，否则符号会被逐个念出来。 */
   function speak(text, lang = 'zh-CN') {
     if (!ttsSupported.value || !text) return false
     stopSpeaking()
 
-    // Markdown noise would otherwise be pronounced ("星号星号").
     const plain = String(text)
       .replace(/```[\s\S]*?```/g, '（代码块已省略）')
       .replace(/`([^`]*)`/g, '$1')
@@ -128,7 +127,7 @@ export function useSpeech() {
       try {
         window.speechSynthesis.cancel()
       } catch {
-        /* ignore */
+        /* 忽略 */
       }
     }
     speaking.value = false

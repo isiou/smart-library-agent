@@ -6,8 +6,6 @@ export const config = {
   // ==========================================
   // 基础环境配置
   // ==========================================
-  // 当前是否为开发环境
-  isDev: import.meta.env.DEV,
   // API 请求基础路径
   apiBaseUrl: import.meta.env.VITE_API_BASE_URL || '/api/v1',
 

@@ -6,9 +6,10 @@
  * 服务场景规划；「（二）3 全生命周期读者服务」要求按阶段提供服务。
  * 这个组件把两者呈现为可操作的界面，而不是埋在提示词里。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as api from '../../api/insights'
 import AppIcon from '../common/AppIcon.vue'
+import { lifecycleStageHint, lifecycleStageShort } from '../../utils/displayLabels'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -31,7 +32,25 @@ function choose(key) {
   open.value = false
 }
 
-/** Why the stage was chosen — spelled out so reviewers can sanity-check it. */
+/**
+ * Esc 关闭人格菜单。
+ *
+ * 必须挂在 `document` 上：菜单触发器是 `<button>`，而 Esc 只在**有焦点**时才派发到
+ * 组件内部；挂在根 `div` 上（`@keydown.esc`）时，焦点一旦离开这个组件就失效。
+ * 只在菜单打开期间监听，关闭即摘掉。
+ */
+function onDocumentKeydown(event) {
+  if (event.key === 'Escape') open.value = false
+}
+
+watch(open, (isOpen) => {
+  if (isOpen) document.addEventListener('keydown', onDocumentKeydown)
+  else document.removeEventListener('keydown', onDocumentKeydown)
+})
+
+onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown))
+
+/** 阶段的推导依据 —— 写清楚，便于读者与评审核对。 */
 const INFERRED_LABEL = {
   grade_year: '按入学年份推导',
   grade_label: '按年级标签推导',
@@ -47,12 +66,26 @@ function modalityLabel(modality) {
   return modality === 'speech' ? '语音 + 文字' : '文字'
 }
 
+/** 阶段短名：`教师（教学科研期）` -> `教师`。
+ *
+ * 页头里那颗小胶囊只放得下短名，括号里的阶段特征放 tooltip。
+ * 直接显示全名会让人看不懂这到底是什么（是身份？是筛选？还是服务模式？）。
+ * 转换本身是纯函数，放在 `utils/displayLabels.js` 里以便单独验证。
+ */
+const stageShort = computed(() => lifecycleStageShort(lifecycle.value?.stage?.label))
+
+/** 胶囊的说明文字：说清它从哪来、有什么用。 */
+const stageHint = computed(() => lifecycleStageHint(lifecycle.value?.stage))
+
 onMounted(async () => {
   try {
     const data = await api.listPersonas()
     personas.value = data.items || []
     defaultPersona.value = data.default || ''
-    const selected = personas.value.find((p) => p.key === props.modelValue) || personas.value.find((p) => p.key === defaultPersona.value) || null
+    const selected =
+      personas.value.find((p) => p.key === props.modelValue) ||
+      personas.value.find((p) => p.key === defaultPersona.value) ||
+      null
     if (selected && selected.key !== props.modelValue) emit('update:modelValue', selected.key)
     emit('update:persona-info', selected)
   } catch (e) {
@@ -68,16 +101,22 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="persona-bar" @keydown.esc="open = false">
-    <button class="persona-chip" :title="current?.tagline" :aria-expanded="open" aria-haspopup="listbox" @click="open = !open">
+  <div class="persona-bar">
+    <button
+      class="persona-chip"
+      :title="current?.tagline"
+      :aria-expanded="open"
+      aria-haspopup="listbox"
+      @click="open = !open"
+    >
       <AppIcon :name="current?.avatar || 'bot'" :size="16" />
       <span>{{ current?.name || '馆员' }}</span>
       <span class="caret">▾</span>
     </button>
 
-    <div v-if="lifecycle" class="stage-chip" :title="lifecycle.stage.focus.join('；')">
+    <div v-if="lifecycle && stageShort" class="stage-chip" :title="stageHint">
       <AppIcon name="user" :size="14" />
-      <span>{{ lifecycle.stage.label }}</span>
+      <span>服务阶段 · {{ stageShort }}</span>
     </div>
 
     <div v-if="open" class="persona-menu" role="listbox" aria-label="选择虚拟馆员">
@@ -191,7 +230,7 @@ onMounted(async () => {
 }
 .persona-option.active {
   border-color: var(--color-primary);
-  background: var(--color-bg-subtle, #f5f7ff);
+  background: var(--color-bg-subtle);
 }
 .option-head {
   display: flex;

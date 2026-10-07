@@ -38,27 +38,27 @@ class WechatArticle:
 
 
 class WechatProviderError(RuntimeError):
-    """Transport/provider failure — callers degrade instead of crashing."""
+    """传输层/Provider 故障 —— 调用方降级处理，不要崩。"""
 
 
 class WechatProvider(ABC):
-    """Async WeChat official-account backend."""
+    """异步的公众号后端抽象。"""
 
     name: str = "abstract"
 
     @classmethod
     @abstractmethod
     def is_configured(cls) -> bool:
-        """True when the credentials this provider needs are present."""
+        """该 Provider 所需的凭据是否齐全。"""
 
     @abstractmethod
     async def fetch_articles(self, account: str, limit: int) -> list[WechatArticle]:
-        """Return up to ``limit`` recent articles for ``account``.
+        """返回 ``account`` 最近至多 ``limit`` 篇文章。
 
-        Raises ``WechatProviderError`` on failure.
+        失败时抛 ``WechatProviderError``。
         """
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """Shown to the admin when this provider is not configured."""
+        """该 Provider 未配置时向管理员展示的提示。"""
         return f"公众号同步服务 {cls.name} 未配置"

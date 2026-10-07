@@ -159,7 +159,7 @@ _LABEL_MAP = {
 
 
 def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | None = None) -> LifecycleStage:
-    """Map a stored ``grade`` (and ``role``) onto a lifecycle stage."""
+    """把库里存的 ``grade``（以及 ``role``）映射到生命周期阶段。"""
     year = (now or datetime.now(UTC)).year
 
     if role == "teacher":
@@ -171,17 +171,16 @@ def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | N
     if not raw:
         return STAGES[UNKNOWN]
 
-    # explicit label, possibly with a suffix like "大二在读"
+    # 显式标签，可能带后缀，如「大二在读」。
     for label, key in _LABEL_MAP.items():
         if label in raw:
             return STAGES[key]
 
-    # matriculation year: 2023 / 2023级 / 23
+    # 入学年份：2023 / 2023级 / 23
     #
-    # The four-digit form is matched first, and the two-digit form must be a
-    # standalone number. A single alternation `(20\d{2}|\d{2})` matches "19" inside
-    # "1980", silently turning an implausible value (1980) into a plausible one (2019
-    # → alumni) instead of falling back to "reader".
+    # 四位形式先匹配，两位形式必须是独立数字。写成一条交替式 `(20\d{2}|\d{2})` 会先命中
+    # "1980" 里的 "19"，把明显不合理的值（1980）静默变成看似合理的值（2019 → 校友），
+    # 而不是回退成「读者」。
     four = re.search(r"(20\d{2})", raw)
     if four:
         enrolled = int(four.group(1))
@@ -211,11 +210,10 @@ def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | N
 def build_lifecycle_block(
     stage: LifecycleStage, *, department: str | None = None, major: str | None = None
 ) -> str:
-    """Render the stage guidance injected into the agent's context.
+    """渲染注入智能体上下文的本阶段服务指引。
 
-    Mirrors the ``[读者画像 — 用于个性化推荐]`` convention in
-    ``agent_service._build_user_context``: a literal marker the system prompt can
-    point at, followed by the summary.
+    沿用 ``agent_service._build_user_context`` 里的 ``[读者画像 — 用于个性化推荐]``
+    约定：一个系统提示词可以逐字指认的字面标记，后面跟摘要。
     """
     who = "、".join(p for p in (department, major) if p)
     lines = [f"[读者生命周期 — 服务阶段：{stage.label}]"]
@@ -231,7 +229,7 @@ def build_lifecycle_block(
 
 
 def stage_for_user(user) -> LifecycleStage:
-    """Convenience wrapper for an ORM ``User`` (or ``None`` for a guest)."""
+    """ORM ``User``（游客传 ``None``）的便捷包装。"""
     if user is None:
         return STAGES[UNKNOWN]
     return infer_stage(getattr(user, "grade", None), getattr(user, "role", None))

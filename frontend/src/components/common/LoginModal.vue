@@ -1,8 +1,17 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+/**
+ * 登录弹窗。外壳（遮罩 / z-index / 点遮罩与 Esc 关闭）来自 `BaseModal`，
+ * 这里只保留表单与登录后的状态处理。
+ *
+ * 登录成功后**只清本地会话**：身份换了，游客的本地历史不该留在界面上。
+ * 绝不能调 `deleteAllSessions()` —— 那会走接口把该账号的全部云端历史删掉，
+ * 每次登录都会清空一次。
+ */
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
+import BaseModal from './BaseModal.vue'
 
 const emit = defineEmits(['close'])
 
@@ -15,13 +24,6 @@ const password = ref('')
 const error = ref('')
 const loading = ref(false)
 
-function handleEsc(e) {
-  if (e.key === 'Escape') emit('close')
-}
-
-onMounted(() => document.addEventListener('keydown', handleEsc))
-onUnmounted(() => document.removeEventListener('keydown', handleEsc))
-
 async function handleLogin() {
   if (!username.value.trim() || !password.value.trim()) {
     error.value = '请输入用户名和密码'
@@ -31,9 +33,8 @@ async function handleLogin() {
   error.value = ''
   try {
     await authStore.login(username.value.trim(), password.value)
-    // Identity changed: drop the guest's local state only. This must NOT call
-    // deleteAllSessions() — that hits the API and would wipe the account's entire
-    // saved history every time the user signs in.
+    // 身份已变化：只丢弃游客的本地状态。这里**不能**调 deleteAllSessions()，
+    // 那会打接口把该账号的全部历史删掉。
     chatStore.clearLocalSessions()
     emit('close')
   } catch (e) {
@@ -45,8 +46,8 @@ async function handleLogin() {
 </script>
 
 <template>
-  <div class="modal-overlay" @click.self="emit('close')">
-    <div class="modal-panel login-panel">
+  <BaseModal title="登录" max-width="min(380px, 90vw)" @close="emit('close')">
+    <template #header>
       <button class="modal-close" @click="emit('close')">
         <svg
           width="18"
@@ -66,60 +67,38 @@ async function handleLogin() {
         <h2>登录</h2>
         <p class="login-subtitle">AI 图书馆智能助手</p>
       </div>
-      <form @submit.prevent="handleLogin" class="login-form">
-        <div class="form-group">
-          <label for="login-username">用户名</label>
-          <input
-            id="login-username"
-            v-model="username"
-            class="form-input"
-            placeholder="请输入用户名"
-            autocomplete="username"
-          />
-        </div>
-        <div class="form-group">
-          <label for="login-password">密码</label>
-          <input
-            id="login-password"
-            v-model="password"
-            type="password"
-            class="form-input"
-            placeholder="请输入密码"
-            autocomplete="current-password"
-          />
-        </div>
-        <div v-if="error" class="status-msg error">{{ error }}</div>
-        <button type="submit" class="btn btn-primary login-btn" :disabled="loading">
-          {{ loading ? '登录中...' : '登录' }}
-        </button>
-      </form>
-    </div>
-  </div>
+    </template>
+    <form @submit.prevent="handleLogin" class="login-form">
+      <div class="form-group">
+        <label for="login-username">用户名</label>
+        <input
+          id="login-username"
+          v-model="username"
+          class="form-input"
+          placeholder="请输入用户名"
+          autocomplete="username"
+        />
+      </div>
+      <div class="form-group">
+        <label for="login-password">密码</label>
+        <input
+          id="login-password"
+          v-model="password"
+          type="password"
+          class="form-input"
+          placeholder="请输入密码"
+          autocomplete="current-password"
+        />
+      </div>
+      <div v-if="error" class="status-msg error">{{ error }}</div>
+      <button type="submit" class="btn btn-primary login-btn" :disabled="loading">
+        {{ loading ? '登录中...' : '登录' }}
+      </button>
+    </form>
+  </BaseModal>
 </template>
 
 <style scoped>
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--overlay-bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.15s ease;
-}
-
-.login-panel {
-  position: relative;
-  width: 380px;
-  max-width: 90vw;
-  padding: var(--space-8);
-  background: var(--color-surface);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  animation: slideUp 0.2s ease;
-}
-
 .modal-close {
   position: absolute;
   top: var(--space-3);

@@ -5,6 +5,11 @@
 // 于是「有数据却一片空白」这类 bug 完全测不出来 —— 而它真的发生过：
 // entry 那一块插进 v-if 和 v-else 之间，把 GraphCanvas 的 v-else 偷走了，
 // 结果有数据时画布被隐藏、没数据时反而渲染。
+//
+// **导出面必须与 `src/api/specialCollection.js` 一致。** `verify_components_render.mjs`
+// 把整个模块别名到这里，所以这里少一个导出，检查就覆盖不到「视图调用了不存在的接口」
+// 这一类问题（曾经这里导出着真实模块没有的 `reindexVectors`，而真实的
+// `reindexSpecial` 一个都没有 —— 检查全绿，测的却是一个假接口）。改动真实模块时同步这里。
 
 export async function listTypes() {
   return [
@@ -48,6 +53,26 @@ export async function searchItems() {
   }
 }
 
+export async function semanticSearch() {
+  return { items: [] }
+}
+
+export async function getItem() {
+  return { id: 1, title: '厦门市', content: '名称：厦门市' }
+}
+
+export async function createItem(body = {}) {
+  return { id: 1, title: body.title || '新建条目' }
+}
+
+export async function updateItem(id, body = {}) {
+  return { id, title: body.title || '厦门市' }
+}
+
+export async function deleteItem() {
+  return null
+}
+
 // 这里必须返回**非空**的图数据，否则测不到 GraphCanvas 那一段分支
 export async function getGraph() {
   return {
@@ -74,14 +99,6 @@ export async function getGraphStats() {
   }
 }
 
-export async function getItem() {
-  return { id: 1, title: '厦门市', content: '名称：厦门市' }
-}
-
-export async function getItemTriples() {
-  return []
-}
-
 export async function getScholarProfile() {
   return {
     item_id: 1,
@@ -98,8 +115,20 @@ export async function getScholarProfile() {
   }
 }
 
-export async function semanticSearch() {
-  return { items: [] }
+export async function getItemTriples() {
+  return []
+}
+
+export async function extractItem() {
+  return { triples: 0 }
+}
+
+export async function rebuildGraph() {
+  return null
+}
+
+export async function reindexSpecial() {
+  return { indexed: 0, failed: 0 }
 }
 
 export async function listExhibitions() {
@@ -111,13 +140,5 @@ export async function getExhibition() {
 }
 
 export async function createExhibition() {
-  return null
-}
-
-export async function rebuildGraph() {
-  return null
-}
-
-export async function reindexVectors() {
   return null
 }

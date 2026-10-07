@@ -12,6 +12,12 @@
  * 于是「切到图谱 tab 没反应」「详情抽展的关闭按钮没反应」都一起出现了。
  * **一个渲染错误可以让三个不相干的功能同时看起来坏掉。**
  *
+ * ## Teleport 的内容不在主 HTML 里
+ *
+ * 弹窗外壳统一走 `BaseModal`，它 Teleport 到 body。`renderToString(app)` 的返回值
+ * 里只剩一对锚点注释 —— 弹窗内部一个字符都看不到，检查会退化成「只验证没有抛错」。
+ * 所以要把 SSR 上下文的 `teleports` 拼回去；只传 app 不传上下文是静默失效的写法。
+ *
  * 用法：node scripts/verify_components_render.mjs
  */
 
@@ -69,7 +75,14 @@ async function render(label, modulePath, props, expect, setup) {
     const app = createSSRApp(mod.default, props)
     // 依赖 vue-router 的页面需要真实路由实例，否则 useRoute() 取不到东西
     if (setup) await setup(app)
-    html = await renderToString(app)
+    // **Teleport 的内容不在主 HTML 里。** 弹窗外壳（`BaseModal`）统一 Teleport 到
+    // body，于是 `renderToString()` 的返回值里只剩一对锚点注释 —— 打开态的头部与
+    // 关闭按钮一个都看不到，检查会静默退化成「只验证没有抛错」。
+    // 第二参数是 SSR 上下文，Teleport 的内容按目标选择器收在 `teleports` 里。
+    const ssrContext = {}
+    const main = await renderToString(app, ssrContext)
+    const teleported = Object.values(ssrContext.teleports || {}).filter((s) => typeof s === 'string')
+    html = main + teleported.join('')
   } catch (e) {
     thrown = e
   } finally {
@@ -145,11 +158,13 @@ await render('详情抽展：关闭态', '/src/components/special/ItemDetailDraw
 
 // 打开态会去请求接口 —— Node 里取不到，走的是错误分支，
 // 但**头部与关闭按钮在所有分支之外**，所以必须渲染出来。
+// 遮罩类名取自弹窗外壳 `BaseModal`（`modal-overlay`）：抽展自己那层壳已删掉，
+// 只剩 `#header` 插槽里的头部与关闭按钮。
 await render(
   '详情抽展：打开态（接口不可用也应有头部与关闭按钮）',
   '/src/components/special/ItemDetailDrawer.vue',
   { itemId: 1 },
-  ['drawer-mask', 'drawer-head', 'icon-btn'],
+  ['modal-overlay', 'drawer-head', 'icon-btn'],
 )
 
 console.log('='.repeat(66))

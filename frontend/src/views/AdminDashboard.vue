@@ -1,8 +1,10 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import client from '../api/client'
+import client, { extractErrorMessage } from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+import { borrowStatusMeta } from '../utils/displayLabels'
+import { formatDate } from '../utils/format'
 
 const error = ref(null)
 
@@ -15,7 +17,7 @@ const tabs = [
   { key: 'borrowing', label: '借阅管理' },
 ]
 
-// --- Stats ---
+// --- 概览 ---
 const stats = ref(null)
 const statsLoading = ref(false)
 
@@ -25,7 +27,7 @@ async function fetchStats() {
     const { data } = await client.get('/admin/stats')
     stats.value = data
   } catch {
-    /* ignore */
+    /* 失败保持空列表：错误已由 axios 拦截器记录，不阻断页面 */
   } finally {
     statsLoading.value = false
   }
@@ -40,7 +42,7 @@ const statCards = [
   { key: 'total_users', label: '用户数', icon: 'bar-chart' },
 ]
 
-// --- Books ---
+// --- 图书管理 ---
 const books = ref([])
 const booksLoading = ref(false)
 const showBookDialog = ref(false)
@@ -63,7 +65,7 @@ async function fetchBooks() {
     const { data } = await client.get('/admin/books')
     books.value = data
   } catch {
-    /* ignore */
+    /* 失败保持空列表：错误已由 axios 拦截器记录，不阻断页面 */
   } finally {
     booksLoading.value = false
   }
@@ -102,11 +104,11 @@ async function saveBook() {
     showBookDialog.value = false
     await fetchBooks()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '保存图书失败'
+    error.value = extractErrorMessage(e, '保存图书失败')
   }
 }
 
-// Confirm dialog state
+// 确认弹窗状态
 const confirmShow = ref(false)
 const confirmMessage = ref('')
 const confirmAction = ref(null)
@@ -129,12 +131,12 @@ async function deleteBook(book) {
       await client.delete(`/admin/books/${book.id}`)
       await fetchBooks()
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message || '删除失败'
+      error.value = extractErrorMessage(e, '删除失败')
     }
   })
 }
 
-// --- Users ---
+// --- 用户管理 ---
 const users = ref([])
 const usersLoading = ref(false)
 const showUserDialog = ref(false)
@@ -158,7 +160,7 @@ async function fetchUsers() {
     const { data } = await client.get('/admin/users')
     users.value = data
   } catch {
-    /* ignore */
+    /* 失败保持空列表：错误已由 axios 拦截器记录，不阻断页面 */
   } finally {
     usersLoading.value = false
   }
@@ -207,7 +209,7 @@ async function saveUser() {
     showUserDialog.value = false
     await fetchUsers()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '保存用户失败'
+    error.value = extractErrorMessage(e, '保存用户失败')
   }
 }
 
@@ -225,11 +227,11 @@ async function resetPassword() {
     })
     showPwdDialog.value = false
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '重置密码失败'
+    error.value = extractErrorMessage(e, '重置密码失败')
   }
 }
 
-// --- Borrowing ---
+// --- 借阅管理 ---
 const records = ref([])
 const recordsLoading = ref(false)
 
@@ -239,7 +241,7 @@ async function fetchRecords() {
     const { data } = await client.get('/admin/borrowing')
     records.value = data
   } catch {
-    /* ignore */
+    /* 失败保持空列表：错误已由 axios 拦截器记录，不阻断页面 */
   } finally {
     recordsLoading.value = false
   }
@@ -252,31 +254,12 @@ async function returnBook(id) {
       await client.post(`/admin/borrowing/${id}/return`)
       await fetchRecords()
     } catch (e) {
-      error.value = e.response?.data?.detail || e.message || '归还失败'
+      error.value = extractErrorMessage(e, '归还失败')
     }
   })
 }
 
-function statusLabel(s) {
-  return { borrowed: '借阅中', returned: '已归还', returned_late: '逾期归还', overdue: '已逾期' }[s] || s
-}
-
-function statusBadge(s) {
-  return (
-    {
-      borrowed: 'badge-info',
-      returned: 'badge-success',
-      returned_late: 'badge-warning',
-      overdue: 'badge-error',
-    }[s] || ''
-  )
-}
-
-function fmtDate(d) {
-  return d ? d.slice(0, 10) : '—'
-}
-
-// --- Tab switching ---
+// --- tab 切换 ---
 function switchTab(key) {
   activeTab.value = key
   if (key === 'stats' && !stats.value) fetchStats()
@@ -290,12 +273,12 @@ onMounted(fetchStats)
 
 <template>
   <div class="admin-page">
-    <!-- Error alert -->
+    <!-- 错误提示 -->
     <div v-if="error" class="alert alert-error">
       <span>{{ error }}</span>
       <button class="btn btn-ghost btn-sm" @click="error = null">&times;</button>
     </div>
-    <!-- Tab bar -->
+    <!-- tab 栏 -->
     <div class="tab-bar">
       <button
         v-for="tab in tabs"
@@ -308,7 +291,7 @@ onMounted(fetchStats)
       </button>
     </div>
 
-    <!-- ===== Stats ===== -->
+    <!-- ===== 概览 ===== -->
     <div v-if="activeTab === 'stats'">
       <div v-if="statsLoading" class="status-msg">加载中...</div>
       <div v-else-if="stats" class="stats-grid">
@@ -320,7 +303,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== Books ===== -->
+    <!-- ===== 图书管理 ===== -->
     <div v-if="activeTab === 'books'">
       <div class="tab-header">
         <button class="btn btn-primary" @click="openBookDialog(null)">+ 新增图书</button>
@@ -371,7 +354,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== Users ===== -->
+    <!-- ===== 用户管理 ===== -->
     <div v-if="activeTab === 'users'">
       <div class="tab-header">
         <button class="btn btn-primary" @click="openUserDialog(null)">+ 新增用户</button>
@@ -412,7 +395,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== Borrowing ===== -->
+    <!-- ===== 借阅管理 ===== -->
     <div v-if="activeTab === 'borrowing'">
       <div v-if="recordsLoading" class="status-msg">加载中...</div>
       <div v-else-if="records.length === 0" class="empty-state">
@@ -435,10 +418,12 @@ onMounted(fetchStats)
             <tr v-for="r in records" :key="r.id">
               <td>{{ r.user_name || '—' }}</td>
               <td class="td-title">{{ r.book_title }}</td>
-              <td>{{ fmtDate(r.borrowed_at) }}</td>
+              <td>{{ formatDate(r.borrowed_at) }}</td>
               <td>{{ r.due_date }}</td>
               <td>
-                <span class="badge" :class="statusBadge(r.status)">{{ statusLabel(r.status) }}</span>
+                <span class="badge" :class="borrowStatusMeta(r.status).badge">
+                  {{ borrowStatusMeta(r.status).label }}
+                </span>
               </td>
               <td class="td-actions">
                 <button
@@ -456,7 +441,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== Book Dialog ===== -->
+    <!-- ===== 图书弹窗 ===== -->
     <div v-if="showBookDialog" class="modal-overlay" @click.self="showBookDialog = false">
       <div class="modal-panel dialog-panel">
         <h3>{{ editingBook ? '编辑图书' : '新增图书' }}</h3>
@@ -520,7 +505,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== User Dialog ===== -->
+    <!-- ===== 用户弹窗 ===== -->
     <div v-if="showUserDialog" class="modal-overlay" @click.self="showUserDialog = false">
       <div class="modal-panel dialog-panel">
         <h3>{{ editingUser ? '编辑用户' : '新增用户' }}</h3>
@@ -574,7 +559,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== Reset Password Dialog ===== -->
+    <!-- ===== 重置密码弹窗 ===== -->
     <div v-if="showPwdDialog" class="modal-overlay" @click.self="showPwdDialog = false">
       <div class="modal-panel dialog-panel">
         <h3>重置密码</h3>
@@ -589,7 +574,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- Confirm Dialog -->
+    <!-- 确认弹窗 -->
     <ConfirmDialog
       :show="confirmShow"
       :message="confirmMessage"
@@ -606,7 +591,7 @@ onMounted(fetchStats)
   gap: var(--space-4);
 }
 
-/* Tab bar */
+/* tab 栏 */
 .tab-bar {
   display: flex;
   gap: 0;
@@ -632,7 +617,7 @@ onMounted(fetchStats)
   border-bottom-color: var(--color-primary);
 }
 
-/* Stats */
+/* 概览 */
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
@@ -660,7 +645,7 @@ onMounted(fetchStats)
   margin-top: var(--space-1);
 }
 
-/* Shared */
+/* 共用 */
 .tab-header {
   display: flex;
   justify-content: flex-end;
@@ -709,7 +694,7 @@ onMounted(fetchStats)
   font-size: var(--text-sm);
 }
 
-/* Dialogs */
+/* 弹窗 */
 .modal-overlay {
   position: fixed;
   inset: 0;

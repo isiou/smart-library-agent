@@ -1,6 +1,19 @@
+/**
+ * 最新消息接口（官网资讯 / 通知公告 / 讲座信息）。
+ *
+ * 新抓取的消息先为 `pending`，只有已发布的才会出现在公开列表里；对非管理员
+ * `include_unpublished` 不生效（后端会忽略），所以按角色传参是安全的。
+ * 单条详情对非管理员表现为 404 —— 不是 403，403 会泄露「这条存在」。
+ */
 import client from './client'
 
-export async function listLatestNews({ category = '', q = '', includeUnpublished = false, page = 1, size = 20 } = {}) {
+export async function listLatestNews({
+  category = '',
+  q = '',
+  includeUnpublished = false,
+  page = 1,
+  size = 20,
+} = {}) {
   const { data } = await client.get('/latest-news', {
     params: { category, q, include_unpublished: includeUnpublished, page, size },
   })

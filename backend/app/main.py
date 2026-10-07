@@ -1,3 +1,5 @@
+"""FastAPI 应用装配：lifespan 初始化与关闭、后台任务登记、路由与 CORS 注册。"""
+
 import asyncio
 from contextlib import asynccontextmanager
 
@@ -18,8 +20,8 @@ from app.routers import (
     community,
     health,
     insights,
-    latest_news,
     knowledge,
+    latest_news,
     memory,
     persona,
     regulations,
@@ -32,7 +34,7 @@ _background_tasks: set[asyncio.Task] = set()
 
 
 def track_background_task(coro) -> None:
-    """Register a background coroutine that will be cancelled on shutdown."""
+    """登记一个后台协程，进程关闭时会被取消。"""
     task = asyncio.create_task(coro)
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
@@ -55,27 +57,33 @@ async def lifespan(app: FastAPI):
 
     logging.getLogger("app.main").info("Chat provider: %s", provider_label())
 
-    # Kick off the reranker download/load in the background. Reranking degrades to
-    # simple score ordering until it is ready; it never blocks a request.
+    # 在后台启动重排模型的下载/加载。就绪之前重排降级为按分数排序，
+    # 而且它永远不阻塞请求。
     RerankerService.warm_up_async()
 
-    from app.services.latest_news_service import hourly_sync_loop
+    from app.config import LATEST_NEWS_SYNC_ENABLED
 
-    track_background_task(hourly_sync_loop(async_session))
+    # 最新消息的官网同步默认开启；测试与 CI 用 LATEST_NEWS_SYNC_ENABLED=0 关掉它。
+    # 否则任何用到 `client` fixture 的用例一启动就会真的去抓 library.xujc.com 的
+    # 三个栏目并对新条目调用 LLM 审批（`sync_news(..., trigger="scheduled")`），
+    # 实测让整套测试卡住十几分钟、CPU 只走了 9 秒。
+    if LATEST_NEWS_SYNC_ENABLED:
+        from app.services.latest_news_service import hourly_sync_loop
+
+        track_background_task(hourly_sync_loop(async_session))
 
     yield
 
-    # Cancel pending background tasks
+    # 取消尚未结束的后台任务
     for task in list(_background_tasks):
         task.cancel()
     if _background_tasks:
         await asyncio.gather(*_background_tasks, return_exceptions=True)
 
-    # Close the agent's checkpoint connection too. AgentService.shutdown() existed
-    # but had no caller, so the aiosqlite handle (and its WAL) stayed open until
-    # process exit.
+    # 也要关掉 Agent 的 checkpoint 连接。AgentService.shutdown() 早就存在，
+    # 但一直没有调用方，于是 aiosqlite 句柄（连同它的 WAL）会一直开到进程退出。
     await AgentService.shutdown()
-    # ChromaDB is synchronous, so closing it must not run on the event loop.
+    # ChromaDB 是同步 API，关闭动作不能跑在事件循环上。
     await asyncio.to_thread(close_chromadb)
     await close_database()
 

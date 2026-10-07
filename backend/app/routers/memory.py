@@ -1,3 +1,5 @@
+"""记忆端点：短期/持久上下文、读者画像、推荐反馈与记忆重置。"""
+
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,14 +23,15 @@ from app.schemas.memory import (
     RecommendationFeedbackRequest,
 )
 from app.services.memory_store import reset_user_memory
+from app.services.reader_profile_service import rebuild_borrowing_tags
 from app.services.recommendation_feedback_service import record_recommendation_feedback
 from app.utils.auth import get_current_user
 
 
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
 
-# `data` is an untyped dict that used to be merged verbatim, so any authenticated
-# user could store an arbitrarily large blob in one request.
+# `data` 是无类型 dict，曾经被原样合并，于是任何登录用户都能在一个请求里塞进任意大的
+# 数据块。
 MAX_CONTEXT_BYTES = 32 * 1024
 
 
@@ -64,7 +67,7 @@ async def persist_context(
     if not st_entry:
         raise HTTPException(status_code=404, detail="No short-term context to persist")
 
-    # Merge into persistent
+    # 合并进持久上下文：同名 key 由短期上下文覆盖，而不是整体替换。
     result = await session.execute(
         select(UserMemoryEntry).where(
             UserMemoryEntry.user_id == current_user.id,
@@ -153,9 +156,8 @@ async def update_context(
     try:
         await session.commit()
     except IntegrityError as exc:
-        # Two concurrent requests both saw "no row" and both inserted; the loser
-        # hit uq_user_memory_ns_key and surfaced as an unhandled 500. Retry as an
-        # update against the row the winner created.
+        # 两个并发请求都读到「没有行」并各自插入，输的那个撞上 uq_user_memory_ns_key
+        # 变成未处理的 500。这里改成对赢家创建的那行做一次更新重试。
         await session.rollback()
         result = await session.execute(
             select(UserMemoryEntry).where(
@@ -179,7 +181,7 @@ async def get_profile(
     session: AsyncSession = Depends(get_session),
 ):
     """获取用户完整画像摘要：个人信息 + 偏好标签 + 借阅历史 + 推荐记录。"""
-    # Preference tags
+    # 偏好标签
     tag_result = await session.execute(
         select(UserPreferenceTag)
         .where(UserPreferenceTag.user_id == current_user.id)
@@ -187,7 +189,7 @@ async def get_profile(
     )
     tags = [{"tag": t.tag, "weight": t.weight, "source": t.source} for t in tag_result.scalars().all()]
 
-    # Borrowing categories
+    # 借阅类别
     borrow_result = await session.execute(
         select(Book.category, func.count(Book.id).label("cnt"))
         .join(BorrowingRecord, BorrowingRecord.book_id == Book.id)
@@ -197,7 +199,7 @@ async def get_profile(
     )
     borrowing_categories = [row[0] for row in borrow_result.all()]
 
-    # Recent recommendations
+    # 最近推荐记录
     rec_result = await session.execute(
         select(RecommendationRecord)
         .where(RecommendationRecord.user_id == current_user.id)
@@ -247,7 +249,7 @@ async def recommendation_feedback(
         body.interested,
     )
 
-    # Boost preference tag if user is interested
+    # 用户表示感兴趣时给偏好标签加权
     if body.interested:
         from app.services.memory_store import upsert_preference_tag
 
@@ -267,3 +269,16 @@ async def reset_memory(
     """重置用户全部长期记忆（偏好标签 + 存储条目），不可撤销。"""
     await reset_user_memory(current_user.id)
     return {"status": "reset", "message": "所有长期记忆已清除"}
+
+
+@router.post("/rebuild")
+async def rebuild_memory(
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """按借阅记录重建「由借阅派生」的偏好标签。
+
+    **只替换 `borrowing` 来源**：`chat`（对话记忆工具）与 `feedback`（推荐反馈）
+    是用户直接表达的信号，一次重算不该把它们抹掉。
+    """
+    return await rebuild_borrowing_tags(session, current_user.id)

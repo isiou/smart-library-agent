@@ -1,3 +1,10 @@
+/**
+ * 助手长期记忆与推荐反馈接口。
+ *
+ * 页面用到「读画像」「按借阅重建」「重置全部记忆」（`MemoryView.vue`）以及推荐反馈
+ * （`ChatBubble.vue`）。上下文读写（context / persist / clear）是早期设计残留，
+ * 前端没有任何调用点，已删除。
+ */
 import client from './client'
 
 export async function getProfile() {
@@ -5,23 +12,9 @@ export async function getProfile() {
   return data
 }
 
-export async function getContext(contextType = 'persistent') {
-  const { data } = await client.get('/memory/context', { params: { context_type: contextType } })
-  return data
-}
-
-export async function updateContext(contextType, data_) {
-  const { data } = await client.post('/memory/context', { context_type: contextType, data: data_ })
-  return data
-}
-
-export async function persistContext() {
-  const { data } = await client.post('/memory/context/persist')
-  return data
-}
-
-export async function clearContext() {
-  const { data } = await client.post('/memory/context/clear')
+/** 按借阅记录重建「由借阅派生」的偏好标签；对话记忆与推荐反馈不受影响。 */
+export async function rebuildMemory() {
+  const { data } = await client.post('/memory/rebuild')
   return data
 }
 

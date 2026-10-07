@@ -11,32 +11,29 @@ const md = new MarkdownIt({
       try {
         return hljs.highlight(code, { language: lang }).value
       } catch {
-        /* fall through */
+        /* 高亮失败，退回下面的转义输出 */
       }
     }
     return md.utils.escapeHtml(code)
   },
 })
 
-// Valid URL-path characters per RFC 3986 (ASCII only — no CJK, no full-width).
-// Terminates at whitespace, CJK chars, full-width punctuation, or CJK quotes.
+// RFC 3986 的合法 URL 字符（仅 ASCII，不含中文与全角）。
+// 空格、中文字符、全角标点与中文引号都充当分隔符。
 const _URL_PATH = "[A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%]+"
 const _URL_RE = new RegExp(`https?://${_URL_PATH}`, 'g')
 
-// Trailing characters that are almost always sentence punctuation rather than
-// part of the URL. Including them produced hrefs like "https://x/a." and
-// "https://x/a)" which 404, and mangled markdown link targets.
+// 结尾这些字符几乎总是句子标点，而不是 URL 的一部分。带上它们会生成
+// "https://x/a."、"https://x/a)" 这类 404 的 href，并弄坏 markdown 链接目标。
 const _TRAILING_JUNK = /[.,!?;:'")\]}>]+$/
 
-// Never rewrite URLs that are already inside markdown link syntax or code, and
-// never touch markdown link targets — rewriting `[t](url)` into `[t](<url>)`
-// used to leave the literal `[t](` in the output and corrupt the href.
+// 已经位于 markdown 链接语法或行内代码里的 URL 一律不改写，链接目标尤其不能碰 ——
+// 曾把 `[t](url)` 改写成 `[t](<url>)`，输出里留下字面量 `[t](`，href 被破坏。
 const _SKIP_CONTEXT = /\]\([^)]*$|`[^`]*$/
 
 /**
- * Detect bare URLs in text and wrap them in angle brackets so markdown-it
- * renders them as clickable links. Only ASCII URL chars are captured —
- * CJK characters, full-width punctuation, and whitespace act as delimiters.
+ * 把文本里的裸 URL 包进尖括号，让 markdown-it 渲染成可点击链接。
+ * 只捕获 ASCII URL 字符，中文、全角标点与空格都充当分隔符。
  */
 function _autoLinkUrls(text) {
   return text.replace(_URL_RE, (url, offset, whole) => {
@@ -44,8 +41,7 @@ function _autoLinkUrls(text) {
     const trimmed = url.replace(_TRAILING_JUNK, '')
     if (!trimmed) return url
     const trailing = url.slice(trimmed.length)
-    // A URL ending in ')' may legitimately close a parenthesised path; keep the
-    // ')' when the URL itself has an unmatched '('.
+    // 结尾的 ')' 可能属于路径里成对的括号：URL 自身左括号多于右括号时才保留它。
     let keep = trimmed
     let rest = trailing
     if (rest.startsWith(')') && (keep.match(/\(/g) || []).length > (keep.match(/\)/g) || []).length) {
@@ -56,17 +52,15 @@ function _autoLinkUrls(text) {
   })
 }
 
-/**
- * Render complete markdown text to HTML.
- */
+/** 渲染完整 markdown 文本。 */
 export function renderMarkdown(text) {
   if (!text) return ''
   return md.render(_autoLinkUrls(text))
 }
 
 /**
- * Render streaming text with incomplete-block detection.
- * Handles unclosed code fences (```) by buffering the trailing incomplete block.
+ * 渲染流式文本，并识别尚未闭合的块。
+ * 未闭合的代码围栏（```）整块缓冲，不提前渲染。
  */
 export function renderStreaming(text) {
   if (!text) return { html: '', buffer: '' }

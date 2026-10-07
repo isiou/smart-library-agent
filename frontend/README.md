@@ -4,175 +4,345 @@
 
 ## 技术栈
 
-| 层       | 技术                                        |
-| -------- | ------------------------------------------- |
-| 框架     | Vue 3（Composition API，`<script setup>`）  |
-| 构建     | Vite 8（需要 Node.js **20.19+**）           |
-| 状态     | Pinia 3                                     |
-| 路由     | Vue Router 4（`createWebHistory`）          |
-| HTTP     | Axios（REST）+ 原生 `fetch`（SSE 流）       |
-| 渲染     | markdown-it + highlight.js                  |
-| 样式     | CSS 自定义属性 + scoped styles              |
-| 包管理器 | **npm**（`packageManager: npm@12.0.2`）     |
+| 层       | 技术                                       |
+| -------- | ------------------------------------------ |
+| 框架     | Vue 3（Composition API，`<script setup>`） |
+| 构建     | Vite 8（需要 Node.js **20.19+**）          |
+| 状态     | Pinia 3                                    |
+| 路由     | Vue Router 4（`createWebHistory`）         |
+| HTTP     | Axios（REST）+ 原生 `fetch`（SSE 流）      |
+| 渲染     | markdown-it + highlight.js                 |
+| 图谱     | Cytoscape                                  |
+| 样式     | CSS 自定义属性（`src/style.css`）+ scoped  |
+| 包管理器 | **npm**（`packageManager: npm@12.0.2`）    |
 
-> 请统一使用 npm：`package-lock.json` 是唯一的锁文件（历史遗留的 `pnpm-lock.yaml` 已删除，避免两者冲突）。
+> 请统一使用 npm：`package-lock.json` 是唯一的锁文件。
 
 ## 快速启动
 
 ```bash
 cd frontend
-npm ci                # 按 package-lock.json 安装
-npm run dev           # http://localhost:5173
+npm ci                # 按 package-lock.json 安装（必须带 --allow-remote=all，见仓库 AGENTS.md）
+npm run dev           # http://127.0.0.1:5173
 npm run build         # 生产构建 → dist/
 npm run preview       # 本地预览构建产物
+npm run verify        # 图谱 / Cytoscape / 组件渲染守卫（5 个脚本）
 npm run format        # Prettier 格式化
 npm run format:check  # Prettier 检查
 ```
 
-开发模式下 Vite 会把 `/api` 代理到 `VITE_API_PROXY_TARGET`（见 `.env.development`）；生产构建则通过 `VITE_API_BASE_URL` 指向后端。
+开发模式下 Vite 把 `/api` 代理到 `VITE_API_PROXY_TARGET`（见 `.env.development`）；
+生产构建通过 `VITE_API_BASE_URL` 指向后端。
 
 ## 项目结构
 
 ```
 frontend/
-├── package.json
-├── vite.config.js
 ├── index.html                      # 入口 HTML (zh-CN)
 ├── nginx.example.conf              # 生产静态站点 + /api 反代示例
-├── .env.example / .env.development
+├── vite.config.js                  # /api 开发代理
+├── package.json                    # dev / build / preview / verify / format(:check)
+├── scripts/                        # 前端守卫脚本（npm run verify 串联）
+│   ├── verify_graph_model.mjs      # 纯数据整形（budget / 聚焦 / 标签预算）
+│   ├── verify_graph_render.mjs     # 用真实参数跑 headless 布局，断言像素尺寸
+│   ├── verify_cytoscape_selectors.mjs  # 从组件源码读选择器逐条校验
+│   ├── verify_components_render.mjs    # SSR 实际执行，覆盖空/满/聚焦三态
+│   └── verify_admin_entry_placement.mjs
 └── src/
     ├── main.js                     # Vue 初始化
     ├── App.vue                     # 根组件 → AppLayout
-    ├── config.js                   # 全局配置（API 基础路径/超时/重试）
+    ├── config.js                   # API 基础路径 / 超时
     ├── style.css                   # 全局设计系统（CSS 变量 + 工具类）
-    ├── assets/                     # 静态图片资源
-    ├── router/
-    │   └── index.js                # 9 条路由记录 + beforeEach 守卫
-    ├── stores/
+    ├── router/index.js             # 18 条路由记录 + 守卫 + document.title
+    ├── stores/                     # 5 个 Pinia Store
     │   ├── auth.js                 # 认证（token/user/login/logout）
-    │   ├── chat.js                 # 聊天（sessions/messages/SSE 流状态/keepContext/游客会话）
-    │   ├── books.js                # 图书搜索
+    │   ├── chat.js                 # 会话 / 消息 / SSE 流状态 / 游客会话
+    │   ├── books.js                # 图书搜索 + 架位
     │   ├── borrowing.js            # 借阅记录
     │   └── knowledge.js            # 知识库 CRUD
-    ├── api/
-    │   ├── client.js               # Axios 实例（拦截器 / 401 处理 / 自动重试）
-    │   ├── auth.js                 # POST /auth/login
-    │   ├── books.js                # GET /books/*
-    │   ├── borrowing.js            # GET /borrowing/my
-    │   ├── chat.js                 # 会话 CRUD + SSE 流式 sendMessage
-    │   ├── knowledge.js            # 知识库 CRUD + 上传/导入/索引
-    │   ├── memory.js               # 记忆/画像/反馈/重置
-    │   └── regulations.js          # 规章 CRUD + 重建索引
-    ├── views/                      # 6 个页面组件
-    │   ├── ChatView.vue            # /chat（核心：对话 + 记忆面板）
-    │   ├── BookSearchView.vue      # /books
-    │   ├── BorrowingView.vue       # /borrowing
-    │   ├── RegulationView.vue      # /regulations
-    │   ├── KnowledgeManageView.vue # /knowledge（admin）
-    │   └── AdminDashboard.vue      # /admin（admin）
-    ├── components/
-    │   ├── layout/
-    │   │   ├── AppLayout.vue       # 全局布局（SideBar + NavBar + router-view）
-    │   │   ├── NavBar.vue          # 顶部导航；登录弹窗由 ?login=1 触发
-    │   │   └── SideBar.vue         # 左侧菜单（按角色过滤）
-    │   ├── common/
-    │   │   ├── AppIcon.vue         # 内联 SVG 图标
-    │   │   ├── ConfirmDialog.vue   # 通用确认模态框
-    │   │   ├── AdminFormModal.vue  # 管理员 CRUD 模态表单
-    │   │   └── LoginModal.vue      # 登录弹窗（真正的登录入口）
-    │   ├── chat/
-    │   │   ├── MessageList.vue     # 消息容器（欢迎屏/加载/自动滚动）
-    │   │   ├── ChatBubble.vue      # 单条消息（工具调用/源引用/推荐反馈）
-    │   │   ├── ChatInput.vue       # 输入框（Enter 发送）
-    │   │   ├── MarkdownContent.vue # Markdown 渲染
-    │   │   ├── StreamingText.vue   # 流式文本 + 光标
-    │   │   ├── ToolCallCard.vue    # 工具调用卡片（TOOL_META 与后端工具名对应）
-    │   │   ├── StepIndicator.vue   # 处理步骤胶囊
-    │   │   └── MemoryPanel.vue     # 长期记忆侧边面板
-    │   └── knowledge/
-    │       ├── PdfUploadDialog.vue     # PDF 上传（含文档精炼选项）
-    │       └── WechatImportDialog.vue  # 微信文章导入
-    └── utils/
-        └── markdown.js             # markdown-it 实例配置
+    ├── api/                        # 16 个 API 模块
+    │   ├── client.js               # Axios 实例（拦截器 / 401 / extractErrorMessage）
+    │   ├── session.js              # 401 处理
+    │   └── …                       # 按后端前缀一一对应
+    ├── composables/
+    │   ├── useAsyncGuard.js        # loading/error/run，取代逐视图复制的 guard()
+    │   └── useSpeech.js            # Web Speech API（语音输入/播报，特性检测）
+    ├── utils/
+    │   ├── displayLabels.js        # 分类 / 来源 / 特藏类型 / 借阅状态的唯一标签表
+    │   ├── format.js               # 日期 / 数字 / 条形宽度
+    │   ├── graphModel.js           # 图谱纯数据整形（与渲染库无关，必须测）
+    │   ├── markdown.js             # markdown-it 实例配置
+    │   └── session.js              # localStorage 键名唯一出处
+    ├── views/                      # 15 个页面
+    │   ├── ChatView.vue                    # /chat（核心：会话历史 + 对话，铺满整块）
+    │   ├── BookSearchView.vue              # /books
+    │   ├── BorrowingView.vue               # /borrowing
+    │   ├── MemoryView.vue                  # /memory（长期记忆：重建 / 清空）
+    │   ├── RegulationView.vue              # /regulations
+    │   ├── KnowledgeManageView.vue         # /knowledge（admin）
+    │   ├── AdminDashboard.vue              # /admin（admin）
+    │   ├── CommunityView.vue               # /community
+    │   ├── SpaceView.vue                   # /space
+    │   ├── InsightsView.vue                # /insights（admin）
+    │   ├── ActivityCenterView.vue          # /activities
+    │   ├── LatestNewsView.vue              # /latest-news
+    │   ├── SpecialCollectionView.vue       # /special
+    │   ├── ScholarProfileView.vue          # /special/scholar/:id
+    │   └── SourceDetailView.vue            # /sources/:collection/:id
+    └── components/                 # 22 个组件
+        ├── layout/                 # AppLayout / NavBar / SideBar
+        ├── chat/                   # MessageList, ChatBubble, ChatInput, MarkdownContent,
+        │                           #   ThinkingTimeline（深度思考的过程时间线）,
+        │                           #   ReasoningBlock（历史消息的思考回看）,
+        │                           #   ToolCallCard, StepIndicator, PersonaLifecycleBar
+        ├── common/                 # BaseModal（唯一模态框外壳）, AppIcon, ConfirmDialog,
+        │                           #   AdminFormModal, LoginModal, AiInsightPanel
+        ├── knowledge/              # PdfUploadDialog, WechatImportDialog
+        └── special/                # GraphCanvas（Cytoscape）, ItemDetailDrawer
 ```
 
 ## 路由 & 权限
 
-`src/router/index.js` 中共 **9 条路由记录**，对应 **6 个页面组件**：
+`src/router/index.js` 中共 **18 条路由记录**（15 个页面组件 + 3 条重定向）：
 
-| 路径               | 页面                | 认证 | 管理员 | 说明                                |
-| ------------------ | ------------------- | ---- | ------ | ----------------------------------- |
-| `/login`           | —（重定向）         | —    | —      | 直接 `redirect: '/chat'`            |
-| `/`                | —（重定向）         | —    | —      | 直接 `redirect: '/chat'`            |
-| `/chat`            | ChatView            | 可选 | —      | 核心对话页（游客可用）              |
-| `/knowledge`       | KnowledgeManageView | 是   | 是     | 知识库管理                          |
-| `/books`           | BookSearchView      | 可选 | —      | 图书搜索                            |
-| `/borrowing`       | BorrowingView       | 是   | —      | 个人借阅记录                        |
-| `/regulations`     | RegulationView      | 可选 | —      | 规章查看；管理员额外有增删改        |
-| `/admin`           | AdminDashboard      | 是   | 是     | 系统统计与管理                      |
-| `/:pathMatch(.*)*` | —                   | —    | —      | 未匹配 → `/chat`                    |
+| 路径                     | 页面                | 认证 | 管理员 | 说明                     |
+| ------------------------ | ------------------- | ---- | ------ | ------------------------ |
+| `/login`                 | —（重定向到 /chat） | —    | —      | 只为直达链接保留         |
+| `/`                      | —（重定向到 /chat） | —    | —      | —                        |
+| `/chat`                  | ChatView            | 可选 | —      | 核心对话页（游客可用）   |
+| `/books`                 | BookSearchView      | 可选 | —      | 检索首页；`?q=`/`?category=`/`?page=` 进结果层 |
+| `/regulations`           | RegulationView      | 可选 | —      | 规章查看；管理员可增删改 |
+| `/special`               | SpecialCollectionView | 可选 | —    | 特藏数字人文             |
+| `/special/scholar/:id`   | ScholarProfileView  | 可选 | —      | 学人档案（可收藏/分享）  |
+| `/latest-news`           | LatestNewsView      | 可选 | —      | 官网最新消息             |
+| `/sources/:collection/:id` | SourceDetailView  | 可选 | —      | 引用来源详情             |
+| `/community`             | CommunityView       | 是   | —      | 兴趣图谱与学习社群       |
+| `/space`                 | SpaceView           | 是   | —      | 空间使用分析             |
+| `/activities`            | ActivityCenterView  | 是   | —      | 活动中心（管理员可改）   |
+| `/borrowing`             | BorrowingView       | 是   | —      | 个人借阅记录             |
+| `/memory`                | MemoryView          | 是   | —      | 长期记忆：重建 / 清空    |
+| `/insights`              | InsightsView        | 是   | 是     | 馆藏分析                 |
+| `/knowledge`             | KnowledgeManageView | 是   | 是     | 知识库管理               |
+| `/admin`                 | AdminDashboard      | 是   | 是     | 系统统计与管理           |
+| `/:pathMatch(.*)*`       | —（重定向到 /chat） | —    | —      | 未匹配路径               |
 
-> 没有独立的登录页面组件：`/login` 只是重定向到 `/chat`。真正的登录 UI 是 `components/common/LoginModal.vue`，由 `NavBar.vue` 在查询参数出现 `?login=1` 时弹出（路由守卫在需要认证时正是跳转到 `/chat?login=1`）。
+> 没有独立的登录页面组件：`/login` 只是重定向到 `/chat`。真正的登录 UI 是
+> `components/common/LoginModal.vue`，由 `NavBar.vue` 在查询参数出现 `?login=1` 时弹出
+> （路由守卫在需要认证时正是跳转到 `/chat?login=1`）。
 
-路由守卫（`beforeEach`）行为：
+路由守卫（`beforeEach`）：
 
 - `meta.requiresAuth` 且无 token → `next('/chat?login=1')`
 - `meta.requiresAdmin` 且 `user.role !== 'admin'` → `next('/chat')`
 
+`afterEach` 用 `to.meta.title` 写 `document.title`（缺省为 `AI 图书馆智能系统`）。
+**页面标题的唯一来源是路由的 `meta.title`**，不要在组件里再维护一张标题表。
+
 ### 侧边栏可见性
 
-`SideBar.vue` 定义了 6 个菜单项（`/chat`、`/knowledge`、`/books`、`/borrowing`、`/regulations`、`/admin`），按角色过滤：
+`SideBar.vue` 用 `NAV_GROUPS` 定义 13 个菜单项，分四段，按角色过滤。**分段与顺序都是产品对读者的推荐动线**：
 
-| 角色              | 可见菜单项                                                        |
-| ----------------- | ----------------------------------------------------------------- |
-| 游客（未登录）    | 智能对话、图书检索、规章查询（3 项）                              |
-| 学生（已登录）    | 智能对话、图书检索、借阅记录、规章查询（4 项）                    |
-| 管理员            | 智能对话、知识库、图书检索、借阅记录、规章查询、管理仪表盘（6 项） |
+| 段 | # | 菜单项 | 角色 |
+| -- | - | ------ | ---- |
+| **基础服务** | 1 | 智能对话 | 公开 |
+| | 2 | 图书检索 | 公开 |
+| | 3 | 借阅记录 | 登录 |
+| | 4 | 规章查询 | 公开 |
+| | 5 | 最新消息 | 公开 |
+| | 6 | 活动中心 | 登录 |
+| **特色服务** | 7 | 特藏数字人文 | 公开 |
+| | 8 | 空间使用 | 登录 |
+| | 9 | 学习社群 | 登录 |
+| **个人数据** | 10 | 长期记忆 | 登录 |
+| **管理** | 11 | 知识库 | 管理员 |
+| | 12 | 馆藏分析 | 管理员 |
+| | 13 | 管理仪表盘 | 管理员 |
+
+排序与分段的四条原则（改顺序前先读一遍）：
+
+1. **管理项一律置底。** 过滤是按角色做的；管理项若插在中间，管理员登录后读者侧各项的
+   **次序会被顶开**。置底后读者看到的相对顺序对所有人完全相同，管理项只是在末尾
+   「多出来」—— 即**低权限的菜单是高权限菜单的前缀**。
+2. **按「使用频率 × 重要程度」降序，同功能域的项相邻。** 图书检索 → 借阅记录是同一个域
+   （找书 → 我借了什么），拆开就断了动线。
+3. **分段标题是导航的一部分，不是装饰。** 13 项平铺的扫读成本明显更高。
+   **某段在当前角色下一项都不可见时，连同标题一起不渲染**（`navGroups` 会丢掉空段）——
+   否则学生会在「管理」这个空标题下面找不到任何东西。
+4. **图标两两不同。** 13 个条目里有两个同图标，用户就只能靠位置去认 ——
+   与「置底」要解决的是同一类问题。注意 `AppIcon` 是纯 `v-if` 链，写错的图标名
+   不会报错，只是什么都不渲染。
+
+按角色过滤后的实际可见项：
+
+| 角色           | 数量 | 可见菜单项                                                       |
+| -------------- | ---- | ---------------------------------------------------------------- |
+| 游客（未登录） | 5    | 智能对话、图书检索、规章查询、最新消息、特藏数字人文             |
+| 学生（已登录） | 10   | 上述 + 借阅记录、活动中心、空间使用、学习社群、长期记忆           |
+| 管理员         | 13   | 全部                                                             |
 
 ## 认证流程
 
-1. `LoginModal` → `POST /auth/login`（`multipart/form-data`，不是 JSON）→ 获取 JWT + user info
-2. 存储到 `localStorage`（`auth_token`、`auth_user`）
+1. `LoginModal` → `POST /auth/login`（`multipart/form-data`，不是 JSON）→ JWT + user
+2. 存储到 `localStorage`（`auth_token`、`auth_user`）—— 键名只由 `src/utils/session.js` 读写
 3. Axios 请求拦截器自动注入 `Authorization: Bearer <token>`
-4. SSE 走原生 `fetch`，手动从 `localStorage` 读取 token
-5. 401 响应 → 清除存储并跳转登录
+4. SSE 走原生 `fetch`，手动从 `session.js` 取 token
+5. 401 → 清除存储并跳转登录
 6. 路由守卫检查 token 与 role
 
 ## SSE 流式协议
 
-聊天消息通过 `POST /api/v1/chat/messages` 发送，前端使用 `fetch` + `ReadableStream` 手动解析 SSE 行缓冲（不是 `EventSource`，因为需要 POST + JSON body），每条消息一个 `AbortController`。
+聊天消息通过 `POST /api/v1/chat/messages` 发送，前端使用 `fetch` + `ReadableStream`
+手动解析 SSE 行缓冲（不是 `EventSource`，因为需要 POST + JSON body），每条消息一个
+`AbortController`。
 
-| 事件类型      | 数据                                          | 触发                                    |
-| ------------- | --------------------------------------------- | --------------------------------------- |
-| `metadata`    | `{ session_id, status? }`                     | 流开始                                  |
-| `token`       | `{ text }`                                    | LLM 输出 token                          |
-| `tool_call`   | `{ tool, args, status }`                      | 工具调用开始                            |
-| `tool_result` | `{ tool, content }`                           | 工具调用结束                            |
-| `sources`     | `{ items: [{index, title, score, entry_id, source, category}] }` | RAG 检索命中时（**在 `done` 之前**，且仅在非空时发送） |
-| `error`       | `{ detail }`                                  | 错误                                    |
-| `done`        | `{ full_response }`                           | 流完成（后端已落库）                    |
+| 事件类型      | 数据                                                           | 触发                             |
+| ------------- | -------------------------------------------------------------- | -------------------------------- |
+| `metadata`    | `{ session_id, status? }`                                      | 流开始                           |
+| `token`       | `{ text }`                                                     | LLM 输出 token                   |
+| `tool_call`   | `{ tool, args, status }`                                       | 工具调用开始                     |
+| `tool_result` | `{ tool, content }`                                            | 工具调用结束                     |
+| `sources`     | `{ items: [{index, title, score, entry_id, source, category}] }` | RAG 命中时（**在 `done` 之前**） |
+| `reasoning`   | `{ text }`                                                     | 思考内容（开了「深度思考」才有） |
+| `title`       | `{ session_id, title }`                                        | 首轮的模型标题就绪（**在 `done` 之前**） |
+| `error`       | `{ detail }`                                                   | 错误                             |
+| `done`        | `{ full_response }`                                            | 流完成（后端已落库）             |
 
-> **`sources` 的顺序要求**：前端在 `onDone` 里把 `st.sources` 挂到助手消息上，因此
-> `sources` 必须早于 `done` 到达，否则引用面板会丢失。
+> **`sources` 与 `title` 的顺序要求**：两者都必须早于 `done` ——
+> 前端在 `onDone` 里把引用与标题挂到它构建的消息／会话上，晚到就会被丢掉。
+> `title` 只在会话的**第一个回合**出现（标题由模型生成，见后端 `chat_title_service`），
+> 之后不再重复发送。
 >
-> **持久化**：引用会写入 `chat_messages.sources`（JSON 列），`GET /chat/sessions/{id}/messages`
-> 会把它们放进每条消息的 `sources` 字段。历史消息因此无需重放 SSE 也能显示引用
-> （`ChatBubble` 读取 `message.sources || ragSources`）。
+> **持久化**：引用会写入 `chat_messages.sources`，`GET /chat/sessions/{id}/messages`
+> 会把它们放进每条消息的 `sources` 字段，所以历史消息无需重放 SSE 也能显示引用。
+
+## 对话页布局（`ChatView.vue`）
+
+**整块内容区都归对话页。** 路由上声明 `meta.fullBleed`，`AppLayout` 据此去掉
+`--content-max` 与内边距（见下节）。普通内容页限宽是为了控制正文行长；
+对话页不受这个约束 —— 可用宽度本身就是它的产品体验。
+
+页面内部是**两栏**：左侧会话历史（240px，可收起），右侧对话区。
+
+- **历史常驻而不是抽屉**（≥1024px）。抽屉一打开就盖住对话，而「切换会话」
+  是这一页最高频的动作之一。窄屏下它自动变成覆盖式抽屉 + 遮罩，默认收起，
+  `Esc` 关闭。
+- **侧栏收起后**页头左侧多出一个「新对话」图标 —— 不必先展开侧栏才能开新对话。
+- 会话按**今天 / 昨天 / 更早**分组；行内只放标题，删除按钮悬停或键盘聚焦才出现。
+  分组标签已经说明了时间，行尾再挂一个「今天」是重复信息，还把标题挤窄了。
+- **「提问选项」与「设置项」分开放：
+  - 输入框里是**每次提问都要权衡**的三个开关：**深度思考**、**联网搜索**、**附件**。
+  - 页头「设置」浮层里是**设置一次就不再改**的偏好：个性化、上下文，
+    另有一条去 `/memory` 的入口。
+  把两类混在一起，用户每次都得多看一眼才能确认自己没点错。
+- **思考过程可见**，分两种形态：
+  - **流式中**用 `ThinkingTimeline.vue`：思考与工具调用按**发生顺序**排成一条带竖线的
+    时间线（想 → 查 → 再想 → 再查）—— 这正是模型实际在做的事，比把「思考」和
+    「工具卡片」分成两块各说各话清楚得多。页眉进行中是「正在思考…」或
+    「正在检索资料…」（看时间线里有没有工具步骤），回答开始后自动收起为
+    「已思考（用时 N 秒）」。
+  - **刷新后**用 `ReasoningBlock.vue`：历史消息只存了思考正文与耗时，**没有步骤间的
+    先后顺序**，所以回放是「思考 + 工具卡片」而不是交错的时间线。
+  - 两者共用折叠规则：进行中自动展开，回答开始后自动收起，用户手动展开过就不再自动干预。
+- **工具元数据只有一个来源**：`utils/toolMeta.js` 的 `TOOL_META` / `toolMeta()`。
+  `ToolCallCard`（普通工具卡片）与 `ThinkingTimeline`（时间线里的工具步骤）都从这里取
+  图标与说法 —— 各存一份的话，新增工具时只有一处会更新，另一处静默显示原始函数名。
+- **附件**（`POST /chat/attachments`）在**服务端**抽取：PDF 用 `pypdf`，
+  DOCX 直接解析 OOXML，纯文本类按 utf-8/gb18030 依次尝试。前端只拿到
+  `{id, name, chars, preview}`，不引入 PDF 解析库。上传后显示文件名与字数，
+  随**下一条消息**发出后自动清空。
+- **附件名会跟着消息走**：用户气泡里渲染成一张文件卡片（`bubble-file`）。
+  名字存在 `chat_messages.attachment_name`，`GET /messages` 会带回来 ——
+  **刷新后卡片仍在**。只存名字不存正文：正文是随那次提问注入的，回放整篇既浪费
+  又可能已过期（服务端暂存有 TTL）。
+- **上传必须让浏览器自己设 `Content-Type`。** `api/client.js` 的实例默认头是
+  `application/json`，而 axios 不会替你改掉显式设置的头 —— `FormData` 会带着
+  这个头发出去，服务端解析不到 `file`，回一个 **422 且 `detail` 是校验错误数组**。
+  请求拦截器里对 `FormData` 请求 `delete headers['Content-Type']`，**新增任何上传
+  接口都会踩到同一条**，所以修在拦截器里而不是每个调用点。
+- **页头贴边、消息列居中。** 页头（收起按钮、标题、右侧动作）用普通
+  `padding-inline`；跟 `--chat-column` 对齐会让收起按钮飘在离侧栏几百像素处，
+  而它本该紧挨着它控制的那条侧栏。错误条同理。
+- **页头只留**：收起/展开、当前会话标题、馆员与服务阶段、设置。
+- 输入框是圆角大容器（`--radius-xl`）：上面是 textarea，下面一行左边三个胶囊、
+  右边发送按钮。
+- **消息、页头、输入区共用一条会话列宽**（`--chat-column`，定义在 `style.css`）：
+  消息列用 `max-width + margin-inline: auto` 居中，另外两块用
+  `padding-inline: max(基础值, calc((100% - var(--chat-column)) / 2))` 跟上。
+  只给消息列限宽、另外两块铺满是常见的「差一口气」：气泡会靠左、右侧空一大块，
+  而且上下对不齐。**改列宽只改这一个 token。**
+- **对话区是白底，助手是纯文本、用户是浅色气泡。** 靠「提问有盒子、回答是正文」
+  区分两者，而不是给两边各套一个几乎同色的盒子。**页面底色绝不能用 `--color-bg`**
+  —— 那正是用户气泡的颜色，撞色之后整页只剩一片没有层次的文字（这个 bug 真实发生过）。
+  同理白底上不要再放「白底 + 硬边框」的小卡片（工具卡片、引用条、推荐反馈），
+  统一用 `--color-bg-subtle` 软底。
+- 会话标题由**后端模型生成**（首轮结束时经 `title` 帧下发），前端只负责写回列表项，
+  不在本地截取首句。
+- **「开启新对话」不立刻创建服务端会话**（`store.startNewChat()` 只清空当前会话）。
+  立刻创建会在用户点一下就走开时留下空会话，而空会话永远等不到标题
+  （标题来自首轮消息），侧栏里就多出一排「新对话」。真正的会话由 `sendMessage`
+  在首次发送时创建。
+- **服务阶段胶囊只显示短名**（`服务阶段 · 教师`），`身份（阶段特征）` 的完整写法与
+  本阶段服务重点放在 tooltip 里。整串直接显示会让人看不懂它是什么
+  （身份？筛选条件？服务模式？）。转换是纯函数：
+  `utils/displayLabels.js` 的 `lifecycleStageShort()` / `lifecycleStageHint()`。
+
+### 铺满整块（`meta.fullBleed`）
+
+`AppLayout` 的 `.content` 默认 `padding: var(--space-6)` + `max-width: var(--content-max)`
++ 居中。需要铺满的路由加 `meta.fullBleed: true`，它会换成 `.content--bleed`
+（去掉内边距与限宽，并把子元素拉满高度）。
+
+**目前只有 `/chat` 用它。** 新增页面时先想清楚：正文类页面限宽才对，
+只有「可用宽度本身就是功能」的页面（对话、画布、仪表盘）才该铺满。
+
+## 长期记忆（`/memory`）
+
+**独立页面，不在对话页里。** 两个原因：记忆面板宽 320px，一打开就盖住对话右侧；
+而这里展示的是与当前这轮对话无关的长期数据，还要能改（重建 / 清空）。
+
+- 展示四块：读者画像（院系 / 专业 / 年级）、偏好标签（带权重条与来源）、
+  借阅分类、最近推荐。
+- **「按借阅记录重新生成」只替换 `source == "borrowing"` 的标签。**
+  `chat`（对话记忆工具）与 `feedback`（推荐反馈）是用户直接表达的信号，
+  一次重算不该把它们抹掉 —— 否则用户点一下会连自己聊出来的偏好一起丢。
+  同名标签已由其它来源存在时**跳过**，后端在响应里如实报出跳过数量。
+- **「清空全部记忆」**走 `DELETE /memory/reset`，删除全部偏好标签与记忆条目；
+  对话历史不受影响（那是另一张表）。前端二次确认后才调用。
+- 数据边界：画像只能来自**该登录用户自己的行为**。开放数据里的读者标识是匿名占位值，
+  与登录用户无法关联，所以页面里不出现「你常去的座位区」这类结论。
 
 ## 环境变量
 
-| 变量                    | 默认值                     | 说明                                             |
-| ----------------------- | -------------------------- | ------------------------------------------------ |
-| `VITE_API_BASE_URL`     | `/api/v1`                  | 前端 API 请求基础路径（`src/config.js` 读取）    |
-| `VITE_API_PROXY_TARGET` | `http://localhost:8000`    | Vite 开发代理的后端目标（`vite.config.js` 读取） |
+| 变量                    | 默认值                  | 说明                                             |
+| ----------------------- | ----------------------- | ------------------------------------------------ |
+| `VITE_API_BASE_URL`     | `/api/v1`               | 前端 API 请求基础路径（`src/config.js` 读取）    |
+| `VITE_API_PROXY_TARGET` | `http://localhost:8000` | Vite 开发代理的后端目标（`vite.config.js` 读取） |
 
-仓库中的 `.env.example` 与 `.env.development` 均将 `VITE_API_PROXY_TARGET` 写为 `http://127.0.0.1:8000`；未设置时代码内回退值是 `http://localhost:8000`。
+仓库中的 `.env.example` 与 `.env.development` 内容相同，都把 `VITE_API_PROXY_TARGET`
+写成 `http://127.0.0.1:8000`；未设置时代码内回退值是 `http://localhost:8000`。
+
+## 复用约定
+
+前端曾有多份「各视图各写一遍」的实现，现已收敛。**新增代码请复用，不要再复制**：
+
+| 需求             | 用这个                                                  |
+| ---------------- | ------------------------------------------------------- |
+| 展示错误信息     | `extractErrorMessage(err, fallback)`（`api/client.js`，会展开 422 数组） |
+| 异步加载状态     | `useAsyncGuard(fallback)` → `{ loading, error, run }`    |
+| 日期 / 数字 / 条宽 | `utils/format.js`                                       |
+| 分类/来源/状态标签 | `utils/displayLabels.js`（唯一标签表）                  |
+| token / user 读写 | `utils/session.js`                                      |
+| 模态框外壳       | `components/common/BaseModal.vue`（Teleport + Esc + 统一 z-index） |
+
+样式同理：`.btn`、`.btn.ghost`、`.panel`、`.muted`、`.small` 只在 `style.css` 定义一次。
+**未定义的 CSS 变量不会报错** —— 它会静默解析为空值；若写了硬编码兜底，
+症状会变成暗色主题下那块面板恒为亮色。新增 `var(--x)` 前先对照 `style.css`。
 
 ## 注意事项
 
 - SSE 使用原生 `fetch` + `ReadableStream`，而非标准 `EventSource`（需要 POST + JSON body）。
 - 推荐反馈按钮仅在本次回答中出现 `recommend_books` 工具调用结果时显示。
-- 测试账号提示仅在开发模式（`import.meta.env.DEV`）显示。
-- 上下文开关默认开启（`keepContext = true`），对应后端 `MessageRequest.keep_context` 默认值 `true`。
+- 上下文开关默认开启（`keepContext = true`），对应后端 `MessageRequest.keep_context` 的默认值。
 - 游客模式自动生成 `guest-<randomHex>` 会话 ID，不持久化到服务端。
-- 生产部署需为静态站点配置 history 回退（`try_files $uri $uri/ /index.html;`），可直接参考 `nginx.example.conf`。
+- 生产部署需为静态站点配置 history 回退（`try_files $uri $uri/ /index.html;`），
+  可直接参考 `nginx.example.conf`。

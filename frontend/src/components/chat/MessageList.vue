@@ -1,4 +1,11 @@
 <script setup>
+/**
+ * 消息列表。
+ *
+ * 唯一不显然的地方是滚动策略：流式回答时自动跟到底部，但**用户往上滚去读历史后
+ * 就不再抢滚动条** —— 距底部 80px 以内才继续跟随（`followStream`）。
+ * 不这么做的话，回答越长越会把用户正在读的那一段顶走。
+ */
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import ChatBubble from './ChatBubble.vue'
 import AppIcon from '../common/AppIcon.vue'
@@ -9,6 +16,9 @@ const props = defineProps({
   messages: { type: Array, default: () => [] },
   isStreaming: { type: Boolean, default: false },
   streamText: { type: String, default: '' },
+  streamReasoning: { type: String, default: '' },
+  streamReasoningSeconds: { type: Number, default: null },
+  streamSteps: { type: Array, default: () => [] },
   toolCalls: { type: Array, default: () => [] },
   ragSources: { type: Array, default: null },
   currentStep: { type: Object, default: null },
@@ -41,9 +51,10 @@ const suggestedQuestions = computed(() => {
   return suggestions[props.personaInfo?.key] || suggestions.xiaojia
 })
 
-const showLoading = () => props.isStreaming && !props.streamText && props.toolCalls.length === 0
+const showLoading = () =>
+  props.isStreaming && !props.streamText && props.toolCalls.length === 0 && !props.streamReasoning
 
-// User intent: true = follow stream, false = user scrolled up to read
+// followStream 表达用户意图：true = 跟随流式输出，false = 用户上滚去读历史
 const followStream = ref(true)
 
 function onScroll() {
@@ -66,8 +77,7 @@ function scrollToBottom(force = false) {
   })
 }
 
-// Messages length change: force for user messages + session switch;
-// respect followStream for assistant response appended
+// 消息数变化：用户消息与切换会话必须强制到底，助手回答追加则尊重 followStream
 watch(
   () => props.messages.length,
   (newLen, oldLen) => {
@@ -78,9 +88,9 @@ watch(
   },
 )
 
-// Single watcher: follow streaming content (text, tool calls, steps)
+// 只用一个 watcher 跟随流式内容（正文、工具调用、步骤）
 watch(
-  () => [props.streamText, props.toolCalls, props.currentStep],
+  () => [props.streamText, props.streamReasoning, props.toolCalls, props.currentStep],
   () => {
     if (followStream.value) scrollToBottom(false)
   },
@@ -101,7 +111,9 @@ onUnmounted(() => {
 <template>
   <div class="message-list" ref="listRef" @scroll="onScroll">
     <div v-if="messages.length === 0 && !isStreaming" class="welcome">
-      <div class="welcome-orb"><AppIcon :name="personaInfo?.avatar || 'bot'" :size="34" class="welcome-icon" /></div>
+      <div class="welcome-orb">
+        <AppIcon :name="personaInfo?.avatar || 'bot'" :size="34" class="welcome-icon" />
+      </div>
       <span class="welcome-eyebrow">{{ personaInfo?.tagline || '图书馆智能服务' }}</span>
       <h2>{{ personaInfo?.name || '虚拟馆员' }}</h2>
       <p>{{ personaInfo?.greeting || '可以问我关于图书检索、馆藏位置、规章制度与阅读推荐的问题。' }}</p>
@@ -121,7 +133,7 @@ onUnmounted(() => {
 
     <ChatBubble v-for="(msg, idx) in messages" :key="msg.id || idx" :message="msg" />
 
-    <!-- Loading animation: streaming but no data yet -->
+    <!-- 已开始流式，但还什么都没收到 -->
     <div v-if="showLoading()" class="loading-row">
       <div class="loading-avatar">
         <AppIcon name="bot" :size="18" />
@@ -134,6 +146,9 @@ onUnmounted(() => {
         :message="{ role: 'assistant', content: '' }"
         :is-streaming="true"
         :stream-text="streamText"
+        :stream-reasoning="streamReasoning"
+        :stream-reasoning-seconds="streamReasoningSeconds"
+        :stream-steps="streamSteps"
         :tool-calls="toolCalls"
         :rag-sources="ragSources"
         :current-step="currentStep"
@@ -146,7 +161,15 @@ onUnmounted(() => {
 .message-list {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
+
+/* 会话列居中。气泡按 `min(88%, 960px)` 靠左铺时，右侧会空出一大块，
+   而页头与输入区是铺满的 —— 三者列宽不一致就会显得没对齐。 */
+.message-list > * {
+  width: 100%;
+  max-width: var(--chat-column);
+  margin-inline: auto;
 }
 .welcome-orb {
   display: grid;
@@ -158,9 +181,13 @@ onUnmounted(() => {
   background: var(--color-primary-light);
   color: var(--color-primary);
 }
-.welcome-eyebrow { color: var(--color-primary); font-size: var(--text-xs); font-weight: 700; }
+.welcome-eyebrow {
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
 
-/* Loading animation */
+/* 加载动画 */
 .loading-row {
   display: flex;
   gap: var(--space-3);
@@ -231,13 +258,8 @@ onUnmounted(() => {
   width: 100%;
   max-width: 760px;
   min-height: 100%;
-  height: auto;
   margin: auto;
   padding: clamp(28px, 6vh, 64px) 20px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
 }
 
 .welcome-icon {

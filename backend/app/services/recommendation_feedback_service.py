@@ -1,4 +1,4 @@
-"""Match user book feedback to recent RecommendationRecord rows."""
+"""把用户的图书反馈匹配到最近的 RecommendationRecord 行。"""
 
 from __future__ import annotations
 
@@ -16,12 +16,11 @@ logger = logging.getLogger(__name__)
 RECENT_RECORDS_LIMIT = 20
 
 
-# A title this short cannot identify a book on its own. The feedback "书" used to
-# match "如何阅读一本书", and because the caller takes the FIRST match while
-# scanning the 20 most recent records, the wrong recommendation was updated.
+# 短于这个长度的书名本身不足以指认一本书。反馈词「书」曾经匹配上「如何阅读一本书」，
+# 而调用方在最近 20 条记录里取**第一个**命中，于是更新了错误的推荐记录。
 _MIN_TITLE_LEN = 2
 
-# Decoration that carries no identity: book-title brackets and separators.
+# 不携带身份信息的装饰：书名号与分隔符。
 _TITLE_DECORATION = str.maketrans("", "", "《》〈〉「」『』()（）[]【】 \t\u3000")
 
 
@@ -30,15 +29,14 @@ def _normalize_title(title: str) -> str:
 
 
 def title_matches_feedback(book_title: str, stored_title: str) -> bool:
-    """True if user feedback title matches a title from a recommendation list.
+    """用户反馈的书名是否命中推荐列表里的某个题名。
 
-    Plain containment is too loose in both directions, so:
+    单纯的包含判断两个方向都太松，所以：
 
-    * decoration is stripped first, so feedback "活着" matches a stored "《活着》";
-    * a partial match must be a *prefix*, because titles get abbreviated from the
-      front ("三体" for "三体Ⅱ·黑暗森林") — a bare substring match is what let the
-      one-character feedback "书" match "如何阅读一本书";
-    * the partial side must be at least two characters.
+    * 先剥掉装饰，反馈「活着」才能命中库里的「《活着》」；
+    * 部分匹配必须是**前缀**，因为题名习惯从前面缩写（「三体」对应
+      「三体Ⅱ·黑暗森林」）—— 正是裸子串匹配让单字反馈「书」命中了「如何阅读一本书」；
+    * 较短的一侧至少要有两个字。
     """
     bt = _normalize_title(book_title)
     st = _normalize_title(stored_title)
@@ -53,7 +51,7 @@ def title_matches_feedback(book_title: str, stored_title: str) -> bool:
 
 
 def _normalize_recommended_books(rec_books: Any) -> list[dict[str, Any]]:
-    """Return a list of dict copies suitable for JSON assignment."""
+    """返回可直接赋给 JSON 列的字典副本列表。"""
     if not isinstance(rec_books, list):
         return []
     out: list[dict[str, Any]] = []
@@ -71,9 +69,9 @@ async def apply_recommendation_feedback(
     book_title: str,
     interested: bool,
 ) -> bool:
-    """Set accepted on the most recent matching recommendation (within last N records).
+    """在最近 N 条记录里给命中且最新的那条推荐置上 accepted。
 
-    Returns True if a row was updated.
+    更新到行时返回 True。
     """
     bt = (book_title or "").strip()
     if not bt:
@@ -109,12 +107,11 @@ async def record_recommendation_feedback(
     book_title: str,
     interested: bool,
 ) -> bool:
-    """Record feedback and return whether it matched an existing recommendation.
+    """记录反馈，并返回它是否命中了已有推荐。
 
-    Frontend feedback can arrive from parsed recommendation text or older messages,
-    so there may be no matching RecommendationRecord. In that case, keep the
-    explicit user signal in a lightweight fallback record instead of treating the
-    click as an error.
+    前端反馈可能来自解析出的推荐文本或更早的消息，因此未必存在对应的
+    RecommendationRecord。这种情况下把用户明确的信号存进一条轻量兜底记录，而不是把
+    这次点击当成错误。
     """
     matched = await apply_recommendation_feedback(
         session,

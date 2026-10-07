@@ -39,11 +39,13 @@ import time
 from pathlib import Path
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+BACKEND = Path(__file__).resolve().parent.parent
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
 
 # `L` 是刻意的短别名：本文件有上百处 `L.ok` / `L.info`，写全名会把正文淹没在
 # 模块名前缀里。行尾的 noqa 是给 ruff 看的（N812 要求别名小写）。
-import setup_lib as L  # noqa: N812
+from app.cli import support as L  # noqa: E402,N812
 
 
 # ---------------------------------------------------------------------------
@@ -155,7 +157,9 @@ def preflight(args: argparse.Namespace) -> bool:
             return False
 
     L.info("")
-    L.info("数据库：" + str(L.DATA_DIR / "library.db"))
+    # 用 sqlite_path() 而不是 DATA_DIR / "library.db"：DATABASE_URL 可以被覆盖，
+    # 拼死路径时这里打印的库和实际写入的库可能不是同一个。
+    L.info("数据库：" + str(L.sqlite_path()))
     return True
 
 

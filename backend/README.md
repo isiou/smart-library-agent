@@ -11,7 +11,7 @@
 | 对话模型 | DeepSeek `ChatDeepSeek`（默认）或本地 Ollama `ChatOllama`，见 `llm_factory` |
 | 嵌入     | 本地 Ollama `bge-m3`（`OllamaEmbeddings`）                               |
 | 重排序   | `sentence-transformers` `CrossEncoder`，`BAAI/bge-reranker-v2-m3`        |
-| 向量库   | ChromaDB（**5 个 collection**，本地持久化）                              |
+| 向量库   | ChromaDB（**3 个 collection**，本地持久化）                              |
 | 关系库   | SQLite + SQLAlchemy async（**29 张表**，**仅支持 SQLite**）              |
 | 认证     | JWT (**HS256**) + bcrypt                                                 |
 | 文档     | pypdf + BeautifulSoup4 + openpyxl（开放数据导入用）                      |
@@ -53,21 +53,28 @@ backend/
 ├── run.py                       # Uvicorn 入口 (127.0.0.1:8000) + 日志轮转
 ├── seed_data.py                 # 数据库填充脚本
 ├── pull_models.py               # 拉取 Ollama / HuggingFace 模型
-├── scripts/
-│   └── import_lib_data.py       # 图书馆开放数据导入 CLI（scholars / books / borrowings）
+├── scripts/                     # 数据与运维脚本（见下表）
+│   ├── init_demo.py             # 演示数据总入口 + 逐项自检
+│   ├── seed_demo.py             # 填满各功能的演示数据（含 --reset）
+│   ├── fetch_demo_sources.py    # 从 Wikidata 抓取闽南语料（需联网）
+│   ├── import_lib_data.py       # 图书馆开放数据导入 CLI（scholars / books / borrowings / space / all）
+│   ├── migrate_lib_data_layout.py  # 把 lib-data/ 迁到 ASCII 布局
+│   ├── verify_demo_seed.py      # 填充 / 幂等 / 重置 全循环验证
+│   ├── generate_demo_data.py    # 虚拟读者生成函数（被 seed_demo 调用，非 CLI）
+│   └── check_docs.py            # 文档计数一致性检查
 ├── requirements.txt             # 直接依赖清单（UTF-8，带下界）
 ├── requirements-dev.txt         # ruff + pytest
 ├── pyproject.toml               # 项目元信息 + ruff / pytest 配置
 ├── .env.example                 # 环境变量示范
-├── tests/                       # 615 个离线测试（24 个模块）
+├── tests/                       # 667 个离线测试（24 个模块）
 └── app/
     ├── main.py                  # FastAPI app + lifespan + 17 个 router 注册
     ├── config.py                # 全部配置常量（加载 backend/.env）
     ├── database/
-    │   ├── models.py            # 19 个 SQLAlchemy ORM 模型
+    │   ├── models.py            # 29 个 SQLAlchemy ORM 模型（29 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
-    │   └── chroma.py            # ChromaDB 客户端 + 5 个 collection
-    ├── routers/                 # 17 个模块，107 个端点
+    │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
+    ├── routers/                 # 17 个模块，108 个端点
     │   ├── health.py            # 1
     │   ├── auth.py              # 1
     │   ├── chat.py              # 6（会话 CRUD + SSE 消息流）
@@ -83,7 +90,7 @@ backend/
     │   ├── special_collection.py# 16（特藏 CRUD/检索 + 知识图谱 + 虚拟策展）
     │   ├── insights.py          # 4（馆藏分析）
     │   └── admin.py             # 11（统计 + 图书/用户/借阅管理）
-    ├── services/                # 17 个服务
+    ├── services/                # 24 个服务
     │   ├── llm_factory.py       # 按 LLM_PROVIDER 构建对话模型 + LLMService 单例
     │   ├── agent_service.py     # AgentService：按人格编译 agent 图 + 流式事件 + 读者画像
     │   ├── embedding_service.py # OllamaEmbeddings 单例
@@ -127,10 +134,14 @@ backend/
     │   ├── memory_tools.py      # remember_user_preference / log_recommendation_feedback
     │   ├── online_search.py     # search_books_online
     │   ├── reading_promotion.py # generate_reading_promotion
-    │   ├── special_collection.py# special_collection_search
-    │   └── collection_management.py  # collection_insights
-    │   └── space_usage.py         # space_utilization
-    ├── schemas/                 # 10 个 Pydantic v2 模块
+    │   ├── special_collection.py  # special_collection_search
+    │   ├── collection_management.py  # collection_insights
+    │   ├── space_usage.py       # space_utilization
+    │   ├── activity.py          # list_activities
+    │   └── latest_news.py       # search_latest_news
+    ├── schemas/                 # 14 个 Pydantic v2 模块
+    ├── lib_data.py              # lib-data/ 目录布局的唯一来源
+    ├── cli/support.py           # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
     └── utils/
         ├── auth.py              # JWT/bcrypt + get_current_user/get_optional_user/require_admin
         ├── chunker.py           # RecursiveCharacterTextSplitter（中文优化）
@@ -141,7 +152,7 @@ backend/
 
 ## 数据库模型
 
-### SQLite 表（19 张）
+### SQLite 表（29 张）
 
 **核心业务**
 
@@ -182,16 +193,19 @@ backend/
   `foreign_keys=ON`、`temp_store=MEMORY`、`busy_timeout=15000`、`journal_mode=WAL`、`synchronous=NORMAL`。
   详见下文「SQLite 注意事项」。
 
-### ChromaDB 集合（5 个）
+### ChromaDB 集合（3 个）
 
-`knowledge_entries`、`book_info`、`regulations`、`faq`、**`special_collections`**，
+`knowledge_entries`、`regulations`、**`special_collections`**，
 持久化目录 `backend/data/chroma_db`。
 
 特藏单独一个集合是有意的：特藏检索不应被通用 FAQ 文本稀释。
 
+> `book_info` 与 `faq` 曾经也在 `COLLECTIONS` 里，但始终没有任何写入方或读取方
+> （实测向量数为 0），已作为废弃设计删除。不要再加回来。
+
 ## API 端点
 
-共 **107 个端点，分布在 17 个 router** 中。
+共 **108 个端点，分布在 17 个 router** 中。
 
 ### Health（1）
 
@@ -205,7 +219,7 @@ backend/
 | ---- | -------------------- | ---- | ------------------------------------------- |
 | POST | `/api/v1/auth/login` | 否   | 登录；`multipart/form-data`，返回 JWT + user |
 
-### Chat（6）
+### Chat（7）
 
 | 方法   | 路径                                           | 认证         | 说明               |
 | ------ | ---------------------------------------------- | ------------ | ------------------ |
@@ -213,10 +227,16 @@ backend/
 | GET    | `/api/v1/chat/sessions`                        | 是           | 列出用户会话       |
 | DELETE | `/api/v1/chat/sessions/{session_id}`           | 是           | 删除会话           |
 | DELETE | `/api/v1/chat/sessions`                        | 是           | 删除全部会话       |
+| POST   | `/api/v1/chat/attachments`                     | 可选（游客） | 上传附件并抽取文本 |
 | POST   | `/api/v1/chat/messages`                        | 可选（游客） | 发送消息（SSE 流） |
 | GET    | `/api/v1/chat/sessions/{session_id}/messages`  | 是           | 获取历史消息       |
 
 `session_id` 必须匹配 `^[A-Za-z0-9_-]{8,64}$`；游客还必须带 `guest-` 前缀。
+
+`POST /chat/messages` 另有三个提问选项：`deep_think`（本轮启用思考模式，命中另一张
+编译好的图）、`web_search`（本轮允许联网搜索）、`attachment_id`（把该附件抽出的文本
+一并注入本轮上下文）。附件抽取与暂存见 `app/services/attachment_service.py`，
+标题生成见 `app/services/chat_title_service.py`。
 LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<id>:<sid>`）。
 
 ### Books（3）
@@ -271,6 +291,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | POST   | `/api/v1/memory/context`                 | 是   | 创建/更新上下文 |
 | GET    | `/api/v1/memory/profile`                 | 是   | 用户完整画像    |
 | POST   | `/api/v1/memory/recommendation/feedback` | 是   | 推荐反馈        |
+| POST   | `/api/v1/memory/rebuild`                 | 是   | 按借阅重建偏好标签（只替换 `borrowing` 来源） |
 | DELETE | `/api/v1/memory/reset`                   | 是   | 重置长期记忆    |
 
 ### Persona（4）
@@ -282,19 +303,20 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | GET  | `/api/v1/persona/lifecycle/stages` | 否   | 全部 8 个阶段定义                           |
 | GET  | `/api/v1/persona/lifecycle/preview`| 否   | 按 `grade`/`role` 预览阶段推导（便于校验格式） |
 
-### Community（7）
+### Community（5）
 
-| 方法 | 路径                              | 认证 | Admin | 说明                     |
-| ---- | --------------------------------- | ---- | ----- | ------------------------ |
-| GET  | `/api/v1/community/me`            | 是   | —     | 学习伙伴撮合 + 我的社群  |
-| GET  | `/api/v1/community/communities`   | 是   | —     | 全部兴趣社群             |
-| GET  | `/api/v1/community/graph`         | 是   | 是    | 兴趣图谱（含全员院系与标签，故限管理员） |
-| POST | `/api/v1/community/recompute`     | 是   | 是    | 重新聚类并落库           |
-| GET  | `/api/v1/community/readers`       | 是   | 是    | 全部读者兴趣画像         |
-| GET  | `/api/v1/community/reader/{id}`   | 是   | 是    | 单个读者画像             |
-| GET  | `/api/v1/community/users/{id}/exists` | 是 | 是   | 辅助端点（种子/测试用）  |
+| 方法 | 路径                            | 认证 | Admin | 说明                                     |
+| ---- | ------------------------------- | ---- | ----- | ---------------------------------------- |
+| GET  | `/api/v1/community/me`          | 是   | —     | 学习伙伴撮合 + 我的社群                  |
+| GET  | `/api/v1/community/communities` | 是   | —     | 全部兴趣社群                             |
+| GET  | `/api/v1/community/graph`       | 是   | 是    | 兴趣图谱（含全员院系与标签，故限管理员） |
+| POST | `/api/v1/community/recompute`   | 是   | 是    | 重新聚类并落库                           |
+| GET  | `/api/v1/community/readers`     | 是   | 是    | 全部读者兴趣画像                         |
 
-### Special Collections（16）
+> 没有「单个读者画像」端点：`readers` 已经把全部画像一次算出来（`build_profiles`），
+> 取其中一条只是多一次全量计算，没有任何额外信息。
+
+### Special Collections（18）
 
 | 方法   | 路径                                                    | 认证 | Admin | 说明                         |
 | ------ | ------------------------------------------------------- | ---- | ----- | ---------------------------- |
@@ -501,8 +523,9 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 四份空间类数据集的解析与**分布级**分析。导入用 `--dataset space`（整表替换，幂等）。
 
-六类洞察：`peak_hours`（入馆高峰）、`area_imbalance`（区域失衡）、`slot_demand`（时段需求）、
-`timeout_rate`（超时与爽约）、`room_utilization`（研讨室利用）、`gate_flow`（到馆频次结构）。
+七类洞察：`peak_hours`（入馆高峰）、`area_imbalance`（区域失衡）、`slot_demand`（时段需求）、
+`timeout_rate`（超时与爽约）、`room_utilization`（研讨室利用）、`gate_flow`（到馆频次结构）、
+`exam_prep`（备考专区依据）。
 
 **全部用 SQL 聚合**，结果集恒定小（楼层 ≤5、时段 ≤3、院系 ≤30、小时 =24）。
 绝不要把 165,656 行门禁记录读进 Python —— 馆藏分析已经因此出过事故。
@@ -650,7 +673,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 615 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 667 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```
@@ -658,7 +681,8 @@ cd backend
 `requirements.txt` 是**直接依赖清单**（带下界、UTF-8），不使用 `pip freeze` 输出。
 开发工具在 `requirements-dev.txt`（`ruff`、`pytest`、`pytest-asyncio`）；格式化统一用 `ruff format`。
 
-人工验收见仓库根目录的 [`TEST_PLAN.md`](../TEST_PLAN.md)（Web 操作版）。
+端到端验收：数据侧跑 `scripts/verify_demo_seed.py`（填充 / 幂等 / 重置全循环），
+接口侧起服务后看 `/docs`。
 
 ## 注意事项
 

@@ -1,8 +1,7 @@
-"""Retrieval-augmented generation over ChromaDB.
+"""基于 ChromaDB 的检索增强（RAG）。
 
-Embeddings come from Ollama (``bge-m3``) and reranking from a local
-CrossEncoder. ChromaDB's client is synchronous, so callers must run these
-methods in a worker thread (``asyncio.to_thread``) — see ``app/tools``.
+嵌入由 Ollama 的 ``bge-m3`` 提供，重排由本地 CrossEncoder 提供。ChromaDB 客户端是
+同步的，调用方必须在工作线程里调用这些方法（``asyncio.to_thread``），见 ``app/tools``。
 """
 
 from __future__ import annotations
@@ -15,10 +14,11 @@ from app.config import (
     RAG_RERANK_MAX_CANDIDATES,
     RAG_RERANK_TOP_K,
     RAG_TOP_K,
+    VECTORIZATION_VERSION_CURRENT,
 )
-from app.database.chroma import get_chroma_client, get_or_create_collection
+from app.database.chroma import get_or_create_collection
 from app.services.embedding_service import EmbeddingService
-from app.services.reranker_service import RerankerService
+from app.services.reranker_service import RerankerService, degrade_by_original_order
 
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ REGULATIONS_COLLECTION = "regulations"
 
 
 def _safe_int(value: object) -> int | None:
-    """Convert to int, returning None on failure."""
+    """把值转成 int，失败返回 None。"""
     if value is None or value == "":
         return None
     try:
@@ -44,7 +44,7 @@ class RAGService:
 
     @staticmethod
     def _query_one(collection_name: str, embedding: list[float], top_k: int) -> tuple[list[str], list[dict]]:
-        """Return (documents, metadatas) from one collection."""
+        """从单个 collection 返回 (documents, metadatas)。"""
         results = get_or_create_collection(collection_name).query(
             query_embeddings=[embedding],
             n_results=top_k,
@@ -55,33 +55,20 @@ class RAGService:
         return documents, metadatas
 
     @staticmethod
-    def retrieve(
-        query: str,
-        collection_name: str = KNOWLEDGE_COLLECTION,
-        top_k: int | None = None,
-    ) -> dict:
-        """Search a single collection and return context text plus source metadata.
-
-        Returns:
-            {"context": "...", "sources": [{"title", "entry_id", "score", ...}, ...]}
-        """
-        return RAGService.retrieve_multi(query, [collection_name], top_k=top_k)
-
-    @staticmethod
     def retrieve_multi(
         query: str,
         collection_names: list[str],
         top_k: int | None = None,
     ) -> dict:
-        """Search several collections with ONE embedding, then rerank jointly.
+        """用**一次**嵌入检索多个 collection，再统一重排。
 
-        This is what lets the two previously separate RAG tools collapse into one:
-        asking about policy used to embed the query twice and rerank twice.
+        多集合检索必须共用一次嵌入、联合重排：逐集合各嵌一次会让每个政策类提问
+        付两遍嵌入 + 两遍重排的代价，``scope="all"`` 就是为此存在的。
         """
         if top_k is None:
             top_k = RAG_TOP_K
 
-        # Embed once, reuse for every collection.
+        # 先算嵌入，再复用给每个 collection。
         query_embedding = RAGService._embed_query(query)
 
         per_collection: list[list[tuple[str, dict]]] = []
@@ -92,17 +79,14 @@ class RAGService:
                 logger.warning("Vector search failed for collection %s: %s", name, e)
                 continue
             per_collection.append(
-                [
-                    (doc, {**meta, "_collection": name})
-                    for doc, meta in zip(docs, metas, strict=False)
-                ]
+                [(doc, {**meta, "_collection": name}) for doc, meta in zip(docs, metas, strict=False)]
             )
 
         if not per_collection:
             return {"context": "", "sources": []}
 
-        # Interleave round-robin before capping, so a cap never starves one
-        # collection (regulations alone would otherwise fill every slot).
+        # 截断之前先轮转交错，避免截断总是饿死某一个 collection
+        # （否则规章制度会独自占满所有名额）。
         candidates: list[tuple[str, dict]] = []
         for i in range(max(len(group) for group in per_collection)):
             for group in per_collection:
@@ -115,13 +99,12 @@ class RAGService:
         documents = [doc for doc, _ in candidates]
         metadatas = [meta for _, meta in candidates]
 
-        # The cross-encoder costs ~1.6s per candidate on CPU, so it is bounded by
-        # RAG_RERANK_MAX_CANDIDATES and can be switched off entirely.
+        # 交叉编码器在 CPU 上约 180ms/候选（8 条约 1.4s），因此候选数由
+        # RAG_RERANK_MAX_CANDIDATES 限住，也可以整个关掉。
         if RAG_RERANK_ENABLED:
             reranked = RerankerService.rerank_with_indices(query, documents, RAG_RERANK_TOP_K)
         else:
-            # Keep vector-search order, with descending synthetic relevance.
-            reranked = [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(documents[:RAG_RERANK_TOP_K])]
+            reranked = degrade_by_original_order(documents, RAG_RERANK_TOP_K)
 
         context_parts: list[str] = []
         sources: list[dict] = []
@@ -134,8 +117,8 @@ class RAGService:
                     "score": round(float(score), 3),
                     "entry_id": _safe_int(meta.get("entry_id")),
                     "collection": meta.get("_collection", ""),
-                    # `title` gives the UI a meaningful citation label. Vectors
-                    # embedded before it was stored simply omit it.
+                    # `title` 让界面能给出可读的引用标签；更早写入、还没带这个字段的
+                    # 向量自然为空串。
                     "title": (meta.get("title") or "").strip(),
                     "source": meta.get("source", ""),
                     "category": meta.get("category", ""),
@@ -160,27 +143,23 @@ class RAGService:
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
     ) -> int:
-        """Replace an entry's vectors, computing embeddings *before* deleting.
+        """替换某个条目的向量，**先算嵌入再删旧向量**。
 
-        This is the single safe path for (re)indexing one entry, and it replaces
-        the delete-then-embed sequence that used to be duplicated across six call
-        sites. That order was a silent data-loss bug: deleting first and then
-        failing to embed (Ollama down, timeout, oversized input) removed the entry
-        from search while the database still said ``is_vectorized = True`` and the
-        API still returned 200.
+        这是单条（重新）索引的唯一安全路径。反过来（先删后嵌）是一个静默数据丢失
+        缺陷：删除成功而嵌入失败时（Ollama 挂掉、超时、输入超限），条目已从检索中
+        消失，而数据库里仍然写着 ``is_vectorized = True``、API 仍然返回 200。
 
-        Embedding is the step that fails, so it runs first: if it raises, the
-        previously indexed vectors are untouched and the caller can report a
-        genuine error with a clean index.
+        失败的就是嵌入这一步，所以它必须最先跑：一旦抛错，原有向量分毫未动，调用方
+        能报出真实错误且索引依然干净。
 
-        Returns the number of vectors written (0 when the content is empty).
+        返回写入的向量数（内容为空时返回 0）。
         """
         content = (content or "").strip()
         src = (source or "").strip() or "unknown"
         collection = get_or_create_collection(collection_name)
 
-        # Empty content is a real replacement too: retaining the old vectors
-        # would keep deleted/cleared text searchable after the row was edited.
+        # 内容为空也是一次真实的替换：留着旧向量会让已删除/已清空的文本在行被编辑后
+        # 依然可被检索到。
         if not content:
             RAGService.delete_entry_vectors(entry_id, collection_name)
             return 0
@@ -201,6 +180,7 @@ class RAGService:
                     "title": title,
                     "source": src,
                     "category": category,
+                    # v0 = 旧的分块向量，一条内容对应多个向量。
                     "vectorization_version": "0",
                 }
                 for i in range(len(documents))
@@ -213,17 +193,18 @@ class RAGService:
                     "entry_id": str(entry_id),
                     "source": src,
                     "category": category,
-                    "vectorization_version": "1",
+                    # 与 SQLite 列的当前版本号同源，避免两处各写一个字面量。
+                    "vectorization_version": str(VECTORIZATION_VERSION_CURRENT),
                     "title": title,
                 }
             ]
             ids = [f"{collection_name}_{entry_id}_{uuid.uuid4().hex}"]
 
-        # --- failure-prone step first: nothing is destroyed if this raises ---
+        # --- 先跑会失败的那一步：它抛错时什么都还没被破坏 ---
         embeddings = EmbeddingService.get_instance().embed_batch(documents)
 
-        # Stage the replacement under fresh IDs first. Chroma writes can fail;
-        # keeping old IDs until the new batch is accepted prevents an index gap.
+        # 新向量先用全新 ID 写入，旧 ID 留到最后再删：Chroma 写入可能失败，保留旧向量
+        # 直到新批次被接受，才不会出现索引空档。
         old_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
         try:
             collection.add(ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas)
@@ -237,8 +218,8 @@ class RAGService:
             try:
                 collection.delete(ids=list(old_ids))
             except Exception:
-                # New vectors are already live; surface cleanup failure so the
-                # caller can report it while retaining a searchable replacement.
+                # 新向量已经生效，这里仍要把清理失败抛出去：调用方能据此报告问题，
+                # 同时保留一份可检索的替代。
                 logger.exception("Could not remove superseded vectors for entry %s", entry_id)
                 raise
         return len(documents)
@@ -250,10 +231,10 @@ class RAGService:
         title: str = "",
         collection_name: str = KNOWLEDGE_COLLECTION,
     ) -> None:
-        """Embed and store several chunks without touching existing vectors.
+        """嵌入并写入若干分块，**不触碰**已有向量。
 
-        Kept for seeding and bulk paths; per-entry (re)indexing should use
-        :meth:`replace_entry_vectors` so a failure cannot destroy the old index.
+        只供播种与批量路径使用；单条（重新）索引请用 :meth:`replace_entry_vectors`，
+        这样失败时不会毁掉旧索引。
         """
         if not texts:
             return
@@ -273,7 +254,7 @@ class RAGService:
 
     @staticmethod
     def delete_entry_vectors(entry_id: int, collection_name: str = KNOWLEDGE_COLLECTION) -> int:
-        """Delete every vector belonging to an entry (legacy chunked and v1)."""
+        """删除某条目的全部向量（遗留的分块向量与当前版本向量）。"""
         collection = get_or_create_collection(collection_name)
         vector_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
         if not vector_ids:
@@ -282,22 +263,8 @@ class RAGService:
         return len(vector_ids)
 
     @staticmethod
-    def clear_collection_vectors(collection_name: str = KNOWLEDGE_COLLECTION) -> int:
-        """Delete every vector in a collection and return how many were removed."""
-        client = get_chroma_client()
-        try:
-            collection = client.get_collection(collection_name)
-            count = collection.count()
-            client.delete_collection(collection_name)
-            client.get_or_create_collection(collection_name)
-            return count
-        except Exception:
-            logger.warning("Could not clear collection %s", collection_name)
-            return 0
-
-    @staticmethod
     def _find_entry_vector_ids(collection, entry_id: int, collection_name: str) -> set[str]:
-        """Find an entry's vector ids by metadata (handles str and int forms)."""
+        """按 metadata 查条目的向量 id（字符串与整数两种写法都要试）。"""
         vector_ids: set[str] = set()
         for metadata_value in (str(entry_id), entry_id):
             try:

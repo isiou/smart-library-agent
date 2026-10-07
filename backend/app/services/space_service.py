@@ -70,6 +70,9 @@ AREA_NEGLIGIBLE_SHARE = 0.01
 TIMEOUT_RATE_ALERT = 0.05  # 超时签退率 >5% 需要提示
 RELEASE_RATE_ALERT = 0.03  # 预约后释放（未到）率 >3% 需要提示
 ROOM_UNDERUSED_SHARE = 0.5  # 房间使用量低于均值 50% 视为低效
+# 累计到馆次数达到此值即视为「重度读者」。_visit_stats 用它数人数，结论正文里也引用
+# 同一个值，两处必须一致（这里曾经是两处各自硬编码的 100）。
+HEAVY_READER_VISITS = 100
 MAX_INSIGHTS = 8
 SAMPLE_SIZE = 8
 
@@ -82,7 +85,7 @@ BATCH_SIZE = 2000
 
 
 def _clean(value: Any) -> str:
-    """Normalise a cell: the seat CSV has trailing tabs on the student id."""
+    """规整单元格：座位 CSV 的学号带尾随制表符。"""
     if value is None:
         return ""
     if isinstance(value, datetime):
@@ -93,11 +96,11 @@ def _clean(value: Any) -> str:
 
 
 def parse_datetime(value: Any) -> datetime | None:
-    """Parse the several date formats this dataset mixes.
+    """解析这份数据里混杂的几种日期格式。
 
-    Seat CSV uses ``2022/3/16 9:52``; gate access uses ``2024-12-31 22:54:16.710``;
-    room reservations use ``2018-01-07``. Returns None instead of raising so one bad
-    cell cannot abort a 168k-row import.
+    座位 CSV 用 ``2022/3/16 9:52``，门禁刷卡用 ``2024-12-31 22:54:16.710``，研讨室
+    预约用 ``2018-01-07``。解析不出返回 None 而不抛异常：一个坏单元格不能中断 16.8
+    万行的导入。
     """
     if isinstance(value, datetime):
         return value
@@ -106,7 +109,7 @@ def parse_datetime(value: Any) -> datetime | None:
     text = _clean(value)
     if not text:
         return None
-    # Trim sub-second precision that strptime's %f handles inconsistently across versions.
+    # 去掉亚秒部分：strptime 的 %f 在各版本上行为不一致。
     if "." in text:
         text = text.split(".", 1)[0]
     for fmt in (
@@ -162,10 +165,10 @@ def iter_seat_rows(path: Path) -> Iterator[dict]:
 
 
 def _xlsx_rows(path: Path, sheet: str | None = None, header_row: int = 1) -> Iterator[tuple]:
-    """Yield data rows from an xlsx sheet.
+    """逐行产出 xlsx 工作表的数据行。
 
-    ``header_row`` lets callers skip a merged pseudo-header row: the study-room
-    sheet has 「预约记录」 in row 1 and the real header in row 2.
+    ``header_row`` 用于跳过被合并的伪表头：研讨室表第 1 行是「预约记录」，
+    真实表头在第 2 行。
     """
     wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
     try:
@@ -179,12 +182,11 @@ def _xlsx_rows(path: Path, sheet: str | None = None, header_row: int = 1) -> Ite
 
 
 def _cell(row: tuple, index: dict[str, int], name: str) -> Any:
-    """Read a named column out of a header-indexed row.
+    """按列名从「表头索引 + 行元组」里取一个单元格。
 
-    Deliberately a module-level function taking ``row`` explicitly. An inner
-    ``def cell(name)`` closing over the loop variable trips ruff's B023 and is a
-    genuine latent bug: the closure would see whatever ``row`` holds when it is
-    finally called, not the row it was defined for.
+    刻意做成模块级函数并显式接收 ``row``。在循环里定义闭包 ``def cell(name)`` 会触发
+    ruff 的 B023，而且那是真实的隐患：闭包最终被调用时看到的是当时 ``row`` 恰好持有的
+    值，而不是它定义时那一行。
     """
     i = index.get(name)
     return row[i] if i is not None and i < len(row) else None
@@ -262,11 +264,10 @@ async def _bulk_insert(
     *,
     batch_size: int = BATCH_SIZE,
 ) -> int:
-    """Insert rows in batches, one session per batch.
+    """分批插入，每批一个 session。
 
-    One session per batch keeps a single transaction from growing large enough to
-    need SQLite temp storage (which is denied in this environment — see
-    ``AGENTS.md`` and the ``temp_store=MEMORY`` pragma note).
+    每批一个 session，单个事务就不会大到需要 SQLite 临时存储（本环境禁用系统临时
+    目录，见 ``AGENTS.md`` 的 ``temp_store=MEMORY`` 说明）。
     """
     total = 0
     batch: list[dict] = []
@@ -290,8 +291,8 @@ async def _replace_dataset(
     model,
     rows: Iterable[dict],
 ) -> int:
-    """Truncate then load — these datasets are independent snapshots, so a full
-    replace is both correct and idempotent (re-running never duplicates)."""
+    """先清空再写入 —— 这些数据集彼此独立的快照，整体替换既正确又幂等
+    （重跑不会产生重复行）。"""
     async with session_factory() as session:
         await session.execute(delete(model))
         await session.commit()
@@ -374,7 +375,7 @@ async def _seat_status_mix(session: AsyncSession) -> dict[str, int]:
 
 
 async def _gate_by_hour(session: AsyncSession) -> list[dict]:
-    """Visits per hour of day. SQLite extracts the hour with strftime."""
+    """按一天中的小时统计入馆次数；小时由 SQLite 的 strftime 提取。"""
     hour = func.strftime("%H", GateAccess.accessed_at)
     rows = (
         await session.execute(
@@ -400,14 +401,14 @@ async def _gate_by_gate(session: AsyncSession) -> list[dict]:
 
 
 async def _gate_by_department(session: AsyncSession, limit: int = 10) -> dict:
-    """Top-N departments. **The list is truncated** — the caller must say so.
+    """Top-N 院系及其**覆盖率**，返回一个字典而不是裸列表。
 
-    It used to return a bare list, and an AI reading the facts correctly noticed that
-    the listed departments summed to 142,882 against a 165,656 total, then attributed
-    the 13.7% gap to missing data. The data was complete (27 departments, none blank);
-    the gap was simply the 17 departments cut off by ``limit``. Exposing a truncated
-    list without labelling it invites exactly that misreading, so the coverage now
-    travels with the data.
+    返回 ``{"listed": [...], "distinct_departments", "listed_departments",
+    "total_records", "listed_records", "other_departments_records", "truncated"}``。
+
+    裸列表曾经让 AI 解读把「列出之和 142,882 < 总数 165,656」的差额归因为数据缺失：
+    数据其实是完整的（27 个院系，无一为空），差额只是被 ``limit`` 截掉的 17 个院系。
+    把截断的明细交出去却不标注截断，必然招致这种误读，所以覆盖率随数据一起返回。
     """
     rows = (
         await session.execute(
@@ -433,7 +434,7 @@ async def _gate_by_department(session: AsyncSession, limit: int = 10) -> dict:
 
 
 async def _room_usage(session: AsyncSession) -> list[dict]:
-    """Per-room booking count + average group size. Bounded by room count."""
+    """每间研讨室的预约数与平均到组人数。结果集以房间数为界。"""
     rows = (
         await session.execute(
             select(
@@ -450,7 +451,7 @@ async def _room_usage(session: AsyncSession) -> list[dict]:
 
 
 async def _visit_stats(session: AsyncSession) -> dict:
-    """Heavy users + department distribution, from the cumulative count table."""
+    """累计到馆表的频次结构：总量、中位数、重度读者与从未到馆人数。"""
     total = (await session.execute(select(func.count(GateVisitCount.id)))).scalar() or 0
     if not total:
         return {"readers": 0}
@@ -464,7 +465,9 @@ async def _visit_stats(session: AsyncSession) -> dict:
         )
     ).scalar() or 0
     heavy = (
-        await session.execute(select(func.count(GateVisitCount.id)).where(GateVisitCount.visit_count >= 100))
+        await session.execute(
+            select(func.count(GateVisitCount.id)).where(GateVisitCount.visit_count >= HEAVY_READER_VISITS)
+        )
     ).scalar() or 0
     zero = (
         await session.execute(select(func.count(GateVisitCount.id)).where(GateVisitCount.visit_count == 0))
@@ -487,7 +490,6 @@ async def _visit_stats(session: AsyncSession) -> dict:
 def build_space_insights(
     *,
     seat_by_area: list[dict],
-    seat_by_floor: list[dict],
     seat_by_slot: list[dict],
     seat_status: dict[str, int],
     gate_by_hour: list[dict],
@@ -497,15 +499,15 @@ def build_space_insights(
     visit_stats: dict,
     exam_stats: dict | None = None,
 ) -> list[SpaceInsightDraft]:
-    """Turn aggregates into insight drafts. No database access."""
+    """把聚合结果转成洞察草稿，无数据库访问。"""
     drafts: list[SpaceInsightDraft] = []
 
     # ---- 1) 入馆高峰时段 ----
     total_access = sum(h["count"] for h in gate_by_hour)
     if total_access:
         busiest = max(gate_by_hour, key=lambda h: h["count"])
-        # Relative to the busiest hour, not a fixed share of the day — see the
-        # PEAK_HOUR_RATIO comment for why the fixed share silently produced nothing.
+        # 相对于最忙的那一小时，而不是占全天的固定比例 —— 固定比例为什么会让整条
+        # 洞察静默消失，见 PEAK_HOUR_RATIO 的注释。
         peaks = [h for h in gate_by_hour if h["count"] >= busiest["count"] * PEAK_HOUR_RATIO]
         peaks.sort(key=lambda h: h["count"], reverse=True)
         quiet = [h for h in gate_by_hour if h["count"] <= busiest["count"] * QUIET_HOUR_RATIO]
@@ -659,7 +661,7 @@ def build_space_insights(
                     f"（人均 {visit_stats['avg_visits']}，中位数 {visit_stats['median_visits']}）"
                 ),
                 detail=(
-                    f"其中到馆 ≥100 次的 {visit_stats['heavy_readers']:,} 人，"
+                    f"其中到馆 ≥{HEAVY_READER_VISITS} 次的 {visit_stats['heavy_readers']:,} 人，"
                     f"从未到馆的 {visit_stats['never_visited']:,} 人。"
                     "人均与中位数差距越大，说明使用越集中在少数重度读者身上 —— "
                     "这也是「空间服务如何触达低频用户」的切入点。"
@@ -709,10 +711,9 @@ def build_space_insights(
 
 
 async def analyze_space_usage(session: AsyncSession, *, persist: bool = True) -> list[SpaceInsightDraft]:
-    """Analyse the space datasets. Reads only aggregates — never the full tables."""
+    """分析空间数据集。只读聚合值，绝不读整表。"""
     drafts = build_space_insights(
         seat_by_area=await _seat_by_area(session),
-        seat_by_floor=await _seat_by_floor(session),
         seat_by_slot=await _seat_by_slot(session),
         seat_status=await _seat_status_mix(session),
         gate_by_hour=await _gate_by_hour(session),
@@ -746,7 +747,7 @@ async def load_persisted_insights(session: AsyncSession) -> list[SpaceInsight]:
 
 
 async def overview_counts(session: AsyncSession) -> dict:
-    """Row counts for the space dashboard header. Each is a scalar COUNT."""
+    """空间看板表头用的各表行数，每一项都是一次标量 COUNT。"""
     seats = (await session.execute(select(func.count(SeatReservation.id)))).scalar() or 0
     rooms = (await session.execute(select(func.count(StudyRoomReservation.id)))).scalar() or 0
     gate = (await session.execute(select(func.count(GateAccess.id)))).scalar() or 0
@@ -796,7 +797,7 @@ def load_exam_term_codes(path: Path) -> dict[tuple[str, str], str]:
 
 
 async def import_exam_prep(session_factory, path: Path) -> int:
-    """Import the exam-prep register, enriched with term codes where available."""
+    """导入备考联盟登记表，可用时用学期代码补字段。"""
     terms = await asyncio.to_thread(load_exam_term_codes, path)
     rows = []
     for row in iter_exam_rows(path):
@@ -833,7 +834,7 @@ async def _exam_stats(session: AsyncSession) -> dict:
         )
     ).all()
 
-    # Registrations per calendar year — the shape of exam-prep demand over time.
+    # 按自然年统计登记量 —— 备考需求随时间的形状。
     year = func.strftime("%Y", ExamPrepRegistration.registered_at)
     by_year = (
         await session.execute(
@@ -844,8 +845,7 @@ async def _exam_stats(session: AsyncSession) -> dict:
         )
     ).all()
 
-    # Students registering more than once are the long-haul group: they need a seat
-    # for consecutive terms, which the 3-hour slot system does not serve well.
+    # 登记不止一次的是长线群体：他们需要跨学期固定的座位，而 3 小时时段制服务不好这一点。
     repeats = (
         await session.execute(
             select(func.count()).select_from(
@@ -880,15 +880,19 @@ async def _exam_stats(session: AsyncSession) -> dict:
 
 
 async def build_analysis_facts(session: AsyncSession) -> dict:
-    """Assemble the deterministic facts the AI interpretation layer writes about.
+    """组装 AI 解读层据以写作的确定性事实。
 
-    Every number here comes from SQL aggregation — the LLM never computes. That is
-    what makes the interpretation layer safe to put on a page: if the model invents a
-    figure, `analysis_service.verify_citations` can catch it, because the complete set
-    of legitimate numbers is exactly this payload.
+    这里每个数字都来自 SQL 聚合 —— 大模型不计算。这正是解读层敢放上页面的原因：
+    模型若编造数字，`analysis_service.verify_citations` 能抓住，因为合法数字的完整
+    集合就是这个 payload。
 
-    Only aggregate distributions are exported. The reader ids in these tables are
-    anonymised placeholders, so nothing here is, or could be, about an individual.
+    只导出聚合分布。这些表里的读者标识是匿名化占位值，所以这里没有、也不可能有任何
+    针对个人的内容。
+
+    注意：本函数与 ``build_space_insights`` 在**同一批表上各算一遍相同的聚合**
+    （时段、院系、座位区域、到馆频次、备考规模）。两者喂给不同的消费者（洞察列表
+    与 AI 解读的事实包），重复计算是当前已知的代价，暂不合并 —— 合并需要先统一
+    两者的输出结构。
     """
     counts = await overview_counts(session)
     return {
@@ -899,7 +903,7 @@ async def build_analysis_facts(session: AsyncSession) -> dict:
         "dataset": counts,
         "gate_by_hour": await _gate_by_hour(session),
         "gate_by_gate": await _gate_by_gate(session),
-        "gate_by_department": await _gate_by_department(session, limit=10),
+        "gate_by_department": await _gate_by_department(session),
         "visit_stats": await _visit_stats(session),
         "exam_prep": await _exam_stats(session),
         "seat_by_area": await _seat_by_area(session),

@@ -1,3 +1,10 @@
+"""管理端接口：统计概览、图书 / 用户 / 借阅管理。
+
+`/api/v1/admin` 下的**每个端点都要求管理员**（`Depends(require_admin)`，
+检查 `user.role == "admin"`）。这里的操作直接改动业务数据，其中重置密码与
+还书带有不可撤销的副作用，逐条写在各自的 docstring 里。
+"""
+
 import asyncio
 import logging
 
@@ -32,11 +39,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 
-# ==================== Stats ====================
+# ==================== 统计概览 ====================
 
 
 @router.get("/stats")
 async def get_stats(session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)):
+    """概览统计：图书 / 规章 / 知识条目 / 会话 / 用户 / 在借数量。需管理员；只读。"""
     total_books = (await session.execute(select(func.count(Book.id)))).scalar()
     total_regulations = (await session.execute(select(func.count(Regulation.id)))).scalar()
     total_knowledge = (await session.execute(select(func.count(KnowledgeEntry.id)))).scalar()
@@ -58,7 +66,7 @@ async def get_stats(session: AsyncSession = Depends(get_session), _admin=Depends
     }
 
 
-# ==================== Books CRUD ====================
+# ==================== 图书管理 ====================
 
 
 @router.get("/books", response_model=list[BookAdminResponse])
@@ -68,6 +76,7 @@ async def list_books(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """图书分页列表（按 id 倒序，最新在前）。需管理员；只读。"""
     result = await session.execute(
         select(Book).order_by(Book.id.desc()).offset((page - 1) * size).limit(size)
     )
@@ -80,6 +89,7 @@ async def create_book(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """新增图书。需管理员；只写数据库，不建立向量索引。"""
     book = Book(**body.model_dump())
     session.add(book)
     await session.commit()
@@ -94,14 +104,18 @@ async def update_book(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """更新图书字段，不存在时 404。需管理员。
+
+    未提交的字段保持原值；提交空串的 `marc_no` / `call_no` 归一为 None 后同样保持原值
+    （`marc_no` 是唯一列，空串会与另一条空串相撞）。
+    """
     result = await session.execute(select(Book).where(Book.id == book_id))
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
-    # exclude_none: an explicit JSON null used to be written through and blew up
-    # as a NOT NULL IntegrityError (500) or a response-validation error. Treat
-    # null as "leave unchanged", matching regulations.py / knowledge.py which
-    # already guard with `if body.x is not None`.
+    # exclude_none：显式传 JSON null 曾经被照写下去，触发 NOT NULL 的
+    # IntegrityError（500）或响应校验错误。把 null 当作「保持原值」，
+    # 与 regulations.py / knowledge.py 既有的 `if body.x is not None` 写法一致。
     for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
         setattr(book, k, v)
     await session.commit()
@@ -115,12 +129,16 @@ async def delete_book(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """删除图书，不存在时 404。需管理员。
+
+    该书存在借阅记录时返回 409 并拒绝删除（不让外键失败变成 500）。
+    """
     result = await session.execute(select(Book).where(Book.id == book_id))
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
 
-    # Refuse rather than letting the foreign key fail as a 500.
+    # 这里主动拒绝，而不是让外键失败变成 500。
     borrowed = (
         await session.execute(
             select(func.count(BorrowingRecord.id)).where(BorrowingRecord.book_id == book_id)
@@ -137,7 +155,7 @@ async def delete_book(
     return {"deleted": True}
 
 
-# ==================== User management ====================
+# ==================== 用户管理 ====================
 
 
 @router.get("/users", response_model=list[UserAdminResponse])
@@ -147,6 +165,7 @@ async def list_users(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """用户分页列表（按 id 升序）。需管理员；只读，不返回密码哈希。"""
     result = await session.execute(select(User).order_by(User.id).offset((page - 1) * size).limit(size))
     return result.scalars().all()
 
@@ -157,6 +176,7 @@ async def create_user(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """新建用户。需管理员；密码经 bcrypt 哈希后入库，用户名已存在返回 409。"""
     existing = (
         await session.execute(select(User).where(User.username == body.username))
     ).scalar_one_or_none()
@@ -176,8 +196,7 @@ async def create_user(
     try:
         await session.commit()
     except IntegrityError as exc:
-        # Lost a race against a concurrent create (the pre-check above cannot be
-        # atomic). Report the intended 409 instead of a 500.
+        # 并发创建时抢输了（上面的预检做不到原子）。按预期报 409，而不是 500。
         await session.rollback()
         raise HTTPException(status_code=409, detail="Username already exists") from exc
     await session.refresh(user)
@@ -191,6 +210,11 @@ async def update_user(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """更新用户资料与角色，不存在时 404。需管理员。
+
+    未提交或为 null 的字段保持原值；这里**不能改密码**，改密码走
+    `POST /admin/users/{id}/reset-password`。
+    """
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -209,6 +233,11 @@ async def reset_user_password(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """重置指定用户的登录密码，不存在时 404。需管理员。
+
+    **副作用**：覆盖 `password_hash`，该用户原密码立即失效（不校验原密码，也不
+    使已签发的 token 失效）。
+    """
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -218,7 +247,7 @@ async def reset_user_password(
     return {"status": "password_reset"}
 
 
-# ==================== Borrowing management ====================
+# ==================== 借阅管理 ====================
 
 
 @router.get("/borrowing", response_model=list[BorrowingAdminResponse])
@@ -228,6 +257,7 @@ async def list_borrowing(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """借阅记录分页列表（按借出时间倒序），带书名与借阅人姓名。需管理员；只读。"""
     result = await session.execute(
         select(
             BorrowingRecord.id,
@@ -265,6 +295,12 @@ async def return_book(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """办理还书，记录不存在时 404、已归还时 400。需管理员。
+
+    **副作用**：写 `returned_at`，状态改为 `returned` 或 `returned_late`
+    （按东八区当天与应还日期比较）；该书没有其他在借记录时把 `Book.status`
+    置回 `available`。
+    """
     result = await session.execute(select(BorrowingRecord).where(BorrowingRecord.id == record_id))
     record = result.scalar_one_or_none()
     if not record:
@@ -282,11 +318,11 @@ async def return_book(
     else:
         record.status = "returned"
 
-    # Also free the book. Nothing anywhere reset Book.status, so a returned book
-    # stayed "borrowed" forever and GET /books/{id} kept reporting it unavailable.
+    # 同时把书释放出来。此前没有任何地方重置 Book.status，已归还的书会永远停在
+    # "borrowed"，`GET /books/{id}` 也就一直报它不可借。
     book = (await session.execute(select(Book).where(Book.id == record.book_id))).scalar_one_or_none()
     if book is not None:
-        # Only clear it if no other open borrowing still references this book.
+        # 只有当这本书没有别的在借记录时才清空。
         still_out = (
             await session.execute(
                 select(func.count(BorrowingRecord.id)).where(

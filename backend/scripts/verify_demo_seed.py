@@ -21,23 +21,21 @@
 from __future__ import annotations
 
 import pathlib
-import sqlite3
-import subprocess
 import sys
 
-
-sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from app.config import sqlite_file_path  # noqa: E402
+from app.cli import support as L  # noqa: E402,N812
 
 
-PY = str(BACKEND / ".venv" / "Scripts" / "python.exe")
+L.setup_console()
+
+PY = str(L.interpreter())
 # 与写入端同源：见 app.config.sqlite_file_path 的说明
-DB = pathlib.Path(sqlite_file_path())
+DB = L.sqlite_path()
 SEEDER = "scripts/seed_demo.py"
 
 # 演示脚本负责填充的表
@@ -66,8 +64,7 @@ problems: list[str] = []
 
 
 def counts() -> dict[str, int]:
-    db = sqlite3.connect(str(DB))
-    db.execute("PRAGMA temp_store=MEMORY")
+    db = L.connect_sqlite(DB)
     out: dict[str, int] = {}
     for table in DEMO_TABLES:
         out[table] = db.execute(f"select count(*) from {table}").fetchone()[0]
@@ -75,12 +72,17 @@ def counts() -> dict[str, int]:
         "select count(*) from special_collection_items where source_url like 'demo:%'"
     ).fetchone()[0]
     out["demo 用户"] = db.execute("select count(*) from users where username like 'demo_%'").fetchone()[0]
-    # 真实数据的锚点
+    # 真实数据的锚点。
+    # 三元组的「真实」必须按**归属**判定：曾经写成 `source_span NOT LIKE '%Wikidata %'`，
+    # 于是人工语料的 19 条三元组被算进真实数据 —— reset 一修好、它们被正常删掉，
+    # 这个指标就报「真实数据被改了」。真实学人条目用 `libdata:scholar:%`。
     out["_真实学人档案"] = db.execute(
         "select count(*) from special_collection_items where collection_type='hongshu'"
     ).fetchone()[0]
     out["_真实三元组"] = db.execute(
-        "select count(*) from knowledge_triples where source_span not like '%Wikidata %'"
+        "select count(*) from knowledge_triples t "
+        "join special_collection_items i on i.id = t.item_id "
+        "where i.source_url not like 'demo:%'"
     ).fetchone()[0]
     out["_馆藏"] = db.execute("select count(*) from books").fetchone()[0]
     db.close()
@@ -88,30 +90,76 @@ def counts() -> dict[str, int]:
 
 
 def run(*args: str) -> None:
-    result = subprocess.run(
-        [PY, SEEDER, *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=str(BACKEND),
-    )
-    if result.returncode != 0:
-        print((result.stdout or "")[-1500:])
-        print((result.stderr or "")[-1500:])
-        raise SystemExit(f"seed_demo {' '.join(args)} 退出码 {result.returncode}")
+    """跑一遍播种脚本。
+
+    走 `support.run_script` 而不是裸 `subprocess.run`：后者不会给子进程设
+    `PYTHONIOENCODING=utf-8`，而播种脚本要打印大量中文 —— 在 GBK 控制台下
+    子进程会直接抛编码错，父进程只看到一个非 0 退出码。
+    这里默认实时转发输出：播种要跑几分钟，全部缓冲到最后会像是卡死了。
+    """
+    result = L.run_script([PY, SEEDER, *args])
+    if not result.ok:
+        raise SystemExit(f"seed_demo {' '.join(args)} 退出码 {result.code}")
+
+
+def residue() -> dict[str, int]:
+    """重置后**仍然残留的「本脚本造的行」**。
+
+    不能简单地断言「表为空」：这几张表还有别的生产者，它们的行是合法的，
+    不该被 reset 删掉，也不该让这个脚本报红字（红字会淹没真正的问题）：
+
+    * `community_groups` —— `POST /community/recompute` 会按标签统计新建行动小组，
+      名字形如「科幻行动小组」，与播种脚本的六个主题名不同；
+    * `exhibitions` —— 管理员用 AI 策展接口生成的展线，`provider` 为 NULL。
+
+    所以这里只数**带播种标记**的行：主题名、`provider='demo'`、`demo:` 前缀、
+    `demo_` 前缀。标记才是自带的信息，表的总行数不是。
+    """
+    from scripts.seed_demo import COMMUNITY_THEMES, DEMO_PREFIX, DEMO_PROVIDER, DEMO_URL_PREFIX
+
+    theme_names = [name for name, _, _ in COMMUNITY_THEMES]
+    db = L.connect_sqlite(DB)
+    out: dict[str, int] = {}
+    out["community_groups"] = db.execute(
+        f"select count(*) from community_groups where name in ({','.join('?' * len(theme_names))})",
+        theme_names,
+    ).fetchone()[0]
+    out["community_members"] = db.execute(
+        "select count(*) from community_members where group_id in "
+        f"(select id from community_groups where name in ({','.join('?' * len(theme_names))}))",
+        theme_names,
+    ).fetchone()[0]
+    out["exhibitions"] = db.execute(
+        "select count(*) from exhibitions where provider = ?", (DEMO_PROVIDER,)
+    ).fetchone()[0]
+    out["exhibition_stops"] = db.execute(
+        "select count(*) from exhibition_stops where exhibition_id in "
+        "(select id from exhibitions where provider = ?)",
+        (DEMO_PROVIDER,),
+    ).fetchone()[0]
+    out["reading_promotions"] = db.execute(
+        "select count(*) from reading_promotions where provider = ?", (DEMO_PROVIDER,)
+    ).fetchone()[0]
+    out["user_memory_entries"] = db.execute(
+        "select count(*) from user_memory_entries where value like '%seed_demo%'"
+    ).fetchone()[0]
+    out["demo 特藏"] = db.execute(
+        "select count(*) from special_collection_items where source_url like ?",
+        (f"{DEMO_URL_PREFIX}%",),
+    ).fetchone()[0]
+    out["demo 用户"] = db.execute(
+        "select count(*) from users where username like ?", (f"{DEMO_PREFIX}%",)
+    ).fetchone()[0]
+    db.close()
+    return out
 
 
 def section(title: str) -> None:
-    print()
-    print("=" * 72)
-    print(title)
-    print("=" * 72)
+    L.title(title)
 
 
 def show(data: dict, keys: list[str]) -> None:
-    for key in keys:
-        print(f"  {key:<28} {data[key]:>9,}")
+    L.table(["项目", "数量"], [[key, f"{data[key]:,}"] for key in keys])
 
 
 REAL_KEYS = ["_真实学人档案", "_真实三元组", "_馆藏"]
@@ -142,8 +190,7 @@ for table, minimum in EXPECTED_MIN.items():
         problems.append(f"第一轮 {table} 只有 {first[table]}，期望 >= {minimum}")
 
 # 中文特藏必须真的存在 —— 这是整件事的目的
-db = sqlite3.connect(str(DB))
-db.execute("PRAGMA temp_store=MEMORY")
+db = L.connect_sqlite(DB)
 zh_types = {
     row[0]
     for row in db.execute(
@@ -172,9 +219,18 @@ section("第三轮：--reset")
 run("--reset")
 third = counts()
 show(third, DEMO_KEYS)
+left = residue()
+print("\n  仍残留的「本脚本造的行」（必须全为 0）：")
+show(left, list(left))
+for key, count in left.items():
+    if count:
+        problems.append(f"reset 后 {key} 还剩 {count} 条属于本脚本的行")
+# 表里还有其它生产者写的行是正常的（兴趣图谱重算、AI 策展），
+# 但把差额说出来，免得「不等于 0」被误读成没清干净。
 for table in [*DEMO_TABLES, "demo 特藏", "demo 用户"]:
-    if third[table] != 0:
-        problems.append(f"reset 后 {table} 还剩 {third[table]} 条")
+    other = third[table] - left.get(table, 0)
+    if other:
+        print(f"  （{table} 另有 {other} 条由其它功能产生，不归本脚本）")
 
 # ---- 真实数据完整性 ----
 section("真实数据完整性")

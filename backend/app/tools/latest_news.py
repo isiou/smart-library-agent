@@ -31,30 +31,54 @@ async def search_latest_news(query: str, category: str = "") -> str:
         if words:
             # SQLite LIKE is case-insensitive for ASCII; OR keeps phrase search useful
             # without loading the collection into Python.
-            terms = [or_(LatestNews.title.ilike(f"%{w}%"), LatestNews.summary.ilike(f"%{w}%")) for w in words[:5]]
+            terms = [
+                or_(LatestNews.title.ilike(f"%{w}%"), LatestNews.summary.ilike(f"%{w}%")) for w in words[:5]
+            ]
             stmt = stmt.where(or_(*terms))
-        rows = (await session.scalars(stmt.order_by(LatestNews.published_at.desc().nullslast(),
-                                                    LatestNews.id.desc()).limit(6))).all()
+        rows = (
+            await session.scalars(
+                stmt.order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()).limit(6)
+            )
+        ).all()
         if not rows and words:
             # Broad discovery and date-like questions may not match a title keyword.
             fallback = select(LatestNews).where(LatestNews.status == "published")
             if category:
                 fallback = fallback.where(LatestNews.category == category)
-            rows = (await session.scalars(fallback.order_by(LatestNews.published_at.desc().nullslast(),
-                                                             LatestNews.id.desc()).limit(5))).all()
+            rows = (
+                await session.scalars(
+                    fallback.order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()).limit(
+                        5
+                    )
+                )
+            ).all()
     if not rows:
         return "暂未在图书馆已发布的最新消息中找到相关内容。可以尝试更换关键词，或查看「最新消息」栏目。"
     collector = get_sources_collector()
     if collector is not None:
-        collector.add([{"collection": "latest_news", "entry_id": row.id, "source": "图书馆官网",
-                         "category": row.category, "title": row.title, "source_url": row.source_url}
-                        for row in rows])
+        collector.add(
+            [
+                {
+                    "collection": "latest_news",
+                    "entry_id": row.id,
+                    "source": "图书馆官网",
+                    "category": row.category,
+                    "title": row.title,
+                    "source_url": row.source_url,
+                }
+                for row in rows
+            ]
+        )
     labels = {"latest": "最新资讯", "notice": "通知公告", "lecture": "讲座信息"}
     lines = [f"共找到 {len(rows)} 条已发布的图书馆消息："]
     for row in rows:
-        date = row.published_at.strftime("%Y-%m-%d") if isinstance(row.published_at, datetime) else "日期未注明"
-        lines.append(f"- [{row.title}]({row.source_url})（{labels.get(row.category, '图书馆消息')}，{date}）"
-                     + (f"\n  摘要：{row.summary[:240]}" if row.summary else ""))
+        date = (
+            row.published_at.strftime("%Y-%m-%d") if isinstance(row.published_at, datetime) else "日期未注明"
+        )
+        lines.append(
+            f"- [{row.title}]({row.source_url})（{labels.get(row.category, '图书馆消息')}，{date}）"
+            + (f"\n  摘要：{row.summary[:240]}" if row.summary else "")
+        )
     return "\n".join(lines)
 
 

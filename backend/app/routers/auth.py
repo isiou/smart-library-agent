@@ -1,3 +1,5 @@
+"""登录端点：OAuth2 密码表单换取 JWT。"""
+
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -21,8 +23,8 @@ async def login(
     result = await session.execute(select(User).where(User.username == form_data.username))
     user = result.scalar_one_or_none()
 
-    # bcrypt is deliberately slow (~50-250ms). Off-load it so a login cannot
-    # stall the event loop for every other request.
+    # bcrypt 故意很慢（约 50-250ms）。下放到线程池，避免一次登录把所有其他请求
+    # 都卡在事件循环上。
     password_ok = user is not None and await asyncio.to_thread(
         verify_password, form_data.password, user.password_hash
     )

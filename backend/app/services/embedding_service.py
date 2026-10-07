@@ -1,3 +1,5 @@
+"""嵌入服务：``OllamaEmbeddings``（默认 ``bge-m3``）的线程安全单例。"""
+
 import threading
 
 from langchain_ollama import OllamaEmbeddings

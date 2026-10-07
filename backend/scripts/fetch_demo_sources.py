@@ -1,4 +1,4 @@
-"""Fetch real 闽南 source material from Wikidata and cache it as a local fixture.
+"""从 Wikidata 抓取真实的闽南语料，缓存成本地 fixture。
 
 ## 为什么要有这一步
 

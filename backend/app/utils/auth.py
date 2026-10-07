@@ -1,3 +1,5 @@
+"""密码哈希、JWT 编解码与用户依赖（必需登录 / 可选游客 / 管理员）。"""
+
 from datetime import UTC, datetime, timedelta
 
 import bcrypt
@@ -15,21 +17,18 @@ from app.database.session import get_session
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
-# bcrypt only considers the first 72 bytes and its Python binding *raises*
-# ValueError beyond that (it does not truncate). Anything longer must be
-# rejected at the edge, otherwise the exception escapes as a 500 — and because
-# it only fires for usernames that exist, it doubles as an account-existence
-# oracle. See MAX_PASSWORD_BYTES usage in app/schemas/admin.py.
+# bcrypt 只看前 72 字节，且 Python 绑定在超长时抛 ValueError（不是截断）。超长密码
+# 必须在入口处拒绝：否则异常会变成 500，而且只对真实存在的用户名抛出，等于一个
+# 账号存在性探针。校验点见 app/schemas/admin.py 对 MAX_PASSWORD_BYTES 的使用。
 MAX_PASSWORD_BYTES = 72
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Constant-ish time password check. Never raises for oversized input."""
+    """近似恒定耗时的密码校验；超长输入不抛异常。"""
     try:
         return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
     except ValueError:
-        # Oversized password (bcrypt 5.x raises) or a malformed stored hash.
-        # Both mean "this password does not authenticate".
+        # 密码超长（bcrypt 5.x 抛错）或库里存的哈希格式坏了；两者都只表示校验不通过。
         return False
 
 
@@ -60,7 +59,7 @@ def _credentials_exception() -> HTTPException:
 
 
 def _decode_username(token: str) -> str:
-    """Return a validated ``sub`` claim, or raise the 401 exception."""
+    """取出并校验 ``sub`` 声明；不可用时抛 401。"""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError as e:
@@ -84,12 +83,11 @@ async def get_optional_user(
     token: str | None = Depends(oauth2_scheme_optional),
     session: AsyncSession = Depends(get_session),
 ) -> User | None:
-    """Resolve the caller, treating only a *missing* credential as a guest.
+    """解析调用方，只有「凭据缺失」才算游客。
 
-    A credential that is present but invalid or expired is a 401, not a guest.
-    Silently downgrading it made endpoints (notably chat) answer 200 while
-    dropping everything the user did, with no signal to re-authenticate — the
-    user kept chatting while nothing was saved.
+    凭据存在但无效或过期一律 401，不能降级为游客：静默降级曾让端点（尤其是对话）
+    返回 200 却丢弃用户的全部操作，用户既收不到重新登录的提示，也发现不了
+    自己聊了半天什么都没保存。
     """
     if token is None:
         return None
@@ -102,7 +100,7 @@ async def get_optional_user(
 
 
 async def require_admin(current_user: User = Depends(get_current_user)):
-    """Dependency that requires admin role. Returns 403 for non-admin users."""
+    """要求管理员角色的依赖；非管理员返回 403。"""
     if current_user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

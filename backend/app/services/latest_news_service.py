@@ -1,4 +1,4 @@
-"""Official library news ingestion and AI review workflow."""
+"""官网最新消息的抓取与 AI 审核流程。"""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import LatestNews, LatestNewsSyncRun
+from app.utils.json_extract import extract_json_array
 
 
 logger = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
 
 
 def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
-    """Review official content; malformed/model-error output leaves items pending."""
+    """审核官网内容；模型响应无法解析或模型报错时一律留待审。"""
     # **`generate_text` 是 `document_service` 的模块级函数，不是类方法。**
     # 写成 `DocumentService.generate_text(...)` 会在**每次**审核时抛
     # `AttributeError`，而 `review_pending` 会吞掉异常并把记录留在 pending ——
@@ -118,12 +119,9 @@ def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
         + json.dumps(payload, ensure_ascii=False)
     )
     raw = generate_text(prompt, "", temperature=0.0)
-    raw = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw.strip(), flags=re.I)
-    decoded = json.loads(raw)
-    if isinstance(decoded, dict):
-        decoded = decoded.get("items", [])
-    if not isinstance(decoded, list):
-        return {}
+    # 解析不出就抛 ValueError，由 review_pending 捕获后让这批记录继续待审；
+    # {"items": [...]} 这类包装由 extract_json_array 的括号截取兜住。
+    decoded = extract_json_array(raw)
     expected = {i["source_url"] for i in items}
     result = {}
     for row in decoded:
@@ -147,7 +145,7 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
         )
     ).all()
     published = rejected = 0
-    # Never auto-publish a title-only placeholder when the article page could not be fetched.
+    # 抓不到正文时只剩下一条题名占位，这种记录绝不自动发布。
     rows = [row for row in rows if len((row.content or "").strip()) >= 30]
     for offset in range(0, len(rows), 5):
         batch = rows[offset : offset + 5]
@@ -242,7 +240,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                     else set()
                 )
                 fresh = [i for i in listed if i["source_url"] not in existing]
-                # Detail requests are bounded and sequential to avoid overloading the origin.
+                # 正文请求有界且串行，避免把源站压垮。
                 for item in fresh:
                     try:
                         await _fetch_article(client, item)
@@ -293,7 +291,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
 
 
 async def hourly_sync_loop(session_factory) -> None:
-    """Sync immediately at startup, then hourly; failures do not stop later runs."""
+    """启动时立刻同步一次，之后每小时一次；失败不影响后续轮次。"""
     while True:
         try:
             await sync_news(session_factory, trigger="scheduled")

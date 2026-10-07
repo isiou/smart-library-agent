@@ -1,13 +1,19 @@
 """初始化 / 启动脚本的共用工具。
 
-这个模块只做三件事：把话说清楚、把子进程跑对、把环境探明白。
+这个模块只做四件事：把话说清楚、把子进程跑对、把环境探明白、把数据库接上。
+
+## 为什么 `app.config` 只能惰性导入
+
+`start.py` 要在**还没有虚拟环境**的时候就跑起来（它的工作之一就是创建虚拟环境）。
+裸解释器里可能没有 `python-dotenv`，而 `app.config` 在 import 时就会加载 `.env` ——
+模块级导入会让「一键启动」在第一步就 `ModuleNotFoundError`。
+所以这里统一走 :func:`config_module`，拿不到就退回环境变量与默认值。
 
 ## 控制台输出为什么坚持用 ASCII 记号
 
-本机控制台代码页是 GBK（见 AGENTS.md「本机环境」）。中文本身多数能显示，
-但 `✓` `✗` `→` 这类符号会直接抛 `UnicodeEncodeError` —— 一个「跑初始化脚本时
-在最后一步崩掉」的失败，看起来像数据问题，实际只是打印了一个对勾。
-所以记号一律用 `[OK]` `[!!]` `->`，中文说明照常写。
+本机控制台代码页是 GBK。中文本身多数能显示，但 `✓` `✗` `→` 这类符号会直接抛
+`UnicodeEncodeError` —— 一个「跑初始化脚本时在最后一步崩掉」的失败，看起来像数据问题，
+实际只是打印了一个对勾。所以记号一律用 `[OK]` `[!!]` `[XX]` `[--]` `->`，中文说明照常写。
 
 ## 子进程为什么必须显式设 `PYTHONIOENCODING`
 
@@ -21,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -32,8 +39,8 @@ from pathlib import Path
 # 路径
 # ---------------------------------------------------------------------------
 
-#: `backend/` —— 本文件在 `backend/scripts/` 下
-BACKEND = Path(__file__).resolve().parent.parent
+#: `backend/` —— 本文件在 `backend/app/cli/` 下
+BACKEND = Path(__file__).resolve().parent.parent.parent
 #: 仓库根目录
 ROOT = BACKEND.parent
 VENV_PYTHON = BACKEND / ".venv" / "Scripts" / "python.exe"
@@ -55,6 +62,33 @@ def interpreter() -> Path:
     """
     path = venv_python()
     return path if path.exists() else Path(sys.executable)
+
+
+# ---------------------------------------------------------------------------
+# 配置（惰性）
+# ---------------------------------------------------------------------------
+
+_config = None
+_config_failed = False
+
+
+def config_module():
+    """尝试导入 `app.config`；不可用（裸解释器缺依赖）时返回 None。
+
+    结果会被缓存，包括失败 —— 脚本里有几十处调用，不该反复重试一个
+    注定失败的导入。
+    """
+    global _config, _config_failed
+    if _config is None and not _config_failed:
+        try:
+            if str(BACKEND) not in sys.path:
+                sys.path.insert(0, str(BACKEND))
+            from app import config as loaded
+
+            _config = loaded
+        except Exception:
+            _config_failed = True
+    return _config
 
 
 # ---------------------------------------------------------------------------
@@ -111,6 +145,36 @@ def skipped(text: str) -> None:
     print(f"    [--] {text}")
 
 
+def table(headers: list[str], rows: list[list[str]], *, indent: str = "    ") -> None:
+    """打印一张等宽对齐的表格。
+
+    各脚本原先手写 `print(f"    {'x':<12}...")` 六遍，列宽互不相同。宽度按内容算，
+    中文按两个字符宽处理（否则中文列会参差不齐）。
+    """
+    widths = [display_width(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            if i < len(widths):
+                widths[i] = max(widths[i], display_width(str(cell)))
+    for cells in (headers, None, *rows):
+        if cells is None:
+            print(indent + "  ".join("-" * w for w in widths))
+            continue
+        parts = [
+            str(cell) + " " * (widths[i] - display_width(str(cell)))
+            for i, cell in enumerate(cells)
+            if i < len(widths)
+        ]
+        print(indent + "  ".join(parts).rstrip())
+
+
+def display_width(text: str) -> int:
+    """按终端显示宽度计算（East Asian Wide/Fullwidth 记 2）。"""
+    import unicodedata
+
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
 # ---------------------------------------------------------------------------
 # 子进程
 # ---------------------------------------------------------------------------
@@ -139,6 +203,8 @@ def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     # 让脚本不需要 Ollama 也能跑完数据初始化；需要时由调用方覆盖
     env.setdefault("LLM_PROVIDER", "ollama")
     env.setdefault("SEARCH_PROVIDER", "none")
+    # 数据脚本不该在启动时去抓官网并调 LLM 审核
+    env.setdefault("LATEST_NEWS_SYNC_ENABLED", "0")
     if extra:
         env.update(extra)
     return env
@@ -248,7 +314,28 @@ def http_ok(url: str, timeout: float = 2.0) -> bool:
         return False
 
 
+def any_http_ok(urls: list[str], timeout: float = 1.5) -> bool:
+    """任一地址有响应就算活着。
+
+    **不能只试 127.0.0.1。** Vite 绑 `localhost` 时在本机会解析到 IPv6 的 `::1`，
+    只试 IPv4 会一直等不到 —— 前端明明跑着，脚本却报「没就绪」。
+    """
+    return any(http_ok(url, timeout=timeout) for url in urls)
+
+
+def local_urls(port: int, path: str = "/") -> list[str]:
+    """本机访问某个端口的三个候选地址，解析顺序因机器而异，所以逐个试。"""
+    return [
+        f"http://127.0.0.1:{port}{path}",
+        f"http://[::1]:{port}{path}",
+        f"http://localhost:{port}{path}",
+    ]
+
+
 def ollama_base() -> str:
+    cfg = config_module()
+    if cfg is not None:
+        return str(cfg.OLLAMA_BASE_URL).rstrip("/")
     return os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 
 
@@ -299,6 +386,46 @@ def human_seconds(seconds: float) -> str:
 
 
 # ---------------------------------------------------------------------------
+# 数据库
+# ---------------------------------------------------------------------------
+
+
+def sqlite_path() -> Path:
+    """当前生效的 SQLite 文件路径。
+
+    **不要直接拼 `data/library.db`。** 引擎读的是 `DATABASE_URL`，
+    它可以被环境变量覆盖（测试、临时库、另一份数据集）。硬编码路径的自检
+    会在被覆盖时去核对另一个文件，然后照样报「全部达标」——
+    这比没有自检更糟，因为它让人以为验证过了。
+
+    唯一事实源是 `app.config.sqlite_file_path()`；这里只做包装，并在
+    裸解释器下退回环境变量。
+    """
+    cfg = config_module()
+    if cfg is not None:
+        return Path(cfg.sqlite_file_path())
+
+    url = os.getenv("DATABASE_URL", "")
+    if url.startswith("sqlite"):
+        _, _, tail = url.partition(":///")
+        if tail:
+            return Path(tail.replace("\\", "/"))
+    return DATA_DIR / "library.db"
+
+
+def connect_sqlite(path: Path | None = None) -> sqlite3.Connection:
+    """按项目约定打开一个原生 sqlite3 连接。
+
+    `PRAGMA temp_store=MEMORY` 不能省：本环境禁用系统临时目录，
+    缺了它，大表 `GROUP BY` / 大批量插入事务会报 `unable to open database file` ——
+    错误信息指向数据库文件，真实原因却在临时存储。
+    """
+    con = sqlite3.connect(path or sqlite_path())
+    con.execute("PRAGMA temp_store=MEMORY")
+    return con
+
+
+# ---------------------------------------------------------------------------
 # 服务管理
 # ---------------------------------------------------------------------------
 #
@@ -325,15 +452,23 @@ class Service:
             self.proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             # Windows 上 terminate() 对 uvicorn 的子进程不一定够 ——
-            # 实测 `Stop-Job` 杀不掉它，端口会继续被占着（见 AGENTS.md）。
+            # 实测 `Stop-Job` 杀不掉它，端口会继续被占着。
             self.proc.kill()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.proc.wait(timeout=10)
 
 
-def start_backend(*, port: int | None = None, wait: float = 90.0) -> Service | None:
-    """启动后端并等它就绪。就绪返回 Service，失败返回 None（已打印原因）。"""
+def start_backend(
+    *,
+    port: int | None = None,
+    wait: float = 90.0,
+    log_name: str = "init_backend.log",
+    env_extra: dict[str, str] | None = None,
+) -> Service | None:
+    """启动后端并等它就绪。就绪返回 Service，失败返回 None（已打印原因）。
 
+    `log_name` 让 `start.py` 与 `init_demo.py` 各自保留原有的日志文件名。
+    """
     base = backend_base(port)
     if http_ok(f"{base}/docs", timeout=1.5):
         warn(f"{base} 已经有服务在跑 —— 复用它，不再启动新的")
@@ -341,13 +476,16 @@ def start_backend(*, port: int | None = None, wait: float = 90.0) -> Service | N
 
     log_dir = BACKEND / "log"
     log_dir.mkdir(exist_ok=True)
-    log_path = log_dir / "init_backend.log"
+    log_path = log_dir / log_name
     handle = log_path.open("w", encoding="utf-8", errors="replace", newline="")
 
+    env = child_env(env_extra)
+    if port is not None:
+        env["PORT"] = str(port)
     proc = subprocess.Popen(
         [str(interpreter()), str(BACKEND / "run.py")],
         cwd=str(BACKEND),
-        env=child_env(),
+        env=env,
         stdout=handle,
         stderr=subprocess.STDOUT,
     )
@@ -379,45 +517,41 @@ def _tail(path: Path, lines: int) -> None:
         info(line[:110])
 
 
-def sqlite_path() -> Path:
-    """当前生效的 SQLite 文件路径。
+def wait_ready(
+    service: Service,
+    urls: list[str],
+    *,
+    label: str,
+    timeout: float = 120.0,
+) -> bool:
+    """等一个子进程服务就绪。
 
-    **不要直接拼 `data/library.db`。** 引擎读的是 `DATABASE_URL`，
-    它可以被环境变量覆盖（测试、临时库、另一份数据集）。硬编码路径的自检
-    会在被覆盖时去核对另一个文件，然后照样报「全部达标」——
-    这比没有自检更糟，因为它让人以为验证过了。
+    每一轮都先看进程是否已经退出：进程死了再等满超时只是在浪费演示现场的时间。
+    有 deadline，不会无限等。
     """
-    url = os.getenv("DATABASE_URL", "")
-    if url.startswith("sqlite"):
-        # sqlite+aiosqlite:///D:/path/to/library.db  /  sqlite:////abs/path
-        _, _, tail = url.partition(":///")
-        if tail:
-            candidate = Path(tail.replace("\\", "/"))
-            if candidate.exists() or candidate.parent.exists():
-                return candidate
-
-    try:
-        sys.path.insert(0, str(BACKEND))
-        from app.config import SQLITE_DB_PATH
-
-        return Path(SQLITE_DB_PATH)
-    except Exception:
-        return DATA_DIR / "library.db"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if service.proc.poll() is not None:
+            fail(f"{label}进程已退出（退出码 {service.proc.returncode}），日志尾部：")
+            if service.log:
+                _tail(service.log, 15)
+            return False
+        if any_http_ok(urls):
+            return True
+        time.sleep(1.0)
+    fail(f"{label} {timeout:.0f} 秒内没有就绪，日志尾部：")
+    if service.log:
+        _tail(service.log, 15)
+    return False
 
 
 def backend_base(port: int | None = None) -> str:
-    """后端地址。优先读项目配置，其次环境变量，最后默认值。"""
+    """后端地址。优先显式端口，其次项目配置，再次环境变量，最后默认值。"""
+    cfg = config_module()
     if port is None:
-        port = int(os.getenv("PORT", "0")) or None
-    if port is None:
-        try:
-            sys.path.insert(0, str(BACKEND))
-            from app.config import PORT as CONFIG_PORT
-
-            port = int(CONFIG_PORT)
-        except Exception:
-            port = 8000
-    host = os.getenv("HOST", "127.0.0.1")
+        env_port = int(os.getenv("PORT", "0")) or None
+        port = env_port or (int(cfg.PORT) if cfg is not None else 8000)
+    host = str(cfg.HOST) if cfg is not None else os.getenv("HOST", "127.0.0.1")
     return f"http://{host}:{port}"
 
 

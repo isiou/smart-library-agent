@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import AiAnalysis
 from app.services.document_service import generate_text
+from app.utils.json_extract import extract_json_object
 
 
 logger = logging.getLogger(__name__)
@@ -106,7 +107,7 @@ class AnalysisResult:
 
 
 def fingerprint(facts: Any) -> str:
-    """Stable hash of the input facts — changes whenever the data changes."""
+    """输入事实的稳定哈希 —— 数据一变它就变。"""
     payload = json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -119,11 +120,11 @@ def _normalise(token: str) -> str:
 
 
 def collect_numbers(facts: Any) -> set[str]:
-    """Every number in the facts, plus the percentage rendering of each ratio.
+    """事实里出现的所有数字，外加每个比率的百分比写法。
 
-    Rates are stored as decimals (``on_time_rate: 0.9592``) but a model naturally
-    writes "95.92%". Without the ×100 form, every percentage it quotes looks like an
-    invented number — which drowns the real signal in noise.
+    比率以小数存储（``on_time_rate: 0.9592``），而模型自然会写成 "95.92%"。
+    不补上 ×100 的写法，它引用的每个百分比都会被当成编造的数字 —— 真正的信号
+    会被噪声淹没。
     """
     text = json.dumps(facts, ensure_ascii=False, default=str)
     tokens = {_normalise(m) for m in _NUMBER.findall(text)}
@@ -133,24 +134,22 @@ def collect_numbers(facts: Any) -> set[str]:
         except ValueError:
             continue
         if 0 < value <= 1:
-            # 0.9592 -> "95.92" and the rounded "96"
+            # 0.9592 -> "95.92"，以及四舍五入后的 "96"
             tokens.add(f"{value * 100:.2f}".rstrip("0").rstrip("."))
             tokens.add(str(round(value * 100)))
     return tokens
 
 
 def verify_citations(result_text: str, facts: Any) -> list[str]:
-    """Numbers the model used that do NOT appear verbatim in the facts.
+    """返回模型用了、但**没有逐字**出现在事实里的数字。
 
-    Not a proof of correctness — a **tripwire**, and an imprecise one. It cannot tell
-    a fabricated figure from a correct derivation: asked about a 5.83% timeout rate the
-    model may write "10.3%" for the combined timeout+release share, which is right but
-    absent from the input. That is why the fact builders pre-compute the obvious
-    percentages — the fewer legitimate derivations remain, the more a hit here means
-    "the model invented something".
+    这不是正确性证明，而是一道**绊线**，而且并不精确：它分不清编造的数字与正确的
+    推导。问的是 5.83% 的超时率，模型可能写出超时+释放合计的 "10.3%" —— 数字没错，
+    只是输入里没有。这正是事实构建器要预先把显而易见的百分比算好的原因：留下的
+    合法推导越少，这里的命中就越接近「模型凭空造了一个数」。
 
-    Treat a hit as "verify this figure", not "the model lied". Small integers are
-    ignored: "3 条建议" is not a data citation.
+    命中应当被理解为「请核对这个数」，而不是「模型撒谎了」。小于 10 的整数直接忽略：
+    「3 条建议」不是数据引用。
     """
     allowed = collect_numbers(facts)
     suspicious: list[str] = []
@@ -174,21 +173,12 @@ def verify_citations(result_text: str, facts: Any) -> list[str]:
 
 
 def _parse_result(raw: str) -> dict | None:
-    """Tolerate a fenced code block or stray prose around the JSON object."""
-    text = (raw or "").strip()
-    if not text:
-        return None
-    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
-    if fence:
-        text = fence.group(1).strip()
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        return None
+    """容忍 JSON 对象外围的代码围栏与多余散文。"""
     try:
-        parsed = json.loads(text[start : end + 1])
-    except json.JSONDecodeError:
+        return extract_json_object(raw or "")
+    except ValueError:
+        # 解析不出即返回 None，调用方据此给出「无法解析」提示。
         return None
-    return parsed if isinstance(parsed, dict) else None
 
 
 def build_analysis(
@@ -199,7 +189,7 @@ def build_analysis(
     instruction: str,
     provider: str = "",
 ) -> AnalysisResult:
-    """Blocking LLM call. Callers run it via ``asyncio.to_thread``."""
+    """同步阻塞的 LLM 调用；调用方用 ``asyncio.to_thread`` 下放。"""
     fp = fingerprint(facts)
     payload = json.dumps(facts, ensure_ascii=False, indent=2, default=str)
     prompt = f"{SYSTEM_PROMPT}\n\n任务：{instruction}"
@@ -228,7 +218,7 @@ def build_analysis(
     )
     result.cited_numbers = verify_citations(blob, facts)
     if result.cited_numbers:
-        # Surface rather than hide: the UI shows this as a caveat on the panel.
+        # 暴露出来而不是藏起来：界面会把它作为面板上的提示展示。
         logger.warning(
             "AI analysis (scope=%s) cited numbers absent from the facts: %s",
             scope,
@@ -260,7 +250,7 @@ async def analyze(
     provider: str = "",
     force: bool = False,
 ) -> AnalysisResult:
-    """Return a cached analysis when the facts are unchanged, else generate one."""
+    """事实未变时返回缓存结果，否则生成一份新的。"""
     fp = fingerprint(facts)
     cached = await load_cached(session, scope, subject_key)
 

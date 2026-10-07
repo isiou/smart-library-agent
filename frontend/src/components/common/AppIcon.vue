@@ -1,4 +1,12 @@
 <script setup>
+/**
+ * 图标集：一条 `v-if / v-else-if` 链，**没有兜底分支**。
+ *
+ * 这个名字不存在就什么都不渲染 —— 页面不报错，只是那块空白。所以
+ * 1. 新增图标名必须同时加分支，否则写的人只会看到「没画出来」；
+ * 2. `ALIASES` 只覆盖下面列出的几个历史改名，**不是通用的别名保护**；
+ * 3. 开发期对未实现的名字打一条 console.warn，生产环境行为不变（仍然什么都不渲染）。
+ */
 import { computed } from 'vue'
 
 const props = defineProps({
@@ -6,18 +14,55 @@ const props = defineProps({
   size: { type: [Number, String], default: 20 },
 })
 
-// Names used by views whose glyph is drawn under a different id, so a stray
-// name renders the right picture instead of nothing at all (this component is a
-// bare v-if chain with no fallback branch).
+// 少数几个调用点用的是别的名字，指向同一个图形。仅此而已。
 const ALIASES = {
   check: 'check-circle',
   'trash-2': 'trash2',
   link: 'file-text',
   upload: 'upload-cloud',
-  refresh: 'refresh-cw',
 }
 
-const resolved = computed(() => ALIASES[props.name] || props.name)
+/** 已实现的图标名，与下方分支一一对应。 */
+const ICON_NAMES = new Set([
+  'building',
+  'message-circle',
+  'book-open',
+  'search',
+  'clipboard-list',
+  'bar-chart',
+  'file-text',
+  'upload-cloud',
+  'user',
+  'bot',
+  'trash2',
+  'x',
+  'send',
+  'loader',
+  'clock',
+  'check-circle',
+  'map-pin',
+  'plus',
+  'refresh-cw',
+  'calendar',
+  'zoom-in',
+  'zoom-out',
+  'maximize',
+  'arrow-left',
+  'target',
+  'info',
+])
+
+// 同一个名字只提示一次，否则每次重算都会刷屏
+const warned = new Set()
+
+const resolved = computed(() => {
+  const name = ALIASES[props.name] || props.name
+  if (import.meta.env.DEV && !ICON_NAMES.has(name) && !warned.has(name)) {
+    warned.add(name)
+    console.warn(`[AppIcon] 未实现的图标名：${name}（该图标不会渲染）`)
+  }
+  return name
+})
 </script>
 
 <template>
@@ -136,21 +181,6 @@ const resolved = computed(() => ALIASES[props.name] || props.name)
     <path d="M10 13h4" />
     <path d="M8 17h8" />
     <path d="M8 9h2" />
-  </svg>
-
-  <svg
-    v-else-if="resolved === 'smartphone'"
-    :width="size"
-    :height="size"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.8"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  >
-    <rect x="5" y="2" width="14" height="20" rx="2" />
-    <path d="M12 18h.01" />
   </svg>
 
   <svg
@@ -470,11 +500,5 @@ svg {
 
 .spinner-icon {
   animation: spin 0.7s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 </style>

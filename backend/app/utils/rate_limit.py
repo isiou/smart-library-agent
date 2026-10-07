@@ -1,8 +1,7 @@
-"""对话限流。
+"""对话端点的内存滑动窗口限流。
 
-**为什么需要**：`POST /chat/messages` 对游客开放（这是有意的产品设计，见权限矩阵），
-而每条消息都会真实调用 DeepSeek 并计费。没有限流时，任何人都能匿名刷接口把额度烧光 ——
-演示环境无所谓，公网部署前必须堵上。
+`POST /chat/messages` 对游客开放是刻意的产品设计，但每条消息都会真实调用
+DeepSeek 并计费，所以必须限流。
 
 ## 设计选择
 
@@ -36,7 +35,7 @@ _SWEEP_INTERVAL = 300.0
 
 
 def _sweep(now: float, window: float) -> None:
-    """Drop empty/expired buckets so a long-running process does not grow forever."""
+    """清理空桶与过期桶，避免长驻进程无限增长。"""
     global _last_sweep
     if now - _last_sweep < _SWEEP_INTERVAL:
         return
@@ -50,17 +49,16 @@ def _sweep(now: float, window: float) -> None:
 
 
 def reset() -> None:
-    """Clear all counters. For tests."""
+    """清空全部计数，供测试使用。"""
     _hits.clear()
     global _last_sweep
     _last_sweep = 0.0
 
 
 def identity_for(request: Request, user) -> str:
-    """Logged-in users are limited per account; guests per client IP.
+    """登录用户按账号限流，游客按 IP 限流。
 
-    Guests cannot be limited by ``session_id``: the client supplies it and can rotate
-    it freely, so it would be trivially bypassed.
+    游客不能用 ``session_id`` 限流：它由客户端自带、可以随手更换，等于没限流。
     """
     if user is not None:
         return f"user:{user.id}"
@@ -69,12 +67,15 @@ def identity_for(request: Request, user) -> str:
 
 
 def _guest_ip(request: Request) -> str:
-    """Resolve a guest IP without trusting spoofable forwarding headers.
+    """解析游客 IP，且不轻信可伪造的转发头。
 
-    Forwarded addresses are considered only when the immediate peer is within
-    TRUSTED_PROXY_IPS. Walk the chain from right to left and select the first
-    address not belonging to a trusted proxy, as expected when proxies append
-    their peer to X-Forwarded-For.
+    只有对端地址命中 ``TRUSTED_PROXY_IPS``（解析为 ``TRUSTED_PROXY_NETWORKS``）时
+    才看 ``X-Forwarded-For``。链从右往左走，取第一个不属于受信代理的地址 ——
+    代理是追加写，右侧的地址最近可信。
+
+    不能直接用 ``request.client.host``：放在反向代理后面时它是代理地址，于是所有
+    游客共用一个桶，配额变成全站配额。链里出现无法解析的值时回退到对端地址，
+    失败时收紧而不是放宽。``TRUSTED_PROXY_IPS`` 留空即完全忽略转发头。
     """
     from app.config import TRUSTED_PROXY_NETWORKS
 
@@ -100,10 +101,10 @@ def _guest_ip(request: Request) -> str:
 
 
 def check(request: Request, user) -> None:
-    """Raise 429 when the caller has exhausted its window.
+    """调用方用尽窗口时抛 429。
 
-    Deliberately synchronous — no ``await`` between reading and writing the counter,
-    so the check cannot interleave with another request on the same event loop.
+    故意保持同步：读计数与写计数之间没有 ``await``，检查不会与同一事件循环上的
+    其他请求交错。
     """
     window, limit = GUEST_LIMIT if user is None else USER_LIMIT
     now = time.monotonic()
@@ -130,7 +131,7 @@ def check(request: Request, user) -> None:
 
 
 def current_usage(request: Request, user) -> dict:
-    """How much of the window is used — surfaced so the client can self-throttle."""
+    """已用掉的窗口额度，暴露给客户端用于自我限速。"""
     window, limit = GUEST_LIMIT if user is None else USER_LIMIT
     now = time.monotonic()
     bucket = _hits[identity_for(request, user)]

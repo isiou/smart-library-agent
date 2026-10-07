@@ -12,8 +12,11 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import * as api from '../api/activities'
+import { extractErrorMessage } from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
 import { useAuthStore } from '../stores/auth'
+import { sourceLabel } from '../utils/displayLabels'
+import { formatDate, formatDateTime } from '../utils/format'
 
 const auth = useAuthStore()
 const isAdmin = computed(() => auth.user?.role === 'admin')
@@ -120,7 +123,7 @@ async function refineOne(item) {
     detail.value = fresh
     await load()
   } catch (err) {
-    refineError.value = err?.response?.data?.detail || 'AI 整理失败'
+    refineError.value = extractErrorMessage(err, 'AI 整理失败')
   } finally {
     refining.value = false
   }
@@ -136,19 +139,10 @@ async function refinePending() {
     notice.value = `AI 整理：完成 ${res.done} 条，失败 ${res.failed} 条，跳过 ${res.skipped} 条`
     await load()
   } catch (err) {
-    refineError.value = err?.response?.data?.detail || '批量整理失败'
+    refineError.value = extractErrorMessage(err, '批量整理失败')
   } finally {
     refining.value = false
   }
-}
-
-function fmt(dt) {
-  if (!dt) return '时间待定'
-  return String(dt).slice(0, 16).replace('T', ' ')
-}
-
-function dayOf(dt) {
-  return dt ? String(dt).slice(0, 10) : '—'
 }
 
 function monthOf(dt) {
@@ -171,12 +165,6 @@ function statusLabel(s) {
   return { published: '已发布', draft: '草稿', cancelled: '已取消' }[s] || s
 }
 
-const SOURCE_LABEL = {
-  manual: '手动录入',
-  wechat_import: '公众号导入',
-  wechat_sync: '公众号同步',
-}
-
 async function load() {
   loading.value = true
   error.value = ''
@@ -192,7 +180,7 @@ async function load() {
     total.value = data.total
     stats.value = data.stats || {}
   } catch (err) {
-    error.value = err?.response?.data?.detail || '加载活动失败'
+    error.value = extractErrorMessage(err, '加载活动失败')
   } finally {
     loading.value = false
   }
@@ -259,8 +247,7 @@ async function save() {
     showEditor.value = false
     await load()
   } catch (err) {
-    const d = err?.response?.data?.detail
-    editorError.value = Array.isArray(d) ? d.map((x) => x.msg).join('；') : d || '保存失败'
+    editorError.value = extractErrorMessage(err, '保存失败')
   } finally {
     saving.value = false
   }
@@ -274,7 +261,7 @@ async function remove(item) {
     detail.value = null
     await load()
   } catch (err) {
-    error.value = err?.response?.data?.detail || '删除失败'
+    error.value = extractErrorMessage(err, '删除失败')
   }
 }
 
@@ -285,7 +272,7 @@ async function publish(item) {
     detail.value = null
     await load()
   } catch (err) {
-    error.value = err?.response?.data?.detail || '发布失败'
+    error.value = extractErrorMessage(err, '发布失败')
   }
 }
 
@@ -318,7 +305,7 @@ async function runImport() {
     syncResult.value = await api.importActivityUrls(urls)
     await load()
   } catch (err) {
-    syncError.value = err?.response?.data?.detail || '导入失败'
+    syncError.value = extractErrorMessage(err, '导入失败')
   } finally {
     syncing.value = false
   }
@@ -332,7 +319,7 @@ async function runWechatSync() {
     syncResult.value = await api.syncWechatActivities({ ...syncForm })
     await load()
   } catch (err) {
-    syncError.value = err?.response?.data?.detail || '同步失败'
+    syncError.value = extractErrorMessage(err, '同步失败')
   } finally {
     syncing.value = false
   }
@@ -670,9 +657,6 @@ onMounted(load)
 </template>
 
 <style scoped>
-.activity-page {
-  /* padding and max-width provided by AppLayout */
-}
 .head {
   margin-bottom: var(--space-4);
 }

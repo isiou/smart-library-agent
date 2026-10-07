@@ -1,27 +1,37 @@
-"""Baidu Qianfan AI Search provider.
+"""百度智能云千帆 AI 搜索 Provider。
 
-Chosen because its free tier is the largest among domestic options
-(100 calls/day). Uses the Qianfan v2 ``ai_search/web_search`` endpoint with a
-single bearer API key.
+选用它是因为国内方案里免费额度最高（100 次/天）。
+走千帆 v2 的 ``ai_search/web_search`` 端点，单个 Bearer API Key 即可。
 
-Docs: https://cloud.baidu.com/doc/qianfan/
+文档：https://cloud.baidu.com/doc/qianfan/
 """
 
 from __future__ import annotations
 
 import logging
+from typing import Any
 
-import httpx
-
-from app.config import BAIDU_API_KEY, BAIDU_SEARCH_URL, SEARCH_TIMEOUT
+from app.config import BAIDU_API_KEY, BAIDU_SEARCH_URL
 from app.services.search.base import (
     SearchProvider,
     SearchProviderError,
     SearchResult,
+    build_results,
+    request_json,
 )
 
 
 logger = logging.getLogger(__name__)
+
+
+def _map_item(item: dict[str, Any]) -> SearchResult:
+    """映射单条结果。"""
+    return SearchResult(
+        title=(item.get("title") or "").strip(),
+        url=(item.get("url") or "").strip(),
+        snippet=(item.get("content") or item.get("summary") or "").strip(),
+        published=(item.get("date") or "").strip(),
+    )
 
 
 class BaiduSearchProvider(SearchProvider):
@@ -41,46 +51,27 @@ class BaiduSearchProvider(SearchProvider):
             "search_source": "baidu_search_v2",
             "resource_type_filter": [{"type": "web", "top_k": max(1, min(limit, 20))}],
         }
-        headers = {
-            "Authorization": f"Bearer {BAIDU_API_KEY}",
-            "Content-Type": "application/json",
-        }
+        body = await request_json(
+            BAIDU_SEARCH_URL,
+            json_body=payload,
+            headers={
+                "Authorization": f"Bearer {BAIDU_API_KEY}",
+                "Content-Type": "application/json",
+            },
+        )
 
-        try:
-            async with httpx.AsyncClient(timeout=SEARCH_TIMEOUT) as client:
-                response = await client.post(BAIDU_SEARCH_URL, json=payload, headers=headers)
-                response.raise_for_status()
-                body = response.json()
-        except httpx.TimeoutException as e:
-            raise SearchProviderError("在线搜索请求超时，请稍后重试") from e
-        except httpx.HTTPStatusError as e:
-            raise SearchProviderError(f"在线搜索出错 (HTTP {e.response.status_code})，请稍后重试") from e
-        except httpx.HTTPError as e:
-            raise SearchProviderError("在线搜索服务暂不可用，请使用馆内图书检索和推荐工具") from e
-        except ValueError as e:
-            raise SearchProviderError("在线搜索返回了无法解析的内容") from e
-
-        # Expected shape: {"references": [{"title","url","content","date"}, ...]}
+        # 期望结构：{"references": [{"title","url","content","date"}, …]}
         references = body.get("references") if isinstance(body, dict) else None
         if references is None:
-            # Some error envelopes put a message under "message"/"error_msg".
+            # 部分错误响应把原因放在 "message"/"error_msg" 里。
             message = ""
             if isinstance(body, dict):
                 message = str(body.get("message") or body.get("error_msg") or "")
             raise SearchProviderError(f"在线搜索返回错误{': ' + message if message else ''}")
 
-        results: list[SearchResult] = []
-        for item in references:
-            if not isinstance(item, dict):
-                continue
-            results.append(
-                SearchResult(
-                    title=(item.get("title") or "").strip(),
-                    url=(item.get("url") or "").strip(),
-                    snippet=(item.get("content") or item.get("summary") or "").strip(),
-                    published=(item.get("date") or "").strip(),
-                )
-            )
-            if len(results) >= limit:
-                break
-        return results
+        # references 为 None 才是错误响应；非数组的畸形成功响应降级成空结果。
+        if not isinstance(references, list):
+            logger.warning("baidu payload has no usable references array; degrading to empty")
+            references = []
+
+        return build_results(references, _map_item, limit)

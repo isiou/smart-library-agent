@@ -1,15 +1,31 @@
 <script setup>
+/**
+ * 消息输入框。
+ *
+ * 圆角大容器：上面是 textarea，下面一行左边是提问时的开关
+ * （深度思考 / 联网搜索 / 附件），右边是发送按钮。
+ *
+ * **偏好设置不放这里。** 「个性化 / 上下文」是设置项而不是提问选项，
+ * 放输入框里会和「深度思考」这类每次都要权衡的开关混在一起，两者语义不同。
+ * 它们收在页头的「设置」里。
+ */
 import { ref, watch, nextTick } from 'vue'
+import { storeToRefs } from 'pinia'
 import AppIcon from '../common/AppIcon.vue'
+import { useChatStore } from '../../stores/chat'
 
 const props = defineProps({
   disabled: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['send'])
+const emit = defineEmits(['send', 'attach', 'detach'])
+
+const store = useChatStore()
+const { deepThink, webSearch, pendingAttachment, attachmentBusy, attachmentError } = storeToRefs(store)
 
 const input = ref('')
 const textareaRef = ref(null)
+const fileRef = ref(null)
 
 const MAX_HEIGHT = 150
 
@@ -19,7 +35,7 @@ function autoResize() {
   el.style.height = 'auto'
   const newH = Math.min(el.scrollHeight, MAX_HEIGHT)
   el.style.height = newH + 'px'
-  // Only show scrollbar when content exceeds max height
+  // 内容超出上限才出滚动条；出滚动条时补右侧内边距，避免文字被滚动条压住
   const overflowing = el.scrollHeight > MAX_HEIGHT
   el.style.overflowY = overflowing ? 'auto' : 'hidden'
   el.style.paddingRight = overflowing ? '12px' : ''
@@ -41,66 +57,263 @@ function onKeydown(e) {
     handleSend()
   }
 }
+
+/** 选文件后立刻上传抽取文本 —— 抽取在服务端做，前端只拿到可预览的纯文本。 */
+async function onFileChange(event) {
+  const file = event.target.files?.[0]
+  // 先清空 value：同一个文件连选两次也要能触发 change
+  event.target.value = ''
+  if (!file) return
+  await store.attachFile(file)
+}
 </script>
 
 <template>
-  <div class="chat-input">
-    <textarea
-      ref="textareaRef"
-      v-model="input"
-      class="input-area"
-      rows="1"
-      placeholder="输入消息 (Enter 发送, Shift+Enter 换行)"
-      :disabled="disabled"
-      @keydown="onKeydown"
-    />
-    <button
-      class="send-btn"
-      :disabled="disabled || !input.trim()"
-      @click="handleSend"
-      :title="disabled ? '请稍候' : '发送'"
-    >
-      <AppIcon name="send" :size="18" />
-    </button>
+  <div class="composer-wrap">
+    <div class="composer" :class="{ busy: disabled }">
+      <!-- 已选附件：显示文件名与抽取到的字数，避免「到底传上去没有」的疑问 -->
+      <div v-if="pendingAttachment || attachmentBusy || attachmentError" class="attach-row">
+        <span v-if="attachmentBusy" class="attach-chip">
+          <AppIcon name="loader" :size="14" />
+          正在读取附件…
+        </span>
+        <span v-else-if="attachmentError" class="attach-chip error">
+          <AppIcon name="info" :size="14" />
+          {{ attachmentError }}
+        </span>
+        <span v-else class="attach-chip">
+          <AppIcon name="file-text" :size="14" />
+          <span class="attach-name">{{ pendingAttachment.name }}</span>
+          <span class="attach-meta">{{ pendingAttachment.chars }} 字</span>
+          <button class="attach-del" type="button" title="移除附件" @click="store.clearAttachment()">
+            <AppIcon name="x" :size="13" />
+          </button>
+        </span>
+      </div>
+
+      <textarea
+        ref="textareaRef"
+        v-model="input"
+        class="input-area"
+        rows="1"
+        placeholder="给图书馆助手发送消息"
+        :disabled="disabled"
+        @keydown="onKeydown"
+      />
+
+      <div class="composer-foot">
+        <div class="pills">
+          <button
+            class="pill"
+            type="button"
+            :class="{ on: deepThink }"
+            title="让模型先推理再作答；工具调用较多时更慢，也更贵"
+            @click="deepThink = !deepThink"
+          >
+            <AppIcon name="target" :size="14" />
+            深度思考
+          </button>
+          <button
+            class="pill"
+            type="button"
+            :class="{ on: webSearch }"
+            title="允许联网搜索补充馆藏与规章之外的信息"
+            @click="webSearch = !webSearch"
+          >
+            <AppIcon name="search" :size="14" />
+            联网搜索
+          </button>
+          <button
+            class="pill"
+            type="button"
+            :disabled="attachmentBusy || disabled"
+            title="上传 PDF / Word / 文本，就文件内容提问"
+            @click="fileRef.click()"
+          >
+            <AppIcon name="upload-cloud" :size="14" />
+            附件
+          </button>
+          <input
+            ref="fileRef"
+            class="file-input"
+            type="file"
+            accept=".pdf,.docx,.txt,.md,.csv,.json"
+            @change="onFileChange"
+          />
+        </div>
+
+        <button
+          class="send-btn"
+          :disabled="disabled || !input.trim()"
+          :title="disabled ? '请稍候' : '发送'"
+          @click="handleSend"
+        >
+          <AppIcon name="send" :size="18" />
+        </button>
+      </div>
+    </div>
+    <p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>
   </div>
 </template>
 
 <style scoped>
-.chat-input {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  background: var(--color-surface);
-  border-top: 1px solid var(--color-border-light, var(--color-border));
+.composer-wrap {
   flex-shrink: 0;
+  /* 左右内边距跟随会话列宽：输入框与上方的消息、页头对齐。
+     `max()` 保证窄屏时仍保留基础内边距。 */
+  padding: var(--space-2) max(var(--space-4), calc((100% - var(--chat-column)) / 2)) var(--space-3);
 }
 
-.input-area {
-  flex: 1;
-  padding: 10px 16px;
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 10px 10px 8px 14px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  font-size: var(--text-base);
-  font-family: inherit;
-  line-height: 1.5;
-  resize: none;
-  overflow-y: hidden;
-  min-height: 42px;
-  max-height: 150px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border) transparent;
-  background: var(--color-bg);
-  color: var(--color-text);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
   transition:
     border-color var(--transition-fast),
     box-shadow var(--transition-fast);
 }
 
+.composer:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-light);
+}
+
+.composer.busy {
+  opacity: 0.75;
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.pills {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* 附件：本地文件选择框只作为触发点，界面用上面的胶囊呈现 */
+.file-input {
+  display: none;
+}
+
+.attach-row {
+  padding: 0 2px 2px;
+}
+
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.attach-chip.error {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+}
+
+.attach-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+.attach-meta {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.attach-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.attach-del:hover {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.pill:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
+.pill.on {
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+
+.pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.composer-hint {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.input-area {
+  width: 100%;
+  padding: 4px 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-family: inherit;
+  line-height: 1.5;
+  resize: none;
+  overflow-y: hidden;
+  min-height: 26px;
+  max-height: 150px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+
 .input-area:focus {
   outline: none;
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
 .input-area:disabled {
@@ -109,8 +322,8 @@ function onKeydown(e) {
 }
 
 .send-btn {
-  width: 42px;
-  height: 42px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--radius-full);
   border: none;
   background: var(--color-primary);
@@ -120,24 +333,28 @@ function onKeydown(e) {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all var(--transition-fast);
+  transition:
+    opacity var(--transition-fast),
+    transform var(--transition-fast);
 }
 
 .send-btn:hover:not(:disabled) {
   transform: scale(1.06);
-  box-shadow: 0 2px 12px rgba(37, 99, 235, 0.35);
 }
 
 .send-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
   transform: none;
-  box-shadow: none;
 }
 
 @media (max-width: 767px) {
-  .chat-input {
-    padding: var(--space-2) var(--space-3);
+  .composer-wrap {
+    padding: var(--space-2) var(--space-3) var(--space-3);
+  }
+
+  .composer-hint {
+    display: none;
   }
 }
 </style>

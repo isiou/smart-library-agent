@@ -1,3 +1,5 @@
+"""写入演示用种子数据：测试用户、馆藏、借阅、规章制度、知识条目及其向量索引。"""
+
 import asyncio
 import os
 import sys
@@ -61,11 +63,10 @@ CLCN_BY_TITLE = {
 
 
 def assign_book_identifiers(books) -> None:
-    """Give each seed book a call number and a bibliographic record number.
+    """给每本种子书配索书号与书目记录号。
 
-    ``marc_no`` must be unique (the column carries a unique index), so the record
-    number is derived from the position in ``books`` rather than the class — two
-    novels would otherwise collide on the same generated number.
+    ``marc_no`` 必须唯一（该列带唯一索引），所以记录号取 ``books`` 里的位置，而不是
+    由类号派生 —— 否则两本小说会撞上同一个生成的号。
     """
     for index, book in enumerate(books, start=1):
         base = CLCN_BY_TITLE.get(book.title or "", "Z429")
@@ -78,10 +79,10 @@ async def seed():
     await init_database()
 
     async with async_session() as session:
-        # Check users
+        # 先看用户表
         user_count = (await session.execute(select(func.count(User.id)))).scalar()
         if not user_count or user_count == 0:
-            print("Seeding test users...")
+            print("正在写入测试用户...")
             users = [
                 User(
                     username="admin",
@@ -123,16 +124,16 @@ async def seed():
             session.add_all(users)
             await session.flush()
 
-        # Check if already seeded
+        # 判断是否已经播种过
         count = (await session.execute(select(func.count(Book.id)))).scalar()
         if count and count > 0:
-            # Commit the users first: this early return used to exit before any
-            # commit, silently rolling back the freshly flushed test accounts.
+            # 先把用户提交掉：这个提前返回曾经在 commit 之前就退出，
+            # 把刚 flush 的测试账号静默回滚了。
             await session.commit()
-            print(f"Database already has {count} books, skipping seed.")
+            print(f"数据库已有 {count} 册图书，跳过播种。")
             return
 
-        # --- Locations ---
+        # --- 架位 ---
         locations = [
             Location(floor=1, section="A", shelf="A-01", description="文学小说类"),
             Location(floor=1, section="A", shelf="A-02", description="文学散文类"),
@@ -146,7 +147,7 @@ async def seed():
         session.add_all(locations)
         await session.flush()
 
-        # --- Books ---
+        # --- 图书 ---
         books = [
             Book(
                 title="三体",
@@ -374,7 +375,7 @@ async def seed():
         # --- 索书号 / 书目记录号 ---
         assign_book_identifiers(books)
 
-        # --- Regulations ---
+        # --- 规章制度 ---
         regulations = [
             Regulation(
                 title="图书馆借阅规则",
@@ -521,7 +522,7 @@ async def seed():
         ]
         session.add_all(regulations)
 
-        # --- Knowledge Entries ---
+        # --- 知识条目 ---
         knowledge_entries = [
             KnowledgeEntry(
                 title="关于流通日常业务（一）",
@@ -753,7 +754,7 @@ async def seed():
 
         await session.flush()
 
-        # --- Borrowing Records (student1 = index 1, student2 = index 2 from users list) ---
+        # --- 借阅记录（student1 = users[1]，student2 = users[2]）---
         borrowing_records = [
             BorrowingRecord(
                 user_id=users[1].id,  # student1 张三
@@ -788,7 +789,7 @@ async def seed():
                 status="returned",
             ),
             BorrowingRecord(
-                user_id=users[2].id,  # student2 李四
+                user_id=users[2].id,  # student2 小孙
                 book_id=books[4].id,  # 红楼梦
                 borrowed_at=datetime(2026, 2, 15),
                 returned_at=datetime(2026, 3, 10),
@@ -814,7 +815,7 @@ async def seed():
         ]
         session.add_all(borrowing_records)
 
-        # --- Preference Tags (learned from borrowing + chat) ---
+        # --- 偏好标签（由借阅与对话习得）---
         preference_tags = [
             UserPreferenceTag(user_id=users[1].id, tag="科幻", weight=5, source="borrowing"),
             UserPreferenceTag(user_id=users[1].id, tag="算法", weight=4, source="borrowing"),
@@ -830,7 +831,7 @@ async def seed():
         ]
         session.add_all(preference_tags)
 
-        # --- Recommendation Records ---
+        # --- 推荐记录 ---
         recommendation_records = [
             RecommendationRecord(
                 user_id=users[1].id,
@@ -857,8 +858,8 @@ async def seed():
 
         await session.commit()
 
-        # Vectorize knowledge entries into ChromaDB
-        print("Vectorizing knowledge entries...")
+        # 把知识条目向量化写入 ChromaDB
+        print("正在向量化知识条目...")
         vec_count = 0
         for entry in knowledge_entries:
             if entry.content.strip():
@@ -879,11 +880,11 @@ async def seed():
                     entry.is_vectorized = True
                     vec_count += 1
                 except Exception as e:
-                    print(f"  Warning: failed to vectorize '{entry.title}': {e}")
+                    print(f"  警告：条目「{entry.title}」向量化失败：{e}")
         await session.commit()
 
-        # Vectorize regulations into ChromaDB
-        print("Vectorizing regulations...")
+        # 把规章制度向量化写入 ChromaDB
+        print("正在向量化规章制度...")
         for reg in regulations:
             if reg.content.strip():
                 try:
@@ -907,19 +908,19 @@ async def seed():
                     )
                     reg.is_vectorized = True
                 except Exception as e:
-                    print(f"  Warning: failed to vectorize regulation '{reg.title}': {e}")
+                    print(f"  警告：规章「{reg.title}」向量化失败：{e}")
 
         await session.commit()
 
-        print("Seed data inserted successfully!")
-        print(f"  - {len(users)} users")
-        print(f"  - {len(locations)} locations")
-        print(f"  - {len(books)} books")
-        print(f"  - {len(regulations)} regulations")
-        print(f"  - {len(knowledge_entries)} knowledge entries ({vec_count} vectorized)")
-        print(f"  - {len(borrowing_records)} borrowing records")
-        print(f"  - {len(preference_tags)} preference tags")
-        print(f"  - {len(recommendation_records)} recommendation records")
+        print("种子数据写入完成。")
+        print(f"  - 用户 {len(users)}")
+        print(f"  - 架位 {len(locations)}")
+        print(f"  - 图书 {len(books)}")
+        print(f"  - 规章制度 {len(regulations)}")
+        print(f"  - 知识条目 {len(knowledge_entries)}（已向量化 {vec_count}）")
+        print(f"  - 借阅记录 {len(borrowing_records)}")
+        print(f"  - 偏好标签 {len(preference_tags)}")
+        print(f"  - 推荐记录 {len(recommendation_records)}")
 
 
 async def main():

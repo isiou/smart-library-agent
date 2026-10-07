@@ -1,3 +1,5 @@
+"""规章制度端点：检索、增删改与向量重建。"""
+
 import asyncio
 import logging
 
@@ -89,8 +91,8 @@ async def create_regulation(
     await session.commit()
     await session.refresh(regulation)
 
-    # Vectorize into the ChromaDB regulations collection. A failure leaves
-    # is_vectorized=False rather than claiming success.
+    # 向量化到 ChromaDB 的 regulations collection。失败就保持 is_vectorized=False，
+    # 不谎报成功。
     try:
         written = await asyncio.to_thread(
             RAGService.replace_entry_vectors,
@@ -138,10 +140,9 @@ async def update_regulation(
     await session.commit()
     await session.refresh(regulation)
 
-    # Re-vectorize. embed-then-delete is the whole point: this used to delete the
-    # old vectors FIRST and then swallow an embedding failure, so a failed update
-    # returned 200 with is_vectorized=true while the regulation had zero vectors
-    # and had silently vanished from search.
+    # 重建向量。先嵌入再删除是关键：这里曾经**先删旧向量**再嵌入、并把嵌入失败吞掉，
+    # 于是更新失败仍返回 200 且 is_vectorized=true，而该规章一个向量都没有，
+    # 已从检索中静默消失。
     try:
         written = await asyncio.to_thread(
             RAGService.replace_entry_vectors,
@@ -180,8 +181,8 @@ async def delete_regulation(
     if not regulation:
         raise HTTPException(status_code=404, detail="Regulation not found")
 
-    # Remove from ChromaDB before deleting SQL row, so failures do not leave
-    # orphaned vectors that are no longer reachable from the database.
+    # 先删 ChromaDB 里的向量再删 SQL 行，否则失败会留下再也无法从数据库定位的
+    # 孤儿向量。
     try:
         import asyncio
 
@@ -260,9 +261,8 @@ async def reindex_regulations(
     result = await session.execute(select(Regulation))
     regulations = result.scalars().all()
 
-    # The collection is deliberately NOT cleared up front: doing so destroyed the
-    # entire index and still returned 200 when the embedding backend was down.
-    # replace_entry_vectors embeds per entry before replacing that entry's vectors.
+    # 刻意不在开头清空 collection：那样做会在嵌入后端故障时毁掉整个索引，
+    # 却照样返回 200。replace_entry_vectors 是逐条先嵌入再替换该条目的向量。
     indexed = 0
     errors = 0
     for reg in regulations:
@@ -293,7 +293,6 @@ async def reindex_regulations(
         "total": len(regulations),
         "indexed": indexed,
         "errors": errors,
-        # `cleared` is gone by design: the collection is no longer wiped before
-        # rebuilding, so there is nothing to report.
+        # `cleared` 字段是刻意去掉的：重建前不再清空 collection，也就没有东西可报告。
         "failed": errors,
     }

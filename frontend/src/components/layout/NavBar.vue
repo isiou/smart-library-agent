@@ -30,6 +30,7 @@ const pageTitle = computed(() => {
     knowledge: '知识库',
     books: '图书检索',
     borrowing: '借阅记录',
+    memory: '长期记忆',
     regulations: '规章查询',
     admin: '管理仪表盘',
     login: '登录',
@@ -39,10 +40,8 @@ const pageTitle = computed(() => {
 
 function handleLogout() {
   authStore.logout()
-  // Local-only reset. `deleteAllSessions()` would call the API, and although the
-  // token is already cleared here (so it currently no-ops), relying on that
-  // ordering is fragile — a future reorder would delete the user's history on
-  // logout.
+  // 只清本地。`deleteAllSessions()` 会调接口，虽然此刻 token 已清（当前等同空操作），
+  // 但依赖这个先后顺序很脆弱 —— 一旦调整顺序，退出登录就会删掉用户的历史记录。
   chatStore.clearLocalSessions()
   if (route.meta.requiresAuth) {
     router.push('/chat')
@@ -111,7 +110,7 @@ function handleLogout() {
   color: var(--color-text);
 }
 
-/* Hamburger */
+/* 汉堡菜单按钮 */
 .hamburger {
   display: none;
   flex-direction: column;

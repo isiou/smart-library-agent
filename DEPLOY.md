@@ -14,7 +14,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>15 个工具 · 107 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>15 个工具 · 108 个 API]
 
         DB[(SQLite<br>data/library.db)]
         CK[(会话检查点<br>data/checkpoints.db)]
@@ -128,7 +128,7 @@ cd backend
 | 变量          | 默认值                  | 说明                                                                                                                                                                                                                                            |
 | ------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `HF_HOME`     | `backend/data/hf_cache` | 模型缓存目录。**不要用全局 `~/.cache/huggingface`**，部分 Windows 下该目录不可写（报 `WinError 5`）。**该变量由 `app/config.py` 设置，不要改到 `reranker_service.py` 里** —— `huggingface_hub` 在自身 import 时就把路径固化了，晚设置等于没设置 |
-| `HF_ENDPOINT` | （留空）                | 留空 = 官方 `huggingface.co`。`hf-mirror.com` 与当前 `huggingface_hub` **不兼容**（走 Xet CDN 会导致元数据校验失败），仅在确认可用时才设置                                                                                                      |
+| `HF_ENDPOINT` | `https://hf-mirror.com`| **默认国内镜像**；`off` 切回官方                                                                                                                                                                                        |
 
 ## 4. 初始化数据
 
@@ -169,8 +169,8 @@ cd backend
 | ------------ | ------------------------------------------------ | -------------------------- |
 | `scholars`   | 特藏「红树学人档案」+ 知识图谱三元组             | 10,417 条 + 约 40 万条关系 |
 | `books`      | 真实馆藏目录（书名/作者/ISBN/**索书号**/记录号） | 453,233 册                 |
-| `borrowings` | 分类级借阅需求洞察                               | 6 条洞察                   |
-| `space`      | 座位 / 研讨室 / 门禁使用洞察                               | 272,551 行 + 6 条洞察                   |
+| `borrowings` | 分类级借阅需求洞察                               | 需求侧洞察（分类缺口 + 热门题名） |
+| `space`      | 座位 / 研讨室 / 门禁使用洞察                     | 290,221 行 + 7 条洞察      |
 
 导入后 `library.db` 约 **395 MB**，单次 `books` 导入约 **160 秒**。
 
@@ -193,7 +193,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-访问 <http://127.0.0.1:8000/docs>（Swagger，107 个端点，17 个 router）。
+访问 <http://127.0.0.1:8000/docs>（Swagger，108 个端点，17 个 router）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -261,37 +261,37 @@ cd backend
 
 完整清单见 [`backend/.env.example`](backend/.env.example)。
 
-| 变量                             | 默认值                                        | 说明                                                                                                        |
-| -------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `HOST` / `PORT`                  | `127.0.0.1` / `8000`                          | 监听地址与端口                                                                                              |
-| `RELOAD`                         | 空（关闭）                                    | `True` 开启热重载（仅开发）                                                                                 |
-| `TRUSTED_PROXY_IPS`              | 空                                            | 可信反向代理 IP/CIDR 白名单；仅配置后才读取其 `X-Forwarded-For`，如 `127.0.0.1,10.0.0.0/8`                 |
-| `SECRET_KEY`                     | 空 → 自动生成                                 | 留空时生成并写入 `data/.secret_key`；**生产必须显式设置**                                                   |
-| `DATABASE_URL`                   | 留空 → `<backend>/data/library.db`（**绝对路径**）         | **仅支持 SQLite**；其他方言启动即报错。**不要手写成相对路径** —— 那样库文件会随 cwd 变化                                                                       |
-| `LLM_PROVIDER`                   | `deepseek`                                    | `deepseek` 或 `ollama`                                                                                      |
-| `DEEPSEEK_API_KEY`               | 空                                            | 对话与文档精炼的 Key，**只在服务端读取，绝不从浏览器传入**                                                  |
-| `DEEPSEEK_MODEL`                 | `deepseek-flash`                              | 旧的 `deepseek-v4-flash` 为已退役别名                                                                       |
-| `DEEPSEEK_THINKING`              | `disabled`                                    | 思考模式。开启会使 `temperature` 失效，且带 tools 的请求必须逐轮回传 `reasoning_content`，否则 API 返回 400 |
-| `REFINE_PROVIDER`                | `deepseek`                                    | 文档精炼 provider；`ollama` 超过 60000 字符会拒绝处理                                                       |
-| `OLLAMA_BASE_URL`                | `http://localhost:11434`                      | Ollama 地址（嵌入始终用它）                                                                                 |
-| `EMBEDDING_MODEL`                | `bge-m3`                                      | 本地嵌入模型                                                                                                |
-| `CHAT_MODEL`                     | `qwen3.5:4b`                                  | 仅 `LLM_PROVIDER=ollama` 时的对话模型                                                                       |
-| `RERANKER_MODEL`                 | `BAAI/bge-reranker-v2-m3`                     | 重排模型（始终本地）                                                                                        |
-| `RAG_RERANK_ENABLED`             | `1`                                           | `0` 关闭重排                                                                                                |
-| `RAG_RERANK_MAX_CANDIDATES`      | `8`                                           | 重排候选上限                                                                                                |
-| `RAG_TOP_K` / `RAG_RERANK_TOP_K` | `10` / `5`                                    | 各 collection 召回数 / 最终保留数                                                                           |
-| `HF_HOME`                        | `backend/data/hf_cache`                       | 重排模型缓存目录（约 2 GB，**备份请排除**）                                                                 |
-| `HF_ENDPOINT`                    | 空                                            | 默认官方 huggingface.co                                                                                     |
-| `RERANKER_WAIT_SECONDS`          | `10.0`                                        | 重排未就绪时单次检索最多等待秒数（超时退化为相似度排序）                                                    |
-| `RERANKER_RETRY_COOLDOWN`        | `300.0`                                       | 加载失败后的重试冷却，避免每次请求都重试下载                                                                |
-| `BOOK_DATA_SOURCE`               | `db`                                          | `db` 本地库 / `online` 真实 OPAC                                                                            |
-| `CATALOG_API_BASE`               | `http://catalog.xujc.com`                     | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                                                    |
-| `SEARCH_PROVIDER`                | `bocha`                                       | `bocha` / `baidu` / `searxng` / `none`                                                                      |
-| `BOCHA_API_KEY`                  | 空                                            | 博查搜索 Key                                                                                                |
-| `BAIDU_API_KEY`                  | 空                                            | 百度千帆 Key（免费额度 100 次/天）                                                                          |
-| `SEARXNG_BASE_URL`               | `http://localhost:8080`                       | 仅 `SEARCH_PROVIDER=searxng` 时需要（需自建）                                                               |
-| `CORS_ORIGINS`                   | `http://localhost:5173,http://127.0.0.1:5173` | 前端跨域来源                                                                                                |
-| `MAX_UPLOAD_SIZE_MB`             | `50`                                          | 上传大小上限                                                                                                |
+| 变量                             | 默认值                                             | 说明                                                                                                        |
+| -------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `HOST` / `PORT`                  | `127.0.0.1` / `8000`                               | 监听地址与端口                                                                                              |
+| `RELOAD`                         | `False`（关闭）                                    | 改成 `True` 开启热重载（仅开发用；`.env.example` 默认关闭）                                                   |
+| `TRUSTED_PROXY_IPS`              | 空                                                 | 可信反向代理 IP/CIDR 白名单；仅配置后才读取其 `X-Forwarded-For`，如 `127.0.0.1,10.0.0.0/8`                  |
+| `SECRET_KEY`                     | 空 → 自动生成                                      | 留空时生成并写入 `data/.secret_key`；**生产必须显式设置**                                                   |
+| `DATABASE_URL`                   | 留空 → `<backend>/data/library.db`（**绝对路径**） | **仅支持 SQLite**；其他方言启动即报错。**不要手写成相对路径** —— 那样库文件会随 cwd 变化                    |
+| `LLM_PROVIDER`                   | `deepseek`                                         | `deepseek` 或 `ollama`                                                                                      |
+| `DEEPSEEK_API_KEY`               | 空                                                 | 对话与文档精炼的 Key，**只在服务端读取，绝不从浏览器传入**                                                  |
+| `DEEPSEEK_MODEL`                 | `deepseek-flash`                                   | 旧的 `deepseek-v4-flash` 为已退役别名                                                                       |
+| `DEEPSEEK_THINKING`              | `disabled`                                         | 思考模式。开启会使 `temperature` 失效，且带 tools 的请求必须逐轮回传 `reasoning_content`，否则 API 返回 400 |
+| `REFINE_PROVIDER`                | `deepseek`                                         | 文档精炼 provider；`ollama` 超过 60000 字符会拒绝处理                                                       |
+| `OLLAMA_BASE_URL`                | `http://localhost:11434`                           | Ollama 地址（嵌入始终用它）                                                                                 |
+| `EMBEDDING_MODEL`                | `bge-m3`                                           | 本地嵌入模型                                                                                                |
+| `CHAT_MODEL`                     | `qwen3.5:4b`                                       | 仅 `LLM_PROVIDER=ollama` 时的对话模型                                                                       |
+| `RERANKER_MODEL`                 | `BAAI/bge-reranker-v2-m3`                          | 重排模型（始终本地）                                                                                        |
+| `RAG_RERANK_ENABLED`             | `1`                                                | `0` 关闭重排                                                                                                |
+| `RAG_RERANK_MAX_CANDIDATES`      | `8`                                                | 重排候选上限                                                                                                |
+| `RAG_TOP_K` / `RAG_RERANK_TOP_K` | `10` / `5`                                         | 各 collection 召回数 / 最终保留数                                                                           |
+| `HF_HOME`                        | `backend/data/hf_cache`                            | 重排模型缓存目录（约 2 GB，**备份请排除**）                                                                 |
+| `HF_ENDPOINT`                    | `https://hf-mirror.com`                           | **默认国内镜像**；`off` 切回官方                                                                                   |
+| `RERANKER_WAIT_SECONDS`          | `10.0`                                             | 重排未就绪时单次检索最多等待秒数（超时退化为相似度排序）                                                    |
+| `RERANKER_RETRY_COOLDOWN`        | `300.0`                                            | 加载失败后的重试冷却，避免每次请求都重试下载                                                                |
+| `BOOK_DATA_SOURCE`               | `db`                                               | `db` 本地库 / `online` 真实 OPAC                                                                            |
+| `CATALOG_API_BASE`               | `http://catalog.xujc.com`                          | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                                                    |
+| `SEARCH_PROVIDER`                | `bocha`                                            | `bocha` / `baidu` / `searxng` / `none`                                                                      |
+| `BOCHA_API_KEY`                  | 空                                                 | 博查搜索 Key                                                                                                |
+| `BAIDU_API_KEY`                  | 空                                                 | 百度千帆 Key（免费额度 100 次/天）                                                                          |
+| `SEARXNG_BASE_URL`               | `http://localhost:8080`                            | 仅 `SEARCH_PROVIDER=searxng` 时需要（需自建）                                                               |
+| `CORS_ORIGINS`                   | `http://localhost:5173,http://127.0.0.1:5173`      | 前端跨域来源                                                                                                |
+| `MAX_UPLOAD_SIZE_MB`             | `50`                                               | 上传大小上限                                                                                                |
 
 ## 联网搜索 provider 对比
 
@@ -366,10 +366,10 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 内置的内存滑动窗口限流（`app/utils/rate_limit.py`）：
 
-| 身份     | 限流键     | 额度          |
-| -------- | ---------- | ------------- |
-| 游客     | 客户端 IP  | 10 分钟 20 条 |
-| 登录用户 | 账号 id    | 10 分钟 60 条 |
+| 身份     | 限流键    | 额度          |
+| -------- | --------- | ------------- |
+| 游客     | 客户端 IP | 10 分钟 20 条 |
+| 登录用户 | 账号 id   | 10 分钟 60 条 |
 
 超限返回 **429** 并带 `Retry-After` 头。
 
@@ -395,7 +395,7 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 | 日志 `Failed to load reranker model`                                | 重排模型未下载或下载中                                                   | 属正常降级；等待后台下载完成，或 `pull_models.py --reranker-only`                                                                                |
 | 每次 RAG 检索花 10 秒以上                                           | 重排是 CPU 上最慢的一环                                                  | 调低 `RAG_RERANK_MAX_CANDIDATES`，或设 `RAG_RERANK_ENABLED=0`                                                                                    |
 | 重排报 `WinError 5 拒绝访问`，且日志路径含 `.cache\huggingface`     | `HF_HOME` 设置得太晚 —— `huggingface_hub` 在自身 import 时已固化缓存路径 | 确认 `HF_HOME` 在 `app/config.py` 中设置（而非 `reranker_service.py`）。`HF_HOME=backend/data/hf_cache` 且该目录已含约 2.2 GB 模型时，重启即恢复 |
-| 重排下载报 `Distant resource does not seem to be on huggingface.co` | 使用了 hf-mirror 镜像                                                    | 清空 `HF_ENDPOINT`，改走官方域名                                                                                                                 |
+| 重排下载报 `Distant resource does not seem to be on huggingface.co` | 已默认走镜像，仍出现说明链路不稳                                                    | 确认 `HF_ENDPOINT` 未被设成 `off`；仍失败换其它镜像                                                                                                    |
 | 前端 404 / 接口跨域                                                 | Nginx 或 CORS 配置                                                       | 检查反向代理 `/api` 与 `CORS_ORIGINS`                                                                                                            |
 | 流式回答一次性全出                                                  | 代理缓冲未关闭                                                           | 加 `proxy_buffering off;`                                                                                                                        |
 | 多个无关接口同时 500，日志 `database is locked`，连登录都失败       | 某个写操作长时间持有事务（历史上是馆藏分析把整张 `books` 表读进内存）    | 连接已设 `journal_mode=WAL` 与 `busy_timeout=15000`，写者不再阻塞读者。若仍复现，检查是否有新的全表扫描/长事务，而不是调大超时                   |
@@ -404,7 +404,7 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 615 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 667 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 

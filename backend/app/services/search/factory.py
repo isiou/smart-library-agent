@@ -1,4 +1,4 @@
-"""Search provider selection."""
+"""按 ``SEARCH_PROVIDER`` 选择联网搜索 Provider。"""
 
 from __future__ import annotations
 
@@ -21,10 +21,10 @@ _PROVIDERS: dict[str, type[SearchProvider]] = {
 
 
 def get_search_provider() -> SearchProvider | None:
-    """Return the configured provider, or None if disabled/misconfigured.
+    """返回当前配置的 Provider；未启用或未配置凭据时返回 None。
 
-    Returning None (rather than raising) lets the tool answer with actionable
-    guidance instead of failing the whole agent turn.
+    返回 None（而不是抛异常）使工具能给出可操作的配置提示，
+    而不是让整轮对话失败。
     """
     if SEARCH_PROVIDER in ("none", "off", "disabled", ""):
         return None

@@ -1,3 +1,5 @@
+"""图书端点：检索、分类统计、详情与架位。"""
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -5,7 +7,7 @@ from sqlalchemy.orm import joinedload
 
 from app.database.models import Book
 from app.database.session import get_session
-from app.schemas.book import BookResponse, BookSearchResult, LocationResponse
+from app.schemas.book import BookCategoryStat, BookResponse, BookSearchResult, LocationResponse
 from app.tools.common import format_location
 from app.utils.auth import get_optional_user
 from app.utils.sql import escape_like
@@ -15,13 +17,11 @@ router = APIRouter(prefix="/api/v1/books", tags=["books"])
 
 
 def _to_response(book: Book) -> BookResponse:
-    """Serialise a book, including a usable shelf address.
+    """序列化图书，并给出可用的架位。
 
-    The imported catalog (453k rows) has **no** ``Location`` row, so the response
-    carries ``shelf_address`` derived from the call number — Chinese libraries shelve
-    by call number, so that *is* the shelf address. Same rule as
-    ``app/tools/common.format_location``; without it the UI showed "未录入" for the
-    entire real catalog.
+    导入的馆藏（45 万行）**没有** ``Location`` 行，所以响应里的 ``shelf_address``
+    取自索书号 —— 中文图书馆按索书号排架，索书号就是架位。规则与
+    ``app/tools/common.format_location`` 一致；没有它，整批真实馆藏的架位都显示为空。
     """
     location = None
     if book.location:
@@ -64,9 +64,8 @@ async def search_books(
 
     if q:
         pattern = f"%{escape_like(q)}%"
-        # call_no / marc_no are included because the imported catalog carries them and
-        # readers search by call number. The chat tool already supported this; the HTTP
-        # route did not, so the web UI returned 0 hits for a call-number query.
+        # 包含 call_no / marc_no：导入的馆藏目录带这两个字段，读者也按索书号找书。
+        # 对话工具早已支持，而 HTTP 路由没有，于是按索书号查询在页面上返回 0 条。
         filter_expr = or_(
             Book.title.like(pattern, escape="\\"),
             Book.author.like(pattern, escape="\\"),
@@ -93,6 +92,37 @@ async def search_books(
     return BookSearchResult(items=[_to_response(b) for b in books], total=total)
 
 
+@router.get("/categories", response_model=list[BookCategoryStat])
+async def list_categories(
+    limit: int = Query(default=200, ge=1, le=1000),
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_optional_user),
+):
+    """馆藏分类及其册数，按册数降序。
+
+    **分类取值必须由后端提供。** 前端曾经硬编码 7 个英文分类
+    （`fiction` / `science` / …），而 45 万册导入馆藏的 `books.category` 是中图法
+    类目，于是「关键词 + 分类」这个最自然的组合恒为 0 条：
+
+        q=文学                            -> 6,752
+        q=文学 AND category=fiction       -> 0      （前端当时发出的组合）
+        q=文学 AND category=I 文学         -> 5,863
+
+    注意：本路由**必须**声明在 `/{book_id}` 之前，否则 FastAPI 会先匹配到
+    `/{book_id}` 并试图把 `"categories"` 解析成 int，返回 422。
+    """
+    rows = (
+        await session.execute(
+            select(Book.category, func.count(Book.id))
+            .where(Book.category.is_not(None), Book.category != "")
+            .group_by(Book.category)
+            .order_by(func.count(Book.id).desc())
+            .limit(limit)
+        )
+    ).all()
+    return [BookCategoryStat(category=category, count=count) for category, count in rows]
+
+
 @router.get("/{book_id}", response_model=BookResponse)
 async def get_book(
     book_id: int,
@@ -113,11 +143,10 @@ async def get_book_location(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """Shelf location for a book.
+    """图书的位置信息。
 
-    Books without a ``Location`` row (the whole imported catalog) are answered with a
-    synthetic entry carrying the call number rather than a 404 — the frontend needs
-    *something* to show, and the call number is genuinely where the book sits.
+    没有 ``Location`` 行（导入的整批馆藏都是这样）时返回一条带索书号的合成记录，
+    而不是 404：前端总得显示点什么，而索书号确实就是这本书所在的位置。
     """
     result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))
     book = result.unique().scalar_one_or_none()

@@ -1,4 +1,7 @@
 <script setup>
+/**
+ * 单步进度指示条（运行中/已完成）。动画 `spin` 用 style.css 里的全局定义。
+ */
 import AppIcon from '../common/AppIcon.vue'
 
 defineProps({
@@ -44,11 +47,5 @@ defineProps({
 
 .step-icon.spin {
   animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 </style>

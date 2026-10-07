@@ -1,21 +1,23 @@
-"""生成演示用虚拟读者与其行为数据。
+"""演示用虚拟读者与其行为数据的**生成函数**。
 
-用途：在**真实馆藏（453K 册）与真实空间数据（272K 行）之上**，补足"读者侧"的
-数据量，以便演示个人阅读画像与空间解读在大数据量下的效果。
+本模块不再是可执行脚本 —— 播种入口统一是 `scripts/seed_demo.py`，
+它导入这里的生成函数，但自己拥有写库、提交节奏与重置逻辑。
+原先这里还有一套独立的 CLI 与 `--reset`，与 `seed_demo.py --reset` 重复：
+两条重置路径对「哪些行算演示数据」的判断迟早会分叉。
 
 ## 数据真实性边界（重要）
 
-开放数据里的读者标识是匿名占位值，无法与登录用户关联（实测 JOIN 命中 0 条）。
-所以读者侧的数据**无法从开放数据派生**，只能生成。本脚本生成的是**演示数据**，
+开放数据里的读者标识是匿名占位值，无法与登录用户关联（实测 JOIN 命中 0 条），
+所以读者侧的数据**无法从开放数据派生**，只能生成。这里产出的是**演示数据**，
 不是真实读者行为，页面上必须如实标注。
 
 ## 可移除性
 
-所有虚拟用户的用户名以 ``demo_`` 开头。``--reset`` 会删除全部 ``demo_`` 用户，
-其借阅/偏好/推荐/记忆记录通过外键级联一并清除，**不触碰**真实的 453K 馆藏、
-10,417 条学者档案与空间数据。
+所有虚拟用户的用户名以 ``demo_`` 开头。`seed_demo.py --reset` 会删除全部
+``demo_`` 用户，其借阅/偏好/推荐/记忆记录通过外键级联一并清除，**不触碰**
+真实的馆藏目录、学者档案与空间数据。
 
-## 为什么要造"模式"而不是纯随机
+## 为什么要造「模式」而不是纯随机
 
 纯随机的借阅记录里没有任何可分析的东西，画像功能会显得毫无价值。因此每个虚拟
 读者被赋予：
@@ -24,28 +26,17 @@
 * **时段偏好**（早/午/晚三种作息，影响借阅时间戳）
 * **兴趣漂移**（后 1/3 的记录里会向另一个方向偏移）
 
-这样"AI 阅读画像"才有真实的模式可发现 —— 也才能诚实地演示它到底能做
+这样「AI 阅读画像」才有真实的模式可发现 —— 也才能诚实地演示它到底能做
 什么、不能做什么。
 """
 
 from __future__ import annotations
 
-import argparse
-import asyncio
-import json
 import logging
-import pathlib
 import random
-import sys
-import time
 from datetime import date, datetime, timedelta
 
-
-BACKEND = pathlib.Path(__file__).resolve().parent.parent
-if str(BACKEND) not in sys.path:
-    sys.path.insert(0, str(BACKEND))
-
-from app.config import sqlite_file_path  # noqa: E402
+from app.services.reader_profile_service import tags_from_category_counts
 
 
 logger = logging.getLogger(__name__)
@@ -70,25 +61,13 @@ GRADES = ["大一", "大二", "大三", "大四", "研一", "研二", "研三"]
 STATUS_WEIGHTS = [("returned", 82), ("borrowed", 10), ("returned_late", 6), ("overdue", 2)]
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Generate demo readers and their activity.")
-    parser.add_argument("--students", type=int, default=300, help="how many demo users (default 300)")
-    parser.add_argument("--borrowings", type=int, default=120, help="borrowings per user (default 120)")
-    parser.add_argument("--seed", type=int, default=20300101, help="RNG seed for reproducibility")
-    parser.add_argument("--batch-size", type=int, default=2000, help="rows per commit")
-    parser.add_argument("--reset", action="store_true", help="delete existing demo_ users first")
-    parser.add_argument("--dry-run", action="store_true", help="report only; write nothing")
-    parser.add_argument("--verbose", action="store_true")
-    return parser
-
-
 # ============================================================
 # 参考数据：全部读自真实库，不硬编码
 # ============================================================
 
 
 def load_reference(db) -> tuple[list[str], dict[str, list[dict]]]:
-    """Real departments + a pool of real books per 中图法 class."""
+    """真实的院系列表 + 每个中图法类目下的真实图书池。"""
     departments = [
         row[0]
         for row in db.execute(
@@ -105,7 +84,7 @@ def load_reference(db) -> tuple[list[str], dict[str, list[dict]]]:
         "select category from books where category is not null and category != '' "
         "group by category order by count(*) desc limit 25"
     ):
-        # A bounded sample per class keeps this fast on a 453k-row table.
+        # 每个类目只取有界样本，让这条查询在 45 万行的表上依然很快。
         rows = db.execute(
             "select id, title from books where category = ? and title is not null and title != '' limit 400",
             (category,),
@@ -162,7 +141,7 @@ def make_users(rng: random.Random, count: int, departments: list[str]) -> list[d
 
 
 def make_profile(rng: random.Random, users: list[dict], pools: dict[str, list[dict]]) -> list[dict]:
-    """Attach a persona to each user: primary classes, time pattern, drift target."""
+    """给每位用户挂一个人设：主攻类目、时间习惯、漂移目标。"""
     classes = list(pools)
     for user in users:
         primary = rng.sample(classes, k=rng.choice([1, 2, 2, 3]))
@@ -182,10 +161,10 @@ def make_profile(rng: random.Random, users: list[dict], pools: dict[str, list[di
 def make_borrowings(
     rng: random.Random, user: dict, count: int, today: date, pools: dict[str, list[dict]]
 ) -> list[dict]:
-    """Borrowings with a discoverable structure: subject focus, time habit, drift."""
+    """构造有规律可循的借阅记录：学科侧重、时间习惯、兴趣漂移。"""
     persona = user["persona"]
     rows: list[dict] = []
-    # Spread over ~30 months so a trend is visible.
+    # 铺开约 30 个月，趋势才看得出来。
     span_days = 900
     for n in range(count):
         ratio = n / max(count - 1, 1)
@@ -194,7 +173,7 @@ def make_borrowings(
         elif ratio < 0.75:
             pool_key = rng.choice(persona["primary"] + persona["secondary"])
         else:
-            # Later records drift toward another area — something a profile can notice.
+            # 靠后的记录漂向另一个领域 —— 画像要能看出这一点。
             pool_key = persona["drift"] if rng.random() < 0.55 else rng.choice(persona["primary"])
 
         pool = pools.get(pool_key) or []
@@ -203,7 +182,7 @@ def make_borrowings(
         book = rng.choice(pool)
         day_offset = int(span_days * (1 - ratio)) + rng.randint(-25, 25)
         day = max(today - timedelta(days=span_days), today - timedelta(days=max(day_offset, 0)))
-        # Skip the winter/summer breaks so the pattern looks like a real term calendar.
+        # 跳过寒暑假，让分布看起来像真实的学期日历。
         if day.month in (2, 8) and rng.random() < 0.75:
             day = day.replace(month=3 if day.month == 2 else 9, day=min(day.day, 28))
 
@@ -238,194 +217,16 @@ def make_borrowings(
 
 
 def derive_tags(borrowings: list[dict], rng: random.Random) -> list[dict]:
-    """Preference tags derived from the borrowings themselves — same as the real system."""
+    """偏好标签由借阅记录本身推导。
+
+    借阅这一半走**与运行时重建同一条推导**（`tags_from_category_counts`），
+    否则播种出来的标签和用户点「根据借阅数据重新生成」得到的标签形态会分叉。
+    另外两条 `chat` 标签是为了让演示画像不至于全是分类号，仅演示数据需要。
+    """
     counts: dict[str, int] = {}
     for row in borrowings:
         counts[row["category"]] = counts.get(row["category"], 0) + 1
-    ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:6]
-    tags = []
-    for category, n in ranked:
-        tags.append({"tag": category, "weight": min(100, 40 + n), "source": "borrowing"})
+    tags = [dict(item) for item in tags_from_category_counts(counts)]
     for extra in rng.sample(["深度学习", "科幻", "考研", "地方文献", "数据分析", "摄影"], k=2):
         tags.append({"tag": extra, "weight": rng.randint(20, 60), "source": "chat"})
     return tags
-
-
-async def run(args: argparse.Namespace) -> int:
-    import sqlite3
-
-    from app.database.session import async_session, init_database
-    from app.utils.auth import get_password_hash
-
-    rng = random.Random(args.seed)
-    # 与写入端同源：见 app.config.sqlite_file_path 的说明
-    db_path = pathlib.Path(sqlite_file_path())
-    db = sqlite3.connect(str(db_path))
-    db.execute("PRAGMA temp_store=MEMORY")
-
-    departments, pools = load_reference(db)
-    db.close()
-    print(f"  reference: {len(departments)} departments, {len(pools)} book classes")
-
-    if not pools:
-        print("ERROR: books table is empty -- run the catalog import first")
-        return 2
-
-    await init_database()
-
-    from sqlalchemy import delete, select
-
-    from app.database.models import (
-        BorrowingRecord,
-        ChatMessage,
-        ChatSession,
-        RecommendationRecord,
-        User,
-        UserMemoryEntry,
-        UserPreferenceTag,
-    )
-
-    t0 = time.time()
-    async with async_session() as session:
-        if args.reset:
-            existing = (
-                (await session.execute(select(User.id).where(User.username.like(f"{DEMO_PREFIX}%"))))
-                .scalars()
-                .all()
-            )
-            if existing:
-                ids = list(existing)
-                for model in (
-                    RecommendationRecord,
-                    UserPreferenceTag,
-                    UserMemoryEntry,
-                    BorrowingRecord,
-                ):
-                    await session.execute(delete(model).where(model.user_id.in_(ids)))
-                # chat_messages -> chat_sessions via FK; delete messages first.
-                sids = (
-                    (await session.execute(select(ChatSession.id).where(ChatSession.user_id.in_(ids))))
-                    .scalars()
-                    .all()
-                )
-                if sids:
-                    await session.execute(delete(ChatMessage).where(ChatMessage.session_id.in_(sids)))
-                    await session.execute(delete(ChatSession).where(ChatSession.id.in_(sids)))
-                await session.execute(delete(User).where(User.id.in_(ids)))
-                await session.commit()
-                print(f"  reset: removed {len(ids)} demo users and their records")
-            else:
-                print("  reset: no demo users found")
-
-        if args.dry_run:
-            users = make_profile(rng, make_users(rng, min(args.students, 3), departments), pools)
-            sample = make_borrowings(rng, {**users[0], "id": 1}, 5, date.today(), pools)
-            print("  dry-run: nothing written")
-            print(f"    sample user  : {users[0]['full_name']} / {users[0]['department']}")
-            print(f"    persona      : primary={users[0]['persona']['primary']}")
-            print(f"    sample loan  : {sample[0] if sample else '(none)'}")
-            return 0
-
-        # All demo users share one bcrypt hash -- hashing 300 times would dominate runtime.
-        pwd_hash = await asyncio.to_thread(get_password_hash, DEMO_PASSWORD)
-
-        users = make_profile(rng, make_users(rng, args.students, departments), pools)
-        print(f"  creating {len(users)} demo users (password: {DEMO_PASSWORD}) ...")
-        for user in users:
-            session.add(
-                User(
-                    username=user["username"],
-                    password_hash=pwd_hash,
-                    full_name=user["full_name"],
-                    role=user["role"],
-                    department=user["department"],
-                    major=user["major"],
-                    grade=user["grade"],
-                    preferences=json.dumps(
-                        {"demo": True, "persona": user["persona"]["primary"]}, ensure_ascii=False
-                    ),
-                )
-            )
-        await session.commit()
-        id_rows = (
-            await session.execute(select(User.id, User.username).where(User.username.like(f"{DEMO_PREFIX}%")))
-        ).all()
-        id_by_name = {name: uid for uid, name in id_rows}
-        for user in users:
-            user["id"] = id_by_name[user["username"]]
-        print(f"    done in {time.time() - t0:.1f}s")
-
-    today = date.today()
-    total_loans = 0
-    t1 = time.time()
-    async with async_session() as session:
-        for idx, user in enumerate(users, 1):
-            rows = make_borrowings(rng, user, args.borrowings, today, pools)
-            if rows:
-                await session.execute(
-                    BorrowingRecord.__table__.insert(),
-                    [{k: v for k, v in r.items() if k not in ("book_title", "category")} for r in rows],
-                )
-                total_loans += len(rows)
-            tags = derive_tags(rows, rng)
-            if tags:
-                await session.execute(
-                    UserPreferenceTag.__table__.insert(),
-                    [
-                        {
-                            "user_id": user["id"],
-                            "tag": t["tag"],
-                            "weight": t["weight"],
-                            "source": t["source"],
-                        }
-                        for t in tags
-                    ],
-                )
-            # A couple of recommendation records so the profile has signal.
-            await session.execute(
-                RecommendationRecord.__table__.insert(),
-                [
-                    {
-                        "user_id": user["id"],
-                        "query_context": rng.choice(
-                            ["找几本专业相关的书", "想看点轻松的", "准备考研", "毕业论文选题"]
-                        ),
-                        "keywords_used": json.dumps(user["persona"]["primary"][:2], ensure_ascii=False),
-                        "recommended_books": json.dumps(
-                            [
-                                b["title"]
-                                for c in user["persona"]["primary"][:2]
-                                for b in rng.sample(pools[c], k=min(3, len(pools[c])))
-                            ],
-                            ensure_ascii=False,
-                        ),
-                        "accepted": rng.random() < 0.55,
-                    }
-                    for _ in range(rng.randint(2, 5))
-                ],
-            )
-            if idx % 50 == 0 or idx == len(users):
-                await session.commit()
-                rate = total_loans / max(time.time() - t1, 1e-9)
-                print(f"    {idx:>4}/{len(users)} users   {total_loans:>8,} loans   {rate:,.0f}/s")
-        await session.commit()
-
-    print()
-    print("result:")
-    print(f"  demo users    {len(users):,}")
-    print(f"  borrowings    {total_loans:,}")
-    print(f"  elapsed       {time.time() - t0:.1f}s")
-    print(f"  login sample  {users[0]['username']} / {DEMO_PASSWORD}")
-    print()
-    print("  Remove later with:  --reset")
-    return 0
-
-
-async def main() -> int:
-    args = build_parser().parse_args()
-    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING)
-    return await run(args)
-
-
-if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))

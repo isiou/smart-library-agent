@@ -1,12 +1,9 @@
-"""Document ingestion: PDF/WeChat extraction, cleaning, AI refinement, entry parsing.
+"""文档入库：PDF/公众号正文抽取、清洗、AI 整理与条目解析。
 
-Two LLM providers are supported, selected by ``REFINE_PROVIDER``:
+整理模型由 ``REFINE_PROVIDER`` 选择：``deepseek``（默认，云端 API，上下文大、无本地
+模型体积上限）或 ``ollama``（本地模型，输入受 ``MAX_LLM_INPUT_CHARS`` 限制）。
 
-* ``deepseek`` (default) — DeepSeek API via the OpenAI SDK. Large context, better
-  quality, no local-model size ceiling.
-* ``ollama`` — the local chat model. Free but capped at ``MAX_LLM_INPUT_CHARS``.
-
-The API key is read from ``DEEPSEEK_API_KEY``; it is never passed in per request.
+API key 只从 ``DEEPSEEK_API_KEY`` 读取，不接受按请求传入。
 """
 
 from __future__ import annotations
@@ -40,20 +37,21 @@ from app.prompts import (
     REFINE_PROMPTS,
 )
 from app.utils.chunker import chunk_text
+from app.utils.json_extract import extract_json_object
 
 
 logger = logging.getLogger(__name__)
 
 
 # ============================================================
-# JSON parsing helpers (multi-strategy)
+# JSON 解析辅助（多策略）
 # ============================================================
 
 
 def _try_json_parse(text: str) -> list[dict] | None:
-    """Parse text as a JSON array of {title, content} objects.
+    """把文本解析成 {title, content} 对象数组。
 
-    Returns None if parsing fails or no valid entries were found.
+    解析失败或没有任何合法条目时返回 None。
     """
     try:
         data = json.loads(text)
@@ -81,7 +79,7 @@ def _try_json_parse(text: str) -> list[dict] | None:
 
 
 def _fallback_split_entries(text: str) -> list[dict]:
-    """Last resort: split on '---' and use each part's first line as its title."""
+    """兜底策略：按 '---' 切分，每段首行当作标题。"""
     entries: list[dict] = []
     for i, part in enumerate(p.strip() for p in text.split("---") if p.strip()):
         lines = part.split("\n", 1)
@@ -93,35 +91,25 @@ def _fallback_split_entries(text: str) -> list[dict]:
 
 
 def _parse_activity_response(raw: str) -> dict | None:
-    """Parse the activity-refinement JSON, tolerating fences and surrounding prose.
+    """解析活动整理 JSON，容忍 Markdown 围栏与前后散文。
 
-    Returns ``None`` (not ``{}``) so the caller can distinguish "the model answered
-    badly" from "the model answered with empty fields" — the first means keep the raw
-    text, the second is a legitimate outcome (nothing was found in the article).
-
-    注意 `_FENCE_RE` 定义在 `special_collection_service` 里，本模块没有那个常量，
-    所以这里自己剥围栏 —— 不要跨模块引用一个私有名。
+    失败返回 ``None``（不是 ``{}``），调用方据此区分「模型答坏了」与「模型答了但字段
+    为空」：前者要保留原文，后者是合法结果（正文里确实没写）。
     """
-    text = (raw or "").strip()
-    if not text:
-        return None
-    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
-    if fence:
-        text = fence.group(1).strip()
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        return None
     try:
-        parsed = json.loads(text[start : end + 1])
-    except json.JSONDecodeError:
+        return extract_json_object(raw or "")
+    except ValueError:
+        # 解析不出即返回 None，调用方据此保留原文。
         return None
-    return parsed if isinstance(parsed, dict) else None
 
 
 def _parse_json_response(response_text: str) -> list[dict]:
-    """Parse an LLM response into a list of {title, content} dicts.
+    """把 LLM 响应解析成 {title, content} 字典列表。
 
-    Tries four strategies in descending order of preference.
+    与 ``app.utils.json_extract`` 是两套独立实现，**不要合并**：那边只负责从文本里取出
+    一个 JSON 对象/数组、失败即抛 ``ValueError``；这里额外做逐条校验（丢掉缺标题或
+    缺正文的项、把单个对象包成数组），按优先级依次尝试四种策略，最后退回 ``---``
+    切分且**永不抛异常** —— 调用方依赖「解析不出来就用整段文本兜底」。
     """
     text = response_text.strip()
     if not text:
@@ -148,7 +136,7 @@ def _parse_json_response(response_text: str) -> list[dict]:
 
 
 def _deduplicate_entries(entries: list[dict]) -> list[dict]:
-    """Drop near-duplicate entries by the first 30 characters of the title."""
+    """按标题前 30 字符去重近似重复的条目。"""
     seen: set[str] = set()
     result: list[dict] = []
     for entry in entries:
@@ -160,7 +148,7 @@ def _deduplicate_entries(entries: list[dict]) -> list[dict]:
 
 
 def _deduplicate_paragraphs(paragraphs: list[str]) -> list[str]:
-    """Drop near-duplicate paragraphs by prefix fingerprint."""
+    """按前缀指纹去重近似重复的段落。"""
     seen: set[str] = set()
     result: list[str] = []
     for paragraph in paragraphs:
@@ -175,17 +163,15 @@ def _deduplicate_paragraphs(paragraphs: list[str]) -> list[str]:
 
 
 # ============================================================
-# Unified LLM call path
+# 统一的 LLM 调用入口
 # ============================================================
 
 
 def normalize_refine_provider(provider: str | None) -> str:
-    """Coerce a caller-supplied provider name to a supported value.
+    """把调用方传入的 provider 名收敛到受支持的取值。
 
-    The upload form used to accept any string: a typo like ``DeepSeek`` (or
-    ``gpt``) fell through to the local branch, which then applied the 6000-char
-    local ceiling instead of 100000 and silently truncated the document. Anything
-    unrecognised now raises instead of silently changing behaviour.
+    未识别的取值一律抛错，不得落回本地分支：曾有拼写错误（``DeepSeek``、``gpt``）
+    静默走本地路径，于是 100000 字符的上限被换成 6000 并截断文档。
     """
     value = (provider or "").strip().lower()
     if not value:
@@ -196,7 +182,7 @@ def normalize_refine_provider(provider: str | None) -> str:
 
 
 def _char_limit(provider: str) -> int:
-    """Input ceiling for the given provider."""
+    """该 provider 的输入上限。"""
     return DEEPSEEK_MAX_INPUT_CHARS if provider == "deepseek" else MAX_LLM_INPUT_CHARS
 
 
@@ -211,7 +197,7 @@ _deepseek_client = None
 
 
 def _get_deepseek_client():
-    """Return the shared DeepSeek OpenAI client."""
+    """返回共享的 DeepSeek OpenAI 客户端。"""
     global _deepseek_client
     if _deepseek_client is None:
         from openai import OpenAI
@@ -238,10 +224,9 @@ _ollama_llm_temperature: float | None = None
 
 
 def _get_local_ollama(temperature: float = 0.1):
-    """Shared local Ollama chat model (used only by the ``ollama`` refine path)."""
+    """共享的本地 Ollama 对话模型（只供 ``ollama`` 整理路径使用）。"""
     global _ollama_llm, _ollama_llm_temperature
-    # Rebuild only when the requested temperature changes, so AIGC calls (0.7) and
-    # refinement calls (0.1) do not thrash the client.
+    # 只在温度变化时重建：AIGC 用 0.7、文档整理用 0.1，否则每次调用都要新建客户端。
     if _ollama_llm is None or _ollama_llm_temperature != temperature:
         from langchain_ollama import ChatOllama
 
@@ -253,13 +238,13 @@ def _get_local_ollama(temperature: float = 0.1):
 
 
 def _invoke_ollama(prompt: str, text: str, *, temperature: float = 0.1) -> str:
-    """Call the LOCAL Ollama model — regardless of LLM_PROVIDER.
+    """调用**本地** Ollama 模型，与 ``LLM_PROVIDER`` 无关。
 
-    This used to reuse ``LLMService``, which is built from ``LLM_PROVIDER``. With
-    ``LLM_PROVIDER=deepseek`` (the default) an operator who explicitly selected
-    ``REFINE_PROVIDER=ollama`` was silently sending the document to DeepSeek: the
-    "keep it local" choice leaked document content off the machine and incurred
-    API cost, while still enforcing the local 60000-char ceiling.
+    这里曾复用按 ``LLM_PROVIDER`` 构造的 ``LLMService``：默认 ``deepseek`` 时，运维
+    显式选了 ``REFINE_PROVIDER=ollama`` 却仍把文档发给了 DeepSeek —— 「数据不出本机」
+    的承诺失效，并且照样计费、照样按本地上限截断。截断上限由 ``_char_limit`` 决定
+    （本地默认 6000，即 ``MAX_LLM_INPUT_CHARS``），与 60000 的
+    ``DOC_LARGE_THRESHOLD_CHARS`` 拒收阈值不是一回事。
     """
     response = _get_local_ollama(temperature).invoke(
         [
@@ -277,15 +262,13 @@ def _call_llm(
     max_retries: int = LLM_RETRY_COUNT,
     temperature: float = 0.1,
 ) -> str:
-    """Send one prompt+document to the selected provider, with retries.
+    """把一条提示词 + 文档发给指定 provider，带重试。
 
-    Replaces the four near-identical ``_call_*`` helpers that previously
-    duplicated the truncate/retry/empty-check logic per provider per operation.
+    截断、重试、空响应检查只在这里做一次，不要再按 provider / 操作各写一份。
 
-    ``temperature`` is exposed because the AIGC features (阅读推广文案 / 策展叙述 /
-    社群活动策划) need warmer sampling than document refinement's near-deterministic
-    0.1 — at 0.1 every generated 书评 came out as the same formulaic paragraph. Note
-    that DeepSeek ignores temperature while thinking mode is enabled.
+    ``temperature`` 必须暴露：AIGC（阅读推广文案 / 策展叙述 / 社群活动策划）需要比
+    文档整理那种近乎确定的 0.1 更暖的采样 —— 0.1 时生成的每篇书评都是同一段套话。
+    DeepSeek 开启思考模式时会忽略该参数。
     """
     text = _truncate(text, _char_limit(provider))
     invoke = _invoke_deepseek if provider == "deepseek" else _invoke_ollama
@@ -313,13 +296,12 @@ def generate_text(
     provider: str = "",
     temperature: float = 0.7,
 ) -> str:
-    """Public one-shot generation for the AIGC features.
+    """AIGC 功能用的一次性生成入口。
 
-    Used by 阅读推广（Tier 1.1）、特藏策展（Tier 2.5）和社群活动策划（Tier 1.2）.
-    Blocking by design: callers run it via ``asyncio.to_thread``.
+    调用方：阅读推广（Tier 1.1）、特藏策展（Tier 2.5）、社群活动策划（Tier 1.2）。
+    刻意保持同步阻塞，调用方用 ``asyncio.to_thread`` 下放到线程。
 
-    ``temperature`` defaults to 0.7 here (creative) rather than the 0.1 used for
-    document refinement.
+    默认 ``temperature=0.7``（创作），高于文档整理的 0.1。
     """
     resolved = normalize_refine_provider(provider)
     return _call_llm(prompt, text, resolved, temperature=temperature)
@@ -331,7 +313,7 @@ def generate_text(
 
 
 class DocumentService:
-    # ---- Text extraction ----
+    # ---- 正文抽取 ----
 
     @staticmethod
     def extract_text_from_pdf(file_path: str) -> str:
@@ -341,12 +323,12 @@ class DocumentService:
 
     @staticmethod
     def validate_wechat_url(url: str) -> str:
-        """Ensure ``url`` is an http(s) WeChat article on a public host.
+        """校验 ``url`` 是公网主机上的 http(s) 公众号文章链接。
 
-        Without this the import endpoint fetched whatever the caller supplied,
-        server-side — including ``http://127.0.0.1:...``, link-local addresses
-        (cloud metadata) and ``file:``/``ftp:`` schemes. Admin-only, but that is
-        exactly the pivot an SSRF is used for.
+        SSRF 防线第一层：协议白名单 + 字面 IP 黑名单 + 主机名黑名单。缺了它，导入
+        端点会替调用方抓取任意地址 —— ``http://127.0.0.1:...``、链路本地地址（云
+        元数据）、``file:``/``ftp:`` 协议。端点虽限管理员，但这正是 SSRF 用来横向
+        移动的支点。
         """
         candidate = (url or "").strip()
         if not candidate:
@@ -359,7 +341,7 @@ class DocumentService:
         if not host:
             raise ValueError("URL 缺少主机名")
 
-        # Block loopback / private / link-local / reserved literals.
+        # 拒绝字面 IP 里的环回 / 内网 / 链路本地 / 保留 / 组播地址。
         try:
             ip = ipaddress.ip_address(host)
         except ValueError:
@@ -373,13 +355,11 @@ class DocumentService:
 
         return candidate
 
-    # Markers that a WeChat URL returned a wall/error page instead of an article.
+    # 命中这些特征说明公众号返回的是验证页/错误页，而不是文章正文。
     #
-    # Discovered empirically: fetching a real article while web_fetch-ing it from
-    # outside a browser returned an "环境异常" verification page with HTTP **200**.
-    # Because the status code is 200 and the extraction has no content check, the
-    # old code silently stored the CAPTCHA text as the article body and reported
-    # success — the entry looked imported and was pure garbage.
+    # 实测得来：非浏览器请求抓真实文章会返回「环境异常」验证页，而 HTTP 状态码是
+    # **200**。状态码 200 + 抽取环节不校验内容，旧代码就把验证页文字当成正文存了
+    # 下来并报告成功 —— 条目看着导入成功，内容全是垃圾。
     _NON_ARTICLE_MARKERS = (
         "环境异常",
         "去验证",
@@ -393,11 +373,10 @@ class DocumentService:
 
     @staticmethod
     def looks_like_non_article(text: str) -> str | None:
-        """Return the matched marker when ``text`` is a wall page, else ``None``.
+        """``text`` 是墙页时返回命中的特征串，否则返回 ``None``。
 
-        Kept deliberately narrow: only markers that cannot plausibly appear in a
-        genuine library article. A false positive here would block a real import,
-        which is worse than storing one bad page.
+        刻意收窄：只放真正文章里不可能出现的特征。误判会挡住一次正常导入，比存下
+        一张坏页面更糟。
         """
         if not text:
             return "内容为空"
@@ -405,20 +384,23 @@ class DocumentService:
         for marker in DocumentService._NON_ARTICLE_MARKERS:
             if marker in head:
                 return marker
-        # A wall page is short and has almost no prose; a real article is not.
+        # 墙页很短且几乎没有正文；真实文章不是。
         if len(text.strip()) < 60:
             return "内容过短，可能不是文章正文"
         return None
 
     @staticmethod
     def scrape_wechat_url(url: str) -> str:
-        """Fetch and extract the body of a WeChat public-account article.
+        """抓取并抽取公众号文章正文。
 
-        Blocking by design; callers run it in a worker thread.
+        刻意保持同步阻塞，调用方把它下放到工作线程。
 
-        Raises ``ValueError`` when the response is a verification/error wall rather
-        than an article, so the caller reports a real failure instead of importing
-        junk.
+        回答是验证页/错误页而不是文章时抛 ``ValueError``，让调用方报出真实失败，
+        而不是把垃圾入库。
+
+        SSRF 另外两层防线在这里：``socket.getaddrinfo`` 解析后复查**每一个**地址
+        （挡 DNS rebinding），以及 ``follow_redirects=False`` + 显式拒绝 3xx +
+        ``trust_env=False`` —— 重定向和代理环境变量都能绕过前两层的地址检查。
         """
         url = DocumentService.validate_wechat_url(url)
         host = urlsplit(url).hostname
@@ -431,9 +413,8 @@ class DocumentService:
             raise ValueError("无法解析公众号文章域名") from exc
         if not addresses or any(not address.is_global for address in addresses):
             raise ValueError("不允许访问内网或本机地址")
-        # This fetcher imports official public-account articles. Restricting the
-        # actual request to WeChat's article host also blocks attacker-owned public
-        # domains that could answer DNS differently between validation and connect.
+        # 把实际请求锁死在微信文章主机上：攻击者自有的公网域名即使能在校验与建连之间
+        # 改写 DNS，也拿不到这次请求。
         if host != "mp.weixin.qq.com":
             raise ValueError("仅支持 mp.weixin.qq.com 公众号文章链接")
         parts = urlsplit(url)
@@ -487,16 +468,16 @@ class DocumentService:
             )
         return body_text
 
-    # ---- Text cleaning (before AI) ----
+    # ---- 正文清洗（AI 之前）----
 
     @staticmethod
     def clean_text(raw_text: str) -> str:
-        """Normalise extracted PDF text and strip artefacts, before AI processing."""
-        # Control characters (keep newlines and tabs)
+        """规整抽取到的 PDF 文本并去掉杂质，供后续 AI 处理。"""
+        # 控制字符（保留换行与制表符）
         text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw_text)
-        # Fullwidth -> halfwidth, compose/decompose
+        # 全角转半角，并做组合/分解归一
         text = unicodedata.normalize("NFKC", text)
-        # Collapse runs of blank lines
+        # 合并连续空行
         text = re.sub(r"\n{3,}", "\n\n", text)
 
         cleaned: list[str] = []
@@ -504,21 +485,21 @@ class DocumentService:
             if not line:
                 cleaned.append(line)
                 continue
-            if re.match(r"^\s*\d{1,4}\s*$", line):  # standalone page number
+            if re.match(r"^\s*\d{1,4}\s*$", line):  # 独立页码行
                 continue
-            if re.match(r"^[-_=*─—]{4,}$", line):  # horizontal rule
+            if re.match(r"^[-_=*─—]{4,}$", line):  # 分隔线
                 continue
-            if re.match(r"^\s*第\s*\d+\s*页", line):  # "第 N 页"
+            if re.match(r"^\s*第\s*\d+\s*页", line):  # 「第 N 页」页眉
                 continue
             cleaned.append(line)
 
         return re.sub(r"\n\s*\n\s*\n+", "\n\n", "\n".join(cleaned)).strip()
 
-    # ---- Document type detection ----
+    # ---- 文档类型判定 ----
 
     @staticmethod
     def _detect_document_type(text: str) -> str:
-        """Heuristic document-type detection from a text sample."""
+        """按文本样本启发式判断文档类型。"""
         sample = text[:2000]
         if len(re.findall(r"[\n]?[Q问][：:\s]", sample)) >= 3:
             return "faq"
@@ -526,14 +507,13 @@ class DocumentService:
             return "regulatory"
         return "default"
 
-    # ---- AI refinement ----
+    # ---- AI 整理 ----
 
     @staticmethod
     def refine_document(raw_text: str, provider: str = "") -> str:
-        """Refine a cleaned document in a single pass (no chunking).
+        """一次性整理清洗后的文档（不分块）。
 
-        Raises ValueError when the local model is asked to handle a document
-        beyond its context window.
+        本地模型遇到超出上下文的文档时抛 ValueError。
         """
         if not raw_text.strip():
             return raw_text
@@ -595,11 +575,10 @@ class DocumentService:
 
     @staticmethod
     def parse_document_to_entries(refined_text: str, provider: str = "") -> list[dict]:
-        """Parse refined text into structured ``{title, content}`` entries.
+        """把整理后的文本解析成结构化的 ``{title, content}`` 条目。
 
-        Returns an empty list rather than raising when nothing parseable comes
-        back, so the caller can fall back to treating the refined text as one
-        entry. Only provider/transport errors propagate.
+        解析不出内容时返回空列表而不抛异常，调用方据此把整理后的文本当作单条条目
+        兜底；只有 provider / 传输层错误才向上抛。
         """
         if not refined_text.strip():
             logger.warning("parse_document_to_entries: empty text")
@@ -621,7 +600,7 @@ class DocumentService:
         logger.info("Parsed %d entries via %s", len(entries), provider)
         return entries
 
-    # ---- Legacy chunking (kept for old-format reindex) ----
+    # ---- 遗留分块（供旧格式重建索引）----
 
     @staticmethod
     def chunk_document(

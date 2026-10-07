@@ -1,6 +1,14 @@
+/**
+ * 对话状态：会话列表、按会话缓存的消息、以及每个会话独立的流式状态。
+ *
+ * 流式状态**按会话隔离**（`streamStates[sid]`）：切换会话时另一条仍在进行的流
+ * 必须继续往它自己的对象里追加，否则用户切回来会看到一片空白。
+ * 与之配套的规则是「原地清空字段」而不是替换对象 —— 见 `_resetStreamFields`。
+ */
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import * as chatApi from '../api/chat'
+import { extractErrorMessage } from '../api/client'
 import { useAuthStore } from './auth'
 
 let _guestId = ''
@@ -21,29 +29,48 @@ export const useChatStore = defineStore('chat', () => {
   const isStreaming = ref(false)
   const streamingSessionId = ref(null)
   const keepContext = ref(true)
-  // Profile use is independent from chat-history retention and can be turned off.
+  // 读者画像开关与对话历史的保留策略相互独立，可以单独关掉。
   const useReaderProfile = ref(localStorage.getItem('chat_reader_profile') !== 'false')
-  // Virtual-librarian persona (Tier 1.4). Persisted so the choice survives a reload;
-  // an unknown/stale key is ignored by the backend and falls back to the default.
+  // 虚拟馆员人格（Tier 1.4）：持久化，刷新后仍保留选择；
+  // 后端遇到未知/过期的键会忽略并退回默认人格。
   const persona = ref(localStorage.getItem('chat_persona') || '')
   const error = ref(null)
+  // 提问时的三个开关。它们**按次生效**：发出去之后不自动复位 ——
+  // 用户打开「联网搜索」通常是想连续追问几轮，每题都要重新点一次才是真的烦。
+  const deepThink = ref(false)
+  const webSearch = ref(false)
+  // 已上传并抽取好的附件（服务端返回 {id, name, chars, preview}）
+  const pendingAttachment = ref(null)
+  const attachmentBusy = ref(false)
+  const attachmentError = ref('')
 
-  // Per-session streaming state — survives session switches
+  // 每个会话一份流式状态 —— 切换会话时不会丢
   const streamStates = ref({}) // { [sid]: { buffer, toolCalls, sources, step, callIndex, abortController } }
   const abortController = ref(null)
 
   function _ensureStreamState(sid) {
     if (!streamStates.value[sid]) {
-      streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null, callIndex: 0 }
+      streamStates.value[sid] = {
+        buffer: '',
+        toolCalls: [],
+        sources: null,
+        step: null,
+        callIndex: 0,
+        // 思考内容与计时。「深度思考」关着时三者恒为空 —— 后端不会发 reasoning 帧。
+        reasoning: '',
+        reasoningStartedAt: null,
+        reasoningSeconds: null,
+        // 思考与工具调用按发生顺序排成的时间线（见 ThinkingTimeline.vue）。
+        steps: [],
+      }
     }
   }
 
   /**
-   * Clear one stream's fields IN PLACE.
+   * **原地**清空一条流的字段。
    *
-   * Replacing the whole `streamStates[sid]` object while another stream still
-   * holds a reference to the old one made that stream's live text, tool cards and
-   * citations invisible (it kept appending to the orphaned object).
+   * 直接替换整个 `streamStates[sid]` 对象时，若另一条流仍持有旧对象的引用，
+   * 那条流的实时文本、工具卡片和引用会一起消失（它一直在往被丢弃的对象里追加）。
    */
   function _resetStreamFields(st) {
     if (!st) return
@@ -52,10 +79,14 @@ export const useChatStore = defineStore('chat', () => {
     st.sources = null
     st.step = null
     st.callIndex = 0
+    st.reasoning = ''
+    st.reasoningStartedAt = null
+    st.reasoningSeconds = null
+    st.steps = []
     st.settled = true
   }
 
-  // Computed: current session's streaming data
+  // 计算属性：当前会话的流式数据
   const streamBuffer = computed(() => {
     const sid = currentSessionId.value
     return sid ? streamStates.value[sid]?.buffer || '' : ''
@@ -71,6 +102,18 @@ export const useChatStore = defineStore('chat', () => {
   const currentStep = computed(() => {
     const sid = currentSessionId.value
     return sid ? streamStates.value[sid]?.step || null : null
+  })
+  const streamReasoning = computed(() => {
+    const sid = currentSessionId.value
+    return sid ? streamStates.value[sid]?.reasoning || '' : ''
+  })
+  const streamReasoningSeconds = computed(() => {
+    const sid = currentSessionId.value
+    return sid ? (streamStates.value[sid]?.reasoningSeconds ?? null) : null
+  })
+  const streamSteps = computed(() => {
+    const sid = currentSessionId.value
+    return sid ? streamStates.value[sid]?.steps || [] : []
   })
 
   const currentMessages = computed(() =>
@@ -89,6 +132,17 @@ export const useChatStore = defineStore('chat', () => {
     currentSessionId.value = session.id
     messages.value[session.id] = []
     return session
+  }
+
+  /**
+   * 开一个新对话：**只清空本地当前会话，不创建服务端会话**。
+   *
+   * 立刻创建会留下空会话：用户点一下「新对话」又走开，库里就多一条永远没有消息的
+   * 会话；而标题由首轮消息生成，所以它永远等不到标题，侧栏里只剩一排「新对话」。
+   * 真正的会话交给 `sendMessage` 在首次发送时创建（游客也走同一条路径）。
+   */
+  function startNewChat() {
+    currentSessionId.value = null
   }
 
   async function loadSessions() {
@@ -125,17 +179,11 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function deleteCurrentSession() {
-    if (!currentSessionId.value) return
-    await deleteSession(currentSessionId.value)
-  }
-
   /**
-   * Drop all LOCAL chat state without touching the server.
+   * 只清本地对话状态，不碰服务端。
    *
-   * This is what an identity change (login/logout) needs. The destructive
-   * `deleteAllSessions()` below must only be called from an explicit
-   * "clear all conversations" action by the user.
+   * 身份变化（登录 / 登出）要的正是这个。下面那个破坏性的 `deleteAllSessions()`
+   * 只能由用户显式的「清空全部会话」动作触发。
    */
   function clearLocalSessions() {
     if (abortController.value) {
@@ -153,11 +201,10 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /**
-   * Permanently delete every conversation of the signed-in user, server-side.
+   * 永久删除登录用户的全部会话（服务端）。
    *
-   * DESTRUCTIVE. Never call this as part of a login/identity reset — doing so
-   * wiped an account's entire history merely because the user signed in (the
-   * auth flag flips to true first, so the request went out authenticated).
+   * 破坏性操作。**绝不能**把它当成登录/身份重置的一部分 —— 曾因此在用户登录时
+   * 抹掉整个账号的历史（登录标志先翻成 true，请求就是带着凭据发出去的）。
    */
   async function deleteAllSessions() {
     if (abortController.value) {
@@ -170,23 +217,33 @@ export const useChatStore = defineStore('chat', () => {
     clearLocalSessions()
   }
 
-  function clearStream() {
-    if (abortController.value) {
-      abortController.value.abort()
-      abortController.value = null
+  /**
+   * 上传附件并抽取文本。
+   *
+   * 抽取在**服务端**做（PDF 用 pypdf，DOCX 用 python-docx），前端只拿到可预览的
+   * 纯文本与字数。这样浏览器不必引入 PDF 解析库，格式支持也与后端保持一致。
+   */
+  async function attachFile(file) {
+    attachmentBusy.value = true
+    attachmentError.value = ''
+    try {
+      pendingAttachment.value = await chatApi.uploadAttachment(file)
+    } catch (e) {
+      pendingAttachment.value = null
+      attachmentError.value = extractErrorMessage(e, '无法读取该附件')
+    } finally {
+      attachmentBusy.value = false
     }
-    const sid = streamingSessionId.value || currentSessionId.value
-    if (sid && streamStates.value[sid]) {
-      streamStates.value[sid] = { buffer: '', toolCalls: [], sources: null, step: null, callIndex: 0 }
-    }
-    isStreaming.value = false
-    streamingSessionId.value = null
+  }
+
+  function clearAttachment() {
+    pendingAttachment.value = null
+    attachmentError.value = ''
   }
 
   async function sendMessage(content) {
-    // Re-entrancy guard. Two concurrent sends for the same session used to
-    // corrupt the shared stream state (the aborted one reset the object the live
-    // one was still appending to).
+    // 重入保护：同一会话并发发两条消息会互相破坏流式状态
+    // （被中止的那条会把仍在追加的对象重置掉）。
     if (isStreaming.value) {
       return
     }
@@ -200,14 +257,16 @@ export const useChatStore = defineStore('chat', () => {
       return
     }
 
-    // Capture session ID — prevents cross-session pollution if user switches tabs mid-stream
+    // 先捕获会话 ID —— 用户中途切换会话时不会把回答写进别的会话
     const sid = currentSessionId.value
+    // 附件只对这一条消息有效，先把引用取出来，随后清空界面上的附件条
+    const attachment = pendingAttachment.value
 
     error.value = null
     isStreaming.value = true
     streamingSessionId.value = sid
 
-    // Init per-session streaming state
+    // 初始化该会话的流式状态
     _ensureStreamState(sid)
     const st = streamStates.value[sid]
     st.buffer = ''
@@ -215,15 +274,25 @@ export const useChatStore = defineStore('chat', () => {
     st.sources = null
     st.step = null
     st.callIndex = 0
-    // Set by whichever terminal path handles this stream, so `finally` knows
-    // whether it still needs to persist a partial answer and reset the flags.
+    st.reasoning = ''
+    st.reasoningStartedAt = null
+    st.reasoningSeconds = null
+    st.steps = []
+    // 由处理本流的终结分支置位，`finally` 据此判断是否还需要保存半截回答并复位标志。
     st.settled = false
 
-    // Add user message to the captured session
+    // 把用户消息写进已捕获的会话
     if (!messages.value[sid]) messages.value[sid] = []
-    messages.value[sid].push({ role: 'user', content, tools_used: null })
+    messages.value[sid].push({
+      role: 'user',
+      content,
+      tools_used: null,
+      attachment_name: attachment?.name || null,
+    })
+    // 附件是「随这条消息发出」的，发出去就从输入区移除
+    pendingAttachment.value = null
 
-    // Abort any in-flight stream
+    // 中止仍在进行的上一条流
     if (abortController.value) abortController.value.abort()
     abortController.value = new AbortController()
     const signal = abortController.value.signal
@@ -233,23 +302,20 @@ export const useChatStore = defineStore('chat', () => {
         signal,
         persona: persona.value || undefined,
         useReaderProfile: useReaderProfile.value,
+        deepThink: deepThink.value,
+        webSearch: webSearch.value,
+        attachmentId: attachment?.id || undefined,
         onToken: (data) => {
+          // 首个回答 token = 思考结束。停表并锁定时长（服务端的值到达前先用它，
+          // 保证「已思考（用时 N 秒）」在流式过程中就显示出来）。
+          if (st.reasoningStartedAt != null && st.reasoningSeconds == null) {
+            st.reasoningSeconds = Math.max(1, Math.round((Date.now() - st.reasoningStartedAt) / 1000))
+          }
           st.buffer += data.text
           st.step = null
         },
-        onToolCall: (data) => {
-          st.callIndex = (st.callIndex || 0) + 1
-          st.toolCalls.push({
-            tool: data.tool,
-            args: data.args,
-            status: 'running',
-            content: '',
-            callIndex: st.callIndex,
-          })
-          st.step = { text: '正在查找相关资料', status: 'running' }
-        },
         onToolResult: (data) => {
-          // Match newest running tool call for this tool name
+          // 匹配该工具名下最近的、仍在 running 的调用
           const matches = st.toolCalls.filter((t) => t.tool === data.tool && t.status === 'running')
           const last = matches.length > 0 ? matches[matches.length - 1] : null
           if (last) {
@@ -269,14 +335,50 @@ export const useChatStore = defineStore('chat', () => {
         onSources: (data) => {
           st.sources = data.items || []
         },
+        onTitle: (data) => {
+          // 标题由模型生成，在 `done` 之前到达。写回列表项即可：页头显示的就是
+          // `sessions` 里当前会话的标题，不需要额外的本地状态。
+          const target = sessions.value.find((s) => s.id === data.session_id)
+          if (target && data.title) target.title = data.title
+        },
+        onReasoning: (data) => {
+          const text = data.text || ''
+          if (!text) return
+          // 第一片思考到达时开始计时；回答的首个 token 到达时停表（见 onToken）。
+          if (st.reasoningStartedAt == null) st.reasoningStartedAt = Date.now()
+          st.reasoning += text
+          // 思考与工具调用要按**发生顺序**排进同一条时间线（见 ThinkingTimeline）：
+          // 连续的思考分片并成一段，遇到工具调用就另起一段。
+          const last = st.steps[st.steps.length - 1]
+          if (last && last.type === 'reasoning') last.text += text
+          else st.steps.push({ type: 'reasoning', text })
+        },
+        onToolCall: (data) => {
+          st.callIndex = (st.callIndex || 0) + 1
+          const entry = {
+            tool: data.tool,
+            args: data.args,
+            status: 'running',
+            content: '',
+            callIndex: st.callIndex,
+          }
+          st.toolCalls.push(entry)
+          // 同一个对象同时进两个数组：`toolCalls` 供历史消息回放，`steps` 供时间线
+          // 排序。**更新走对象引用**，两边看到的是同一份状态。
+          st.steps.push({ type: 'tool', call: entry })
+          st.step = { text: '正在查找相关资料', status: 'running' }
+        },
         onDone: (data) => {
           st.settled = true
           const full = data.full_response
+          // 思考时长以**服务端**的值为准：前端按帧计时会受网络抖动影响，
+          // 而落库、刷新后显示的都是服务端算的那个。
+          if (data.reasoning_seconds != null) st.reasoningSeconds = data.reasoning_seconds
           const completedCalls = st.toolCalls.length > 0 ? [...st.toolCalls] : null
           const toolsUsedStr = completedCalls
             ? JSON.stringify(completedCalls.map((t) => `${t.tool}: ${t.content || ''}`))
             : null
-          // Write to captured session, not current session
+          // 写进已捕获的会话，而不是当前会话
           if (!messages.value[sid]) messages.value[sid] = []
           messages.value[sid].push({
             role: 'assistant',
@@ -284,6 +386,8 @@ export const useChatStore = defineStore('chat', () => {
             tools_used: toolsUsedStr,
             toolCalls: completedCalls,
             sources: st.sources,
+            reasoning: st.reasoning || null,
+            reasoning_seconds: st.reasoningSeconds,
           })
           _resetStreamFields(st)
           if (abortController.value && abortController.value.signal === signal) {
@@ -294,7 +398,7 @@ export const useChatStore = defineStore('chat', () => {
         },
         onError: (data) => {
           st.settled = true
-          // Save partial response
+          // 保存半截回答
           if (st.buffer) {
             if (!messages.value[sid]) messages.value[sid] = []
             messages.value[sid].push({
@@ -316,7 +420,7 @@ export const useChatStore = defineStore('chat', () => {
       })
     } catch (e) {
       st.settled = true
-      // Save partial response
+      // 异常路径同样保留半截回答，与 SSE error 分支一致
       if (st.buffer) {
         if (!messages.value[sid]) messages.value[sid] = []
         messages.value[sid].push({
@@ -335,13 +439,11 @@ export const useChatStore = defineStore('chat', () => {
       }
       _resetStreamFields(st)
     } finally {
-      // Guarantees the UI can never be left permanently "streaming".
+      // 保证界面不会永远停在「流式中」。
       //
-      // Flags used to be cleared only from onDone/onError/catch, so a stream that
-      // ended cleanly *without* a terminal frame (a dropped `done`, a proxy idle
-      // timeout, a worker restart) left the input disabled and the blinking
-      // bubble forever, and discarded the partial answer. Only this stream's own
-      // sentinel is touched, so a newer stream is never clobbered.
+      // 这些标志原先只在 onDone / onError / catch 里复位，于是**没有终结帧**却正常
+      // 结束的流（`done` 丢失、代理空闲超时、进程重启）会一直禁用输入框、留着闪烁的
+      // 气泡，并把已经收到的半截回答丢掉。这里只碰本流自己的哨兵，绝不会覆盖更新的流。
       if (abortController.value && abortController.value.signal === signal) {
         if (st.buffer && !st.settled) {
           if (!messages.value[sid]) messages.value[sid] = []
@@ -361,29 +463,39 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  // 按会话缓存的原始消息表（`messages`）不对外暴露：消费方一律用
+  // `currentMessages`，直接给出整张表等于逼组件自己实现「当前会话」这层约束。
   return {
     sessions,
     currentSessionId,
-    messages,
     isStreaming,
     streamingSessionId,
     streamBuffer,
     toolCalls,
     ragSources,
     currentStep,
+    streamReasoning,
+    streamReasoningSeconds,
+    streamSteps,
     keepContext,
     useReaderProfile,
+    deepThink,
+    webSearch,
+    pendingAttachment,
+    attachmentBusy,
+    attachmentError,
+    attachFile,
+    clearAttachment,
     persona,
     error,
     currentMessages,
+    startNewChat,
     createSession,
     loadSessions,
     loadHistory,
     deleteSession,
-    deleteCurrentSession,
     deleteAllSessions,
     clearLocalSessions,
     sendMessage,
-    clearStream,
   }
 })

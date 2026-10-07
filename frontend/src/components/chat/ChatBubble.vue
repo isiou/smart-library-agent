@@ -4,6 +4,8 @@ import * as memoryApi from '../../api/memory'
 import MarkdownContent from './MarkdownContent.vue'
 import ToolCallCard from './ToolCallCard.vue'
 import StepIndicator from './StepIndicator.vue'
+import ReasoningBlock from './ReasoningBlock.vue'
+import ThinkingTimeline from './ThinkingTimeline.vue'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel, sourceLabel } from '../../utils/displayLabels'
 
@@ -14,6 +16,10 @@ const props = defineProps({
   toolCalls: { type: Array, default: () => [] },
   ragSources: { type: Array, default: null },
   currentStep: { type: Object, default: null },
+  // 流式中的思考内容、时长与过程时间线；历史消息走 `message.reasoning`。
+  streamReasoning: { type: String, default: '' },
+  streamReasoningSeconds: { type: Number, default: null },
+  streamSteps: { type: Array, default: () => [] },
 })
 
 const isUser = computed(() => props.message.role === 'user')
@@ -23,6 +29,27 @@ const allToolCalls = computed(() =>
 )
 
 const displayContent = computed(() => (props.isStreaming ? props.streamText : props.message.content))
+
+/** 思考内容：流式中用实时值，历史消息用落库的值。 */
+const reasoningText = computed(() =>
+  isUser.value ? '' : props.isStreaming ? props.streamReasoning : props.message.reasoning || '',
+)
+const reasoningSeconds = computed(() =>
+  props.isStreaming ? props.streamReasoningSeconds : (props.message.reasoning_seconds ?? null),
+)
+/** 还在思考 = 有思考内容但回答一个字都还没出。 */
+const reasoningActive = computed(
+  () => props.isStreaming && Boolean(reasoningText.value) && !displayContent.value,
+)
+
+/** 时间线只在**流式**且有步骤时用：历史消息没有保存步骤间的先后顺序。 */
+const showTimeline = computed(() => !isUser.value && props.isStreaming && props.streamSteps.length > 0)
+/** 时间线里还有工具在跑 —— 页眉要显示「正在检索」而不是「已思考」。 */
+const hasRunningTool = computed(() =>
+  props.streamSteps.some((s) => s.type === 'tool' && s.call?.status === 'running'),
+)
+/** 时间线已经含工具步骤，不能再渲染一遍工具卡片。 */
+const showToolCards = computed(() => !showTimeline.value && allToolCalls.value.length > 0)
 
 const recommendedBooks = computed(() => {
   if (!allToolCalls.value.some((tc) => tc.tool === 'recommend_books') || !displayContent.value) return []
@@ -61,7 +88,7 @@ async function handleFeedback(bookTitle, interested) {
   try {
     await memoryApi.sendFeedback(bookTitle, interested)
   } catch {
-    /* best-effort */
+    /* 反馈失败不影响界面 */
   }
 }
 </script>
@@ -75,7 +102,25 @@ async function handleFeedback(bookTitle, interested) {
     <div class="bubble-body">
       <StepIndicator v-if="!isUser && currentStep && allToolCalls.length === 0" :step="currentStep" />
 
-      <div v-if="allToolCalls.length > 0" class="tool-calls-container">
+      <!-- 思考过程放在工具卡片与回答**之前**：它就是先发生的，
+           顺序反了会让「已思考」看起来像回答的补充说明。 -->
+      <!-- 深度思考进行中：思考与工具调用排成一条时间线（见 ThinkingTimeline）。
+           有它的时候就不再单独渲染工具卡片 —— 那些步骤已经在时间线里了。 -->
+      <ThinkingTimeline
+        v-if="showTimeline"
+        :steps="streamSteps"
+        :seconds="reasoningSeconds"
+        :active="reasoningActive || hasRunningTool"
+      />
+
+      <ReasoningBlock
+        v-else-if="!isUser && reasoningText"
+        :text="reasoningText"
+        :seconds="reasoningSeconds"
+        :active="reasoningActive"
+      />
+
+      <div v-if="showToolCards" class="tool-calls-container">
         <ToolCallCard
           v-for="(tc, idx) in allToolCalls"
           :key="idx"
@@ -85,12 +130,20 @@ async function handleFeedback(bookTitle, interested) {
         />
       </div>
 
+      <!-- 附件卡片：这条消息带过的文件。
+           只在用户气泡里出现，且**必须在文字之前** —— 用户扫一眼就知道这条提问
+           是针对哪个文件问的，而不是先读完问题再回头看。 -->
+      <div v-if="isUser && message.attachment_name" class="bubble-file">
+        <span class="bubble-file-icon"><AppIcon name="file-text" :size="16" /></span>
+        <span class="bubble-file-name" :title="message.attachment_name">{{ message.attachment_name }}</span>
+      </div>
+
       <div v-if="displayContent" class="bubble-text" :class="{ user: isUser }">
         <template v-if="isUser">{{ displayContent }}</template>
         <MarkdownContent v-else :text="displayContent" :is-streaming="isStreaming" />
       </div>
 
-      <!-- Recommendation feedback -->
+      <!-- 推荐反馈 -->
       <div v-if="!isUser && !isStreaming && recommendedBooks.length > 0" class="rec-feedback">
         <div class="rec-feedback-label">对这些推荐感兴趣吗？</div>
         <div class="rec-feedback-books">
@@ -118,7 +171,7 @@ async function handleFeedback(bookTitle, interested) {
         </div>
       </div>
 
-      <!-- RAG Source citations -->
+      <!-- RAG 引用来源 -->
       <div v-if="!isUser && sources && sources.length > 0" class="sources-section">
         <button class="sources-toggle" @click="expandedSource = expandedSource ? null : 'open'">
           <AppIcon name="file-text" :size="12" />
@@ -179,26 +232,27 @@ async function handleFeedback(bookTitle, interested) {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-light);
   color: var(--color-text-muted);
 }
 
-.chat-bubble.user .bubble-avatar {
-  /* same as assistant */
-}
-
+/* 助手气泡占满会话列（减去头像与间距），用户气泡按内容宽度右对齐。
+   原先助手气泡是 `width: min(88%, 960px)`：列宽变窄时它仍按百分比算，
+   在宽屏上则被 960px 截断并靠左，右侧留出一条空白。 */
 .bubble-body {
-  width: min(88%, 960px);
-  max-width: 960px;
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
 .chat-bubble.user .bubble-body {
+  flex: 0 1 auto;
   width: fit-content;
-  max-width: min(78%, 760px);
+  max-width: min(78%, 640px);
 }
 
 .tool-calls-container {
@@ -208,29 +262,65 @@ async function handleFeedback(bookTitle, interested) {
   gap: 6px;
 }
 
+/* 助手消息是纯文本，用户消息才有气泡。
+ *
+ * 这是 DeepSeek 式的区分方式：靠「提问有盒子、回答是正文」把两者分开，
+ * 而不是给两边各套一个几乎同色的盒子 —— 后者一旦页面底色和气泡底色撞上，
+ * 整页就只剩一片没有层次的文字（这个 bug 真实发生过：页面用 `--color-bg`，
+ * 而两边气泡也都用 `--color-bg`）。 */
 .bubble-text {
   width: fit-content;
   max-width: 100%;
   overflow-wrap: anywhere;
+  font-size: var(--text-base);
+  line-height: 1.75;
+  color: var(--color-text);
+}
+
+.chat-bubble.user .bubble-text {
   padding: 10px 16px;
   border-radius: var(--radius-lg);
-  font-size: var(--text-base);
-  line-height: 1.65;
-  background: var(--color-bg);
-  color: var(--color-text);
-  border-bottom-left-radius: var(--radius-sm);
-}
-
-.bubble-text.user {
-  border-bottom-left-radius: var(--radius-lg);
   border-bottom-right-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
 }
 
-/* Recommendation feedback */
+/* 附件卡片：和用户气泡同一侧、同一视觉语言 */
+.bubble-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.bubble-file-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.bubble-file-name {
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 推荐反馈 */
 .rec-feedback {
   padding: 8px 14px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background: var(--color-bg-subtle);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
 }
 
@@ -296,7 +386,7 @@ async function handleFeedback(bookTitle, interested) {
   cursor: default;
 }
 
-/* RAG Sources */
+/* RAG 引用 */
 .sources-section {
   margin-top: 2px;
 }
@@ -339,12 +429,14 @@ async function handleFeedback(bookTitle, interested) {
   max-width: 100%;
   padding: 7px 10px;
   border-radius: var(--radius-md);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
+  background: var(--color-bg-subtle);
+  border: 1px solid transparent;
   font-size: var(--text-xs);
   color: var(--color-text);
   text-decoration: none;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 .source-item[href]:hover {
   border-color: var(--color-primary);
@@ -368,14 +460,26 @@ async function handleFeedback(bookTitle, interested) {
   gap: 6px;
   flex-wrap: wrap;
 }
-.source-type { color: var(--color-primary); font-weight: 600; }
+.source-type {
+  color: var(--color-primary);
+  font-weight: 600;
+}
 .source-cat,
 .source-src {
   opacity: 0.75;
 }
-.source-link-icon { color: var(--color-primary); flex: 0 0 auto; transform: rotate(180deg); }
+.source-link-icon {
+  color: var(--color-primary);
+  flex: 0 0 auto;
+  transform: rotate(180deg);
+}
 @media (max-width: 767px) {
-  .bubble-body { width: 88%; }
-  .chat-bubble.user .bubble-body { width: fit-content; max-width: 82%; }
+  .bubble-body {
+    width: 88%;
+  }
+  .chat-bubble.user .bubble-body {
+    width: fit-content;
+    max-width: 82%;
+  }
 }
 </style>

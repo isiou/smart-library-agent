@@ -3,14 +3,22 @@
 赛题方向「（三）1 馆藏管理智能体：智能采购建议、自动盘点、破损检测」。
 
 「破损检测」需要 RFID/图像硬件，本项目是纯软件系统，因此这里把「盘点」重新定义为
-**数据侧盘点**——用借阅与馆藏数据发现真实的馆藏问题。下面每一项都是图书馆实际会用来
+**数据侧盘点**——用借阅与馆藏数据发现真实的馆藏问题。以下每一项都是图书馆实际会用来
 做采购与剔旧决策的指标，而且全部基于库里已有的数据。
 
-四类洞察：
-  * ``purchase``     高需求低供给：借阅次数高但复本少 → 建议采购
-  * ``idle``         长期零借阅 → 复本冗余或需要阅读推广介入
-  * ``duplicate``    同书名多记录 → 编目重复
-  * ``category_gap`` 分类覆盖与借阅需求不匹配 → 结构性采购缺口
+本模块只产出三类洞察（``OWNED_KINDS``）：
+
+  * ``purchase``   高需求低供给：窗口内借阅次数达到阈值但复本不足 → 建议采购
+  * ``idle``       长期零借阅 → 复本冗余或需要阅读推广介入
+  * ``duplicate``  同书名多记录 → 编目重复
+
+需求侧缺口 ``category_gap`` 与 ``borrowed_hot`` **不属于本模块**，它们归开放数据导入
+（``lib_book_service``）所有：那两条结论要有真实借阅样本（36,908 条）才成立，而本模块
+只看得到 ``borrowing_records`` 里的少量种子记录。因此重算只替换 ``OWNED_KINDS``，
+不碰导入方的结论 —— 混淆两者曾把基于 36,908 条真实借阅的缺口覆盖成基于 7 条种子借阅的
+荒谬结果（48512×，算术正确、毫无意义）。
+
+判定阈值集中在模块常量里，并通过 ``GET /api/v1/insights/thresholds`` 暴露以便复核。
 
 ## 为什么全部改成 SQL 聚合（重要）
 
@@ -26,14 +34,14 @@
 是 **O(借阅记录数 × 馆藏数)** 的 Python 线性扫描 —— 当前只有 7 条借阅记录所以没暴露，
 一旦借阅表增长（开放数据里有 36,908 行）就会变成分钟级。
 
-现在每个查询的结果集都是**常数级**（分类数 ≤ 30、候选书 ≤ 20），只做聚合与 JOIN，
-不把整表搬进内存。阈值与判定逻辑保持不变，仍然集中在模块常量里以便复核。
+现在每个查询的结果集都是**常数级**（闲置/重复是标量，采购候选 ≤ 20 本），
+只做聚合与 JOIN，不把整表搬进内存。阈值与判定逻辑保持不变，仍然集中在模块常量里
+以便复核。
 """
 
 from __future__ import annotations
 
 import logging
-from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -46,20 +54,17 @@ from app.database.models import Book, BorrowingRecord, CollectionInsight
 
 logger = logging.getLogger(__name__)
 
-# Thresholds — kept as module constants so a library can tune them without touching logic.
+# 判定阈值 —— 与空间分析一样做成模块常量，便于按馆调整而不碰逻辑。
 IDLE_DAYS = 365  # 超过一年没被借过视为闲置
 ACTIVE_DAYS = 180  # 统计窗口
 HIGH_DEMAND_BORROWS = 2  # 窗口内借阅次数达到此值视为高需求
 LOW_COPIES = 1  # 复本数低于此值视为供给不足
-CATEGORY_GAP_RATIO = 2.0  # 借阅占比 / 馆藏占比 超过此值视为结构性缺口
-# Kept small on purpose: the insight list is for humans, and a bounded result set is
-# what keeps this endpoint from loading the catalogue into memory.
+# 上限刻意压小：洞察列表是给人看的，而结果集有界才保证这个端点不会把整个馆藏读进内存。
 MAX_PURCHASE_INSIGHTS = 10
-MAX_GAP_INSIGHTS = 5
 SAMPLE_SIZE = 8
 
-# The kinds this analyser owns (and therefore replaces on recompute).
-# `category_gap` / `borrowed_hot` belong to the open-data import — see build_insights.
+# 本分析器负责（因而在重算时替换）的类别。
+# `category_gap` / `borrowed_hot` 归开放数据导入所有 —— 见 build_insights。
 OWNED_KINDS = ("purchase", "idle", "duplicate")
 
 
@@ -84,31 +89,6 @@ class Insight:
 # ============================================================
 # SQL 聚合（结果集恒定大小，不随馆藏规模增长）
 # ============================================================
-
-
-async def _holdings_by_category(session: AsyncSession) -> Counter:
-    """馆藏按分类计数。≤ 中图法类数（约 30 行）。"""
-    rows = (
-        await session.execute(
-            select(Book.category, func.count(Book.id))
-            .where(Book.category.is_not(None))
-            .group_by(Book.category)
-        )
-    ).all()
-    return Counter(dict(rows))
-
-
-async def _demand_by_category(session: AsyncSession) -> Counter:
-    """借阅需求按分类计数（JOIN，不取回明细）。"""
-    rows = (
-        await session.execute(
-            select(Book.category, func.count(BorrowingRecord.id))
-            .join(BorrowingRecord, BorrowingRecord.book_id == Book.id)
-            .where(Book.category.is_not(None))
-            .group_by(Book.category)
-        )
-    ).all()
-    return Counter(dict(rows))
 
 
 async def _idle_counts(session: AsyncSession, cutoff: datetime) -> tuple[int, int]:
@@ -222,8 +202,6 @@ async def _hot_low_supply(session: AsyncSession, window_start: datetime) -> list
 
 def build_insights(
     *,
-    holdings: Counter,
-    demand: Counter,
     hot_low_supply: list[dict],
     idle_never: int,
     idle_stale: int,
@@ -231,7 +209,12 @@ def build_insights(
     duplicate_groups: int,
     duplicate_sample: list[dict],
 ) -> list[Insight]:
-    """Turn aggregate counters into insight payloads. No database access."""
+    """把聚合结果拼成洞察，无数据库访问。
+
+    只做汇总与措辞：所有数字都由调用方（``run_analysis``）用 SQL 聚合算好，
+    这里不查询、不改判阈值。判定阈值见 ``GET /api/v1/insights/thresholds``。
+    本函数不产出 ``category_gap`` —— 那条归开放数据导入所有，见模块 docstring。
+    """
     insights: list[Insight] = []
 
     for item in hot_low_supply:
@@ -283,21 +266,18 @@ def build_insights(
             )
         )
 
-    # NOTE: this function deliberately does **not** emit `category_gap`.
+    # 注意：本函数**刻意不产出** `category_gap`。
     #
-    # A demand-side gap needs a meaningful borrowing sample. This analyser can only see
-    # `borrowing_records`, which holds a handful of seeded rows — against a 453k-row
-    # catalogue that produced ratios like 48512× for the demo books' categories:
-    # arithmetically valid and completely meaningless. Worse, it *overwrote* the five
-    # genuine gaps that the open-data import had computed from 36,908 real borrowing
-    # records.
+    # 需求侧缺口需要像样的借阅样本。本分析器只看得到 `borrowing_records`，里面只有寥寥
+    # 几条种子记录；对 45 万册的馆藏算出来的倍率能到 48512× —— 算术正确，毫无意义。
+    # 更糟的是它会**覆盖**开放数据导入用 36,908 条真实借阅算出的那五条真实缺口。
     #
-    # So `category_gap` / `borrowed_hot` are owned by `lib_book_service` (the import),
-    # and this analyser owns `purchase` / `idle` / `duplicate`, which are derivable from
-    # the relational tables alone. `run_analysis` therefore replaces only its own kinds.
-    # If a demand analysis is ever added back here it must apply both guards that
-    # `lib_book_service.build_demand_insights` uses: a minimum numerator
-    # (MIN_DEMAND_ROWS) and a minimum denominator (MIN_HOLDINGS).
+    # 所以 `category_gap` / `borrowed_hot` 归 `lib_book_service`（导入）所有，本分析器
+    # 只拥有 `purchase` / `idle` / `duplicate`，这三类仅凭关系表就能推导。`run_analysis`
+    # 因此只替换自己负责的类别。
+    # 若将来在这里重新加入需求侧分析，必须同时套用
+    # `lib_book_service.build_demand_insights` 的两道闸门：分子下限（MIN_DEMAND_ROWS）
+    # 与分母下限（MIN_HOLDINGS）。
     return insights
 
 
@@ -306,23 +286,31 @@ def build_insights(
 # ============================================================
 
 
-async def run_analysis(session: AsyncSession, *, persist: bool = True) -> list[Insight]:
-    """Analyse holdings and (optionally) store the insights.
+async def run_analysis(
+    session: AsyncSession,
+    *,
+    persist: bool = True,
+    kinds: tuple[str, ...] | None = None,
+) -> list[Insight]:
+    """分析馆藏并（可选）落库。
 
-    Reads only aggregates; never loads the catalogue into memory. See the module
-    docstring for why that matters.
+    只读聚合值，绝不把馆藏目录读进内存 —— 原因见模块 docstring。
+
+    `kinds` 限定本次计算与替换的范围（`None` = 全部 `OWNED_KINDS`）。
+    限定是**真的限定**：被排除的类别既不会重算，也不会在落库时被删除重建，
+    所以 `kind=purchase` 的一次刷新不会顺带覆盖闲置与编目结论。
     """
+    owned = tuple(k for k in (kinds if kinds is not None else OWNED_KINDS) if k in OWNED_KINDS)
+
     now = datetime.now(UTC)
     window_start = now - timedelta(days=ACTIVE_DAYS)
     idle_cutoff = now - timedelta(days=IDLE_DAYS)
 
-    holdings = await _holdings_by_category(session)
-    demand = await _demand_by_category(session)
     idle_never, idle_stale = await _idle_counts(session, idle_cutoff)
     duplicate_groups, duplicate_sample = await _duplicate_titles(session)
     hot = await _hot_low_supply(session, window_start)
 
-    # Bounded sample of idle books, for the evidence panel only.
+    # 闲置图书的有界样例，只用于依据面板。
     idle_sample_rows = (
         await session.execute(
             select(Book.id, Book.title, Book.category)
@@ -332,25 +320,26 @@ async def run_analysis(session: AsyncSession, *, persist: bool = True) -> list[I
     ).all()
     idle_sample = [{"book_id": row[0], "title": row[1], "category": row[2]} for row in idle_sample_rows]
 
-    insights = build_insights(
-        holdings=holdings,
-        demand=demand,
-        hot_low_supply=hot,
-        idle_never=idle_never,
-        idle_stale=idle_stale,
-        idle_sample=idle_sample,
-        duplicate_groups=duplicate_groups,
-        duplicate_sample=duplicate_sample,
-    )
+    insights = [
+        i
+        for i in build_insights(
+            hot_low_supply=hot,
+            idle_never=idle_never,
+            idle_stale=idle_stale,
+            idle_sample=idle_sample,
+            duplicate_groups=duplicate_groups,
+            duplicate_sample=duplicate_sample,
+        )
+        if i.kind in owned
+    ]
 
-    if persist:
+    if persist and owned:
         from sqlalchemy import delete
 
-        # Replace only the kinds this analyser produces. `category_gap` and
-        # `borrowed_hot` come from the open-data import (36,908 real borrowings) and
-        # must survive a recompute here — wiping them replaced five genuine purchase
-        # gaps with five meaningless ones derived from 7 seeded borrowings.
-        await session.execute(delete(CollectionInsight).where(CollectionInsight.kind.in_(OWNED_KINDS)))
+        # 只替换本次负责的类别。`category_gap` 与 `borrowed_hot` 来自开放数据导入
+        # （36,908 条真实借阅），必须能在重算后存活 —— 曾经在这里被清掉，于是
+        # 五条真实的采购缺口被换成基于 7 条种子借阅算出的、毫无意义的五条。
+        await session.execute(delete(CollectionInsight).where(CollectionInsight.kind.in_(owned)))
         for insight in insights:
             session.add(
                 CollectionInsight(

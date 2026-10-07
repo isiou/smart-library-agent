@@ -37,3 +37,14 @@ class BookResponse(BaseModel):
 class BookSearchResult(BaseModel):
     items: list[BookResponse]
     total: int
+
+
+class BookCategoryStat(BaseModel):
+    """一个馆藏分类及其册数。
+
+    存在的理由是分类取值必须由后端给出：45 万册导入馆藏的分类是**中图法类目**
+    （`I 文学` / `T 工业技术` …），前端硬编码的英文分类只命中 22 册种子书。
+    """
+
+    category: str
+    count: int

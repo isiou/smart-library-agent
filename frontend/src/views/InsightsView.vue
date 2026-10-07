@@ -46,13 +46,13 @@ async function guard(fn) {
   }
 }
 
-/** Read the cached report. Never triggers a recompute. */
+/** 只读已缓存的报告，绝不触发重算。 */
 async function load() {
   const data = await guard(() => api.getCollectionReport(filter.value ? { kind: filter.value } : {}))
   if (data) report.value = data
 }
 
-/** Explicit recompute — only ever runs from the 「重新分析」 button. */
+/** 显式重算：只由「重新分析」按钮触发，GET 一律只读快照。 */
 async function recompute() {
   const data = await guard(() => api.refreshCollection(filter.value))
   if (data) report.value = data
@@ -63,7 +63,7 @@ async function loadThresholds() {
   if (data) thresholds.value = data
 }
 
-/** Switch the kind filter and re-read (cheap: served from the snapshot). */
+/** 切换类别筛选后重读：走快照，不会引发重算。 */
 function applyFilter(kind) {
   filter.value = kind
   load()
@@ -71,7 +71,6 @@ function applyFilter(kind) {
 
 onMounted(async () => {
   await loadThresholds()
-  // Read the cached snapshot; a recompute happens only via the button below.
   await load()
 })
 </script>
@@ -225,13 +224,6 @@ onMounted(async () => {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
-.panel {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-5);
-  background: var(--color-surface);
-  margin-bottom: var(--space-4);
-}
 .insight {
   padding: var(--space-4) 0;
   border-bottom: 1px solid var(--color-border);
@@ -260,7 +252,7 @@ onMounted(async () => {
   color: var(--color-text);
 }
 pre {
-  background: var(--color-bg-subtle, #f8fafc);
+  background: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   padding: var(--space-3);
@@ -272,18 +264,6 @@ pre {
   padding-left: var(--space-5);
   font-size: var(--text-sm);
 }
-.btn {
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-primary);
-  background: var(--color-primary);
-  color: #fff;
-  cursor: pointer;
-}
-.btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
 .alert {
   padding: var(--space-3);
   border-radius: var(--radius-md);
@@ -291,11 +271,5 @@ pre {
   border: 1px solid #fecaca;
   color: #b91c1c;
   margin-bottom: var(--space-4);
-}
-.muted {
-  color: var(--color-text-muted);
-}
-.small {
-  font-size: var(--text-sm);
 }
 </style>

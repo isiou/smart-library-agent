@@ -1,8 +1,8 @@
-"""Document processing prompts — AI refinement and structured parsing.
+"""文档处理提示词 —— AI 整理与结构化解析。
 
-REFINE_PROMPTS: type-specific prompts for full-document refinement (no chunking).
-JSON_ENTRIES_PROMPT: instructs the LLM to output structured knowledge entries as JSON.
-ACTIVITY_REFINE_PROMPT: 一次调用同时完成「正文整理」与「结构化字段抽取」。
+``REFINE_PROMPTS``：按文档类型选择的整理提示词（全文整理，不分块）。
+``JSON_ENTRIES_PROMPT``：要求模型以 JSON 输出结构化的知识条目。
+``ACTIVITY_REFINE_PROMPT``：一次调用同时完成「正文整理」与「结构化字段抽取」。
 """
 
 # -- 活动整理：一次调用同时重排正文并抽取字段 --
@@ -56,7 +56,7 @@ ACTIVITY_REFINE_PROMPT = (
     '"notes":"未提及结束时间；年份依据文中「2025年春季学期」推断"}'
 )
 
-# -- Refinement prompts (selected by document type) --
+# -- 整理提示词（按文档类型选择） --
 
 REFINE_PROMPTS = {
     "default": (
@@ -91,7 +91,7 @@ REFINE_PROMPTS = {
     ),
 }
 
-# -- Structured parsing prompt --
+# -- 结构化解析提示词 --
 
 JSON_ENTRIES_PROMPT = (
     "你是一个知识库构建专家。将以下文档拆分为独立的知识条目。\n"

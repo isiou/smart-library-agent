@@ -81,6 +81,24 @@ class ActivityUpdate(BaseModel):
             raise ValueError(f"status must be one of {', '.join(STATUSES)}")
         return v
 
+    @field_validator("end_at")
+    @classmethod
+    def end_after_start(cls, v: datetime | None, info) -> datetime | None:
+        """结束时间早于开始时间是录入错误，不是合法数据。
+
+        原先这条规则只写在 `ActivityCreate` 上，更新可以写出 `end_at < start_at`。
+        破坏它会让该活动永远进不了「进行中」（`effective_end` 必然小于 `start_at`），
+        反而落进「往期」—— `activity_service._apply_when` 的 ongoing / past
+        互补关系正是以 `end_at >= start_at` 为前提。
+
+        局限：只能比较**同一个请求里**同时出现的两个字段；只提交 `end_at`
+        （不带 `start_at`）时无从比较，需由路由层对照库中已有的 `start_at`。
+        """
+        start = info.data.get("start_at")
+        if v is not None and start is not None and v < start:
+            raise ValueError("end_at 不能早于 start_at")
+        return v
+
 
 class ActivityOut(BaseModel):
     id: int

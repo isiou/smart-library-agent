@@ -1,3 +1,9 @@
+"""在线 OPAC 目录服务：图书检索、图书详情、馆藏位置与推荐。
+
+数据来自 ``CATALOG_API_BASE`` 上的 ``ajax_search_adv.php`` / ``ajax_item.php``，只在
+``BOOK_DATA_SOURCE=online`` 时被工具层选用（分发见 ``app/tools/common.py``）。
+"""
+
 import asyncio
 import logging
 import random
@@ -16,7 +22,7 @@ _ITEM_URL = f"{CATALOG_API_BASE}/opac/ajax_item.php"
 _REQUEST_HEADERS = {"X-Requested-With": "XMLHttpRequest"}
 _PAGE_SIZE = 25
 
-# Characters to strip when simplifying a keyword for fallback search
+# 兜底检索前从关键词里剔除的装饰性字符。
 _SIMPLIFY_RE = re.compile(r"[《》（）()\-/:：；;、。，,\.\s]+")
 
 
@@ -43,6 +49,11 @@ def _build_search_body(
 def _build_search_body_with_year(
     keyword: str, field_code: str = "", page_size: int = _PAGE_SIZE
 ) -> dict[str, Any]:
+    """与 `_build_search_body` **只差 `limiter` 字段**（多一个出版年段限制）。
+
+    两者是刻意的双份：请求体形状由 OPAC 接口决定，任何其他字段的改动都必须同时改
+    两处，否则带年份限制的检索与不带限制的检索会悄悄走上不同的查询语义。
+    """
     return {
         "searchWords": [
             {"fieldList": [{"fieldCode": field_code, "fieldValue": keyword, "$$hashKey": "5JT"}]}
@@ -59,16 +70,16 @@ def _build_search_body_with_year(
 
 
 def _parse_item_html(html: str) -> list[dict[str, str]]:
-    """Parse the ajax_item.php HTML table into a list of holding records.
+    """把 ajax_item.php 返回的 HTML 表格解析成馆藏记录列表。
 
-    Returns list of {callNo, barcode, location, status}.
+    返回 {callNo, barcode, location, status} 组成的列表。
     """
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
     rows = soup.select("table#item tr.whitetext, table#item tr[class*=whitetext]")
     if not rows:
-        rows = soup.select("table tr")[1:]  # fallback: skip header row
+        rows = soup.select("table tr")[1:]  # 兜底：跳过表头行
 
     items: list[dict[str, str]] = []
     for row in rows:
@@ -90,7 +101,7 @@ def _parse_item_html(html: str) -> list[dict[str, str]]:
 
 
 async def _fetch_search(client: httpx.AsyncClient, body: dict[str, Any]) -> dict[str, Any]:
-    """Execute a single search request and fix encoding."""
+    """发一次检索请求，返回解析后的 JSON。"""
     resp = await client.post(_SEARCH_URL, json=body, headers=_REQUEST_HEADERS, timeout=CATALOG_TIMEOUT)
     resp.raise_for_status()
     data = resp.json()
@@ -98,7 +109,7 @@ async def _fetch_search(client: httpx.AsyncClient, body: dict[str, Any]) -> dict
 
 
 async def _fetch_items(client: httpx.AsyncClient, marc_no: str) -> list[dict[str, str]]:
-    """Fetch holding items for a specific MARC record."""
+    """按 MARC 记录号取该书的馆藏复本。"""
     resp = await client.get(
         _ITEM_URL,
         params={"marc_no": marc_no},
@@ -110,20 +121,20 @@ async def _fetch_items(client: httpx.AsyncClient, marc_no: str) -> list[dict[str
 
 
 class CatalogService:
-    """Online OPAC catalog service for book search, detail, location, and recommendations."""
+    """在线 OPAC 目录服务：图书检索、详情、馆藏位置与推荐。"""
 
-    # ---- Multi-strategy search helper ----
+    # ---- 多策略检索辅助 ----
 
     @staticmethod
     def _title_matches(title: str, keyword: str) -> bool:
-        """Check if keyword appears in title (case-insensitive, after cleaning)."""
+        """题名里是否含有关键词（忽略大小写）。"""
         return keyword.lower() in title.lower()
 
     @staticmethod
     def _rank_by_title(
         items: list[dict[str, Any]], keyword: str
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """Split results into title-matched (first) and non-matched."""
+        """把结果分成题名命中（在前）与未命中两组。"""
         hits: list[dict[str, Any]] = []
         misses: list[dict[str, Any]] = []
         for item in items:
@@ -142,11 +153,10 @@ class CatalogService:
         *,
         require_title_match: bool = False,
     ) -> list[dict[str, Any]]:
-        """Try multiple search strategies, returning first non-empty result.
+        """依次尝试多种检索策略，返回第一个非空结果。
 
-        When require_title_match=True, only results whose title contains the
-        keyword are returned (post-filtered from API response). If no title
-        match is found among ANY strategy's results, returns empty list.
+        ``require_title_match=True`` 时只返回题名含关键词的结果（在接口返回上做后置
+        过滤）；若**所有**策略的结果里都没有题名命中的，返回空列表。
         """
 
         simplified = _SIMPLIFY_RE.sub(" ", keyword).strip()
@@ -187,7 +197,7 @@ class CatalogService:
                                     len(hits),
                                 )
                             return hits
-                        # Continue trying next strategy even though we got results
+                        # 虽然拿到了结果，仍要继续试下一个策略：本策略没有题名命中的。
                         continue
                     if i > 0:
                         logger.info(
@@ -208,11 +218,11 @@ class CatalogService:
 
         return []
 
-    # ---- Search ----
+    # ---- 检索 ----
 
     @staticmethod
     async def search(query: str, limit: int = 10) -> str:
-        """Keyword search. Returns formatted text matching the db-mode output."""
+        """关键词检索，返回与 db 模式一致的格式化文本。"""
         async with httpx.AsyncClient() as client:
             items = await CatalogService._search_with_fallback(client, query, page_size=max(limit, 10))
 
@@ -231,11 +241,11 @@ class CatalogService:
             )
         return "\n".join(lines)
 
-    # ---- Detail ----
+    # ---- 详情 ----
 
     @staticmethod
     async def get_detail(title: str) -> str:
-        """Full book info: main record + author's other works + similar by category."""
+        """完整书目信息：主记录 + 作者其他著作 + 同类图书。"""
         async with httpx.AsyncClient() as client:
             items = await CatalogService._search_with_fallback(
                 client,
@@ -250,7 +260,7 @@ class CatalogService:
         b = items[0]
         marc_no = b.get("marcRecNo", "")
 
-        # Fetch holding items for location/status
+        # 取复本记录以拿到馆藏地与状态。
         holdings: list[dict[str, str]] = []
         if marc_no:
             try:
@@ -259,7 +269,7 @@ class CatalogService:
             except Exception:
                 logger.warning("Failed to fetch holdings for marc_no=%s", marc_no)
 
-        # Build main info
+        # 组装主体信息。
         loc_str = "未知"
         status_str = "未知"
         if holdings:
@@ -280,7 +290,7 @@ class CatalogService:
             f"  来源: 在线目录"
         )
 
-        # Author's other works
+        # 同一作者的其他著作。
         author = b.get("author", "")
         if author and len(author) > 1:
             try:
@@ -297,7 +307,7 @@ class CatalogService:
             except Exception:
                 logger.warning("Author search failed for %s", author)
 
-        # Same-category books (via subject facet or keyword from docTypeName)
+        # 同类图书（借 docTypeName 作为关键词检索）。
         doc_type = b.get("docTypeName", "")
         if doc_type:
             try:
@@ -317,11 +327,11 @@ class CatalogService:
 
         return "\n".join(parts)
 
-    # ---- Location ----
+    # ---- 位置 ----
 
     @staticmethod
     async def get_location(marc_no: str = "", title: str = "", call_no: str = "") -> str:
-        """Search book by marc_no, title or call_no and return physical location / call number."""
+        """按 marc_no / 题名 / 索书号查书，返回实体馆藏地或索书号。"""
         if marc_no:
             try:
                 async with httpx.AsyncClient() as client:
@@ -399,26 +409,26 @@ class CatalogService:
             )
         return "\n".join(lines)
 
-    # ---- Recommend ----
+    # ---- 推荐 ----
 
     @staticmethod
     async def recommend(preferences: str = "") -> str:
-        """Recommend books using keyword/concurrent search against OPAC."""
+        """按偏好关键词并发检索 OPAC 并给出推荐。"""
         keywords = _extract_keywords(preferences)
 
         async with httpx.AsyncClient() as client:
             if not keywords:
-                # No preferences — fetch recent books via broad query
+                # 没有偏好时用宽泛关键词取新书。
                 items = await CatalogService._search_with_fallback(client, "图", page_size=8)
                 if not items:
                     return "暂时没有图书推荐数据"
                 return _format_online_books(items[:8])
 
-            # Concurrent search per keyword
+            # 每个关键词并发检索。
             tasks = [CatalogService._search_with_fallback(client, kw, page_size=6) for kw in keywords]
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        # Merge, deduplicate, shuffle
+        # 合并、去重后打乱，避免每次推荐顺序都一样。
         seen: set[str] = set()
         merged: list[dict[str, Any]] = []
         for r in results:
@@ -439,7 +449,7 @@ class CatalogService:
 
 
 def _extract_keywords(preferences: str) -> list[str]:
-    """Parse preferences string into keyword list."""
+    """把偏好字符串拆成关键词列表。"""
     pref = (preferences or "").strip()
     if not pref:
         return []
@@ -448,7 +458,7 @@ def _extract_keywords(preferences: str) -> list[str]:
         for p in pref.replace("、", ",").replace("，", ",").replace("和", ",").split(",")
         if p.strip()
     ]
-    return parts[:5]  # max 5 concurrent searches
+    return parts[:5]  # 最多 5 个并发检索
 
 
 def _format_online_books(items: list[dict[str, Any]]) -> str:

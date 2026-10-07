@@ -302,6 +302,49 @@ class TestReaderFacts:
 # ============================================================
 
 
+# ============================================================
+# 借阅派生的偏好标签
+# ============================================================
+
+
+class TestBorrowingTags:
+    """「根据借阅数据重新生成」的推导规则。
+
+    只测纯函数：真正写库的部分要连数据库，属于 `verify_demo_seed.py` 那种集成验证。
+    """
+
+    def test_ranks_by_borrow_count(self):
+        tags = rps.tags_from_category_counts({"I 文学": 12, "T 工业技术": 30})
+        assert [t["tag"] for t in tags] == ["T 工业技术", "I 文学"]
+
+    def test_weight_grows_with_count(self):
+        tags = rps.tags_from_category_counts({"A": 3, "B": 9})
+        weights = {t["tag"]: t["weight"] for t in tags}
+        assert weights["B"] > weights["A"]
+        assert weights["A"] == rps.BORROWING_TAG_BASE + 3
+
+    def test_weight_is_capped(self):
+        assert rps.tags_from_category_counts({"A": 9999})[0]["weight"] == 100
+
+    def test_keeps_only_top_n(self):
+        counts = {f"c{i}": i for i in range(20)}
+        assert len(rps.tags_from_category_counts(counts)) == rps.BORROWING_TAG_LIMIT
+
+    def test_ties_break_deterministically(self):
+        """同一份借阅记录每次重建必须得到同一结果，否则标签会自己跳来跳去。"""
+        first = rps.tags_from_category_counts({"B": 2, "A": 2, "C": 1})
+        second = rps.tags_from_category_counts({"C": 1, "B": 2, "A": 2})
+        assert [t["tag"] for t in first] == [t["tag"] for t in second] == ["A", "B", "C"]
+
+    def test_source_is_borrowing(self):
+        assert {t["source"] for t in rps.tags_from_category_counts({"A": 1})} == {rps.BORROWING_TAG_SOURCE}
+
+    @pytest.mark.parametrize("counts", [{}, {"": 5}, {"": 5, "A": 0}])
+    def test_no_usable_categories(self, counts):
+        """没有类目（或只有空类目）时不产出标签，由调用方如实报告。"""
+        assert all(t["tag"] for t in rps.tags_from_category_counts(counts))
+
+
 class TestAnalysisApi:
     def _headers(self, client, user="admin"):
         resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})

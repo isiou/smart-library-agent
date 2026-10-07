@@ -58,7 +58,11 @@ class SpecialCollectionOut(BaseModel):
 
 
 class SpecialCollectionSearchOut(BaseModel):
-    items: list[dict]
+    # 检索命中与详情（`GET /{item_id}`）返回的是同一个实体、同一组字段名，
+    # 因此复用 `SpecialCollectionOut` 而不是另建一个平行模型。
+    # 这里曾经是 `list[dict]`，而路由用 `.model_dump()` 构造它 —— 等于绕过
+    # response_model 校验：同一实体在详情接口有校验、在检索接口没有。
+    items: list[SpecialCollectionOut]
     total: int
     page: int
 

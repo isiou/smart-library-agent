@@ -135,14 +135,12 @@ async function loadItems() {
   }
 }
 
-/** Reset to page 1 before re-querying, else page 3 of a 1-page result shows nothing. */
+/** 改筛选条件前先回到第 1 页：否则新结果只有 1 页时，停在第 3 页会什么都看不到。 */
 function applyFilters() {
   page.value = 1
   loadItems()
 }
 
-/** Single-statement handlers only: Prettier splits multi-statement `@click` bodies
- *  onto separate lines and drops the separator, which makes them invalid JS. */
 function goToPage(delta) {
   page.value = Math.max(1, page.value + delta)
   loadItems()
@@ -193,7 +191,10 @@ async function saveResource() {
   savingItem.value = true
   error.value = ''
   try {
-    let keywords = form.keywords.split(/[，,、]/).map((word) => word.trim()).filter(Boolean)
+    let keywords = form.keywords
+      .split(/[，,、]/)
+      .map((word) => word.trim())
+      .filter(Boolean)
     if (editingItemId.value && form.keywords.trim().startsWith('{')) {
       try {
         keywords = JSON.parse(form.keywords)
@@ -252,7 +253,7 @@ async function removeResource(item) {
   }
 }
 
-/** Switch tab and lazily load what that tab needs. */
+/** 切换 tab，并惰性加载该 tab 需要的数据。 */
 function openTab(name) {
   tab.value = name
   if (name === 'graph') loadGraph()
@@ -483,7 +484,9 @@ onMounted(async () => {
 
     <nav class="tabs">
       <button :class="{ active: tab === 'items' }" @click="openTab('items')">特藏资源</button>
-      <button v-if="auth.isAdmin" :class="{ active: tab === 'manage' }" @click="openTab('manage')">资源管理</button>
+      <button v-if="auth.isAdmin" :class="{ active: tab === 'manage' }" @click="openTab('manage')">
+        资源管理
+      </button>
       <button :class="{ active: tab === 'graph' }" @click="openTab('graph')">知识图谱</button>
       <button :class="{ active: tab === 'curation' }" @click="openTab('curation')">AI 虚拟策展</button>
     </nav>
@@ -561,6 +564,7 @@ onMounted(async () => {
         </article>
       </div>
 
+      <!-- 处理器只写单个方法调用：多语句内联 @click 会被 Prettier 拆行并丢掉分隔符（AGENTS.md §7.3） -->
       <div v-if="total > 8" class="pager">
         <select :value="size" class="page-size" @change="changeSize($event.target.value)">
           <option :value="12">12 条/页</option>
@@ -586,7 +590,7 @@ onMounted(async () => {
     </section>
 
     <!-- 管理能力复用现有管理员 CRUD API；普通读者仍只看到公开资源。 -->
-    <section v-if="tab === 'manage' && auth.isAdmin" class="panel manage-panel">
+    <section v-if="tab === 'manage' && auth.isAdmin" class="panel">
       <div class="manage-heading">
         <div>
           <h2>{{ editingItemId ? '编辑特藏资源' : '新增特藏资源' }}</h2>
@@ -606,7 +610,9 @@ onMounted(async () => {
         <label>年代<input v-model="resourceForm.era" maxlength="60" /></label>
         <label>语言<input v-model="resourceForm.language" maxlength="40" /></label>
         <label>载体<input v-model="resourceForm.carrier" maxlength="40" /></label>
-        <label class="wide">来源 URL<input v-model="resourceForm.source_url" maxlength="500" type="url" /></label>
+        <label class="wide"
+          >来源 URL<input v-model="resourceForm.source_url" maxlength="500" type="url"
+        /></label>
         <label class="wide">关键词（用逗号分隔）<input v-model="resourceForm.keywords" /></label>
         <label class="wide">简介<textarea v-model="resourceForm.description" rows="3" /></label>
         <label class="wide">正文<textarea v-model="resourceForm.content" rows="8" /></label>
@@ -636,13 +642,17 @@ onMounted(async () => {
             </p>
           </div>
           <div class="row-actions">
-            <button class="btn btn-secondary btn-sm" type="button" @click="startEditResource(item)">编辑</button>
+            <button class="btn btn-secondary btn-sm" type="button" @click="startEditResource(item)">
+              编辑
+            </button>
             <button
               class="btn btn-secondary btn-sm"
               type="button"
               :disabled="extractingItemId === item.id"
               @click="extractResource(item)"
-            >{{ extractingItemId === item.id ? '抽取中…' : '抽取关系' }}</button>
+            >
+              {{ extractingItemId === item.id ? '抽取中…' : '抽取关系' }}
+            </button>
             <button class="btn btn-danger btn-sm" type="button" @click="removeResource(item)">删除</button>
           </div>
         </div>
@@ -651,7 +661,9 @@ onMounted(async () => {
       <div class="pagination">
         <button class="btn btn-secondary btn-sm" :disabled="page <= 1" @click="goToPage(-1)">上一页</button>
         <span>第 {{ page }} / {{ totalPages }} 页</span>
-        <button class="btn btn-secondary btn-sm" :disabled="page >= totalPages" @click="goToPage(1)">下一页</button>
+        <button class="btn btn-secondary btn-sm" :disabled="page >= totalPages" @click="goToPage(1)">
+          下一页
+        </button>
       </div>
     </section>
 
@@ -670,7 +682,6 @@ onMounted(async () => {
         </select>
         <input
           v-model="subjectFilter"
-          class="subject-input"
           type="search"
           placeholder="聚焦某个学者 / 机构（回车）"
           @keyup.enter="loadGraph"
@@ -883,22 +894,6 @@ select {
   background: var(--color-surface);
   color: var(--color-text);
 }
-.btn {
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-primary);
-  background: var(--color-primary);
-  color: #fff;
-  cursor: pointer;
-}
-.btn.ghost {
-  background: transparent;
-  color: var(--color-primary);
-}
-.btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
 .item-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -914,25 +909,68 @@ select {
   justify-content: space-between;
   gap: var(--space-3);
 }
-.manage-heading { margin-bottom: var(--space-4); }
-.manage-heading h2 { margin: 0 0 var(--space-1); }
-.manage-list { border-top: 1px solid var(--color-border); }
-.manage-row { padding: var(--space-3) 0; border-bottom: 1px solid var(--color-border); }
-.manage-row p { margin: var(--space-1) 0 0; }
-.resource-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-5); }
-.resource-form label { display: grid; gap: var(--space-1); font-size: var(--text-sm); color: var(--color-text-secondary); }
+.manage-heading {
+  margin-bottom: var(--space-4);
+}
+.manage-heading h2 {
+  margin: 0 0 var(--space-1);
+}
+.manage-list {
+  border-top: 1px solid var(--color-border);
+}
+.manage-row {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.manage-row p {
+  margin: var(--space-1) 0 0;
+}
+.resource-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+.resource-form label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
 .resource-form input,
 .resource-form textarea,
-.resource-form select { width: 100%; font: inherit; }
-.resource-form textarea { resize: vertical; }
-.resource-form .wide { grid-column: 1 / -1; }
-.form-actions { justify-content: flex-start; }
-.pagination { justify-content: center; padding: var(--space-4) 0; }
-.btn-danger { border-color: var(--color-danger, #c0392b); background: var(--color-danger, #c0392b); color: #fff; }
+.resource-form select {
+  width: 100%;
+  font: inherit;
+}
+.resource-form textarea {
+  resize: vertical;
+}
+.resource-form .wide {
+  grid-column: 1 / -1;
+}
+.form-actions {
+  justify-content: flex-start;
+}
+.pagination {
+  justify-content: center;
+  padding: var(--space-4) 0;
+}
+.btn-danger {
+  border-color: var(--color-error);
+  background: var(--color-error);
+  color: #fff;
+}
 @media (max-width: 640px) {
-  .resource-form { grid-template-columns: 1fr; }
-  .resource-form .wide { grid-column: auto; }
-  .manage-row { align-items: flex-start; }
+  .resource-form {
+    grid-template-columns: 1fr;
+  }
+  .resource-form .wide {
+    grid-column: auto;
+  }
+  .manage-row {
+    align-items: flex-start;
+  }
 }
 /* ---- 图谱入口：给读者一个明确的起点 ---- */
 .entry {
@@ -1219,12 +1257,6 @@ select {
   border: 1px solid #fecaca;
   color: #b91c1c;
   margin-bottom: var(--space-4);
-}
-.muted {
-  color: var(--color-text-muted);
-}
-.small {
-  font-size: var(--text-sm);
 }
 .pager {
   display: flex;
