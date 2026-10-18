@@ -8,6 +8,7 @@ from app.config import SEARCH_PROVIDER
 from app.services.search.baidu import BaiduSearchProvider
 from app.services.search.base import SearchProvider
 from app.services.search.bocha import BochaSearchProvider
+from app.services.search.deepseek import DeepSeekSearchProvider
 from app.services.search.searxng import SearxngSearchProvider
 
 
@@ -17,6 +18,7 @@ _PROVIDERS: dict[str, type[SearchProvider]] = {
     BochaSearchProvider.name: BochaSearchProvider,
     BaiduSearchProvider.name: BaiduSearchProvider,
     SearxngSearchProvider.name: SearxngSearchProvider,
+    DeepSeekSearchProvider.name: DeepSeekSearchProvider,
 }
 
 
@@ -39,10 +41,7 @@ def get_search_provider() -> SearchProvider | None:
         return None
 
     if not provider_cls.is_configured():
-        logger.info(
-            "SEARCH_PROVIDER=%s is not configured; online search is disabled",
-            SEARCH_PROVIDER,
-        )
+        logger.info("%s", provider_cls.configuration_hint())
         return None
 
     return provider_cls()

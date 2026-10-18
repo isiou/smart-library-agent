@@ -22,6 +22,7 @@ export const TOOL_META = {
   },
   search_latest_news: { icon: 'calendar', label: '查询图书馆最新消息', progress: '正在查找官网资讯与通知' },
   search_books_online: { icon: 'upload-cloud', label: '补充网络书目', progress: '正在查询公开网络信息' },
+  fetch_web_page: { icon: 'file-text', label: '读取网页正文', progress: '正在读取网页内容' },
   remember_user_preference: { icon: 'plus', label: '更新阅读偏好', progress: '正在保存你的阅读偏好' },
   log_recommendation_feedback: {
     icon: 'check-circle',

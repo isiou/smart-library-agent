@@ -145,6 +145,16 @@ async function refinePending() {
   }
 }
 
+/** 详情与列表的空值时间：截到分钟；缺失时沿用活动页的「时间待定」。 */
+function fmt(dt) {
+  return dt ? formatDateTime(dt) : '时间待定'
+}
+
+/** 卡片日块：返回 YYYY-MM-DD，模板再取后两位显示日。 */
+function dayOf(dt) {
+  return formatDate(dt)
+}
+
 function monthOf(dt) {
   if (!dt) return '—'
   const m = String(dt).slice(5, 7)
@@ -354,7 +364,7 @@ onMounted(load)
         <span>即将开始 {{ stats.upcoming }}</span>
         <span :class="{ warn: stats.drafts > 0 }">待核对草稿 {{ stats.drafts }}</span>
         <span v-for="s in stats.by_source || []" :key="s.source" class="muted">
-          {{ SOURCE_LABEL[s.source] || s.source }} {{ s.count }}
+          {{ sourceLabel(s.source) || s.source }} {{ s.count }}
         </span>
       </div>
 
@@ -438,7 +448,7 @@ onMounted(load)
             <span class="k">主办</span><span>{{ detail.organizer || '未填写' }}</span>
             <span class="k">来源</span>
             <span>
-              {{ SOURCE_LABEL[detail.source] || detail.source }}
+              {{ sourceLabel(detail.source) || detail.source }}
               <a v-if="detail.source_url" :href="detail.source_url" target="_blank" rel="noreferrer">原文</a>
             </span>
             <span v-if="isAdmin" class="k">状态</span>

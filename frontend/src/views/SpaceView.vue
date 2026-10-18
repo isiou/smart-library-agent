@@ -148,8 +148,10 @@ onMounted(load)
 
     <!-- ---------------- 空间洞察 ---------------- -->
     <section v-if="activeTab === 'insights'" class="panel-stack">
-      <!-- AI 解读置顶：先给结论与建议，下面的确定性洞察与阈值是它的数据依据。 -->
+      <!-- AI 解读置顶：先给结论与建议，下面的确定性洞察与阈值是它的数据依据。
+           空间解读是管理员决策辅助，后端接口也只对管理员开放；学生端不展示这张卡。 -->
       <AiInsightPanel
+        v-if="auth.isAdmin"
         scope="space"
         :can-generate="auth.isAdmin"
         hint="尚未生成空间解读。管理员可点右上角按钮，让 AI 基于本页的空间数据写一段分析与建议。"

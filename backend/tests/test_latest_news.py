@@ -193,6 +193,49 @@ class TestSourceUrlValidation:
         assert "follow_redirects=False" in source, "抓取必须显式拒绝跟随重定向"
 
 
+class TestArticleHtmlSanitizer:
+    """详情页保留源网页的表格与图片，同时不能把脚本带进 `v-html`。"""
+
+    BASE = "https://library.xujc.com/2026/0914/c5024a172765/page.htm"
+
+    def test_preserves_table_structure_and_images(self):
+        raw = (
+            "<div><p>正文</p><table><tr><th colspan='2'>时间</th></tr>"
+            "<tr><td>19:00</td><td>报告厅</td></tr></table>"
+            "<img src='/_upload/a.png' alt='海报'></div>"
+        )
+        html = svc._sanitize_article_html(raw, self.BASE)
+        assert "<table>" in html
+        assert "colspan" in html
+        assert "<td>" in html
+        assert 'src="https://library.xujc.com/_upload/a.png"' in html
+        assert 'alt="海报"' in html
+
+    def test_strips_scripts_events_and_javascript_urls(self):
+        raw = (
+            "<p onclick='steal()'>段落</p><script>alert(1)</script>"
+            "<img src='javascript:alert(1)'>"
+            "<a href='javascript:alert(1)'>危险链接</a>"
+        )
+        html = svc._sanitize_article_html(raw, self.BASE)
+        assert "script" not in html
+        assert "onclick" not in html
+        assert "javascript:" not in html
+        assert "<img" not in html
+        assert "危险链接" in html
+
+    def test_prefers_lazy_image_attributes(self):
+        raw = '<img src="data:image/gif;base64,xx" data-src="/_upload/real.jpg" alt="图">'
+        html = svc._sanitize_article_html(raw, self.BASE)
+        assert "https://library.xujc.com/_upload/real.jpg" in html
+        assert "data:image" not in html
+
+    def test_detail_schema_exposes_content_html(self):
+        from app.schemas.latest_news import LatestNewsOut
+
+        assert "content_html" in LatestNewsOut.model_fields
+
+
 class TestDateParsing:
     def test_parses_common_formats(self):
         for text, expected in (

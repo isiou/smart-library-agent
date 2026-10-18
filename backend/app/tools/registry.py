@@ -44,6 +44,7 @@ class ToolRegistry:
         from app.tools.space_usage import space_utilization_tool
         from app.tools.special_collection import special_collection_search_tool
         from app.tools.utility_tools import get_current_datetime_tool
+        from app.tools.web_fetch import fetch_web_page_tool
 
         for tool in (
             get_current_datetime_tool,
@@ -54,6 +55,7 @@ class ToolRegistry:
             search_knowledge_base,
             search_latest_news,
             online_search_tool,
+            fetch_web_page_tool,
             remember_user_preference_tool,
             log_recommendation_feedback_tool,
             generate_reading_promotion_tool,

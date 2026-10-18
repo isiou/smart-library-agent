@@ -101,6 +101,10 @@ async def update_news(
     if item is None:
         raise HTTPException(status_code=404, detail="消息不存在")
     values = body.model_dump(exclude_unset=True)
+    # 管理员改的是纯文本正文；旧的结构化 HTML 已经和它不一致，必须作废，
+    # 详情页会退回纯文本而不是继续显示旧表格/图片。
+    if "content" in values:
+        values["content_html"] = None
     if "source_url" in values:
         parsed = urlparse(str(values["source_url"]))
         if (

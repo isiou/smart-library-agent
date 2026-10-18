@@ -262,6 +262,23 @@ async def recommendation_feedback(
     }
 
 
+@router.delete("/recommendations")
+async def clear_recommendations(
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """清除当前用户的推荐记录（含推荐反馈兜底记录）。
+
+    只删自己的 `RecommendationRecord`，不动偏好标签、对话历史或其它用户的数据。
+    学生与管理员使用同一接口；管理员清除的是自己的记录，不会越权清别人的。
+    """
+    result = await session.execute(
+        delete(RecommendationRecord).where(RecommendationRecord.user_id == current_user.id)
+    )
+    await session.commit()
+    return {"status": "cleared", "deleted": int(result.rowcount or 0)}
+
+
 @router.delete("/reset")
 async def reset_memory(
     current_user: User = Depends(get_current_user),

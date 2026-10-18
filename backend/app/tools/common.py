@@ -8,6 +8,8 @@ here so the agent sees one consistent vocabulary.
 
 from __future__ import annotations
 
+from sqlalchemy import or_
+
 from app.config import BOOK_DATA_SOURCE
 
 
@@ -67,6 +69,18 @@ def like_pattern(value: str) -> str:
     from app.utils.sql import escape_like
 
     return f"%{escape_like(value)}%"
+
+
+def keyword_conditions(columns, query: str) -> list:
+    """把空格分隔的关键词转成 AND 条件；每个词可在任一给定列命中。
+
+    提示词要求模型把书名标点替换为空格（如「三体 黑暗森林」）。如果整串只做一个
+    ``LIKE '%三体 黑暗森林%'``，它不会命中《三体Ⅱ·黑暗森林》—— 这正是口头约定与
+    实现不一致的地方。拆词后按 AND 组合，既能跨「书名/作者」字段匹配，也保留了
+    每个词必须出现的约束。
+    """
+    terms = [term for term in (query or "").split() if term]
+    return [or_(*(column.like(like_pattern(term), escape="\\") for column in columns)) for term in terms]
 
 
 def identifier_conditions(marc_no: str = "", call_no: str = "") -> list:

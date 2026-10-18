@@ -15,7 +15,7 @@
 | 关系库   | SQLite + SQLAlchemy async（**29 张表**，**仅支持 SQLite**）              |
 | 认证     | JWT (**HS256**) + bcrypt                                                 |
 | 文档     | pypdf + BeautifulSoup4 + openpyxl（开放数据导入用）                      |
-| 联网搜索 | 可插拔 Provider：博查 / 百度千帆 / SearXNG                               |
+| 联网搜索 | 可插拔 Provider：博查 / 百度千帆 / SearXNG / DeepSeek Search + Fetch     |
 | 测试工具 | pytest + pytest-asyncio；ruff（lint + format）                           |
 
 ## 快速启动
@@ -66,7 +66,7 @@ backend/
 ├── requirements-dev.txt         # ruff + pytest
 ├── pyproject.toml               # 项目元信息 + ruff / pytest 配置
 ├── .env.example                 # 环境变量示范
-├── tests/                       # 667 个离线测试（24 个模块）
+├── tests/                       # 728 个离线测试（27 个模块）
 └── app/
     ├── main.py                  # FastAPI app + lifespan + 17 个 router 注册
     ├── config.py                # 全部配置常量（加载 backend/.env）
@@ -74,7 +74,7 @@ backend/
     │   ├── models.py            # 29 个 SQLAlchemy ORM 模型（29 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
-    ├── routers/                 # 17 个模块，108 个端点
+    ├── routers/                 # 17 个模块，109 个端点
     │   ├── health.py            # 1
     │   ├── auth.py              # 1
     │   ├── chat.py              # 6（会话 CRUD + SSE 消息流）
@@ -111,19 +111,20 @@ backend/
     │   ├── space_service.py       # 空间维度：座位/研讨室/门禁解析 + 分布级分析
     │   ├── lib_data_service.py  # 开放数据：学者库解析 + 确定性三元组生成
     │   ├── lib_book_service.py  # 开放数据：馆藏目录导入 + 借阅需求洞察
-    │   └── search/              # 联网搜索 Provider
+    │   └── search/              # 联网搜索 Provider + DeepSeek Fetch
     │       ├── base.py          # SearchProvider 抽象
     │       ├── bocha.py         # 博查搜索（默认）
     │       ├── baidu.py         # 百度千帆 AI 搜索
     │       ├── searxng.py       # SearXNG
+    │       ├── deepseek.py      # DeepSeek Search / Fetch
     │       └── factory.py       # 按 SEARCH_PROVIDER 选择
     ├── prompts/
     │   ├── __init__.py          # 导出 CHAT_SYSTEM_PROMPT / TOOL_GUIDANCE / 文档提示
     │   ├── chat_prompt.py       # 系统提示 + 工具指导
     │   ├── persona.py           # 3 套虚拟馆员人格（形象/语气/场景/多模态声明）
     │   └── document_prompt.py   # 文档精炼/解析提示
-    ├── tools/                   # 15 个 LangChain @tool（+ common/registry）
-    │   ├── registry.py          # ToolRegistry（注册 15 个工具）
+    ├── tools/                   # 16 个 LangChain @tool（+ common/registry）
+    │   ├── registry.py          # ToolRegistry（注册 16 个工具）
     │   ├── common.py            # 图书工具的公共分发、编号匹配与架位格式化
     │   ├── utility_tools.py     # get_current_datetime
     │   ├── book_search.py       # search_books（含索书号/记录号）
@@ -133,6 +134,7 @@ backend/
     │   ├── knowledge_search.py  # search_knowledge_base（query + scope）
     │   ├── memory_tools.py      # remember_user_preference / log_recommendation_feedback
     │   ├── online_search.py     # search_books_online
+    │   ├── web_fetch.py         # fetch_web_page
     │   ├── reading_promotion.py # generate_reading_promotion
     │   ├── special_collection.py  # special_collection_search
     │   ├── collection_management.py  # collection_insights
@@ -205,7 +207,7 @@ backend/
 
 ## API 端点
 
-共 **108 个端点，分布在 17 个 router** 中。
+共 **109 个端点，分布在 17 个 router** 中。
 
 ### Health（1）
 
@@ -281,7 +283,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 > `GET /api/v1/knowledge` **需要认证**（`get_current_user`），不是游客可访问。
 
-### Memory（7）
+### Memory（9）
 
 | 方法   | 路径                                     | 认证 | 说明            |
 | ------ | ---------------------------------------- | ---- | --------------- |
@@ -290,6 +292,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | GET    | `/api/v1/memory/context`                 | 是   | 获取上下文      |
 | POST   | `/api/v1/memory/context`                 | 是   | 创建/更新上下文 |
 | GET    | `/api/v1/memory/profile`                 | 是   | 用户完整画像    |
+| DELETE | `/api/v1/memory/recommendations`         | 是   | 清除本人推荐记录 |
 | POST   | `/api/v1/memory/recommendation/feedback` | 是   | 推荐反馈        |
 | POST   | `/api/v1/memory/rebuild`                 | 是   | 按借阅重建偏好标签（只替换 `borrowing` 来源） |
 | DELETE | `/api/v1/memory/reset`                   | 是   | 重置长期记忆    |
@@ -424,8 +427,11 @@ chat model (llm_factory) + ToolRegistry.get_all()
 
 1. 路由在 `POST /chat/messages` 中创建一个请求级 `SourcesCollector`，放入 `app/utils/context.py` 的 ContextVar；
 2. `search_knowledge_base` / `special_collection_search` 检索后调用 `collector.add(...)`；
+   `search_books_online` / `fetch_web_page` 也会把网络结果以 `collection="web"` 加入，
+   `source_url` 用于前端直接打开外链；同一 URL 由收集器去重；
 3. 路由在流结束、`done` 之前发出 SSE `sources` 帧（前端在 `onDone` 里读取 `st.sources`，顺序反了就会丢引用）；
 4. 引用同时写入 `chat_messages.sources`（JSON 列），`MessageResponse.sources` 让历史消息无需重放 SSE 也能展示。
+   前端把馆内资料与网络来源分组展示，网络项带虚线边框、「外链」徽章，并在新标签页打开。
 
 为什么跨任务可见：ContextVar 在子任务中是**拷贝**，但拷贝共享同一对象引用，因此在 Agent 任务内修改这个**可变对象**，对创建它的处理器可见（重新赋值 ContextVar 本身则不会回传）。`current_user_id` 依赖的是同一机制的反方向。
 
@@ -466,6 +472,8 @@ chat model (llm_factory) + ToolRegistry.get_all()
 ```
 
 `remember_user_preference` 与 `log_recommendation_feedback` 两个工具**在工具内部直接落库**。
+`DELETE /api/v1/memory/recommendations` 只删除当前用户的 `recommendation_records`，
+不删除偏好标签、记忆条目或对话历史；学生与管理员都只能清自己的记录。
 
 ### RAG 流程
 
@@ -553,7 +561,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 重算只替换自己拥有的类型，否则会把真实缺口覆盖成基于 7 条种子借阅的无意义结果
 （曾产生过 48512× 这种算术正确但毫无意义的倍率）。
 
-## 工具列表（15 个）
+## 工具列表（16 个）
 
 | #  | 名称                          | 说明                                              | 类型          |
 | -- | ----------------------------- | ------------------------------------------------- | ------------- |
@@ -564,20 +572,33 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | 5  | `recommend_books`             | 馆藏推荐（类别/关键词）                           | async         |
 | 6  | `search_knowledge_base`       | RAG 检索；`query` + `scope`（`all`/`regulations`/`knowledge`） | sync（线程池） |
 | 7  | `search_books_online`         | 联网搜索（可插拔 Provider）                       | async         |
-| 8  | `remember_user_preference`    | 记录偏好到长期记忆（工具内落库）                  | async         |
-| 9  | `log_recommendation_feedback` | 记录推荐反馈（工具内落库）                        | async         |
-| 10 | `generate_reading_promotion`  | 生成书评 / 荐书文案 / 读书会策划（**基于真实馆藏接地**） | async    |
-| 11 | `special_collection_search`   | 特藏检索（只搜特藏，与通用知识库分开）            | async         |
-| 12 | `collection_insights`         | 馆藏分析（采购建议 / 盘点结论）                   | async         |
-| 13 | `space_utilization`           | 空间使用（高峰/区域/时段/研讨室）                 | async         |
-| 14 | `list_activities`             | 查询已发布的图书馆活动                            | async         |
-| 15 | `search_latest_news`          | 检索已审核发布的官网资讯、通知与讲座              | async         |
+| 8  | `fetch_web_page`              | 读取网页 Markdown 正文（DeepSeek Fetch）           | async         |
+| 9  | `remember_user_preference`    | 记录偏好到长期记忆（工具内落库）                  | async         |
+| 10 | `log_recommendation_feedback` | 记录推荐反馈（工具内落库）                        | async         |
+| 11 | `generate_reading_promotion`  | 生成书评 / 荐书文案 / 读书会策划（**基于真实馆藏接地**） | async    |
+| 12 | `special_collection_search`   | 特藏检索（只搜特藏，与通用知识库分开）            | async         |
+| 13 | `collection_insights`         | 馆藏分析（采购建议 / 盘点结论）                   | async         |
+| 14 | `space_utilization`           | 空间使用（高峰/区域/时段/研讨室）                 | async         |
+| 15 | `list_activities`             | 查询已发布的图书馆活动                            | async         |
+| 16 | `search_latest_news`          | 检索已审核发布的官网资讯、通知与讲座              | async         |
 
 - `search_knowledge_base` 用 `scope="all"`（默认）只嵌入一次即可同时检索规章制度与知识库，避免两次 RAG 往返。
 - 工具在 `ToolRegistry.initialize_defaults()` 中注册。新增/删除工具需要同步三处：`registry.py`、
-  `app/prompts/chat_prompt.py` 的 `TOOL_GUIDANCE`、前端 `components/chat/ToolCallCard.vue` 的 `TOOL_META`。
-  `tests/test_feedback_and_registry.py` 会断言工具集合以防漂移，**并断言每个已注册工具都出现在 `TOOL_GUIDANCE` 中**
-  （模型没被告知的工具永远不会被调用）。
+  `app/prompts/chat_prompt.py` 的 `TOOL_GUIDANCE`（含「场景 → 工具速查」表）、前端
+  `src/utils/toolMeta.js` 的 `TOOL_META`。
+  `tests/test_feedback_and_registry.py` 会断言工具集合以防漂移，**并断言每个已注册工具都出现在 `TOOL_GUIDANCE`
+  的速查表中**（模型没被告知的工具永远不会被调用）。
+
+### 联网搜索与网页抓取
+
+- `SEARCH_PROVIDER` 选择搜索后端。`deepseek` 走 DeepSeek 官方 Search API；
+  `DEEPSEEK_SEARCH_NEED_CONTENT=1` 时搜索结果直接带正文，默认关闭，改用 `fetch_web_page` 按需抓取。
+- `fetch_web_page` 走 DeepSeek 官方 Fetch API；正文按 `DEEPSEEK_FETCH_MAX_CHARS` 截断，
+  `DEEPSEEK_FETCH_ENABLED=0` 可关闭该工具。
+- 两者复用 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL`，可用 `DEEPSEEK_SEARCH_API_KEY` /
+  `DEEPSEEK_SEARCH_BASE_URL` 覆盖；Search 与 Fetch 分别按成功请求计费，账号级 QPS 各 5。
+- 畸形但 HTTP 200 的响应降级为空结果 / 空页面；HTTP 错误会带上 Provider 的 `error.message`
+  与状态码，工具返回可读文本而不是抛异常。
 
 ## 开放数据导入
 
@@ -637,18 +658,25 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | `RAG_TOP_K`             | `10`                                               | 向量召回条数                             |
 | `RAG_RERANK_TOP_K`      | `5`                                                | 重排后保留条数                           |
 | `RAG_RERANK_ENABLED`    | `1`                                                | `0` 表示完全关闭重排                     |
-| `RAG_RERANK_MAX_CANDIDATES` | `8`                                            | 重排候选上限（CPU 约 1.6s/候选）         |
+| `RAG_RERANK_MAX_CANDIDATES` | `8`                                            | 重排候选上限（CPU 约 180ms/候选）        |
 | `HF_HOME`               | `backend/data/hf_cache`                            | 模型缓存目录；**必须由 config.py 设置**，见下文 |
 | `HF_ENDPOINT`           | (留空)                                             | 默认官方 huggingface.co；镜像需自行确认兼容性 |
 | `REFINE_PROVIDER`       | `deepseek`                                         | 文档精炼 Provider：`deepseek` / `ollama` |
 | `BOOK_DATA_SOURCE`      | `db`                                               | `db` / `online`（OPAC）                  |
 | `CATALOG_API_BASE`      | `http://catalog.xujc.com`                          | OPAC 地址                                |
 | `CATALOG_TIMEOUT`       | `15.0`                                             | OPAC 超时（秒）                          |
-| `SEARCH_PROVIDER`       | `bocha`                                            | `bocha` / `baidu` / `searxng` / `none`   |
+| `SEARCH_PROVIDER`       | `bocha`                                            | `bocha` / `baidu` / `searxng` / `deepseek` / `none` |
 | `SEARCH_TIMEOUT`        | `10.0`                                             | 联网搜索超时（秒）                       |
 | `BOCHA_API_KEY`         | 空                                                 | 博查搜索 Key                             |
 | `BAIDU_API_KEY`         | 空                                                 | 百度千帆 Key                             |
 | `SEARXNG_BASE_URL`      | `http://localhost:8080`                            | 仅 `searxng` Provider 使用               |
+| `DEEPSEEK_SEARCH_API_KEY` | 空 → 复用 `DEEPSEEK_API_KEY`                     | Search / Fetch 独立 Key（可选）          |
+| `DEEPSEEK_SEARCH_BASE_URL` | 空 → 复用 `DEEPSEEK_BASE_URL`                  | 搜索 API 基址（可选）                    |
+| `DEEPSEEK_SEARCH_NEED_CONTENT` | `0`                                         | 1 = 搜索直接返回正文                     |
+| `DEEPSEEK_SEARCH_CONTENT_CHARS` | `1200`                                    | 每条结果正文上限                         |
+| `DEEPSEEK_FETCH_ENABLED` | `1`                                              | 0 = 关闭网页抓取工具                     |
+| `DEEPSEEK_FETCH_TIMEOUT` | `20.0`                                          | Fetch 超时（秒）                         |
+| `DEEPSEEK_FETCH_MAX_CHARS` | `6000`                                        | 抓取正文上限                             |
 | `CORS_ORIGINS`          | `http://localhost:5173,http://127.0.0.1:5173`      | 逗号分隔                                 |
 | `MAX_UPLOAD_SIZE_MB`    | `50`                                               | 上传大小上限                             |
 
@@ -673,7 +701,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 667 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 728 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```

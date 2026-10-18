@@ -289,12 +289,15 @@ CATALOG_TIMEOUT = _env_num("CATALOG_TIMEOUT", float, "15.0", minimum=1.0)
 # 联网搜索
 # ============================================================
 # 可插拔的搜索后端，不需要容器。
-#   "bocha"   —— 博查 Web Search API（默认，需要 BOCHA_API_KEY）
-#   "baidu"   —— 百度千帆搜索（每日免费额度，需要 BAIDU_API_KEY/SECRET）
-#   "searxng" —— 自建/远端 SearXNG（需要 SEARXNG_BASE_URL）
-#   "none"    —— 关闭联网搜索工具
+#   "bocha"    —— 博查 Web Search API（默认，需要 BOCHA_API_KEY）
+#   "baidu"    —— 百度千帆搜索（每日免费额度，需要 BAIDU_API_KEY/SECRET）
+#   "searxng"  —— 自建/远端 SearXNG（需要 SEARXNG_BASE_URL）
+#   "deepseek" —— DeepSeek 官方 Search API（复用 DEEPSEEK_API_KEY，按成功请求计费）
+#   "none"     —— 关闭联网搜索工具
 SEARCH_PROVIDER = _env_str(
-    "SEARCH_PROVIDER", "bocha", allowed=("bocha", "baidu", "searxng", "none", "off", "disabled")
+    "SEARCH_PROVIDER",
+    "bocha",
+    allowed=("bocha", "baidu", "searxng", "deepseek", "none", "off", "disabled"),
 )
 SEARCH_TIMEOUT = _env_num("SEARCH_TIMEOUT", float, "10.0", minimum=1.0)
 
@@ -306,6 +309,36 @@ BAIDU_API_KEY = os.getenv("BAIDU_API_KEY", "").strip()
 BAIDU_SEARCH_URL = os.getenv("BAIDU_SEARCH_URL", "https://qianfan.baidubce.com/v2/ai_search/web_search")
 
 SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL", "http://localhost:8080")
+
+# DeepSeek 官方网页搜索与抓取：https://api-docs.deepseek.com/zh-cn/guides/search
+# Search 与 Fetch 共用 DeepSeek 凭据；独立密钥/基址留空时回落到对话配置。
+# 按成功请求次数计费（Search 与 Fetch 各 5 元 / 1000 次），与返回条数和正文长度
+# 无关；账号级 QPS 各 5。失败、空结果与超时不计费。
+DEEPSEEK_SEARCH_API_KEY = os.getenv("DEEPSEEK_SEARCH_API_KEY", "").strip() or DEEPSEEK_API_KEY
+DEEPSEEK_SEARCH_BASE_URL = os.getenv("DEEPSEEK_SEARCH_BASE_URL", "").strip() or DEEPSEEK_BASE_URL
+DEEPSEEK_SEARCH_BASE_URL = DEEPSEEK_SEARCH_BASE_URL.rstrip("/")
+# 1 时 Search 直接返回网页正文（更长、更慢；单次价格不变）。默认 0：
+# 需要正文时优先用 fetch_web_page 只抓最相关的链接，避免每次搜索都撑大上下文。
+DEEPSEEK_SEARCH_NEED_CONTENT = os.getenv("DEEPSEEK_SEARCH_NEED_CONTENT", "0").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+# 每条 Search 结果注入模型的正文上限（仅 need_content=1 时生效）。
+DEEPSEEK_SEARCH_CONTENT_CHARS = _env_num(
+    "DEEPSEEK_SEARCH_CONTENT_CHARS", int, "1200", minimum=200, maximum=8000
+)
+
+# DeepSeek Fetch：把单个网页抓成 Markdown，供 fetch_web_page 工具使用。
+DEEPSEEK_FETCH_ENABLED = os.getenv("DEEPSEEK_FETCH_ENABLED", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+DEEPSEEK_FETCH_TIMEOUT = _env_num("DEEPSEEK_FETCH_TIMEOUT", float, "20.0", minimum=1.0)
+DEEPSEEK_FETCH_MAX_CHARS = _env_num("DEEPSEEK_FETCH_MAX_CHARS", int, "6000", minimum=500, maximum=50000)
 
 # --- 微信公众号同步（活动中心）-----------------------------------------
 #   "api"  — 微信官方 API，需已认证服务号 + WECHAT_APPID / WECHAT_SECRET

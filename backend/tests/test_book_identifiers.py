@@ -14,6 +14,7 @@ from sqlalchemy import delete
 
 from app.database.models import Book
 from app.database.session import async_session
+from app.tools.book_detail import get_book_detail
 from app.tools.book_location import get_book_location
 from app.tools.book_search import search_books
 from app.tools.common import format_location, identifier_conditions
@@ -131,6 +132,23 @@ class TestSearchBooksByIdentifier:
         assert TEST_TITLE in result
 
 
+class TestMultiKeywordSearch:
+    """The tool prompts tell the model to space-separate punctuation; the tools must
+    actually split those terms instead of passing one literal ``%a b%`` LIKE."""
+
+    async def test_search_books_matches_terms_across_title_and_author(self, sample_book):
+        result = await search_books.ainvoke({"query": "测试用书 测试作者"})
+        assert TEST_TITLE in result
+
+    async def test_get_book_detail_matches_space_separated_title(self, sample_book):
+        result = await get_book_detail.ainvoke({"title": "测试用书 标识符检索"})
+        assert TEST_TITLE in result
+
+    async def test_location_title_fallback_matches_space_separated_title(self, sample_book):
+        result = await get_book_location.ainvoke({"title": "测试用书 标识符检索"})
+        assert TEST_TITLE in result
+
+
 class TestShelfAddressFallback:
     """The imported catalog has no Location rows, but Chinese libraries shelve by
     call number — so the call number *is* the shelf address. Returning "位置未录入"
@@ -164,6 +182,12 @@ class TestShelfAddressFallback:
         assert TEST_CALL in result
         # Imported books have no Location row; the tool must still give an address.
         assert "位置信息未录入" not in result
+
+    async def test_location_output_includes_status(self, sample_book):
+        """The docstring promises 借阅状态; the output must actually carry it."""
+        result = await get_book_location.ainvoke({"call_no": TEST_CALL})
+        assert "状态" in result
+        assert "可借" in result
 
 
 class TestHttpBookRoutes:

@@ -332,6 +332,7 @@ class TestPromotionPrompts:
                 "author": "刘慈欣",
                 "publisher": "重庆出版社",
                 "category": "I247",
+                "call_no": "I247.5/1",
                 "description": "科幻小说",
                 "status": "available",
             },
@@ -339,7 +340,27 @@ class TestPromotionPrompts:
         )
         assert "三体" in block
         assert "刘慈欣" in block
+        assert "索书号：I247.5/1" in block
         assert "借阅次数：7" in block
+
+
+class TestPromotionToolResponse:
+    def test_returns_generated_content_to_the_model(self):
+        """没有阅读推广历史页面，正文必须由工具返回，否则用户看不到。"""
+        from app.services.promotion_service import PromotionResult
+        from app.tools.reading_promotion import format_promotion_result
+
+        result = PromotionResult(
+            kind="review",
+            title="《三体》书评",
+            content="这是完整正文，不能只给一句概述。",
+            book_title="三体",
+            provider="test",
+        )
+        output = format_promotion_result(result, 7)
+        assert "这是完整正文" in output
+        assert "完整呈现" in output
+        assert "编号 7" in output
 
 
 # ============================================================

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
+import MarkdownContent from './MarkdownContent.vue'
 import { toolMeta } from '../../utils/toolMeta'
 
 const props = defineProps({
@@ -52,6 +53,12 @@ const detailText = computed(() => {
   return plain.length > 12000 ? `${plain.slice(0, 12000)}\n\n（详情过长，已省略剩余内容）` : plain
 })
 
+/** 抓取工具返回的是 Markdown，保留代码围栏并渲染表格/图片；其余工具仍是纯文本。 */
+const markdownText = computed(() => {
+  const text = resultText.value.trim()
+  return text.length > 12000 ? `${text.slice(0, 12000)}\n\n（详情过长，已省略剩余内容）` : text
+})
+
 const bookResults = computed(() => {
   if (!['search_books', 'recommend_books'].includes(props.toolName)) return []
   return [...detailText.value.matchAll(/(?:^|\n)-\s*《([^》]+)》([^\n]*)(?:\n([^\n-][^\n]*))?/g)].map(
@@ -87,6 +94,9 @@ const bookResults = computed(() => {
             <span v-if="book.metadata">{{ book.metadata }}</span>
           </div>
         </article>
+      </div>
+      <div v-else-if="toolName === 'fetch_web_page'" class="tool-result-markdown">
+        <MarkdownContent :text="markdownText" />
       </div>
       <div v-else class="tool-result-text">{{ detailText }}</div>
     </div>

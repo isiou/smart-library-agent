@@ -13,6 +13,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
+import { useAutoScroll } from '../../composables/useAutoScroll'
 
 const props = defineProps({
   /** 思考正文。空串表示这一轮没有思考内容（未开深度思考）。 */
@@ -43,6 +44,16 @@ function toggle() {
   manualOpen.value = !open.value
 }
 
+// 展开时强制回到底部；内容增长时只在用户本来就在底部附近才跟随。
+const { scrollRef, onScroll, scrollToBottom } = useAutoScroll(() => props.text)
+watch(
+  open,
+  (value) => {
+    if (value) scrollToBottom(true)
+  },
+  { flush: 'post' },
+)
+
 const label = computed(() => {
   if (props.active) return '思考中…'
   if (props.seconds) return `已思考（用时 ${props.seconds} 秒）`
@@ -60,7 +71,7 @@ const label = computed(() => {
       <span class="reasoning-label">{{ label }}</span>
       <span class="reasoning-caret" :class="{ open }" aria-hidden="true">›</span>
     </button>
-    <div v-if="open" class="reasoning-body">{{ text }}</div>
+    <div v-if="open" ref="scrollRef" class="reasoning-body" @scroll="onScroll">{{ text }}</div>
   </div>
 </template>
 <style scoped>

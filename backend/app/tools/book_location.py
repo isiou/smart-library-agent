@@ -8,7 +8,8 @@ from app.tools.common import (
     format_location,
     identifier_conditions,
     is_online_mode,
-    like_pattern,
+    keyword_conditions,
+    status_label,
 )
 
 
@@ -20,9 +21,12 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
     """
     用途：查询图书的馆藏位置与借阅状态。
     适用场景：用户询问某本书在哪里、是否在架，或已知索书号/书目记录号。
-    参数：call_no 为索书号；marc_no 为书目记录号；title 为书名。至少提供一项。
+    参数：call_no 为索书号；marc_no 为书目记录号；title 为书名（可用空格分隔多个关键词）。至少提供一项。
     匹配顺序：优先使用已知的 marc_no 或 call_no；只有缺少编号时才用 title。不要混淆 marc_no 与 call_no。
     """
+    marc_no = (marc_no or "").strip()
+    title = (title or "").strip()
+    call_no = (call_no or "").strip()
     if not marc_no and not title and not call_no:
         return "请提供 marc_no 或 call_no 或 title 参数"
 
@@ -50,11 +54,9 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
         fell_back = False
         if not books and title:
             fell_back = used_identifier
+            conditions = keyword_conditions((Book.title,), title)
             result = await session.execute(
-                select(Book)
-                .options(joinedload(Book.location))
-                .where(Book.title.like(like_pattern(title), escape="\\"))
-                .limit(_MAX_MATCHES)
+                select(Book).options(joinedload(Book.location)).where(*conditions).limit(_MAX_MATCHES)
             )
             books = result.unique().scalars().all()
 
@@ -69,7 +71,8 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
         header = "（编号未命中，以下为书名匹配结果）\n"
 
     lines = [
-        f"《{b.title}》（索书号 {b.call_no or 'N/A'}）位于 {format_location(b.location, b.call_no)}"
+        f"《{b.title}》（索书号 {b.call_no or 'N/A'}，状态 {status_label(b.status)}）"
+        f"位于 {format_location(b.location, b.call_no)}"
         for b in books
     ]
     return header + "\n".join(lines)

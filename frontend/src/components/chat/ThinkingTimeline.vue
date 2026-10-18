@@ -12,6 +12,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
+import { useAutoScroll } from '../../composables/useAutoScroll'
 import { toolMeta } from '../../utils/toolMeta'
 
 const props = defineProps({
@@ -36,6 +37,16 @@ watch(
 function toggle() {
   manualOpen.value = !open.value
 }
+
+// 步骤追加/文字增长时跟随到底部；用户向上翻看时不打断。
+const { scrollRef, onScroll, scrollToBottom } = useAutoScroll(() => props.steps, { deep: true })
+watch(
+  open,
+  (value) => {
+    if (value) scrollToBottom(true)
+  },
+  { flush: 'post' },
+)
 
 /** 时间线里有没有工具步骤 —— 有就说「正在检索」，只有思考就说「正在思考」。 */
 const hasToolStep = computed(() => props.steps.some((s) => s.type === 'tool'))
@@ -73,7 +84,7 @@ function toggleTool(call) {
       <span class="timeline-caret" :class="{ open }" aria-hidden="true">›</span>
     </button>
 
-    <ol v-if="open" class="timeline-body">
+    <ol v-if="open" ref="scrollRef" class="timeline-body" @scroll="onScroll">
       <li v-for="(step, i) in steps" :key="i" class="timeline-step" :class="step.type">
         <!-- 思考段落：圆形小点 + 正文 -->
         <template v-if="step.type === 'reasoning'">

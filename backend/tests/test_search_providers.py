@@ -3,13 +3,17 @@
 Uses httpx.MockTransport so nothing touches the network.
 """
 
+import json
+
 import httpx
 import pytest
 
 import app.services.search.baidu as baidu_mod
 import app.services.search.bocha as bocha_mod
+import app.services.search.deepseek as deepseek_mod
 import app.services.search.searxng as searxng_mod
-from app.services.search.base import SearchProviderError
+from app.services.search.base import SearchProviderError, SearchResult, request_json
+from app.services.search.deepseek import DeepSeekSearchProvider
 from app.services.search.factory import get_search_provider
 
 
@@ -164,6 +168,192 @@ class TestSearxng:
             await searxng_mod.SearxngSearchProvider().search("q", 5)
 
 
+class TestDeepSeek:
+    @pytest.fixture(autouse=True)
+    def _stable_config(self, monkeypatch):
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_API_KEY", "k")
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com")
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_NEED_CONTENT", False)
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_CONTENT_CHARS", 1200)
+
+    @pytest.mark.asyncio
+    async def test_sends_payload_and_maps_fields(self, mock_httpx):
+        seen = {}
+
+        def handler(request):
+            seen["url"] = str(request.url)
+            seen["auth"] = request.headers["Authorization"]
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "title": "《三体》",
+                            "url": "https://example.com/santi",
+                            "snippet": "短摘要",
+                            "summary": "长摘要",
+                            "content": "网页正文",
+                            "site_name": "Example",
+                            "date": "2026-06-01T00:00:00+00:00",
+                        }
+                    ]
+                },
+            )
+
+        mock_httpx(handler)
+        results = await DeepSeekSearchProvider().search("三体", 3)
+
+        assert seen["url"] == "https://api.deepseek.com/v1/tools/search"
+        assert seen["auth"] == "Bearer k"
+        assert seen["body"] == {"query": "三体", "count": 3, "need_content": False}
+        assert len(results) == 1
+        assert results[0].title == "《三体》"
+        assert results[0].snippet == "短摘要"
+        assert results[0].summary == "长摘要"
+        assert results[0].content == "网页正文"
+        assert results[0].site_name == "Example"
+        assert results[0].published == "2026-06-01T00:00:00+00:00"
+
+    @pytest.mark.asyncio
+    async def test_need_content_is_forwarded(self, mock_httpx, monkeypatch):
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_NEED_CONTENT", True)
+        seen = {}
+
+        def handler(request):
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json={"results": []})
+
+        mock_httpx(handler)
+        await DeepSeekSearchProvider().search("q", 5)
+        assert seen["body"]["need_content"] is True
+
+    @pytest.mark.asyncio
+    async def test_content_is_clipped(self, mock_httpx, monkeypatch):
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_CONTENT_CHARS", 10)
+
+        def handler(request):
+            return httpx.Response(200, json={"results": [{"content": "0123456789ABCDEF"}]})
+
+        mock_httpx(handler)
+        results = await DeepSeekSearchProvider().search("q", 5)
+        assert results[0].content.startswith("0123456789")
+        assert "已截断" in results[0].content
+        assert "ABCDEF" not in results[0].content
+
+    @pytest.mark.asyncio
+    async def test_respects_limit(self, mock_httpx):
+        def handler(request):
+            return httpx.Response(
+                200,
+                json={"results": [{"title": f"t{i}", "url": "u"} for i in range(10)]},
+            )
+
+        mock_httpx(handler)
+        assert len(await DeepSeekSearchProvider().search("q", 3)) == 3
+
+    @pytest.mark.asyncio
+    async def test_count_is_capped_at_api_maximum(self, mock_httpx):
+        seen = {}
+
+        def handler(request):
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json={"results": []})
+
+        mock_httpx(handler)
+        await DeepSeekSearchProvider().search("q", 100)
+        assert seen["body"]["count"] == 50
+
+    @pytest.mark.asyncio
+    async def test_long_query_is_truncated(self, mock_httpx):
+        seen = {}
+
+        def handler(request):
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json={"results": []})
+
+        mock_httpx(handler)
+        await DeepSeekSearchProvider().search("图" * 200, 5)
+        assert len(seen["body"]["query"]) == 128
+
+    @pytest.mark.asyncio
+    async def test_blank_query_raises(self):
+        with pytest.raises(SearchProviderError, match="不能为空"):
+            await DeepSeekSearchProvider().search("   ", 5)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {},
+            {"results": None},
+            {"results": "not-a-list"},
+            {"results": [1, "x"]},
+        ],
+    )
+    async def test_malformed_payload_degrades_to_empty(self, mock_httpx, payload):
+        mock_httpx(lambda request: httpx.Response(200, json=payload))
+        assert await DeepSeekSearchProvider().search("q", 5) == []
+
+    @pytest.mark.asyncio
+    async def test_non_string_fields_degrade_to_empty(self, mock_httpx):
+        def handler(request):
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "title": 123,
+                            "url": None,
+                            "snippet": ["x"],
+                            "summary": {"x": 1},
+                            "content": 5,
+                            "site_name": None,
+                            "date": 2026,
+                        }
+                    ]
+                },
+            )
+
+        mock_httpx(handler)
+        result = (await DeepSeekSearchProvider().search("q", 5))[0]
+        assert (result.title, result.url, result.snippet, result.summary, result.content) == (
+            "",
+            "",
+            "",
+            "",
+            "",
+        )
+        assert (result.site_name, result.published) == ("", "")
+
+    @pytest.mark.asyncio
+    async def test_http_error_raises(self, mock_httpx):
+        mock_httpx(lambda request: httpx.Response(500, text="boom"))
+        with pytest.raises(SearchProviderError) as exc:
+            await DeepSeekSearchProvider().search("q", 5)
+        assert exc.value.status_code == 500
+
+    @pytest.mark.asyncio
+    async def test_timeout_raises(self, mock_httpx):
+        def handler(request):
+            raise httpx.TimeoutException("slow")
+
+        mock_httpx(handler)
+        with pytest.raises(SearchProviderError, match="超时"):
+            await DeepSeekSearchProvider().search("q", 5)
+
+    def test_configuration_gated_on_api_key(self, monkeypatch):
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_API_KEY", "")
+        assert DeepSeekSearchProvider.is_configured() is False
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_API_KEY", "k")
+        assert DeepSeekSearchProvider.is_configured() is True
+
+    def test_configuration_hint_is_actionable(self):
+        hint = DeepSeekSearchProvider.configuration_hint()
+        assert "DEEPSEEK_API_KEY" in hint
+        assert "api-docs.deepseek.com" in hint
+
+
 class TestFactory:
     def test_none_disables_search(self, monkeypatch):
         monkeypatch.setattr("app.services.search.factory.SEARCH_PROVIDER", "none")
@@ -183,6 +373,17 @@ class TestFactory:
         monkeypatch.setattr(bocha_mod, "BOCHA_API_KEY", "k")
         provider = get_search_provider()
         assert provider is not None and provider.name == "bocha"
+
+    def test_deepseek_provider_returned_when_configured(self, monkeypatch):
+        monkeypatch.setattr("app.services.search.factory.SEARCH_PROVIDER", "deepseek")
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_API_KEY", "k")
+        provider = get_search_provider()
+        assert provider is not None and provider.name == "deepseek"
+
+    def test_deepseek_provider_returns_none_when_unconfigured(self, monkeypatch):
+        monkeypatch.setattr("app.services.search.factory.SEARCH_PROVIDER", "deepseek")
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_API_KEY", "")
+        assert get_search_provider() is None
 
 
 class TestToolIntegration:
@@ -212,6 +413,36 @@ class TestToolIntegration:
         assert "《三体》" in out and "https://x" in out
 
     @pytest.mark.asyncio
+    async def test_tool_publishes_web_sources_to_the_request_collector(self, monkeypatch):
+        class FakeProvider:
+            name = "fake"
+
+            async def search(self, query, limit):
+                from app.services.search.base import SearchResult
+
+                return [
+                    SearchResult(title="《三体》", url="https://x/one", site_name="Example"),
+                    SearchResult(title="《三体》书评", url="https://x/two"),
+                ]
+
+        monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
+        from app.tools.online_search import search_books_online
+        from app.utils.context import SourcesCollector, current_sources
+
+        collector = SourcesCollector()
+        token = current_sources.set(collector)
+        try:
+            await search_books_online.ainvoke({"query": "三体"})
+        finally:
+            current_sources.reset(token)
+
+        items = collector.items
+        assert [item["collection"] for item in items] == ["web", "web"]
+        assert items[0]["source_url"] == "https://x/one"
+        assert items[0]["site_name"] == "Example"
+        assert items[1]["source_url"] == "https://x/two"
+
+    @pytest.mark.asyncio
     async def test_tool_returns_provider_error_text(self, monkeypatch):
         class FailingProvider:
             name = "fake"
@@ -224,3 +455,62 @@ class TestToolIntegration:
 
         out = await search_books_online.ainvoke({"query": "x"})
         assert "超时" in out
+
+    @pytest.mark.asyncio
+    async def test_tool_renders_summary_content_and_metadata(self, monkeypatch):
+        class FakeProvider:
+            name = "fake"
+
+            async def search(self, query, limit):
+                return [
+                    SearchResult(
+                        title="《三体》",
+                        url="https://x",
+                        snippet="SNIPPET_FALLBACK",
+                        summary="SUMMARY_PRIMARY",
+                        content="BODY_CONTENT",
+                        site_name="Example",
+                        published="2026-06-01",
+                    )
+                ]
+
+        monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
+        from app.tools.online_search import search_books_online
+
+        out = await search_books_online.ainvoke({"query": "三体"})
+        assert "SUMMARY_PRIMARY" in out
+        assert "SNIPPET_FALLBACK" not in out
+        assert "BODY_CONTENT" in out
+        assert "Example" in out and "2026-06-01" in out
+
+    @pytest.mark.asyncio
+    async def test_tool_blank_query_does_not_call_provider(self, monkeypatch):
+        class ExplodingProvider:
+            name = "boom"
+
+            async def search(self, query, limit):
+                raise AssertionError("provider should not be called")
+
+        monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: ExplodingProvider())
+        from app.tools.online_search import search_books_online
+
+        out = await search_books_online.ainvoke({"query": "   "})
+        assert "请提供" in out
+
+
+class TestRequestJsonErrors:
+    @pytest.mark.asyncio
+    async def test_http_error_includes_provider_detail_and_status(self, mock_httpx):
+        mock_httpx(lambda request: httpx.Response(401, json={"error": {"message": "Authentication Fails"}}))
+        with pytest.raises(SearchProviderError) as exc:
+            await request_json("https://example.com")
+        assert exc.value.status_code == 401
+        assert "Authentication Fails" in str(exc.value)
+
+    @pytest.mark.asyncio
+    async def test_non_json_error_body_keeps_generic_message(self, mock_httpx):
+        mock_httpx(lambda request: httpx.Response(500, text="boom"))
+        with pytest.raises(SearchProviderError) as exc:
+            await request_json("https://example.com")
+        assert exc.value.status_code == 500
+        assert "在线搜索出错" in str(exc.value)

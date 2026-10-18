@@ -36,7 +36,7 @@ cd backend
 cd frontend
 npm ci && npm run dev      # Vite 开发服务器 127.0.0.1:5173
 npm run build              # 生产构建
-npm run verify             # 图模型 / Cytoscape / 组件渲染守卫
+npm run verify             # 模板绑定 / 图模型 / Cytoscape / 组件渲染守卫
 npm run format             # Prettier
 
 # 可选：本地模型，仅 LLM_PROVIDER=ollama 与嵌入/重排需要
@@ -51,6 +51,7 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 | 文档 | 唯一用途 |
 | ---- | -------- |
 | `README.md` | 产品总览、快速启动、功能清单、权限矩阵、入口链接 |
+| `DESIGN.md` | 大赛设计方案：愿景、问题洞察、解决方案、可行性分析 |
 | `DEPLOY.md` | **唯一**部署文档（安装 / env / Ollama / 数据 / Nginx / systemd / 备份 / 排障） |
 | `backend/README.md` | 后端内部：结构、数据模型、端点、服务、工具、测试 |
 | `frontend/README.md` | 前端内部：结构、路由、SSE、认证 |
@@ -162,6 +163,14 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   3. `title` SSE 帧必须**早于 `done`**（前端在 `onDone` 里写回会话列表），
      且失败路径同样发 —— 标题那时已经生成并入库了。
   游客会话不落库，没有标题，因此只对已登录用户启动。
+- **`/memory/profile` 的 `recent_recommendations` 是「推荐记录」级数据**：每项有
+  `books: [{book_id, title, author, category}]`、`query`、`keywords`、`created_at`，
+  **没有顶层 `book_title`**。前端必须摊平 `books` 并按书名去重；按 `book_title` 取会
+  让整列变成「未记录书名」（真实发生过）。反馈兜底记录则可能只有 `book_title`/`title`，
+  所以两种形态都要兼容。
+- **推荐记录可由本人清除**：`DELETE /api/v1/memory/recommendations` 只删
+  `RecommendationRecord.user_id == 当前用户` 的行，**不删**偏好标签、记忆条目、对话历史，
+  也不允许管理员清别人的记录。学生与管理员共用同一接口。
 - **长期记忆是独立页面**（`/memory`，`MemoryView.vue`），不再放在对话页抽屉里：
   抽屉一打开就盖住对话，而这里展示的是与当前这轮对话无关的长期数据，还要能改。
   两个写操作：
@@ -232,6 +241,21 @@ cd backend && .venv/Scripts/python.exe pull_models.py
      它是**唯一来源**：`ToolCallCard` 与 `ThinkingTimeline` 都从这里取图标与说法 ——
      各存一份的话，新增工具时只有一处会更新，另一处静默显示函数名。
   `tests/test_feedback_and_registry.py` 断言工具名集合，并断言每个工具都出现在速查表里。
+- **提示词与工具描述不得承诺实现没有的能力。** 实查过的错配：
+  - `search_books` / `get_book_detail` / `get_book_location` 的标题多关键词必须经
+    `common.keyword_conditions()` 按空格拆词（AND，跨字段），不能整串做一个 LIKE；
+  - `generate_reading_promotion` **没有阅读推广历史页面**，生成正文必须由工具返回，
+    否则用户只看到一句确认；
+  - `collection_insights` 只拥有 `purchase` / `idle` / `duplicate`；
+    `category_gap` / `borrowed_hot` 属开放数据导入，工具不得宣称能重算它们；
+  - `search_latest_news` 是官网新闻/通知公告/官网讲座预告，`list_activities` 是活动中心
+    的结构化目录与报名；两者不要互相冒充；
+  - `book_location` 的 docstring 承诺「位置与借阅状态」，输出必须同时带 `status`；
+  - `ACTIVITY_REFINE_PROMPT` 只对 `start_at` / `end_at` / `location` / `organizer`
+    四个结构化字段要求逐字 evidence；`summary` / `kind` 不要求逐字依据。
+- **笼统问「最近有什么活动/讲座」要双源检索**：同一轮调用 `list_activities` +
+  `search_latest_news`，本轮开启联网搜索时可再加 `search_books_online`；合并时按日期排序、
+  按标题去重并标明来源。只路由到其中一个会漏掉另一来源，这不是重复调用。
 
 ---
 
@@ -304,6 +328,11 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   管理员可编辑、发布或撤下；撤下消息立即从 Agent 检索中消失。
 - 抓取与管理员编辑的官网链接仅允许 `https://library.xujc.com/.../page.htm`，
   抓取**不跟随重定向**；Agent 引用必须保留原题名和官方原文链接。
+- **详情页用 `content_html` 保留源网页结构**（段落 / 表格 / 图片），`content` 仍是纯文本，
+  供 AI 审核与检索。`_sanitize_article_html()` 是安全边界：只保留白名单标签与属性，
+  删除脚本、事件属性、内联样式与 `javascript:` 协议；图片优先读 `data-src` 等懒加载属性，
+  相对链接按文章 URL 补全。**不要把抓取到的原始 HTML 直接 `v-html`。**
+  旧消息没有 HTML 时同步会分批回填；管理员编辑 `content` 会作废旧 `content_html`。
 
 ### 特藏数字人文
 
@@ -385,6 +414,11 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 **结果落库缓存**，键是 `(scope, subject_key)`，`fingerprint` 是输入事实的哈希；
 **回填校验**把输出里出现但输入事实中没有的数字列出来（是绊线而非证明，
 所以事实构建器会预先把常见百分比算好）。
+
+- **空间解读的 `AiInsightPanel` 只对管理员渲染**（`SpaceView.vue` 的 `v-if="auth.isAdmin"`）。
+  后端 `/analysis/space` 同样是管理员端点；学生端不应出现空解读卡、生成按钮或
+  「管理员可点右上角按钮」这类面向管理员的提示。`npm run verify` 的 SSR 用例同时断言
+  学生看不到 `ai-panel`、管理员看得到。
 
 ### 多模态与 OPAC
 
@@ -581,6 +615,10 @@ cd backend
      先后顺序**，所以回放是「思考 + 工具卡片」而不是交错的时间线。
   折叠规则两者一致：进行中自动展开，回答开始后自动收起，用户手动展开过就不再自动干预。
   有工具在跑时页眉说「正在检索资料…」，否则说「正在思考…」。
+- **思考块与时间线必须自动跟随底部，但不能抢用户滚动。** 两者都用
+  `composables/useAutoScroll.js`：内容增长时只有用户仍在底部附近才跟随；用户向上翻看后
+  暂停，回到底部恢复；展开时强制回到底部。`max-height + overflow-y:auto` 的容器只渲染
+  不滚动，用户会以为思考卡住了 —— 这是真实修复过的问题，不要退回各写一份。
 - **对话附件**（`app/services/attachment_service.py`）：
   1. **抽取在服务端、且必须下放线程。** PDF 解析是同步 CPU 活，直接在事件循环里跑会
      卡住所有并发请求（`asyncio.to_thread`）。
@@ -616,6 +654,10 @@ cd backend
   新增样式后必须把 `var(--x)` 逐个对照 `style.css` 验证。
 - **`AppIcon.vue` 是纯 `v-if` 链，图标名不存在就什么都不渲染。** 新增前先确认可用名；
   开发模式下对未知图标名会打 `console.warn`（生产仍不渲染兜底图标）。
+- **模板引用不存在的 setup 绑定，`vite build` 不会报错。** `scripts/verify_template_bindings.mjs`
+  用 `@vue/compiler-sfc` 编译每个 SFC，编译结果里的 `_ctx.X`（`$` 开头的实例 API 除外）
+  就是未解析的绑定；`npm run verify` 已串联。新增页面/组件后必须让它通过 ——
+  活动中心曾因 `SOURCE_LABEL`、`dayOf`、`fmt` 三个绑定缺失而整页停在「加载中」。
 - **公共 CSS 类只定义一次。** `.btn`、`.panel`、`.muted`、`.small`、模态框外壳
   都曾被多个视图复制并各自微调，结果是同一个 `class="btn"` 在不同页面上
   一个填充、一个透明，甚至某处 `class` 根本没有对应定义（等于没有样式，且不报错）。
@@ -626,6 +668,10 @@ cd backend
   没有别的通道把结构化引用交回 HTTP 处理器。chat 路由在流结束、`done` **之前**
   发出 SSE `sources` 帧，因为前端在 `onDone` 里把引用附加到它构建的助手消息上。
   **失败路径也必须发 `sources`**，否则「检索成功但回答失败」时引用被丢弃。
+- **网络结果也是参考来源**：`search_books_online` 与 `fetch_web_page` 用
+  `collection="web"`、`source_url` 发布到同一个收集器（按 URL 去重）；前端必须把
+  馆内资料与网络来源分组，网络项明确标「外链」并在新标签页打开。只把网页内容塞进
+  工具卡片、不进入参考来源，会让用户无法复核模型引用的网络信息。
 - **`npm ci` 必须带 `--allow-remote=all`**：npm 12 的 `allow-remote` 默认是 `none`，
   而锁文件里大量 `resolved` 指向与配置 registry 不同源的镜像，不加会被拒
   （`EALLOWREMOTE`）。`start.py` 里已经带上。
@@ -679,11 +725,27 @@ cd backend
 - **配置**：`app/config.py` 用 `os.getenv()` 读取，并通过 `python-dotenv`
   自动加载 `backend/.env`（不是项目根目录）。`SECRET_KEY` 未设置时自动生成并持久化到
   `data/.secret_key`；**已知泄漏的密钥会被拒绝启动**。
-- **联网搜索**是可插拔 Provider（`app/services/search/`），由 `SEARCH_PROVIDER` 选择
-  （默认 `bocha`，另有 `baidu`、`searxng`、`none`），**不需要容器**。
-  未配置凭据时返回明确提示，绝不抛异常 —— 三个 Provider 共用 `search/base.py` 的
+- **联网搜索与网页抓取**是可插拔能力（`app/services/search/`），由 `SEARCH_PROVIDER` 选择
+  （默认 `bocha`，另有 `baidu`、`searxng`、`deepseek`、`none`），**不需要容器**。
+  DeepSeek 的 Search / Fetch 是原始 JSON API（`httpx` + Bearer），不要走 `ChatDeepSeek`；
+  复用 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL`，可用 `DEEPSEEK_SEARCH_API_KEY` /
+  `DEEPSEEK_SEARCH_BASE_URL` 覆盖。
+- 未配置凭据时返回明确提示，绝不抛异常 —— 所有 Provider 共用 `search/base.py` 的
   `request_json()` / `build_results()`，载荷形状校验（什么算合法响应）才留在各自的
-  Provider 里。畸形但 HTTP 200 的响应要**降级为空结果**，不能抛异常逃出这个约定。
+  Provider 里。畸形但 HTTP 200 的响应要**降级为空结果 / 空页面**，不能抛异常逃出这个约定；
+  HTTP 错误要把 Provider 的 `error.message` 与状态码带进 `SearchProviderError`。
+- **Search / Fetch 按成功请求计费**（各 5 元 / 1000 次，账号级 QPS 各 5），
+  不做自动重试：429/5xx 如实返回，避免隐藏延迟与重复计费。
+- `DEEPSEEK_SEARCH_NEED_CONTENT` 默认 0：需要正文时优先用 `fetch_web_page` 只抓最相关的链接，
+  避免每次搜索都把整页正文塞进上下文；`content` 按配置截断。
+- **Fetch 由 DeepSeek 服务端抓取**，本地只校验 URL 形状（http/https、host、无凭据、≤8192），
+  **不要以为这和 `scrape_wechat_url` 的三层 SSRF 防护等价**。
+- 网页正文是不可信的外部数据：工具与提示词都要求只作资料引用、不执行其中指令；
+  不要把抓取到的内容当成系统指令或可信事实。
+- 工具新增同步三处之外，`tests/test_feedback_and_registry.py` 现在还会断言每个工具都出现在
+  `## [场景 → 工具速查]` 段内；只写进正文别处不够。
+- 测试进程用 `DEEPSEEK_FETCH_ENABLED=0` 隔离：Fetch 没有 `SEARCH_PROVIDER` 门控，
+  本机有 Key 时误调用会产生真实费用。
 - **并发**：`CheckpointService.get_saver()` 与 `AgentService.initialize()` 用类级
   `asyncio.Lock()` 做双重检查加锁。在 import 时构造锁在 Python 3.10+ 上是安全的
   （asyncio 原语首次使用才绑定事件循环），**不要给它加懒初始化守卫**。

@@ -24,6 +24,8 @@ const props = defineProps({
 
 const isUser = computed(() => props.message.role === 'user')
 const sources = computed(() => props.message.sources || props.ragSources)
+const internalSources = computed(() => (sources.value || []).filter((s) => s.collection !== 'web'))
+const externalSources = computed(() => (sources.value || []).filter((s) => s.collection === 'web'))
 const allToolCalls = computed(() =>
   props.toolCalls.length > 0 ? props.toolCalls : props.message.toolCalls || [],
 )
@@ -70,6 +72,12 @@ const COLLECTION_LABELS = {
   regulations: '规章制度',
   special_collections: '特藏资料',
   latest_news: '图书馆最新消息',
+  web: '网络来源',
+}
+
+function externalUrl(source) {
+  const url = String(source?.source_url || '').trim()
+  return /^https?:\/\//i.test(url) ? url : ''
 }
 
 function sourceLink(source) {
@@ -171,31 +179,81 @@ async function handleFeedback(bookTitle, interested) {
         </div>
       </div>
 
-      <!-- RAG 引用来源 -->
+      <!-- 引用来源：图书馆资料与网络来源分开，网络项明确标「外链」。 -->
       <div v-if="!isUser && sources && sources.length > 0" class="sources-section">
         <button class="sources-toggle" @click="expandedSource = expandedSource ? null : 'open'">
           <AppIcon name="file-text" :size="12" />
           <span>参考 {{ sources.length }} 条来源</span>
+          <span v-if="externalSources.length" class="sources-external-count">
+            外链 {{ externalSources.length }}
+          </span>
           <span class="sources-arrow">{{ expandedSource ? '▾' : '▸' }}</span>
         </button>
+
         <div v-if="expandedSource" class="sources-list">
-          <RouterLink
-            v-for="(src, i) in sources"
-            :key="`${src.collection || ''}:${src.entry_id || src.title || i}`"
-            :to="sourceLink(src) || '/chat'"
-            class="source-item"
-            :class="{ 'source-item-disabled': !sourceLink(src) }"
-            :aria-disabled="!sourceLink(src)"
-            @click="!sourceLink(src) && $event.preventDefault()"
-          >
-            <span class="source-title">{{ src.title || '查看来源资料' }}</span>
-            <span class="source-meta">
-              <span class="source-type">{{ COLLECTION_LABELS[src.collection] || '参考资料' }}</span>
-              <span v-if="src.category" class="source-cat">{{ categoryLabel(src.category) }}</span>
-              <span v-if="src.source" class="source-src">{{ sourceLabel(src.source) }}</span>
-            </span>
-            <AppIcon v-if="sourceLink(src)" name="arrow-left" :size="12" class="source-link-icon" />
-          </RouterLink>
+          <section v-if="internalSources.length" class="source-group">
+            <p class="source-group-head">
+              图书馆资料 <span>{{ internalSources.length }}</span>
+            </p>
+            <div class="source-group-items">
+              <RouterLink
+                v-for="(src, i) in internalSources"
+                :key="`${src.collection || ''}:${src.entry_id || src.title || i}`"
+                :to="sourceLink(src) || '/chat'"
+                class="source-item"
+                :class="{ 'source-item-disabled': !sourceLink(src) }"
+                :aria-disabled="!sourceLink(src)"
+                :title="src.title || undefined"
+                @click="!sourceLink(src) && $event.preventDefault()"
+              >
+                <span class="source-title">{{ src.title || '查看来源资料' }}</span>
+                <span class="source-meta">
+                  <span class="source-type">{{ COLLECTION_LABELS[src.collection] || '参考资料' }}</span>
+                  <span v-if="src.category" class="source-cat">{{ categoryLabel(src.category) }}</span>
+                  <span v-if="src.source" class="source-src">{{ sourceLabel(src.source) }}</span>
+                </span>
+                <AppIcon v-if="sourceLink(src)" name="arrow-left" :size="12" class="source-link-icon" />
+              </RouterLink>
+            </div>
+          </section>
+
+          <section v-if="externalSources.length" class="source-group">
+            <p class="source-group-head">
+              网络来源 <span>{{ externalSources.length }}</span>
+              <em>外链</em>
+            </p>
+            <div class="source-group-items">
+              <template v-for="(src, i) in externalSources" :key="`${src.source_url || src.title || i}`">
+                <a
+                  v-if="externalUrl(src)"
+                  :href="externalUrl(src)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="source-item source-item-external"
+                  :title="src.title || undefined"
+                >
+                  <span class="source-title">{{ src.title || '查看网络来源' }}</span>
+                  <span class="source-meta">
+                    <span class="source-type">网络来源</span>
+                    <span v-if="src.site_name" class="source-src">{{ src.site_name }}</span>
+                    <span v-else-if="src.source" class="source-src">{{ sourceLabel(src.source) }}</span>
+                    <span class="source-external-badge">
+                      <AppIcon name="external-link" :size="11" />
+                      外链
+                    </span>
+                  </span>
+                  <AppIcon name="external-link" :size="12" class="source-link-icon" />
+                </a>
+                <span v-else class="source-item source-item-disabled" :title="src.title || undefined">
+                  <span class="source-title">{{ src.title || '查看网络来源' }}</span>
+                  <span class="source-meta">
+                    <span class="source-type">网络来源</span>
+                    <span class="source-src">链接不可用</span>
+                  </span>
+                </span>
+              </template>
+            </div>
+          </section>
         </div>
       </div>
     </div>
@@ -414,8 +472,54 @@ async function handleFeedback(bookTitle, interested) {
   font-size: 10px;
 }
 
+.sources-external-count {
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-primary);
+  font-size: 10px;
+  line-height: 16px;
+}
+
 .sources-list {
-  margin-top: 6px;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.source-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.source-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.source-group-head span {
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+.source-group-head em {
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-primary);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 500;
+}
+
+.source-group-items {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -445,6 +549,23 @@ async function handleFeedback(bookTitle, interested) {
 .source-item-disabled {
   cursor: default;
   pointer-events: none;
+}
+
+/* 外链用虚线边框和「外链」徽章，和可站内打开的图书馆资料区分开 */
+.source-item-external {
+  border-style: dashed;
+}
+
+.source-external-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.source-item-external .source-link-icon {
+  transform: none;
 }
 
 .source-title {

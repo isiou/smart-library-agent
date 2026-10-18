@@ -21,22 +21,28 @@ _KIND_LABELS = {
     "purchase": "采购建议",
     "idle": "闲置盘点",
     "duplicate": "编目重复",
-    "category_gap": "结构性缺口",
 }
 
 
 @tool
 async def collection_insights(kind: str = "") -> str:
-    """用途：依据馆藏与借阅数据分析采购建议、闲置、重复编目和类别缺口。
+    """用途：依据馆藏与借阅数据分析采购建议、闲置和重复编目。
     适用场景：馆员咨询馆藏运营，或读者询问馆藏结构与资源缺口时调用。
-    参数：kind 可选限定 purchase（采购）、idle（闲置）、duplicate（重复）或 category_gap（结构缺口）。
-    边界：仅依据现有馆藏和借阅记录，不代表馆内阅览、破损或丢失情况。
+    参数：kind 可选限定 purchase（采购）、idle（闲置）或 duplicate（重复）。
+    边界：需要登录；仅依据现有馆藏和借阅记录，不代表馆内阅览、破损或丢失情况。
+         分类缺口（category_gap）与热门题名（borrowed_hot）由开放数据导入生成，
+         不在本工具的重算范围内；需要时请查看「馆藏分析」页面。
     """
     uid = current_user_id.get()
     if uid is None:
         return "馆藏分析需要登录后使用。"
 
     want = (kind or "").strip().lower()
+    if want and want not in _KIND_LABELS:
+        return (
+            "kind 参数无效，可选 purchase、idle 或 duplicate；"
+            "分类缺口与热门题名由开放数据导入生成，请查看「馆藏分析」页面。"
+        )
 
     try:
         async with async_session() as session:

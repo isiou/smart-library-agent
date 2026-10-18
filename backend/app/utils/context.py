@@ -32,13 +32,17 @@ class SourcesCollector:
         一轮里 Agent 可能多次调用检索工具，而用户应该只看到一份编号连续的清单。
         """
         for source in sources:
-            key = (
-                source.get("collection"),
-                source.get("entry_id"),
-                source.get("source"),
-                source.get("category"),
-                source.get("title"),
-            )
+            if source.get("collection") == "web":
+                # 网络来源按 URL 去重：同一页面的搜索结果与抓取结果标题可能不同。
+                key = ("web", source.get("source_url") or source.get("title"))
+            else:
+                key = (
+                    source.get("collection"),
+                    source.get("entry_id"),
+                    source.get("source"),
+                    source.get("category"),
+                    source.get("title"),
+                )
             if key in self._seen:
                 continue
             self._seen.add(key)

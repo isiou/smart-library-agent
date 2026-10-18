@@ -10,7 +10,7 @@ from datetime import datetime
 from urllib.parse import urljoin, urlparse
 
 import httpx
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,12 +29,188 @@ _sync_lock = asyncio.Lock()
 _DATE_RE = re.compile(r"20\d{2}[-./年]\s*\d{1,2}[-./月]\s*\d{1,2}日?")
 _CONTENT_SELECTORS = (".wp_articlecontent", "#wp_content_w", ".article-content", "article")
 _MAX_CONTENT = 20000
+_MAX_HTML = 200000
+# 旧消息没有 content_html 时，每次同步最多回填这么多篇，避免把源站压垮。
+_BACKFILL_LIMIT = 10
+
+# 详情页要保留源网页的段落、表格与图片；其余标签/属性一律剥离。
+# 这里不是通用 HTML 清洗器的替代品，只覆盖官网正文用到的结构。
+_ALLOWED_HTML_TAGS = frozenset(
+    {
+        "a",
+        "b",
+        "blockquote",
+        "br",
+        "caption",
+        "code",
+        "col",
+        "colgroup",
+        "dd",
+        "div",
+        "dl",
+        "dt",
+        "em",
+        "figcaption",
+        "figure",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "hr",
+        "i",
+        "img",
+        "li",
+        "mark",
+        "ol",
+        "p",
+        "pre",
+        "s",
+        "small",
+        "span",
+        "strong",
+        "sub",
+        "sup",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "u",
+        "ul",
+    }
+)
+_DROP_HTML_TAGS = frozenset(
+    {
+        "audio",
+        "base",
+        "button",
+        "canvas",
+        "embed",
+        "form",
+        "iframe",
+        "input",
+        "link",
+        "meta",
+        "noscript",
+        "object",
+        "script",
+        "select",
+        "style",
+        "svg",
+        "textarea",
+        "video",
+    }
+)
+_LAZY_IMG_ATTRS = ("data-src", "data-original", "data-lazy-src", "data-url")
+_TABLE_ATTRS = frozenset({"align", "border", "cellpadding", "cellspacing", "width"})
+_CELL_ATTRS = frozenset({"align", "colspan", "height", "rowspan", "scope", "valign", "width"})
 
 
 def _clean_text(node) -> str:
     for el in node.select("script, style, iframe, noscript, .share, .print, .ewm"):
         el.decompose()
     return re.sub(r"\n{3,}", "\n\n", node.get_text("\n", strip=True)).strip()
+
+
+def _attr_text(value) -> str:
+    if isinstance(value, (list, tuple)):
+        return " ".join(str(item) for item in value)
+    return str(value or "")
+
+
+def _absolute_url(value, base_url: str) -> str:
+    """只接受可展示的 http(s) 地址；相对地址按文章 URL 补全。"""
+    text = _attr_text(value).strip()
+    if not text or text.startswith(("#", "data:", "javascript:")):
+        return ""
+    candidate = urljoin(base_url, text)
+    parsed = urlparse(candidate)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return candidate
+
+
+def _first_srcset_url(value) -> str:
+    for part in _attr_text(value).split(","):
+        candidate = part.strip().split(" ")[0]
+        if candidate:
+            return candidate
+    return ""
+
+
+def _sanitize_article_html(raw_html: str, base_url: str) -> str:
+    """把官网正文转成**可安全 v-html 渲染**的结构化 HTML。
+
+    保留 `p` / 标题 / 列表 / `table` / `img` / 链接；删除脚本、事件属性、
+    内联样式与站外协议。图片优先读 `data-src` 等懒加载属性，否则官网页面的
+    占位图会把真实图片全部替换掉。链接和图片的相对地址按文章 URL 补全。
+    """
+    soup = BeautifulSoup((raw_html or "")[: _MAX_HTML * 2], "html.parser")
+    for comment in soup.find_all(string=lambda text: isinstance(text, Comment)):
+        comment.extract()
+
+    for tag in list(soup.find_all(True)):
+        if tag.parent is None:
+            continue
+        name = tag.name.lower()
+        if name in _DROP_HTML_TAGS:
+            tag.decompose()
+            continue
+        if name not in _ALLOWED_HTML_TAGS:
+            tag.unwrap()
+            continue
+
+        if name == "img":
+            candidates = [tag.get(attr) for attr in _LAZY_IMG_ATTRS]
+            candidates.append(tag.get("src"))
+            candidates.append(_first_srcset_url(tag.get("srcset")))
+            src = next(
+                (candidate for value in candidates if (candidate := _absolute_url(value, base_url))),
+                "",
+            )
+            if not src:
+                tag.decompose()
+                continue
+            attrs = {"src": src, "alt": _attr_text(tag.get("alt") or tag.get("title")).strip()}
+            for attr in ("width", "height", "title"):
+                value = _attr_text(tag.get(attr)).strip()
+                if value:
+                    attrs[attr] = value
+            attrs["loading"] = "lazy"
+            attrs["decoding"] = "async"
+            tag.attrs = attrs
+            continue
+
+        if name == "a":
+            href = _absolute_url(tag.get("href"), base_url)
+            attrs = {}
+            if href:
+                attrs.update({"href": href, "target": "_blank", "rel": "noopener noreferrer"})
+            title = _attr_text(tag.get("title")).strip()
+            if title:
+                attrs["title"] = title
+            tag.attrs = attrs
+            continue
+
+        if name in {"td", "th"}:
+            keep = _CELL_ATTRS
+        elif name == "table":
+            keep = _TABLE_ATTRS
+        elif name in {"col", "colgroup"}:
+            keep = frozenset({"align", "span", "width"})
+        else:
+            keep = frozenset({"align", "start", "type"})
+        tag.attrs = {
+            key: _attr_text(value)
+            for key, value in tag.attrs.items()
+            if key in keep and _attr_text(value).strip()
+        }
+
+    return "".join(str(child) for child in soup.contents).strip()[:_MAX_HTML]
 
 
 def _official_url(href: str, base: str) -> str | None:
@@ -93,6 +269,8 @@ async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
     )
     if article is None:
         article = soup.body or soup
+    # 先取结构化 HTML（此时 article 还没被 _clean_text 改写），再取纯文本。
+    item["content_html"] = _sanitize_article_html(str(article), item["source_url"])
     item["content"] = _clean_text(article)[:_MAX_CONTENT]
     item["summary"] = item["content"][:500] or None
     if item["published_at"] is None:
@@ -226,20 +404,41 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 listed = _dedupe_by_url(listed)
 
                 run.fetched = len(listed)
-                existing = (
-                    set(
+                existing_rows = (
+                    list(
                         (
                             await session.scalars(
-                                select(LatestNews.source_url).where(
+                                select(LatestNews).where(
                                     LatestNews.source_url.in_([i["source_url"] for i in listed])
                                 )
                             )
                         ).all()
                     )
                     if listed
-                    else set()
+                    else []
                 )
+                existing = {row.source_url for row in existing_rows}
                 fresh = [i for i in listed if i["source_url"] not in existing]
+
+                # 旧版本同步只存了纯文本；详情页要显示表格/图片，就必须补抓结构化 HTML。
+                # 每次有界回填，失败的条目会在下一次同步继续尝试。
+                for row in [r for r in existing_rows if not r.content_html][:_BACKFILL_LIMIT]:
+                    article = {
+                        "category": row.category,
+                        "title": row.title,
+                        "source_url": row.source_url,
+                        "published_at": row.published_at,
+                    }
+                    try:
+                        await _fetch_article(client, article)
+                    except Exception:
+                        logger.warning("Unable to backfill news article %s", row.source_url, exc_info=True)
+                        continue
+                    if article.get("content_html"):
+                        row.content_html = article["content_html"]
+                    if len((article.get("content") or "").strip()) >= 30:
+                        row.content = article["content"]
+                        row.summary = article.get("summary") or row.summary
                 # 正文请求有界且串行，避免把源站压垮。
                 for item in fresh:
                     try:

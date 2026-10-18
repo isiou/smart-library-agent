@@ -4,6 +4,7 @@ import * as newsApi from '../api/latestNews'
 import { extractErrorMessage } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import AppIcon from '../components/common/AppIcon.vue'
+import BaseModal from '../components/common/BaseModal.vue'
 import { categoryLabel } from '../utils/displayLabels'
 import { formatDate, formatDateTime } from '../utils/format'
 
@@ -27,6 +28,7 @@ const error = ref('')
 const notice = ref('')
 const editingId = ref(null)
 const saving = ref(false)
+const viewing = ref(null)
 const page = ref(1)
 const pageSize = 20
 const editForm = ref({})
@@ -73,6 +75,14 @@ async function sync() {
     error.value = extractErrorMessage(e, '同步失败，请检查网络或服务日志。')
   } finally {
     syncing.value = false
+  }
+}
+
+async function openDetail(item) {
+  try {
+    viewing.value = await newsApi.getLatestNews(item.id)
+  } catch (e) {
+    error.value = extractErrorMessage(e, '消息详情加载失败，请重试。')
   }
 }
 
@@ -214,9 +224,14 @@ function pageChange(next) {
           <p v-if="item.summary" class="news-summary">{{ item.summary }}</p>
           <p v-if="isAdmin && item.review_reason" class="review-note">审核说明：{{ item.review_reason }}</p>
           <footer class="card-footer">
-            <a class="original-link" :href="item.source_url" target="_blank" rel="noopener noreferrer">
-              阅读官网原文 <AppIcon name="upload-cloud" :size="14" />
-            </a>
+            <div class="footer-links">
+              <button type="button" class="read-more" @click="openDetail(item)">
+                查看全文 <AppIcon name="file-text" :size="14" />
+              </button>
+              <a class="original-link" :href="item.source_url" target="_blank" rel="noopener noreferrer">
+                阅读官网原文 <AppIcon name="upload-cloud" :size="14" />
+              </a>
+            </div>
             <div v-if="isAdmin" class="admin-actions">
               <button type="button" @click="startEdit(item)">编辑</button>
               <button
@@ -266,6 +281,27 @@ function pageChange(next) {
         </form>
       </article>
     </section>
+
+    <BaseModal v-if="viewing" :title="viewing.title" max-width="920px" @close="viewing = null">
+      <div class="article-view">
+        <p class="article-meta">
+          <span class="category-badge" :class="`category-${viewing.category}`">{{
+            categoryLabel(viewing.category)
+          }}</span>
+          <time :datetime="viewing.published_at || undefined">{{
+            formatDate(viewing.published_at, { empty: '日期未注明', style: 'long' })
+          }}</time>
+        </p>
+        <div v-if="viewing.content_html" class="article-html" v-html="viewing.content_html"></div>
+        <p v-else-if="viewing.content" class="article-plain">{{ viewing.content }}</p>
+        <p v-else class="article-empty">这篇消息暂时没有可显示的正文，请阅读官网原文。</p>
+        <footer class="article-footer">
+          <a class="original-link" :href="viewing.source_url" target="_blank" rel="noopener noreferrer">
+            阅读官网原文 <AppIcon name="upload-cloud" :size="14" />
+          </a>
+        </footer>
+      </div>
+    </BaseModal>
 
     <nav v-if="total > pageSize" class="pagination" aria-label="分页">
       <button type="button" :disabled="page <= 1" @click="pageChange(page - 1)">上一页</button>
@@ -500,6 +536,26 @@ h1 {
   padding-top: 14px;
   border-top: 1px solid var(--color-border);
 }
+.footer-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.read-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.read-more:hover {
+  text-decoration: underline;
+}
 .original-link {
   display: inline-flex;
   align-items: center;
@@ -507,6 +563,104 @@ h1 {
   color: var(--color-primary);
   font-size: var(--text-sm);
   text-decoration: none;
+}
+.article-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.article-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.article-html {
+  overflow-x: auto;
+  font-size: var(--text-sm);
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+.article-html :deep(p) {
+  margin: 0 0 12px;
+}
+.article-html :deep(h1),
+.article-html :deep(h2),
+.article-html :deep(h3),
+.article-html :deep(h4),
+.article-html :deep(h5),
+.article-html :deep(h6) {
+  margin: 18px 0 10px;
+  font-size: var(--text-lg);
+  line-height: 1.4;
+}
+.article-html :deep(ul),
+.article-html :deep(ol) {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+.article-html :deep(li) {
+  margin-bottom: 5px;
+}
+.article-html :deep(img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 14px auto;
+  border-radius: var(--radius-sm);
+}
+.article-html :deep(table) {
+  width: 100%;
+  margin: 14px 0;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.article-html :deep(th),
+.article-html :deep(td) {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+}
+.article-html :deep(th) {
+  background: var(--color-bg-subtle);
+  font-weight: 600;
+}
+.article-html :deep(a) {
+  color: var(--color-primary);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.article-html :deep(blockquote) {
+  margin: 14px 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--color-primary);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+}
+.article-html :deep(pre) {
+  padding: 10px;
+  overflow-x: auto;
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-sm);
+}
+.article-plain {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.8;
+}
+.article-empty {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+.article-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
 }
 .admin-actions,
 .edit-actions {

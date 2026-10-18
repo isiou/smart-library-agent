@@ -38,6 +38,9 @@ os.makedirs(_TEST_DATA_DIR, exist_ok=True)
 # 必须在任何地方 import app.config 之前设置，使测试不需要 DeepSeek key 也能 import 应用。
 os.environ.setdefault("LLM_PROVIDER", "ollama")
 os.environ.setdefault("SEARCH_PROVIDER", "none")
+# Fetch 没有 SEARCH_PROVIDER 门控：本机 .env 有 DEEPSEEK_API_KEY 时，
+# 若某个用例误调 fetch_web_page 就会真实调用付费 API。测试进程一律关闭。
+os.environ.setdefault("DEEPSEEK_FETCH_ENABLED", "0")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 # 文档整理 Provider 默认是 `deepseek`，最新消息的审核路径会用它。
 os.environ.setdefault("REFINE_PROVIDER", "ollama")

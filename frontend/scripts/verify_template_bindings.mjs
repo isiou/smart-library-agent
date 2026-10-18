@@ -1,0 +1,72 @@
+/**
+ * 模板绑定检查（编译期）。
+ *
+ * Vue 的 `<script setup>` 模板引用不存在的绑定（例如 `SOURCE_LABEL` / `dayOf` / `fmt`）时，
+ * `vite build` 仍然通过；只有运行时渲染到那一行才在控制台报
+ * “Property ... was accessed during render but is not defined”。如果这个分支需要接口数据，
+ * SSR 守卫也走不到 —— 活动中心就同时踩过这两次。
+ *
+ * 这里用 `@vue/compiler-sfc`（由 `vue` 依赖提供，与 vue 同版本）把每个 SFC 的模板按
+ * 真实 setup 绑定编译一遍：编译结果里剩下的 `_ctx.X` 就是“模板引用了 setup 里不存在
+ * 的东西”。`$slots`、`$emit` 等 Vue 实例 API 以 `$` 开头，显式放行。
+ */
+
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+
+function walk(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const full = path.join(dir, name)
+    return statSync(full).isDirectory() ? walk(full) : full.endsWith('.vue') ? [full] : []
+  })
+}
+
+let failed = 0
+let checked = 0
+const files = walk(path.resolve('src')).sort()
+
+for (const filename of files) {
+  const relative = path.relative(process.cwd(), filename).replaceAll('\\', '/')
+  const source = readFileSync(filename, 'utf8')
+  const { descriptor } = parse(source, { filename })
+  if (!descriptor.template || !descriptor.scriptSetup) continue
+
+  let bindings = {}
+  try {
+    bindings = compileScript(descriptor, { id: relative }).bindings
+  } catch (error) {
+    failed += 1
+    console.log(`  [XX] ${relative}: 编译 <script setup> 失败：${error.message}`)
+    continue
+  }
+
+  const template = compileTemplate({
+    source: descriptor.template.content,
+    filename: relative,
+    id: relative,
+    compilerOptions: { bindingMetadata: bindings },
+  })
+
+  if (template.errors.length) {
+    failed += 1
+    console.log(`  [XX] ${relative}: 模板编译失败：${template.errors.map(String).join('; ')}`)
+    continue
+  }
+
+  const refs = [...new Set(template.code.match(/_ctx\.[A-Za-z_$][\w$]*/g) || [])].filter(
+    (ref) => !ref.startsWith('_ctx.$'),
+  )
+  checked += 1
+  if (refs.length) {
+    failed += 1
+    console.log(`  [XX] ${relative}: 未解析的模板绑定 ${refs.join(', ')}`)
+  }
+}
+
+if (failed) {
+  console.log(`\n[XX] ${failed} 个 SFC 存在未解析的模板绑定；构建不会报错，运行时会白屏。`)
+  process.exitCode = 1
+} else {
+  console.log(`[OK] ${checked} 个 SFC 的模板标识符都能解析到 setup 绑定。`)
+}

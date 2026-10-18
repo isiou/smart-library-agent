@@ -100,6 +100,14 @@ const rendered = computed(() => {
   text-decoration: underline;
 }
 
+.markdown-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.6em 0;
+  border-radius: var(--radius-sm);
+}
+
 .markdown-body table {
   display: block;
   max-width: 100%;

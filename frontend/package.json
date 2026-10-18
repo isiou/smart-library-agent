@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "format": "prettier --write \"src/**/*.{js,vue,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{js,vue,css,json}\"",
-    "verify": "node scripts/verify_admin_entry_placement.mjs && node scripts/verify_components_render.mjs && node scripts/verify_cytoscape_selectors.mjs && node scripts/verify_graph_model.mjs && node scripts/verify_graph_render.mjs"
+    "verify": "node scripts/verify_template_bindings.mjs && node scripts/verify_admin_entry_placement.mjs && node scripts/verify_components_render.mjs && node scripts/verify_cytoscape_selectors.mjs && node scripts/verify_graph_model.mjs && node scripts/verify_graph_render.mjs"
   },
   "dependencies": {
     "axios": "^1.16.0",

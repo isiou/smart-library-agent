@@ -61,7 +61,7 @@ const server = await createServer({
 
 let failed = 0
 
-async function render(label, modulePath, props, expect, setup) {
+async function render(label, modulePath, props, expect, setup, forbid = []) {
   const errors = []
   const origError = console.error
   const origWarn = console.warn
@@ -105,16 +105,28 @@ async function render(label, modulePath, props, expect, setup) {
   // Vue 把渲染错误记在 errors 里；没抛出但也没渲染出内容同样算失败
   const vueErrors = errors.filter((e) => /Unhandled error|Cannot read|is not a function|undefined/.test(e))
   const missing = expect.filter((probe) => !html.includes(probe))
+  const present = forbid.filter((probe) => html.includes(probe))
 
-  if (vueErrors.length || missing.length) {
+  if (vueErrors.length || missing.length || present.length) {
     failed += 1
     console.log(`  FAIL ${label}（${name}）`)
     for (const e of vueErrors) console.log(`       ${e.slice(0, 160)}`)
     for (const m of missing) console.log(`       缺少预期内容: ${m}`)
+    for (const p of present) console.log(`       不应出现的内容: ${p}`)
     return
   }
 
   console.log(`  OK   ${label}（${name}，${html.length} 字符）`)
+}
+
+async function setupRole(role) {
+  return async (app) => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    app.use(pinia)
+    const { useAuthStore } = await server.ssrLoadModule('/src/stores/auth.js')
+    useAuthStore().user = { role, username: role }
+  }
 }
 
 const nodes = [
@@ -238,6 +250,25 @@ await render(
     app.use(router)
     app.use(pinia)
   },
+)
+
+// 空间使用页的 AI 解读卡只属于管理员：学生端不应渲染 `ai-panel`。
+// 这里同时覆盖「学生不显示」与「管理员显示」，避免把两组角色都测成同一个分支。
+await render(
+  '空间使用：学生不显示 AI 解读卡',
+  '/src/views/SpaceView.vue',
+  {},
+  ['space-view'],
+  await setupRole('student'),
+  ['ai-panel'],
+)
+
+await render(
+  '空间使用：管理员显示 AI 解读卡',
+  '/src/views/SpaceView.vue',
+  {},
+  ['space-view', 'ai-panel'],
+  await setupRole('admin'),
 )
 
 if (failed) {

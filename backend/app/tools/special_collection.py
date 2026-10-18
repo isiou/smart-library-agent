@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 async def special_collection_search(query: str, collection_type: str = "", top_k: int = 5) -> str:
     """用途：检索图书馆特藏，包括闽南地方文献、学人档案和语言文化资料。
     适用场景：用户询问地方文献、校史人物、闽南文化或特藏手稿、古籍、档案时调用。
-    参数：query 为检索词；collection_type 可限定类别（minnan / hongshu / language）；top_k 为返回条数，默认 5。
+    参数：query 为检索词；collection_type 可限定类别（minnan / hongshu / language / other）；top_k 为返回条数，默认 5。
     边界：本工具不检索通用服务问答或规章；回答应标明信息来自特藏。
     """
     query = (query or "").strip()

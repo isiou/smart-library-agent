@@ -70,6 +70,7 @@ class TestToolRegistry:
             "recommend_books",
             "search_knowledge_base",
             "search_books_online",
+            "fetch_web_page",
             "remember_user_preference",
             "log_recommendation_feedback",
             # Tier 1.1 阅读推广智能体
@@ -94,6 +95,24 @@ class TestToolRegistry:
         ToolRegistry.initialize_defaults()
         undocumented = [t.name for t in ToolRegistry.get_all() if t.name not in TOOL_GUIDANCE]
         assert not undocumented, f"tools missing from TOOL_GUIDANCE: {undocumented}"
+
+    def test_every_registered_tool_appears_in_the_quick_reference(self, quick_reference_section):
+        """The scenario table is what the model scans; body-only mentions are not enough."""
+        from app.prompts.chat_prompt import TOOL_GUIDANCE
+        from app.tools.registry import ToolRegistry
+
+        ToolRegistry.initialize_defaults()
+        section = quick_reference_section(TOOL_GUIDANCE)
+        missing = [t.name for t in ToolRegistry.get_all() if t.name not in section]
+        assert not missing, f"tools missing from the quick-reference table: {missing}"
+
+    def test_broad_activity_queries_use_both_sources(self, quick_reference_section):
+        """“最近有什么活动”要同时覆盖活动中心与官网消息，不能被单工具路由吞掉。"""
+        from app.prompts.chat_prompt import TOOL_GUIDANCE
+
+        section = quick_reference_section(TOOL_GUIDANCE)
+        assert "list_activities + search_latest_news" in section
+        assert "近期活动与消息的合并检索" in TOOL_GUIDANCE
 
     def test_initialize_defaults_is_idempotent(self):
         from app.tools.registry import ToolRegistry

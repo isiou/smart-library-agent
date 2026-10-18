@@ -26,7 +26,7 @@ npm ci                # 按 package-lock.json 安装（必须带 --allow-remote=
 npm run dev           # http://127.0.0.1:5173
 npm run build         # 生产构建 → dist/
 npm run preview       # 本地预览构建产物
-npm run verify        # 图谱 / Cytoscape / 组件渲染守卫（5 个脚本）
+npm run verify        # 模板绑定 / 图谱 / Cytoscape / 组件渲染守卫（6 个脚本）
 npm run format        # Prettier 格式化
 npm run format:check  # Prettier 检查
 ```
@@ -43,6 +43,7 @@ frontend/
 ├── vite.config.js                  # /api 开发代理
 ├── package.json                    # dev / build / preview / verify / format(:check)
 ├── scripts/                        # 前端守卫脚本（npm run verify 串联）
+│   ├── verify_template_bindings.mjs # 编译期检查模板是否引用了不存在的 setup 绑定
 │   ├── verify_graph_model.mjs      # 纯数据整形（budget / 聚焦 / 标签预算）
 │   ├── verify_graph_render.mjs     # 用真实参数跑 headless 布局，断言像素尺寸
 │   ├── verify_cytoscape_selectors.mjs  # 从组件源码读选择器逐条校验
@@ -230,7 +231,7 @@ frontend/
 - 会话按**今天 / 昨天 / 更早**分组；行内只放标题，删除按钮悬停或键盘聚焦才出现。
   分组标签已经说明了时间，行尾再挂一个「今天」是重复信息，还把标题挤窄了。
 - **「提问选项」与「设置项」分开放：
-  - 输入框里是**每次提问都要权衡**的三个开关：**深度思考**、**联网搜索**、**附件**。
+  - 输入框里是**每次提问都要权衡**的三个开关：**深度思考**、**联网搜索**（含网页抓取）、**附件**。
   - 页头「设置」浮层里是**设置一次就不再改**的偏好：个性化、上下文，
     另有一条去 `/memory` 的入口。
   把两类混在一起，用户每次都得多看一眼才能确认自己没点错。

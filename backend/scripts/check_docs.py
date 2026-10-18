@@ -43,6 +43,7 @@ DOCS = [
     "README.md",
     "AGENTS.md",
     "DEPLOY.md",
+    "DESIGN.md",
     "backend/README.md",
     "frontend/README.md",
     "backend/.env.example",

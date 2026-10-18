@@ -14,8 +14,9 @@ from app.utils.context import get_sources_collector
 async def search_latest_news(query: str, category: str = "") -> str:
     """检索图书馆官网最新资讯、通知公告和讲座信息。
 
-    适用场景：用户询问图书馆近期新闻、公告、讲座、报名活动或官网消息。
+    适用场景：用户询问图书馆官网的新闻、通知公告或官网发布的讲座预告。
     参数：query 为用户问题或关键词；category 可选 latest（最新资讯）、notice（通知公告）、lecture（讲座信息），默认自动综合检索。
+    边界：结构化活动目录、报名信息与往期活动请用 list_activities；本工具只查官网已发布消息。
     返回：仅包含已审核发布的官网消息，并附标题、日期及原文链接。
     """
     normalized = (query or "").strip()[:120]

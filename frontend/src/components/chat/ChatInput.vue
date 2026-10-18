@@ -117,7 +117,7 @@ async function onFileChange(event) {
             class="pill"
             type="button"
             :class="{ on: webSearch }"
-            title="允许联网搜索补充馆藏与规章之外的信息"
+            title="允许联网搜索与网页抓取补充馆藏与规章之外的信息"
             @click="webSearch = !webSearch"
           >
             <AppIcon name="search" :size="14" />

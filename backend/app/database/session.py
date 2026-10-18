@@ -140,6 +140,12 @@ async def _run_migrations(conn) -> None:
         text("CREATE INDEX IF NOT EXISTS ix_borrowing_records_book_id ON borrowing_records (book_id)")
     )
 
+    # latest_news: 官网正文的结构化 HTML。旧行没有这一列时先补空，
+    # 之后由同步流程按需回填；不回填也能退回 content 纯文本。
+    latest_news_cols = await get_column_names("latest_news")
+    if "content_html" not in latest_news_cols:
+        await conn.execute(text("ALTER TABLE latest_news ADD COLUMN content_html TEXT"))
+
     # activities: AI 整理所需的列。
     #
     # 这一组是**必须**走迁移的：`activities` 表在本轮之前就已经建出来了，

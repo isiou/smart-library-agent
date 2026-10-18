@@ -68,7 +68,7 @@ SYSTEM_PROMPT = (
     '{"title":"一句话标题","summary":"150-250 字总述",'
     '"findings":[{"point":"发现的模式或异常","evidence":"支撑它的数字"}],'
     '"actions":[{"action":"具体建议","rationale":"为什么这么建议"}]}\n'
-    "findings 给 3-5 条，actions 给 2-4 条。"
+    "findings 给 1-5 条、actions 给 0-4 条；事实不足时可以少写，绝不为了凑数编造。"
 )
 
 

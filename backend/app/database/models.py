@@ -642,6 +642,9 @@ class LatestNews(Base):
     title = Column(String(500), nullable=False)
     summary = Column(Text)
     content = Column(Text)
+    # 官网正文的结构化 HTML（表格 / 图片 / 段落）。`content` 仍是纯文本，
+    # 供 AI 审核与检索使用；详情页用本列保留源网页结构。
+    content_html = Column(Text)
     source_url = Column(String(1000), nullable=False, unique=True)
     published_at = Column(DateTime, index=True)
     status = Column(String(20), default="pending", nullable=False, index=True)

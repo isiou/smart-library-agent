@@ -30,6 +30,7 @@ class LatestNewsOut(BaseModel):
     title: str
     summary: str | None = None
     content: str | None = None
+    content_html: str | None = None
     source_url: str
     source: str = "library_official"
     published_at: datetime | None = None

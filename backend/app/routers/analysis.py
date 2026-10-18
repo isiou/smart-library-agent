@@ -34,7 +34,7 @@ def _reader_instruction(user) -> str:
     return (
         f"下面是读者「{user.full_name or user.username}」"
         f"（{user.department or '未知院系'} / {user.grade or '未知年级'}）"
-        "在本馆的借阅与偏好统计。请为他写一份阅读画像。"
+        "在本馆的借阅与偏好统计。请为这位读者本人写一份阅读画像。"
         "重点关注：阅读兴趣的集中度、借阅的时段与星期习惯、"
         "兴趣随时间的变化、归还纪律，以及可以给他的具体下一步建议。"
         "语气对读者本人说话，务实、不说教。"

@@ -26,6 +26,7 @@ const actionError = ref('')
 const actionNote = ref('')
 const busy = ref(false)
 const showResetConfirm = ref(false)
+const showClearRecommendationsConfirm = ref(false)
 
 /** 偏好标签的来源说明。后端 `user_preference_tags.source` 的取值与写入方一一对应。 */
 const SOURCE_LABEL = {
@@ -52,7 +53,36 @@ const identity = computed(() => {
   ].filter(([, v]) => v)
 })
 
-const recommendations = computed(() => profile.value?.recent_recommendations || [])
+/**
+ * 后端返回的是「推荐记录」：每条记录里有一组 `books`，不是单本书的 `book_title`。
+ * 直接按 `book_title` 取会全部落到「未记录书名」。这里把最近记录里的书目摊平、
+ * 按书名去重（最近的记录优先），让面板展示真正推荐过的书，而不是重复的记录行。
+ */
+const recommendations = computed(() => {
+  const seen = new Set()
+  const items = []
+  for (const record of profile.value?.recent_recommendations || []) {
+    const books = Array.isArray(record.books) ? record.books : []
+    const titles = books.map((book) => (typeof book === 'string' ? book : book?.title)).filter(Boolean)
+    // 兼容早期/反馈兜底记录：它们可能只有 book_title/title，没有 books。
+    if (!titles.length && (record.book_title || record.title)) {
+      titles.push(record.book_title || record.title)
+    }
+    for (const rawTitle of titles) {
+      const title = String(rawTitle).trim()
+      if (!title || seen.has(title)) continue
+      seen.add(title)
+      items.push({
+        id: `${record.created_at || ''}-${title}`,
+        title,
+        created_at: record.created_at,
+        accepted: record.accepted,
+      })
+      if (items.length >= 10) return items
+    }
+  }
+  return items
+})
 
 async function load() {
   const data = await run(() => memoryApi.getProfile())
@@ -75,6 +105,23 @@ async function rebuild() {
     await load()
   } catch (e) {
     actionError.value = e?.response?.data?.detail || e.message || '重建失败'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function confirmClearRecommendations() {
+  showClearRecommendationsConfirm.value = false
+  busy.value = true
+  actionError.value = ''
+  actionNote.value = ''
+  try {
+    const result = await memoryApi.clearRecommendations()
+    const deleted = Number(result?.deleted || 0)
+    actionNote.value = deleted ? `已清除 ${deleted} 条推荐记录。` : '没有可清除的推荐记录。'
+    await load()
+  } catch (e) {
+    actionError.value = e?.response?.data?.detail || e.message || '清除推荐记录失败'
   } finally {
     busy.value = false
   }
@@ -172,19 +219,39 @@ onMounted(load)
       </section>
 
       <section class="panel">
-        <h2>
-          最近推荐
-          <span v-if="recommendations.length" class="count">{{ recommendations.length }}</span>
-        </h2>
+        <div class="panel-head">
+          <h2>
+            最近推荐
+            <span v-if="recommendations.length" class="count">{{ recommendations.length }}</span>
+          </h2>
+          <button
+            v-if="recommendations.length"
+            type="button"
+            class="clear-records"
+            :disabled="busy"
+            @click="showClearRecommendationsConfirm = true"
+          >
+            <AppIcon name="trash2" :size="13" />
+            清除记录
+          </button>
+        </div>
         <p v-if="!recommendations.length" class="muted small">还没有推荐记录。</p>
         <ul v-else class="rec-list">
           <li v-for="(r, i) in recommendations" :key="r.id || i">
-            <span class="rec-title">{{ r.book_title || r.title || '（未记录书名）' }}</span>
+            <span class="rec-title">{{ r.title }}</span>
             <span v-if="r.created_at" class="muted small">{{ formatDate(r.created_at) }}</span>
           </li>
         </ul>
       </section>
     </template>
+
+    <ConfirmDialog
+      :show="showClearRecommendationsConfirm"
+      title="清除推荐记录"
+      message="将删除你的全部推荐与推荐反馈记录；偏好标签、对话历史和借阅记录不受影响。"
+      @confirm="confirmClearRecommendations"
+      @cancel="showClearRecommendationsConfirm = false"
+    />
 
     <ConfirmDialog
       :show="showResetConfirm"
@@ -255,6 +322,42 @@ onMounted(load)
 .error {
   background: var(--color-error-bg);
   color: var(--color-error);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.panel .panel-head h2 {
+  margin: 0;
+}
+
+.clear-records {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.clear-records:hover:not(:disabled) {
+  background: var(--color-bg-subtle);
+  color: var(--color-error);
+}
+
+.clear-records:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .panel h2 {
