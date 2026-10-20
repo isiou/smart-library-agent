@@ -2,26 +2,28 @@
 /**
  * 特藏条目详情抽展。
  *
- * ## 为什么需要它
+ * 为什么需要它
  *
  * 原页面的条目卡片是个静态 `<article>`：只显示题名/责任者/年代和 120 字摘要，
- * **没有任何点击入口**。于是学者档案里最有价值的部分 —— 完整的 `content`
+ * 没有任何点击入口。于是学者档案里最有价值的部分 —— 完整的 `content`
  * （学人档案里是全部论文列表）与抽取出的关系 —— 在界面上根本看不到。
  * 后端其实早就提供了 `GET /{id}` 与 `GET /{id}/triples`，只是没人调用。
  *
- * ## 展示顺序是按「读者想知道什么」排的
+ * 展示顺序是按「读者想知道什么」排的
  *
- * 1. 标识信息（责任者/年代/载体/语种/类别）—— 一眼确认「是不是我要找的这个人」
- * 2. 关系 —— 从正文抽取的显式关系，带原文依据，可溯源
- * 3. 全文 —— 学者档案里这是全部论文列表，是本页最有价值的内容
- * 4. 来源链接与向量化状态 —— 数据从哪来、能不能被语义检索命中
+ * 1) 标识信息（责任者/年代/载体/语种/类别）—— 一眼确认「是不是我要找的这个人」
+ * 2) 关系 —— 从正文抽取的显式关系，带原文依据，可溯源
+ * 3) 全文 —— 学者档案里这是全部论文列表，是本页最有价值的内容
+ * 4) 来源链接与向量化状态 —— 数据从哪来、能不能被语义检索命中
  */
 import { ref, watch } from 'vue'
+import { extractErrorMessage } from '../../api/client'
 
 import * as api from '../../api/specialCollection'
 import AppIcon from '../common/AppIcon.vue'
 import BaseModal from '../common/BaseModal.vue'
 import { categoryLabel } from '../../utils/displayLabels'
+import { evidenceOf } from '../../utils/tripleEvidence'
 
 const props = defineProps({
   /** 要展示的条目 id；为空则不显示。 */
@@ -38,20 +40,6 @@ const showAllTriples = ref(false)
 
 function typeLabel(value) {
   return categoryLabel(value) || '特藏资料'
-}
-
-/**
- * 关系在原文中的依据。
- *
- * **两个接口用了不同的字段名，指向的其实是同一个数据库列 `source_span`**：
- *   - `GET /graph` 的边叫 `evidence`
- *   - `GET /{id}/triples` 叫 `source_span`
- * 只读其中一个，总有一处会静默不显示 —— 实测踩到过：抽展读 `evidence` 拿到的
- * 永远是 undefined，于是「依据」那一行从来没出现过（虽然 401,467 条关系 100% 有值）。
- * 这里两个都认。
- */
-function evidenceOf(triple) {
-  return triple?.source_span || triple?.evidence || ''
 }
 
 /** content 可能是很长的论文列表，按行渲染成列表比一大段文字好读。 */
@@ -80,7 +68,7 @@ async function load(id) {
     triples.value = Array.isArray(rels) ? rels : []
     contentLines.value = splitContent(detail?.content)
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '加载详情失败'
+    error.value = extractErrorMessage(e, '加载详情失败')
     item.value = null
   } finally {
     loading.value = false
@@ -97,7 +85,7 @@ const VISIBLE_TRIPLES = 12
     <template #header>
       <header class="drawer-head">
         <h3>{{ item?.title || '加载中…' }}</h3>
-        <button class="icon-btn" title="关闭" @click="emit('close')">
+        <button class="icon-btn" type="button" title="关闭" aria-label="关闭" @click="emit('close')">
           <AppIcon name="x" :size="16" />
         </button>
       </header>
@@ -108,10 +96,10 @@ const VISIBLE_TRIPLES = 12
 
     <div v-else-if="item" class="drawer-body">
       <div class="badges">
-        <span class="badge">{{ typeLabel(item.collection_type) }}</span>
-        <span v-if="item.status" class="badge">{{ item.status }}</span>
-        <span v-if="item.is_vectorized" class="badge ok">已索引</span>
-        <span v-else class="badge warn">未索引（语义检索命中不到）</span>
+        <span class="idd-badge">{{ typeLabel(item.collection_type) }}</span>
+        <span v-if="item.status" class="idd-badge">{{ item.status }}</span>
+        <span v-if="item.is_vectorized" class="idd-badge ok">已索引</span>
+        <span v-else class="idd-badge warn">未索引（语义检索命中不到）</span>
       </div>
 
       <!-- 1) 标识信息 -->
@@ -234,7 +222,13 @@ const VISIBLE_TRIPLES = 12
   gap: 6px;
   margin-bottom: var(--space-3);
 }
-.badge {
+/* 抽屉里的小片是「描边 + 按状态换描边色」，与共享的 `.badge`（语义色实心胶囊）
+   形状不同，所以另起页面内的名字。`display` / `align-items` / `font-weight`
+   原先是从共享那条继承来的，改名后拿不到了，必须自己补齐以保持原有外观。 */
+.idd-badge {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 500;
   font-size: 11.5px;
   padding: 2px 9px;
   border-radius: 10px;
@@ -242,11 +236,11 @@ const VISIBLE_TRIPLES = 12
   border: 1px solid var(--color-border-light);
   color: var(--color-text-secondary);
 }
-.badge.ok {
+.idd-badge.ok {
   color: var(--color-success);
   border-color: var(--color-success);
 }
-.badge.warn {
+.idd-badge.warn {
   color: var(--color-warning);
   border-color: var(--color-warning);
 }

@@ -32,6 +32,7 @@ SEPARATORS = [
 
 
 def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = DEFAULT_CHUNK_OVERLAP):
+    """按 `SEPARATORS` 构造递归分块器。"""
     return RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
@@ -42,6 +43,7 @@ def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = D
 
 
 def chunk_text(text: str, chunk_size: int | None = None, chunk_overlap: int | None = None) -> list[str]:
+    """切分文本；不传尺寸参数时用配置的默认值。"""
     kwargs = {}
     if chunk_size is not None:
         kwargs["chunk_size"] = chunk_size

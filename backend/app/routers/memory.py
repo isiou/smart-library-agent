@@ -1,10 +1,7 @@
-"""记忆端点：短期/持久上下文、读者画像、推荐反馈与记忆重置。"""
-
-import json
+"""记忆端点：读者画像、推荐反馈、记忆清除与按借阅重建。"""
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
@@ -12,13 +9,10 @@ from app.database.models import (
     BorrowingRecord,
     RecommendationRecord,
     User,
-    UserMemoryEntry,
     UserPreferenceTag,
 )
 from app.database.session import get_session
 from app.schemas.memory import (
-    ContextResponse,
-    ContextUpdateRequest,
     ProfileResponse,
     RecommendationFeedbackRequest,
 )
@@ -29,150 +23,6 @@ from app.utils.auth import get_current_user
 
 
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
-
-# `data` 是无类型 dict，曾经被原样合并，于是任何登录用户都能在一个请求里塞进任意大的
-# 数据块。
-MAX_CONTEXT_BYTES = 32 * 1024
-
-
-@router.post("/context/clear")
-async def clear_short_term_context(
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-):
-    """清除当前短期上下文（重置会话级别的临时记忆）。"""
-    await session.execute(
-        delete(UserMemoryEntry).where(
-            UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/short_term",
-        )
-    )
-    await session.commit()
-    return {"status": "cleared", "context_type": "short_term"}
-
-
-@router.post("/context/persist")
-async def persist_context(
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-):
-    """将短期上下文升级为持久上下文（跨会话保留）。"""
-    result = await session.execute(
-        select(UserMemoryEntry).where(
-            UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/short_term",
-        )
-    )
-    st_entry = result.scalar_one_or_none()
-    if not st_entry:
-        raise HTTPException(status_code=404, detail="No short-term context to persist")
-
-    # 合并进持久上下文：同名 key 由短期上下文覆盖，而不是整体替换。
-    result = await session.execute(
-        select(UserMemoryEntry).where(
-            UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/persistent",
-        )
-    )
-    p_entry = result.scalar_one_or_none()
-    if p_entry:
-        existing = dict(p_entry.value or {})
-        if isinstance(st_entry.value, dict):
-            existing.update(st_entry.value)
-        p_entry.value = existing
-    else:
-        session.add(
-            UserMemoryEntry(
-                user_id=current_user.id,
-                namespace=f"users/{current_user.id}/context/persistent",
-                key="context",
-                value=st_entry.value or {},
-            )
-        )
-
-    await session.delete(st_entry)
-    await session.commit()
-    return {"status": "persisted"}
-
-
-@router.get("/context", response_model=ContextResponse)
-async def get_context(
-    context_type: str = "persistent",
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-):
-    """获取用户指定类型的上下文。context_type: persistent 或 short_term"""
-    if context_type not in ("persistent", "short_term"):
-        raise HTTPException(status_code=400, detail="context_type must be 'persistent' or 'short_term'")
-    result = await session.execute(
-        select(UserMemoryEntry).where(
-            UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == f"users/{current_user.id}/context/{context_type}",
-        )
-    )
-    entry = result.scalar_one_or_none()
-    return ContextResponse(
-        context_type=context_type,
-        data=entry.value if entry else {},
-    )
-
-
-@router.post("/context")
-async def update_context(
-    body: ContextUpdateRequest,
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-):
-    """创建或更新用户上下文。"""
-    if body.context_type not in ("persistent", "short_term"):
-        raise HTTPException(status_code=400, detail="context_type must be 'persistent' or 'short_term'")
-    if len(json.dumps(body.data, ensure_ascii=False)) > MAX_CONTEXT_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"上下文过大（上限 {MAX_CONTEXT_BYTES} 字节）",
-        )
-
-    namespace = f"users/{current_user.id}/context/{body.context_type}"
-    result = await session.execute(
-        select(UserMemoryEntry).where(
-            UserMemoryEntry.user_id == current_user.id,
-            UserMemoryEntry.namespace == namespace,
-        )
-    )
-    entry = result.scalar_one_or_none()
-    if entry:
-        existing = dict(entry.value or {})
-        existing.update(body.data)
-        entry.value = existing
-    else:
-        session.add(
-            UserMemoryEntry(
-                user_id=current_user.id,
-                namespace=namespace,
-                key="context",
-                value=body.data,
-            )
-        )
-    try:
-        await session.commit()
-    except IntegrityError as exc:
-        # 两个并发请求都读到「没有行」并各自插入，输的那个撞上 uq_user_memory_ns_key
-        # 变成未处理的 500。这里改成对赢家创建的那行做一次更新重试。
-        await session.rollback()
-        result = await session.execute(
-            select(UserMemoryEntry).where(
-                UserMemoryEntry.user_id == current_user.id,
-                UserMemoryEntry.namespace == namespace,
-            )
-        )
-        entry = result.scalar_one_or_none()
-        if entry is None:
-            raise HTTPException(status_code=409, detail="Concurrent update, please retry") from exc
-        existing = dict(entry.value or {})
-        existing.update(body.data)
-        entry.value = existing
-        await session.commit()
-    return {"status": "updated"}
 
 
 @router.get("/profile", response_model=ProfileResponse)
@@ -295,7 +145,7 @@ async def rebuild_memory(
 ):
     """按借阅记录重建「由借阅派生」的偏好标签。
 
-    **只替换 `borrowing` 来源**：`chat`（对话记忆工具）与 `feedback`（推荐反馈）
+    只替换 `borrowing` 来源：`chat`（对话记忆工具）与 `feedback`（推荐反馈）
     是用户直接表达的信号，一次重算不该把它们抹掉。
     """
     return await rebuild_borrowing_tags(session, current_user.id)

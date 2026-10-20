@@ -1,3 +1,5 @@
+"""最新消息列表、详情、编辑与同步运行状态的接口模型。"""
+
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
@@ -7,7 +9,7 @@ def _zero_if_none(value):
     """把计数列里的 NULL 当成 0。
 
     `LatestNewsSyncRun` 的五个计数列是 `Column(Integer, default=0)` —— 那个默认值
-    只在 INSERT 时由 ORM 补上，**列本身允许 NULL**（建表语句里就是 `INTEGER`，
+    只在 INSERT 时由 ORM 补上，列本身允许 NULL（建表语句里就是 `INTEGER`，
     没有 NOT NULL）。所以任何绕过 ORM 默认值的写入（手工 SQL、将来加列时忘了默认值）
     都会留下 NULL，而 `published: int = 0` 会直接拒绝它：
 
@@ -15,7 +17,7 @@ def _zero_if_none(value):
 
     症状是 `/admin/status` 500，而列表接口照常 —— 又是一次「只有一个接口坏」。
 
-    **不改成 `int | None`**：前端拿计数是要做算术和展示的，null 会到处传下去。
+    不改成 `int | None`：前端拿计数是要做算术和展示的，null 会到处传下去。
     也不给列加 NOT NULL：SQLite 不支持 ALTER COLUMN，那要重建整张表。
     在这里归一成 0 代价最小，而且语义上是对的 —— 「不知道发布了多少」就当作 0。
     """
@@ -75,7 +77,7 @@ class LatestNewsUpdate(BaseModel):
 class LatestNewsSyncOut(BaseModel):
     """一次同步运行的结果。
 
-    **`from_attributes` 不能漏。** 这个模型是拿 SQLAlchemy 的 `LatestNewsSyncRun`
+    `from_attributes` 不能漏：这个模型是拿 SQLAlchemy 的 `LatestNewsSyncRun`
     直接 `model_validate()` 出来的，没有这一行 pydantic 会拒绝 ORM 对象：
 
         ValidationError: Input should be a valid dictionary or instance of
@@ -101,7 +103,7 @@ class LatestNewsSyncOut(BaseModel):
     pending: int = 0
     error: str | None = None
 
-    # **必须 `mode="before"`。** 默认是 `after`（类型校验之后），而 `None` 在类型校验
+    # 必须 `mode="before"`：默认是 `after`（类型校验之后），而 `None` 在类型校验
     # 那一步就被拒了，校验器根本轮不到执行 —— 加上去也照样 500。
     _coerce_counts = field_validator("fetched", "added", "published", "rejected", "pending", mode="before")(
         _zero_if_none

@@ -1,3 +1,27 @@
+<script>
+/**
+ * 模块级状态：弹窗可以叠着开（抽展之上再弹确认框），Esc 与 Tab 只归最上面那一层管。
+ * 放在普通 `<script>` 块里而不是 `<script setup>`，因为后者每个实例都会跑一遍。
+ */
+const openModals = []
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+
+/** 隐藏元素调 `focus()` 是静默失败，所以要先把它们筛掉。 */
+function focusableWithin(root) {
+  return Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+    (el) => el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0,
+  )
+}
+</script>
+
 <script setup>
 /**
  * 弹窗外壳（Teleport 到 body）。
@@ -7,10 +31,14 @@
  * 两者同时出现就会互相盖住。这里复用 style.css 里已有的 `.modal-overlay`
  * （z-index 1000、`--overlay-bg`、模糊遮罩），不另立一套。
  *
+ * 无障碍语义也只在这里实现一次：`role="dialog"` + `aria-modal`、打开时把焦点移进面板、
+ * Tab 在面板内循环、关闭后把焦点还给打开它的那个元素。各调用点自己写一份的话，
+ * 一定会有人漏掉 —— 之前就是这样。
+ *
  * 关闭方式只有两种：点遮罩、按 Esc。两者都发 `close` 事件交给调用方处理，
  * 组件自己不持有任何业务状态。
  */
-import { onMounted, onUnmounted } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import AppIcon from './AppIcon.vue'
 
@@ -30,12 +58,73 @@ defineProps({
 
 const emit = defineEmits(['close'])
 
+const panelRef = ref(null)
+/** 自己在 `openModals` 栈里的身份令牌：只有栈顶那个实例接管 Esc 与 Tab。 */
+const token = {}
+let restoreTarget = null
+
+/**
+ * 捕获阶段监听，并用 `stopPropagation` 吃掉 Esc。
+ *
+ * 页面级也有 Esc 处理（对话页先收设置浮层、窄屏再收侧栏），弹窗开着时那两个
+ * 不该跟着一起动。DOM 派发在「已 stopPropagation」之后不再进入后续阶段，
+ * 所以同一 `document` 上的冒泡监听收不到这次按键 —— 页面级的行为只在没有弹窗时生效。
+ */
 function onKeydown(e) {
-  if (e.key === 'Escape') emit('close')
+  if (openModals[openModals.length - 1] !== token) return
+  if (e.key === 'Escape') {
+    e.stopPropagation()
+    emit('close')
+    return
+  }
+  if (e.key !== 'Tab') return
+  const panel = panelRef.value
+  if (!panel) return
+  const items = focusableWithin(panel)
+  if (!items.length) {
+    e.preventDefault()
+    return
+  }
+  const first = items[0]
+  const last = items[items.length - 1]
+  const active = document.activeElement
+  if (!panel.contains(active)) {
+    e.preventDefault()
+    ;(e.shiftKey ? last : first).focus()
+    return
+  }
+  if (e.shiftKey && active === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault()
+    first.focus()
+  }
 }
 
-onMounted(() => document.addEventListener('keydown', onKeydown))
-onUnmounted(() => document.removeEventListener('keydown', onKeydown))
+onMounted(() => {
+  restoreTarget = document.activeElement
+  openModals.push(token)
+  document.addEventListener('keydown', onKeydown, true)
+  const panel = panelRef.value
+  if (panel) {
+    const items = focusableWithin(panel)
+    // 没有可聚焦子元素时落在面板本体上（面板带 tabindex="-1"）
+    ;(items[0] ?? panel).focus({ preventScroll: true })
+  }
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown, true)
+  const at = openModals.indexOf(token)
+  if (at >= 0) openModals.splice(at, 1)
+  const target = restoreTarget
+  restoreTarget = null
+  // 触发按钮可能已经随列表一起重渲染掉了，所以要确认它还在文档里
+  if (target && typeof target.focus === 'function' && document.contains(target)) {
+    target.focus({ preventScroll: true })
+  }
+})
 </script>
 
 <template>
@@ -46,10 +135,12 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
       @click.self="emit('close')"
     >
       <div
+        ref="panelRef"
         class="modal-panel base-panel"
         :class="{ 'base-panel--flush': flush || align === 'right', 'base-panel--right': align === 'right' }"
         role="dialog"
         aria-modal="true"
+        tabindex="-1"
         :aria-label="title || undefined"
         :style="maxWidth ? { maxWidth } : null"
       >
@@ -71,6 +162,11 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 /* 关闭按钮普遍是绝对定位的，需要一个定位上下文 */
 .base-panel {
   position: relative;
+}
+
+/* 面板本身只作为「没有可聚焦内容时」的落点与滚动容器，不该画焦点环 */
+.base-panel:focus {
+  outline: none;
 }
 
 /* 头部固定、只有正文滚动：面板自身不滚也不留白，高度上限交给内容（它自己的 max-height） */

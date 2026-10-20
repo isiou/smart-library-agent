@@ -57,11 +57,12 @@ class LibraryMemoryStore(BaseStore):
     """基于 SQLAlchemy 的 LangGraph Store，承载跨会话的长期记忆。
 
     命名空间约定：
-      ("users", "{user_id}", "profile")      -> 用户画像摘要
-      ("users", "{user_id}", "preferences")  -> 带权重的偏好标签
-      ("users", "{user_id}", "borrowing")    -> 借阅历史摘要
-      ("users", "{user_id}", "interests")    -> 从对话中抽取的兴趣
-      ("users", "{user_id}", "context")      -> 用户自行保存的持久上下文
+
+      - ("users", "{user_id}", "profile") 用户画像摘要
+      - ("users", "{user_id}", "preferences") 带权重的偏好标签
+      - ("users", "{user_id}", "borrowing") 借阅历史摘要
+      - ("users", "{user_id}", "interests") 从对话中抽取的兴趣
+      - ("users", "{user_id}", "context") 用户自行保存的持久上下文
     """
 
     async def aput(

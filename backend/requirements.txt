@@ -66,6 +66,9 @@ langchain-deepseek>=1.1.1
 # Ollama stays as a selectable provider (LLM_PROVIDER=ollama) and is the
 # embedding backend.
 langchain-ollama>=1.1.0
+# `langchain-ollama` 的真正客户端。直接列出来是因为 `tests/test_embedding_timeout.py`
+# 要构造 `ollama.Client` 验证超时确实落到 httpx 上；同时它也锁住了那个在构造时
+# 读 `NO_PROXY` 的对象（见 `app/__init__.py`）。
 ollama>=0.6.2
 #
 # Used by app/services/document_service.py for the DeepSeek refine/parse path,

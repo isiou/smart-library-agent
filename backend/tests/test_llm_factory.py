@@ -1,7 +1,7 @@
-"""Chat-model factory tests: provider selection and configuration errors.
+"""对话模型工厂的测试：Provider 选择与配置错误。
 
-These do not call any API — they only assert which client class gets built and
-that a missing key fails loudly instead of silently falling back to a local model.
+不调用任何 API —— 只断言最终构建出哪个客户端类，以及缺密钥时大声失败，
+而不是静默退回到本地模型。
 """
 
 import pytest
@@ -11,7 +11,7 @@ import app.services.llm_factory as factory
 
 @pytest.fixture(autouse=True)
 def _reset_singleton(monkeypatch):
-    """Keep the module-level LLMService singleton from leaking between tests."""
+    """把模块级的 `LLMService` 单例复位，避免状态串到下一个用例。"""
     monkeypatch.setattr(factory.LLMService, "_instance", None)
 
 
@@ -36,7 +36,7 @@ class TestDeepSeekConfig:
             factory.build_chat_model()
         message = str(exc.value)
         assert "DEEPSEEK_API_KEY" in message
-        # Must tell the user how to keep working offline.
+        # 报错里要告诉用户怎么继续离线工作。
         assert "LLM_PROVIDER=ollama" in message
 
     def test_thinking_flag_is_sent_via_extra_body(self, monkeypatch):

@@ -1,6 +1,7 @@
+/** 活动中心前端 API：目录、草稿与发布、公众号导入与 AI 整理。 */
 import client from './client'
 
-// ---- 活动中心 ----
+// 活动中心
 // 学生可读、管理员可写。读取不需要任何凭据，写入由后端 require_admin 把关。
 //
 // 关于 include_unpublished：只有管理员传它才生效 —— 后端会忽略非管理员的该参数，
@@ -66,7 +67,7 @@ export async function getWechatStatus() {
   return data
 }
 
-// ---- AI 整理 ----
+// AI 整理
 // 会真实调用 LLM（每条 8–20 秒、按条计费），所以都是显式 POST，绝不随页面加载触发。
 
 /** AI 整理单条：重排正文 + 抽取时间/地点/主办 + 回填校验依据。 */

@@ -37,7 +37,7 @@ _VALID_SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 # 拿真实会话的 UUID 当自己的会话 id。
 _GUEST_SESSION_ID = re.compile(r"^guest-[A-Za-z0-9_-]{4,58}$")
 
-#: 回放给模型的历史消息条数上限。此前每一轮都把整段会话重发，没有任何上界。
+#: 回放给模型的历史消息条数上限。没有它，每一轮都会把整段会话无界重发。
 MAX_HISTORY_MESSAGES = 40
 
 #: 单个附件的原始字节上限。抽取后的文本另有 `attachment_service.MAX_ATTACHMENT_CHARS` 上限。
@@ -47,8 +47,8 @@ MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 def _checkpoint_thread_id(session_id: str, user: User | None) -> str:
     """按主体给 LangGraph 的 thread id 加命名空间。
 
-    它曾经就是客户端传来的裸会话 id，于是游客只要知道（或猜到）别人的 UUID，
-    就能操作那个人的会话状态。
+    不加命名空间时 thread id 就是客户端传来的裸会话 id，游客只要知道（或猜到）
+    别人的 UUID，就能操作那个人的会话状态。
     """
     if user is None:
         return f"guest:{session_id}"
@@ -58,12 +58,36 @@ def _checkpoint_thread_id(session_id: str, user: User | None) -> str:
 def _error_detail(exc: Exception) -> tuple[str, str]:
     """记录内部错误，返回可安全外传的 (客户端说明, 关联编号)。
 
-    此前会把 provider / SQLAlchemy / httpx 的原始异常文本返回给客户端，而这是一个
-    无需认证即可访问的端点 —— 上游主机名、文件路径、模型 id 都会随之泄露。
+    provider / SQLAlchemy / httpx 的原始异常文本不能外传：这是一个无需认证即可
+    访问的端点 —— 上游主机名、文件路径、模型 id 都会随之泄露。
     """
     ref = uuid.uuid4().hex[:12]
     logger.exception("chat stream failed (ref=%s)", ref)
     return f"生成回答时出错，请稍后重试（错误编号 {ref}）", ref
+
+
+def _tool_step_summary(content: str) -> str:
+    """工具结果的一行人类可读摘要，唯一来源在后端。
+
+    前端只渲染这个摘要，不渲染原始返回 —— 原始返回是给模型的检索上下文，
+    带 `[参考 N] (相关度)` 这类内部标记。摘要随 `tool_result` 帧下发，也随
+    `chat_messages.tool_steps` 落库，供刷新后的历史回放。
+
+    否定判定只看第一行，并要求否定词出现在首句开头若干字内：正文里出现
+    「暂无简介」这类字段值，不能把一次成功的检索说成没有结果。
+    """
+    text = (content or "").strip()
+    if not text:
+        return "已完成"
+    head = text.splitlines()[0]
+    if re.match(r"^(?:Error:|[^，。；]{0,24}(?:失败|错误)[：:]|无法(?:记录|保存)|未能完成)", head):
+        return "本次未能完成"
+    if re.match(r"^[^，。；]{0,24}(?:未找到|没有找到|暂时没有找到|未发现|暂无)", head):
+        return "没有找到匹配内容"
+    count = len(re.findall(r"(?:^|\n)-\s*《", text))
+    if count:
+        return f"找到 {count} 条结果"
+    return "已完成"
 
 
 async def _settle_title(
@@ -72,7 +96,7 @@ async def _settle_title(
     chat_session: ChatSession,
     db: AsyncSession,
 ) -> str:
-    """等标题任务落地（**有界等待**），写库并返回最终标题。
+    """等标题任务落地（有界等待），写库并返回最终标题。
 
     超时或失败一律退回 `chat_title_service.fallback_title()`，所以标题永不为空；
     写库失败只记日志 —— 标题是装饰性信息，不该让一轮已经答完的对话变成失败。
@@ -187,7 +211,7 @@ async def upload_attachment(
 ):
     """上传附件并抽取纯文本。
 
-    与对话一致地对游客开放，因此**同样受限流约束** —— 解析 PDF 是 CPU 活，
+    与对话一致地对游客开放，因此同样受限流约束 —— 解析 PDF 是 CPU 活，
     不限流的话匿名调用方可以拿它打满 CPU。抽取本身走 `asyncio.to_thread`，
     它是同步的 CPU 密集操作，直接在事件循环里跑会卡住所有并发请求。
     """
@@ -226,7 +250,7 @@ async def send_message(
     rate_limit.check(request, current_user)
 
     # checkpoint 的 thread id 由会话 id 推导，所以未校验的客户端输入会让未登录
-    # 调用方指到**别人的**会话，并往那个会话的状态里追加内容（或从它继续）。
+    # 调用方指到别人的会话，并往那个会话的状态里追加内容（或从它继续）。
     # 游客必须使用前端自带的 `guest-…` 命名空间，而且下面每个 thread id 还会
     # 再按主体加一层命名空间。
     if not _VALID_SESSION_ID.match(body.session_id):
@@ -239,7 +263,7 @@ async def send_message(
 
     # 附件在这里解析一次，之后整轮都用这份文本。id 不存在（过期或伪造）时按
     # 「没有附件」处理并明确告知前端，而不是静默丢掉 —— 用户会以为文件传上去了。
-    # 必须在写用户消息**之前**取，那条记录要带上附件名。
+    # 必须在写用户消息之前取，那条记录要带上附件名。
     attachment = attachment_service.get(body.attachment_id)
     if body.attachment_id and attachment is None:
         logger.info("附件 %s 不存在或已过期，本轮按无附件处理", body.attachment_id)
@@ -282,7 +306,7 @@ async def send_message(
 
     thread_id = _checkpoint_thread_id(body.session_id, current_user)
 
-    # 标题由模型生成，**与回答并发**：生成一次约 0.5–1.5 秒，串在回答之前会直接
+    # 标题由模型生成，与回答并发：生成一次约 0.5–1.5 秒，串在回答之前会直接
     # 抬高首字延迟；并发跑则通常被回答本身的时间覆盖掉。入库与告知前端在回合末尾
     # （见 `_settle_title`），所以失败也不会影响这一轮回答。
     # 游客的会话不落库，没有标题可存，因此这里只对已登录用户启动。
@@ -296,8 +320,54 @@ async def send_message(
         full_response = ""
         full_reasoning = ""
         reasoning_seconds: int | None = None
-        tools_used = None
-        retrieved_docs = None
+        tool_steps: list[dict] = []
+
+        # 末尾只做发帧，副作用收在 `_settle_turn` 里：正常结束、流内出错与客户端
+        # 断开三条路径都要走到同一个幂等收口。
+        finalized = False
+        loop_completed = False
+        title = ""
+        sources: list[dict] = []
+        persist_error: str | None = None
+
+        async def _settle_turn(*, partial: bool) -> None:
+            """收口标题并落库这一轮的内容；重复调用只做一次。
+
+            `partial` 为 true 表示这不是完整回答（流内出错或客户端提前断开）。
+            这种情况下一个字都没有产出时不写空消息，但标题仍然要收口 ——
+            侧栏里一条永远叫「新对话」的会话比一条没有回答的记录更糟。
+            """
+            nonlocal finalized, title, sources, persist_error
+            if finalized:
+                return
+            finalized = True
+
+            sources = sources_collector.items
+            if title_task is not None:
+                title = await _settle_title(title_task, body.content, chat_session, db)
+
+            if is_guest:
+                return
+            if partial and not full_response:
+                return
+
+            content = full_response + ("\n\n[响应中断]" if partial else "")
+            try:
+                db.add(
+                    ChatMessage(
+                        session_id=body.session_id,
+                        role="assistant",
+                        content=content,
+                        tool_steps=tool_steps or None,
+                        sources=sources or None,
+                        reasoning=full_reasoning or None,
+                        reasoning_seconds=reasoning_seconds,
+                    )
+                )
+                await db.commit()
+            except Exception as exc:
+                logger.exception("Post-stream persistence failed for session %s", body.session_id)
+                persist_error = _error_detail(exc)[0]
 
         # 收集检索工具产出的 RAG 引用；ContextVar 持有可变对象之所以能跨 Agent 的
         # 任务边界生效，见 app/utils/context.py。
@@ -335,17 +405,26 @@ async def send_message(
                 elif etype == "tool_call":
                     yield sse_event("tool_call", data)
                 elif etype == "tool_result":
-                    tool_name = data.get("tool", "")
-                    tools_used = (tools_used or "") + f"\n[{tool_name}]\n{data.get('content', '')}"
-                    if tool_name == "search_knowledge_base":
-                        retrieved_docs = data.get("content")
-                    yield sse_event("tool_result", data)
+                    summary = _tool_step_summary(data.get("content", ""))
+                    tool_steps.append(
+                        {
+                            "tool": data.get("tool", ""),
+                            "status": "done",
+                            "summary": summary,
+                        }
+                    )
+                    # 原始 content 不下发 —— 那是给模型的检索上下文，含内部标记；
+                    # 前端渲染摘要与「参考来源」，不需要原文。
+                    payload = {k: v for k, v in data.items() if k != "content"}
+                    payload["summary"] = summary
+                    yield sse_event("tool_result", payload)
                 elif etype == "error":
                     stream_error = data
                     break
                 elif etype == "done":
                     # 服务端算出的思考时长（权威值，会落库），随终止帧带回来。
                     reasoning_seconds = data.get("reasoning_seconds")
+            loop_completed = True
         except Exception as exc:
             detail, ref = _error_detail(exc)
             stream_error = {"detail": detail, "ref": ref}
@@ -371,74 +450,55 @@ async def send_message(
             finally:
                 current_user_id.reset(token_user)
                 current_sources.reset(token_sources)
+                if not loop_completed:
+                    # 客户端断开或任务被取消时，GeneratorExit / CancelledError 从循环里的
+                    # 某个 yield 抛出，末尾的发帧与落库一步都走不到：这条提问会留下一段
+                    # 永不落库的回答，标题任务也成了没人收口的孤儿任务（侧栏永远显示
+                    # 「新对话」）。这里补一次收口，等待方式与上面的 checkpoint 清理一致。
+                    settle_task = asyncio.create_task(_settle_turn(partial=True))
+                    try:
+                        await asyncio.shield(settle_task)
+                    except asyncio.CancelledError:
+                        await settle_task
+                        raise
+                    except Exception:
+                        logger.exception("Aborted turn finalization failed for %s", thread_id)
+
+        # 先做完所有有副作用的事，再发帧：中途被断开时落库已经发生，不会像把落库
+        # 放在最后一个 yield 之后那样整个跳过。
+        await _settle_turn(partial=stream_error is not None)
 
         # 标题必须在 `done` 之前发出：前端在终结帧里把它写回会话列表。
         # 失败路径同样发 —— 标题已经生成并入库了，没有理由丢掉。
-        if title_task is not None:
-            title = await _settle_title(title_task, body.content, chat_session, db)
-            if title:
-                yield sse_event("title", {"session_id": body.session_id, "title": title})
+        if title:
+            yield sse_event("title", {"session_id": body.session_id, "title": title})
 
         # 引用必须先于终止帧到达客户端：客户端在 `done` 里把引用挂到它构建的助手
-        # 消息上。失败路径同样要发 —— 此前只要流出错引用就被丢掉，
-        # 即使检索早已成功。
-        sources = sources_collector.items
+        # 消息上。失败路径同样要发，否则「检索成功但回答失败」时引用被丢掉。
         if sources:
             yield sse_event("sources", {"items": sources})
 
         if stream_error is not None:
-            # 把已经产出的内容落库，别让问题连半截回答都没有，然后在终止帧里报失败。
-            if not is_guest and full_response:
-                db.add(
-                    ChatMessage(
-                        session_id=body.session_id,
-                        role="assistant",
-                        content=full_response + "\n\n[响应中断]",
-                        tools_used=tools_used,
-                        retrieved_docs=retrieved_docs,
-                        sources=sources or None,
-                        # 思考过程同样落库：中断了也是这次回答的一部分。
-                        reasoning=full_reasoning or None,
-                        reasoning_seconds=reasoning_seconds,
-                    )
-                )
-                try:
-                    await db.commit()
-                except Exception:
-                    logger.exception("Could not persist partial response")
             yield sse_event("error", stream_error)
+            return
+
+        if persist_error is not None:
+            yield sse_event("error", {"detail": persist_error})
             return
 
         # 记忆工具自己落库（见 app/tools/memory_tools.py），这里不要再加一层按工具名拦截。
         if is_guest:
             yield sse_event("done", {"full_response": full_response})
         else:
-            try:
-                assistant_msg = ChatMessage(
-                    session_id=body.session_id,
-                    role="assistant",
-                    content=full_response,
-                    tools_used=tools_used,
-                    retrieved_docs=retrieved_docs,
-                    sources=sources or None,
-                    reasoning=full_reasoning or None,
-                    reasoning_seconds=reasoning_seconds,
-                )
-                db.add(assistant_msg)
-                await db.commit()
-
-                # 终止帧带上权威的思考时长：前端自己按帧计时会有网络抖动，
-                # 落库的值才是刷新后要显示的那个。
-                yield sse_event(
-                    "done",
-                    {
-                        "full_response": full_response,
-                        "reasoning_seconds": reasoning_seconds,
-                    },
-                )
-            except Exception as exc:
-                logger.exception("Post-stream persistence failed for session %s", body.session_id)
-                yield sse_event("error", {"detail": _error_detail(exc)[0]})
+            # 终止帧带上权威的思考时长：前端自己按帧计时会有网络抖动，
+            # 落库的值才是刷新后要显示的那个。
+            yield sse_event(
+                "done",
+                {
+                    "full_response": full_response,
+                    "reasoning_seconds": reasoning_seconds,
+                },
+            )
 
     return StreamingResponse(
         generate(),
@@ -465,8 +525,13 @@ async def get_messages(
     if not chat_session:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    # `created_at` 是 SQLite 的 CURRENT_TIMESTAMP，只有秒级精度：同一秒内写入的
+    # 用户消息与助手消息必须再按主键定序，否则回放顺序会随机颠倒。
+    # 历史窗口查询（上面）用的正是同一条 (created_at, id) 次序。
     result = await db.execute(
-        select(ChatMessage).where(ChatMessage.session_id == session_id).order_by(ChatMessage.created_at)
+        select(ChatMessage)
+        .where(ChatMessage.session_id == session_id)
+        .order_by(ChatMessage.created_at, ChatMessage.id)
     )
     messages = result.scalars().all()
     return [
@@ -475,8 +540,7 @@ async def get_messages(
             session_id=m.session_id,
             role=m.role,
             content=m.content,
-            tools_used=m.tools_used,
-            retrieved_docs=m.retrieved_docs,
+            tool_steps=m.tool_steps,
             sources=m.sources,
             attachment_name=m.attachment_name,
             reasoning=m.reasoning,

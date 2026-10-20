@@ -1,7 +1,7 @@
 """在线 OPAC 目录服务：图书检索、图书详情、馆藏位置与推荐。
 
-数据来自 ``CATALOG_API_BASE`` 上的 ``ajax_search_adv.php`` / ``ajax_item.php``，只在
-``BOOK_DATA_SOURCE=online`` 时被工具层选用（分发见 ``app/tools/common.py``）。
+数据来自 `CATALOG_API_BASE` 上的 `ajax_search_adv.php` / `ajax_item.php`，只在
+`BOOK_DATA_SOURCE=online` 时被工具层选用（分发见 `app/tools/common.py`）。
 """
 
 import asyncio
@@ -49,9 +49,9 @@ def _build_search_body(
 def _build_search_body_with_year(
     keyword: str, field_code: str = "", page_size: int = _PAGE_SIZE
 ) -> dict[str, Any]:
-    """与 `_build_search_body` **只差 `limiter` 字段**（多一个出版年段限制）。
+    """与 `_build_search_body` 只差 `limiter` 字段（多一个出版年段限制）。
 
-    两者是刻意的双份：请求体形状由 OPAC 接口决定，任何其他字段的改动都必须同时改
+    两者是刻意的双份：请求体形状由 OPAC 的检索约定决定，任何其他字段的改动都必须同时改
     两处，否则带年份限制的检索与不带限制的检索会悄悄走上不同的查询语义。
     """
     return {
@@ -123,7 +123,7 @@ async def _fetch_items(client: httpx.AsyncClient, marc_no: str) -> list[dict[str
 class CatalogService:
     """在线 OPAC 目录服务：图书检索、详情、馆藏位置与推荐。"""
 
-    # ---- 多策略检索辅助 ----
+    # 多策略检索辅助
 
     @staticmethod
     def _title_matches(title: str, keyword: str) -> bool:
@@ -155,8 +155,8 @@ class CatalogService:
     ) -> list[dict[str, Any]]:
         """依次尝试多种检索策略，返回第一个非空结果。
 
-        ``require_title_match=True`` 时只返回题名含关键词的结果（在接口返回上做后置
-        过滤）；若**所有**策略的结果里都没有题名命中的，返回空列表。
+        `require_title_match=True` 时只返回题名含关键词的结果（在返回结果上做后置
+        过滤）；若所有策略的结果里都没有题名命中的，返回空列表。
         """
 
         simplified = _SIMPLIFY_RE.sub(" ", keyword).strip()
@@ -218,7 +218,7 @@ class CatalogService:
 
         return []
 
-    # ---- 检索 ----
+    # 检索
 
     @staticmethod
     async def search(query: str, limit: int = 10) -> str:
@@ -241,7 +241,7 @@ class CatalogService:
             )
         return "\n".join(lines)
 
-    # ---- 详情 ----
+    # 详情
 
     @staticmethod
     async def get_detail(title: str) -> str:
@@ -327,7 +327,7 @@ class CatalogService:
 
         return "\n".join(parts)
 
-    # ---- 位置 ----
+    # 位置
 
     @staticmethod
     async def get_location(marc_no: str = "", title: str = "", call_no: str = "") -> str:
@@ -409,7 +409,7 @@ class CatalogService:
             )
         return "\n".join(lines)
 
-    # ---- 推荐 ----
+    # 推荐
 
     @staticmethod
     async def recommend(preferences: str = "") -> str:

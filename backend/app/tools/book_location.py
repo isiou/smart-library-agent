@@ -1,3 +1,5 @@
+"""架位查询工具：按索书号、书目记录号或书名查馆藏位置与借阅状态。"""
+
 from langchain_core.tools import tool
 from sqlalchemy import or_, select
 from sqlalchemy.orm import joinedload
@@ -39,8 +41,7 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
         books = []
         used_identifier = False
 
-        # Identifiers first: they are exact and immune to the punctuation problems
-        # that make title matching unreliable.
+        # 编号优先：它们是精确匹配，不受书名标点带来的匹配不稳问题影响。
         conditions = identifier_conditions(marc_no, call_no)
         if conditions:
             used_identifier = True
@@ -49,8 +50,7 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
             )
             books = result.unique().scalars().all()
 
-        # Fall back to the title when the identifier did not match, rather than
-        # failing outright — the caller may have quoted a slightly wrong number.
+        # 编号没命中时退回书名匹配而不是直接失败 —— 调用方给出的编号可能有细微出入。
         fell_back = False
         if not books and title:
             fell_back = used_identifier

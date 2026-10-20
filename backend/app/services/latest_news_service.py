@@ -27,7 +27,12 @@ SOURCES = {
 }
 _sync_lock = asyncio.Lock()
 _DATE_RE = re.compile(r"20\d{2}[-./年]\s*\d{1,2}[-./月]\s*\d{1,2}日?")
-_CONTENT_SELECTORS = (".wp_articlecontent", "#wp_content_w", ".article-content", "article")
+_CONTENT_SELECTORS = (
+    ".wp_articlecontent",
+    "#wp_content_w",
+    ".article-content",
+    "article",
+)
 _MAX_CONTENT = 20000
 _MAX_HTML = 200000
 # 旧消息没有 content_html 时，每次同步最多回填这么多篇，避免把源站压垮。
@@ -143,7 +148,7 @@ def _first_srcset_url(value) -> str:
 
 
 def _sanitize_article_html(raw_html: str, base_url: str) -> str:
-    """把官网正文转成**可安全 v-html 渲染**的结构化 HTML。
+    """把官网正文转成可安全 v-html 渲染的结构化 HTML。
 
     保留 `p` / 标题 / 列表 / `table` / `img` / 链接；删除脚本、事件属性、
     内联样式与站外协议。图片优先读 `data-src` 等懒加载属性，否则官网页面的
@@ -175,7 +180,10 @@ def _sanitize_article_html(raw_html: str, base_url: str) -> str:
             if not src:
                 tag.decompose()
                 continue
-            attrs = {"src": src, "alt": _attr_text(tag.get("alt") or tag.get("title")).strip()}
+            attrs = {
+                "src": src,
+                "alt": _attr_text(tag.get("alt") or tag.get("title")).strip(),
+            }
             for attr in ("width", "height", "title"):
                 value = _attr_text(tag.get(attr)).strip()
                 if value:
@@ -265,7 +273,8 @@ async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
     if title_node and title_node.get_text(strip=True):
         item["title"] = " ".join(title_node.get_text(" ", strip=True).split())[:500]
     article = next(
-        (soup.select_one(selector) for selector in _CONTENT_SELECTORS if soup.select_one(selector)), None
+        (soup.select_one(selector) for selector in _CONTENT_SELECTORS if soup.select_one(selector)),
+        None,
     )
     if article is None:
         article = soup.body or soup
@@ -280,14 +289,19 @@ async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
 
 def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
     """审核官网内容；模型响应无法解析或模型报错时一律留待审。"""
-    # **`generate_text` 是 `document_service` 的模块级函数，不是类方法。**
-    # 写成 `DocumentService.generate_text(...)` 会在**每次**审核时抛
-    # `AttributeError`，而 `review_pending` 会吞掉异常并把记录留在 pending ——
+    # `generate_text` 是 `document_service` 的模块级函数，不是类方法。
+    # 写成 `DocumentService.generate_text(...)` 会在每次审核时抛 `AttributeError`，
+    # 而 `review_pending` 会吞掉异常并把记录留在 pending ——
     # 表现成「同步成功但消息永远不出现在页面上」，日志里只有一行 warning。
     from app.services.document_service import generate_text
 
     payload = [
-        {"url": i["source_url"], "title": i["title"], "content": i.get("content", "")[:8000]} for i in items
+        {
+            "url": i["source_url"],
+            "title": i["title"],
+            "content": i.get("content", "")[:8000],
+        }
+        for i in items
     ]
     prompt = (
         "你是图书馆官网资讯的内容审核员。评估内容是否为真实、适合公开展示的图书馆资讯/通知/讲座信息，"
@@ -330,7 +344,14 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
         try:
             decisions = await asyncio.to_thread(
                 _review_batch,
-                [{"source_url": r.source_url, "title": r.title, "content": r.content or ""} for r in batch],
+                [
+                    {
+                        "source_url": r.source_url,
+                        "title": r.title,
+                        "content": r.content or "",
+                    }
+                    for r in batch
+                ],
             )
         except Exception:
             logger.exception("AI review of latest news failed; leaving records pending")
@@ -349,13 +370,13 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
 
 
 def _dedupe_by_url(items: list[dict]) -> list[dict]:
-    """按 `source_url` 去重，**栏目取最先出现的那个**。
+    """按 `source_url` 去重，栏目取最先出现的那个。
 
     同一篇文章会同时挂在多个栏目下 —— 实测「信息资源建设指导小组」那一篇出现在
     最新资讯 / 通知公告 / 讲座信息三个列表里。
 
     不去重的话，同一个 `source_url` 会被 `session.add()` 两次，commit 时撞上
-    `UNIQUE constraint failed: latest_news.source_url`，**整个同步全部失败**
+    `UNIQUE constraint failed: latest_news.source_url`，整个同步全部失败
     （不是只丢一条）。
 
     顺序即 `SOURCES` 的顺序（latest -> notice -> lecture），所以结果是确定的。
@@ -375,17 +396,18 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
         session.add(run)
         await session.commit()
         await session.refresh(run)
-        # **先把 id 取出来。**
-        #
+        # 先把 id 取出来。
         # 下面 `except` 里的 `run.id` 看起来无害，但 `rollback()` 会让 ORM 实例过期，
         # 之后读任何属性都会触发一次懒加载 —— 那是在同步上下文里发起的 IO，
-        # SQLAlchemy 会抛 `MissingGreenlet`，**把真正的异常彻底盖掉**。
+        # SQLAlchemy 会抛 `MissingGreenlet`，把真正的异常彻底盖掉。
         # 实测就是这样：真实错误是 source_url 唯一约束冲突，日志里看到的却是
         # 「greenlet_spawn has not been called」，完全指不到问题所在。
         run_id = run.id
         try:
             async with httpx.AsyncClient(
-                timeout=25, follow_redirects=False, headers={"User-Agent": "XUJC-Library-NewsBot/1.0"}
+                timeout=25,
+                follow_redirects=False,
+                headers={"User-Agent": "XUJC-Library-NewsBot/1.0"},
             ) as client:
                 listed = []
                 source_errors = []
@@ -393,12 +415,16 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                     try:
                         listed.extend(await _fetch_category(client, category, url))
                     except Exception as exc:
-                        logger.warning("Unable to fetch latest-news category %s", category, exc_info=True)
+                        logger.warning(
+                            "Unable to fetch latest-news category %s",
+                            category,
+                            exc_info=True,
+                        )
                         source_errors.append(f"{category}: {exc}")
                 if source_errors and not listed:
                     raise RuntimeError("全部官网栏目均同步失败：" + "；".join(source_errors))
 
-                # **跨栏目去重**：同一篇文章会同时挂在多个栏目下，不去重会让
+                # 跨栏目去重：同一篇文章会同时挂在多个栏目下，不去重会让
                 # commit 撞上 `UNIQUE constraint failed: latest_news.source_url`，
                 # 整个同步全部失败。详见 `_dedupe_by_url` 的说明。
                 listed = _dedupe_by_url(listed)
@@ -420,7 +446,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 existing = {row.source_url for row in existing_rows}
                 fresh = [i for i in listed if i["source_url"] not in existing]
 
-                # 旧版本同步只存了纯文本；详情页要显示表格/图片，就必须补抓结构化 HTML。
+                # 只有纯文本的记录没有结构化 HTML，而详情页要显示表格与图片，必须补抓。
                 # 每次有界回填，失败的条目会在下一次同步继续尝试。
                 for row in [r for r in existing_rows if not r.content_html][:_BACKFILL_LIMIT]:
                     article = {
@@ -432,7 +458,11 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                     try:
                         await _fetch_article(client, article)
                     except Exception:
-                        logger.warning("Unable to backfill news article %s", row.source_url, exc_info=True)
+                        logger.warning(
+                            "Unable to backfill news article %s",
+                            row.source_url,
+                            exc_info=True,
+                        )
                         continue
                     if article.get("content_html"):
                         row.content_html = article["content_html"]
@@ -444,7 +474,11 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                     try:
                         await _fetch_article(client, item)
                     except Exception:
-                        logger.warning("Unable to fetch news article %s", item["source_url"], exc_info=True)
+                        logger.warning(
+                            "Unable to fetch news article %s",
+                            item["source_url"],
+                            exc_info=True,
+                        )
                         item["content"] = item.get("content", "")
                         item["summary"] = None
                     if len((item.get("content") or "").strip()) < 30:
@@ -521,7 +555,9 @@ async def list_news(
     if q:
         term = f"%{q[:100]}%"
         where = or_(
-            LatestNews.title.ilike(term), LatestNews.summary.ilike(term), LatestNews.content.ilike(term)
+            LatestNews.title.ilike(term),
+            LatestNews.summary.ilike(term),
+            LatestNews.content.ilike(term),
         )
         stmt = stmt.where(where)
         count_stmt = count_stmt.where(where)

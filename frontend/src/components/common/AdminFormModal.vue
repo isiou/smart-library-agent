@@ -1,5 +1,11 @@
 <script setup>
+/**
+ * 管理端表单弹窗。外壳走 BaseModal（`role="dialog"` / `aria-modal` / Esc /
+ * Tab 焦点陷阱与归还都由它负责），这里只做字段渲染与草稿回填。
+ */
 import { ref, watch } from 'vue'
+
+import BaseModal from './BaseModal.vue'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -33,48 +39,47 @@ function handleSave() {
 </script>
 
 <template>
-  <teleport to="body">
-    <div v-if="show" class="modal-overlay" @click.self="emit('close')">
-      <div class="modal-panel" style="max-width: 640px">
-        <h2>{{ title }}</h2>
-        <div class="form-body">
-          <div v-for="f in fields" :key="f.key" class="form-group">
-            <label>{{ f.label }}</label>
+  <BaseModal v-if="show" :title="title" max-width="640px" @close="emit('close')">
+    <template #header>
+      <h2>{{ title }}</h2>
+    </template>
 
-            <input
-              v-if="f.type === 'text'"
-              v-model="form[f.key]"
-              class="form-input"
-              :placeholder="f.placeholder || ''"
-            />
+    <div class="form-body">
+      <div v-for="f in fields" :key="f.key" class="form-group">
+        <label>{{ f.label }}</label>
 
-            <select v-else-if="f.type === 'select'" v-model="form[f.key]" class="form-select">
-              <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
-            </select>
+        <input
+          v-if="f.type === 'text'"
+          v-model="form[f.key]"
+          class="form-input"
+          :placeholder="f.placeholder || ''"
+        />
 
-            <input v-else-if="f.type === 'date'" v-model="form[f.key]" type="date" class="form-input" />
+        <select v-else-if="f.type === 'select'" v-model="form[f.key]" class="form-select">
+          <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
 
-            <textarea
-              v-else-if="f.type === 'textarea'"
-              v-model="form[f.key]"
-              class="form-textarea"
-              :rows="f.rows || 8"
-              :placeholder="f.placeholder || ''"
-            />
-          </div>
-        </div>
+        <input v-else-if="f.type === 'date'" v-model="form[f.key]" type="date" class="form-input" />
 
-        <div v-if="error" class="status-msg error" style="margin-bottom: var(--space-3)">{{ error }}</div>
-
-        <div class="modal-actions">
-          <button class="btn btn-secondary" @click="emit('close')">取消</button>
-          <button class="btn btn-primary" :disabled="loading" @click="handleSave">
-            {{ loading ? '保存中...' : '保存' }}
-          </button>
-        </div>
+        <textarea
+          v-else-if="f.type === 'textarea'"
+          v-model="form[f.key]"
+          class="form-textarea"
+          :rows="f.rows || 8"
+          :placeholder="f.placeholder || ''"
+        />
       </div>
     </div>
-  </teleport>
+
+    <div v-if="error" class="status-msg error" style="margin-bottom: var(--space-3)">{{ error }}</div>
+
+    <div class="modal-actions">
+      <button class="btn btn-secondary" @click="emit('close')">取消</button>
+      <button class="btn btn-primary" :disabled="loading" @click="handleSave">
+        {{ loading ? '保存中...' : '保存' }}
+      </button>
+    </div>
+  </BaseModal>
 </template>
 
 <style scoped>
@@ -88,6 +93,8 @@ h2 {
   gap: var(--space-3);
 }
 
+/* `.actions` 那条右对齐 + space-3 的定义已在 style.css；这里多一条分隔线与大一号的上间距，
+   是表单弹窗特有的，所以用组件自己的类名，不再重定义共享选择器。 */
 .modal-actions {
   display: flex;
   justify-content: flex-end;

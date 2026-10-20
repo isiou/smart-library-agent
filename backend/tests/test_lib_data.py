@@ -1,11 +1,11 @@
 """图书馆开放数据导入的解析测试。
 
-重点覆盖**两个实测踩出来的解析陷阱**，以及幂等键的规范化——这些是导入正确性的
+重点覆盖两个实测踩出来的解析陷阱，以及幂等键的规范化——这些是导入正确性的
 关键，出错会静默产生错误的图谱（而不是报错）：
 
-  1. 作者单位里，机构名在方括号**之后**，方括号里是作者名。
+  1) 作者单位里，机构名在方括号之后，方括号里是作者名。
      第一版脚本按括号内提取，「高频机构」出来全是 `Lin, Boqiang` 这类人名。
-  2. 「论文分类」列是**文献类型**（Article/Review/…），不是学科分类。
+  2) 「论文分类」列是文献类型（Article/Review/…），不是学科分类。
      导入代码不应把它当成学科写进图谱。
 
 测试全部是纯函数，不碰网络、不碰数据库。
@@ -28,9 +28,7 @@ from app.services.lib_data_service import (
 )
 
 
-# ============================================================
 # 陷阱 1：机构名在方括号之后
-# ============================================================
 
 # 真实样例（来自 学者库数据.xlsx 第 1 行）
 _REAL_AFFILIATION = (
@@ -103,9 +101,7 @@ class TestParseAuthors:
         assert parse_authors("A" * 100 + "; Bob") == ["Bob"]
 
 
-# ============================================================
 # 幂等键
-# ============================================================
 
 
 class TestNormalizeAuthor:
@@ -133,15 +129,19 @@ class TestNormalizeAuthor:
 class TestParseYear:
     @pytest.mark.parametrize(
         "raw,expected",
-        [("2011-03-20", "2011"), ("2011-02", "2011"), ("2020", "2020"), ("", ""), ("n.d.", "")],
+        [
+            ("2011-03-20", "2011"),
+            ("2011-02", "2011"),
+            ("2020", "2020"),
+            ("", ""),
+            ("n.d.", ""),
+        ],
     )
     def test_extracts_four_digit_year(self, raw, expected):
         assert parse_year(raw) == expected
 
 
-# ============================================================
 # 陷阱 2：文献类型不是学科
-# ============================================================
 
 
 class TestTriplesUseRealRelations:
@@ -201,15 +201,20 @@ class TestTriplesUseRealRelations:
             assert len(triple["object"]) <= 200
 
     def test_skips_paper_without_title(self):
-        paper = Paper(title="", authors=["A"], institutions=[], journal="J", doc_type="", year="2011")
+        paper = Paper(
+            title="",
+            authors=["A"],
+            institutions=[],
+            journal="J",
+            doc_type="",
+            year="2011",
+        )
         scholar = Scholar(display_name="A", papers=[paper])
         predicates = [t["predicate"] for t in build_triples(scholar)]
         assert "发表" not in predicates
 
 
-# ============================================================
 # 分组与展示
-# ============================================================
 
 
 def _paper(title: str, authors: list[str], **kwargs) -> Paper:

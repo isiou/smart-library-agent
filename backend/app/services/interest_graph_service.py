@@ -1,10 +1,12 @@
 """兴趣图谱与学习社群匹配（Tier 1.2）。
 
-素材本来就在库里、只是没被这样用过：``UserPreferenceTag(tag, weight, source)``、每位
-读者的借阅历史（可推出主题类目）与历史推荐关键词。本服务用**现有的** ``bge-m3``
-嵌入把它们变成每人的兴趣向量 —— 不新增模型、不新增向量库、不新增依赖。
+输入是库里已有的三样东西：`UserPreferenceTag(tag, weight, source)`、每位读者的
+借阅历史（可推出主题类目）与历史推荐关键词。本服务用现有的 `bge-m3` 嵌入把它们
+变成每人的兴趣向量 —— 不新增模型、不新增向量库、不新增依赖。
 
-全模块同步（嵌入服务本身就是同步设计），端点通过 ``asyncio.to_thread`` 调用。
+数据访问是 async；`bge-m3` 嵌入本身是同步 API，已在 `asyncio.to_thread` 上执行。
+`build_graph` 是 O(读者数²) 的纯 Python 余弦计算，调用方必须同样下放到线程，
+不能压在事件循环上。
 
 相似度是 1024 维向量上的普通余弦。语料只有几十位读者，手写循环比为这点计算引入
 numpy/scipy 更划算。
@@ -18,7 +20,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
@@ -122,7 +124,7 @@ class Community:
             "members": [
                 {
                     "user_id": uid,
-                    "display_name": profiles[uid].display_name if uid in profiles else str(uid),
+                    "display_name": (profiles[uid].display_name if uid in profiles else str(uid)),
                     "department": profiles[uid].department if uid in profiles else None,
                     "affinity": round(aff, 3),
                 }
@@ -159,21 +161,35 @@ def _centroid(vectors: list[list[float]]) -> list[float] | None:
     return [value / len(vectors) for value in total]
 
 
-# ============================================================
 # 画像构建
-# ============================================================
 
 
 async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[InterestProfile]:
-    """按标签、借阅历史与历史检索为每位读者构建兴趣画像。"""
-    users = (await session.execute(select(User))).scalars().all()
-    if not users:
+    """按标签、借阅历史与历史检索为每位读者构建兴趣画像。
+
+    四个来源的读取都只取用到的列，借阅类目计数下推到 SQL —— 开放数据导入后
+    `borrowing_records` 是数万行，逐行读进 Python 会让每一次社群查询都重演一遍
+    全表搬运。
+    """
+    user_rows = (
+        await session.execute(
+            select(User.id, User.username, User.full_name, User.department, User.major, User.grade)
+        )
+    ).all()
+    if not user_rows:
         return []
 
-    tag_rows = (await session.execute(select(UserPreferenceTag))).scalars().all()
-    borrow_rows = (
+    tag_rows = (
         await session.execute(
-            select(BorrowingRecord.user_id, Book.category).join(Book, Book.id == BorrowingRecord.book_id)
+            select(UserPreferenceTag.user_id, UserPreferenceTag.tag, UserPreferenceTag.weight)
+        )
+    ).all()
+    category_rows = (
+        await session.execute(
+            select(BorrowingRecord.user_id, Book.category, func.count(BorrowingRecord.id))
+            .join(Book, Book.id == BorrowingRecord.book_id)
+            .where(Book.category.is_not(None), Book.category != "")
+            .group_by(BorrowingRecord.user_id, Book.category)
         )
     ).all()
     rec_rows = (
@@ -181,13 +197,12 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
     ).all()
 
     tags: dict[int, list[tuple[str, float]]] = {}
-    for row in tag_rows:
-        tags.setdefault(row.user_id, []).append((row.tag, float(row.weight or 1.0)))
+    for user_id, tag, weight in tag_rows:
+        tags.setdefault(user_id, []).append((tag, float(weight or 1.0)))
 
     categories: dict[int, Counter] = {}
-    for user_id, category in borrow_rows:
-        if category:
-            categories.setdefault(user_id, Counter())[category] += 1
+    for user_id, category, count in category_rows:
+        categories.setdefault(user_id, Counter())[category] = count
 
     keywords: dict[int, list[str]] = {}
     for user_id, used in rec_rows:
@@ -197,25 +212,25 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
                     keywords.setdefault(user_id, []).append(item.strip())
 
     profiles: list[InterestProfile] = []
-    for user in users:
-        user_tags = sorted(tags.get(user.id, []), key=lambda kv: kv[1], reverse=True)
-        user_cats = [c for c, _ in categories.get(user.id, Counter()).most_common(6)]
+    for user_id, username, full_name, department, major, grade in user_rows:
+        user_tags = sorted(tags.get(user_id, []), key=lambda kv: kv[1], reverse=True)
+        user_cats = [c for c, _ in categories.get(user_id, Counter()).most_common(6)]
         # 关键词去重，并保持首次出现的顺序。
         seen: set[str] = set()
         user_kw: list[str] = []
-        for kw in keywords.get(user.id, []):
+        for kw in keywords.get(user_id, []):
             if kw not in seen:
                 seen.add(kw)
                 user_kw.append(kw)
 
         profiles.append(
             InterestProfile(
-                user_id=user.id,
-                username=user.username,
-                full_name=user.full_name,
-                department=user.department,
-                major=user.major,
-                grade=user.grade,
+                user_id=user_id,
+                username=username,
+                full_name=full_name,
+                department=department,
+                major=major,
+                grade=grade,
                 tags=[t for t, _ in user_tags[:8]],
                 categories=user_cats,
                 keywords=user_kw[:8],
@@ -241,9 +256,7 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
     return profiles
 
 
-# ============================================================
 # 匹配
-# ============================================================
 
 
 def term_overlap(a: InterestProfile, b: InterestProfile) -> float:
@@ -266,7 +279,7 @@ def match_peers(
     *,
     limit: int = 5,
 ) -> list[dict]:
-    """学习伙伴撮合：返回与 ``me`` 最相似的读者，并给出理由。"""
+    """学习伙伴撮合：返回与 `me` 最相似的读者，并给出理由。"""
     scored: list[tuple[float, InterestProfile]] = []
     for other in others:
         if other.user_id == me.user_id:
@@ -301,9 +314,9 @@ def build_communities(
 ) -> list[Community]:
     """把读者聚成兴趣社群。
 
-    刻意做成**可解释**的，而不是黑箱聚类：每个社群都锚在一个具体、**叫得出名字**的主题
-    上（被至少 ``min_size`` 位读者共同拥有的标签或借阅类目），成员资格由与该主题质心的
-    余弦相似度决定。参赛演示需要为每个群体给出说法，k-means 那种任意 k 做不到这一点。
+    刻意做成可解释的聚类而不是黑箱：每个社群锚定在一个具体、叫得出名字的主题上
+    （被至少 `min_size` 位读者共同拥有的标签或借阅类目），成员资格由与该主题质心的
+    余弦相似度决定。社群要能对外说明依据，k-means 那种任意 k 的簇心做不到这一点。
     """
     counts: Counter = Counter()
     for profile in profiles:
@@ -377,13 +390,27 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
             }
         )
     for term, count in theme_nodes.most_common(24):
-        nodes.append({"id": f"t:{term}", "kind": "theme", "label": term, "size": count, "community": None})
+        nodes.append(
+            {
+                "id": f"t:{term}",
+                "kind": "theme",
+                "label": term,
+                "size": count,
+                "community": None,
+            }
+        )
 
     edges: list[dict] = []
     for profile in profiles:
         for term in profile.terms:
             if theme_nodes.get(term):
-                edges.append({"source": f"u{profile.user_id}", "target": f"t:{term}", "kind": "interest"})
+                edges.append(
+                    {
+                        "source": f"u{profile.user_id}",
+                        "target": f"t:{term}",
+                        "kind": "interest",
+                    }
+                )
 
     for i, a in enumerate(profiles):
         for b in profiles[i + 1 :]:

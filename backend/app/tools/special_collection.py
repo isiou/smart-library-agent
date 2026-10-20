@@ -1,6 +1,6 @@
 """特藏检索工具（Tier 2.5）。
 
-让 Agent 能在**特藏范围内**检索（闽南地方文献 / 红树学人档案 / 语言文化资料），
+让 Agent 能在特藏范围内检索（闽南地方文献 / 红树学人档案 / 语言文化资料），
 并与通用知识库、规章制度分开——特藏检索结果应当明确标注来源，因为读者需要知道
 自己看到的是馆藏原件还是通用说明。
 """
@@ -50,8 +50,8 @@ async def special_collection_search(query: str, collection_type: str = "", top_k
             "或换用更具体的人物名、地名、文献名检索。"
         )
 
-    # Publish to the request-scoped citation collector so the UI can show sources
-    # alongside the answer (same mechanism search_knowledge_base uses).
+    # 发布到请求作用域的引用收集器，答案旁才能显示参考来源
+    # （与 `search_knowledge_base` 同一套机制）。
     collector = get_sources_collector()
     if collector is not None:
         collector.add(

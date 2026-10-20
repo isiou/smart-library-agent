@@ -4,16 +4,17 @@
  *
  * 从对话页的抽屉里拆出来单独成页，有两个原因：
  *
- * 1. **抽屉挤占对话区。** 记忆面板宽 320px，一打开就盖住对话右侧，
+ * 1) 抽屉挤占对话区。 记忆面板宽 320px，一打开就盖住对话右侧，
  *    而这里展示的是与当前这轮对话无关的长期数据。
- * 2. **这里要做的事比抽屉能承载的多。** 除了看，还要能「按借阅记录重新生成」
+ * 2) 这里要做的事比抽屉能承载的多。 除了看，还要能「按借阅记录重新生成」
  *    与「清空全部记忆」—— 两个都会改数据的操作，值得一个说明清楚它们的页面。
  *
- * 数据边界：画像只能来自**该登录用户自己的行为**（借阅、对话记忆、推荐反馈）。
+ * 数据边界：画像只能来自该登录用户自己的行为（借阅、对话记忆、推荐反馈）。
  * 开放数据里的读者标识是匿名占位值，无法与登录用户关联，所以页面里不出现
  * 「你常去的座位区」这类需要关联的结论。
  */
 import { computed, onMounted, ref } from 'vue'
+import { extractErrorMessage } from '../api/client'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import * as memoryApi from '../api/memory'
@@ -104,7 +105,7 @@ async function rebuild() {
       : '这个账号还没有借阅记录，没有可派生的偏好标签。'
     await load()
   } catch (e) {
-    actionError.value = e?.response?.data?.detail || e.message || '重建失败'
+    actionError.value = extractErrorMessage(e, '重建失败')
   } finally {
     busy.value = false
   }
@@ -121,7 +122,7 @@ async function confirmClearRecommendations() {
     actionNote.value = deleted ? `已清除 ${deleted} 条推荐记录。` : '没有可清除的推荐记录。'
     await load()
   } catch (e) {
-    actionError.value = e?.response?.data?.detail || e.message || '清除推荐记录失败'
+    actionError.value = extractErrorMessage(e, '清除推荐记录失败')
   } finally {
     busy.value = false
   }
@@ -137,7 +138,7 @@ async function confirmReset() {
     actionNote.value = '长期记忆已全部清空。之后的对话会重新开始积累。'
     await load()
   } catch (e) {
-    actionError.value = e?.response?.data?.detail || e.message || '清空失败'
+    actionError.value = extractErrorMessage(e, '清空失败')
   } finally {
     busy.value = false
   }
@@ -214,7 +215,7 @@ onMounted(load)
           没有借阅记录，因此没有可派生的分类偏好。
         </p>
         <div v-else class="chips">
-          <span v-for="c in profile.borrowing_categories" :key="c" class="chip">{{ c }}</span>
+          <span v-for="c in profile.borrowing_categories" :key="c" class="mv-chip">{{ c }}</span>
         </div>
       </section>
 
@@ -458,7 +459,9 @@ onMounted(load)
   gap: var(--space-2);
 }
 
-.chip {
+/* 记忆标签是无色描边片，与共享的软底圆片 `.chip`（style.css）形状不同，
+   用本页自己的名字，避免继承它的软底色。 */
+.mv-chip {
   padding: 4px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);

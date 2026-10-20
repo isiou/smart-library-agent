@@ -1,13 +1,14 @@
-"""本地 CrossEncoder 重排服务：为 RAG 结果重新排序。
+"""本地 CrossEncoder 重排服务：为 RAG 检索结果做重排。
 
-加载刻意**只在后台**进行：模型是数 GB 的 HuggingFace 下载，任何在请求路径上同步加载
-的做法，都会让一次冷启动、慢下载或坏下载无限期挂住所有并发 RAG 请求（回归绊线：旧版
-正是在第一个需要重排的检索里内联加载，并配了一个无界的 ``Event.wait()``）。因此：
+加载只在后台进行：模型是数 GB 的 HuggingFace 下载，任何在请求路径上同步加载的做法，
+都会让一次冷启动、慢下载或坏下载无限期挂住所有并发 RAG 请求。因此：
 
-* 加载永远跑在工作线程上，请求本身不承担下载；
-* 请求对进行中的加载最多等 ``RERANKER_WAIT_SECONDS``；
-* 连续失败由 ``RERANKER_RETRY_COOLDOWN`` 限流；
-* 模型就绪前，重排降级为按原顺序排序。
+  - 加载永远跑在工作线程上，请求本身不承担下载；
+  - 请求对进行中的加载最多等 `RERANKER_WAIT_SECONDS`；
+  - 连续失败由 `RERANKER_RETRY_COOLDOWN` 限流；
+  - 模型就绪前，重排降级为按原顺序排序。
+
+回归绊线：不要在检索或任何请求路径上内联加载模型，也不要配无界的 `Event.wait()`。
 """
 
 from __future__ import annotations
@@ -27,13 +28,13 @@ from app.config import (
 
 logger = logging.getLogger(__name__)
 
-# 注意：HF_HOME / HF_ENDPOINT 由 `app/config.py` 发布到环境变量，**不在本模块**。
-#
-# 它们必须在 `huggingface_hub` 被导入之前就设置好，因为它在自身 import 时读一次并
-# 固化进 `constants.HF_HUB_CACHE`。设在**本模块**曾经太晚：`import app.main` 的模块级
-# 导入链会先把 `huggingface_hub` 拉进来，早于 lifespan 导入本模块。于是缓存已经冻结到
-# 不可写的 ~/.cache/huggingface，重排报 WinError 5，RAG 静默降级为按分数排序。
-# config.py 是任何代码最早导入的模块，因此它是唯一安全的位置；完整说明见那里。
+# HF_HOME / HF_ENDPOINT 由 `app/config.py` 发布到环境变量，不在本模块设置。
+# 回归绊线：这两个变量必须在 `huggingface_hub` 被导入之前设置好，因为它在自身 import
+# 时读一次并固化进 `constants.HF_HUB_CACHE`，之后再设完全无效。本模块在 lifespan 里
+# 导入，晚于 `import app.main` 的模块级导入链把 `huggingface_hub` 拉进来的时刻，
+# 设在这里会让缓存冻结到不可写的 ~/.cache/huggingface，重排报 WinError 5，
+# 而 RAG 静默降级为按分数排序。config.py 是任何代码最早导入的模块，
+# 因此它是唯一安全的位置；完整说明见那里。
 
 
 class RerankerService:
@@ -44,13 +45,13 @@ class RerankerService:
     _last_attempt = 0.0
     _load_error: str | None = None
 
-    # ---- 加载 ----
+    # 加载
 
     @classmethod
     def _load_model(cls) -> None:
-        """加载模型：写入 ``cls._model`` 或抛异常。
+        """加载模型：写入 `cls._model` 或抛异常。
 
-        纯加载器，生命周期标志由 :meth:`_load_worker` 处理，因此测试可以替换它而
+        纯加载器，生命周期标志由 `_load_worker` 处理，因此测试可以替换它而
         不破坏服务的状态机。
         """
         from sentence_transformers import CrossEncoder
@@ -59,7 +60,7 @@ class RerankerService:
 
     @classmethod
     def _load_worker(cls) -> None:
-        """线程主体。无论如何都会清掉 ``_loading`` 并 set ``_ready``。"""
+        """线程主体。无论如何都会清掉 `_loading` 并 set `_ready`。"""
         try:
             cls._load_model()
         except Exception as e:
@@ -127,15 +128,15 @@ class RerankerService:
     def is_ready(cls) -> bool:
         return cls._model is not None
 
-    # ---- 推理 ----
+    # 推理
 
     @classmethod
     def rerank_with_indices(
         cls, query: str, documents: list[str], top_k: int = RAG_RERANK_TOP_K
     ) -> list[tuple[str, float, int]]:
-        """重排文档，返回 ``(doc, score, original_index)`` 元组。
+        """重排文档，返回 `(doc, score, original_index)` 元组。
 
-        ``original_index`` 让调用方把重排后的文档映射回它的 metadata。模型不可用时
+        `original_index` 让调用方把重排后的文档映射回它的 metadata。模型不可用时
         退回递减的合成分数，保证检索永远有结果返回。
         """
         cls._start_load(wait_seconds=RERANKER_WAIT_SECONDS)

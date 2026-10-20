@@ -1,13 +1,11 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import * as memoryApi from '../../api/memory'
 import MarkdownContent from './MarkdownContent.vue'
-import ToolCallCard from './ToolCallCard.vue'
-import StepIndicator from './StepIndicator.vue'
-import ReasoningBlock from './ReasoningBlock.vue'
-import ThinkingTimeline from './ThinkingTimeline.vue'
+import ChatProcess from './ChatProcess.vue'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel, sourceLabel } from '../../utils/displayLabels'
+import { useSpeech } from '../../composables/useSpeech'
 
 const props = defineProps({
   message: { type: Object, required: true },
@@ -15,9 +13,7 @@ const props = defineProps({
   streamText: { type: String, default: '' },
   toolCalls: { type: Array, default: () => [] },
   ragSources: { type: Array, default: null },
-  currentStep: { type: Object, default: null },
-  // 流式中的思考内容、时长与过程时间线；历史消息走 `message.reasoning`。
-  streamReasoning: { type: String, default: '' },
+  // 流式中的思考时长与过程时间线；历史消息走 `message.reasoning`。
   streamReasoningSeconds: { type: Number, default: null },
   streamSteps: { type: Array, default: () => [] },
 })
@@ -32,26 +28,31 @@ const allToolCalls = computed(() =>
 
 const displayContent = computed(() => (props.isStreaming ? props.streamText : props.message.content))
 
-/** 思考内容：流式中用实时值，历史消息用落库的值。 */
-const reasoningText = computed(() =>
-  isUser.value ? '' : props.isStreaming ? props.streamReasoning : props.message.reasoning || '',
-)
-const reasoningSeconds = computed(() =>
+/**
+ * 过程步骤：流式用实时时间线（思考与工具按发生顺序交错）；历史回放没有保存步骤间的
+ * 先后顺序，退回「思考正文 + 各工具调用」的形态。两者都归一化成 ChatProcess 认的形状。
+ */
+const processSteps = computed(() => {
+  if (isUser.value) return []
+  if (props.isStreaming) return props.streamSteps
+  const out = []
+  if (props.message.reasoning) out.push({ type: 'reasoning', text: props.message.reasoning })
+  // 会话内消息带流式构建的 `toolCalls`；刷新后 API 返回的是结构化 `tool_steps`。
+  const calls =
+    props.message.toolCalls ||
+    (props.message.tool_steps || []).map((s) => ({ tool: s.tool, status: s.status, summary: s.summary }))
+  for (const call of calls) out.push({ type: 'tool', call })
+  return out
+})
+/** 进行中：回答还没开始，或时间线里还有工具在跑。 */
+const processActive = computed(() => {
+  if (!props.isStreaming) return false
+  if (!displayContent.value) return true
+  return props.streamSteps.some((s) => s.type === 'tool' && s.call?.status === 'running')
+})
+const processSeconds = computed(() =>
   props.isStreaming ? props.streamReasoningSeconds : (props.message.reasoning_seconds ?? null),
 )
-/** 还在思考 = 有思考内容但回答一个字都还没出。 */
-const reasoningActive = computed(
-  () => props.isStreaming && Boolean(reasoningText.value) && !displayContent.value,
-)
-
-/** 时间线只在**流式**且有步骤时用：历史消息没有保存步骤间的先后顺序。 */
-const showTimeline = computed(() => !isUser.value && props.isStreaming && props.streamSteps.length > 0)
-/** 时间线里还有工具在跑 —— 页眉要显示「正在检索」而不是「已思考」。 */
-const hasRunningTool = computed(() =>
-  props.streamSteps.some((s) => s.type === 'tool' && s.call?.status === 'running'),
-)
-/** 时间线已经含工具步骤，不能再渲染一遍工具卡片。 */
-const showToolCards = computed(() => !showTimeline.value && allToolCalls.value.length > 0)
 
 const recommendedBooks = computed(() => {
   if (!allToolCalls.value.some((tc) => tc.tool === 'recommend_books') || !displayContent.value) return []
@@ -65,6 +66,8 @@ const recommendedBooks = computed(() => {
 })
 
 const feedbackGiven = ref({})
+// 参考来源默认收起，保持回答干净。正文里的 `[参考 N]` 角标被点中时才展开并滚到对应条目
+// （见 onAnswerClick）—— 收起状态下列表没渲染，锚点无处可落，所以必须靠这个交互兜住。
 const expandedSource = ref(null)
 
 const COLLECTION_LABELS = {
@@ -99,6 +102,32 @@ async function handleFeedback(bookTitle, interested) {
     /* 反馈失败不影响界面 */
   }
 }
+
+// 语音播报：浏览器原生 TTS，零密钥。按能力检测隐藏入口，不支持时不显示朗读按钮。
+const { ttsSupported, speaking, speak, stopSpeaking } = useSpeech()
+
+function toggleSpeak() {
+  if (speaking.value) {
+    stopSpeaking()
+    return
+  }
+  speak(props.message.content || '')
+}
+
+/**
+ * 正文里的 `[参考 N]` 角标渲染成 `href="#src-N"`。来源列表默认收起、锚点无处可落，
+ * 所以点角标时先展开来源，再滚到对应条目。
+ */
+function onAnswerClick(event) {
+  const link = event.target?.closest?.('a[href^="#src-"]')
+  if (!link) return
+  event.preventDefault()
+  const id = link.getAttribute('href').slice(1)
+  expandedSource.value = 'open'
+  nextTick(() => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
+}
 </script>
 
 <template>
@@ -108,47 +137,42 @@ async function handleFeedback(bookTitle, interested) {
       <AppIcon v-else name="bot" :size="18" />
     </div>
     <div class="bubble-body">
-      <StepIndicator v-if="!isUser && currentStep && allToolCalls.length === 0" :step="currentStep" />
-
-      <!-- 思考过程放在工具卡片与回答**之前**：它就是先发生的，
-           顺序反了会让「已思考」看起来像回答的补充说明。 -->
-      <!-- 深度思考进行中：思考与工具调用排成一条时间线（见 ThinkingTimeline）。
-           有它的时候就不再单独渲染工具卡片 —— 那些步骤已经在时间线里了。 -->
-      <ThinkingTimeline
-        v-if="showTimeline"
-        :steps="streamSteps"
-        :seconds="reasoningSeconds"
-        :active="reasoningActive || hasRunningTool"
+      <!-- 过程（思考 + 工具）收敛成一条可折叠时间线，放在回答之前。默认收起成一行摘要，
+           展开也只有「图标 + 动作 + 结果计数」，绝不渲染工具的原始返回（那是给模型的
+           检索上下文，带 `[参考 N] (相关度)` 之类内部标记）。检索到的东西由下方「参考来源」承载。 -->
+      <ChatProcess
+        v-if="!isUser && processSteps.length"
+        :steps="processSteps"
+        :active="processActive"
+        :seconds="processSeconds"
+        :citation-count="sources ? sources.length : 0"
       />
-
-      <ReasoningBlock
-        v-else-if="!isUser && reasoningText"
-        :text="reasoningText"
-        :seconds="reasoningSeconds"
-        :active="reasoningActive"
-      />
-
-      <div v-if="showToolCards" class="tool-calls-container">
-        <ToolCallCard
-          v-for="(tc, idx) in allToolCalls"
-          :key="idx"
-          :tool-name="tc.tool"
-          :result="tc.status === 'running' ? '执行中...' : tc.content"
-          :running="tc.status === 'running'"
-        />
-      </div>
 
       <!-- 附件卡片：这条消息带过的文件。
-           只在用户气泡里出现，且**必须在文字之前** —— 用户扫一眼就知道这条提问
+           只在用户气泡里出现，且必须在文字之前 —— 用户扫一眼就知道这条提问
            是针对哪个文件问的，而不是先读完问题再回头看。 -->
       <div v-if="isUser && message.attachment_name" class="bubble-file">
         <span class="bubble-file-icon"><AppIcon name="file-text" :size="16" /></span>
         <span class="bubble-file-name" :title="message.attachment_name">{{ message.attachment_name }}</span>
       </div>
 
-      <div v-if="displayContent" class="bubble-text" :class="{ user: isUser }">
+      <div v-if="displayContent" class="bubble-text" :class="{ user: isUser }" @click="onAnswerClick">
         <template v-if="isUser">{{ displayContent }}</template>
-        <MarkdownContent v-else :text="displayContent" :is-streaming="isStreaming" />
+        <MarkdownContent v-else :text="displayContent" :is-streaming="isStreaming" :citations="true" />
+      </div>
+
+      <!-- 播报这条回答：浏览器原生 TTS，不支持的浏览器隐藏入口。 -->
+      <div v-if="!isUser && !isStreaming && ttsSupported && message.content" class="bubble-actions">
+        <button
+          class="action-btn"
+          type="button"
+          :class="{ playing: speaking }"
+          :title="speaking ? '停止播报' : '朗读这条回答'"
+          @click="toggleSpeak"
+        >
+          <AppIcon :name="speaking ? 'x' : 'volume-2'" :size="14" />
+          <span>{{ speaking ? '停止播报' : '朗读' }}</span>
+        </button>
       </div>
 
       <!-- 推荐反馈 -->
@@ -198,6 +222,7 @@ async function handleFeedback(bookTitle, interested) {
             <div class="source-group-items">
               <RouterLink
                 v-for="(src, i) in internalSources"
+                :id="`src-${src.index || i + 1}`"
                 :key="`${src.collection || ''}:${src.entry_id || src.title || i}`"
                 :to="sourceLink(src) || '/chat'"
                 class="source-item"
@@ -206,6 +231,7 @@ async function handleFeedback(bookTitle, interested) {
                 :title="src.title || undefined"
                 @click="!sourceLink(src) && $event.preventDefault()"
               >
+                <span class="source-index">{{ src.index || i + 1 }}</span>
                 <span class="source-title">{{ src.title || '查看来源资料' }}</span>
                 <span class="source-meta">
                   <span class="source-type">{{ COLLECTION_LABELS[src.collection] || '参考资料' }}</span>
@@ -226,12 +252,14 @@ async function handleFeedback(bookTitle, interested) {
               <template v-for="(src, i) in externalSources" :key="`${src.source_url || src.title || i}`">
                 <a
                   v-if="externalUrl(src)"
+                  :id="`src-${src.index || i + 1}`"
                   :href="externalUrl(src)"
                   target="_blank"
                   rel="noopener noreferrer"
                   class="source-item source-item-external"
                   :title="src.title || undefined"
                 >
+                  <span class="source-index">{{ src.index || i + 1 }}</span>
                   <span class="source-title">{{ src.title || '查看网络来源' }}</span>
                   <span class="source-meta">
                     <span class="source-type">网络来源</span>
@@ -244,7 +272,13 @@ async function handleFeedback(bookTitle, interested) {
                   </span>
                   <AppIcon name="external-link" :size="12" class="source-link-icon" />
                 </a>
-                <span v-else class="source-item source-item-disabled" :title="src.title || undefined">
+                <span
+                  v-else
+                  :id="`src-${src.index || i + 1}`"
+                  class="source-item source-item-disabled"
+                  :title="src.title || undefined"
+                >
+                  <span class="source-index">{{ src.index || i + 1 }}</span>
                   <span class="source-title">{{ src.title || '查看网络来源' }}</span>
                   <span class="source-meta">
                     <span class="source-type">网络来源</span>
@@ -296,8 +330,8 @@ async function handleFeedback(bookTitle, interested) {
 }
 
 /* 助手气泡占满会话列（减去头像与间距），用户气泡按内容宽度右对齐。
-   原先助手气泡是 `width: min(88%, 960px)`：列宽变窄时它仍按百分比算，
-   在宽屏上则被 960px 截断并靠左，右侧留出一条空白。 */
+   用 `flex: 1` 而不是按百分比定宽：`width: min(88%, 960px)` 这类写法在列宽变窄时
+   仍按百分比算，宽屏上又被 960px 截断并靠左，右侧留出一条空白。 */
 .bubble-body {
   flex: 1;
   min-width: 0;
@@ -311,13 +345,6 @@ async function handleFeedback(bookTitle, interested) {
   flex: 0 1 auto;
   width: fit-content;
   max-width: min(78%, 640px);
-}
-
-.tool-calls-container {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
 }
 
 /* 助手消息是纯文本，用户消息才有气泡。
@@ -568,6 +595,19 @@ async function handleFeedback(bookTitle, interested) {
   transform: none;
 }
 
+.source-index {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
 .source-title {
   color: var(--color-text);
   max-width: 22ch;
@@ -594,6 +634,40 @@ async function handleFeedback(bookTitle, interested) {
   flex: 0 0 auto;
   transform: rotate(180deg);
 }
+
+/* 播报操作条：放在回答下方，小按钮、弱样式，不抢正文注意力 */
+.bubble-actions {
+  display: flex;
+  margin-top: 2px;
+}
+
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.action-btn:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.action-btn.playing {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+
 @media (max-width: 767px) {
   .bubble-body {
     width: 88%;

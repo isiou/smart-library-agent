@@ -1,5 +1,5 @@
 /**
- * 规章制度接口：检索、增删改与重新索引。
+ * 规章制度端点：检索、增删改与重新索引。
  *
  * 写入由后端 `require_admin` 把关；分类取值是 borrowing / conduct / hours /
  * membership，文案见 `utils/displayLabels.js`。

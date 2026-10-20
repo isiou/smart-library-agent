@@ -1,11 +1,12 @@
 """活动中心的测试。
 
 覆盖三件最容易出错的事：
-1. **草稿不能泄露给学生** —— 抓取导入的活动默认入草稿，如果学生能看到，
+1) 草稿不能泄露给学生 —— 抓取导入的活动默认入草稿，学生一旦能看到，
    这道防线就形同虚设；
-2. **ongoing 与 past 必须互补** —— 早先 `end_at` 为空被当作「永远进行中」，
-   2020 年的活动在 2025 年同时出现在 ongoing 和 past 里；
-3. **未配凭据时的降级** —— 必须是可操作的 503，不是一个语焉不详的 500。
+2) ongoing 与 past 必须互补。回归绊线：`end_at` 为空曾被当作「永远进行中」，
+   2020 年的活动因此在 2025 年同时出现在两个列表里；现在的约束是没有结束时间
+   就按当天结束兜底；
+3) 未配凭据时的降级必须是可操作的 503，不是一个语焉不详的 500。
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ def student(client):
 
 @pytest.fixture
 def cleanup(client, admin):
-    """Delete every activity created by a test, pass or fail."""
+    """无论用例成败，都删掉本用例创建的每一条活动。"""
     ids: list[int] = []
     yield ids
     for activity_id in ids:
@@ -50,9 +51,7 @@ def _mk(client, admin, cleanup, **kwargs) -> dict:
     return body
 
 
-# ============================================================
 # 权限
-# ============================================================
 
 
 class TestPermissions:
@@ -70,7 +69,9 @@ class TestPermissions:
     def test_student_cannot_import_or_sync(self, client, student):
         assert (
             client.post(
-                "/api/v1/activities/import-urls", json={"urls": ["https://x"]}, headers=student
+                "/api/v1/activities/import-urls",
+                json={"urls": ["https://x"]},
+                headers=student,
             ).status_code
             == 403
         )
@@ -89,9 +90,7 @@ class TestPermissions:
         assert "provider" in resp.json()
 
 
-# ============================================================
 # 草稿保护 —— 最关键的一条
-# ============================================================
 
 
 class TestDraftProtection:
@@ -110,7 +109,7 @@ class TestDraftProtection:
         assert cancelled["title"] not in titles
 
     def test_include_unpublished_is_ignored_for_students(self, client, admin, student, cleanup):
-        """**查询参数不能成为绕过发布流程的入口。**"""
+        """查询参数不能成为绕过发布流程的入口。"""
         draft = _mk(client, admin, cleanup, title="草稿绕过测试XYZ", status="draft")
         resp = client.get("/api/v1/activities?include_unpublished=true&size=100", headers=student).json()
         assert draft["title"] not in [i["title"] for i in resp["items"]]
@@ -133,21 +132,23 @@ class TestDraftProtection:
 
     def test_publishing_makes_it_visible(self, client, admin, student, cleanup):
         draft = _mk(client, admin, cleanup, title="待发布XYZ", status="draft")
-        client.put(f"/api/v1/activities/{draft['id']}", json={"status": "published"}, headers=admin)
+        client.put(
+            f"/api/v1/activities/{draft['id']}",
+            json={"status": "published"},
+            headers=admin,
+        )
         titles = [
             i["title"] for i in client.get("/api/v1/activities?size=100", headers=student).json()["items"]
         ]
         assert draft["title"] in titles
 
 
-# ============================================================
 # 时间筛选
-# ============================================================
 
 
 class TestTimeFilters:
     def test_ongoing_and_past_do_not_overlap(self, client, admin, cleanup):
-        """**真实回归**：`end_at` 为空曾被当作「永远进行中」，
+        """回归绊线：`end_at` 为空曾被当作「永远进行中」，
         于是一条 2020 年的活动同时出现在 ongoing 和 past 里。
         """
         now = datetime.now(UTC)
@@ -159,18 +160,26 @@ class TestTimeFilters:
             start_at=(now - timedelta(days=1)).isoformat(),
             end_at=(now + timedelta(days=1)).isoformat(),
         )
-        _mk(client, admin, cleanup, title="陈年-无结束XYZ", start_at="2020-05-01T14:00:00")
+        _mk(
+            client,
+            admin,
+            cleanup,
+            title="陈年-无结束XYZ",
+            start_at="2020-05-01T14:00:00",
+        )
 
         ongoing = {
             i["title"]
             for i in client.get(
-                "/api/v1/activities?when=ongoing&include_unpublished=true&size=100", headers=admin
+                "/api/v1/activities?when=ongoing&include_unpublished=true&size=100",
+                headers=admin,
             ).json()["items"]
         }
         past = {
             i["title"]
             for i in client.get(
-                "/api/v1/activities?when=past&include_unpublished=true&size=100", headers=admin
+                "/api/v1/activities?when=past&include_unpublished=true&size=100",
+                headers=admin,
             ).json()["items"]
         }
         assert not (ongoing & past), "ongoing 与 past 出现重叠"
@@ -179,12 +188,19 @@ class TestTimeFilters:
 
     def test_upcoming_only_returns_future(self, client, admin, cleanup):
         now = datetime.now(UTC)
-        _mk(client, admin, cleanup, title="未来活动XYZ", start_at=(now + timedelta(days=3)).isoformat())
+        _mk(
+            client,
+            admin,
+            cleanup,
+            title="未来活动XYZ",
+            start_at=(now + timedelta(days=3)).isoformat(),
+        )
         _mk(client, admin, cleanup, title="过去活动XYZ", start_at="2020-01-01T10:00:00")
         titles = [
             i["title"]
             for i in client.get(
-                "/api/v1/activities?when=upcoming&include_unpublished=true&size=100", headers=admin
+                "/api/v1/activities?when=upcoming&include_unpublished=true&size=100",
+                headers=admin,
             ).json()["items"]
         ]
         assert "未来活动XYZ" in titles
@@ -201,9 +217,7 @@ class TestTimeFilters:
         assert any(i["title"] == "古籍修复讲座XYZ" for i in by_q["items"])
 
 
-# ============================================================
 # 校验
-# ============================================================
 
 
 class TestValidation:
@@ -236,15 +250,17 @@ class TestValidation:
         assert client.delete("/api/v1/activities/99999999", headers=admin).status_code == 404
 
 
-# ============================================================
 # 公众号同步的降级
-# ============================================================
 
 
 class TestWechatDegradation:
     def test_unconfigured_sync_returns_503_with_a_hint(self, client, admin):
         """必须是可操作的 503 —— 告诉管理员去配凭据，或者改用批量粘贴。"""
-        resp = client.post("/api/v1/activities/sync-wechat", json={"account": "", "limit": 5}, headers=admin)
+        resp = client.post(
+            "/api/v1/activities/sync-wechat",
+            json={"account": "", "limit": 5},
+            headers=admin,
+        )
         assert resp.status_code == 503
         detail = resp.json()["detail"]
         assert "WECHAT_APPID" in detail
@@ -261,15 +277,13 @@ class TestWechatUrlImport:
     def test_duplicate_urls_are_fetched_and_inserted_once(self, client, admin, cleanup, monkeypatch):
         """同一次请求里的重复 URL 只抓一次、只入库一条。
 
-        **这个测试必须自己先清场。** 它用的是一个固定 URL，而导入是按 `source_url`
-        去重的 —— 只要库里已经存在同 URL 的行（上一次运行失败、被中断，或断言在
-        `cleanup.append` 之前就挂掉），URL 就会被判为「已导入过」而跳过，
-        `calls` 为空、测试失败；而失败又不会登记清理，于是**残留永久留在库里，
-        这个测试从此再也跑不过**。
+        这个用例必须自己先按 URL 清场，不依赖 `cleanup` fixture 的事后删除：
+        导入按 `source_url` 去重，库里只要残留同 URL 的行（上一次运行失败或被中断，
+        断言就发生在 `cleanup.append` 之前，残留不会被登记），这个 URL 就会被判为
+        「已导入过」而跳过，`calls` 为空。
 
-        实测踩到过：库里积了 2 条 `example.com/activity`，全套跑必挂、单跑却过
-        （单跑时用不到那条历史数据）。所以先按 URL 删干净再测，不依赖 fixture 的
-        事后清理。
+        回归绊线：残留会让「全套跑挂、单跑却过」——单跑碰不到那条历史数据，
+        于是共享测试库里的脏行把失败伪装成用例顺序问题。
         """
         import asyncio
 
@@ -333,9 +347,7 @@ class TestWechatUrlImport:
         assert body["failed"][0]["url"]
 
 
-# ============================================================
 # 抽取逻辑（纯函数，不碰数据库）
-# ============================================================
 
 
 class TestExtraction:
@@ -392,9 +404,7 @@ class TestExtraction:
         assert "主办方" in fields["needs_review"]
 
 
-# ============================================================
 # Provider 工厂
-# ============================================================
 
 
 class TestProviderFactory:
@@ -417,9 +427,7 @@ class TestProviderFactory:
         assert "WECHAT_APPID" in str(exc.value) or "批量导入" in str(exc.value)
 
 
-# ============================================================
 # 工具注册（三处同步）
-# ============================================================
 
 
 class TestToolRegistration:

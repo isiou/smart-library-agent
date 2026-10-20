@@ -5,10 +5,6 @@ import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
 import LoginModal from '../common/LoginModal.vue'
 
-defineProps({
-  sidebarOpen: { type: Boolean, default: false },
-})
-
 const emit = defineEmits(['toggle-sidebar'])
 
 const route = useRoute()
@@ -24,23 +20,14 @@ watch(
   },
 )
 
-const pageTitle = computed(() => {
-  const titles = {
-    chat: '智能对话',
-    knowledge: '知识库',
-    books: '图书检索',
-    borrowing: '借阅记录',
-    memory: '长期记忆',
-    regulations: '规章查询',
-    admin: '管理仪表盘',
-    login: '登录',
-  }
-  return titles[route.name] || 'AI 图书馆'
-})
+// 页面标题的唯一来源是路由 `meta.title`（见 frontend/README「页面标题」约定）。
+// 组件内曾自维护一张路由名 → 标题的副本：新增或改名路由时必然漂移，
+// 8 个页面因此落到兜底名「AI 图书馆」。
+const pageTitle = computed(() => route.meta.title || 'AI 图书馆')
 
 function handleLogout() {
   authStore.logout()
-  // 只清本地。`deleteAllSessions()` 会调接口，虽然此刻 token 已清（当前等同空操作），
+  // 只清本地。`deleteAllSessions()` 会打端点，虽然此刻 token 已清（当前等同空操作），
   // 但依赖这个先后顺序很脆弱 —— 一旦调整顺序，退出登录就会删掉用户的历史记录。
   chatStore.clearLocalSessions()
   if (route.meta.requiresAuth) {

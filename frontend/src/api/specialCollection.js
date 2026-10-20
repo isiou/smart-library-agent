@@ -1,6 +1,7 @@
+/** 特藏数字人文前端 API：条目、三元组、图谱、策展与向量索引。 */
 import client from './client'
 
-// ---- Tier 2.5 特藏数字人文 ----
+// Tier 2.5 特藏数字人文
 // AI 策展与知识抽取会同步调用大模型，远超默认 30s，因此单列长超时。
 //
 // 注意：`POST /special-collections/import`（从公众号导入特藏）在后端存在，
@@ -82,7 +83,7 @@ export async function rebuildGraph(collectionType = '') {
 /**
  * 为特藏建立向量索引。
  *
- * 导入只写 SQLite 行、`is_vectorized` 保持 False —— **索引不会自动建立**。
+ * 导入只写 SQLite 行、`is_vectorized` 保持 False —— 索引不会自动建立。
  * 未分块 + 正文截断到 `BULK_EMBED_MAX_CONTENT`，10,417 条约 25 分钟，
  * 所以走长超时；嵌入失败不会删掉已有向量（`replace_entry_vectors` 先算后删）。
  */

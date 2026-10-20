@@ -1,31 +1,23 @@
-"""空间维度服务（大赛四大维度之一：空间）。
+"""空间使用分析服务（大赛四大维度之一：空间）。
 
-数据源是图书馆开放数据的 4 份空间类数据集：
+数据源是图书馆开放数据的 5 份空间类数据集：
 
-| 数据集           | 行数    | 关键字段                                  |
-| ---------------- | ------- | ----------------------------------------- |
-| 座位预约.csv     | 49,466  | 楼层 / 区域 / 座位号 / 时段 / 状态        |
-| 研讨室预约.xlsx  | 17,430  | 研讨室 / 时段 / 组员 / 日期               |
-| 门禁刷卡.xlsx    | 168,068 | 时间戳（毫秒）/ 通道 / 院系 / 性别        |
-| 门禁入馆人次.xlsx| 56,817  | 读者 / 院系 / 累计到馆次数                |
+  - 座位预约.csv：49,466 行，楼层 / 区域 / 座位号 / 时段 / 状态；
+  - 研讨室预约.xlsx：17,430 行，研讨室 / 时段 / 组员 / 日期；
+  - 门禁刷卡.xlsx：168,068 行，时间戳（毫秒）/ 通道 / 院系 / 性别；
+  - 门禁入馆人次.xlsx：56,817 行，读者 / 院系 / 累计到馆次数；
+  - 备考联盟登记.xlsx：17,670 行，备考类型 / 年级 / 学期代码 / 登记时间。
 
-## 为什么只做分布级结论
+只做分布级结论。开放数据里的读者标识是匿名化占位值：56,817 行只有 5,183 个唯一 ID
+（复用 11 倍），其中 78.1% 对应多个院系，所以「某位读者」的任何结论都不可信。
+空间数据天然是分布级的 —— 真正要回答的是「哪个区域最挤」「哪个时段是高峰」
+「哪个院系来得最多」，聚合到楼层/区域/时段/院系之后这些结论是可靠的，
+也正是空间改造决策需要的。因此本模块只产出聚合结论，不产出任何面向个人的推荐。
 
-开放数据里的读者标识是**匿名化占位值**：56,817 行只有 5,183 个唯一 ID
-（复用 11×），其中 78.1% 对应多个院系。所以「某位读者」的任何结论都不可信。
-
-但空间数据天然是**分布级**的 —— 我们真正要回答的是「哪个区域最挤」
-「哪个时段是高峰」「哪个院系来得最多」。聚合到楼层/区域/时段/院系之后，
-这些结论是可靠的，也正是空间改造决策需要的。
-
-因此本模块 **只产出聚合结论**，不产出任何面向个人的推荐。
-
-## 性能约束
-
-门禁刷卡有 168,068 行、座位预约 49,466 行。所有分析**必须下推到 SQL 聚合**，
-结果集恒定小（楼层数 ≤5、时段数 ≤3、院系数 ≤30、小时数 =24）。
-绝不要把整表读进 Python —— 本项目已经因此出过一次生产事故
-（馆藏分析把 453,233 册读进内存，占 3 GB、十几分钟不结束，并把整个数据库锁死）。
+性能约束：门禁刷卡 168,068 行、座位预约 49,466 行，所有分析必须下推到 SQL 聚合，
+结果集恒定小（楼层数不超过 5、时段数不超过 3、院系数不超过 30、小时数固定 24）。
+回归绊线：整表读进 Python 已经出过一次生产事故 —— 馆藏分析把 453,233 册读进内存，
+占 3 GB、十几分钟不结束，并把整个数据库锁死。
 """
 
 from __future__ import annotations
@@ -51,19 +43,19 @@ from app.database.models import (
     SpaceInsight,
     StudyRoomReservation,
 )
+from app.utils.sql import severity_rank
 
 
 logger = logging.getLogger(__name__)
 
 # 判定阈值 —— 与馆藏分析一样做成模块常量，便于复核结论。
-#
-# 高峰的定义是**相对于最忙的那一小时**，不是占全天的固定百分比。
-# 曾经的教训：用「单小时占全天 >12%」时，实测最高峰（18:00，19,380 次）只占
-# 11.70%，于是没有任何小时达标，整条高峰洞察被**静默丢弃** —— 页面显示正常，
-# 只是少了一条最重要的结论。固定百分比在不同客流分布下并不可靠。
+# 高峰的定义是相对于最忙的那一小时，不是占全天的固定百分比。
+# 回归绊线：用「单小时占全天 >12%」判定时，实测最高峰（18:00，19,380 次）只占 11.70%，
+# 没有任何小时达标，整条高峰洞察被静默丢弃 —— 页面显示正常，只是少了一条最重要的结论。
+# 固定百分比在不同客流分布下并不可靠。
 PEAK_HOUR_RATIO = 0.7  # 达到最忙小时 70% 的时段算高峰
 QUIET_HOUR_RATIO = 0.15  # 低于最忙小时 15% 的时段算低谷（可考虑他用）
-AREA_IMBALANCE_RATIO = 2.0  # 最热区域 / 最冷区域 >2× 视为分布失衡
+AREA_IMBALANCE_RATIO = 2.0  # 最热区域 / 最冷区域 >2 倍视为分布失衡
 # 冷区占比低于此值时，更可能是「该区域本来就不是自习区」而非「无人使用」，
 # 结论要换成后者，不能给出误导性的「413 倍」。
 AREA_NEGLIGIBLE_SHARE = 0.01
@@ -71,7 +63,7 @@ TIMEOUT_RATE_ALERT = 0.05  # 超时签退率 >5% 需要提示
 RELEASE_RATE_ALERT = 0.03  # 预约后释放（未到）率 >3% 需要提示
 ROOM_UNDERUSED_SHARE = 0.5  # 房间使用量低于均值 50% 视为低效
 # 累计到馆次数达到此值即视为「重度读者」。_visit_stats 用它数人数，结论正文里也引用
-# 同一个值，两处必须一致（这里曾经是两处各自硬编码的 100）。
+# 同一个值，两处必须一致。
 HEAVY_READER_VISITS = 100
 MAX_INSIGHTS = 8
 SAMPLE_SIZE = 8
@@ -79,9 +71,7 @@ SAMPLE_SIZE = 8
 BATCH_SIZE = 2000
 
 
-# ============================================================
 # 解析：纯函数，便于单测
-# ============================================================
 
 
 def _clean(value: Any) -> str:
@@ -98,8 +88,8 @@ def _clean(value: Any) -> str:
 def parse_datetime(value: Any) -> datetime | None:
     """解析这份数据里混杂的几种日期格式。
 
-    座位 CSV 用 ``2022/3/16 9:52``，门禁刷卡用 ``2024-12-31 22:54:16.710``，研讨室
-    预约用 ``2018-01-07``。解析不出返回 None 而不抛异常：一个坏单元格不能中断 16.8
+    座位 CSV 用 `2022/3/16 9:52`，门禁刷卡用 `2024-12-31 22:54:16.710`，研讨室
+    预约用 `2018-01-07`。解析不出返回 None 而不抛异常：一个坏单元格不能中断 16.8
     万行的导入。
     """
     if isinstance(value, datetime):
@@ -141,9 +131,7 @@ def parse_member_count(members: Any) -> int:
     return len(parts) + 1
 
 
-# ============================================================
 # 迭代器：产出字典行，供导入器消费
-# ============================================================
 
 
 def iter_seat_rows(path: Path) -> Iterator[dict]:
@@ -167,7 +155,7 @@ def iter_seat_rows(path: Path) -> Iterator[dict]:
 def _xlsx_rows(path: Path, sheet: str | None = None, header_row: int = 1) -> Iterator[tuple]:
     """逐行产出 xlsx 工作表的数据行。
 
-    ``header_row`` 用于跳过被合并的伪表头：研讨室表第 1 行是「预约记录」，
+    `header_row` 用于跳过被合并的伪表头：研讨室表第 1 行是「预约记录」，
     真实表头在第 2 行。
     """
     wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
@@ -184,8 +172,8 @@ def _xlsx_rows(path: Path, sheet: str | None = None, header_row: int = 1) -> Ite
 def _cell(row: tuple, index: dict[str, int], name: str) -> Any:
     """按列名从「表头索引 + 行元组」里取一个单元格。
 
-    刻意做成模块级函数并显式接收 ``row``。在循环里定义闭包 ``def cell(name)`` 会触发
-    ruff 的 B023，而且那是真实的隐患：闭包最终被调用时看到的是当时 ``row`` 恰好持有的
+    刻意做成模块级函数并显式接收 `row`。在循环里定义闭包 `def cell(name)` 会触发
+    ruff 的 B023，而且那是真实的隐患：闭包最终被调用时看到的是当时 `row` 恰好持有的
     值，而不是它定义时那一行。
     """
     i = index.get(name)
@@ -252,9 +240,7 @@ def iter_visit_rows(path: Path) -> Iterator[dict]:
         }
 
 
-# ============================================================
 # 导入
-# ============================================================
 
 
 async def _bulk_insert(
@@ -267,7 +253,7 @@ async def _bulk_insert(
     """分批插入，每批一个 session。
 
     每批一个 session，单个事务就不会大到需要 SQLite 临时存储（本环境禁用系统临时
-    目录，见 ``AGENTS.md`` 的 ``temp_store=MEMORY`` 说明）。
+    目录，见 `AGENTS.md` 的 `temp_store=MEMORY` 说明）。
     """
     total = 0
     batch: list[dict] = []
@@ -315,9 +301,7 @@ async def import_gate_visit_counts(session_factory, path: Path) -> int:
     return await _replace_dataset(session_factory, GateVisitCount, iter_visit_rows(path))
 
 
-# ============================================================
 # 分析：全部 SQL 聚合，结果集恒定小
-# ============================================================
 
 
 @dataclass
@@ -401,13 +385,13 @@ async def _gate_by_gate(session: AsyncSession) -> list[dict]:
 
 
 async def _gate_by_department(session: AsyncSession, limit: int = 10) -> dict:
-    """Top-N 院系及其**覆盖率**，返回一个字典而不是裸列表。
+    """Top-N 院系及其覆盖率，返回一个字典而不是裸列表。
 
-    返回 ``{"listed": [...], "distinct_departments", "listed_departments",
-    "total_records", "listed_records", "other_departments_records", "truncated"}``。
+    返回 `listed` / `distinct_departments` / `listed_departments` / `total_records` /
+    `listed_records` / `other_departments_records` / `truncated`。
 
-    裸列表曾经让 AI 解读把「列出之和 142,882 < 总数 165,656」的差额归因为数据缺失：
-    数据其实是完整的（27 个院系，无一为空），差额只是被 ``limit`` 截掉的 17 个院系。
+    裸列表会让 AI 解读把「列出之和 142,882 小于总数 165,656」的差额归因为数据缺失：
+    数据其实是完整的（27 个院系，无一为空），差额只是被 `limit` 截掉的 17 个院系。
     把截断的明细交出去却不标注截断，必然招致这种误读，所以覆盖率随数据一起返回。
     """
     rows = (
@@ -482,9 +466,7 @@ async def _visit_stats(session: AsyncSession) -> dict:
     }
 
 
-# ============================================================
-# 纯函数：聚合结果 → 洞察
-# ============================================================
+# 纯函数：聚合结果 -> 洞察
 
 
 def build_space_insights(
@@ -502,7 +484,7 @@ def build_space_insights(
     """把聚合结果转成洞察草稿，无数据库访问。"""
     drafts: list[SpaceInsightDraft] = []
 
-    # ---- 1) 入馆高峰时段 ----
+    # 1) 入馆高峰时段
     total_access = sum(h["count"] for h in gate_by_hour)
     if total_access:
         busiest = max(gate_by_hour, key=lambda h: h["count"])
@@ -537,7 +519,7 @@ def build_space_insights(
                 )
             )
 
-    # ---- 2) 区域分布失衡 ----
+    # 2) 区域分布失衡
     if len(seat_by_area) >= 2:
         total_seat_area = sum(a["count"] for a in seat_by_area)
         hottest, coldest = seat_by_area[0], seat_by_area[-1]
@@ -558,7 +540,10 @@ def build_space_insights(
                         "（可能是服务台、展区或非预约区域），因此不应按「冷门区域」去改造。"
                         f"真正需要关注的是{hottest['area']}区与其他自习区的落差。"
                     ),
-                    evidence={"by_area": seat_by_area, "coldest_share": round(coldest_share, 5)},
+                    evidence={
+                        "by_area": seat_by_area,
+                        "coldest_share": round(coldest_share, 5),
+                    },
                 )
             )
         elif ratio >= AREA_IMBALANCE_RATIO:
@@ -578,7 +563,7 @@ def build_space_insights(
                 )
             )
 
-    # ---- 3) 时段需求 ----
+    # 3) 时段需求
     if seat_by_slot:
         busiest = max(seat_by_slot, key=lambda s: s["count"])
         drafts.append(
@@ -595,7 +580,7 @@ def build_space_insights(
             )
         )
 
-    # ---- 4) 超时与爽约 ----
+    # 4) 超时与爽约
     total_seat = sum(seat_status.values())
     if total_seat:
         timeout = sum(v for k, v in seat_status.items() if "超时" in k)
@@ -606,7 +591,7 @@ def build_space_insights(
             drafts.append(
                 SpaceInsightDraft(
                     kind="timeout_rate",
-                    severity="medium" if max(timeout_rate, release_rate) < 0.1 else "high",
+                    severity=("medium" if max(timeout_rate, release_rate) < 0.1 else "high"),
                     title=f"座位使用纪律：超时签退 {timeout_rate:.1%}，预约未到 {release_rate:.1%}",
                     detail=(
                         f"共 {total_seat:,} 条预约：超时签退 {timeout:,} 条、释放（未到）{released:,} 条。"
@@ -621,7 +606,7 @@ def build_space_insights(
                 )
             )
 
-    # ---- 5) 研讨室利用 ----
+    # 5) 研讨室利用
     if room_usage:
         bookings = [r["bookings"] for r in room_usage]
         avg = sum(bookings) / len(bookings)
@@ -650,7 +635,7 @@ def build_space_insights(
             )
         )
 
-    # ---- 6) 到馆频次结构 ----
+    # 6) 到馆频次结构
     if visit_stats.get("readers"):
         drafts.append(
             SpaceInsightDraft(
@@ -666,11 +651,15 @@ def build_space_insights(
                     "人均与中位数差距越大，说明使用越集中在少数重度读者身上 —— "
                     "这也是「空间服务如何触达低频用户」的切入点。"
                 ),
-                evidence={**visit_stats, "by_gate": gate_by_gate, "top_departments": gate_by_department},
+                evidence={
+                    **visit_stats,
+                    "by_gate": gate_by_gate,
+                    "top_departments": gate_by_department,
+                },
             )
         )
 
-    # ---- 7) 备考群体 ----
+    # 7) 备考群体
     if exam_stats and exam_stats.get("registrations"):
         by_type = exam_stats.get("by_type") or []
         top = by_type[0] if by_type else None
@@ -742,7 +731,10 @@ async def analyze_space_usage(session: AsyncSession, *, persist: bool = True) ->
 
 
 async def load_persisted_insights(session: AsyncSession) -> list[SpaceInsight]:
-    result = await session.execute(select(SpaceInsight).order_by(SpaceInsight.severity, SpaceInsight.id))
+    # severity 是字符串列，直接排序走字典序（medium 会落在 info 之后）；用共享的级别序映射。
+    result = await session.execute(
+        select(SpaceInsight).order_by(severity_rank(SpaceInsight.severity), SpaceInsight.id)
+    )
     return list(result.scalars().all())
 
 
@@ -753,13 +745,19 @@ async def overview_counts(session: AsyncSession) -> dict:
     gate = (await session.execute(select(func.count(GateAccess.id)))).scalar() or 0
     readers = (await session.execute(select(func.count(GateVisitCount.id)))).scalar() or 0
     exam = (await session.execute(select(func.count(ExamPrepRegistration.id)))).scalar() or 0
-    return {"seats": seats, "rooms": rooms, "gate": gate, "readers": readers, "exam": exam}
+    return {
+        "seats": seats,
+        "rooms": rooms,
+        "gate": gate,
+        "readers": readers,
+        "exam": exam,
+    }
 
 
 def iter_exam_rows(path: Path) -> Iterator[dict]:
     """备考联盟「预约登记」表（17,670 条）。
 
-    另一张 Sheet1 是它的严格子集，只是多了学期代码，所以**不在这里产出记录** ——
+    另一张 Sheet1 是它的严格子集，只是多了学期代码，所以不在这里产出记录 ——
     两张都导会重复计数。`load_exam_term_codes` 单独读取学期代码用于补充字段。
     """
     rows = _xlsx_rows(path, sheet="预约登记", header_row=1)
@@ -783,7 +781,7 @@ def iter_exam_rows(path: Path) -> Iterator[dict]:
 
 
 def load_exam_term_codes(path: Path) -> dict[tuple[str, str], str]:
-    """``(学号, 时间)`` → 学期代码。Sheet1 只用来补这个字段。"""
+    """`(学号, 时间)` -> 学期代码。Sheet1 只用来补这个字段。"""
     out: dict[tuple[str, str], str] = {}
     rows = _xlsx_rows(path, sheet="Sheet1", header_row=1)
     for row in rows:
@@ -889,10 +887,9 @@ async def build_analysis_facts(session: AsyncSession) -> dict:
     只导出聚合分布。这些表里的读者标识是匿名化占位值，所以这里没有、也不可能有任何
     针对个人的内容。
 
-    注意：本函数与 ``build_space_insights`` 在**同一批表上各算一遍相同的聚合**
-    （时段、院系、座位区域、到馆频次、备考规模）。两者喂给不同的消费者（洞察列表
-    与 AI 解读的事实包），重复计算是当前已知的代价，暂不合并 —— 合并需要先统一
-    两者的输出结构。
+    注意：本函数与 `build_space_insights` 在同一批表上各算一遍相同的聚合
+    （时段、院系、座位区域、到馆频次、备考规模）。两者喂给不同的消费者
+    （洞察列表与 AI 解读的事实包），输出结构不同，所以各算一遍。
     """
     counts = await overview_counts(session)
     return {
@@ -923,7 +920,7 @@ async def build_analysis_facts(session: AsyncSession) -> dict:
     }
 
 
-_SPACE_INSTRUCTION = (
+SPACE_INSTRUCTION = (
     "下面是某高校图书馆的空间使用统计。请解读它，用于指导空间改造与服务排班。"
     "重点关注：入馆人流的时段结构、座位资源的区域失衡、预约纪律（超时与爽约）、"
     "研讨室利用率，以及这些指标之间的关联。建议要具体到本馆的这些数字。"

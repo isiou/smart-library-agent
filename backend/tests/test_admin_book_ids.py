@@ -1,9 +1,8 @@
-"""Admin book identifiers: the form → search chain.
+"""管理端书目编号：表单到搜索这一整条链路。
 
-Regression cover for a gap that made `--dataset`-imported catalogues unreachable from
-the UI: `BookCreate`/`BookUpdate` had no `marc_no`/`call_no`, so a book added through
-the admin dashboard could never be found by its call number — the only precise lookup
-the 45 万册 imported holdings support.
+回归绊线：`BookCreate` / `BookUpdate` 缺 `marc_no` / `call_no` 时，管理后台新建的书
+永远无法按索书号命中 —— 而索书号是 45 万册导入馆藏唯一支持的精确查找，
+等于开放数据导入的书目在 UI 里彻底够不着。
 """
 
 from __future__ import annotations
@@ -46,13 +45,17 @@ class TestAdminBookIdentifiers:
         created = client.post("/api/v1/admin/books", json=body, headers=admin_headers).json()
         try:
             by_call = client.get(
-                "/api/v1/books/search", params={"q": "TP311.5/TEST9002"}, headers=admin_headers
+                "/api/v1/books/search",
+                params={"q": "TP311.5/TEST9002"},
+                headers=admin_headers,
             ).json()
             assert by_call["total"] >= 1
             assert "索书号检索验证书" in [b["title"] for b in by_call["items"]]
 
             by_marc = client.get(
-                "/api/v1/books/search", params={"q": "TESTMARC9002"}, headers=admin_headers
+                "/api/v1/books/search",
+                params={"q": "TESTMARC9002"},
+                headers=admin_headers,
             ).json()
             assert by_marc["total"] >= 1
         finally:
@@ -67,7 +70,12 @@ class TestAdminBookIdentifiers:
             for title in ("空编号书甲", "空编号书乙"):
                 resp = client.post(
                     "/api/v1/admin/books",
-                    json={"title": title, "status": "available", "marc_no": "", "call_no": ""},
+                    json={
+                        "title": title,
+                        "status": "available",
+                        "marc_no": "",
+                        "call_no": "",
+                    },
                     headers=admin_headers,
                 )
                 assert resp.status_code == 201, f"{title}: {resp.text}"

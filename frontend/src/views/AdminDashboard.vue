@@ -17,7 +17,7 @@ const tabs = [
   { key: 'borrowing', label: '借阅管理' },
 ]
 
-// --- 概览 ---
+// 概览
 const stats = ref(null)
 const statsLoading = ref(false)
 
@@ -42,7 +42,7 @@ const statCards = [
   { key: 'total_users', label: '用户数', icon: 'bar-chart' },
 ]
 
-// --- 图书管理 ---
+// 图书管理
 const books = ref([])
 const booksLoading = ref(false)
 const showBookDialog = ref(false)
@@ -136,7 +136,7 @@ async function deleteBook(book) {
   })
 }
 
-// --- 用户管理 ---
+// 用户管理
 const users = ref([])
 const usersLoading = ref(false)
 const showUserDialog = ref(false)
@@ -231,7 +231,7 @@ async function resetPassword() {
   }
 }
 
-// --- 借阅管理 ---
+// 借阅管理
 const records = ref([])
 const recordsLoading = ref(false)
 
@@ -259,7 +259,7 @@ async function returnBook(id) {
   })
 }
 
-// --- tab 切换 ---
+// tab 切换
 function switchTab(key) {
   activeTab.value = key
   if (key === 'stats' && !stats.value) fetchStats()
@@ -291,7 +291,7 @@ onMounted(fetchStats)
       </button>
     </div>
 
-    <!-- ===== 概览 ===== -->
+    <!-- 概览 -->
     <div v-if="activeTab === 'stats'">
       <div v-if="statsLoading" class="status-msg">加载中...</div>
       <div v-else-if="stats" class="stats-grid">
@@ -303,7 +303,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== 图书管理 ===== -->
+    <!-- 图书管理 -->
     <div v-if="activeTab === 'books'">
       <div class="tab-header">
         <button class="btn btn-primary" @click="openBookDialog(null)">+ 新增图书</button>
@@ -354,7 +354,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== 用户管理 ===== -->
+    <!-- 用户管理 -->
     <div v-if="activeTab === 'users'">
       <div class="tab-header">
         <button class="btn btn-primary" @click="openUserDialog(null)">+ 新增用户</button>
@@ -395,7 +395,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== 借阅管理 ===== -->
+    <!-- 借阅管理 -->
     <div v-if="activeTab === 'borrowing'">
       <div v-if="recordsLoading" class="status-msg">加载中...</div>
       <div v-else-if="records.length === 0" class="empty-state">
@@ -441,7 +441,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== 图书弹窗 ===== -->
+    <!-- 图书弹窗 -->
     <div v-if="showBookDialog" class="modal-overlay" @click.self="showBookDialog = false">
       <div class="modal-panel dialog-panel">
         <h3>{{ editingBook ? '编辑图书' : '新增图书' }}</h3>
@@ -505,7 +505,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== 用户弹窗 ===== -->
+    <!-- 用户弹窗 -->
     <div v-if="showUserDialog" class="modal-overlay" @click.self="showUserDialog = false">
       <div class="modal-panel dialog-panel">
         <h3>{{ editingUser ? '编辑用户' : '新增用户' }}</h3>
@@ -559,7 +559,7 @@ onMounted(fetchStats)
       </div>
     </div>
 
-    <!-- ===== 重置密码弹窗 ===== -->
+    <!-- 重置密码弹窗 -->
     <div v-if="showPwdDialog" class="modal-overlay" @click.self="showPwdDialog = false">
       <div class="modal-panel dialog-panel">
         <h3>重置密码</h3>
@@ -694,16 +694,9 @@ onMounted(fetchStats)
   font-size: var(--text-sm);
 }
 
-/* 弹窗 */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--overlay-bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
+/* 弹窗外壳用全局 `.modal-overlay`（style.css）：模糊、内边距、淡入与全站一致。
+   这里曾复制一份精简版（缺 padding / backdrop-filter / animation），本页弹窗因此
+   与其它页面观感不同。 */
 .dialog-panel {
   width: 480px;
   max-width: 90vw;

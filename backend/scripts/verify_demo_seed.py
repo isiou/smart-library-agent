@@ -1,18 +1,16 @@
-"""验证 seed_demo 的三件事：填充可用、重复运行幂等、重置干净且不伤真实数据。
+"""验证 `seed_demo.py` 的三件事：填充可用、重复运行幂等、重置干净且不伤真实数据。
 
-## 为什么要有这个脚本
+这个脚本要拦住的四类静默错误：
 
-`seed_demo.py` 会写 27 张表里的十几张，而它出错的方式**几乎都是静默的**：
+- 不幂等：第二次运行社群成员从 160 涨到 224。
+- 重置漏表：`reading_promotions` 残留 3 条。
+- 外键顺序错：删用户时 `FOREIGN KEY constraint failed`。
+- 字段名错：等到「一个 demo 用户都没有」时才抛 TypeError。
 
-  - 不幂等 → 第二次运行社群成员从 160 涨到 224（踩过）
-  - 重置漏表 → `reading_promotions` 残留 3 条（踩过）
-  - 外键顺序错 → 删用户时 `FOREIGN KEY constraint failed`（踩过）
-  - 字段名错 → 「一个 demo 用户都没有」时才抛 TypeError（踩过）
+这四种没有一种会被单元测试发现，因为单元测试不碰数据库，
+所以要一个真的跑完整循环、并在每一步断言的脚本。
 
-这四种**没有一种会被单元测试发现**，因为单元测试不碰数据库。
-所以需要一个真的跑一遍完整循环、并在每一步断言的脚本。
-
-它会**临时改动数据库**，结束时恢复成「已填充」状态。
+它会临时改动数据库，结束时恢复成「已填充」状态。
 
 用法：
     .venv/Scripts/python.exe scripts/verify_demo_seed.py
@@ -48,7 +46,7 @@ DEMO_TABLES = [
     "user_memory_entries",
 ]
 
-# 这些必须在重复运行时**完全不变** —— 它们正是出过幂等 bug 的地方
+# 这些项在重复运行时必须完全不变，幂等出问题最先反映在这里
 MUST_BE_STABLE = [
     "demo 特藏",
     "demo 用户",
@@ -71,11 +69,16 @@ def counts() -> dict[str, int]:
     out["demo 特藏"] = db.execute(
         "select count(*) from special_collection_items where source_url like 'demo:%'"
     ).fetchone()[0]
-    out["demo 用户"] = db.execute("select count(*) from users where username like 'demo_%'").fetchone()[0]
+    # `demo_` 里的 `_` 在 LIKE 里是单字符通配符，不转义会把 `demox0001` 这类账号
+    # 一起数进来（SQLite 的 LIKE 没有默认转义字符，必须显式 ESCAPE）。
+    out["demo 用户"] = db.execute(
+        "select count(*) from users where username like 'demo\\_%' escape '\\'"
+    ).fetchone()[0]
     # 真实数据的锚点。
-    # 三元组的「真实」必须按**归属**判定：曾经写成 `source_span NOT LIKE '%Wikidata %'`，
-    # 于是人工语料的 19 条三元组被算进真实数据 —— reset 一修好、它们被正常删掉，
-    # 这个指标就报「真实数据被改了」。真实学人条目用 `libdata:scholar:%`。
+    # 回归绊线：三元组的「真实」只能按归属（`item_id` 指向的条目）判定。
+    # 按文字判定（如 `source_span NOT LIKE '%Wikidata %'`）会把人工语料的三元组
+    # 算进真实数据，reset 正常删掉它们时反而报「真实数据被改了」。
+    # 真实学人条目用 `libdata:scholar:%`。
     out["_真实学人档案"] = db.execute(
         "select count(*) from special_collection_items where collection_type='hongshu'"
     ).fetchone()[0]
@@ -103,19 +106,24 @@ def run(*args: str) -> None:
 
 
 def residue() -> dict[str, int]:
-    """重置后**仍然残留的「本脚本造的行」**。
+    """重置后仍然残留的「本脚本造的行」。
 
     不能简单地断言「表为空」：这几张表还有别的生产者，它们的行是合法的，
     不该被 reset 删掉，也不该让这个脚本报红字（红字会淹没真正的问题）：
 
-    * `community_groups` —— `POST /community/recompute` 会按标签统计新建行动小组，
-      名字形如「科幻行动小组」，与播种脚本的六个主题名不同；
-    * `exhibitions` —— 管理员用 AI 策展接口生成的展线，`provider` 为 NULL。
+    - `community_groups` —— `POST /community/recompute` 会按标签统计新建社群，
+      名字形如「科幻研读社」（`f"{theme}研读社"`），与播种脚本的六个主题名不同；
+    - `exhibitions` —— 管理员用 AI 策展端点生成的展线，`provider` 为 NULL。
 
-    所以这里只数**带播种标记**的行：主题名、`provider='demo'`、`demo:` 前缀、
+    所以这里只数带播种标记的行：主题名、`provider='demo'`、`demo:` 前缀、
     `demo_` 前缀。标记才是自带的信息，表的总行数不是。
     """
-    from scripts.seed_demo import COMMUNITY_THEMES, DEMO_PREFIX, DEMO_PROVIDER, DEMO_URL_PREFIX
+    from scripts.seed_demo import (
+        COMMUNITY_THEMES,
+        DEMO_PROVIDER,
+        DEMO_URL_PREFIX,
+        DEMO_USERNAME_PATTERN,
+    )
 
     theme_names = [name for name, _, _ in COMMUNITY_THEMES]
     db = L.connect_sqlite(DB)
@@ -140,15 +148,19 @@ def residue() -> dict[str, int]:
     out["reading_promotions"] = db.execute(
         "select count(*) from reading_promotions where provider = ?", (DEMO_PROVIDER,)
     ).fetchone()[0]
+    # 记忆按归属（demo 用户）计数，而不是匹配 value 里的文字：与 seed 侧
+    # 「助手记忆(按用户)」的删除口径一致，也不会偶然命中真实用户记忆里的字样。
     out["user_memory_entries"] = db.execute(
-        "select count(*) from user_memory_entries where value like '%seed_demo%'"
+        "select count(*) from user_memory_entries where user_id in "
+        "(select id from users where username like ? escape '\\')",
+        (DEMO_USERNAME_PATTERN,),
     ).fetchone()[0]
     out["demo 特藏"] = db.execute(
         "select count(*) from special_collection_items where source_url like ?",
         (f"{DEMO_URL_PREFIX}%",),
     ).fetchone()[0]
     out["demo 用户"] = db.execute(
-        "select count(*) from users where username like ?", (f"{DEMO_PREFIX}%",)
+        "select count(*) from users where username like ? escape '\\'", (DEMO_USERNAME_PATTERN,)
     ).fetchone()[0]
     db.close()
     return out
@@ -165,12 +177,14 @@ def show(data: dict, keys: list[str]) -> None:
 REAL_KEYS = ["_真实学人档案", "_真实三元组", "_馆藏"]
 DEMO_KEYS = [*DEMO_TABLES, "demo 特藏", "demo 用户"]
 
-# ---- 基线 ----
+# 基线
+
 section("基线（真实数据，脚本不该动它们）")
 baseline = counts()
 show(baseline, REAL_KEYS)
 
-# ---- 第一轮：填充 ----
+# 第一轮：填充
+
 section("第一轮：填充")
 run()
 first = counts()
@@ -202,7 +216,8 @@ for wanted in ("minnan", "language"):
     if wanted not in zh_types:
         problems.append(f"特藏里没有 {wanted} 类别")
 
-# ---- 第二轮：幂等 ----
+# 第二轮：幂等
+
 section("第二轮：再跑一次（下面这些表必须一个数字都不变）")
 run()
 second = counts()
@@ -214,7 +229,8 @@ for key in MUST_BE_STABLE:
     if second[key] != first[key]:
         problems.append(f"第二轮 {key} 从 {first[key]} 变成 {second[key]}（不幂等）")
 
-# ---- 第三轮：重置 ----
+# 第三轮：重置
+
 section("第三轮：--reset")
 run("--reset")
 third = counts()
@@ -232,7 +248,8 @@ for table in [*DEMO_TABLES, "demo 特藏", "demo 用户"]:
     if other:
         print(f"  （{table} 另有 {other} 条由其它功能产生，不归本脚本）")
 
-# ---- 真实数据完整性 ----
+# 真实数据完整性
+
 section("真实数据完整性")
 for key in REAL_KEYS:
     before, after = baseline[key], third[key]
@@ -241,7 +258,8 @@ for key in REAL_KEYS:
     if not ok:
         problems.append(f"{key} 被改了：{before} -> {after}")
 
-# ---- 恢复到「已填充」状态，方便直接用 ----
+# 恢复到「已填充」状态，方便直接用
+
 section("恢复：重新填充，留下可直接演示的状态")
 run()
 final = counts()

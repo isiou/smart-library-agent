@@ -65,7 +65,7 @@ class TestSqlitePath:
     def test_agrees_with_the_engine_path(self):
         """`support.sqlite_path()` 必须和引擎真正用的那个文件一致。
 
-        这是这个包装函数存在的全部理由。它**不能**自己重解析 `DATABASE_URL`：
+        这是这个包装函数存在的全部理由。它不能自己重解析 `DATABASE_URL`：
         引擎用的是 `app.config` 在 import 时固化的值，调用期再读环境变量
         两者就可能不一致 —— 那正是「自检核对了另一个库却报达标」的成因。
         """
@@ -78,7 +78,9 @@ class TestSqlitePath:
         from app.config import sqlite_file_path
 
         monkeypatch.setattr(
-            "app.config.DATABASE_URL", "sqlite+aiosqlite:///D:/tmp/override.db", raising=False
+            "app.config.DATABASE_URL",
+            "sqlite+aiosqlite:///D:/tmp/override.db",
+            raising=False,
         )
         assert Path(sqlite_file_path()) == Path("D:/tmp/override.db")
 
@@ -144,7 +146,14 @@ class TestStartScript:
             and node.args
             and isinstance(node.args[0], ast.Constant)
         }
-        expected = {"--reset", "--full", "--no-install", "--backend-only", "--frontend-only", "--port"}
+        expected = {
+            "--reset",
+            "--full",
+            "--no-install",
+            "--backend-only",
+            "--frontend-only",
+            "--port",
+        }
         assert expected <= flags, f"start.py 缺少参数：{sorted(expected - flags)}"
 
     def test_vite_binds_ipv4_explicitly(self):
@@ -171,3 +180,39 @@ class TestStartScript:
         assert "def local_urls(" in source
         assert "def any_http_ok(" in source
         assert "[::1]" in source and "localhost" in source
+
+
+class TestNoProxyNormalization:
+    """`NO_PROXY` 里的 IPv6 字面量会在 import 阶段崩掉整个应用。
+
+    `ollama` 客户端在构造时把这份例外表当 URL 逐项解析，`[::1]` 报
+    `httpx.InvalidURL: Invalid port: ':1]'` —— 报错没有一个字指向代理设置，
+    而这时 `import app.main` 已经完不成。规范动作必须在包初始化就做。
+    """
+
+    def test_strips_ipv6_literals_and_keeps_the_rest_in_order(self):
+        from app import normalize_no_proxy
+
+        raw = "localhost,127.0.0.1,[::1],::1, .example.com "
+        assert normalize_no_proxy(raw) == "localhost,127.0.0.1,.example.com"
+
+    def test_leaves_ordinary_values_untouched(self):
+        from app import normalize_no_proxy
+
+        assert normalize_no_proxy("localhost,127.0.0.1") == "localhost,127.0.0.1"
+        assert normalize_no_proxy("10.0.0.0/8,.internal") == "10.0.0.0/8,.internal"
+        assert normalize_no_proxy("") == ""
+
+    def test_applied_is_idempotent(self, monkeypatch):
+        import os
+
+        import app
+
+        monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,[::1]")
+        monkeypatch.setenv("no_proxy", "localhost,127.0.0.1,[::1]")
+        app.apply_no_proxy_normalization()
+        first = os.environ["NO_PROXY"], os.environ["no_proxy"]
+        app.apply_no_proxy_normalization()
+
+        assert first == ("localhost,127.0.0.1", "localhost,127.0.0.1")
+        assert (os.environ["NO_PROXY"], os.environ["no_proxy"]) == first

@@ -1,9 +1,9 @@
 // 校验 GraphCanvas.vue 里所有 Cytoscape 选择器是否合法。
 //
-// 为什么需要：**不合法的选择器不会报错，而是匹配所有元素。**
-// 实测踩到过 —— `node[showLabel = false]` 是非法写法（布尔值要用 `[?attr]` / `[!attr]`），
+// 为什么需要：不合法的选择器不会报错，而是匹配所有元素。
+// 回归绊线：`node[showLabel = false]` 是非法写法（布尔值要用 `[?attr]` / `[!attr]`），
 // 它被当成「匹配全部」，于是 `label: ''` 作用到了每个节点上，
-// **整个图谱一个标签都不显示**，而构建、测试、控制台全都没有任何提示。
+// 整个图谱一个标签都不显示，而构建、测试、控制台全都没有任何提示。
 import cytoscape from 'cytoscape'
 
 // 从组件源码里把选择器抠出来，避免在这里复制一份（复制会漂移）
@@ -26,9 +26,9 @@ const cy = cytoscape({
 
 let bad = 0
 for (const selector of selectors) {
-  // **必须同时拦 console.warn 和 console.error。**
+  // 必须同时拦 console.warn 和 console.error。
   //
-  // 第一版只拦了 console.error，结果报告「全部合法」，而 stderr 上明明白白写着
+  // 回归绊线：只拦 console.error 时报告「全部合法」，而 stderr 上明明白白写着
   // `The selector '...' is invalid` —— Cytoscape 走的是另一条通道。
   // 一个抓不到问题的检查比没有检查更糟，因为它让人以为这道防线有人守。
   const messages = []
@@ -63,9 +63,9 @@ if (bad) {
   console.log('  全部合法')
 }
 
-// ---- 语义断言：标签抑制规则必须只命中该命中的那些 ----
+// 语义断言：标签抑制规则必须只命中该命中的那些
 //
-// 语法合法还不够。`node[showLabel = false]` 的问题是它匹配了**所有**节点，
+// 语法合法还不够。`node[showLabel = false]` 的问题是它匹配了所有节点，
 // 于是 `label: ''` 把整个图谱的标签都清掉了。所以还要断言：
 // 带 showLabel 的选择器必须把 true / false 两类分开。
 const labelSelectors = selectors.filter((s) => s.includes('showLabel'))

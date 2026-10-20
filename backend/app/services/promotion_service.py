@@ -1,13 +1,14 @@
 """阅读推广智能体（Tier 1.1）。
 
-赛题方向「（三）1 阅读推广智能体：自动生成书评、策划阅读活动」与
+对应赛题方向「（三）1 阅读推广智能体：自动生成书评、策划阅读活动」与
 「（四）2 AIGC 阅读推广内容创作（书评、荐书视频、播客等）」。
 
-生成能力本身很便宜——``document_service.generate_text`` 已经能调用 DeepSeek/Ollama。
-这一层负责的是**把馆藏事实喂给生成过程**：先取书目元数据与借阅热度，再让模型基于
-真实馆藏写作，而不是凭空编书。这也是本项目区别于"直接问大模型"的地方。
+生成能力本身很便宜——`document_service.generate_text` 已经能调用 DeepSeek/Ollama。
+这一层负责的是把馆藏事实喂给生成过程：先取书目元数据与借阅热度，再让模型基于
+真实馆藏写作，而不是凭空编书。
 
-Blocking by design (LLM calls); routers/tools run it via ``asyncio.to_thread``.
+底层 LLM 调用是同步阻塞的，本模块用 `asyncio.to_thread` 下放线程，所以 `run_generate`
+对外是协程。
 """
 
 from __future__ import annotations

@@ -91,7 +91,7 @@ class ActivityUpdate(BaseModel):
         反而落进「往期」—— `activity_service._apply_when` 的 ongoing / past
         互补关系正是以 `end_at >= start_at` 为前提。
 
-        局限：只能比较**同一个请求里**同时出现的两个字段；只提交 `end_at`
+        局限：只能比较同一个请求里同时出现的两个字段；只提交 `end_at`
         （不带 `start_at`）时无从比较，需由路由层对照库中已有的 `start_at`。
         """
         start = info.data.get("start_at")
@@ -116,7 +116,7 @@ class ActivityOut(BaseModel):
     source: str = "manual"
     source_url: str | None = None
     status: str = "published"
-    # ---- AI 整理状态 ----
+    # AI 整理状态
     refine_status: str | None = None
     refined_at: datetime | None = None
     refine_provider: str | None = None

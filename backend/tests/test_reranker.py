@@ -1,8 +1,8 @@
-"""Reranker loading-safety tests.
+"""重排模型加载安全性的测试。
 
-Regression guard for a real hang: the first RAG query used to load the model
-inline while holding an unbounded ``Event.wait()``, so a cold/slow/broken
-HuggingFace download blocked every concurrent retrieval indefinitely.
+回归绊线：第一次 RAG 查询曾经在主线程里就地加载模型，并持有一个无上限的
+`Event.wait()`，于是一次冷启动、缓慢或坏掉的 HuggingFace 下载会把所有并发检索
+一起无限期堵死。现在的约束是加载只在后台工作线程发生，调用方只做有界等待。
 """
 
 import threading
@@ -16,7 +16,7 @@ from app.services.reranker_service import RerankerService
 
 @pytest.fixture(autouse=True)
 def _reset_service(monkeypatch):
-    """Isolate the class-level singleton state between tests."""
+    """复位类级单例状态，避免用例之间互相串。"""
     monkeypatch.setattr(RerankerService, "_model", None)
     monkeypatch.setattr(RerankerService, "_loading", False)
     monkeypatch.setattr(RerankerService, "_last_attempt", 0.0)
@@ -26,10 +26,10 @@ def _reset_service(monkeypatch):
 
 class TestNoHang:
     def test_rerank_returns_when_model_unavailable(self, monkeypatch):
-        """Must return promptly instead of waiting on a stalled download."""
-        # Never actually load anything.
+        """模型不可用时必须立刻返回，而不是等一个卡住的下载。"""
+        # 真的加载一律不发生。
         monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: None))
-        # Make the load look permanently in-flight.
+        # 让加载看起来永远在进行中。
         monkeypatch.setattr(RerankerService, "_loading", True)
         monkeypatch.setattr(RerankerService, "_last_attempt", time.monotonic())
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.2)
@@ -40,7 +40,7 @@ class TestNoHang:
 
         assert elapsed < 3.0, f"rerank blocked for {elapsed:.1f}s"
         assert len(result) == 2
-        # Fallback ordering: descending synthetic scores.
+        # 兜底排序：按合成的递减分数。
         assert [score for _, score, _ in result] == [1.0, 0.9]
 
     def test_fallback_preserves_original_indices(self, monkeypatch):
@@ -62,7 +62,7 @@ class TestNoHang:
         assert len(result) == 2
 
     def test_load_only_ever_happens_on_a_worker_thread(self, monkeypatch):
-        """A request must never perform the download itself."""
+        """请求路径自己绝不能去下载模型。"""
         seen = {}
 
         def fake_load():
@@ -72,7 +72,7 @@ class TestNoHang:
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.2)
 
         RerankerService.rerank_with_indices("q", ["a"], 1)
-        # Give the spawned worker a moment.
+        # 给刚起的工作线程一点时间。
         for _ in range(50):
             if "thread" in seen:
                 break
@@ -84,7 +84,7 @@ class TestNoHang:
 
 class TestCooldown:
     def test_failed_load_is_not_retried_on_every_request(self, monkeypatch):
-        """A broken download must not be re-attempted per retrieval."""
+        """坏掉的下载不能每次检索都重试一遍。"""
         starts = []
 
         def fake_load():
@@ -97,14 +97,14 @@ class TestCooldown:
         for _ in range(5):
             RerankerService.rerank_with_indices("q", ["a"], 1)
 
-        # The first call starts a load; the rest are suppressed by the cooldown.
+        # 第一次调用发起加载，其余被冷却期挡住。
         assert len(starts) <= 1, f"load retried {len(starts)} times"
 
     def test_cooldown_expiry_allows_a_retry(self, monkeypatch):
         starts = []
         monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: starts.append(1)))
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.0)
-        monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN", 0.0)  # no cooldown
+        monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN", 0.0)  # 不设冷却期
 
         for _ in range(3):
             RerankerService.rerank_with_indices("q", ["a"], 1)
@@ -121,7 +121,7 @@ class TestReadiness:
         assert RerankerService.is_ready() is True
 
     def test_warm_up_async_does_not_block(self, monkeypatch):
-        """Startup must not wait for a multi-gigabyte download."""
+        """启动不能等一个几 GB 的下载。"""
         release = threading.Event()
 
         def slow_load():
@@ -139,23 +139,24 @@ class TestReadiness:
     def test_rerank_uses_model_when_available(self, monkeypatch):
         class FakeModel:
             def predict(self, pairs):
-                # Reverse order of the input scores.
+                # 分数相对输入顺序取反，用来确认结果真的被重排过。
                 return [float(i) for i in range(len(pairs))]
 
         monkeypatch.setattr(RerankerService, "_model", FakeModel())
         result = RerankerService.rerank_with_indices("q", ["low", "high"], 2)
 
-        # Highest score first, and the original index travels with the document.
+        # 高分在前，且原始下标跟着文档一起走。
         assert result[0][0] == "high"
         assert result[0][2] == 1
 
 
 class TestHfEnvironment:
     def test_cache_home_is_set_before_huggingface_import(self):
-        """The model cache must live somewhere writable.
+        """模型缓存必须落在一个可写目录里。
 
-        The global ~/.cache/huggingface is not writable on some Windows setups
-        (WinError 5 during download), so HF_HOME defaults inside data/.
+        回归绊线：全局 `~/.cache/huggingface` 在某些 Windows 环境不可写
+        （下载时抛 `WinError 5: Access is denied`），重排因此静默降级为
+        只按向量分数排序。现在的约束是 `HF_HOME` 默认落在 `data/` 里。
         """
         import os
 
@@ -192,7 +193,7 @@ class TestHfEnvironment:
 
     @pytest.mark.parametrize("raw", [None, ""])
     def test_blank_means_unset_not_official(self, raw):
-        """留空视为**未设置**（→ 默认镜像），只有显式 `off` 才是关掉。
+        """留空视为未设置（→ 默认镜像），只有显式 `off` 才是关掉。
 
         否则 `HF_ENDPOINT=` 这个空值会有两种互相矛盾的解释。
         """
@@ -206,7 +207,7 @@ class TestHfEnvironment:
         assert resolve_hf_endpoint("https://mirror.example.com") == "https://mirror.example.com"
 
     def test_off_does_not_leave_a_bogus_endpoint_in_the_environment(self, monkeypatch):
-        """`off` 必须从环境里**删掉**，不能留着 —— 否则客户端会把 "off" 当端点请求。
+        """`off` 必须从环境里删掉，不能留着 —— 否则客户端会把 "off" 当端点请求。
 
         这条走真实代码路径（重新执行 config 的那段导出逻辑），不是把逻辑抄一遍。
         """

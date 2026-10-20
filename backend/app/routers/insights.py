@@ -2,7 +2,7 @@
 
 赛题方向「（三）1 馆藏管理智能体：智能采购建议、自动盘点」。
 
-「破损检测」需要 RFID/图像硬件，本系统没有，因此这里做的是**数据侧盘点**：
+「破损检测」需要 RFID/图像硬件，本系统没有，因此这里做的是数据侧盘点：
 用借阅与馆藏数据发现采购缺口、闲置复本与编目重复。这些是图书馆实际用来做
 采购与剔旧决策的指标，全部基于库内已有数据，不依赖任何新硬件。
 """
@@ -45,12 +45,25 @@ async def collection_report(
 ):
     """馆藏分析报告（采购建议 / 闲置盘点 / 编目重复）。
 
-    默认只读上次的快照；`refresh=true` 会**在不落库的前提下**重算一份（GET 不写库），
-    要真正更新快照请调用 ``POST /insights/collection/refresh``。
+    默认只读上次的快照，此时 `kind` 可以指向任意已落库的类别，包括开放数据导入
+    写入的 `category_gap` 与 `borrowed_hot`。
+
+    `refresh=true` 只在不落库的前提下重算（GET 不写库），此时 `kind` 会下传给服务层
+    收窄聚合查询，且必须归本服务负责 —— 否则返回 422，而不是静默给一份少了那一类的
+    报告。要真正更新快照请调用 POST /insights/collection/refresh。
     """
+    if refresh and kind and kind not in cis.OWNED_KINDS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"kind={kind!r} 不归本服务负责；可选：{', '.join(cis.OWNED_KINDS)}。"
+                "category_gap / borrowed_hot 来自开放数据导入，只能读快照。"
+            ),
+        )
+
     try:
         if refresh:
-            insights = await cis.run_analysis(session, persist=False)
+            insights = await cis.run_analysis(session, persist=False, kinds=(kind,) if kind else None)
         else:
             rows = await cis.load_persisted(session)
             insights = [
@@ -89,7 +102,7 @@ async def refresh_collection(
 ):
     """显式触发一次分析并落库。
 
-    `kind` 是**真的限定**：被排除的类别既不会重算，也不会被删除重建，
+    `kind` 是真的限定：被排除的类别既不执行聚合查询，也不被删除重建，
     因此只刷新 `purchase` 不会顺带覆盖闲置与编目结论。
 
     `category_gap` / `borrowed_hot` 不归本服务（它们来自开放数据导入），
@@ -112,10 +125,10 @@ async def refresh_collection(
 async def thresholds(
     _admin=Depends(require_admin),
 ):
-    """当前使用的判定阈值——让结论可解释、可复核。
+    """当前使用的判定阈值 —— 让结论可解释、可复核。
 
-    只列出本服务真正使用的阈值。``category_gap_ratio`` 已移除：本服务不产出
-    ``category_gap``（那条归开放数据导入 ``lib_book_service``）。
+    只列出本服务真正使用的阈值。`category_gap_ratio` 不在其中：本服务不产出
+    `category_gap`，那条归开放数据导入 `lib_book_service` 所有。
     """
     return {
         "idle_days": cis.IDLE_DAYS,

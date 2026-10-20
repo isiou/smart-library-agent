@@ -1,15 +1,15 @@
 """全生命周期读者服务（Tier 1.3）。
 
-赛题方向「（二）3 全生命周期读者服务」：从入学到毕业，提供分阶段的陪伴式服务。
+对应赛题方向「（二）3 全生命周期读者服务」：从入学到毕业，提供分阶段的陪伴式服务。
 
-The data already existed — ``User.grade`` / ``department`` / ``major`` — but nothing
-ever used it to change behaviour: every reader got the same prompt and the same tool
-guidance. This module turns those columns into an explicit stage plus the concrete
-service focus for that stage, and renders a prompt block the agent receives.
+`User.grade` / `department` / `major` 这些列一直都在，但没有任何代码据它们改变行为，
+每个读者拿到的是同一份提示词与同一份工具指引。本模块把这些列变成一个显式阶段，
+连同该阶段的服务重点，渲染成智能体收到的提示词块。
 
-Stage inference deliberately accepts both encodings seen in real data:
-  * a matriculation year ("2023", "23")  → computed against the current year
-  * an explicit label ("大一" … "大四", "研一", "研究生", "教师")
+阶段推断刻意接受真实数据里出现的两种写法：
+
+  - 入学年份（"2023"、"23"）：与当前年份做差算出来；
+  - 显式标签（"大一" 到 "大四"、"研一"、"研究生"、"教师"）。
 """
 
 from __future__ import annotations
@@ -60,7 +60,11 @@ STAGES: dict[str, LifecycleStage] = {
             "借阅规则、办证与开放时间等基础服务说明",
             "通识类入门书目的引导式荐读，降低选择压力",
         ),
-        preferred_tools=("search_knowledge_base", "get_book_location", "recommend_books"),
+        preferred_tools=(
+            "search_knowledge_base",
+            "get_book_location",
+            "recommend_books",
+        ),
         cautions=("避免使用专业术语与内部编号（如 marc_no、索书号）而不加解释。",),
     ),
     SOPHOMORE: LifecycleStage(
@@ -81,7 +85,11 @@ STAGES: dict[str, LifecycleStage] = {
             "研究热点探测与文献综述的辅助",
             "竞赛、科创项目相关的资源与空间需求",
         ),
-        preferred_tools=("recommend_books", "search_knowledge_base", "generate_reading_promotion"),
+        preferred_tools=(
+            "recommend_books",
+            "search_knowledge_base",
+            "generate_reading_promotion",
+        ),
     ),
     SENIOR: LifecycleStage(
         key=SENIOR,
@@ -91,7 +99,11 @@ STAGES: dict[str, LifecycleStage] = {
             "学术成果的整理、归档与知识遗产保存",
             "毕业季荐读与校友身份的衔接",
         ),
-        preferred_tools=("recommend_books", "search_books", "special_collection_search"),
+        preferred_tools=(
+            "recommend_books",
+            "search_books",
+            "special_collection_search",
+        ),
     ),
     GRADUATE: LifecycleStage(
         key=GRADUATE,
@@ -159,7 +171,7 @@ _LABEL_MAP = {
 
 
 def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | None = None) -> LifecycleStage:
-    """把库里存的 ``grade``（以及 ``role``）映射到生命周期阶段。"""
+    """把库里存的 `grade`（以及 `role`）映射到生命周期阶段。"""
     year = (now or datetime.now(UTC)).year
 
     if role == "teacher":
@@ -177,7 +189,6 @@ def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | N
             return STAGES[key]
 
     # 入学年份：2023 / 2023级 / 23
-    #
     # 四位形式先匹配，两位形式必须是独立数字。写成一条交替式 `(20\d{2}|\d{2})` 会先命中
     # "1980" 里的 "19"，把明显不合理的值（1980）静默变成看似合理的值（2019 → 校友），
     # 而不是回退成「读者」。
@@ -212,7 +223,7 @@ def build_lifecycle_block(
 ) -> str:
     """渲染注入智能体上下文的本阶段服务指引。
 
-    沿用 ``agent_service._build_user_context`` 里的 ``[读者画像 — 用于个性化推荐]``
+    沿用 `agent_service._build_user_context` 里的 `[读者画像 — 用于个性化推荐]`
     约定：一个系统提示词可以逐字指认的字面标记，后面跟摘要。
     """
     who = "、".join(p for p in (department, major) if p)
@@ -229,7 +240,7 @@ def build_lifecycle_block(
 
 
 def stage_for_user(user) -> LifecycleStage:
-    """ORM ``User``（游客传 ``None``）的便捷包装。"""
+    """ORM `User`（游客传 `None`）的便捷包装。"""
     if user is None:
         return STAGES[UNKNOWN]
     return infer_stage(getattr(user, "grade", None), getattr(user, "role", None))

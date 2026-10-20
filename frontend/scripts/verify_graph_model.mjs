@@ -1,15 +1,16 @@
 /**
  * 验证图谱的数据整形逻辑（`utils/graphModel.js`）。
  *
- * ## 为什么测这个而不是测布局
+ * 为什么测这个而不是测布局
  *
- * 布局与渲染已经交给 Cytoscape。这里测的是**本项目自己的业务规则**：
+ * 布局与渲染已经交给 Cytoscape。这里测的是本项目自己的业务规则：
  * 默认展示多少个节点、聚焦时取谁的邻域、哪些节点配得上标签。
  * 这些规则决定了图能不能读懂，且与用哪个渲染库无关。
  *
- * 早先这个脚本测的是我手写的力导向布局。换库之后那段代码已被删除 ——
- * **如果脚本还留着，它会继续全绿，但测的是一段没人调用的死代码**。
- * 那比没有验证更糟，因为它看起来像覆盖。
+ * 回归绊线：这个脚本曾测手写的力导向布局。换库之后那段代码必须一起删掉 ——
+ * 代码没了而脚本还在，它会继续全绿，测的却是一段没人调用的死代码。
+ * 那比没有验证更糟，因为它看起来像覆盖。所以布局代码不得回到这里或
+ * `graphModel.js`。
  *
  * 用法：node scripts/verify_graph_model.mjs
  */
@@ -29,7 +30,7 @@ function check(label, condition, detail = '') {
   }
 }
 
-// ---- 造一份形态接近真实的图：少数枢纽 + 大量长尾 ----
+// 造一份形态接近真实的图：少数枢纽 + 大量长尾
 function makeGraph(hubCount = 5, tailCount = 120) {
   const nodes = []
   const edges = []
@@ -53,7 +54,7 @@ function makeGraph(hubCount = 5, tailCount = 120) {
 console.log('图谱数据整形验证')
 console.log('='.repeat(66))
 
-// ---- 1) 度数 ----
+// 1) 度数
 {
   const { nodes, edges, hubs } = makeGraph()
   const degrees = buildDegrees(edges)
@@ -64,7 +65,7 @@ console.log('='.repeat(66))
   check('节点数正确', nodes.length === hubs.length + 120)
 }
 
-// ---- 2) 预算截断 ----
+// 2) 预算截断
 {
   const { nodes, edges } = makeGraph()
   const sub = selectSubgraph(nodes, edges, { budget: 30 })
@@ -76,7 +77,7 @@ console.log('='.repeat(66))
   check('预算大于总数：不截断', big.truncated === false && big.nodes.length === nodes.length)
 }
 
-// ---- 3) 没有悬空边 ----
+// 3) 没有悬空边
 {
   const { nodes, edges } = makeGraph()
   const sub = selectSubgraph(nodes, edges, { budget: 30 })
@@ -85,7 +86,7 @@ console.log('='.repeat(66))
   check('没有指向不可见节点的悬空边', dangling.length === 0, `${dangling.length} 条`)
 }
 
-// ---- 4) 自我网络 ----
+// 4) 自我网络
 {
   const { nodes, edges, hubs } = makeGraph()
   const target = hubs[0]
@@ -105,13 +106,13 @@ console.log('='.repeat(66))
     ),
   )
 
-  // **这是「聚焦后空白」那个 bug 的回归测试**
+  // 这是「聚焦后空白」那个 bug 的回归测试
   const missing = selectSubgraph(nodes, edges, { budget: 30, focusedId: 'person:不存在的人' })
   check('聚焦一个数据里没有的实体：可见节点为空', missing.nodes.length === 0)
   check('聚焦一个数据里没有的实体：focusMissing 为真', missing.focusMissing === true)
 }
 
-// ---- 5) 标签分级 ----
+// 5) 标签分级
 {
   const { nodes, edges, hubs } = makeGraph()
   const sub = selectSubgraph(nodes, edges, { budget: 30 })
@@ -134,7 +135,7 @@ console.log('='.repeat(66))
   check('聚焦节点即使超出上限也有标签', withFocus.has(top5[0]))
 }
 
-// ---- 6) 布局选择是确定性的 ----
+// 6) 布局选择是确定性的
 {
   const a = JSON.stringify(pickLayout(30, false))
   const b = JSON.stringify(pickLayout(30, false))

@@ -1,39 +1,31 @@
 """图书馆开放数据导入（大赛附件《图书馆开放数据文档说明》）。
 
-第一个落地数据集是**学者库**（39,861 篇论文，2011–2020），映射为
-「红树学人档案」特藏 + 知识图谱。
+第一个落地数据集是学者库（39,861 篇论文，2011–2020），映射为「红树学人档案」特藏
++ 知识图谱。
 
-## 为什么不用 LLM 抽取三元组
+三元组直接由字段生成，不调用 LLM：这张表的字段本身就是结构化关系，作者、作者单位、
+期刊、发表日期都是独立列。与 `special_collection_service` 那条「正文 -> LLM 抽三元组」
+的路径相比：
 
-这张表的字段本身就是结构化关系：作者、作者单位、期刊、发表日期都是独立列。
-所以三元组**直接由字段生成**，不调用大模型。相比 `special_collection_service`
-里那条「正文 → LLM 抽三元组」的路径，这里：
+  - 零 token 成本、零幻觉，关系本来就写在数据里；
+  - 完全确定性，可重复执行；
+  - `source_span` 记录原始字段值，溯源是精确的而不是模型回忆的。
 
-  * 零 token 成本、零幻觉（关系本来就写在数据里）
-  * 完全确定性，可重复执行
-  * `source_span` 直接记录原始字段值，溯源是精确的而不是模型回忆的
+LLM 抽取保留给非结构化语料（公众号文章、PDF 正文）。
 
-LLM 抽取仍然保留给**非结构化**语料（公众号文章、PDF 正文）。
+两个解析陷阱（由 `tests/test_lib_data.py` 锁住）：
 
-## 两个必须避开的解析陷阱（实测踩出来的）
+  - 机构名在方括号之后，不在括号内。作者单位形如
+    `[Guo, Weidong; Yang, Liyang] Xiamen Univ, State Key Lab Marine Environm Sci, ...;
+    [Stedmon, Colin A.] Aarhus Univ, Dept Marine Ecol, ...`，
+    方括号里是作者名，机构紧随其后。按括号内提取会把作者当成机构收进图谱，
+    榜单出来全是 `Lin, Boqiang`、`Liu, Qing Huo` 这类名字。
+  - 「论文分类」是文献类型（Article / Review / Proceedings Paper / Editorial Material
+    等 34 种），不是学科分类。这张表没有学科分类字段，学科维度只能从期刊名或关键词
+    另取，不要把它当成学科写进图谱。
 
-1. **机构名在方括号之后，不在括号内。**
-   作者单位形如::
-
-       [Guo, Weidong; Yang, Liyang] Xiamen Univ, State Key Lab Marine Environm Sci, Xiamen 361005, Peoples R China; [Stedmon, Colin A.] Aarhus Univ, Dept Marine Ecol, DK-4000 Roskilde, Denmark
-
-   方括号里是**作者名**，机构紧随其后。按括号内提取会把作者当成机构
-   （第一版脚本的「高频机构」出来全是 `Lin, Boqiang`、`Liu, Qing Huo`）。
-
-2. **「论文分类」是文献类型，不是学科分类。**
-   取值是 Article / Review / Proceedings Paper / Editorial Material…（34 种），
-   属于文献类型维度。这张表**没有学科分类字段**，学科维度只能从期刊名或关键词另取。
-   不要把它当成学科写进图谱。
-
-## 幂等性
-
-以 `source_url = "libdata:scholar:<规范化学者名>"` 作为稳定外部键：重复运行是
-更新而不是重复插入；三元组按 item 整体替换（先删后建），不会累积近似重复。
+幂等：`source_url = "libdata:scholar:<规范化学者名>"` 是稳定外部键，重复运行是更新
+而不是重复插入；三元组按 item 整体替换（先删后建），不会累积近似重复。
 """
 
 from __future__ import annotations
@@ -64,16 +56,14 @@ _AFFILIATION_RE = re.compile(r"\[[^\]]*\]\s*([^;]+)")
 _AUTHOR_SPLIT_RE = re.compile(r"[;；]")
 
 
-# ============================================================
 # 字段解析（纯函数，便于测试）
-# ============================================================
 
 
 def parse_authors(raw: str) -> list[str]:
     """按分号切分作者列表。
 
-    格式是 ``"Guo, W. D.; Yang, L. Y.; Hong, H. S."`` —— 注意每个名字内部也有逗号，
-    所以分隔符只能是 ``;``。
+    格式是 `"Guo, W. D.; Yang, L. Y.; Hong, H. S."` —— 每个名字内部也有逗号，
+    所以分隔符只能是 `;`。
     """
     if not raw:
         return []
@@ -88,10 +78,10 @@ def parse_authors(raw: str) -> list[str]:
 
 
 def parse_affiliations(raw: str) -> list[str]:
-    """从作者单位字符串里提取**机构**名。
+    """从作者单位字符串里提取机构名。
 
-    取每个 ``[...]`` 块**之后**的文本，并截到首个逗号为止的机构名。这就是上面的陷阱 1：
-    方括号里装的是作者名，不是机构。
+    取每个 `[...]` 块之后的文本，并截到首个逗号为止的机构名。方括号里装的是作者名，
+    不是机构 —— 见模块 docstring 的陷阱一。
     """
     if not raw:
         return []
@@ -129,9 +119,7 @@ def parse_year(raw: str) -> str:
     return match.group(1) if match else ""
 
 
-# ============================================================
 # 记录模型
-# ============================================================
 
 
 @dataclass
@@ -210,16 +198,16 @@ def build_description(scholar: Scholar) -> str:
 
 
 def build_triples(scholar: Scholar) -> list[dict[str, Any]]:
-    """**从结构化列**生成图谱三元组（不调用 LLM）。
+    """从结构化列生成图谱三元组（不调用 LLM）。
 
     产出的关系：
 
-    * ``学人 —任职于→ 机构``      (person → org)
-    * ``学人 —发表→ 论文``        (person → work)
-    * ``论文 —刊载于→ 期刊``      (work → work)
-    * ``论文 —发表日期→ 年份``    (work → time)
+      - `学人 —任职于→ 机构`（person -> org）
+      - `学人 —发表→ 论文`（person -> work）
+      - `论文 —刊载于→ 期刊`（work -> work）
+      - `论文 —发表日期→ 年份`（work -> time）
 
-    ``source_span`` 记录的是原始字段值，所以每条边都溯源到源数据行，而不是模型的回忆。
+    `source_span` 记录的是原始字段值，所以每条边都溯源到源数据行，而不是模型的回忆。
     """
     triples: list[dict[str, Any]] = []
     me = scholar.display_name
@@ -280,9 +268,7 @@ def build_triples(scholar: Scholar) -> list[dict[str, Any]]:
     return triples
 
 
-# ============================================================
 # 读取 xlsx（流式，避免一次性载入内存）
-# ============================================================
 
 SCHOLAR_COLUMNS = {
     "doc_type": "论文分类",
@@ -297,7 +283,7 @@ SCHOLAR_COLUMNS = {
 def _cell(row: tuple, index: dict[str, int], key: str) -> str:
     """从一行原始 xlsx 里读出某个逻辑列。
 
-    刻意做成模块级函数，而不是在读循环内部定义闭包：闭包按引用捕获 ``row`` / ``index``，
+    刻意做成模块级函数，而不是在读循环内部定义闭包：闭包按引用捕获 `row` / `index`，
     它「能用」只是因为恰好在下一轮重新绑定之前被调用（ruff B023）。
     """
     pos = index.get(SCHOLAR_COLUMNS[key])
@@ -307,7 +293,7 @@ def _cell(row: tuple, index: dict[str, int], key: str) -> str:
 
 
 def iter_scholar_rows(path, *, limit: int | None = None) -> Iterator[Paper]:
-    """从学者库工作簿里流式产出 ``Paper`` 记录。"""
+    """从学者库工作簿里流式产出 `Paper` 记录。"""
     from openpyxl import load_workbook
 
     workbook = load_workbook(path, read_only=True, data_only=True)
@@ -345,7 +331,7 @@ def iter_scholar_rows(path, *, limit: int | None = None) -> Iterator[Paper]:
 
 
 def group_by_scholar(papers: Iterable[Paper], *, min_papers: int) -> list[Scholar]:
-    """按作者聚合论文，只保留论文数达到 ``min_papers`` 的作者。
+    """按作者聚合论文，只保留论文数达到 `min_papers` 的作者。
 
     11.4 万个作者字符串里绝大多数是一次性合作者；学人档案只对持续发表的人有意义，
     这个下限同时也让知识图谱保持可读。
@@ -365,9 +351,7 @@ def group_by_scholar(papers: Iterable[Paper], *, min_papers: int) -> list[Schola
     return [s for s in index.values() if len(s.papers) >= min_papers]
 
 
-# ============================================================
 # 导入
-# ============================================================
 
 
 @dataclass
@@ -401,15 +385,16 @@ async def import_scholars(
 ) -> ImportStats:
     """把学者 upsert 成特藏条目并重建其三元组。
 
-    幂等：以 ``source_url`` 外部键匹配。三元组按条目整体替换，所以重跑不会堆积近似重复。
+    幂等：以 `source_url` 外部键匹配。三元组按条目整体替换，所以重跑不会堆积近似重复。
 
-    **每批一个 session 是刻意的。** 旧版整轮共用一个 session、每 500 位学者 commit 一次，
-    结果在第一个 commit 边界就报 ``sqlite3.OperationalError: unable to open database
-    file``：约 1.5 万行的事务需要 SQLite 临时存储，而本机 OS 临时目录不可写，报错信息
-    还误导性地指向数据库文件。有界事务同时避免了 identity map 涨到 30 万个对象，并在
-    批次之间释放连接。
+    每批一个 session 是刻意的：有界事务避免 identity map 涨到 30 万个对象，并在批次之间
+    释放连接。
 
-    ``session_factory`` 做成参数传入（而不是在这里 import），方便测试注入自己的。
+    回归绊线：整轮共用一个 session、每 500 位学者才 commit 一次时，第一个 commit 边界就
+    报 `sqlite3.OperationalError: unable to open database file` —— 约 1.5 万行的事务
+    需要 SQLite 临时存储，而本机 OS 临时目录不可写，报错信息还误导性地指向数据库文件。
+
+    `session_factory` 做成参数传入（而不是在这里 import），方便测试注入自己的。
     """
     stats = ImportStats(scholars=len(scholars))
     if not scholars:
@@ -497,7 +482,7 @@ async def import_scholars(
 
                         from app.services.special_collection_service import index_item
 
-                        # **必须 `chunked=False`。** 学人条目的 content 是完整论文列表，
+                        # 这里必须 `chunked=False`。学人条目的 content 是完整论文列表，
                         # 分块后每位学者约 64 个向量：既慢到约 1 条/秒，又会让新集合的
                         # metadata segment 与 vector segment 失去同步，整个集合变成不可读。
                         # 与 `reindex_items(chunked=False)` 走同一条安全路径。

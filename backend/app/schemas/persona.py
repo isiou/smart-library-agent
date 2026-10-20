@@ -25,7 +25,7 @@ class LifecycleOut(BaseModel):
 
 
 class LifecycleMeOut(BaseModel):
-    """The signed-in reader's own stage plus the raw fields it was derived from."""
+    """当前登录读者自己的阶段，以及推导它所用的原始字段。"""
 
     stage: LifecycleOut
     grade: str | None = None

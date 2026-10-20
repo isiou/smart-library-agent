@@ -1,21 +1,19 @@
 """微信公众号官方 API Provider。
 
-## 关于「无法验证」这件事
+实现依据是微信的公开约定：`cgi-bin/token` 取 access_token，
+`cgi-bin/freepublish/batchget` 拉已发布文章列表。本机没有可用的
+AppID/AppSecret，这段代码从未对真实凭据跑通过，不要把它当成已验证的功能。
 
-这个 Provider 的实现依据是微信公众号的公开接口约定（`cgi-bin/token` 取
-access_token，`cgi-bin/freepublish/batchget` 拉已发布文章列表）。**本机没有可用的
-AppID/AppSecret，因此这段代码从未对真实接口跑通过** —— 这是必须如实说明的限制，
-不要把它当成已验证的功能。
+首次投入使用前确认这四条：
 
-首次投入使用时请先确认：
-1. 账号是**已认证的服务号**，且具备 `freepublish`（发布能力）接口权限 —— 订阅号没有；
-2. 微信对 `access_token` 有调用频率限制且**有效期 7200 秒**，本模块按过期时间缓存，
-   多进程部署时各自缓存会导致互相顶掉（与限流模块同理，本项目约定单进程）；
-3. 返回的文章只有标题、链接与封面，**没有正文**。正文需要再抓一次链接，
-   所以这里对每条文章调用一次 `DocumentService.scrape_wechat_url`；
-4. 微信接口返回体在出错时仍是 HTTP 200，必须检查 `errcode` —— 只看状态码会静默拿到空列表。
+  - 账号是已认证的服务号且具备 `freepublish` 发布权限，订阅号没有；
+  - `access_token` 有效期 7200 秒且受调用频率限制，本模块按过期时间缓存，
+    多进程部署时各自缓存会互相顶掉（与限流同理，本项目约定单进程）；
+  - 返回的文章只有标题、链接与封面，没有正文，所以每篇要再抓一次链接，
+    这里对每条文章调用一次 `DocumentService.scrape_wechat_url`；
+  - 出错时也是 HTTP 200，必须检查 `errcode`，只看状态码会静默拿到空列表。
 
-没配凭据时 `is_configured()` 返回 False，工厂会选 `none` Provider 并给出配置提示，
+未配置凭据时 `is_configured()` 返回 False，工厂会选 `none` Provider 并给出配置提示，
 不会走到这里。
 """
 
@@ -65,7 +63,7 @@ class ApiWechatProvider(WechatProvider):
         if not force and cls._token and now < cls._token_expires_at:
             return cls._token
 
-        # 类级锁：并发同步时不要重复取 token（微信对该接口有频率限制）。
+        # 类级锁：并发同步时不要重复取 token（微信对 token 获取有频率限制）。
         if cls._lock is None:
             cls._lock = asyncio.Lock()
         async with cls._lock:
@@ -103,14 +101,7 @@ class ApiWechatProvider(WechatProvider):
             cls._token_expires_at = time.monotonic() + _TOKEN_TTL
             return cls._token
 
-    @classmethod
-    def reset_token_cache(cls) -> None:
-        """丢弃缓存的 token。供测试使用，也可用来强制重新鉴权。"""
-        cls._token = ""
-        cls._token_expires_at = 0.0
-
     async def fetch_articles(self, account: str, limit: int) -> list[WechatArticle]:
-
         token = await self._get_token()
         articles = await self._batch_get(token, limit)
 
@@ -119,7 +110,7 @@ class ApiWechatProvider(WechatProvider):
             token = await self._get_token(force=True)
             articles = await self._batch_get(token, limit)
 
-        # 正文要单独抓：发布接口只给标题与链接。
+        # 正文要单独抓：freepublish 只给标题与链接。
         async def build_article(item: dict) -> WechatArticle:
             url = item.get("url") or ""
             content = await self._scrape(url) if url else ""
@@ -196,7 +187,7 @@ class ApiWechatProvider(WechatProvider):
 
 
 def _format_ts(value) -> str:
-    """Unix 秒 -> 近似本地的 ISO 字符串；缺值时返回空串。"""
+    """Unix 秒 -> ISO 字符串（UTC 时区）；缺值或越界时返回空串。"""
     from datetime import UTC, datetime
 
     try:

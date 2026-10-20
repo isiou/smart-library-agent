@@ -1,6 +1,6 @@
 """AI 解读层与阅读画像的测试。
 
-**不调用真实 LLM。** `analysis_service.build_analysis` 在需要生成时被替换为桩函数，
+不调用真实 LLM。 `analysis_service.build_analysis` 在需要生成时被替换为桩函数，
 所以这些测试离线可跑、不花钱。要验证真实生成效果请手动跑
 `POST /api/v1/analysis/{scope}`。
 """
@@ -13,9 +13,7 @@ from app.services import analysis_service as svc
 from app.services import reader_profile_service as rps
 
 
-# ============================================================
 # 指纹：缓存的正确性完全依赖它
-# ============================================================
 
 
 class TestFingerprint:
@@ -37,7 +35,7 @@ class TestFingerprint:
 
 
 class TestReaderFactsCacheKey:
-    """**真实回归**：事实里曾经包含 `datetime.now()`，导致指纹每次都变、缓存永不命中。
+    """回归绊线：事实里曾经包含 `datetime.now()`，导致指纹每次都变、缓存永不命中。
 
     后果是每次打开画像都在花钱调 LLM —— 一次 12–25 秒、真实计费。
     """
@@ -77,9 +75,7 @@ class TestReaderFactsCacheKey:
         assert "generated_from" not in blob
 
 
-# ============================================================
 # 回填校验：防幻觉的绊线
-# ============================================================
 
 
 class TestCitationTripwire:
@@ -114,9 +110,7 @@ class TestCitationTripwire:
         assert svc.verify_citations("数据不足，无法判断。", self.FACTS) == []
 
 
-# ============================================================
 # LLM 输出解析
-# ============================================================
 
 
 class TestResultParsing:
@@ -139,9 +133,7 @@ class TestResultParsing:
         assert svc._parse_result(raw) is None
 
 
-# ============================================================
 # 缓存行为（LLM 打桩）
-# ============================================================
 
 
 class TestAnalysisCaching:
@@ -175,7 +167,8 @@ class TestAnalysisCaching:
 
             await session.execute(
                 delete(AiAnalysis).where(
-                    AiAnalysis.scope == "unit_test", AiAnalysis.subject_key == "cache-probe"
+                    AiAnalysis.scope == "unit_test",
+                    AiAnalysis.subject_key == "cache-probe",
                 )
             )
             await session.commit()
@@ -206,11 +199,17 @@ class TestAnalysisCaching:
         async with async_session() as session:
             await svc.analyze(session, "unit_test", facts, instruction="x", subject_key="force-probe")
             await svc.analyze(
-                session, "unit_test", facts, instruction="x", subject_key="force-probe", force=True
+                session,
+                "unit_test",
+                facts,
+                instruction="x",
+                subject_key="force-probe",
+                force=True,
             )
             await session.execute(
                 delete(AiAnalysis).where(
-                    AiAnalysis.scope == "unit_test", AiAnalysis.subject_key == "force-probe"
+                    AiAnalysis.scope == "unit_test",
+                    AiAnalysis.subject_key == "force-probe",
                 )
             )
             await session.commit()
@@ -218,16 +217,14 @@ class TestAnalysisCaching:
         assert calls["n"] == 2
 
 
-# ============================================================
 # 阅读画像事实
-# ============================================================
 
 
 class TestReaderFacts:
     async def test_never_includes_space_data(self):
         """开放数据的读者标识是匿名占位值，JOIN 命中 0 条 —— 画像绝不能假装有。
 
-        检查的是**字段结构**而不是序列化文本：`scope_note` 本来就会写
+        检查的是字段结构而不是序列化文本：`scope_note` 本来就会写
         「不包含任何到馆、座位或研讨室数据」这句声明，按文本匹配会自我矛盾。
         """
         from sqlalchemy import select
@@ -297,14 +294,9 @@ class TestReaderFacts:
         assert "evening_share" in facts["derived"]
 
 
-# ============================================================
 # API 权限
-# ============================================================
 
-
-# ============================================================
 # 借阅派生的偏好标签
-# ============================================================
 
 
 class TestBorrowingTags:
@@ -362,11 +354,11 @@ class TestAnalysisApi:
         )
 
     def test_reader_endpoint_only_serves_self(self, client):
-        """画像接口不接受 user_id 参数 —— 否则任何人都能读别人。"""
+        """画像端点不接受 user_id 参数 —— 否则任何人都能读别人。"""
         headers = self._headers(client, "student1")
         resp = client.get("/api/v1/analysis/reader", headers=headers)
         assert resp.status_code in (200, 404)
-        # 传别人的 id 不应改变结果，接口没有这个参数
+        # 传别人的 id 不应改变结果，端点没有这个参数
         other = client.get("/api/v1/analysis/reader?user_id=1", headers=headers)
         assert other.status_code in (200, 404)
 

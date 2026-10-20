@@ -3,11 +3,12 @@
  * 登录弹窗。外壳（遮罩 / z-index / 点遮罩与 Esc 关闭）来自 `BaseModal`，
  * 这里只保留表单与登录后的状态处理。
  *
- * 登录成功后**只清本地会话**：身份换了，游客的本地历史不该留在界面上。
- * 绝不能调 `deleteAllSessions()` —— 那会走接口把该账号的全部云端历史删掉，
+ * 登录成功后只清本地会话：身份换了，游客的本地历史不该留在界面上。
+ * 绝不能调 `deleteAllSessions()` —— 那会打端点把该账号的全部云端历史删掉，
  * 每次登录都会清空一次。
  */
 import { ref } from 'vue'
+import { extractErrorMessage } from '../../api/client'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
@@ -33,12 +34,12 @@ async function handleLogin() {
   error.value = ''
   try {
     await authStore.login(username.value.trim(), password.value)
-    // 身份已变化：只丢弃游客的本地状态。这里**不能**调 deleteAllSessions()，
-    // 那会打接口把该账号的全部历史删掉。
+    // 身份已变化：只丢弃游客的本地状态。这里不能调 deleteAllSessions()，
+    // 那会打端点把该账号的全部历史删掉。
     chatStore.clearLocalSessions()
     emit('close')
   } catch (e) {
-    error.value = e.response?.data?.detail || '登录失败，请检查用户名和密码'
+    error.value = extractErrorMessage(e, '登录失败，请检查用户名和密码')
   } finally {
     loading.value = false
   }

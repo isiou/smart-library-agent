@@ -3,8 +3,9 @@
  *
  * Vue 的 `<script setup>` 模板引用不存在的绑定（例如 `SOURCE_LABEL` / `dayOf` / `fmt`）时，
  * `vite build` 仍然通过；只有运行时渲染到那一行才在控制台报
- * “Property ... was accessed during render but is not defined”。如果这个分支需要接口数据，
- * SSR 守卫也走不到 —— 活动中心就同时踩过这两次。
+ * “Property ... was accessed during render but is not defined”。如果这个分支需要端点数据，
+ * SSR 守卫也走不到 —— 回归绊线：活动中心的 `SOURCE_LABEL` / `dayOf` / `fmt` 三处漏改
+ * 就是这么溜过去的。
  *
  * 这里用 `@vue/compiler-sfc`（由 `vue` 依赖提供，与 vue 同版本）把每个 SFC 的模板按
  * 真实 setup 绑定编译一遍：编译结果里剩下的 `_ctx.X` 就是“模板引用了 setup 里不存在

@@ -20,11 +20,17 @@ from sqlalchemy.orm import DeclarativeBase, relationship
 
 
 class Base(DeclarativeBase):
+    """全部 ORM 模型的声明基类。"""
+
     pass
 
 
-# 用户表
+# 用户
+
+
 class User(Base):
+    """账号、角色与读者基础信息。"""
+
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -46,8 +52,12 @@ class User(Base):
     community_memberships = relationship("CommunityMember", back_populates="user")
 
 
-# 图书馆藏书位置表
+# 藏书位置
+
+
 class Location(Base):
+    """图书所在的楼层、区域与书架。"""
+
     __tablename__ = "locations"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -59,8 +69,12 @@ class Location(Base):
     books = relationship("Book", back_populates="location")
 
 
-# 图书表
+# 图书
+
+
 class Book(Base):
+    """馆藏书目记录。"""
+
     __tablename__ = "books"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -69,13 +83,16 @@ class Book(Base):
     marc_no = Column(String(64), unique=True, index=True)
     # 索书号（排架号），如 I247.55/286。馆员与读者实际用来找书的就是它。
     call_no = Column(String(64), index=True)
-    title = Column(String(200), nullable=False)
+    # 书名必须建索引：馆藏分析按书名 `GROUP BY ... HAVING count(*) > 1` 找编目重复，
+    # 并且对每个候选书名做一次「同名的还有几册」的关联计数。45 万册上这两种查询
+    # 没有索引就是全表扫描。
+    title = Column(String(200), nullable=False, index=True)
     author = Column(String(100))
     isbn = Column(String(20), index=True)
     publisher = Column(String(100))
     category = Column(String(50), index=True)
     description = Column(Text)
-    location_id = Column(Integer, ForeignKey("locations.id"))
+    location_id = Column(Integer, ForeignKey("locations.id"), index=True)
     status = Column(String(20), default="available")
 
     __table_args__ = (
@@ -91,8 +108,12 @@ class Book(Base):
     borrowing_records = relationship("BorrowingRecord", back_populates="book")
 
 
-# 规章制度表
+# 规章制度
+
+
 class Regulation(Base):
+    """图书馆规章制度条目。"""
+
     __tablename__ = "regulations"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -104,8 +125,12 @@ class Regulation(Base):
     created_at = Column(DateTime, default=func.now())
 
 
-# 知识库条目表
+# 知识库条目
+
+
 class KnowledgeEntry(Base):
+    """通用知识库的一条可检索文本。"""
+
     __tablename__ = "knowledge_entries"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -121,8 +146,12 @@ class KnowledgeEntry(Base):
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
 
-# 对话会话表
+# 对话会话
+
+
 class ChatSession(Base):
+    """一次对话的容器，按用户归属。"""
+
     __tablename__ = "chat_sessions"
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -140,16 +169,21 @@ class ChatSession(Base):
     )
 
 
-# 聊天消息表
+# 聊天消息
+
+
 class ChatMessage(Base):
+    """会话中的一条消息（含思考过程、工具步骤与参考来源）。"""
+
     __tablename__ = "chat_messages"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     session_id = Column(String(36), ForeignKey("chat_sessions.id"), index=True)
     role = Column(String(20), nullable=False)
     content = Column(Text, nullable=False)
-    tools_used = Column(Text)
-    retrieved_docs = Column(Text)
+    # 结构化工具步骤：[{tool, status, summary}]，summary 是服务端算好的一行结果。
+    # 不存原始返回——那是给模型的检索上下文，含 `[参考 N] (相关度)` 之类内部标记。
+    tool_steps = Column(JSON)
     # 结构化 RAG 引用：[{index, title, score, entry_id, source, category}]
     sources = Column(JSON)
     # 这条用户消息携带的附件名。只存名字：附件正文是「随这一次提问注入」的，
@@ -163,16 +197,20 @@ class ChatMessage(Base):
     session = relationship("ChatSession", back_populates="messages")
 
 
-# 借阅记录表
+# 借阅记录
+
+
 class BorrowingRecord(Base):
+    """一条借阅流水，含归还与逾期状态。"""
+
     __tablename__ = "borrowing_records"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     # `book_id` 必须有索引：`collection_insight_service._idle_counts` 要在 45 万册
     # 馆藏上做 `NOT EXISTS(... WHERE borrowing_records.book_id = books.id)`，缺索引时
-    # 退化成 45 万次 correlated 全表扫描 —— 实测单条查询 38.9 秒（两条合计 76 秒），
-    # 而加上索引是 0.09 秒（457 倍）。存量库由 `session._run_migrations` 的
+    # 退化成 45 万次 correlated 全表扫描。实测单条查询 38.9 秒（两条合计 76 秒），
+    # 有索引后 0.09 秒。存量库由 `session._run_migrations` 的
     # `CREATE INDEX IF NOT EXISTS` 补上。
     book_id = Column(Integer, ForeignKey("books.id"), nullable=False, index=True)
     borrowed_at = Column(DateTime, default=func.now())
@@ -191,8 +229,12 @@ class BorrowingRecord(Base):
     book = relationship("Book", back_populates="borrowing_records")
 
 
-# 用户偏好标签表（带权重；来源见 `source` 列）
+# 用户偏好标签
+
+
 class UserPreferenceTag(Base):
+    """带权重与来源标记的读者偏好标签。"""
+
     __tablename__ = "user_preference_tags"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -200,10 +242,10 @@ class UserPreferenceTag(Base):
     tag = Column(String(50), nullable=False)
     weight = Column(Integer, default=1)
     # 来源标记，无约束，取值与写入方一一对应：
-    #   chat      = 对话记忆工具（`app/tools/memory_tools.py`）
-    #   feedback  = 推荐反馈（`POST /memory/recommendation/feedback`）
-    #   borrowing = 由借阅记录派生（`POST /memory/rebuild`，及演示数据播种）
-    #   explicit  = 演示数据里人工指定的偏好（`scripts/seed_demo.py`）
+    #   - `chat` —— 对话记忆工具（`app/tools/memory_tools.py`）
+    #   - `feedback` —— 推荐反馈（`POST /memory/recommendation/feedback`）
+    #   - `borrowing` —— 由借阅记录派生（`POST /memory/rebuild`，及演示数据播种）
+    #   - `explicit` —— 演示数据里人工指定的偏好（`scripts/seed_demo.py`）
     source = Column(String(30), default="chat")
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
@@ -213,8 +255,12 @@ class UserPreferenceTag(Base):
     user = relationship("User", back_populates="preference_tags")
 
 
-# 推荐记录表（含接受跟踪）
+# 推荐记录
+
+
 class RecommendationRecord(Base):
+    """一次推荐产出的书目与采纳情况。"""
+
     __tablename__ = "recommendation_records"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -228,8 +274,12 @@ class RecommendationRecord(Base):
     user = relationship("User", back_populates="recommendation_records")
 
 
-# LangGraph Store 存储后端
+# 长期记忆条目
+
+
 class UserMemoryEntry(Base):
+    """LangGraph Store 后端的记忆条目。"""
+
     __tablename__ = "user_memory_entries"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -245,15 +295,13 @@ class UserMemoryEntry(Base):
     user = relationship("User", back_populates="memory_entries")
 
 
-# ============================================================
 # 特藏数字人文（闽南地方文献 / 红树学人档案 / 语言文化资料）
-# ============================================================
 
 
 class SpecialCollectionItem(Base):
     """特藏的一条资源。
 
-    刻意不复用 ``KnowledgeEntry``：特藏带创作者 / 年代 / 语种 / 载体等来源信息，
+    刻意不复用 `KnowledgeEntry`：特藏带创作者 / 年代 / 语种 / 载体等来源信息，
     通用知识库不建模这些字段，而知识图谱与虚拟策展要靠它们。
     """
 
@@ -270,7 +318,10 @@ class SpecialCollectionItem(Base):
     carrier = Column(String(40))
     description = Column(Text)
     content = Column(Text)
-    source_url = Column(String(500))
+    # 唯一：`libdata:scholar:<规范化姓名>` / `demo:…` 标记既是出处也是导入的幂等键。
+    # 不加唯一约束时，重复导入会造出两份学者档案，而图谱里同一个名字裂成两个节点。
+    # 存量库由 `session._run_migrations` 补索引（先查出重复才建，不硬失败）。
+    source_url = Column(String(500), unique=True)
     keywords = Column(JSON)
     is_vectorized = Column(Boolean, default=False)
     status = Column(String(20), default="completed")
@@ -291,17 +342,23 @@ class KnowledgeTriple(Base):
     __tablename__ = "knowledge_triples"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    item_id = Column(Integer, ForeignKey("special_collection_items.id", ondelete="CASCADE"), index=True)
+    item_id = Column(
+        Integer,
+        ForeignKey("special_collection_items.id", ondelete="CASCADE"),
+        index=True,
+    )
     subject = Column(String(200), nullable=False, index=True)
-    predicate = Column(String(80), nullable=False)
+    # 谓词是图谱筛选下推到 SQL 的主要过滤列（`special_collection_service` 按它取子图），
+    # 40 万行上没有索引就是全表扫描。
+    predicate = Column(String(80), nullable=False, index=True)
     object = Column(String(200), nullable=False, index=True)
     # 取值：person / place / org / work / event / time / concept
     subject_type = Column(String(30), default="concept")
     object_type = Column(String(30), default="concept")
     confidence = Column(String(10), default="medium")
-    # 原文依据，便于溯源（评审很在意「可溯源」）。
+    # 原文依据，用于溯源：图谱上的每条边都要能回指到出处的那段文字。
     # 同一列在两个端点里叫两个名字：`GET /graph` 的边上叫 `evidence`，
-    # `GET /{id}/triples` 里叫 `source_span`。新增消费方请两个都认。
+    # `GET /{id}/triples` 里叫 `source_span`。新增消费方两个都要认。
     source_span = Column(Text)
     created_at = Column(DateTime, default=func.now())
 
@@ -333,7 +390,10 @@ class ExhibitionStop(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     exhibition_id = Column(
-        Integer, ForeignKey("exhibitions.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer,
+        ForeignKey("exhibitions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     item_id = Column(Integer, ForeignKey("special_collection_items.id", ondelete="SET NULL"))
     order_index = Column(Integer, default=0)
@@ -344,9 +404,7 @@ class ExhibitionStop(Base):
     item = relationship("SpecialCollectionItem", back_populates="exhibition_stops")
 
 
-# ============================================================
-# 阅读推广 / 社群
-# ============================================================
+# 阅读推广与学习社群
 
 
 class ReadingPromotion(Base):
@@ -388,7 +446,10 @@ class CommunityMember(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     group_id = Column(
-        Integer, ForeignKey("community_groups.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer,
+        ForeignKey("community_groups.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     # 兴趣向量与社群质心的余弦相似度（0..1），存成 3 位小数的字符串（前端按百分比展示）。
@@ -404,12 +465,14 @@ class CommunityMember(Base):
 
 
 class CollectionInsight(Base):
-    """馆藏管理智能体产出的一条洞察（采购建议 / 数据侧盘点）。"""
+    """馆藏分析产出的一条洞察（采购建议 / 闲置复本 / 编目重复）。"""
 
     __tablename__ = "collection_insights"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    # 取值：purchase / idle / duplicate / category_gap
+    # 取值按写入方分两组：purchase / idle / duplicate 归馆藏分析
+    # （`collection_insight_service.OWNED_KINDS`，重算时只替换这三类）；
+    # category_gap / borrowed_hot 归开放数据导入（`lib_book_service`）所有。
     kind = Column(String(30), nullable=False, index=True)
     severity = Column(String(10), default="info")
     title = Column(String(300), nullable=False)
@@ -418,24 +481,22 @@ class CollectionInsight(Base):
     created_at = Column(DateTime, default=func.now())
 
 
-# ============================================================
-# 空间维度（大赛四大维度之一：空间）
+# 空间使用分析的数据表
 #
 # 这些表来自图书馆开放数据的空间类数据集。与读者行为数据不同，空间数据是
-# **分布级**的：我们关心「哪个区域 / 哪个时段 / 哪个院系」，而不是「某个人」。
-# 这一点很重要——开放数据里的读者标识是匿名化占位值（56,817 行只有 5,183 个
-# 唯一 ID，78.1% 对应多个院系），所以任何 per-user 结论都不可信；而聚合到
-# 楼层 / 区域 / 时段 / 院系之后，结论是可靠的。
+# 分布级的：关心「哪个区域 / 哪个时段 / 哪个院系」，而不是「某个人」。
+# 开放数据里的读者标识是匿名化占位值（56,817 行只有 5,183 个唯一 ID，
+# 78.1% 对应多个院系），所以任何按个人的结论都不可信；聚合到楼层 / 区域 /
+# 时段 / 院系之后，结论才是可靠的。
 #
-# 因此这些表里的 `student_id` / `reader_id` **只用于去重与计数**，
-# 绝不能被当作真实身份，也不应该据此产出面向个人的服务推荐。
-# ============================================================
+# 因此这些表里的 `student_id` / `reader_id` 只用于去重与计数，绝不能被当作
+# 真实身份，也不应据此产出面向个人的服务推荐。
 
 
 class SeatReservation(Base):
     """座位预约记录（图书馆座位系统）。
 
-    数据源：座位系统数据/座位预约.csv，49,466 行，GBK 编码。
+    数据源 `seat_reservations`：49,466 行，GBK 编码。
     学号字段带尾随制表符，导入时必须 strip。
     """
 
@@ -460,8 +521,8 @@ class SeatReservation(Base):
 class StudyRoomReservation(Base):
     """研讨室预约记录。
 
-    数据源：研讨室数据/研讨室预约.xlsx，工作表「签到记录」，17,430 条记录。
-    注意首行是合并单元格伪表头（值「预约记录」），真实表头在其下一行。
+    数据源 `study_rooms`：工作表「签到记录」，17,430 条。
+    导入注意：首行是合并单元格伪表头（值「预约记录」），真实表头在其下一行。
     """
 
     __tablename__ = "study_room_reservations"
@@ -480,8 +541,8 @@ class StudyRoomReservation(Base):
 class GateAccess(Base):
     """门禁刷卡明细（每次刷卡一行）。
 
-    数据源：门禁刷卡数据/门禁刷卡.xlsx，168,068 行。
-    这是**唯一带真实时间戳**的空间数据集（精确到毫秒），因此人流分析全部基于它。
+    数据源 `gate_accesses`：168,068 行。
+    这是唯一带真实时间戳的空间数据集（精确到毫秒），人流分析全部基于它。
     """
 
     __tablename__ = "gate_accesses"
@@ -498,8 +559,8 @@ class GateAccess(Base):
 class GateVisitCount(Base):
     """门禁入馆人次（每人一条累计值）。
 
-    数据源：门禁入馆数据/门禁入馆人次.xlsx，56,817 行。
-    与 GateAccess 的区别：这是**累计到馆次数**的汇总表，没有时间维度，
+    数据源 `gate_visits`：56,817 行。
+    与 `GateAccess` 的区别：这是累计到馆次数的汇总表，没有时间维度，
     因此只能用来识别重度使用者与院系分布，不能做时段分析。
     """
 
@@ -513,7 +574,7 @@ class GateVisitCount(Base):
 
 
 class SpaceInsight(Base):
-    """空间维度洞察（与 CollectionInsight 并列，但面向空间改造决策）。
+    """空间使用分析产出的洞察（与 `CollectionInsight` 并列，面向空间改造决策）。
 
     由 `space_service.analyze_space_usage()` 聚合产出，全部是分布级结论。
     """
@@ -521,7 +582,8 @@ class SpaceInsight(Base):
     __tablename__ = "space_insights"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    # 取值：peak_hours / area_imbalance / timeout_rate / room_utilization / gate_flow
+    # 取值：peak_hours / area_imbalance / slot_demand / timeout_rate /
+    # room_utilization / gate_flow / exam_prep（写入方均为 `space_service`）
     kind = Column(String(30), nullable=False, index=True)
     severity = Column(String(10), default="info")
     title = Column(String(300), nullable=False)
@@ -533,16 +595,16 @@ class SpaceInsight(Base):
 class ExamPrepRegistration(Base):
     """备考联盟登记记录（考研 / 考公 / 司法 / 雅思托福）。
 
-    数据源：备考联盟数据/备考联盟.xlsx，工作表「预约登记」，17,670 条，
-    覆盖 9,893 名学生，时间跨度 2011-09 → 2024-09。
+    数据源 `exam_prep`：工作表「预约登记」，17,670 条，覆盖 9,893 名学生，
+    时间跨度 2011-09 到 2024-09。
 
-    **只导「预约登记」这一张表。** 另一张 Sheet1 是它的严格子集
-    （交集 7,649 = Sheet1 的全部学号，且没有一条不在预约登记里），
-    只是多了「学期代码」列 —— 两张都导会重复计数。学期代码用来给已有记录补字段。
+    只导「预约登记」这一张表。另一张 Sheet1 是它的严格子集（交集 7,649，
+    即 Sheet1 的全部学号都在预约登记里），只是多了「学期代码」列；
+    两张都导会让总数重复计数。学期代码用来给已有记录补字段。
 
-    与座位预约的区别：座位预约是 3 小时时段制的**日常**占座，备考联盟是
-    按学期登记的**长期**备考座位。后者恰好暴露了当前时段制的一个缺口 ——
-    备考学生需要的是能长期固定的位置，而不是每 3 小时抢一次。
+    与座位预约的区别：座位预约是 3 小时时段制的日常占座，备考联盟是按学期登记的
+    长期备考座位。后者暴露出时段制的一个缺口——备考学生要的是能长期固定的位置，
+    而不是每 3 小时抢一次。
     """
 
     __tablename__ = "exam_prep_registrations"
@@ -565,18 +627,18 @@ class ExamPrepRegistration(Base):
 class Activity(Base):
     """图书馆活动（讲座 / 展览 / 读书会 / 培训 / 竞赛）。
 
-    为什么是独立表而不是复用 `knowledge_entries` 加个 category：活动有**时间**和
-    **地点**这两个决定性字段。没有 `start_at` 就排不了「最近的活动」，也无法区分
-    「即将开始」与「已结束」—— 而这两件事正是活动目录页面的全部意义。
-    知识条目是「一段可检索的文本」，活动是「一件在特定时间地点发生的事」。
+    独立成表而不是复用 `knowledge_entries` 加一个分类：活动有两个决定性字段——
+    时间与地点。没有 `start_at` 就排不了「最近的活动」，也无法区分「即将开始」
+    与「已结束」，而这两件事正是活动目录页面的全部意义。
+    知识条目是一段可检索的文本，活动是一件在特定时间地点发生的事。
 
     三种来源（`source`）：
-    * `manual` —— 管理员在页面上手动录入或编辑；
-    * `wechat_import` —— 管理员粘贴公众号链接，逐条抓取正文（复用已有的
-      `DocumentService.scrape_wechat_url`）；
-    * `wechat_sync` —— 走微信公众号 API 批量拉取（需凭据，见 `app/services/wechat/`）。
+      - `manual`：管理员在页面上手动录入或编辑
+      - `wechat_import`：管理员粘贴公众号链接，逐条抓取正文
+        （复用 `DocumentService.scrape_wechat_url`）
+      - `wechat_sync`：走微信公众号 API 批量拉取（需凭据，见 `app/services/wechat/`）
 
-    三种来源写的是同一张表，所以页面上的展示与筛选完全一致 ——
+    三种来源写的是同一张表，页面上的展示与筛选完全一致；
     来源只影响字段的初始填充，不影响后续编辑。
     """
 
@@ -607,12 +669,10 @@ class Activity(Base):
     # published / draft / cancelled —— 学生只看得到 published。
     status = Column(String(20), default="published", nullable=False, index=True)
 
-    # 向量化状态：活动正文可以进 RAG，便于助手引用原文。
-    is_vectorized = Column(Boolean, default=False)
+    # AI 整理
 
-    # ---- AI 整理 ----
     # `content` 存放整理后的正文；`content_raw` 永远保留抓取到的原文。
-    # **AI 改写不得销毁来源** —— 整理可能改错，没有原文就无法复核。
+    # AI 改写不得销毁来源：整理可能改错，没有原文就无法复核。
     content_raw = Column(Text)
     # 取值：pending / running / done / failed / skipped
     refine_status = Column(String(20), default="pending", index=True)
@@ -633,7 +693,7 @@ class Activity(Base):
 
 
 class LatestNews(Base):
-    """从图书馆官网三个资讯栏目同步的消息。"""
+    """从图书馆官网三个栏目同步的最新消息。"""
 
     __tablename__ = "latest_news"
 
@@ -676,12 +736,12 @@ class LatestNewsSyncRun(Base):
 class AiAnalysis(Base):
     """AI 解读层的缓存。
 
-    设计约束（这条很重要）：**事实由确定性计算产出，AI 只写解读**。
-    数字永远来自 SQL 聚合，LLM 只是把已经算准的数字讲成人话 ——
-    所以幻觉没有藏身之处，输出里的数字还要和输入做回填校验。
+    设计约束：事实由确定性计算产出，AI 只写解读。数字永远来自 SQL 聚合，
+    LLM 只是把已经算准的数字讲成人话——所以幻觉没有藏身之处，
+    输出里出现的数字还要和输入事实做回填校验。
 
-    缓存键是 ``(scope, subject_key)``，``fingerprint`` 是输入事实的哈希：
-    数据一变，指纹就变，旧解读自动失效 —— 避免页面展示基于过期数据的结论。
+    缓存键是 `(scope, subject_key)`，`fingerprint` 是输入事实的哈希：
+    数据一变指纹就变，旧解读自动失效，页面不会展示基于过期数据的结论。
     """
 
     __tablename__ = "ai_analyses"

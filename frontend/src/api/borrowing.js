@@ -1,5 +1,5 @@
 /**
- * 借阅记录接口。
+ * 借阅记录端点。
  *
  * 返回记录的 `status` 是 borrowed / returned / overdue / returned_late，
  * 文案与徽章样式统一由 `utils/displayLabels.js` 的 `BORROW_STATUS` 提供。

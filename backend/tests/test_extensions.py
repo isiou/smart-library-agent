@@ -3,14 +3,20 @@
 覆盖：全生命周期阶段推导（T1.3）、虚拟馆员人格（T1.4）、兴趣图谱与社群匹配（T1.2）、
 阅读推广的提示词与解析（T1.1，不调用真实 LLM）。
 
-这些都是**纯函数**测试：不触网、不调模型、不写库，因此可以随测试套件离线运行。
+这些都是纯函数测试：不触网、不调模型、不写库，因此可以随测试套件离线运行。
 """
 
 from datetime import UTC, datetime
 
 import pytest
 
-from app.prompts.persona import DEFAULT_PERSONA, PERSONAS, build_persona_block, get_persona, list_personas
+from app.prompts.persona import (
+    DEFAULT_PERSONA,
+    PERSONAS,
+    build_persona_block,
+    get_persona,
+    list_personas,
+)
 from app.services import interest_graph_service as igs
 from app.services.lifecycle_service import (
     ALUMNI,
@@ -26,9 +32,7 @@ from app.services.lifecycle_service import (
 )
 
 
-# ============================================================
 # T1.3 全生命周期
-# ============================================================
 
 
 class TestLifecycleInference:
@@ -81,11 +85,23 @@ class TestLifecycleInference:
         assert infer_stage("2099", "student", now=self.NOW).key == UNKNOWN
 
     def test_every_stage_has_focus(self):
-        for key in (FRESHMAN, SOPHOMORE, JUNIOR, SENIOR, GRADUATE, FACULTY, ALUMNI, UNKNOWN):
+        for key in (
+            FRESHMAN,
+            SOPHOMORE,
+            JUNIOR,
+            SENIOR,
+            GRADUATE,
+            FACULTY,
+            ALUMNI,
+            UNKNOWN,
+        ):
             stage = infer_stage(
-                {"freshman": "大一", "sophomore": "大二", "junior": "大三", "senior": "大四"}.get(
-                    key, "研一"
-                ),
+                {
+                    "freshman": "大一",
+                    "sophomore": "大二",
+                    "junior": "大三",
+                    "senior": "大四",
+                }.get(key, "研一"),
                 "student",
                 now=self.NOW,
             )
@@ -99,9 +115,7 @@ class TestLifecycleInference:
         assert "入馆教育" in block
 
 
-# ============================================================
 # T1.4 虚拟馆员人格
-# ============================================================
 
 
 class TestPersona:
@@ -139,9 +153,7 @@ class TestPersona:
         assert all({"key", "name", "scenarios", "modalities"} <= set(i) for i in items)
 
 
-# ============================================================
 # T1.2 兴趣图谱与社群
-# ============================================================
 
 
 def _profile(uid: int, *, vector=None, tags=(), cats=(), dept=None) -> igs.InterestProfile:
@@ -178,7 +190,7 @@ class TestSimilarity:
     def test_similarity_uses_vectors_when_present(self):
         a = _profile(1, vector=[1.0, 0.0], tags=["科幻"])
         b = _profile(2, vector=[1.0, 0.0], tags=["完全不同的词"])
-        # Vectors win: identical vectors => 1.0 even with no shared terms.
+        # 向量优先：向量完全相同就是 1.0，哪怕没有一个共同标签。
         assert igs.similarity(a, b) == pytest.approx(1.0)
 
     def test_similarity_falls_back_without_vectors(self):
@@ -253,7 +265,7 @@ class TestGraph:
         kinds = {n["kind"] for n in graph["nodes"]}
         assert kinds == {"reader", "theme"}
         assert any(e["kind"] == "interest" for e in graph["edges"])
-        # Identical vectors (cosine 1.0) must produce a peer edge.
+        # 向量完全相同（余弦 1.0）必须产出一条同好边。
         assert any(e["kind"] == "peer" for e in graph["edges"])
         assert graph["communities"]
 
@@ -297,9 +309,7 @@ class TestProfileText:
         assert profile.display_name == "u2"
 
 
-# ============================================================
 # T1.1 阅读推广（提示词层面，不调 LLM）
-# ============================================================
 
 
 class TestPromotionPrompts:
@@ -309,7 +319,7 @@ class TestPromotionPrompts:
         assert set(KINDS) == set(_PROMPTS), "every kind needs a prompt"
 
     def test_prompts_forbid_fabrication(self):
-        """提示词必须明确禁止编造书目信息——这是我们区别于"直接问大模型"的地方。"""
+        """提示词必须明确禁止编造书目信息——这是区别于"直接问大模型"的地方。"""
         from app.services.promotion_service import _SYSTEM
 
         assert "不要编造" in _SYSTEM or "不得编造" in _SYSTEM
@@ -363,9 +373,7 @@ class TestPromotionToolResponse:
         assert "编号 7" in output
 
 
-# ============================================================
 # 微信非文章内容检测（附带修复）
-# ============================================================
 
 
 class TestNonArticleDetection:

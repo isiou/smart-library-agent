@@ -90,12 +90,11 @@ frontend/
     │   ├── SpecialCollectionView.vue       # /special
     │   ├── ScholarProfileView.vue          # /special/scholar/:id
     │   └── SourceDetailView.vue            # /sources/:collection/:id
-    └── components/                 # 22 个组件
+    └── components/                 # 19 个组件
         ├── layout/                 # AppLayout / NavBar / SideBar
         ├── chat/                   # MessageList, ChatBubble, ChatInput, MarkdownContent,
-        │                           #   ThinkingTimeline（深度思考的过程时间线）,
-        │                           #   ReasoningBlock（历史消息的思考回看）,
-        │                           #   ToolCallCard, StepIndicator, PersonaLifecycleBar
+        │                           #   ChatProcess（思考+工具的统一过程时间线）,
+        │                           #   PersonaLifecycleBar
         ├── common/                 # BaseModal（唯一模态框外壳）, AppIcon, ConfirmDialog,
         │                           #   AdminFormModal, LoginModal, AiInsightPanel
         ├── knowledge/              # PdfUploadDialog, WechatImportDialog
@@ -106,26 +105,26 @@ frontend/
 
 `src/router/index.js` 中共 **18 条路由记录**（15 个页面组件 + 3 条重定向）：
 
-| 路径                     | 页面                | 认证 | 管理员 | 说明                     |
-| ------------------------ | ------------------- | ---- | ------ | ------------------------ |
-| `/login`                 | —（重定向到 /chat） | —    | —      | 只为直达链接保留         |
-| `/`                      | —（重定向到 /chat） | —    | —      | —                        |
-| `/chat`                  | ChatView            | 可选 | —      | 核心对话页（游客可用）   |
-| `/books`                 | BookSearchView      | 可选 | —      | 检索首页；`?q=`/`?category=`/`?page=` 进结果层 |
-| `/regulations`           | RegulationView      | 可选 | —      | 规章查看；管理员可增删改 |
-| `/special`               | SpecialCollectionView | 可选 | —    | 特藏数字人文             |
-| `/special/scholar/:id`   | ScholarProfileView  | 可选 | —      | 学人档案（可收藏/分享）  |
-| `/latest-news`           | LatestNewsView      | 可选 | —      | 官网最新消息             |
-| `/sources/:collection/:id` | SourceDetailView  | 可选 | —      | 引用来源详情             |
-| `/community`             | CommunityView       | 是   | —      | 兴趣图谱与学习社群       |
-| `/space`                 | SpaceView           | 是   | —      | 空间使用分析             |
-| `/activities`            | ActivityCenterView  | 是   | —      | 活动中心（管理员可改）   |
-| `/borrowing`             | BorrowingView       | 是   | —      | 个人借阅记录             |
-| `/memory`                | MemoryView          | 是   | —      | 长期记忆：重建 / 清空    |
-| `/insights`              | InsightsView        | 是   | 是     | 馆藏分析                 |
-| `/knowledge`             | KnowledgeManageView | 是   | 是     | 知识库管理               |
-| `/admin`                 | AdminDashboard      | 是   | 是     | 系统统计与管理           |
-| `/:pathMatch(.*)*`       | —（重定向到 /chat） | —    | —      | 未匹配路径               |
+| 路径                       | 页面                  | 认证 | 管理员 | 说明                                           |
+| -------------------------- | --------------------- | ---- | ------ | ---------------------------------------------- |
+| `/login`                   | —（重定向到 /chat）   | —    | —      | 只为直达链接保留                               |
+| `/`                        | —（重定向到 /chat）   | —    | —      | —                                              |
+| `/chat`                    | ChatView              | 可选 | —      | 核心对话页（游客可用）                         |
+| `/books`                   | BookSearchView        | 可选 | —      | 检索首页；`?q=`/`?category=`/`?page=` 进结果层 |
+| `/regulations`             | RegulationView        | 可选 | —      | 规章查看；管理员可增删改                       |
+| `/special`                 | SpecialCollectionView | 可选 | —      | 特藏数字人文                                   |
+| `/special/scholar/:id`     | ScholarProfileView    | 可选 | —      | 学人档案（可收藏/分享）                        |
+| `/latest-news`             | LatestNewsView        | 可选 | —      | 官网最新消息                                   |
+| `/sources/:collection/:id` | SourceDetailView      | 可选 | —      | 引用来源详情                                   |
+| `/community`               | CommunityView         | 是   | —      | 兴趣图谱与学习社群                             |
+| `/space`                   | SpaceView             | 是   | —      | 空间使用分析                                   |
+| `/activities`              | ActivityCenterView    | 是   | —      | 活动中心（管理员可改）                         |
+| `/borrowing`               | BorrowingView         | 是   | —      | 个人借阅记录                                   |
+| `/memory`                  | MemoryView            | 是   | —      | 长期记忆：重建 / 清空                          |
+| `/insights`                | InsightsView          | 是   | 是     | 馆藏分析                                       |
+| `/knowledge`               | KnowledgeManageView   | 是   | 是     | 知识库管理                                     |
+| `/admin`                   | AdminDashboard        | 是   | 是     | 系统统计与管理                                 |
+| `/:pathMatch(.*)*`         | —（重定向到 /chat）   | —    | —      | 未匹配路径                                     |
 
 > 没有独立的登录页面组件：`/login` 只是重定向到 `/chat`。真正的登录 UI 是
 > `components/common/LoginModal.vue`，由 `NavBar.vue` 在查询参数出现 `?login=1` 时弹出
@@ -143,21 +142,21 @@ frontend/
 
 `SideBar.vue` 用 `NAV_GROUPS` 定义 13 个菜单项，分四段，按角色过滤。**分段与顺序都是产品对读者的推荐动线**：
 
-| 段 | # | 菜单项 | 角色 |
-| -- | - | ------ | ---- |
-| **基础服务** | 1 | 智能对话 | 公开 |
-| | 2 | 图书检索 | 公开 |
-| | 3 | 借阅记录 | 登录 |
-| | 4 | 规章查询 | 公开 |
-| | 5 | 最新消息 | 公开 |
-| | 6 | 活动中心 | 登录 |
-| **特色服务** | 7 | 特藏数字人文 | 公开 |
-| | 8 | 空间使用 | 登录 |
-| | 9 | 学习社群 | 登录 |
-| **个人数据** | 10 | 长期记忆 | 登录 |
-| **管理** | 11 | 知识库 | 管理员 |
-| | 12 | 馆藏分析 | 管理员 |
-| | 13 | 管理仪表盘 | 管理员 |
+| 段           | #   | 菜单项       | 角色   |
+| ------------ | --- | ------------ | ------ |
+| **基础服务** | 1   | 智能对话     | 公开   |
+|              | 2   | 图书检索     | 公开   |
+|              | 3   | 借阅记录     | 登录   |
+|              | 4   | 规章查询     | 公开   |
+|              | 5   | 最新消息     | 公开   |
+|              | 6   | 活动中心     | 登录   |
+| **特色服务** | 7   | 特藏数字人文 | 公开   |
+|              | 8   | 空间使用     | 登录   |
+|              | 9   | 学习社群     | 登录   |
+| **个人数据** | 10  | 长期记忆     | 登录   |
+| **管理**     | 11  | 知识库       | 管理员 |
+|              | 12  | 馆藏分析     | 管理员 |
+|              | 13  | 管理仪表盘   | 管理员 |
 
 排序与分段的四条原则（改顺序前先读一遍）：
 
@@ -175,11 +174,11 @@ frontend/
 
 按角色过滤后的实际可见项：
 
-| 角色           | 数量 | 可见菜单项                                                       |
-| -------------- | ---- | ---------------------------------------------------------------- |
-| 游客（未登录） | 5    | 智能对话、图书检索、规章查询、最新消息、特藏数字人文             |
-| 学生（已登录） | 10   | 上述 + 借阅记录、活动中心、空间使用、学习社群、长期记忆           |
-| 管理员         | 13   | 全部                                                             |
+| 角色           | 数量 | 可见菜单项                                              |
+| -------------- | ---- | ------------------------------------------------------- |
+| 游客（未登录） | 5    | 智能对话、图书检索、规章查询、最新消息、特藏数字人文    |
+| 学生（已登录） | 10   | 上述 + 借阅记录、活动中心、空间使用、学习社群、长期记忆 |
+| 管理员         | 13   | 全部                                                    |
 
 ## 认证流程
 
@@ -196,17 +195,17 @@ frontend/
 手动解析 SSE 行缓冲（不是 `EventSource`，因为需要 POST + JSON body），每条消息一个
 `AbortController`。
 
-| 事件类型      | 数据                                                           | 触发                             |
-| ------------- | -------------------------------------------------------------- | -------------------------------- |
-| `metadata`    | `{ session_id, status? }`                                      | 流开始                           |
-| `token`       | `{ text }`                                                     | LLM 输出 token                   |
-| `tool_call`   | `{ tool, args, status }`                                       | 工具调用开始                     |
-| `tool_result` | `{ tool, content }`                                            | 工具调用结束                     |
-| `sources`     | `{ items: [{index, title, score, entry_id, source, category}] }` | RAG 命中时（**在 `done` 之前**） |
-| `reasoning`   | `{ text }`                                                     | 思考内容（开了「深度思考」才有） |
-| `title`       | `{ session_id, title }`                                        | 首轮的模型标题就绪（**在 `done` 之前**） |
-| `error`       | `{ detail }`                                                   | 错误                             |
-| `done`        | `{ full_response }`                                            | 流完成（后端已落库）             |
+| 事件类型      | 数据                                                             | 触发                                     |
+| ------------- | ---------------------------------------------------------------- | ---------------------------------------- |
+| `metadata`    | `{ session_id, status? }`                                        | 流开始                                   |
+| `token`       | `{ text }`                                                       | LLM 输出 token                           |
+| `tool_call`   | `{ tool, args, status }`                                         | 工具调用开始                             |
+| `tool_result` | `{ tool, content }`                                              | 工具调用结束                             |
+| `sources`     | `{ items: [{index, title, score, entry_id, source, category}] }` | RAG 命中时（**在 `done` 之前**）         |
+| `reasoning`   | `{ text }`                                                       | 思考内容（开了「深度思考」才有）         |
+| `title`       | `{ session_id, title }`                                          | 首轮的模型标题就绪（**在 `done` 之前**） |
+| `error`       | `{ detail }`                                                     | 错误                                     |
+| `done`        | `{ full_response }`                                              | 流完成（后端已落库）                     |
 
 > **`sources` 与 `title` 的顺序要求**：两者都必须早于 `done` ——
 > 前端在 `onDone` 里把引用与标题挂到它构建的消息／会话上，晚到就会被丢掉。
@@ -234,18 +233,19 @@ frontend/
   - 输入框里是**每次提问都要权衡**的三个开关：**深度思考**、**联网搜索**（含网页抓取）、**附件**。
   - 页头「设置」浮层里是**设置一次就不再改**的偏好：个性化、上下文，
     另有一条去 `/memory` 的入口。
-  把两类混在一起，用户每次都得多看一眼才能确认自己没点错。
-- **思考过程可见**，分两种形态：
-  - **流式中**用 `ThinkingTimeline.vue`：思考与工具调用按**发生顺序**排成一条带竖线的
-    时间线（想 → 查 → 再想 → 再查）—— 这正是模型实际在做的事，比把「思考」和
-    「工具卡片」分成两块各说各话清楚得多。页眉进行中是「正在思考…」或
-    「正在检索资料…」（看时间线里有没有工具步骤），回答开始后自动收起为
-    「已思考（用时 N 秒）」。
-  - **刷新后**用 `ReasoningBlock.vue`：历史消息只存了思考正文与耗时，**没有步骤间的
-    先后顺序**，所以回放是「思考 + 工具卡片」而不是交错的时间线。
-  - 两者共用折叠规则：进行中自动展开，回答开始后自动收起，用户手动展开过就不再自动干预。
+    把两类混在一起，用户每次都得多看一眼才能确认自己没点错。
+- **思考与工具统一成一条「过程」时间线**（`ChatProcess.vue`），默认收起成一行摘要
+  （`已完成思考 · 用时 N 秒 · 检索 M 次 · 参考 K 条`），展开才看到步骤：
+  - **流式中**：store 把思考与工具调用按**发生顺序**排进 `st.steps`（想 → 查 → 再想 → 再查）；
+    页眉进行中是「正在思考…」或「正在检索资料…」，回答开始后自动收起。
+  - **历史回放**：会话内消息带 `toolCalls`，回放成「思考 + 各工具步骤」；刷新后从 API 取回的
+    消息只有思考正文与耗时。
+  - 折叠规则一致：进行中自动展开、回答开始后自动收起、用户手动展开过就不再自动干预。
+  - **绝不渲染工具的原始返回**（那是给模型的检索上下文，带 `[参考 N] (相关度)` 内部标记）；
+    工具步骤只给「图标 + 动作 + 结果计数」，检索到的东西由答案下方「参考来源」承载，正文里的
+    `[参考 N]` 渲染成上标角标链到来源。
 - **工具元数据只有一个来源**：`utils/toolMeta.js` 的 `TOOL_META` / `toolMeta()`。
-  `ToolCallCard`（普通工具卡片）与 `ThinkingTimeline`（时间线里的工具步骤）都从这里取
+  `ChatProcess`（过程时间线里的工具步骤）从这里取
   图标与说法 —— 各存一份的话，新增工具时只有一处会更新，另一处静默显示原始函数名。
 - **附件**（`POST /chat/attachments`）在**服务端**抽取：PDF 用 `pypdf`，
   DOCX 直接解析 OOXML，纯文本类按 utf-8/gb18030 依次尝试。前端只拿到
@@ -290,8 +290,9 @@ frontend/
 ### 铺满整块（`meta.fullBleed`）
 
 `AppLayout` 的 `.content` 默认 `padding: var(--space-6)` + `max-width: var(--content-max)`
-+ 居中。需要铺满的路由加 `meta.fullBleed: true`，它会换成 `.content--bleed`
-（去掉内边距与限宽，并把子元素拉满高度）。
+
+- 居中。需要铺满的路由加 `meta.fullBleed: true`，它会换成 `.content--bleed`
+  （去掉内边距与限宽，并把子元素拉满高度）。
 
 **目前只有 `/chat` 用它。** 新增页面时先想清楚：正文类页面限宽才对，
 只有「可用宽度本身就是功能」的页面（对话、画布、仪表盘）才该铺满。
@@ -326,14 +327,14 @@ frontend/
 
 前端曾有多份「各视图各写一遍」的实现，现已收敛。**新增代码请复用，不要再复制**：
 
-| 需求             | 用这个                                                  |
-| ---------------- | ------------------------------------------------------- |
-| 展示错误信息     | `extractErrorMessage(err, fallback)`（`api/client.js`，会展开 422 数组） |
-| 异步加载状态     | `useAsyncGuard(fallback)` → `{ loading, error, run }`    |
-| 日期 / 数字 / 条宽 | `utils/format.js`                                       |
-| 分类/来源/状态标签 | `utils/displayLabels.js`（唯一标签表）                  |
-| token / user 读写 | `utils/session.js`                                      |
-| 模态框外壳       | `components/common/BaseModal.vue`（Teleport + Esc + 统一 z-index） |
+| 需求               | 用这个                                                                   |
+| ------------------ | ------------------------------------------------------------------------ |
+| 展示错误信息       | `extractErrorMessage(err, fallback)`（`api/client.js`，会展开 422 数组） |
+| 异步加载状态       | `useAsyncGuard(fallback)` → `{ loading, error, run }`                    |
+| 日期 / 数字 / 条宽 | `utils/format.js`                                                        |
+| 分类/来源/状态标签 | `utils/displayLabels.js`（唯一标签表）                                   |
+| token / user 读写  | `utils/session.js`                                                       |
+| 模态框外壳         | `components/common/BaseModal.vue`（Teleport + Esc + 统一 z-index）       |
 
 样式同理：`.btn`、`.btn.ghost`、`.panel`、`.muted`、`.small` 只在 `style.css` 定义一次。
 **未定义的 CSS 变量不会报错** —— 它会静默解析为空值；若写了硬编码兜底，

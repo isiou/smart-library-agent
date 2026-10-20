@@ -1,4 +1,4 @@
-"""按 ``SEARCH_PROVIDER`` 选择联网搜索 Provider。"""
+"""按 `SEARCH_PROVIDER` 选择联网搜索 Provider。"""
 
 from __future__ import annotations
 

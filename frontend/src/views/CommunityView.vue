@@ -9,13 +9,12 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import * as api from '../api/community'
+import { useAsyncGuard } from '../composables/useAsyncGuard'
 import { useAuthStore } from '../stores/auth'
 import AppIcon from '../components/common/AppIcon.vue'
 
 const auth = useAuthStore()
 
-const loading = ref(false)
-const error = ref('')
 const me = ref(null)
 const matches = ref([])
 const myCommunities = ref([])
@@ -25,21 +24,10 @@ const allCommunities = ref([])
 const graph = ref({ nodes: [], edges: [] })
 const showGraph = ref(false)
 
-async function guard(fn) {
-  loading.value = true
-  error.value = ''
-  try {
-    return await fn()
-  } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '操作失败'
-    return null
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, error, run } = useAsyncGuard('操作失败')
 
 async function loadMine() {
-  const data = await guard(() => api.getMyMatches(8))
+  const data = await run(() => api.getMyMatches(8), { latest: true })
   if (data) {
     me.value = data.me
     matches.value = data.matches || []
@@ -49,12 +37,13 @@ async function loadMine() {
 }
 
 async function loadAll() {
-  const data = await guard(() => api.listCommunities())
+  const data = await run(() => api.listCommunities(), { latest: true })
   if (Array.isArray(data)) allCommunities.value = data
 }
 
+/** 图谱是另一块独立数据，不参与重载的先后判定，因此不带 `latest`。 */
 async function loadGraph() {
-  const data = await guard(() => api.getInterestGraph())
+  const data = await run(() => api.getInterestGraph())
   if (data) {
     graph.value = data
     showGraph.value = true
@@ -62,13 +51,14 @@ async function loadGraph() {
   }
 }
 
+/** 重新聚类的 POST 不带 `latest`：它失败时错误必须显示，即使后面又发起了刷新。 */
 async function recompute() {
-  await guard(() => api.recomputeCommunities())
+  await run(() => api.recomputeCommunities())
   await loadAll()
   await loadMine()
 }
 
-// ---------------- 布局（与特藏图谱同思路：确定性环形种子 + 力导向迭代） ----------------
+// 布局（本页仍是手写 SVG：确定性环形种子 + 力导向迭代；特藏图谱已迁 Cytoscape，两者不同）
 const WIDTH = 900
 const HEIGHT = 500
 const positions = ref({})
@@ -322,22 +312,12 @@ onMounted(async () => {
   margin: 0 0 var(--space-3);
   font-size: var(--text-lg);
 }
+/* 兴趣圆片（`.chip` / `.chip.small`）只在 style.css 定义一处，本页不再重定义。 */
 .chips {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-2);
-}
-.chip {
-  padding: 2px var(--space-3);
-  border-radius: 999px;
-  background: var(--color-bg-subtle);
-  color: var(--color-primary);
-  font-size: var(--text-sm);
-}
-.chip.small {
-  font-size: var(--text-xs);
-  padding: 1px var(--space-2);
 }
 .peer-list {
   list-style: none;
@@ -420,15 +400,15 @@ onMounted(async () => {
 .alert {
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error);
+  color: var(--color-error);
   margin-bottom: var(--space-4);
 }
 .alert.warn {
-  background: #fffbeb;
-  border-color: #fde68a;
-  color: #92400e;
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning);
+  color: var(--color-warning);
 }
 @media (max-width: 800px) {
   .peer-list li {

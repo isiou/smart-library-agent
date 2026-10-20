@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import { extractErrorMessage } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import {
   searchRegulations,
@@ -66,14 +67,10 @@ async function doSearch() {
     regulations.value = data.items
     total.value = data.total
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '搜索失败'
+    error.value = extractErrorMessage(e, '搜索失败')
   } finally {
     loading.value = false
   }
-}
-
-function getErrorMessage(e, fallback) {
-  return e.response?.data?.detail || e.message || fallback
 }
 
 function showNotice(type, message) {
@@ -128,7 +125,7 @@ async function handleSave(data) {
     showForm.value = false
     doSearch()
   } catch (e) {
-    formError.value = e.response?.data?.detail || e.message || '保存失败'
+    formError.value = extractErrorMessage(e, '保存失败')
   } finally {
     formSaving.value = false
   }
@@ -149,7 +146,7 @@ async function handleDeleteConfirm() {
     deletingReg.value = null
     doSearch()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '删除失败'
+    error.value = extractErrorMessage(e, '删除失败')
   }
 }
 
@@ -162,7 +159,7 @@ async function handleReindexAll() {
     showReindexAllNotice(result)
     await doSearch()
   } catch (e) {
-    showNotice('error', `重建索引失败：${getErrorMessage(e, '重建索引失败')}`)
+    showNotice('error', `重建索引失败：${extractErrorMessage(e, '重建索引失败')}`)
   } finally {
     reindexing.value = false
   }
@@ -176,7 +173,7 @@ async function handleReindexOne(reg) {
     reg.is_vectorized = true
     showNotice('success', `「${reg.title}」索引重建成功`)
   } catch (e) {
-    showNotice('error', `「${reg.title}」索引重建失败：${getErrorMessage(e, '重建索引失败')}`)
+    showNotice('error', `「${reg.title}」索引重建失败：${extractErrorMessage(e, '重建索引失败')}`)
   }
 }
 </script>
@@ -330,7 +327,7 @@ async function handleReindexOne(reg) {
   gap: var(--space-3);
 }
 
-/* 卡片外壳。与 KnowledgeManageView 的卡片长得像，但**不共用样式**，改一边不会同步另一边。 */
+/* 卡片外壳。与 KnowledgeManageView 的卡片长得像，但不共用样式，改一边不会同步另一边。 */
 .reg-card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);

@@ -2,7 +2,7 @@
 /**
  * 知识图谱画布（Cytoscape 版）。
  *
- * ## 为什么换成 Cytoscape
+ * 为什么换成 Cytoscape
  *
  * 之前是手写的 SVG + 力导向布局。它最终能跑，但代价是缩放/平移/命中检测/
  * 标签管理全要自己实现 —— 用户实际撞到的三个 bug 里有两个就源于这种自研状态管理
@@ -10,13 +10,13 @@
  * 渲染引擎这类东西不该自己造。Cytoscape 是网络可视化的事实标准，MIT、可离线，
  * 缩放/平移/选择/悬停/布局全部开箱即用。
  *
- * ## 保留的设计：聚焦 + 上下文
+ * 保留的设计：聚焦 + 上下文
  *
  * 一次全画 176 节点 / 300 边必然是一团毛线球 —— 这不是布局参数没调好，是范式错了。
  * 默认只画高度数子图，点任一节点只看它的邻域，再点回到全图。
  * 数据整形在 `utils/graphModel.js`（纯函数，可独立测试）。
  *
- * ## 可溯源不能省
+ * 可溯源不能省
  *
  * 点连线可以看到它在原文中的依据（后端 `source_span`，在图上叫 `evidence`）——
  * 这是整个知识图谱「不是编出来的」的落点。
@@ -28,12 +28,14 @@ import AppIcon from '../common/AppIcon.vue'
 import {
   BUDGET_CHOICES,
   DEFAULT_BUDGET,
+  LABEL_FONT_SIZE,
   MAX_FIT_ZOOM,
   TYPE_COLORS,
   TYPE_LABELS,
   colorOf,
   kindOf,
   labelOf,
+  nodeSizeOf,
   pickLabelled,
   pickLayout,
   selectSubgraph,
@@ -58,12 +60,12 @@ const hoveredId = ref('')
 const nodeBudget = ref(DEFAULT_BUDGET)
 const renderError = ref('')
 
-// ---------------------------------------------------------------
+
 // 数据整形
-// ---------------------------------------------------------------
+
 
 /**
- * `focusedId` 指向具体节点 id，但它**不会随数据一起更新**。
+ * `focusedId` 指向具体节点 id，但它不会随数据一起更新。
  * 早先正是这个原因导致「聚焦某个作者后图谱空白」：拿旧 id 去过滤新数据，
  * 找不到就是 0 个节点，画布一片空白；而「返回全图」会清掉它，
  * 所以症状表现为「返回全部就正常」。判据是「这个 id 还在不在数据里」，
@@ -112,16 +114,12 @@ const legendKinds = computed(() => {
     .map((kind) => ({ kind, label: TYPE_LABELS[kind] || kind, color: TYPE_COLORS[kind] }))
 })
 
-// ---------------------------------------------------------------
-// Cytoscape 渲染
-// ---------------------------------------------------------------
 
-/** 节点大小随度数增长但取平方根 —— 线性增长会让枢纽吃掉整个画布。 */
-function sizeOf(degree) {
-  // 测量得出：在这组布局参数下乘 1.35 之后，最大的节点渲染出来约 34px。
-  // 原来 `22 + sqrt(d)*4` 配错单位的布局，最大节点画出来有 212px。
-  return 26 + Math.sqrt(degree || 0) * 4
-}
+// Cytoscape 渲染
+
+
+// 节点尺寸与标签字号来自 `utils/graphModel.js`：headless 的渲染守卫导入的是同一份，
+// 在这里另写一套会让守卫测的不再是真正上线的参数。
 
 function buildElements() {
   const { nodes, edges, degrees } = subgraph.value
@@ -137,7 +135,7 @@ function buildElements() {
         kind: kindOf(node.id),
         degree,
         color: colorOf(kindOf(node.id)),
-        size: sizeOf(degree),
+        size: nodeSizeOf(degree),
         // 常驻标签只给一部分节点；其余悬停或选中时才显示，
         // 否则一屏几百个标签叠成一团 —— 那正是原来最大的问题。
         showLabel: labelled.value.has(node.id) || node.id === focusedId.value,
@@ -177,7 +175,7 @@ const STYLE = [
       label: 'data(label)',
       color: '#374151',
       // fit 之后的 zoom 通常不到 1，字号要按反推值给，渲染出来才约 11px
-      'font-size': 13,
+      'font-size': LABEL_FONT_SIZE,
       'text-valign': 'bottom',
       'text-margin-y': 4,
       // 半透明底衬：标签压在连线或别的节点上也读得清
@@ -185,10 +183,10 @@ const STYLE = [
       'text-background-opacity': 0.85,
       'text-background-padding': 2,
       'text-background-shape': 'roundrectangle',
-      // **不要设 min-zoomed-font-size。**
-      //
+      // 不要把 min-zoomed-font-size 设成大值（这里取 2，几乎不拦，是刻意取值）。
+
       // 它是「缩放后小于这个像素就不画标签」。fit 之后 zoom 常常小于 1，
-      // 于是一个 11px 的字号渲染出来低于阈值，**所有标签一起消失** ——
+      // 于是一个 11px 的字号渲染出来低于阈值，所有标签一起消失 ——
       // 概览图上一个标签都没有、聚焦时只剩一个被放大到 63px 的标签，
       // 就是这么来的。这是隐藏的失败：没有报错，只是什么都没画。
       'min-zoomed-font-size': 2,
@@ -197,12 +195,12 @@ const STYLE = [
     },
   },
   {
-    // **布尔属性要用 `[!attr]`，不能用 `[attr = false]`。**
-    //
-    // `node[showLabel = false]` 是 Cytoscape 不认的写法，而**不合法的选择器会匹配
-    // 所有元素** —— 于是 `label: ''` 作用到了每一个节点上，整个图谱一个标签都不显示。
-    // 构建、551 个测试、浏览器控制台全都没有任何提示。
-    // `scripts/verify_cytoscape_selectors.mjs` 现在会拦住这类写法。
+    // 布尔属性要用 `[!attr]`，不能用 `[attr = false]`。
+
+    // `node[showLabel = false]` 是 Cytoscape 不认的写法，而不合法的选择器会匹配
+    // 所有元素 —— 于是 `label: ''` 作用到了每一个节点上，整个图谱一个标签都不显示。
+    // 构建、测试、浏览器控制台全都不会报这一条，所以由
+    // `scripts/verify_cytoscape_selectors.mjs` 拦住这类写法。
     selector: 'node[!showLabel]',
     style: { label: '' },
   },
@@ -254,7 +252,7 @@ function applyHighlight() {
 }
 
 /**
- * 把视野收进内容，但**限制放大倍率**。
+ * 把视野收进内容，但限制放大倍率。
  *
  * `cy.fit()` 在小图上会放得非常大：实测 4 个节点时 7.45x（标签渲染成 96.8px、
  * 节点 253px），聚焦单个枢纽时 2.76x（标签 35.9px）。
@@ -385,9 +383,9 @@ onBeforeUnmount(() => {
   cy.value = null
 })
 
-// ---------------------------------------------------------------
+
 // 工具栏
-// ---------------------------------------------------------------
+
 
 function centerOf() {
   const el = container.value
@@ -466,13 +464,13 @@ const relationsOfSelected = computed(() => {
             <option v-for="n in BUDGET_CHOICES" :key="n" :value="n">{{ n }} 个节点</option>
           </select>
         </label>
-        <button class="btn btn-secondary btn-sm" title="放大" @click="zoomIn">
+        <button class="btn btn-secondary btn-sm" title="放大" aria-label="放大" @click="zoomIn">
           <AppIcon name="zoom-in" :size="13" />
         </button>
-        <button class="btn btn-secondary btn-sm" title="缩小" @click="zoomOut">
+        <button class="btn btn-secondary btn-sm" title="缩小" aria-label="缩小" @click="zoomOut">
           <AppIcon name="zoom-out" :size="13" />
         </button>
-        <button class="btn btn-secondary btn-sm" title="适应视图" @click="fit">
+        <button class="btn btn-secondary btn-sm" title="适应视图" aria-label="适应视图" @click="fit">
           <AppIcon name="maximize" :size="13" />
         </button>
       </div>

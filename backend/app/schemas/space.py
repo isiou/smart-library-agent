@@ -14,7 +14,7 @@ class SpaceOverviewOut(BaseModel):
     rooms: int = 0
     gate: int = 0
     readers: int = 0
-    # 备考联盟登记数。**必须在这里声明** —— service 返回了它，但 schema 没这个
+    # 备考联盟登记数。必须在这里声明 —— service 返回了它，但 schema 没这个
     # 字段时 Pydantic 会静默丢弃，概览页就永远看不到（与 by_predicate 同一类 bug）。
     exam: int = 0
     insights: int = 0
@@ -72,7 +72,7 @@ class RoomUsageOut(BaseModel):
 class DepartmentCoverageOut(BaseModel):
     """院系明细的覆盖率。
 
-    明细列表是 Top-N，**不是全部**。不返回覆盖率，使用者（包括 AI 解读）会把
+    明细列表是 Top-N，不是全部。不返回覆盖率，使用者（包括 AI 解读）会把
     「列出之和 < 总数」误判为数据缺失 —— 这个误判真实发生过一次，
     实际原因是 `limit` 截断，数据本身一条不缺。
     """

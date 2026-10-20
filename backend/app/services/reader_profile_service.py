@@ -1,16 +1,12 @@
 """学生个人阅读画像。
 
-## 为什么单独一个服务
-
-画像的事实来源**只有该登录用户自己的行为**：借阅记录、偏好标签、推荐反馈。
+画像的事实来源只有该登录用户自己的行为：借阅记录、偏好标签、推荐反馈。
 这不是偷懒，而是数据边界决定的 —— 开放数据里的读者标识是匿名占位值，
-与登录用户**无法关联**（实测 `seat_reservations.student_id` 与 `users.username`
+与登录用户无法关联（实测 `seat_reservations.student_id` 与 `users.username`
 JOIN 命中 0 条）。所以「你常去的座位区」这类结论在本项目里做不到，
 服务里也绝不引入空间数据。
 
-## 性能
-
-全部用 SQL 聚合，且**每条查询都按 user_id 过滤**（该列有索引）。
+性能：全部用 SQL 聚合，且每条查询都按 `user_id` 过滤（该列有索引）。
 单用户 120 条借阅的记录量下，整组查询在毫秒级。
 """
 
@@ -35,15 +31,14 @@ DRIFT_DELTA = 0.12
 # 覆盖率低于此值时画像不足以支撑结论，要如实说明。
 MIN_BORROWINGS_FOR_PROFILE = 5
 
-#: 「由借阅派生」的偏好标签的来源标记。重新生成只替换这一来源，
-#: 见 `rebuild_borrowing_tags`。
+# 「由借阅派生」的偏好标签的来源标记。重新生成只替换这一来源，
+# 见 `rebuild_borrowing_tags`。
 BORROWING_TAG_SOURCE = "borrowing"
-#: 借阅派生标签最多保留几个类目。超过这个数量的类目都是长尾，放上去只是噪音。
+# 借阅派生标签最多保留几个类目。超过这个数量的类目都是长尾，放上去只是噪音。
 BORROWING_TAG_LIMIT = 6
-#: 标签权重 = 该类目借阅次数 + 这个基数。
-#:
-#: 与演示数据生成器（`scripts/generate_demo_data.py`）共用同一约定，
-#: 这样播种出来的标签和运行时重建出来的标签形态一致。
+# 标签权重 = 该类目借阅次数 + 这个基数。
+# 与演示数据生成器（`scripts/generate_demo_data.py`）共用同一约定，
+# 这样播种出来的标签和运行时重建出来的标签形态一致。
 BORROWING_TAG_BASE = 40
 
 
@@ -55,7 +50,11 @@ def tags_from_category_counts(counts: dict[str, int]) -> list[dict]:
     """
     ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:BORROWING_TAG_LIMIT]
     return [
-        {"tag": category, "weight": min(100, BORROWING_TAG_BASE + n), "source": BORROWING_TAG_SOURCE}
+        {
+            "tag": category,
+            "weight": min(100, BORROWING_TAG_BASE + n),
+            "source": BORROWING_TAG_SOURCE,
+        }
         for category, n in ranked
         if category
     ]
@@ -64,11 +63,11 @@ def tags_from_category_counts(counts: dict[str, int]) -> list[dict]:
 async def rebuild_borrowing_tags(session: AsyncSession, user_id: int) -> dict:
     """按借阅记录重建该用户「由借阅派生」的偏好标签。
 
-    **只替换 `borrowing` 来源的标签。** `chat`（对话记忆工具）与 `feedback`
+    只替换 `borrowing` 来源的标签。`chat`（对话记忆工具）与 `feedback`
     （推荐反馈）是用户直接表达的信号，一次重算不该把它们抹掉 —— 否则用户点了
     「重新生成」会连自己聊出来的偏好一起丢。
 
-    已由其它来源存在的同名标签**跳过不覆盖**：那个偏好本来就已经记下了，
+    已由其它来源存在的同名标签跳过不覆盖：那个偏好本来就已经记下了，
     再写一遍会让 `(user_id, tag)` 的唯一约束报错，或者把别人的来源标记改错。
     返回体里把跳过的数量如实报出来。
     """
@@ -127,7 +126,10 @@ async def _by_hour(session: AsyncSession, user_id: int) -> list[dict]:
     rows = (
         await session.execute(
             select(hour, func.count(BorrowingRecord.id))
-            .where(BorrowingRecord.user_id == user_id, BorrowingRecord.borrowed_at.is_not(None))
+            .where(
+                BorrowingRecord.user_id == user_id,
+                BorrowingRecord.borrowed_at.is_not(None),
+            )
             .group_by(hour)
             .order_by(hour)
         )
@@ -141,14 +143,20 @@ async def _by_weekday(session: AsyncSession, user_id: int) -> list[dict]:
     rows = (
         await session.execute(
             select(dow, func.count(BorrowingRecord.id))
-            .where(BorrowingRecord.user_id == user_id, BorrowingRecord.borrowed_at.is_not(None))
+            .where(
+                BorrowingRecord.user_id == user_id,
+                BorrowingRecord.borrowed_at.is_not(None),
+            )
             .group_by(dow)
             .order_by(dow)
         )
     ).all()
     names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
     return [
-        {"weekday": names[int(d)] if d and d.isdigit() and int(d) < 7 else str(d), "count": n}
+        {
+            "weekday": names[int(d)] if d and d.isdigit() and int(d) < 7 else str(d),
+            "count": n,
+        }
         for d, n in rows
         if d
     ]
@@ -164,7 +172,10 @@ async def _drift(session: AsyncSession, user_id: int) -> dict:
         (
             await session.execute(
                 select(BorrowingRecord.borrowed_at)
-                .where(BorrowingRecord.user_id == user_id, BorrowingRecord.borrowed_at.is_not(None))
+                .where(
+                    BorrowingRecord.user_id == user_id,
+                    BorrowingRecord.borrowed_at.is_not(None),
+                )
                 .order_by(BorrowingRecord.borrowed_at)
             )
         )
@@ -282,7 +293,11 @@ async def build_reader_facts(session: AsyncSession, user: User) -> dict:
 
     tags = (
         await session.execute(
-            select(UserPreferenceTag.tag, UserPreferenceTag.weight, UserPreferenceTag.source)
+            select(
+                UserPreferenceTag.tag,
+                UserPreferenceTag.weight,
+                UserPreferenceTag.source,
+            )
             .where(UserPreferenceTag.user_id == user_id)
             .order_by(UserPreferenceTag.weight.desc())
             .limit(12)
@@ -360,7 +375,7 @@ async def build_reader_facts(session: AsyncSession, user: User) -> dict:
             "馆藏开放数据中的读者标识是匿名化占位值，无法与账号关联，"
             "因此不包含任何到馆、座位或研讨室数据。"
         ),
-        # 注意：这里**不要**放时间戳。`analysis_service.fingerprint` 会对整个 payload
+        # 这里不要放时间戳：`analysis_service.fingerprint` 会对整个 payload
         # 取哈希，任何易变字段都会让缓存键每次都变，于是每个请求都白付一次 LLM 往返。
         # 生成时间记在 AiAnalysis 行上。
         "derived": {

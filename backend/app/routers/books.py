@@ -7,7 +7,12 @@ from sqlalchemy.orm import joinedload
 
 from app.database.models import Book
 from app.database.session import get_session
-from app.schemas.book import BookCategoryStat, BookResponse, BookSearchResult, LocationResponse
+from app.schemas.book import (
+    BookCategoryStat,
+    BookResponse,
+    BookSearchResult,
+    LocationResponse,
+)
 from app.tools.common import format_location
 from app.utils.auth import get_optional_user
 from app.utils.sql import escape_like
@@ -19,9 +24,9 @@ router = APIRouter(prefix="/api/v1/books", tags=["books"])
 def _to_response(book: Book) -> BookResponse:
     """序列化图书，并给出可用的架位。
 
-    导入的馆藏（45 万行）**没有** ``Location`` 行，所以响应里的 ``shelf_address``
+    导入的馆藏（45 万行）没有 `Location` 行，所以响应里的 `shelf_address`
     取自索书号 —— 中文图书馆按索书号排架，索书号就是架位。规则与
-    ``app/tools/common.format_location`` 一致；没有它，整批真实馆藏的架位都显示为空。
+    `app/tools/common.format_location` 一致；没有它，整批真实馆藏的架位都显示为空。
     """
     location = None
     if book.location:
@@ -100,15 +105,14 @@ async def list_categories(
 ):
     """馆藏分类及其册数，按册数降序。
 
-    **分类取值必须由后端提供。** 前端曾经硬编码 7 个英文分类
-    （`fiction` / `science` / …），而 45 万册导入馆藏的 `books.category` 是中图法
-    类目，于是「关键词 + 分类」这个最自然的组合恒为 0 条：
+    分类取值必须由后端提供。硬编码英文分类（`fiction` / `science` / …）与 45 万册
+    导入馆藏的中图法类目对不上，于是「关键词 + 分类」这个最自然的组合恒为 0 条：
 
         q=文学                            -> 6,752
-        q=文学 AND category=fiction       -> 0      （前端当时发出的组合）
+        q=文学 AND category=fiction       -> 0      （按英文分类筛选的组合）
         q=文学 AND category=I 文学         -> 5,863
 
-    注意：本路由**必须**声明在 `/{book_id}` 之前，否则 FastAPI 会先匹配到
+    注意：本路由必须声明在 `/{book_id}` 之前，否则 FastAPI 会先匹配到
     `/{book_id}` 并试图把 `"categories"` 解析成 int，返回 422。
     """
     rows = (
@@ -145,7 +149,7 @@ async def get_book_location(
 ):
     """图书的位置信息。
 
-    没有 ``Location`` 行（导入的整批馆藏都是这样）时返回一条带索书号的合成记录，
+    没有 `Location` 行（导入的整批馆藏都是这样）时返回一条带索书号的合成记录，
     而不是 404：前端总得显示点什么，而索书号确实就是这本书所在的位置。
     """
     result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))

@@ -1,7 +1,6 @@
-"""应用配置。
+"""应用配置：所有配置项从环境变量读取并带默认值。
 
-所有配置都从环境变量读取并带默认值，同时自动加载 ``backend/.env``
-（参见 ``backend/.env.example``）。
+同时自动加载 `backend/.env`（参见 `backend/.env.example`）。
 """
 
 from __future__ import annotations
@@ -24,9 +23,9 @@ logger = logging.getLogger(__name__)
 def _env_num(name: str, cast, default: str, *, minimum=None, maximum=None):
     """读取数值型环境变量，出错时报出变量名。
 
-    裸 ``int(os.getenv(...))`` 只会抛 ``invalid literal for int() with base 10:
-    'abc'``，看不出是哪个变量写错了；这里顺带校验上下界，
-    ``MAX_UPLOAD_SIZE_MB=0``、``RAG_RERANK_MAX_CANDIDATES=-1`` 这类值会在启动时
+    裸 `int(os.getenv(...))` 只会抛 `invalid literal for int() with base 10:
+    'abc'`，看不出是哪个变量写错了；这里顺带校验上下界，
+    `MAX_UPLOAD_SIZE_MB=0`、`RAG_RERANK_MAX_CANDIDATES=-1` 这类值会在启动时
     就失败，而不是静默改变行为。
     """
     raw = os.getenv(name)
@@ -53,26 +52,23 @@ def _env_str(name: str, default: str, *, allowed: tuple[str, ...] | None = None)
     return value
 
 
-# ============================================================
 # 路径
-# ============================================================
+
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_DIR = os.path.dirname(_APP_DIR)  # backend/ 目录
 _DATA_DIR = os.path.join(_PROJECT_DIR, "data")
 
 SQLITE_DB_PATH = os.path.join(_DATA_DIR, "library.db")
-# 可覆盖，便于测试与 CI 指向临时目录。此前向量库没有任何环境变量开关，
-# `pytest` 直接读写**生产**的 `data/chroma_db`（一个
-# `POST /special-collections/reindex` 用例真的往线上集合写了向量），
-# 两个并发测试还会互相抢同一个目录。
+# 可覆盖，便于测试与 CI 指向临时目录。
+# 回归绊线：向量库必须有独立开关。没有它时 `pytest` 会直接读写生产的
+# `data/chroma_db`（一个 `POST /special-collections/reindex` 用例真的往线上
+# 集合写了向量），两个并发测试还会互相抢同一个目录。
 CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", os.path.join(_DATA_DIR, "chroma_db"))
 CHECKPOINT_DB_PATH = os.path.join(_DATA_DIR, "checkpoints.db")
 UPLOAD_DIR = os.path.join(_PROJECT_DIR, "uploads")
 _SECRET_KEY_FILE = os.path.join(_DATA_DIR, ".secret_key")
 
-# ============================================================
 # 服务端
-# ============================================================
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = _env_num("PORT", int, "8000", minimum=1, maximum=65535)
 RELOAD = os.getenv("RELOAD", "").lower() in ("1", "true", "yes")
@@ -88,23 +84,21 @@ try:
 except ValueError as exc:
     raise ValueError("TRUSTED_PROXY_IPS must contain valid IP addresses or CIDRs") from exc
 
-# ============================================================
-# 数据库 —— 只支持 SQLite
-# ============================================================
+# 数据库（只支持 SQLite）
+
 # 本项目只支持 SQLite。Postgres/MySQL 支持及其带来的耦合是刻意移除的，
-# 见 backend/README.md。
+# 见 `backend/README.md`。
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{SQLITE_DB_PATH}")
 
 
 def sqlite_file_path() -> str:
-    """`DATABASE_URL` 实际指向的那个 SQLite 文件。
+    """返回 `DATABASE_URL` 实际指向的那个 SQLite 文件。
 
-    **数据脚本必须用它，不要拼 `data/library.db`。**
+    数据脚本必须用它，不要拼 `data/library.db`。
 
-    脚本容易出现「写库走 `DATABASE_URL`、读参考数据走硬编码路径」的错配：
-    `seed_demo.py` 曾经从硬编码的 `data/library.db` 取真实书籍池，
-    再把借阅记录写进 `DATABASE_URL` 指向的库。两者不同时要么外键失败，
-    要么更糟 —— 凑巧存在同名 id，于是静默生成指向错误书籍的记录。
+    回归绊线：脚本容易出现「写库走 `DATABASE_URL`、读参考数据走硬编码路径」
+    的错配。两者不同时要么外键失败，要么更糟——凑巧存在同名 id，
+    于是静默生成指向错误书籍的记录。
     """
     if DATABASE_URL.startswith("sqlite"):
         _, _, tail = DATABASE_URL.partition(":///")
@@ -113,9 +107,8 @@ def sqlite_file_path() -> str:
     return SQLITE_DB_PATH
 
 
-# ============================================================
 # 对话 Provider 选择
-# ============================================================
+
 # "deepseek" —— DeepSeek 在线 API（默认，需要 DEEPSEEK_API_KEY）
 # "ollama"   —— 本地 Ollama（离线开发 / 兜底）
 LLM_PROVIDER = _env_str("LLM_PROVIDER", "deepseek", allowed=("deepseek", "ollama"))
@@ -129,16 +122,20 @@ LLM_PROVIDER = _env_str("LLM_PROVIDER", "deepseek", allowed=("deepseek", "ollama
 # 路径都会每次都付。写死字面地址可以整类消除这个问题。
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3")
+# 嵌入调用必须有时间上界：Ollama 挂住时，默认不设超时会让每一个请求都往默认线程
+# 执行器里压一个永不返回的线程，检索随之全部排队（重排那边的同类上界是
+# `RERANKER_WAIT_SECONDS`）。取 120 秒是因为批量入库会把一个条目的全部分块放在
+# 一次调用里，太紧会让重建索引失败而不是变慢。
+EMBEDDING_TIMEOUT_SECONDS = _env_num("EMBEDDING_TIMEOUT_SECONDS", int, "120", minimum=1, maximum=600)
 
 # 对话模型名。LLM_PROVIDER=ollama 时按 Ollama tag 解释。
 CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.5:4b")
 LLM_TEMPERATURE = _env_num("LLM_TEMPERATURE", float, "0.7", minimum=0.0, maximum=2.0)
 
-# ============================================================
 # DeepSeek（在线对话 API）
-# ============================================================
-# 模型 id。注意：`deepseek-v4-flash` 是**已退役**别名，DeepSeek 仍接受，但实际
-# 由 DeepSeek-V4.1-Flash 提供服务；当前 id 是 `deepseek-flash`。
+
+# 模型 id。`deepseek-v4-flash` 是已退役别名，DeepSeek 仍接受，但实际由
+# DeepSeek-V4.1-Flash 提供服务；当前 id 是 `deepseek-flash`，不要写回旧别名。
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
@@ -153,9 +150,8 @@ DEEPSEEK_THINKING = _env_str("DEEPSEEK_THINKING", "disabled", allowed=("enabled"
 DEEPSEEK_MAX_INPUT_CHARS = _env_num("DEEPSEEK_MAX_INPUT_CHARS", int, "100000", minimum=1000)
 MAX_LLM_INPUT_CHARS = _env_num("MAX_LLM_INPUT_CHARS", int, "6000", minimum=500)
 
-# ============================================================
-# 文档处理 —— 统一流水线
-# ============================================================
+# 文档处理（统一流水线）
+
 # 由哪个 Provider 整理/解析上传的文档。这是管理员触发的一次性操作，DeepSeek 的
 # 成本有界，通常值得换取更好的质量与大得多的上下文窗口。
 # 想改用本地模型就设 REFINE_PROVIDER=ollama。
@@ -167,35 +163,33 @@ DOC_LARGE_THRESHOLD_CHARS = 60000  # 本地模型直接拒收的上限（截断�
 # 1 = 现在的单向量方案。分块索引仍以 "0" 写入 Chroma 元数据。
 VECTORIZATION_VERSION_CURRENT = 1
 
-# ============================================================
 # 重排（本地）
-# ============================================================
+
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
 
 # HuggingFace 下载设置。
 #
-# **默认走国内镜像 `hf-mirror.com`。** 国内直连 huggingface.co 经常在 TLS 握手或
+# 默认走国内镜像 `hf-mirror.com`。国内直连 huggingface.co 经常在 TLS 握手或
 # 传输中途断掉（`SSL: UNEXPECTED_EOF_WHILE_READING`），表现为重排模型下载失败、
-# RAG 静默降级为按向量分数排序 —— 第一次部署时尤其容易撞上。
+# RAG 静默降级为按向量分数排序——第一次部署时尤其容易撞上。
 #
-# 曾经这里默认留空，理由写的是「镜像与当前 huggingface_hub 不兼容，
-# 每次下载都以 Distant resource does not seem to be on huggingface.co 失败」。
-# **该结论在 huggingface_hub 1.15.0 上已不成立**（实测：`get_hf_file_metadata`
-# 通过元数据校验，`hf_hub_download` 从镜像真实取回 config.json 795 字节）。
-# 注意镜像对小文件会 302 回 huggingface.co 的 resolve-cache，所以它是「缓解」
-# 而不是「彻底绕开」—— 但握手阶段那几次失败正是它挡掉的。
+# 回归绊线：「镜像与 huggingface_hub 不兼容，每次下载都以 Distant resource
+# does not seem to be on huggingface.co 失败」这个旧结论已不成立（1.15.0 实测：
+# `get_hf_file_metadata` 过元数据校验，`hf_hub_download` 从镜像真实取回
+# config.json 795 字节）。镜像对部分文件会 302 回 huggingface.co 的
+# resolve-cache，所以它是缓解而不是彻底绕开。
 #
 # 关掉镜像：`HF_ENDPOINT=off`（也接受 none / false / 0，大小写不敏感）。
 # 换成别的镜像：直接填 URL。留空视为未设置，仍然走默认镜像。
 DEFAULT_HF_ENDPOINT = "https://hf-mirror.com"
-#: 表示「不走镜像，用官方站点」的取值。
+# 表示「不走镜像，用官方站点」的取值。
 _HF_ENDPOINT_OFF = {"off", "none", "false", "0", "no"}
 
 
 def resolve_hf_endpoint(raw: str | None) -> str:
     """把 `HF_ENDPOINT` 的原始取值解析成最终端点；返回空串表示走官方站点。
 
-    抽成纯函数是为了能直接测「关掉镜像」这条分支 —— 模块级 `os.getenv` 只在
+    抽成纯函数是为了能直接测「关掉镜像」这条分支——模块级 `os.getenv` 只在
     导入时求值一次，测试里没法既覆盖默认值又覆盖覆盖值。
     """
     value = (raw or "").strip()
@@ -208,27 +202,27 @@ def resolve_hf_endpoint(raw: str | None) -> str:
 
 HF_ENDPOINT = resolve_hf_endpoint(os.getenv("HF_ENDPOINT"))
 
-# 下载模型的缓存位置。默认放在 data/ 下，而不是全局 ~/.cache/huggingface ——
+# 下载模型的缓存位置。默认放在 data/ 下，而不是全局 ~/.cache/huggingface——
 # 某些 Windows 环境下应用账号对它没有写权限（WinError 5）。data/ 已 gitignore，
 # 备份时排除 data/hf_cache（约 2 GB），删掉它即可强制重新下载。
 HF_HOME = os.getenv("HF_HOME", os.path.join(_DATA_DIR, "hf_cache"))
 
-# **在这里**、也就是导入链的最上游把它们写进进程环境：`huggingface_hub` 在
-# **它自己 import 时**读一次 HF_HOME 与 HF_ENDPOINT 并固化进 `constants`，
+# 必须在这里、也就是导入链的最上游把 HF_HOME 与 HF_ENDPOINT 写进进程环境：
+# `huggingface_hub` 在它自己 import 时读一次这两个变量并固化进 `constants`，
 # 之后再设环境变量完全无效。
 #
-# 这是真实发生过的静默失败：原先设在 `reranker_service` 里，但 `import app.main`
-# 的模块级导入链会先把 `huggingface_hub` 拉进来，而它们跑在 lifespan 导入
-# `reranker_service` **之前**。于是 HF_HUB_CACHE 早已固化到不可写的
-# ~/.cache/huggingface，重排报 WinError 5，RAG **静默降级**为按向量分数排序。
+# 回归绊线：这两个赋值曾设在 `reranker_service` 里，而 `import app.main` 的
+# 模块级导入链会先把 `huggingface_hub` 拉进来，跑在 lifespan 导入
+# `reranker_service` 之前。于是 HF_HUB_CACHE 固化到不可写的
+# ~/.cache/huggingface，重排报 WinError 5，RAG 静默降级为按向量分数排序。
 #
 # 用赋值而不是 setdefault：上面的值已经反映了运维设置，那种情况下这里是空操作，
-# 同时消除了「外部残留值静默获胜」的坑。
+# 同时消除「外部残留值静默获胜」的坑。
 os.environ["HF_HOME"] = HF_HOME
 if HF_ENDPOINT:
     os.environ["HF_ENDPOINT"] = HF_ENDPOINT
 else:
-    # `HF_ENDPOINT=off` 时必须**删掉**它：留着的话 huggingface_hub 会把字符串
+    # `HF_ENDPOINT=off` 时必须删掉它：留着的话 huggingface_hub 会把字符串
     # "off" 当成端点地址去请求。
     os.environ.pop("HF_ENDPOINT", None)
 
@@ -241,22 +235,22 @@ else:
 RERANKER_WAIT_SECONDS = _env_num("RERANKER_WAIT_SECONDS", float, "10.0", minimum=0.0)
 RERANKER_RETRY_COOLDOWN = _env_num("RERANKER_RETRY_COOLDOWN", float, "300.0", minimum=0.0)
 
-# ============================================================
 # RAG（检索增强生成）
-# ============================================================
+
 DEFAULT_CHUNK_SIZE = 500
 DEFAULT_CHUNK_OVERLAP = 100
 RAG_TOP_K = _env_num("RAG_TOP_K", int, "10", minimum=1, maximum=100)
 RAG_RERANK_TOP_K = _env_num("RAG_RERANK_TOP_K", int, "5", minimum=1, maximum=100)
 
-# 交叉编码器重排是检索中最慢的一环，但这里此前的数字
-# （「~1.6s/候选，20 个候选约 32s」）错了约 9 倍，导致
-# `RAG_RERANK_MAX_CANDIDATES` 被设得过于保守。在 i7-12700H 上用
-# `BAAI/bge-reranker-v2-m3`（567M 参数，14 个 torch 线程）实测：
+# 交叉编码器重排是检索中最慢的一环，下列上限按实测延迟定：
 #
 #   1 对                    ~180 ms
 #   8 对（一次 predict）    ~1.4 s      <- 默认上限下每轮的工作量
 #   20 对                   ~3.5 s
+#
+# （i7-12700H，`BAAI/bge-reranker-v2-m3`，567M 参数，14 个 torch 线程。）
+# 回归绊线：这里此前写的「约 1.6s/候选，20 个候选约 32s」错了约 9 倍，
+# 导致 `RAG_RERANK_MAX_CANDIDATES` 被设得过于保守。
 #
 # 同一台机器上嵌入 + ChromaDB 查询合计约 90 ms（`embed_query` 12 ms，
 # 8 个分块的 `embed_documents` 71 ms），所以重排约占检索延迟的 95%，
@@ -276,18 +270,15 @@ RAG_RERANK_ENABLED = os.getenv("RAG_RERANK_ENABLED", "1").strip().lower() not in
 )
 RAG_RERANK_MAX_CANDIDATES = _env_num("RAG_RERANK_MAX_CANDIDATES", int, "8", minimum=1, maximum=200)
 
-# ============================================================
 # 图书数据源
-# ============================================================
+
 # "db"     —— 查本地 SQLite 库（默认）
 # "online" —— 查 OPAC 目录 API
 BOOK_DATA_SOURCE = _env_str("BOOK_DATA_SOURCE", "db", allowed=("db", "online"))
 CATALOG_API_BASE = os.getenv("CATALOG_API_BASE", "http://catalog.xujc.com")
 CATALOG_TIMEOUT = _env_num("CATALOG_TIMEOUT", float, "15.0", minimum=1.0)
 
-# ============================================================
 # 联网搜索
-# ============================================================
 # 可插拔的搜索后端，不需要容器。
 #   "bocha"    —— 博查 Web Search API（默认，需要 BOCHA_API_KEY）
 #   "baidu"    —— 百度千帆搜索（每日免费额度，需要 BAIDU_API_KEY/SECRET）
@@ -340,9 +331,10 @@ DEEPSEEK_FETCH_ENABLED = os.getenv("DEEPSEEK_FETCH_ENABLED", "1").strip().lower(
 DEEPSEEK_FETCH_TIMEOUT = _env_num("DEEPSEEK_FETCH_TIMEOUT", float, "20.0", minimum=1.0)
 DEEPSEEK_FETCH_MAX_CHARS = _env_num("DEEPSEEK_FETCH_MAX_CHARS", int, "6000", minimum=500, maximum=50000)
 
-# --- 微信公众号同步（活动中心）-----------------------------------------
-#   "api"  — 微信官方 API，需已认证服务号 + WECHAT_APPID / WECHAT_SECRET
-#   "none" — 默认。自动同步关闭，但活动中心的「批量导入链接」照样可用（零凭据）
+# 微信公众号同步（活动中心）
+#
+#   "api"  —— 微信官方 API，需已认证服务号 + WECHAT_APPID / WECHAT_SECRET
+#   "none" —— 默认。自动同步关闭，但活动中心的「批量导入链接」照样可用（零凭据）
 #
 # 默认取 none 而不是 api：没有凭据时选 api 只会得到一条必然失败的路径，
 # 而 none 会给出可操作的提示（去配凭据，或用批量粘贴）。
@@ -350,15 +342,14 @@ WECHAT_SYNC_PROVIDER = _env_str("WECHAT_SYNC_PROVIDER", "none", allowed=("api", 
 WECHAT_APPID = os.getenv("WECHAT_APPID", "").strip()
 WECHAT_SECRET = os.getenv("WECHAT_SECRET", "").strip()
 
-# ============================================================
 # 认证（JWT）
-# ============================================================
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 天
 
-# 绝不允许用来签 token 的密钥。这些值曾被提交进本仓库的 git 历史
-# （docker-compose.yml、backend/.env.example），任何拿到源码的人都能为任意
-# 账号伪造 JWT —— 包括管理员。这里选择**大声拒绝**而不是静默接受。
+# 绝不允许用来签 token 的密钥。这些值出现在本仓库的 git 历史里
+# （docker-compose.yml、backend/.env.example），因此已是公开信息：
+# 任何拿到源码的人都能为任意账号伪造 JWT——包括管理员。
+# 遇到它们必须大声拒绝启动，不能静默接受。
 _COMPROMISED_SECRET_KEYS = frozenset(
     {
         "fcf325936ba24b0c976e21a44bc731758678dc7ca4a3cbe11cbf0b03925cac74",
@@ -369,7 +360,7 @@ _MIN_SECRET_KEY_BYTES = 32
 
 
 def _validate_secret_key(key: str) -> str:
-    """拒绝已泄漏、过弱或明显是占位符的密钥。"""
+    """拒绝已泄漏（在本仓库 git 历史里出现过）或长度不足的密钥。"""
     if key in _COMPROMISED_SECRET_KEYS:
         raise RuntimeError(
             "SECRET_KEY is a value that was committed to this repository's git "
@@ -440,19 +431,17 @@ def _load_or_create_secret_key() -> str:
 
 SECRET_KEY = _load_or_create_secret_key()
 
-# ============================================================
 # CORS 与上传
-# ============================================================
+
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 MAX_UPLOAD_SIZE_MB = _env_num("MAX_UPLOAD_SIZE_MB", int, "50", minimum=1, maximum=2048)
 
-# ============================================================
-# 最新消息：官网栏目同步
-# ============================================================
+# 最新消息（官网栏目同步）
+
 # 应用启动时立即同步一次，之后每小时一次（`main.py` 的 lifespan）。
 # 关掉它的场景是测试与 CI：`tests/conftest.py` 的 docstring 一直写着
 # "Tests are offline by design: no network"，但这条循环会真的去抓
-# library.xujc.com 的三个栏目、并对新条目调用 LLM 审批 —— 实测整套测试因此
+# library.xujc.com 的三个栏目、并对新条目调用 LLM 审批，实测整套测试因此
 # 卡住十几分钟、CPU 只走了 9 秒（全在等网络）。默认保持开启，生产行为不变。
 LATEST_NEWS_SYNC_ENABLED = os.getenv("LATEST_NEWS_SYNC_ENABLED", "1").strip().lower() not in (
     "0",
@@ -461,9 +450,7 @@ LATEST_NEWS_SYNC_ENABLED = os.getenv("LATEST_NEWS_SYNC_ENABLED", "1").strip().lo
     "off",
 )
 
-# ============================================================
 # LLM 调用策略
-# ============================================================
 LLM_RETRY_COUNT = _env_num("LLM_RETRY_COUNT", int, "2", minimum=0, maximum=10)
 
 

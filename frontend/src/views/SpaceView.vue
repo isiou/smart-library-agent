@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-
 import * as api from '../api/space'
+import { useAsyncGuard } from '../composables/useAsyncGuard'
 import AiInsightPanel from '../components/common/AiInsightPanel.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import { useAuthStore } from '../stores/auth'
@@ -16,8 +16,9 @@ const gate = ref(null)
 const departments = ref([])
 const thresholds = ref(null)
 
+// 整页加载态由本视图自己管：一次 `load()` 并发发七个请求，守卫实例的 `loading`
+// 会在第一个响应回来时就复位，页面会提前显示「分析完成」。
 const loading = ref(false)
-const error = ref('')
 const activeTab = ref('insights')
 
 const TABS = [
@@ -29,28 +30,21 @@ const TABS = [
 
 const SEVERITY_LABEL = { high: '需关注', medium: '建议改进', info: '参考' }
 
-/** 统一包装接口调用：失败时给出原因，而不是静默显示一片空状态。 */
-async function guard(fn) {
-  try {
-    return await fn()
-  } catch (err) {
-    const detail = err?.response?.data?.detail
-    error.value = detail || err?.message || '加载失败'
-    return null
-  }
-}
+const { error, run } = useAsyncGuard('加载失败')
 
 async function load() {
   loading.value = true
   error.value = ''
+  // 七个请求取的是七块不同数据，必须留默认的非 `latest`：否则先发起的几个
+  // 会被后来的序号判成过期，页面只剩最后一块数据。
   const [a, b, c, d, e, f, g] = await Promise.all([
-    guard(api.getSpaceOverview),
-    guard(api.getSpaceInsights),
-    guard(api.getSeatUsage),
-    guard(api.getRoomUsage),
-    guard(api.getGateFlow),
-    guard(api.getDepartmentVisits),
-    guard(api.getSpaceThresholds),
+    run(api.getSpaceOverview),
+    run(api.getSpaceInsights),
+    run(api.getSeatUsage),
+    run(api.getRoomUsage),
+    run(api.getGateFlow),
+    run(api.getDepartmentVisits),
+    run(api.getSpaceThresholds),
   ])
   if (a) overview.value = a
   if (b) insights.value = b
@@ -65,7 +59,7 @@ async function load() {
 async function recompute() {
   loading.value = true
   error.value = ''
-  const data = await guard(api.refreshSpace)
+  const data = await run(api.refreshSpace, { latest: true })
   if (data) insights.value = data
   loading.value = false
 }
@@ -135,7 +129,7 @@ onMounted(load)
       </div>
     </section>
 
-    <nav class="tabs">
+    <nav class="tabs space-tabs">
       <button
         v-for="tab in TABS"
         :key="tab.key"
@@ -146,10 +140,10 @@ onMounted(load)
       </button>
     </nav>
 
-    <!-- ---------------- 空间洞察 ---------------- -->
+    <!-- 空间洞察 -->
     <section v-if="activeTab === 'insights'" class="panel-stack">
       <!-- AI 解读置顶：先给结论与建议，下面的确定性洞察与阈值是它的数据依据。
-           空间解读是管理员决策辅助，后端接口也只对管理员开放；学生端不展示这张卡。 -->
+           空间解读是管理员决策辅助，后端端点也只对管理员开放；学生端不展示这张卡。 -->
       <AiInsightPanel
         v-if="auth.isAdmin"
         scope="space"
@@ -182,7 +176,7 @@ onMounted(load)
       </div>
     </section>
 
-    <!-- ---------------- 座位使用 ---------------- -->
+    <!-- 座位使用 -->
     <section v-else-if="activeTab === 'seats'" class="panel-stack">
       <p v-if="!seatTotal" class="empty">暂无座位预约数据。</p>
       <template v-else>
@@ -227,7 +221,7 @@ onMounted(load)
       </template>
     </section>
 
-    <!-- ---------------- 研讨室 ---------------- -->
+    <!-- 研讨室 -->
     <section v-else-if="activeTab === 'rooms'" class="panel-stack">
       <p v-if="!rooms?.rooms?.length" class="empty">暂无研讨室预约数据。</p>
       <template v-else>
@@ -266,7 +260,7 @@ onMounted(load)
       </template>
     </section>
 
-    <!-- ---------------- 门禁人流 ---------------- -->
+    <!-- 门禁人流 -->
     <section v-else class="panel-stack">
       <p v-if="!gate?.by_hour?.length" class="empty">暂无门禁数据。</p>
       <template v-else>
@@ -380,9 +374,9 @@ onMounted(load)
   margin: 0;
 }
 .alert {
-  background: #fdecec;
-  border: 1px solid #f3b8b8;
-  color: #a02525;
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error);
+  color: var(--color-error);
   border-radius: var(--radius-md);
   padding: 10px 14px;
   font-size: 13px;
@@ -392,9 +386,10 @@ onMounted(load)
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  background: #f2f6fb;
-  border: 1px solid #cfdff0;
-  color: #37506c;
+  background: var(--color-info-bg);
+  border: 1px solid var(--color-info);
+  /* 正文原本就是去饱和的蓝灰，直接用 --color-info 会把整段数据边界说明染成主色蓝 */
+  color: var(--color-text-secondary);
   border-radius: var(--radius-md);
   padding: 10px 14px;
   font-size: 12.5px;
@@ -425,25 +420,15 @@ onMounted(load)
   font-size: 12px;
   color: var(--color-text-muted);
 }
-.tabs {
-  display: flex;
+/* 页签的容器与按钮形状走共享的 `.tabs`（style.css）。
+   本页排版整体小一号，所以只列与共享那条不同的四项，不重定义共享选择器。 */
+.space-tabs {
   gap: 6px;
-  border-bottom: 1px solid var(--color-border);
   margin-bottom: 18px;
 }
-.tabs button {
-  background: none;
-  border: none;
+.space-tabs button {
   padding: 9px 14px;
   font-size: 13.5px;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-}
-.tabs button.active {
-  color: var(--color-primary);
-  border-bottom-color: var(--color-primary);
-  font-weight: 600;
 }
 .panel-stack {
   display: flex;
@@ -473,16 +458,16 @@ onMounted(load)
   white-space: nowrap;
 }
 .sev.high {
-  background: #fdecec;
-  color: #a02525;
+  background: var(--color-error-bg);
+  color: var(--color-error);
 }
 .sev.medium {
-  background: #fff6e5;
-  color: #8a5a00;
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
 }
 .sev.info {
-  background: #eef4fb;
-  color: #37506c;
+  background: var(--color-info-bg);
+  color: var(--color-info);
 }
 .detail {
   font-size: 13px;
@@ -511,12 +496,8 @@ pre {
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 12px;
 }
-.card {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: 14px 16px;
-}
+/* 卡片外壳（底色 / 描边 / 圆角 / 内边距）走共享的 `.card`（style.css），
+   这里只留本页的标题排版。 */
 .card h4 {
   font-size: 13.5px;
   margin: 0 0 10px;

@@ -50,7 +50,7 @@ async function handleImport() {
             placeholder="粘贴文章内容..."
           ></textarea>
         </div>
-        <div class="actions">
+        <div class="actions dialog-actions">
           <button class="btn btn-secondary" @click="emit('close')">取消</button>
           <button
             class="btn btn-primary"
@@ -66,10 +66,9 @@ async function handleImport() {
 </template>
 
 <style scoped>
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
+/* 右对齐 + space-3 的动作行已在 style.css（`.actions`）；
+   弹窗底部只要多一段上间距，所以只写这一条差异。 */
+.dialog-actions {
   margin-top: var(--space-5);
 }
 

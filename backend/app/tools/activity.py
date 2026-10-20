@@ -2,7 +2,7 @@
 
 把活动中心暴露给 Agent，使读者可以在对话里问「最近有什么活动」「有没有讲座」。
 
-**只返回已发布的活动。** 草稿是抓取导入后待管理员核对的，时间地点可能抽错 ——
+只返回已发布的活动。草稿是抓取导入后待管理员核对的，时间地点可能抽错 ——
 如果助手能把草稿念给学生听，那「抓取内容先入草稿」这道防线就形同虚设。
 这个工具是学生视角的入口，所以必须与页面的可见性规则完全一致。
 """
@@ -24,7 +24,7 @@ _MAX_ROWS = 10
 
 
 def _when_label(start: datetime | None, end: datetime | None, now: datetime) -> str:
-    """Human-readable status so the model does not have to compute it."""
+    """给出人类可读的状态说法，模型不必自己算。"""
     if start is None:
         return "时间待定"
     # naive/aware 混用会让比较抛 TypeError —— start 从库里出来是 naive 的。
@@ -89,7 +89,12 @@ async def list_activities(when: str = "upcoming", keyword: str = "", limit: int 
         return f"活动查询失败：{exc}"
 
     if not items:
-        scope = {"upcoming": "即将开始", "ongoing": "进行中", "past": "往期", "all": ""}[when]
+        scope = {
+            "upcoming": "即将开始",
+            "ongoing": "进行中",
+            "past": "往期",
+            "all": "",
+        }[when]
         suffix = f"（关键词「{keyword}」）" if keyword else ""
         return f"目前没有{scope}的活动{suffix}。可以到「活动中心」页面查看完整列表。"
 

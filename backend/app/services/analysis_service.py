@@ -1,27 +1,23 @@
 """AI 解读层。
 
-## 核心设计约束
-
-**事实由确定性计算产出，AI 只写解读。**
+核心设计约束：事实由确定性计算产出，AI 只写解读。
 
 数字永远来自 SQL 聚合（`space_service` / `collection_insight_service` / 借阅统计），
 LLM 只负责把已经算准的数字讲成人话。这样做的三层好处：
 
-1. **幻觉没有藏身之处** —— AI 不生成任何数字，只能引用输入里已有的；
-2. **可复核** —— 页面上 AI 解读与确定性洞察**并排显示**，前者是观点，后者是事实；
-3. **可降级** —— LLM 挂了或没配 Key，确定性洞察照常工作，只是少一段叙述。
+  - 幻觉没有藏身之处 —— AI 不生成任何数字，只能引用输入里已有的；
+  - 可复核 —— 页面上 AI 解读与确定性洞察并排显示，前者是观点，后者是事实；
+  - 可降级 —— LLM 挂了或没配 Key，确定性洞察照常工作，只是少一段叙述。
 
-输出里出现的数字还会做**回填校验**（`verify_citations`）：如果一个数字在输入事实里
-找不到，它会被标记出来。这不是万无一失的防护，但足以让"AI 编了个数"变成可见问题，
+输出里出现的数字还会做回填校验（`verify_citations`）：如果一个数字在输入事实里
+找不到，它会被标记出来。这不是万无一失的防护，但足以让「AI 编了个数」变成可见问题，
 而不是悄悄混进结论里。
 
-## 成本与延迟
+成本与延迟：一次调用 3–10 秒且要花钱，所以：
 
-一次调用 3–10 秒且要花钱，所以：
-
-* **只由按钮触发**，绝不随页面加载自动调用（`POST` 而非 `GET`）；
-* 结果落 `ai_analyses`，键为 `(scope, subject_key)`，`fingerprint` 是输入事实的哈希 ——
-  数据变了指纹就变，旧解读自动失效，不会拿过期结论糊弄人。
+  - 只由按钮触发，绝不随页面加载自动调用（生成走 `POST`，读取走 `GET`）；
+  - 结果落 `ai_analyses`，键为 `(scope, subject_key)`，`fingerprint` 是输入事实的哈希 ——
+    数据变了指纹就变，旧解读自动失效。
 """
 
 from __future__ import annotations
@@ -101,9 +97,7 @@ class AnalysisResult:
         }
 
 
-# ============================================================
 # 指纹与回填校验
-# ============================================================
 
 
 def fingerprint(facts: Any) -> str:
@@ -122,7 +116,7 @@ def _normalise(token: str) -> str:
 def collect_numbers(facts: Any) -> set[str]:
     """事实里出现的所有数字，外加每个比率的百分比写法。
 
-    比率以小数存储（``on_time_rate: 0.9592``），而模型自然会写成 "95.92%"。
+    比率以小数存储（`on_time_rate: 0.9592`），而模型自然会写成 "95.92%"。
     不补上 ×100 的写法，它引用的每个百分比都会被当成编造的数字 —— 真正的信号
     会被噪声淹没。
     """
@@ -141,9 +135,9 @@ def collect_numbers(facts: Any) -> set[str]:
 
 
 def verify_citations(result_text: str, facts: Any) -> list[str]:
-    """返回模型用了、但**没有逐字**出现在事实里的数字。
+    """返回模型用了、但没有逐字出现在事实里的数字。
 
-    这不是正确性证明，而是一道**绊线**，而且并不精确：它分不清编造的数字与正确的
+    这不是正确性证明，而是一道绊线，而且并不精确：它分不清编造的数字与正确的
     推导。问的是 5.83% 的超时率，模型可能写出超时+释放合计的 "10.3%" —— 数字没错，
     只是输入里没有。这正是事实构建器要预先把显而易见的百分比算好的原因：留下的
     合法推导越少，这里的命中就越接近「模型凭空造了一个数」。
@@ -167,9 +161,7 @@ def verify_citations(result_text: str, facts: Any) -> list[str]:
     return suspicious
 
 
-# ============================================================
 # 生成
-# ============================================================
 
 
 def _parse_result(raw: str) -> dict | None:
@@ -189,7 +181,7 @@ def build_analysis(
     instruction: str,
     provider: str = "",
 ) -> AnalysisResult:
-    """同步阻塞的 LLM 调用；调用方用 ``asyncio.to_thread`` 下放。"""
+    """同步阻塞的 LLM 调用；调用方用 `asyncio.to_thread` 下放。"""
     fp = fingerprint(facts)
     payload = json.dumps(facts, ensure_ascii=False, indent=2, default=str)
     prompt = f"{SYSTEM_PROMPT}\n\n任务：{instruction}"
@@ -213,7 +205,12 @@ def build_analysis(
     result.actions = [a for a in (parsed.get("actions") or []) if isinstance(a, dict)][:5]
 
     blob = json.dumps(
-        {"t": result.title, "s": result.summary, "f": result.findings, "a": result.actions},
+        {
+            "t": result.title,
+            "s": result.summary,
+            "f": result.findings,
+            "a": result.actions,
+        },
         ensure_ascii=False,
     )
     result.cited_numbers = verify_citations(blob, facts)
@@ -227,9 +224,7 @@ def build_analysis(
     return result
 
 
-# ============================================================
 # 缓存
-# ============================================================
 
 
 async def load_cached(session: AsyncSession, scope: str, subject_key: str) -> AiAnalysis | None:
@@ -270,7 +265,12 @@ async def analyze(
         )
 
     result = await asyncio.to_thread(
-        build_analysis, scope, subject_key, facts, instruction=instruction, provider=provider
+        build_analysis,
+        scope,
+        subject_key,
+        facts,
+        instruction=instruction,
+        provider=provider,
     )
     result.cached = False
     result.generated_at = datetime.now(UTC).isoformat()

@@ -5,11 +5,11 @@
  * 学生只读，管理员可增删改与同步。三种来源（手动 / 公众号批量导入 / 公众号同步）
  * 写的是同一张表，所以这里只按「状态」和「时间」区分，不按来源区分展示。
  *
- * 一个刻意的设计：**管理员默认能看到草稿**。抓取导入的活动一律先入草稿，
+ * 一个刻意的设计：管理员默认能看到草稿。抓取导入的活动一律先入草稿，
  * 因为正文里的时间地点是正则抽的、会抽错；如果草稿在列表里不可见，
  * 管理员就没有入口去核对它们，草稿会永远堆积。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 import * as api from '../api/activities'
 import { extractErrorMessage } from '../api/client'
@@ -335,7 +335,26 @@ async function runWechatSync() {
   }
 }
 
-onMounted(load)
+/**
+ * Esc 关掉当前最上面那一层。详情与编辑不会同时开着（`editFromDetail` 先关详情），
+ * 同步弹窗是独立的一层，所以判定顺序是 同步 -> 编辑 -> 详情。
+ */
+function closeTopmostDialog() {
+  if (showSync.value) showSync.value = false
+  else if (showEditor.value) showEditor.value = false
+  else if (detail.value) detail.value = null
+}
+
+function onDocumentKeydown(event) {
+  if (event.key === 'Escape') closeTopmostDialog()
+}
+
+onMounted(() => {
+  load()
+  document.addEventListener('keydown', onDocumentKeydown)
+})
+
+onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown))
 </script>
 
 <template>
@@ -369,7 +388,7 @@ onMounted(load)
       </div>
 
       <div class="filters">
-        <div class="tabs">
+        <div class="ac-tabs">
           <button
             v-for="t in WHEN_TABS"
             :key="t.value"
@@ -380,11 +399,11 @@ onMounted(load)
             {{ t.label }}
           </button>
         </div>
-        <select v-model="filters.kind" class="input" @change="load()">
+        <select v-model="filters.kind" class="ac-input" @change="load()">
           <option value="">全部类型</option>
           <option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option>
         </select>
-        <input v-model="filters.q" class="input grow" placeholder="搜索标题或简介" @keyup.enter="load()" />
+        <input v-model="filters.q" class="ac-input grow" placeholder="搜索标题或简介" @keyup.enter="load()" />
         <button class="btn btn-secondary" @click="load()">搜索</button>
       </div>
     </header>
@@ -397,11 +416,11 @@ onMounted(load)
     <div v-else-if="!items.length" class="empty">
       <AppIcon name="calendar" :size="34" />
       <p>这里还没有活动</p>
-      <p v-if="isAdmin" class="muted">可以「新增活动」手动录入，或「同步公众号」从公众号文章导入。</p>
+      <p v-if="isAdmin" class="muted small">可以「新增活动」手动录入，或「同步公众号」从公众号文章导入。</p>
     </div>
 
     <ul v-else class="list">
-      <li v-for="item in items" :key="item.id" class="card" @click="openDetail(item)">
+      <li v-for="item in items" :key="item.id" class="ac-card" @click="openDetail(item)">
         <div class="date">
           <span class="month">{{ monthOf(item.start_at) }}</span>
           <span class="day">{{ dayOf(item.start_at).slice(8) || '—' }}</span>
@@ -409,12 +428,12 @@ onMounted(load)
         <div class="body">
           <div class="card-head">
             <h3>{{ item.title }}</h3>
-            <span class="badge">{{ item.kind }}</span>
-            <span class="badge" :class="`s-${item.status}`">{{ statusLabel(item.status) }}</span>
-            <span v-if="isAdmin && item.refine_status" class="badge" :class="`r-${item.refine_status}`">
+            <span class="ac-badge">{{ item.kind }}</span>
+            <span class="ac-badge" :class="`s-${item.status}`">{{ statusLabel(item.status) }}</span>
+            <span v-if="isAdmin && item.refine_status" class="ac-badge" :class="`r-${item.refine_status}`">
               {{ REFINE_LABEL[item.refine_status] || item.refine_status }}
             </span>
-            <span v-if="isAdmin && unverifiedFields(item).length" class="badge warn-badge">
+            <span v-if="isAdmin && unverifiedFields(item).length" class="ac-badge warn-badge">
               ⚠ {{ unverifiedFields(item).join('、') }}待核对
             </span>
           </div>
@@ -431,10 +450,12 @@ onMounted(load)
 
     <!-- 详情 -->
     <div v-if="detail" class="overlay" @click.self="detail = null">
-      <div class="dialog">
+      <div class="dialog" role="dialog" aria-modal="true" :aria-label="detail.title">
         <div class="dialog-head">
           <h3>{{ detail.title }}</h3>
-          <button class="icon-btn" @click="detail = null"><AppIcon name="x" :size="16" /></button>
+          <button class="icon-btn" type="button" aria-label="关闭" @click="detail = null">
+            <AppIcon name="x" :size="16" />
+          </button>
         </div>
         <div class="dialog-body">
           <p class="meta-grid">
@@ -457,7 +478,7 @@ onMounted(load)
           <div v-if="isAdmin && detail.refine_status" class="ai-block">
             <div class="ai-head">
               <strong>AI 整理</strong>
-              <span class="badge" :class="`r-${detail.refine_status}`">
+              <span class="ac-badge" :class="`r-${detail.refine_status}`">
                 {{ REFINE_LABEL[detail.refine_status] || detail.refine_status }}
               </span>
               <span v-if="detail.refine_provider" class="muted">via {{ detail.refine_provider }}</span>
@@ -535,23 +556,25 @@ onMounted(load)
 
     <!-- 编辑 -->
     <div v-if="showEditor" class="overlay" @click.self="showEditor = false">
-      <div class="dialog">
+      <div class="dialog" role="dialog" aria-modal="true" :aria-label="editing ? '编辑活动' : '新增活动'">
         <div class="dialog-head">
           <h3>{{ editing ? '编辑活动' : '新增活动' }}</h3>
-          <button class="icon-btn" @click="showEditor = false"><AppIcon name="x" :size="16" /></button>
+          <button class="icon-btn" type="button" aria-label="关闭" @click="showEditor = false">
+            <AppIcon name="x" :size="16" />
+          </button>
         </div>
         <div class="dialog-body form">
-          <label>标题 *<input v-model="form.title" class="input" /></label>
+          <label>标题 *<input v-model="form.title" class="ac-input" /></label>
           <div class="row">
             <label
               >类型
-              <select v-model="form.kind" class="input">
+              <select v-model="form.kind" class="ac-input">
                 <option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option>
               </select>
             </label>
             <label
               >状态
-              <select v-model="form.status" class="input">
+              <select v-model="form.status" class="ac-input">
                 <option value="published">已发布（学生可见）</option>
                 <option value="draft">草稿（仅管理员可见）</option>
                 <option value="cancelled">已取消</option>
@@ -559,18 +582,18 @@ onMounted(load)
             </label>
           </div>
           <div class="row">
-            <label>开始时间<input v-model="form.start_at" type="datetime-local" class="input" /></label>
-            <label>结束时间<input v-model="form.end_at" type="datetime-local" class="input" /></label>
+            <label>开始时间<input v-model="form.start_at" type="datetime-local" class="ac-input" /></label>
+            <label>结束时间<input v-model="form.end_at" type="datetime-local" class="ac-input" /></label>
           </div>
           <div class="row">
-            <label>地点<input v-model="form.location" class="input" /></label>
-            <label>主办方<input v-model="form.organizer" class="input" /></label>
+            <label>地点<input v-model="form.location" class="ac-input" /></label>
+            <label>主办方<input v-model="form.organizer" class="ac-input" /></label>
           </div>
           <label
-            >报名链接<input v-model="form.registration_url" class="input" placeholder="https://"
+            >报名链接<input v-model="form.registration_url" class="ac-input" placeholder="https://"
           /></label>
-          <label>简介<textarea v-model="form.summary" class="input" rows="2" /></label>
-          <label>正文<textarea v-model="form.content" class="input" rows="7" /></label>
+          <label>简介<textarea v-model="form.summary" class="ac-input" rows="2" /></label>
+          <label>正文<textarea v-model="form.content" class="ac-input" rows="7" /></label>
           <p v-if="editorError" class="error">{{ editorError }}</p>
         </div>
         <div class="dialog-foot">
@@ -584,13 +607,15 @@ onMounted(load)
 
     <!-- 同步 -->
     <div v-if="showSync" class="overlay" @click.self="showSync = false">
-      <div class="dialog">
+      <div class="dialog" role="dialog" aria-modal="true" aria-label="同步公众号活动">
         <div class="dialog-head">
           <h3>同步公众号活动</h3>
-          <button class="icon-btn" @click="showSync = false"><AppIcon name="x" :size="16" /></button>
+          <button class="icon-btn" type="button" aria-label="关闭" @click="showSync = false">
+            <AppIcon name="x" :size="16" />
+          </button>
         </div>
         <div class="dialog-body form">
-          <div class="tabs">
+          <div class="ac-tabs">
             <button class="tab" :class="{ active: syncMode === 'urls' }" @click="syncMode = 'urls'">
               批量导入链接
             </button>
@@ -603,7 +628,7 @@ onMounted(load)
             <p class="hint">每行一个公众号文章链接。<strong>不需要任何凭据</strong>，是最常用的方式。</p>
             <textarea
               v-model="urlText"
-              class="input mono"
+              class="ac-input mono"
               rows="7"
               placeholder="https://mp.weixin.qq.com/s/...&#10;https://mp.weixin.qq.com/s/..."
             />
@@ -623,14 +648,14 @@ onMounted(load)
             <p v-else-if="wechatStatus" class="hint">
               已配置微信公众号 API（provider: {{ wechatStatus.provider }}）。
             </p>
-            <label>公众号账号（可选）<input v-model="syncForm.account" class="input" /></label>
+            <label>公众号账号（可选）<input v-model="syncForm.account" class="ac-input" /></label>
             <label
               >最多拉取条数<input
                 v-model.number="syncForm.limit"
                 type="number"
                 min="1"
                 max="50"
-                class="input"
+                class="ac-input"
             /></label>
             <button
               class="btn btn-primary"
@@ -684,10 +709,7 @@ onMounted(load)
   margin: 0;
   font-size: 18px;
 }
-.actions {
-  display: flex;
-  gap: var(--space-2);
-}
+/* `.actions` 的定义只在 style.css 一处 */
 .stats {
   display: flex;
   flex-wrap: wrap;
@@ -700,9 +722,6 @@ onMounted(load)
   color: var(--color-warning);
   font-weight: 600;
 }
-.stats .muted {
-  color: var(--color-text-muted);
-}
 .filters {
   display: flex;
   align-items: center;
@@ -710,7 +729,9 @@ onMounted(load)
   margin-top: var(--space-3);
   flex-wrap: wrap;
 }
-.tabs {
+/* 本页的页签是一排描边按钮（`.tab` 负责按钮本身），容器只要一条横向 flex，
+   与共享的下划线页签 `.tabs` 不是同一种形状，所以另起页面内的名字。 */
+.ac-tabs {
   display: flex;
   gap: 4px;
 }
@@ -728,7 +749,9 @@ onMounted(load)
   border-color: var(--color-primary);
   color: #fff;
 }
-.input {
+/* 本页的表单控件比 style.css 的 `.form-input` 小一号（挤在筛选行与两列表单里），
+   是刻意不同的变体 —— 所以用页面自己的类名，不占用共享选择器 `.input`。 */
+.ac-input {
   padding: 6px 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -736,7 +759,7 @@ onMounted(load)
   background: var(--color-surface);
   color: var(--color-text);
 }
-.input.grow {
+.ac-input.grow {
   flex: 1;
   min-width: 160px;
 }
@@ -751,7 +774,9 @@ onMounted(load)
   flex-direction: column;
   gap: var(--space-3);
 }
-.card {
+/* 活动条目是可点击的横向列表行（日期 + 正文），不是共享 `.card` 那种竖向内容块，
+   形状与内边距都不同，因此自带一套，不借用共享选择器。 */
+.ac-card {
   display: flex;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
@@ -761,7 +786,7 @@ onMounted(load)
   cursor: pointer;
   transition: border-color 0.15s;
 }
-.card:hover {
+.ac-card:hover {
   border-color: var(--color-primary);
 }
 .date {
@@ -796,35 +821,42 @@ onMounted(load)
   margin: 0;
   font-size: 15px;
 }
-.badge {
+/* 活动状态与 AI 整理状态的小胶囊。共享的 `.badge` 是语义色实心圆角片（style.css），
+   这一处要的是「灰底 + 描边 + 按状态换描边色」，形状不同，所以另起一个页面内名字，
+   不再重定义共享选择器。`display` / `align-items` / `font-weight` 是从共享那条继承过来的，
+   改名后不会再拿到，所以要自己补齐，保持原有外观。 */
+.ac-badge {
+  display: inline-flex;
+  align-items: center;
   font-size: 11px;
+  font-weight: 500;
   padding: 1px 7px;
   border-radius: 9px;
   background: var(--color-bg);
   color: var(--color-text-secondary);
   border: 1px solid var(--color-border-light);
 }
-.badge.s-draft {
+.ac-badge.s-draft {
   color: var(--color-warning);
   border-color: var(--color-warning);
 }
-.badge.s-cancelled {
+.ac-badge.s-cancelled {
   color: var(--color-error);
   border-color: var(--color-error);
 }
-.badge.r-pending {
+.ac-badge.r-pending {
   color: var(--color-text-muted);
 }
-.badge.r-running {
+.ac-badge.r-running {
   color: var(--color-primary);
   border-color: var(--color-primary);
 }
-.badge.r-done {
+.ac-badge.r-done {
   color: var(--color-success);
   border-color: var(--color-success);
 }
-.badge.r-failed,
-.badge.warn-badge {
+.ac-badge.r-failed,
+.ac-badge.warn-badge {
   color: var(--color-warning);
   border-color: var(--color-warning);
 }
@@ -842,8 +874,8 @@ onMounted(load)
   margin-bottom: 8px;
   font-size: var(--text-sm);
 }
+/* 颜色交给共享的 `.muted`，这里只补一条更小的字号 */
 .ai-head .muted {
-  color: var(--color-text-muted);
   font-size: 11.5px;
 }
 .ev-table {
@@ -1045,9 +1077,6 @@ onMounted(load)
 }
 .empty p {
   margin: 6px 0 0;
-}
-.empty .muted {
-  font-size: var(--text-sm);
 }
 .result {
   border-top: 1px solid var(--color-border-light);

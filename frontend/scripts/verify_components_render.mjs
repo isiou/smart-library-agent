@@ -1,18 +1,18 @@
 /**
  * 用 SSR 真正执行组件，抓出「构建能过、运行时才炸」的错误。
  *
- * ## 为什么需要它
+ * 为什么需要它
  *
- * 模板里引用一个脚本中不存在的标识符时：**构建照样通过**，Vue 只在运行时往控制台
- * 打一行警告，页面上那块直接变空白。实测踩到过 —— 重构 `GraphCanvas` 时把
- * `layoutStats` 换成了 `overlapsRemaining`，模板漏改一处，整个图谱区域渲染成空，
- * 而 `npm run build` 和 `ruff` 都是绿的。
+ * 模板里引用一个脚本中不存在的标识符时：构建照样通过，Vue 只在运行时往控制台
+ * 打一行警告，页面上那块直接变空白。
+ * 回归绊线：`GraphCanvas` 把 `layoutStats` 改名成 `overlapsRemaining` 时模板漏改一处，
+ * 整个图谱区域渲染成空，而 `npm run build` 与后端静态检查都是绿的。
  *
  * 它同时解释了另外两个看似无关的症状：子组件渲染抛错会中断父组件的 patch，
  * 于是「切到图谱 tab 没反应」「详情抽展的关闭按钮没反应」都一起出现了。
- * **一个渲染错误可以让三个不相干的功能同时看起来坏掉。**
+ * 一个渲染错误可以让三个不相干的功能同时看起来坏掉。
  *
- * ## Teleport 的内容不在主 HTML 里
+ * Teleport 的内容不在主 HTML 里
  *
  * 弹窗外壳统一走 `BaseModal`，它 Teleport 到 body。`renderToString(app)` 的返回值
  * 里只剩一对锚点注释 —— 弹窗内部一个字符都看不到，检查会退化成「只验证没有抛错」。
@@ -50,9 +50,9 @@ const server = await createServer({
   resolve: {
     alias: [
       // 把真实的 API 模块换成打桩实现，这样页面能拿到「有数据」的分支。
-      // 不打桩的话接口在 Node 里必然失败，走到的是空状态分支 ——
+      // 不打桩的话真实请求在 Node 里必然失败，走到的是空状态分支 ——
       // 而那个分支恰恰掩盖了要测的 bug。
-      // 必须匹配**整个**说明符。只匹配尾部的话 Vite 会保留相对前缀，
+      // 必须匹配整个说明符。只匹配尾部的话 Vite 会保留相对前缀，
       // 解析出 `../../api/D:/...` 这种畸形路径。
       { find: /^.*\/api\/specialCollection$/, replacement: STUB },
     ],
@@ -75,7 +75,7 @@ async function render(label, modulePath, props, expect, setup, forbid = []) {
     const app = createSSRApp(mod.default, props)
     // 依赖 vue-router 的页面需要真实路由实例，否则 useRoute() 取不到东西
     if (setup) await setup(app)
-    // **Teleport 的内容不在主 HTML 里。** 弹窗外壳（`BaseModal`）统一 Teleport 到
+    // Teleport 的内容不在主 HTML 里。 弹窗外壳（`BaseModal`）统一 Teleport 到
     // body，于是 `renderToString()` 的返回值里只剩一对锚点注释 —— 打开态的头部与
     // 关闭按钮一个都看不到，检查会静默退化成「只验证没有抛错」。
     // 第二参数是 SSR 上下文，Teleport 的内容按目标选择器收在 `teleports` 里。
@@ -168,8 +168,8 @@ await render(
 
 await render('详情抽展：关闭态', '/src/components/special/ItemDetailDrawer.vue', { itemId: null }, [])
 
-// 打开态会去请求接口 —— Node 里取不到，走的是错误分支，
-// 但**头部与关闭按钮在所有分支之外**，所以必须渲染出来。
+// 打开态会去请求端点 —— Node 里取不到，走的是错误分支，
+// 但头部与关闭按钮在所有分支之外，所以必须渲染出来。
 // 遮罩类名取自弹窗外壳 `BaseModal`（`modal-overlay`）：抽展自己那层壳已删掉，
 // 只剩 `#header` 插槽里的头部与关闭按钮。
 await render(
@@ -181,7 +181,7 @@ await render(
 
 console.log('='.repeat(66))
 // 档案页依赖 vue-router 的 useRoute/useRouter，装一个内存路由。
-// 接口在 Node 里取不到，走的是错误分支 —— 但**页面骨架必须渲染出来**，
+// 端点数据在 Node 里取不到，走的是错误分支 —— 但页面骨架必须渲染出来，
 // 这正是「模板引用了不存在的变量就整块空白」那类 bug 的检测点。
 await render(
   '学者档案页',
@@ -208,26 +208,24 @@ await render(
   },
 )
 
-// 整个特藏页 —— 带着「有数据」的图谱渲染。
-// 整个特藏页 —— 验证它的模板能渲染、不抛错。
+// 特藏页 —— 验证它的模板能渲染、不抛错。
 //
-// **注意这里验不到什么。** 数据是在 `onMounted` 里加载的，而 SSR 不执行
+// 注意这里验不到什么。数据是在 `onMounted` 里加载的，而 SSR 不执行
 // `onMounted`，所以走的必然是「暂无关系数据」那条分支；「有数据时画布是否出现」
-// 这个检查在 SSR 里做不到。曾经在这里断言过 `class="canvas"`，结果只是让检查
-// 恒久失败，而不是真的在验证什么。
+// 在 SSR 里做不到，所以不要在这里断言 `class="canvas"` —— 那只会让检查恒久失败，
+// 而不是真的在验证什么。
 //
-// 那条分支的真实缺陷（`<GraphCanvas v-else>` 被插入的元素偷走配对，导致有数据时
-// 画布被隐藏）改成了结构上不可能出错的形式：用 `<template v-else>` 包住整个
-// 「有数据」分支，GraphCanvas 上不再有 v-else。我也试过写静态检查去抓这类配对错误，
-// 但它在真实代码里报出 52 处误报 —— 因为「两条相邻的 v-if 链，v-else 想闭哪一条」
-// 在结构上无法区分，只在人的意图里。**报一堆误报的检查比没有检查更糟**，所以删了。
+// 「有数据」分支的 v-else 配对要用 `<template v-else>` 包住整块，被插入的元素
+// （如 `<GraphCanvas>`）才不会偷走配对。这类配对错误不要指望静态检查：
+// 「两条相邻的 v-if 链，v-else 想闭哪一条」在结构上无法区分，只在人的意图里，
+// 据此写的检查会在真实代码里报出一堆误报 —— 报一堆误报的检查比没有检查更糟。
 await render(
   '特藏页（模板可渲染）',
   '/src/views/SpecialCollectionView.vue',
   {},
   ['special-view', 'page-head', '特藏数字人文'],
   async (app) => {
-    // **pinia / vue-router 必须用 Node 常规导入的那一份。**
+    // pinia / vue-router 必须用 Node 常规导入的那一份。
     // `server.ssrLoadModule('pinia')` 会加载另一个模块实例，
     // `setActivePinia` 影响不到组件用的那份，于是报
     // `getActivePinia() was called but there was no active Pinia`。

@@ -1,6 +1,6 @@
 """DeepSeek 官方 Search / Fetch API Provider。
 
-文档：https://api-docs.deepseek.com/zh-cn/guides/search
+文档见 https://api-docs.deepseek.com/zh-cn/guides/search 。
 Search 按 query 返回结构化结果（snippet / summary / 可选 content），
 Fetch 抓取单个网页并以 Markdown 返回正文。两者共用 DeepSeek 凭据，
 按成功请求次数计费，账号级 QPS 各 5。
@@ -32,11 +32,11 @@ from app.services.search.base import (
 
 logger = logging.getLogger(__name__)
 
-#: Search API 的 query 上限（Unicode 字符）。
+# Search API 的 query 上限（Unicode 字符）。
 MAX_QUERY_CHARS = 128
-#: Search API 的 count 上限。
+# Search API 的 count 上限。
 MAX_COUNT = 50
-#: Fetch API 的 URL 长度上限。
+# Fetch API 的 URL 长度上限。
 MAX_URL_CHARS = 8192
 
 

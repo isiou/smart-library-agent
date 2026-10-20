@@ -1,10 +1,17 @@
+"""馆藏检索工具：按书名、作者、ISBN、索书号或书目记录号搜索图书。"""
+
 from langchain_core.tools import tool
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from app.database.models import Book
 from app.database.session import async_session
-from app.tools.common import format_location, is_online_mode, keyword_conditions, status_label
+from app.tools.common import (
+    format_location,
+    is_online_mode,
+    keyword_conditions,
+    status_label,
+)
 
 
 @tool

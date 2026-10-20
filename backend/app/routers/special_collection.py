@@ -95,7 +95,7 @@ async def search(
 ):
     """按元数据检索特藏（结构化检索）。
 
-    语义检索走 ``/semantic``：两者分开是因为按题名/责任者精确查找与
+    语义检索走 `/semantic`：两者分开是因为按题名/责任者精确查找与
     "找找和闽南移民有关的资料"是两种不同的需求。
     """
     query = select(SpecialCollectionItem)
@@ -153,7 +153,8 @@ async def graph(
     collection_type: str | None = None,
     item_id: int | None = None,
     predicate: str | None = Query(
-        default=None, description="只看某一类关系（发表 / 刊载于 / 任职于 / 发表日期 …）"
+        default=None,
+        description="只看某一类关系（发表 / 刊载于 / 任职于 / 发表日期 …）",
     ),
     subject: str | None = Query(default=None, description="以某个实体为中心的自我网络（匹配起点或终点）"),
     limit: int = Query(default=300, ge=1, le=1000),
@@ -163,7 +164,7 @@ async def graph(
     """知识图谱邻接数据（供前端力导向图渲染）。
 
     图谱有约 40 万条边，而单次响应上限 1000 条（默认 300）—— 浏览器渲染不了更多，
-    「全量显示」本身也不可读。所以 `predicate` 与 `subject` 是**必备的筛选手段**，
+    「全量显示」本身也不可读。所以 `predicate` 与 `subject` 是必备的筛选手段，
     不是可选装饰。
     """
     return GraphOut(
@@ -224,7 +225,10 @@ async def get_exhibition(
     stops = (
         await session.execute(
             select(ExhibitionStop, SpecialCollectionItem)
-            .outerjoin(SpecialCollectionItem, SpecialCollectionItem.id == ExhibitionStop.item_id)
+            .outerjoin(
+                SpecialCollectionItem,
+                SpecialCollectionItem.id == ExhibitionStop.item_id,
+            )
             .where(ExhibitionStop.exhibition_id == exhibition_id)
             .order_by(ExhibitionStop.order_index)
         )
@@ -525,7 +529,7 @@ async def extract_item(
 ):
     """对该特藏资料运行知识抽取，重建它的三元组。
 
-    抽取会**替换**而不是追加，否则重复运行会累积近似重复的关系。
+    抽取会替换而不是追加，否则重复运行会累积近似重复的关系。
     """
     item = (
         await session.execute(select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
@@ -581,9 +585,9 @@ async def reindex_vectors(
 ):
     """批量建立特藏向量索引（管理员）。
 
-    **导入不会自动建立索引** —— `import_lib_data.py` 只写 SQLite 行并把
-    `is_vectorized` 置为 False。在此之前没有任何批量补索引的入口，10,417 条导入的
-    学人档案对语义检索完全不可见（知识库与规章都有 `reindex-all`，特藏没有）。
+    导入不会自动建立索引 —— `import_lib_data.py` 只写 SQLite 行并把
+    `is_vectorized` 置为 False。少了这个批量入口，10,417 条导入的
+    学人档案对语义检索完全不可见（知识库与规章都有 `reindex-all`，特藏同样需要）。
 
     未分块 + 正文截断（见 `BULK_EMBED_MAX_CONTENT`），10,417 条约 25 分钟。
     逐条失败不中断整批；`replace_entry_vectors` 先嵌入再删旧向量，

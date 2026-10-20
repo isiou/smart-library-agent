@@ -1,7 +1,6 @@
-"""Book recommendation tool (local SQLite mode).
+"""图书推荐工具（本地 SQLite 模式）。
 
-Recommendations are recorded so that later user feedback
-(``log_recommendation_feedback``) can be matched back to what was suggested.
+推荐结果会落库，`log_recommendation_feedback` 的反馈才能回到具体是哪一次推荐。
 """
 
 import random
@@ -16,7 +15,7 @@ from app.tools.common import is_online_mode, like_pattern
 from app.utils.context import current_user_id
 
 
-# Natural-language category names -> DB category values.
+# 自然语言分类名 -> 数据库里的分类取值。
 CATEGORY_ALIASES = {
     "计算机": "technology",
     "电脑": "technology",
@@ -47,21 +46,18 @@ CATEGORY_ALIASES = {
 _MAX_RESULTS = 8
 
 
-# Split on 和 only when it stands between two term-like runs (>= 2 characters on
-# each side). Arabic-style lookarounds ("non-space on both sides") do not help:
-# 调和分析 also has non-space neighbours, so it was split into ['调', '分析'].
-# Requiring two characters on each side keeps 科幻和计算机 splitting while leaving
-# 调和分析 and 和声学 intact.
+# 「和」只有两侧都是两字以上的词段时才当连接词切开。只看两侧非空白不够：
+# 「调和分析」的两侧也非空白，会被切成 ['调', '分析']。要求两侧各至少两个字，
+# 「科幻和计算机」能切开，「调和分析」与「和声学」保持完整。
 _CONJUNCTION_RE = re.compile(r"(?<=\S\S)和(?=\S\S)")
 
 
 def _preference_parts(preferences: str) -> list[str]:
-    """Split a preferences string into keywords.
+    """把偏好串切成关键词。
 
-    Explicit separators (、 ，) and 和-as-conjunction are supported. 和 is *not* a
-    bare delimiter because it is part of ordinary subject terms: 调和分析 used to
-    become ['调', '分析'] and 和声学 became ['声学'], so the tool searched for
-    something the user never asked for.
+    支持显式分隔符（、 ，）与作为连接词的「和」。「和」不能当裸分隔符：它是
+    「调和分析」「和声学」这类主题词的组成部分，按单字切开就等于去检索用户没问过
+    的东西。
     """
     normalized = preferences.replace("、", ",").replace("，", ",")
     parts: list[str] = []
@@ -79,7 +75,7 @@ def _keywords_from_preferences(preferences: str) -> list[str]:
 
 
 def _resolve_category(text: str) -> str | None:
-    """Resolve natural language to a DB category via the alias map."""
+    """按别名表把自然语言分类名解析成数据库里的分类取值。"""
     text_lower = text.strip().lower()
     for alias, category in CATEGORY_ALIASES.items():
         if alias in text_lower:
@@ -88,11 +84,9 @@ def _resolve_category(text: str) -> str | None:
 
 
 async def _fetch_books(query: str, limit: int, *, include_category: bool = True) -> list[Book]:
-    """Fetch candidate books, randomly sampled from a wider pool.
+    """取候选图书：从更大的池子里随机抽样。
 
-    ``include_category=False`` gives the broader title/description-only search
-    used as a fallback when the category-aware query returns too few rows.
-    Previously two near-identical functions carried these two variants.
+    `include_category=False` 是只按题名与简介的宽匹配，供带分类的查询命中太少时兜底。
     """
     pool = min(max(limit * 8, 24), 400)
     async with async_session() as session:
@@ -108,13 +102,13 @@ async def _fetch_books(query: str, limit: int, *, include_category: bool = True)
         stmt = stmt.order_by(Book.id).limit(pool)
         rows = list((await session.execute(stmt)).scalars().all())
 
-    # Shuffle in Python so the result does not depend on DB-specific RANDOM().
+    # 在 Python 里打乱，结果不依赖各家数据库的 RANDOM() 实现。
     random.shuffle(rows)
     return rows[:limit]
 
 
 async def _collect_recommend_books(preferences: str) -> tuple[list[Book], str]:
-    """Return ``(books, mode)`` where mode is ``empty_pref`` | ``single`` | ``multi``."""
+    """返回 `(books, mode)`，`mode` 取 `empty_pref` | `single` | `multi`。"""
     prefs = (preferences or "").strip()
     if not prefs:
         return await _fetch_books("", limit=5), "empty_pref"
@@ -129,7 +123,7 @@ async def _collect_recommend_books(preferences: str) -> tuple[list[Book], str]:
             books = await _fetch_books("", limit=6)
         return books, "single"
 
-    # Interleave results per keyword so one dominant keyword cannot crowd others out.
+    # 按关键词轮流取结果，避免一个高频关键词把其他词的候选挤掉。
     per_keyword = [await _fetch_books(part, limit=4) for part in parts]
     seen: set[int] = set()
     merged: list[Book] = []
@@ -147,7 +141,7 @@ async def _collect_recommend_books(preferences: str) -> tuple[list[Book], str]:
 
 
 async def _persist_recommendation_record(preferences: str, books: list[Book]) -> None:
-    """Record what was recommended so later feedback can be matched to it."""
+    """记录本次推荐了哪些书，后续反馈才能对回到这一次。"""
     user_id = current_user_id.get()
     if not user_id or not books:
         return

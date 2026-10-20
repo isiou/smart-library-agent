@@ -48,15 +48,15 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 
 ### 文档职责
 
-| 文档 | 唯一用途 |
-| ---- | -------- |
-| `README.md` | 产品总览、快速启动、功能清单、权限矩阵、入口链接 |
-| `DESIGN.md` | 大赛设计方案：愿景、问题洞察、解决方案、可行性分析 |
-| `DEPLOY.md` | **唯一**部署文档（安装 / env / Ollama / 数据 / Nginx / systemd / 备份 / 排障） |
-| `backend/README.md` | 后端内部：结构、数据模型、端点、服务、工具、测试 |
-| `frontend/README.md` | 前端内部：结构、路由、SSE、认证 |
-| `backend/.env.example` | **唯一**环境变量参考 |
-| `AGENTS.md` | 本文件：不变量、陷阱、注释规范、检查清单 |
+| 文档                   | 唯一用途                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `README.md`            | 产品总览、快速启动、功能清单、权限矩阵、入口链接                               |
+| `DESIGN.md`            | 大赛设计方案：愿景、问题洞察、解决方案、可行性分析                             |
+| `DEPLOY.md`            | **唯一**部署文档（安装 / env / Ollama / 数据 / Nginx / systemd / 备份 / 排障） |
+| `backend/README.md`    | 后端内部：结构、数据模型、端点、服务、工具、测试                               |
+| `frontend/README.md`   | 前端内部：结构、路由、SSE、认证                                                |
+| `backend/.env.example` | **唯一**环境变量参考                                                           |
+| `AGENTS.md`            | 本文件：不变量、陷阱、注释规范、检查清单                                       |
 
 同一个事实只有一处正典。改数字一律跑 `check_docs.py --fix`，不要手工搜替换。
 
@@ -66,16 +66,18 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 
 **下面每一个都是「绕开就会静默出错」的接入点。** 不要在各处各写一套分支。
 
-| 关注点 | 唯一入口 | 绕开的后果 |
-| ------ | -------- | ---------- |
-| 条目重新索引 | `RAGService.replace_entry_vectors()`（**先算嵌入再删旧向量**） | 嵌入失败却已删旧向量 → 检索静默丢失，而 API 仍返回 200 且 `is_vectorized=True` |
-| 条目删除时清向量 | `RAGService.delete_entry_vectors()` | 残留向量让已删内容继续被检索到 |
-| 图书编号精确匹配条件 | `app/tools/common.py` 的 `identifier_conditions()` | 索书号/记录号搜不到（`db` 与 `online` 两种模式都会错） |
-| 架位显示 | `format_location(location, call_no)` | 45 万册导入馆藏全部显示「位置未录入」 |
-| SQLite 库路径 | `app.config.sqlite_file_path()`，脚本侧包装 `app.cli.support.sqlite_path()` | 写库走 `DATABASE_URL`、读参考数据走硬编码路径 → 外键失败，或**凑巧同名 id 时静默生成指向错误书籍的记录** |
-| 开放数据文件路径 | `app/lib_data.py` 的 `DATASETS` | 目录一改名就有一半代码读不到数据，而且不报错 |
-| 图书数据源分发 | `app/tools/common.py`（`BOOK_DATA_SOURCE`） | `db` 模式下忽略编号参数、退回模糊匹配 |
-| 向量库访问 | `RAGService`（ChromaDB 是同步 API，必须经 `asyncio.to_thread`） | 阻塞事件循环 |
+| 关注点               | 唯一入口                                                                    | 绕开的后果                                                                                               |
+| -------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 条目重新索引         | `RAGService.replace_entry_vectors()`（**先算嵌入再删旧向量**）              | 嵌入失败却已删旧向量 → 检索静默丢失，而 API 仍返回 200 且 `is_vectorized=True`                           |
+| 条目删除时清向量     | `RAGService.delete_entry_vectors()`                                         | 残留向量让已删内容继续被检索到                                                                           |
+| 图书编号精确匹配条件 | `app/tools/common.py` 的 `identifier_conditions()`                          | 索书号/记录号搜不到（`db` 与 `online` 两种模式都会错）                                                   |
+| 架位显示             | `format_location(location, call_no)`                                        | 45 万册导入馆藏全部显示「位置未录入」                                                                    |
+| SQLite 库路径        | `app.config.sqlite_file_path()`，脚本侧包装 `app.cli.support.sqlite_path()` | 写库走 `DATABASE_URL`、读参考数据走硬编码路径 → 外键失败，或**凑巧同名 id 时静默生成指向错误书籍的记录** |
+| 开放数据文件路径     | `app/lib_data.py` 的 `DATASETS`                                             | 目录一改名就有一半代码读不到数据，而且不报错                                                             |
+| 图书数据源分发       | `app/tools/common.py`（`BOOK_DATA_SOURCE`）                                 | `db` 模式下忽略编号参数、退回模糊匹配                                                                    |
+| 向量库访问           | `RAGService`：多集合检索走 `retrieve_multi()`，单集合走 `query_collection()`（距离→相似度换算也在里面）。ChromaDB 是同步 API，必须经 `asyncio.to_thread` | 阻塞事件循环；自己取 collection 会把 L2 距离当余弦，界面上显示负数「相似度」 |
+| 管理员判断           | 要求登录且必须是管理员走依赖 `require_admin`；「同一端点对管理员多给些数据」走 `app/utils/auth.py::is_admin()` | 各 router 各抄一份 `getattr(user, "role", "")`，改角色模型时只有一半跟着改 |
+| 前端异步加载包装     | `frontend/src/composables/useAsyncGuard.js`（`run(fn, { latest })`）                                                                                       | 各页各写一份 `guard()`；只有并发取不同数据时能省 `latest`，否则慢响应会覆盖新结果 |
 
 **`sqlite_file_path()` 读的是 import 时固化的 `DATABASE_URL`。** 不要在调用期重新读
 环境变量去「复核」它 —— 两者不一致时，自检会去核对另一个库然后照样报达标。
@@ -162,7 +164,11 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   2. **失败退回 `fallback_title()`**（首句前 50 字），标题永不为空；
   3. `title` SSE 帧必须**早于 `done`**（前端在 `onDone` 里写回会话列表），
      且失败路径同样发 —— 标题那时已经生成并入库了。
-  游客会话不落库，没有标题，因此只对已登录用户启动。
+     游客会话不落库，没有标题，因此只对已登录用户启动。
+  4. **客户端断开也算这一轮的收尾。** `GeneratorExit` / `CancelledError` 从流式循环里
+     的 `yield` 抛出，会跳过循环之后的全部代码；收口（半截回答落库 + 标题入库）挂在
+     `finally` 上按 `loop_completed` 补一次，与正常路径共用同一个幂等函数。
+     少这一条的表现是：刷新后只剩用户那句提问，而侧栏里这条会话永远叫「新对话」。
 - **`/memory/profile` 的 `recent_recommendations` 是「推荐记录」级数据**：每项有
   `books: [{book_id, title, author, category}]`、`query`、`keywords`、`created_at`，
   **没有顶层 `book_title`**。前端必须摊平 `books` 并按书名去重；按 `book_title` 取会
@@ -218,9 +224,10 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   一片没有层次的文字（这个 bug 真实发生过）。同理，白底页面上不要再放
   「白底 + 硬边框」的小卡片（工具卡片、引用条、推荐反馈），它们要靠边框才能
   和背景划清界限，在一整段回答里非常突兀 —— 统一用 `--color-bg-subtle` 软底。
-- **对话页的消息、页头、输入区共用一条列宽**（`--chat-column`，见 `style.css`）。
-  只给消息列限宽而另外两块铺满，气泡就会靠左、右侧空一大块且上下对不齐。
-  改列宽只改这一个 token。助手气泡占满会话列，用户气泡按内容宽度右对齐。
+- **对话页的消息列与输入区共用一条列宽**（`--chat-column`，见 `style.css`）；**页头是例外**
+  —— 它用普通 `padding-inline` 贴边，不跟 `--chat-column` 对齐（理由见 §7.3「页头贴边」）。
+  只给消息列限宽而输入区铺满，气泡就会靠左、右侧空一大块且上下对不齐；改列宽只改这一个 token。
+  助手气泡占满会话列，用户气泡按内容宽度右对齐。
 - **「开启新对话」不预创建服务端会话**（`store.startNewChat()` 只清空当前会话）。
   预创建会在用户点一下就走开时留下空会话，而空会话永远等不到标题
   （标题来自首轮消息），侧栏里就多出一排「新对话」。
@@ -238,9 +245,9 @@ cd backend && .venv/Scripts/python.exe pull_models.py
      `## [场景 → 工具速查]` 表里** —— 只把名字写进正文别处是不够的，
      模型按场景选工具时看的就是那张表；
   3. 前端 **`src/utils/toolMeta.js`** 的 `TOOL_META`（缺了就在对话里显示原始名称）。
-     它是**唯一来源**：`ToolCallCard` 与 `ThinkingTimeline` 都从这里取图标与说法 ——
+     它是**唯一来源**：`ChatProcess.vue` 的过程时间线从这里取图标与说法 ——
      各存一份的话，新增工具时只有一处会更新，另一处静默显示函数名。
-  `tests/test_feedback_and_registry.py` 断言工具名集合，并断言每个工具都出现在速查表里。
+     `tests/test_feedback_and_registry.py` 断言工具名集合，并断言每个工具都出现在速查表里。
 - **提示词与工具描述不得承诺实现没有的能力。** 实查过的错配：
   - `search_books` / `get_book_detail` / `get_book_location` 的标题多关键词必须经
     `common.keyword_conditions()` 按空格拆词（AND，跨字段），不能整串做一个 LIKE；
@@ -296,7 +303,7 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   2. 单条读取对非管理员返回 **404 而不是 403**（403 会泄露资源存在）；
   3. `include_unpublished` 参数对非管理员**不生效** —— 查询参数不能成为绕过发布流程的入口；
   4. `list_activities` 工具也只返回已发布的活动。
-  以上都有测试锁住。
+     以上都有测试锁住。
 - **`end_at` 为空不等于「永远进行中」。** 没有结束时间时按「当天结束」兜底，
   两个筛选**互补且不重叠**。前提是 `end_at >= start_at` ——
   **payload 校验不够**：只传 `end_at` 时 schema 看不到库里已有的 `start_at`，
@@ -341,6 +348,9 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   重新抽取是**替换**该条目的三元组，而不是追加。
 - **图谱渲染用 Cytoscape，不手写。** 手写 SVG + 力导向的代价是缩放/平移/命中检测/
   标签管理全要自己实现，而用户实际撞到的 bug 大多源于这种自研状态管理。
+  **唯一豁免：** `CommunityView.vue` 的「兴趣图谱」仍是手写 SVG + O(n²) 力导向（历史遗留），
+  迁移到 Cytoscape 已登记为待办；在此之前不要把这块当 Cytoscape 组件去改，也不要在其它页面
+  新增手写图谱 —— 新增图谱一律走 `GraphCanvas` / `graphModel`。
 - **布局参数必须按库的量纲来。** 把手写布局的数值直接填进 cose 会让斥力小一个数量级、
   引力大一个数量级 → 几十个节点被吸成一团、每一对都重叠。页面不会报错，只是不能用。
 - **Cytoscape 的布尔属性选择器必须用 `[!attr]`，不能用 `[attr = false]`。**
@@ -540,16 +550,17 @@ cd backend
   （并配 `CREATE INDEX IF NOT EXISTS`），否则所有存量数据库都会在首次写入时失败。
 - **`app/database/session.py` 里的五条 PRAGMA 一条都不能删：**
 
-  | PRAGMA | 作用 |
-  | ------ | ---- |
-  | `foreign_keys=ON` | SQLite 默认不强制外键 |
-  | `temp_store=MEMORY` | 缺了它，大表 `GROUP BY`/`ORDER BY` 或大批量插入事务会报 `unable to open database file`（本环境禁用系统临时目录；错误信息指向数据库文件，真实原因在临时存储） |
-  | `journal_mode=WAL` | **默认 rollback-journal 模式下，一个写者会阻塞所有读者** |
-  | `busy_timeout=15000` | 等锁 15 秒而非默认 5 秒 |
-  | `synchronous=NORMAL` | WAL 的推荐搭配 |
+  | PRAGMA               | 作用                                                                                                                                                         |
+  | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | `foreign_keys=ON`    | SQLite 默认不强制外键                                                                                                                                        |
+  | `temp_store=MEMORY`  | 缺了它，大表 `GROUP BY`/`ORDER BY` 或大批量插入事务会报 `unable to open database file`（本环境禁用系统临时目录；错误信息指向数据库文件，真实原因在临时存储） |
+  | `journal_mode=WAL`   | **默认 rollback-journal 模式下，一个写者会阻塞所有读者**                                                                                                     |
+  | `busy_timeout=15000` | 等锁 15 秒而非默认 5 秒                                                                                                                                      |
+  | `synchronous=NORMAL` | WAL 的推荐搭配                                                                                                                                               |
 
   用原生 `sqlite3` 写临时脚本时必须自己设 `PRAGMA temp_store=MEMORY`；
   走 SQLAlchemy 或用 `app.cli.support.connect_sqlite()` 的会自动带上。
+
 - **不要在整表上做 Python 循环。** 本项目已有 45 万册馆藏。历史上一次
   「把 `books` 全表读进内存」的分析实例化了 45 万个 ORM 对象（约 3 GB），
   十几分钟不结束，并**长时间持锁使整个数据库不可用**（连 `SELECT users` 都失败）。
@@ -606,16 +617,22 @@ cd backend
 - **思考过程要落库。** `chat_messages.reasoning` + `reasoning_seconds`（同样走
   `_run_migrations`）。`reasoning_seconds` 由**服务端**计时（首个思考分片 → 首个回答
   token）并随 `done` 帧回传 —— 前端按帧计时会受网络抖动影响，而刷新后显示的是落库的值。
-- **思考过程分两种形态显示，因为可用的信息不同：**
-  1. **流式中**（`ThinkingTimeline.vue`）：store 把 `reasoning` 与 `tool_call` 按**到达
-     顺序**拼成 `st.steps`（连续思考分片并成一段，遇到工具就另起一段），渲染成一条带
-     竖线的时间线。工具步骤与 `st.toolCalls` **共用同一个对象引用**，所以
-     `onToolResult` 更新状态时两边同时生效。
-  2. **刷新后**（`ReasoningBlock.vue`）：历史消息只存了思考正文与耗时，**没有步骤间的
-     先后顺序**，所以回放是「思考 + 工具卡片」而不是交错的时间线。
-  折叠规则两者一致：进行中自动展开，回答开始后自动收起，用户手动展开过就不再自动干预。
-  有工具在跑时页眉说「正在检索资料…」，否则说「正在思考…」。
-- **思考块与时间线必须自动跟随底部，但不能抢用户滚动。** 两者都用
+- **思考与工具统一成一条「过程」时间线（`ChatProcess.vue`），默认收起。** 流式与历史回放
+  共用同一组件，`steps` 由 `ChatBubble` 归一化成 `[{type:'reasoning',text}]` /
+  `[{type:'tool',call}]`：
+  1. **流式中**：store 把 `reasoning` 与 `tool_call` 按**到达顺序**拼成 `st.steps`（连续思考
+     分片并成一段，遇到工具另起一段），工具步骤与 `st.toolCalls` **共用同一个对象引用**，
+     所以 `onToolResult` 更新状态时两边同时生效。
+  2. **历史回放**：会话内消息带 `toolCalls` 数组，回放成「思考 + 各工具步骤」；刷新后从 API
+     取回的同样是结构化 `tool_steps`（`{tool, status, summary}`）加 `reasoning` 正文与耗时。
+     **库里存的是服务端算好的 `summary`，不是工具原始返回**，所以回放不会再出现内部标记。
+     折叠规则：进行中自动展开、回答开始后自动收起、用户手动展开过就不再自动干预；有工具在跑时
+     页眉说「正在检索资料…」，否则说「正在思考…」。
+- **过程条绝不渲染工具的原始返回。** 那是给模型的检索上下文（带 `[参考 N] (相关度)` 之类
+  内部标记），端给用户既难懂又泄露实现。工具步骤只显示「图标 + 动作 + 结果计数」；检索到的
+  东西由答案下方的「参考来源」承载，正文里的 `[参考 N]` 由 `MarkdownContent` 渲染成上标角标
+  链到来源项（`id="src-N"`）。
+- **过程时间线必须自动跟随底部，但不能抢用户滚动。** 它用
   `composables/useAutoScroll.js`：内容增长时只有用户仍在底部附近才跟随；用户向上翻看后
   暂停，回到底部恢复；展开时强制回到底部。`max-height + overflow-y:auto` 的容器只渲染
   不滚动，用户会以为思考卡住了 —— 这是真实修复过的问题，不要退回各写一份。
@@ -647,11 +664,13 @@ cd backend
 - **SSE 手动解析**：用原生 `fetch` + 行缓冲，不用 `EventSource`；每条消息一个
   `AbortController`。帧以**空行**分隔，`event:` 只在自身帧内有效 ——
   曾因为把 `event` 留在读取循环里，分块边界切开 `event:`/`data:` 对时整帧丢失。
-- **CSS 变量一律带 `--color-` / `--space-` / `--radius-` 前缀，且写错了不会报错。**
-  真实 token 定义在 `frontend/src/style.css`。**构建和 lint 都不会捕获未定义的
-  CSS 变量** —— 它只是静默解析为空值。若同时给了硬编码兜底，症状会变成
-  **暗色主题下这块面板恒为亮色**（兜底是浅色），比彻底无色更难发现。
-  新增样式后必须把 `var(--x)` 逐个对照 `style.css` 验证。
+- **CSS 变量写错了不会报错。** 真实 token 只定义在 `frontend/src/style.css`，
+  按族分前缀：`--color-*`（亮暗两套都要给）、`--space-*`、`--radius-*`、
+  `--text-*`、`--shadow-*`、`--font-*`、`--transition-*`，另有几个整页布局用的
+  具名 token（`--chat-column`、`--content-max`、`--overlay-bg`）。
+  **构建和 lint 都抓不到未定义的变量** —— 它只是静默解析为空值。若同时给了硬编码兜底，
+  症状会变成暗色主题下这块面板恒为亮色（兜底是浅色），比彻底无色更难发现。
+  新增样式后必须把 `var(--x)` 逐个对照 `style.css` 验证，且不写兜底。
 - **`AppIcon.vue` 是纯 `v-if` 链，图标名不存在就什么都不渲染。** 新增前先确认可用名；
   开发模式下对未知图标名会打 `console.warn`（生产仍不渲染兜底图标）。
 - **模板引用不存在的 setup 绑定，`vite build` 不会报错。** `scripts/verify_template_bindings.mjs`
@@ -689,6 +708,14 @@ cd backend
 
 ### 7.4 本机环境
 
+- **`NO_PROXY` 里的 IPv6 字面量会在 import 阶段崩掉应用。**
+  `NO_PROXY=localhost,127.0.0.1,[::1]`（Windows 上很常见）让 `ollama` 客户端在构造时
+  抛 `httpx.InvalidURL: Invalid port: ':1]'` —— 报错没有一个字指向代理设置，
+  而这时 `import app.main`、`scripts/check_docs.py` 和一半测试模块都直接失败。
+  规范动作在 `app/__init__.py`（`normalize_no_proxy()`），它必须是纯标准库的：
+  包初始化早于任何 `app.*` 子模块，而 `langchain_ollama` / `huggingface_hub` 都在
+  **自己的 import 时**读这两个变量并固化。放得比这晚就救不回来。
+  有了这一条之后，跑测试与脚本不再需要临时改 `NO_PROXY`。
 - **绝不用 PowerShell 往返 UTF-8 文件。** 控制台代码页是 GBK，
   `Get-Content -Raw` 会把中文按 GBK 读进来、再按 UTF-8 写回，产生**不可逆**的乱码
   （`.gitignore` 里就留下一行这种残留）。用编辑/写入工具或 Python 脚本。
@@ -776,14 +803,61 @@ cd backend
    营销语气；语气词与程度副词堆砌。
 5. 术语用唯一译名，不要在同一份代码里换叫法。
 
-| 概念 | 统一写法 | 不要写 |
-| ---- | -------- | ------ |
-| 馆藏分析 | 馆藏分析 | 馆藏管理智能体 / 馆藏洞察 / 馆藏盘点 |
-| 重排 | 重排 | 重排序 |
-| 空间使用分析 | 空间使用分析 | 空间维度 / 空间使用 |
-| 最新消息 | 最新消息 | 官网资讯 |
-| 端点 | 端点 | 接口 / router |
-| 库文件 | 数据库 / 库 | DB |
+| 概念         | 统一写法     | 不要写                               |
+| ------------ | ------------ | ------------------------------------ |
+| 馆藏分析     | 馆藏分析     | 馆藏管理智能体 / 馆藏洞察 / 馆藏盘点 |
+| 重排         | 重排         | 重排序                               |
+| 空间使用分析 | 空间使用分析 | 空间维度 / 空间使用                  |
+| 最新消息     | 最新消息     | 官网资讯                             |
+| 端点         | 端点         | 接口 / router                        |
+| 库文件       | 数据库 / 库  | DB                                   |
+
+### 注释不用 Markdown 装饰
+
+本文件与各 `README` 是给人读的 Markdown，**代码里的注释和 docstring 不是** —— 它们出现在
+`help()`、IDE 悬浮和终端里，Markdown 记号在那里只会变成噪音。适用范围是 docstring 与
+`#` 注释行；两类内容必须保持原样，因为它们不是说明文字，而是发给模型或用户的**载荷**：
+
+- 字符串字面量：`app/prompts/` 的提示词正文、工具返回文本、`detail=` 与 `description=`
+  这类 API 可见文本。改坏它们改变的是行为，不是风格。
+- **`@tool` 函数的 docstring**：它同时是工具描述，模型就是按这段决定要不要调用、
+  按什么口径作答；`tests/test_feedback_and_registry.py` 与提示词速查表都约束它。
+  规范化时整段不动，包括其中的 Markdown 与双反引号。同文件的模块 docstring
+  与 `#` 注释照常处理。
+
+1. 禁止 `**粗体**`、`#` 级标题、`|` 管道表格、`---` 分隔条、`[文本](链接)`。
+   出处写成纯文本（如「见 `DEPLOY.md` 的故障排查一节」）。
+2. 代码引用一律用**单反引号**：`run_analysis`、`chat_messages.tool_steps`。
+   不用 rst 双反引号，也不要裸写与加引号混用 —— 一个文件里一种写法。
+3. 模块内分段用纯文本段名注释，上下各空一行：
+
+   ```python
+   # 数据库
+
+   DATABASE_URL = os.getenv("DATABASE_URL", ...)
+   ```
+
+   不用 `# ====` 横幅。
+4. 参数与返回只在签名不足以表达时写，一行一项，用反引号起头写名字：
+
+   ```python
+   """分析馆藏，并按 `kinds` 的范围落库。
+
+   `kinds` 同时限定计算与替换的范围，None 表示全部自有类别。
+   """
+   ```
+
+   不要「参数：/ 返回：/ 异常：」的机械三段 —— 复述签名的行是噪音。
+5. 并列项用朴素 `-`（缩进两格）；顺序有含义时用 `1)`，不用 `1.`（那是 Markdown 有序列表）。
+6. 描述历史行为的注释必须显式标注，统一前缀 `回归绊线：`；其余只写当前约束，
+   不写「曾经 / 此前 / 已废弃 / 不再」这类会过期的叙事。
+7. 批量改写注释时，必须证明没有顺手改到代码：比对每个文件「剥掉 docstring 后的
+   AST 指纹」。注释不在 AST 里，正确改写必然零差异；一旦出现语义差异，就是改了代码，
+   不是守卫在误报。
+
+前端 `.js` 与 `.vue` 同规则：注释中文、单反引号引用标识符、禁 Markdown 装饰。
+`api/` 下的薄包装不写 JSDoc（函数名即端点）；`utils/` 与 `composables/` 的导出函数
+必须有一行 `/** ... */` 概述；给整段逻辑加注释优先写成被命名的纯函数，而不是注释。
 
 ### 计数与文档一致性
 
@@ -851,4 +925,8 @@ cd backend
 - [ ] 新增了 CSS 变量？`style.css` 里定义过（亮暗两套），且没有多余的硬编码兜底。
 - [ ] 改了数据脚本的删除逻辑？删除条件按**标记或归属**，不按正文文字。
 - [ ] 改了文档里的任何数字？跑了 `check_docs.py --fix`，没有手工搜替换。
+- [ ] 改了注释或 docstring？没有 Markdown 装饰、代码引用一律单反引号、`@tool` 的工具
+      描述整段未动，并用「剥掉 docstring 后的 AST 指纹」确认没顺手改到代码。
 - [ ] 改了行为？同步更新了本文件与对应的 `README` / `DEPLOY` / `backend/README`。
+- [ ] 动了对话过程展示？工具步骤只渲染服务端 `tool_steps.summary`，**不得**把工具原始返回
+      （含 `[参考 N] (相关度)` 内部标记）渲染给用户或落库。

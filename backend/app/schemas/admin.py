@@ -1,3 +1,5 @@
+"""管理端书目、用户与借阅的请求/响应模型（含口令字节上限校验）。"""
+
 from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
@@ -5,19 +7,18 @@ from pydantic import BaseModel, Field, field_validator
 from app.utils.auth import MAX_PASSWORD_BYTES
 
 
-# Roles the system understands. Was a free-form string, so a typo produced an
-# account whose effective role is meaningless (e.g. "superadmin" is not admin).
+# 系统认得的角色。原先是自由字符串，于是打错一个字母就得到一个「角色名没有意义」的
+# 账号（例如 superadmin 并不是 admin，却也不等于任何受权限保护的类别）。
 ALLOWED_ROLES = ("admin", "student", "teacher")
 BOOK_STATUSES = ("available", "borrowed", "reserved")
 
 
 def _validate_password(v: str) -> str:
-    """Reject passwords bcrypt cannot handle.
+    """拒绝 bcrypt 处理不了的口令长度。
 
-    bcrypt 5.x raises ``ValueError`` above 72 bytes rather than truncating, which
-    surfaced as an unhandled 500 on login (and on user creation). It also leaked
-    account existence, because the crash only happened for usernames that exist.
-    Counting *bytes* matters: CJK characters take three each.
+    bcrypt 5.x 在超过 72 字节时抛 `ValueError` 而不是截断，于是登录（与建号）上
+    表现为一个未处理的 500；而且它只在「用户名确实存在」时才崩，等于泄露了账号存在性。
+    这里按字节数校验：中文等非 ASCII 字符每个占 3 字节。
     """
     if len(v.encode("utf-8")) > MAX_PASSWORD_BYTES:
         raise ValueError(
@@ -33,16 +34,17 @@ def _validate_role(v: str | None) -> str | None:
     return v
 
 
-# --- Book CRUD ---
+# 书目管理
 class _BookIdentifierFields(BaseModel):
-    """索书号与书目记录号，创建与更新**共用**这一段。
+    """索书号与书目记录号，创建与更新共用这一段。
 
     缺了它们，管理端新增的书无法通过 `search_books` 的编号检索命中 ——
     而那正是 45 万册导入馆藏唯一的精确检索入口。
 
-    `marc_no` 是 **UNIQUE** 列，而 SQLite 把空串当作真实值：两条空串会撞唯一索引，
-    两条 NULL 不会。所以空串必须统一归一为 None。原先这段校验只写在 `BookCreate` 上，
-    更新路径（PUT /admin/books/{id}）能把 `""` 写进唯一列。
+    `marc_no` 是唯一列，而 SQLite 把空串当作真实值：两条空串会撞唯一索引，
+    两条 NULL 不会。所以空串必须统一归一为 None。
+    回归绊线：这段校验曾只写在 `BookCreate` 上，更新路径
+    PUT /admin/books/{id} 因此能把空串写进唯一列。
     """
 
     marc_no: str | None = Field(None, max_length=40)
@@ -108,7 +110,7 @@ class BookAdminResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# --- User management ---
+# 用户管理
 class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
     password: str = Field(..., min_length=6)
@@ -151,7 +153,7 @@ class ResetPasswordRequest(BaseModel):
     _check_password = field_validator("new_password")(_validate_password)
 
 
-# --- Borrowing admin ---
+# 借阅管理
 class BorrowingAdminResponse(BaseModel):
     id: int
     user_name: str | None = None

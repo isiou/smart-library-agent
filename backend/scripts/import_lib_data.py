@@ -1,29 +1,34 @@
 """图书馆开放数据导入 CLI。
 
-用法（在 backend/ 下运行）::
+用法（在 `backend/` 下运行）：
 
-    # 先看规模，不写库
+先看规模，不写数据库：
+
     .venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars --dry-run
 
-    # 正式导入（默认每个学人至少 5 篇论文）
+正式导入（默认每个学人至少 5 篇论文）：
+
     .venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars
 
-    # 换门槛、并只导入前 N 位学人（先小规模验证）
+换门槛、并只导入前 N 位学人（先小规模验证）：
+
     .venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars --min-papers 20 --limit 50
 
-    # 同时建立向量索引（慢：要调 bge-m3，建议配合 --limit）
+同时建立向量索引（慢：要调 bge-m3，建议配合 --limit）：
+
     .venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars --embed --limit 200
 
-    # 全量：馆藏目录 → 借阅需求 → 空间 → 学者库（顺序有依赖，不要打乱）
+全量：馆藏目录 -> 借阅需求 -> 空间 -> 学者库（顺序有依赖，不要打乱）：
+
     .venv/Scripts/python.exe scripts/import_lib_data.py --dataset all
 
 设计要点：
 
-* **幂等**：以 `libdata:scholar:<规范名>` 为外部键，重跑是更新不是重复插入。
-* **分批提交**：默认每 200 位学人提交一次，失败只影响当前批次。
-* **控制台输出全用 ASCII**：本机控制台是 GBK，中文进度会变乱码；
+- 幂等：以 `libdata:scholar:<规范名>` 为外部键，重跑是更新不是重复插入。
+- 分批提交：默认每 200 位学人提交一次，失败只影响当前批次。
+- 控制台进度只输出 ASCII：本机控制台是 GBK，中文会变乱码；
   详细日志走 logging，需要中文报告时看日志或数据库。
-* **`--dry-run` 不写任何东西**，只报告规模与样例，便于先确认解析是否正确。
+- `--dry-run` 不写任何东西，只报告规模与样例，便于先确认解析是否正确。
 """
 
 from __future__ import annotations
@@ -43,7 +48,7 @@ if str(BACKEND) not in sys.path:
 from app import lib_data  # noqa: E402
 
 
-# 数据集路径**只从 `app.lib_data` 取**：这里以前硬编码一份、`lib_book_service`
+# 数据集路径只从 `app.lib_data` 取：这里以前硬编码一份、`lib_book_service`
 # 又硬编码一份，目录一改名就有一半代码读不到数据，而且不报错。
 DEFAULT_LIB_DATA = lib_data.DEFAULT_LIB_DATA_DIR
 SCHOLARS_XLSX = lib_data.DATASETS["scholars"]
@@ -99,11 +104,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="import at most this many scholars, highest paper count first",
     )
-    parser.add_argument("--batch-size", type=int, default=200, help="commit every N scholars (default: 200)")
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=200,
+        help="commit every N scholars (default: 200)",
+    )
     parser.add_argument("--embed", action="store_true", help="also build vector embeddings (slow)")
     parser.add_argument("--dry-run", action="store_true", help="parse and report only; write nothing")
     parser.add_argument(
-        "--top", type=int, default=10, help="how many example scholars to print (default: 10)"
+        "--top",
+        type=int,
+        default=10,
+        help="how many example scholars to print (default: 10)",
     )
     parser.add_argument("--verbose", action="store_true", help="enable INFO logging")
     return parser
@@ -311,11 +324,27 @@ async def run_space(args: argparse.Namespace) -> int:
         return 2
 
     loaders = {
-        SEAT_CSV: ("seat_reservations", space.import_seat_reservations, space.iter_seat_rows),
-        ROOM_XLSX: ("study_room_reservations", space.import_study_rooms, space.iter_room_rows),
+        SEAT_CSV: (
+            "seat_reservations",
+            space.import_seat_reservations,
+            space.iter_seat_rows,
+        ),
+        ROOM_XLSX: (
+            "study_room_reservations",
+            space.import_study_rooms,
+            space.iter_room_rows,
+        ),
         GATE_XLSX: ("gate_accesses", space.import_gate_accesses, space.iter_gate_rows),
-        VISIT_XLSX: ("gate_visit_counts", space.import_gate_visit_counts, space.iter_visit_rows),
-        EXAM_XLSX: ("exam_prep_registrations", space.import_exam_prep, space.iter_exam_rows),
+        VISIT_XLSX: (
+            "gate_visit_counts",
+            space.import_gate_visit_counts,
+            space.iter_visit_rows,
+        ),
+        EXAM_XLSX: (
+            "exam_prep_registrations",
+            space.import_exam_prep,
+            space.iter_exam_rows,
+        ),
     }
 
     # 第一遍只解析：解析器坏掉时，能在写入任何东西之前就被抓住。
@@ -398,9 +427,9 @@ async def main() -> int:
         return await run_space(args)
     if args.dataset == "all":
         # 顺序有依赖：
-        # 1. 馆藏目录必须最先 —— 需求分析按类目统计馆藏，先跑它会变成对着空表比较。
-        # 2. 学者库必须留在列表里（曾经**漏掉过**：`--dataset all` 完全跳过学者库，
-        #    期望全量导入的人只拿到一份空特藏）。放最后是因为它最慢（约 3 分钟）。
+        # 1) 馆藏目录必须最先 —— 需求分析按类目统计馆藏，先跑它会变成对着空表比较。
+        # 2) 学者库必须留在列表里，放最后是因为它最慢（约 3 分钟）。
+        #    回归绊线：`--dataset all` 一旦漏掉学者库，期望全量导入的人只拿到一份空特藏。
         for step in (run_books, run_borrowings, run_space, run_scholars):
             code = await step(args)
             if code != 0:

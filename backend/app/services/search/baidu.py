@@ -1,9 +1,9 @@
 """百度智能云千帆 AI 搜索 Provider。
 
 选用它是因为国内方案里免费额度最高（100 次/天）。
-走千帆 v2 的 ``ai_search/web_search`` 端点，单个 Bearer API Key 即可。
+走千帆 v2 的 `ai_search/web_search` 端点，单个 Bearer API Key 即可。
 
-文档：https://cloud.baidu.com/doc/qianfan/
+文档见 https://cloud.baidu.com/doc/qianfan/ 。
 """
 
 from __future__ import annotations

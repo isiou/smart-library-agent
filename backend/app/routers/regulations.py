@@ -140,8 +140,8 @@ async def update_regulation(
     await session.commit()
     await session.refresh(regulation)
 
-    # 重建向量。先嵌入再删除是关键：这里曾经**先删旧向量**再嵌入、并把嵌入失败吞掉，
-    # 于是更新失败仍返回 200 且 is_vectorized=true，而该规章一个向量都没有，
+    # 重建向量。先嵌入再删除是关键：回归绊线 —— 先删旧向量再嵌入并吞掉嵌入失败时，
+    # 更新失败仍返回 200 且 is_vectorized=true，而该规章一个向量都没有，
     # 已从检索中静默消失。
     try:
         written = await asyncio.to_thread(
@@ -293,6 +293,6 @@ async def reindex_regulations(
         "total": len(regulations),
         "indexed": indexed,
         "errors": errors,
-        # `cleared` 字段是刻意去掉的：重建前不再清空 collection，也就没有东西可报告。
+        # 不返回 `cleared` 字段：重建前不清空 collection，也就没有东西可报告。
         "failed": errors,
     }

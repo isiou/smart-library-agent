@@ -5,7 +5,7 @@
  * 圆角大容器：上面是 textarea，下面一行左边是提问时的开关
  * （深度思考 / 联网搜索 / 附件），右边是发送按钮。
  *
- * **偏好设置不放这里。** 「个性化 / 上下文」是设置项而不是提问选项，
+ * 偏好设置不放这里。 「个性化 / 上下文」是设置项而不是提问选项，
  * 放输入框里会和「深度思考」这类每次都要权衡的开关混在一起，两者语义不同。
  * 它们收在页头的「设置」里。
  */
@@ -13,19 +13,37 @@ import { ref, watch, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import AppIcon from '../common/AppIcon.vue'
 import { useChatStore } from '../../stores/chat'
+import { useSpeech } from '../../composables/useSpeech'
 
 const props = defineProps({
   disabled: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['send', 'attach', 'detach'])
+const emit = defineEmits(['send'])
 
 const store = useChatStore()
-const { deepThink, webSearch, pendingAttachment, attachmentBusy, attachmentError } = storeToRefs(store)
+const { deepThink, webSearch, pendingAttachment, attachmentBusy, attachmentError, isStreaming } =
+  storeToRefs(store)
 
 const input = ref('')
 const textareaRef = ref(null)
 const fileRef = ref(null)
+
+// 语音输入：浏览器原生 Web Speech API，零密钥、音频不出本机。
+// 按特性检测隐藏入口 —— 不支持的浏览器（部分 Safari/Firefox）根本不显示麦克风按钮。
+const { asrSupported, listening, error: asrError, startListening, stopListening } = useSpeech()
+
+function toggleVoice() {
+  if (listening.value) {
+    stopListening()
+    return
+  }
+  // 转写结果追加到输入框末尾，保留用户已敲的内容；停止后再决定是否发送。
+  startListening((text) => {
+    input.value = input.value.trim() ? `${input.value.trim()} ${text}` : text
+    nextTick(autoResize)
+  })
+}
 
 const MAX_HEIGHT = 150
 
@@ -85,7 +103,13 @@ async function onFileChange(event) {
           <AppIcon name="file-text" :size="14" />
           <span class="attach-name">{{ pendingAttachment.name }}</span>
           <span class="attach-meta">{{ pendingAttachment.chars }} 字</span>
-          <button class="attach-del" type="button" title="移除附件" @click="store.clearAttachment()">
+          <button
+            class="attach-del"
+            type="button"
+            title="移除附件"
+            aria-label="移除附件"
+            @click="store.clearAttachment()"
+          >
             <AppIcon name="x" :size="13" />
           </button>
         </span>
@@ -133,6 +157,18 @@ async function onFileChange(event) {
             <AppIcon name="upload-cloud" :size="14" />
             附件
           </button>
+          <button
+            v-if="asrSupported"
+            class="pill"
+            type="button"
+            :class="{ on: listening }"
+            :disabled="disabled"
+            :title="listening ? '点击停止语音输入' : '用麦克风口述问题'"
+            @click="toggleVoice"
+          >
+            <AppIcon :name="listening ? 'loader' : 'mic'" :size="14" />
+            {{ listening ? '聆听中…' : '语音输入' }}
+          </button>
           <input
             ref="fileRef"
             class="file-input"
@@ -143,6 +179,17 @@ async function onFileChange(event) {
         </div>
 
         <button
+          v-if="isStreaming"
+          class="send-btn stop-btn"
+          type="button"
+          title="停止生成"
+          aria-label="停止生成"
+          @click="store.stopStreaming()"
+        >
+          <AppIcon name="stop" :size="18" />
+        </button>
+        <button
+          v-else
           class="send-btn"
           :disabled="disabled || !input.trim()"
           :title="disabled ? '请稍候' : '发送'"
@@ -152,15 +199,17 @@ async function onFileChange(event) {
         </button>
       </div>
     </div>
-    <p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>
+    <p class="composer-hint">
+      Enter 发送 · Shift + Enter 换行<span v-if="asrError" class="asr-error"> · {{ asrError }}</span>
+    </p>
   </div>
 </template>
 
 <style scoped>
 .composer-wrap {
   flex-shrink: 0;
-  /* 左右内边距跟随会话列宽：输入框与上方的消息、页头对齐。
-     `max()` 保证窄屏时仍保留基础内边距。 */
+  /* 左右内边距跟随会话列宽：输入框与上方的消息列共用 --chat-column 对齐。
+     页头是例外（贴边），不跟这条列宽对齐。`max()` 保证窄屏时仍保留基础内边距。 */
   padding: var(--space-2) max(var(--space-4), calc((100% - var(--chat-column)) / 2)) var(--space-3);
 }
 
@@ -295,6 +344,10 @@ async function onFileChange(event) {
   color: var(--color-text-muted);
 }
 
+.asr-error {
+  color: var(--color-error);
+}
+
 .input-area {
   width: 100%;
   padding: 4px 4px 0;
@@ -346,6 +399,15 @@ async function onFileChange(event) {
   opacity: 0.4;
   cursor: not-allowed;
   transform: none;
+}
+
+/* 流式进行中把发送键换成停止键：颜色区别于主色，避免连点两下变成「又发了一条」。 */
+.stop-btn {
+  background: var(--color-error);
+}
+
+.stop-btn:hover {
+  transform: scale(1.05);
 }
 
 @media (max-width: 767px) {

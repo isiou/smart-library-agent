@@ -1,3 +1,5 @@
+"""规章制度条目的接口模型。"""
+
 from datetime import date, datetime
 
 from pydantic import BaseModel

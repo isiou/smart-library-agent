@@ -1,13 +1,16 @@
-"""Tool registry.
+"""工具注册表。
 
-LangChain's ``@tool`` derives ``tool.name`` from the function name, so the
-``*_tool`` module-level aliases are only for import ergonomics.
+`@tool` 从函数名推导 `tool.name`，所以模块级的那些 `*_tool` 别名只是为了 import 顺手。
 
-**新增工具要同步三处**，否则功能会静默失效：
-1. 这里（`initialize_defaults`）；
-2. `app/prompts/chat_prompt.py` 的 `TOOL_GUIDANCE`（模型没被告知的工具永远不会被调用）；
-3. 前端 `ToolCallCard.vue` 的 `TOOL_META`（没有元信息的工具在对话里显示为原始名称）。
-`tests/test_feedback_and_registry.py` 断言工具集合与 `TOOL_GUIDANCE` 的一致性。
+新增工具要同步三处，否则功能会静默失效：
+
+  - 这里（`initialize_defaults`）
+  - `app/prompts/chat_prompt.py` 的 `TOOL_GUIDANCE`，并且要出现在
+    「场景 → 工具速查」那一段里 —— 模型没被告知的工具永远不会被调用
+  - 前端 `src/utils/toolMeta.js` 的 `TOOL_META` —— 缺了元信息的工具会在对话里
+    显示成原始函数名
+
+`tests/test_feedback_and_registry.py` 断言工具名集合，并断言每个工具都进了速查表。
 """
 
 from langchain_core.tools import BaseTool
@@ -26,7 +29,7 @@ class ToolRegistry:
 
     @classmethod
     def initialize_defaults(cls) -> None:
-        """Register the default tool set. Idempotent (keyed by tool name)."""
+        """注册默认工具集；按工具名建键，重复调用无副作用。"""
         from app.tools.activity import list_activities
         from app.tools.book_detail import book_detail_tool
         from app.tools.book_location import book_location_tool

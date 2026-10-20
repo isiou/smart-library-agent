@@ -264,7 +264,7 @@ npm ci && npm run dev
 
 ## API 端点
 
-共 109 个端点，分布在 17 个路由模块中。
+共 103 个端点，分布在 17 个路由模块中。
 
 | 前缀                          | 端点数  | 认证                         | Admin        |
 | ----------------------------- | ------- | ---------------------------- | ------------ |
@@ -275,8 +275,8 @@ npm ci && npm run dev
 | `/api/v1/regulations`         | 7       | GET 可选，CUD 需登录         | CUD 需       |
 | `/api/v1/borrowing`           | 1       | 是                           | —            |
 | `/api/v1/knowledge`           | 10      | 是                           | 写需         |
-| `/api/v1/memory`              | 9       | 是                           | —            |
-| `/api/v1/persona`             | 4       | 部分公开                     | —            |
+| `/api/v1/memory`              | 5       | 是                           | —            |
+| `/api/v1/persona`             | 2       | 部分公开                     | —            |
 | `/api/v1/community`           | 5       | 是                           | 图谱与重算需 |
 | `/api/v1/special-collections` | 18      | 读可选（游客）               | 写需         |
 | `/api/v1/space`               | 8       | 是                           | 重算需       |
@@ -285,7 +285,7 @@ npm ci && npm run dev
 | `/api/v1/admin`               | 11      | 是                           | 是           |
 | `/api/v1/activities`          | 10      | 读需登录                     | 写需         |
 | `/api/v1/latest-news`         | 5       | 可选（游客）                 | 同步与编辑需 |
-| **合计**                      | **108** |                              |              |
+| **合计**                      | **109** |                              |              |
 
 Swagger 文档：`http://127.0.0.1:8000/docs`。逐端点清单见 [backend/README.md](backend/README.md)。
 
@@ -316,8 +316,9 @@ Swagger 文档：`http://127.0.0.1:8000/docs`。逐端点清单见 [backend/READ
 | `REFINE_PROVIDER`               | `deepseek`                                     | 文档精炼 Provider：`deepseek` 或 `ollama`                 |
 | `OLLAMA_BASE_URL`               | `http://127.0.0.1:11434`                       | Ollama 地址（嵌入始终用它）                               |
 | `EMBEDDING_MODEL`               | `bge-m3`                                       | 本地嵌入模型                                              |
+| `EMBEDDING_TIMEOUT_SECONDS`     | `120`                                          | 单次嵌入调用超时上限，Ollama 挂住时不至于让检索整体排队     |
 | `RERANKER_MODEL`                | `BAAI/bge-reranker-v2-m3`                      | 本地重排模型                                              |
-| `RAG_RERANK_ENABLED`            | `1`                                            | 设为 `0` 完全关闭重排（检索约 0.1 s，仅按向量相似度排序） |
+| `RAG_RERANK_ENABLED`            | `1`                                            | 设为 `0` 完全关闭重排（检索约 0.3 s，仅按向量相似度排序） |
 | `RAG_RERANK_MAX_CANDIDATES`     | `8`                                            | 送入重排器的候选上限；CPU 上 8 个约 1.4 s，4 个约 0.7 s   |
 | `RAG_TOP_K`                     | `10`                                           | 向量召回条数                                              |
 | `RAG_RERANK_TOP_K`              | `5`                                            | 重排后保留条数                                            |
@@ -393,7 +394,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt
-.venv/Scripts/python.exe -m pytest -q                    # 728 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 776 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -434,7 +435,7 @@ ai-library-ollama/
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 28 个离线 pytest 模块
+│   ├── tests/                   # 38 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/

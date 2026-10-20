@@ -2,29 +2,29 @@
 /**
  * 智能对话页。
  *
- * ## 布局
+ * 布局
  *
  * 路由上声明了 `meta.fullBleed` —— 整块内容区都归对话页使用（见 `AppLayout.vue`）。
  * 普通内容页受 `--content-max` 约束是为了控制正文行长；对话页不受这个约束，
  * 它的可用宽度本身就是产品体验的一部分。
  *
- * 页面内部是**两栏**：左侧会话历史（可收起），右侧对话区。
+ * 页面内部是两栏：左侧会话历史（可收起），右侧对话区。
  * 历史常驻而不是抽屉 —— 抽屉一打开就盖住对话，而「切换会话」是这一页最高频的动作之一。
  *
- * ## 底色
+ * 底色
  *
- * 对话区是白色，**助手是纯文本、用户是浅色气泡**（见 `ChatBubble.vue`）。
+ * 对话区是白色，助手是纯文本、用户是浅色气泡（见 `ChatBubble.vue`）。
  * 这里绝不能用 `--color-bg` 当页面底色 —— 那正是用户气泡的颜色，撞色之后
  * 整页只剩一片没有层次的文字。左侧栏用 `--color-bg-subtle` 与对话区分开。
  *
- * ## 页头
+ * 页头
  *
  * 「收起/展开 + 当前会话标题 + 馆员与服务阶段 + 设置」。
  * 收起后页头会多出一个「新对话」图标，不必展开侧栏也能开新对话。
- * 「深度思考 / 联网搜索 / 附件」是**提问时的选项**，在输入框里；
- * 「个性化 / 上下文」是**设置项**，收在设置浮层里。
+ * 「深度思考 / 联网搜索 / 附件」是提问时的选项，在输入框里；
+ * 「个性化 / 上下文」是设置项，收在设置浮层里。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
@@ -59,6 +59,8 @@ const {
 const sideOpen = ref(typeof window === 'undefined' || window.innerWidth >= 1024)
 const settingsOpen = ref(false)
 const settingsRef = ref(null)
+const settingsBtnRef = ref(null)
+const settingsPopRef = ref(null)
 const showDeleteConfirm = ref(false)
 const deletingSessionId = ref(null)
 const deletingSessionTitle = ref('')
@@ -122,13 +124,33 @@ function onDocumentKeydown(event) {
   else if (window.innerWidth < 1024) sideOpen.value = false
 }
 
+// 浮层声明了 `aria-modal`，那它就得真的把焦点接住：打开时把焦点移进去，
+// 关闭时还给触发它的那个按钮 —— 否则读屏用户会被丢回页面顶部。
+// 只在焦点确实还在浮层里时才归还：点浮层之外关闭时，用户已经去了别处，
+// 这时把焦点抢回按钮反而是干扰。
+watch(settingsOpen, (open) => {
+  if (open) {
+    nextTick(() => settingsPopRef.value?.focus({ preventScroll: true }))
+    return
+  }
+  const pop = settingsPopRef.value
+  const hadFocus = pop?.contains(document.activeElement)
+  if (hadFocus) settingsBtnRef.value?.focus({ preventScroll: true })
+})
+
 // 人格选择要跨刷新保留，store 初始化时会读回这个键
 watch(persona, (value) => {
   if (value) localStorage.setItem('chat_persona', value)
   else localStorage.removeItem('chat_persona')
 })
 
-// 登录/登出后重置本地状态并重新拉取新身份的会话。**只清本地**：这里曾调用删库的
+// 「个性化」同样是设置一次就不再改的偏好：store 初始化时读回这个键，
+// 没有这条 watch 的话它每次刷新都回到默认的开。
+watch(useReaderProfile, (value) => {
+  localStorage.setItem('chat_reader_profile', value ? 'true' : 'false')
+})
+
+// 登录/登出后重置本地状态并重新拉取新身份的会话。只清本地：这里曾调用删库的
 // deleteAllSessions()，于是每次登录都把该账号的全部历史删掉一次。
 watch(
   () => authStore.isAuthenticated,
@@ -228,6 +250,7 @@ async function handleClearAllConfirm() {
               role="button"
               tabindex="0"
               title="删除会话"
+              aria-label="删除会话"
               @click.stop="confirmDelete(s)"
               @keydown.enter.stop="confirmDelete(s)"
             >
@@ -261,13 +284,21 @@ async function handleClearAllConfirm() {
             class="icon-btn"
             type="button"
             :title="sideOpen ? '收起历史' : '展开历史'"
+            :aria-label="sideOpen ? '收起历史' : '展开历史'"
             :aria-expanded="sideOpen"
             @click="sideOpen = !sideOpen"
           >
             <AppIcon :name="sideOpen ? 'arrow-left' : 'message-circle'" :size="17" />
           </button>
           <!-- 侧栏收起时把「新对话」提到页头，否则开新对话要先展开侧栏 -->
-          <button v-if="!sideOpen" class="icon-btn" type="button" title="开启新对话" @click="newChat">
+          <button
+            v-if="!sideOpen"
+            class="icon-btn"
+            type="button"
+            title="开启新对话"
+            aria-label="开启新对话"
+            @click="newChat"
+          >
             <AppIcon name="plus" :size="17" />
           </button>
           <h1 class="session-title" :title="currentTitle">{{ currentTitle }}</h1>
@@ -278,16 +309,25 @@ async function handleClearAllConfirm() {
 
           <div ref="settingsRef" class="settings">
             <button
+              ref="settingsBtnRef"
               class="icon-btn"
               type="button"
               title="对话设置"
-              aria-haspopup="true"
+              aria-haspopup="dialog"
               :aria-expanded="settingsOpen"
               @click="settingsOpen = !settingsOpen"
             >
               设置
             </button>
-            <div v-if="settingsOpen" class="settings-pop" role="dialog" aria-label="对话设置">
+            <div
+              v-if="settingsOpen"
+              ref="settingsPopRef"
+              class="settings-pop"
+              role="dialog"
+              aria-modal="true"
+              tabindex="-1"
+              aria-label="对话设置"
+            >
               <label class="switch-row">
                 <span class="switch-text">
                   <span class="switch-name">个性化</span>
@@ -336,7 +376,7 @@ async function handleClearAllConfirm() {
 
       <div v-if="error" class="error-banner" role="alert">
         <span>{{ error }}</span>
-        <button class="icon-btn sm" type="button" title="关闭" @click="clearError">
+        <button class="icon-btn sm" type="button" title="关闭提示" aria-label="关闭提示" @click="clearError">
           <AppIcon name="x" :size="14" />
         </button>
       </div>
@@ -369,12 +409,12 @@ async function handleClearAllConfirm() {
   height: calc(100vh - var(--navbar-height));
   min-height: 0;
   /* 对话区用白色：助手是纯文本、用户是浅色气泡，两者都靠这块底色衬托。
-     这里**不能**用 `--color-bg` —— 用户气泡用的就是它，撞色后整页没有层次。 */
+     这里不能用 `--color-bg` —— 用户气泡用的就是它，撞色后整页没有层次。 */
   background: var(--color-surface);
   overflow: hidden;
 }
 
-/* ---------- 会话历史 ---------- */
+/* 会话历史 */
 .chat-side {
   display: none;
   flex-direction: column;
@@ -557,7 +597,7 @@ async function handleClearAllConfirm() {
   }
 }
 
-/* ---------- 对话区 ---------- */
+/* 对话区 */
 .chat-main {
   display: flex;
   flex-direction: column;
@@ -572,7 +612,7 @@ async function handleClearAllConfirm() {
   justify-content: space-between;
   gap: var(--space-3);
   flex-shrink: 0;
-  /* 页头**贴住对话区两侧**，不跟消息列对齐。
+  /* 页头贴住对话区两侧，不跟消息列对齐。
      跟列对齐会让收起按钮孤零零地飘在距离侧栏几百像素的地方（消息列是居中的），
      看起来像没放好；而且收起/展开按钮本来就该紧挨着它控制的那条侧栏。 */
   padding: var(--space-2) var(--space-4);
@@ -639,7 +679,7 @@ async function handleClearAllConfirm() {
   outline-offset: 2px;
 }
 
-/* ---------- 设置浮层 ---------- */
+/* 设置浮层 */
 .settings {
   position: relative;
 }
@@ -655,6 +695,12 @@ async function handleClearAllConfirm() {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
+}
+
+/* 打开时焦点落在浮层本体上（它是 `aria-modal` 声明的那个容器），
+   真正的焦点环应该由里面的开关与链接自己画出来 */
+.settings-pop:focus {
+  outline: none;
 }
 
 .switch-row {
@@ -715,7 +761,7 @@ async function handleClearAllConfirm() {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--color-thumb);
   box-shadow: var(--shadow-sm);
   transition: transform var(--transition-fast);
 }

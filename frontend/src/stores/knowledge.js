@@ -15,22 +15,28 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   const error = ref(null)
   const total = ref(0)
   let _pendingRequest = null
+  // 请求序号：`_pendingRequest` 只合并同参数的并发请求，参数变了就不合并 ——
+  // 于是「先发的旧参数请求后回来」仍然会覆盖新结果。序号补上这一半。
+  let _requestSeq = 0
 
   async function fetchEntries(params = {}) {
     const key = JSON.stringify(params)
     if (_pendingRequest && _pendingRequest.key === key) return _pendingRequest.promise
+    const ticket = ++_requestSeq
     loading.value = true
     error.value = null
     const promise = knowledgeApi.listEntries(params)
     _pendingRequest = { key, promise }
     try {
       const result = await promise
+      if (ticket !== _requestSeq) return
       entries.value = result.items
       total.value = result.total
     } catch (e) {
+      if (ticket !== _requestSeq) return
       error.value = extractErrorMessage(e)
     } finally {
-      loading.value = false
+      if (ticket === _requestSeq) loading.value = false
       if (_pendingRequest?.promise === promise) _pendingRequest = null
     }
   }

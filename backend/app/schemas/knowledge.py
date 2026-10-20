@@ -1,3 +1,5 @@
+"""知识库条目与公众号导入的接口模型。"""
+
 from datetime import datetime
 
 from pydantic import BaseModel

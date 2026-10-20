@@ -3,13 +3,14 @@
  * AI 解读面板（空间解读 / 阅读画像共用）。
  *
  * 三条设计约束体现在这个组件里：
- * 1. **按钮触发，绝不自动生成** —— 一次调用 3–10 秒且真实计费；
- * 2. **与确定性结论并排**，并且明确标注这是 AI 生成的观点，不是事实；
- * 3. **可疑数字要显式提示** —— 回填校验发现输入事实之外的数字时不隐藏。
+ * 1) 按钮触发，绝不自动生成 —— 一次调用要等大模型跑完，且按成功请求真实计费；
+ * 2) 与确定性结论并排，并且明确标注这是 AI 生成的观点，不是事实；
+ * 3) 可疑数字要显式提示 —— 回填校验发现输入事实之外的数字时不隐藏。
  */
 import { onMounted, ref } from 'vue'
 
 import * as api from '../../api/analysis'
+import { extractErrorMessage } from '../../api/client'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps({
@@ -23,9 +24,9 @@ const loading = ref(false)
 const error = ref('')
 
 function describe(err) {
-  const detail = err?.response?.data?.detail
+  // 404 是正常状态（还没生成过），不应当作错误展示。
   if (err?.response?.status === 404) return ''
-  return detail || err?.message || 'AI 解读生成失败'
+  return extractErrorMessage(err, 'AI 解读生成失败')
 }
 
 async function loadCached() {
@@ -76,7 +77,7 @@ defineExpose({ generate })
 
     <p v-if="loading" class="ai-loading">
       <AppIcon name="loader" :size="14" />
-      正在调用大模型解读数据（约 10–30 秒）…
+      正在调用大模型解读数据，请稍候…
     </p>
 
     <p v-else-if="!analysis" class="ai-empty">

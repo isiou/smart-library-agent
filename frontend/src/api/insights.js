@@ -1,5 +1,5 @@
 /**
- * 馆藏分析（Tier 2.7）与馆员人格 / 生命周期（Tier 1.3、1.4）接口。
+ * 馆藏分析（Tier 2.7）与馆员人格 / 生命周期（Tier 1.3、1.4）端点。
  *
  * 聚合分析在整张 books 表上做，且会写库，所以读缓存与重算是两个函数：
  * 页面加载只读快照，重算必须由按钮显式触发。端点背后是 `insights.py`、
@@ -7,12 +7,12 @@
  */
 import client from './client'
 
-// ---- Tier 2.7 馆藏管理智能体 ----
+// Tier 2.7 馆藏管理智能体
 
 /**
  * 读取馆藏分析报告。
  *
- * 默认 **不** 触发重新分析：分析会写库，而且要在整张 books 表上做聚合。
+ * 默认 不 触发重新分析：分析会写库，而且要在整张 books 表上做聚合。
  * 旧版默认 refresh:true，于是每次打开页面都会隐式跑一次全量分析并长时间持锁，
  * 把登录等无关请求也一起拖死（database is locked）。
  * 「重新分析」按钮走 refreshCollection()。
@@ -38,7 +38,7 @@ export async function getThresholds() {
   return data
 }
 
-// ---- Tier 1.3 / 1.4 生命周期与人格 ----
+// Tier 1.3 / 1.4 生命周期与人格
 
 export async function listPersonas() {
   const { data } = await client.get('/persona')

@@ -1,12 +1,11 @@
 /**
- * 登录过期（401）的统一处理入口。
+ * 登录过期（401）的统一处理入口：所有路径都经此清凭据，让 store、存储与路由保持一致。
  *
- * axios 拦截器与原生 fetch 的 SSE 通道原先各自直接清 `localStorage`，却不动 Pinia
- * 里的 auth store —— 于是界面继续显示「已登录」、登录框不弹（`/login` 直接跳回
- * `/chat`）、对话静默降级成游客态（回答照常流式，但什么都不保存）。
- * 现在所有路径都走这里，让 store、存储与路由三者保持一致。
+ * 回归绊线：只清 `localStorage` 而不动 Pinia 的 auth store 时，界面继续显示「已登录」、
+ * 登录框不弹（`/login` 直接跳回 `/chat`）、对话静默降级成游客态
+ * （回答照常流式，但什么都不保存）。
  *
- * 存储键名集中在 `utils/session.js`，本模块不再直接拼键名。
+ * 存储键名集中在 `utils/session.js`，本模块不直接拼键名。
  */
 import { clearSession } from '../utils/session'
 

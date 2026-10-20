@@ -3,15 +3,14 @@
  * 馆藏管理智能体（Tier 2.7）
  *
  * 赛题方向「（三）1 馆藏管理智能体：智能采购建议、自动盘点」。
- * 本页做的是**数据侧盘点**：用借阅与馆藏数据发现采购缺口、闲置复本与编目重复。
+ * 本页做的是数据侧盘点：用借阅与馆藏数据发现采购缺口、闲置复本与编目重复。
  * 指标与阈值全部显式展示，便于复核——评估者能自己判断结论是否站得住。
  */
 import { onMounted, ref } from 'vue'
 import * as api from '../api/insights'
+import { useAsyncGuard } from '../composables/useAsyncGuard'
 import AppIcon from '../components/common/AppIcon.vue'
 
-const loading = ref(false)
-const error = ref('')
 const report = ref(null)
 const thresholds = ref(null)
 const filter = ref('')
@@ -33,33 +32,25 @@ function meta(kind) {
   return KIND_META[kind] || { label: kind, tone: 'info', hint: '' }
 }
 
-async function guard(fn) {
-  loading.value = true
-  error.value = ''
-  try {
-    return await fn()
-  } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '分析失败'
-    return null
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, error, run } = useAsyncGuard('分析失败')
 
 /** 只读已缓存的报告，绝不触发重算。 */
 async function load() {
-  const data = await guard(() => api.getCollectionReport(filter.value ? { kind: filter.value } : {}))
+  const data = await run(() => api.getCollectionReport(filter.value ? { kind: filter.value } : {}), {
+    latest: true,
+  })
   if (data) report.value = data
 }
 
 /** 显式重算：只由「重新分析」按钮触发，GET 一律只读快照。 */
 async function recompute() {
-  const data = await guard(() => api.refreshCollection(filter.value))
+  const data = await run(() => api.refreshCollection(filter.value), { latest: true })
   if (data) report.value = data
 }
 
+/** 阈值是另一份数据，只在进页面时读一次，不参与报告的先后判定。 */
 async function loadThresholds() {
-  const data = await guard(() => api.getThresholds())
+  const data = await run(() => api.getThresholds())
   if (data) thresholds.value = data
 }
 
@@ -114,7 +105,7 @@ onMounted(async () => {
     <section v-if="report" class="panel">
       <article v-for="(item, i) in report.items" :key="i" class="insight">
         <div class="insight-head">
-          <span class="badge" :style="{ background: TONE_COLOR[meta(item.kind).tone] }">
+          <span class="badge badge-solid" :style="{ background: TONE_COLOR[meta(item.kind).tone] }">
             {{ meta(item.kind).label }}
           </span>
           <h3>{{ item.title }}</h3>
@@ -146,10 +137,6 @@ onMounted(async () => {
         </li>
         <li>
           闲置判定：最后一次借阅距今 ≥ <b>{{ thresholds.idle_days }}</b> 天
-        </li>
-        <li>
-          结构性缺口：借阅占比 / 馆藏占比 ≥ <b>{{ thresholds.category_gap_ratio }}</b
-          >×
         </li>
       </ul>
       <p class="muted small">
@@ -217,7 +204,7 @@ onMounted(async () => {
   flex-direction: column;
 }
 .num {
-  font-size: var(--text-2xl, 24px);
+  font-size: var(--text-2xl);
   font-weight: 700;
 }
 .lbl {
@@ -240,13 +227,6 @@ onMounted(async () => {
   margin: 0;
   font-size: var(--text-base);
 }
-.badge {
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
-  color: #fff;
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
 .detail {
   margin: var(--space-2) 0;
   color: var(--color-text);
@@ -267,9 +247,9 @@ pre {
 .alert {
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error);
+  color: var(--color-error);
   margin-bottom: var(--space-4);
 }
 </style>

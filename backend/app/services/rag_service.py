@@ -1,7 +1,7 @@
 """基于 ChromaDB 的检索增强（RAG）。
 
-嵌入由 Ollama 的 ``bge-m3`` 提供，重排由本地 CrossEncoder 提供。ChromaDB 客户端是
-同步的，调用方必须在工作线程里调用这些方法（``asyncio.to_thread``），见 ``app/tools``。
+嵌入由 Ollama 的 `bge-m3` 提供，重排由本地 CrossEncoder 提供。ChromaDB 客户端是
+同步的，调用方必须在工作线程里调用这些方法（`asyncio.to_thread`），见 `app/tools`。
 """
 
 from __future__ import annotations
@@ -55,15 +55,59 @@ class RAGService:
         return documents, metadatas
 
     @staticmethod
+    def l2_distance_to_cosine(distance: float | None) -> float | None:
+        """把 Chroma 的平方欧氏距离换算成余弦相似度。
+
+        集合是用 `get_or_create_collection(name)` 建的，没有指定 `hnsw:space`，
+        所以距离是默认的 L2（平方欧氏）。bge-m3 的输出已经是单位向量（实测模长
+        1.0000），于是 d = 2 - 2·cos，即 cos = 1 - d/2。
+        """
+        if distance is None:
+            return None
+        return round(1.0 - float(distance) / 2.0, 3)
+
+    @staticmethod
+    def query_collection(
+        collection_name: str, query: str, top_k: int
+    ) -> list[tuple[str, dict, float | None]]:
+        """单集合语义检索，返回 (正文, 元数据, 余弦相似度)。
+
+        向量库访问统一走 `RAGService`：Chroma 是同步 API，调用方必须经
+        `asyncio.to_thread`，否则阻塞事件循环。
+        """
+        if not (query or "").strip():
+            return []
+
+        embedding = RAGService._embed_query(query)
+        collection = get_or_create_collection(collection_name)
+        count = collection.count()
+        if not count:
+            return []
+
+        results = collection.query(
+            query_embeddings=[embedding],
+            n_results=min(top_k, count),
+            include=["documents", "metadatas", "distances"],
+        )
+        documents = (results.get("documents") or [[]])[0]
+        metadatas = (results.get("metadatas") or [[]])[0]
+        distances = (results.get("distances") or [[]])[0]
+
+        return [
+            (doc, meta or {}, RAGService.l2_distance_to_cosine(dist))
+            for doc, meta, dist in zip(documents, metadatas, distances, strict=False)
+        ]
+
+    @staticmethod
     def retrieve_multi(
         query: str,
         collection_names: list[str],
         top_k: int | None = None,
     ) -> dict:
-        """用**一次**嵌入检索多个 collection，再统一重排。
+        """用一次嵌入检索多个 collection，再统一重排。
 
         多集合检索必须共用一次嵌入、联合重排：逐集合各嵌一次会让每个政策类提问
-        付两遍嵌入 + 两遍重排的代价，``scope="all"`` 就是为此存在的。
+        付两遍嵌入 + 两遍重排的代价，`scope="all"` 就是为此存在的。
         """
         if top_k is None:
             top_k = RAG_TOP_K
@@ -143,11 +187,11 @@ class RAGService:
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
     ) -> int:
-        """替换某个条目的向量，**先算嵌入再删旧向量**。
+        """替换某个条目的向量，先算嵌入再删旧向量。
 
         这是单条（重新）索引的唯一安全路径。反过来（先删后嵌）是一个静默数据丢失
         缺陷：删除成功而嵌入失败时（Ollama 挂掉、超时、输入超限），条目已从检索中
-        消失，而数据库里仍然写着 ``is_vectorized = True``、API 仍然返回 200。
+        消失，而数据库里仍然写着 `is_vectorized = True`、API 仍然返回 200。
 
         失败的就是嵌入这一步，所以它必须最先跑：一旦抛错，原有向量分毫未动，调用方
         能报出真实错误且索引依然干净。
@@ -200,7 +244,7 @@ class RAGService:
             ]
             ids = [f"{collection_name}_{entry_id}_{uuid.uuid4().hex}"]
 
-        # --- 先跑会失败的那一步：它抛错时什么都还没被破坏 ---
+        # 先跑会失败的那一步：它抛错时什么都还没被破坏
         embeddings = EmbeddingService.get_instance().embed_batch(documents)
 
         # 新向量先用全新 ID 写入，旧 ID 留到最后再删：Chroma 写入可能失败，保留旧向量
@@ -231,15 +275,14 @@ class RAGService:
         title: str = "",
         collection_name: str = KNOWLEDGE_COLLECTION,
     ) -> None:
-        """嵌入并写入若干分块，**不触碰**已有向量。
+        """嵌入并写入若干文本，不触碰已有向量。
 
-        只供播种与批量路径使用；单条（重新）索引请用 :meth:`replace_entry_vectors`，
-        这样失败时不会毁掉旧索引。
+        给建库播种这类「还没有索引」的路径用（`seed_data.py`）。重新索引一个
+        已存在的条目必须走 `replace_entry_vectors`：这里的写法在嵌入失败时不会
+        毁掉旧索引，但那正是唯一入口存在的理由。
         """
         if not texts:
             return
-
-        import uuid
 
         enriched_texts = [f"[{title}]\n{t}" for t in texts] if title else texts
         embeddings = EmbeddingService.get_instance().embed_batch(enriched_texts)

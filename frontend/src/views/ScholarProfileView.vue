@@ -2,23 +2,25 @@
 /**
  * 学者档案页。
  *
- * ## 为什么是独立页面而不是抽展
+ * 为什么是独立页面而不是抽展
  *
  * 抽展宽度有限，而一位学者的档案里有三样彼此独立的东西要看：
- * **论文列表**（几十到上百篇）、**关系与依据**（可溯源）、**同机构的其他学人**（延伸阅读）。
+ * 论文列表（几十到上百篇）、关系与依据（可溯源）、同机构的其他学人（延伸阅读）。
  * 挤在一条窄栏里只能上下堆叠，读起来很累。独立页面还带来两个实际好处：
  * 可以收藏、可以把链接发给别人。
  *
- * ## 论文是解析出来的，不是 AI 写的
+ * 论文是解析出来的，不是 AI 写的
  *
  * 学人档案的正文每行就是一篇论文（`题名 | 期刊 | 年份`），由后端确定性解析。
- * 页面只做展示与筛选 —— **不在这里重新解析**，否则格式一变就有两处会错。
+ * 页面只做展示与筛选 —— 不在这里重新解析，否则格式一变就有两处会错。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { extractErrorMessage } from '../api/client'
 import { useRoute, useRouter } from 'vue-router'
 
 import * as api from '../api/specialCollection'
 import AppIcon from '../components/common/AppIcon.vue'
+import { evidenceOf } from '../utils/tripleEvidence.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -42,7 +44,7 @@ async function load(id) {
     paperQuery.value = ''
     yearFilter.value = ''
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '加载档案失败'
+    error.value = extractErrorMessage(e, '加载档案失败')
     profile.value = null
   } finally {
     loading.value = false
@@ -52,7 +54,7 @@ async function load(id) {
 onMounted(() => load(route.params.id))
 watch(() => route.params.id, load)
 
-/** 论文很多，本地筛选即可 —— 一位学者最多几百篇，不值得再打一次接口。 */
+/** 论文很多，本地筛选即可 —— 一位学者最多几百篇，不值得再打一次端点。 */
 const filteredPapers = computed(() => {
   const papers = profile.value?.papers || []
   const q = paperQuery.value.trim().toLowerCase()
@@ -85,10 +87,6 @@ function openScholar(itemId) {
 
 function backToSpecial() {
   router.push({ name: 'special' })
-}
-
-function evidenceOf(relation) {
-  return relation?.source_span || relation?.evidence || ''
 }
 
 const VISIBLE_RELATIONS = 10

@@ -1,6 +1,6 @@
 """空间维度 API（大赛四大维度之一：空间）。
 
-数据来自图书馆开放数据的 4 份空间类数据集，全部是**历史快照**，不是实时数据。
+数据来自图书馆开放数据的 4 份空间类数据集，全部是历史快照，不是实时数据。
 页面上必须如实说明这一点 —— 它是空间改造决策的依据，不是「现在哪里有空位」。
 
 权限：读取需登录（与特藏一致），重算需管理员。
@@ -57,8 +57,8 @@ def _counts(rows) -> list[CountItem]:
 def _thresholds_payload() -> dict:
     """七个判定阈值的统一载荷。
 
-    ``/space/insights``、``/space/thresholds``、``/space/refresh`` 三处必须给出
-    **同一份**阈值：只暴露其中几个，使用者就无法复核其余结论是怎么来的。
+    `/space/insights`、`/space/thresholds`、`/space/refresh` 三处必须给出
+    同一份阈值：只暴露其中几个，使用者就无法复核其余结论是怎么来的。
     """
     return {
         "peak_hour_ratio": svc.PEAK_HOUR_RATIO,
@@ -101,10 +101,10 @@ async def space_insights(
 ):
     """空间洞察列表。
 
-    默认读快照；`refresh=true` 会**在不落库的前提下**重算一份（GET 不写库）。
-    重算要对四份空间数据集做全表聚合，因此额外要求管理员 ——
+    默认读快照；`refresh=true` 会在不落库的前提下重算一份（GET 不写库）。
+    重算要对五份空间数据集做全表聚合，因此额外要求管理员 ——
     一个查询参数不该让任意登录用户发起昂贵计算。
-    要真正更新快照请用 ``POST /space/refresh``。
+    要真正更新快照请用 `POST /space/refresh`。
     """
     if refresh and getattr(_user, "role", None) != "admin":
         raise HTTPException(
@@ -250,8 +250,8 @@ async def gate_flow(
         by_hour=[CountItem(label=f"{h['hour']}:00", count=h["count"]) for h in by_hour],
         by_gate=_counts([(g["gate"], g["count"]) for g in by_gate]),
         by_department=_counts([(d["department"], d["count"]) for d in dept["listed"]]),
-        # 明细是**截断**的。不把覆盖率一起返回，使用者会以为差额是数据缺失
-        # （AI 解读就曾这样误判）。前端据此显示「前 N / 共 M 个院系」。
+        # 明细是截断的。不把覆盖率一起返回，使用者会以为差额是数据缺失
+        # （AI 解读会把截断读成缺失）。前端据此显示「前 N / 共 M 个院系」。
         department_coverage=DepartmentCoverageOut(
             distinct_departments=dept["distinct_departments"],
             listed_departments=dept["listed_departments"],
@@ -273,7 +273,7 @@ async def top_readers_by_department(
 ):
     """院系到馆总量（来自入馆人次表）。
 
-    注意：这是**院系级**汇总，不是个人排行 —— 读者标识是匿名占位值，
+    注意：这是院系级汇总，不是个人排行 —— 读者标识是匿名占位值，
     任何「个人借阅/到馆排行」都会是错的。
     """
     rows = (

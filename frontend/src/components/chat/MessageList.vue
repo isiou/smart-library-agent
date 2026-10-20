@@ -2,8 +2,8 @@
 /**
  * 消息列表。
  *
- * 唯一不显然的地方是滚动策略：流式回答时自动跟到底部，但**用户往上滚去读历史后
- * 就不再抢滚动条** —— 距底部 80px 以内才继续跟随（`followStream`）。
+ * 唯一不显然的地方是滚动策略：流式回答时自动跟到底部，但用户往上滚去读历史后
+ * 就不再抢滚动条 —— 距底部 80px 以内才继续跟随（`followStream`）。
  * 不这么做的话，回答越长越会把用户正在读的那一段顶走。
  */
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
@@ -146,12 +146,10 @@ onUnmounted(() => {
         :message="{ role: 'assistant', content: '' }"
         :is-streaming="true"
         :stream-text="streamText"
-        :stream-reasoning="streamReasoning"
         :stream-reasoning-seconds="streamReasoningSeconds"
         :stream-steps="streamSteps"
         :tool-calls="toolCalls"
         :rag-sources="ragSources"
-        :current-step="currentStep"
       />
     </div>
   </div>
@@ -164,8 +162,8 @@ onUnmounted(() => {
   padding: var(--space-4) var(--space-5) var(--space-5);
 }
 
-/* 会话列居中。气泡按 `min(88%, 960px)` 靠左铺时，右侧会空出一大块，
-   而页头与输入区是铺满的 —— 三者列宽不一致就会显得没对齐。 */
+/* 会话列居中，宽度取 --chat-column（与输入区共用同一条列宽）。
+   页头是例外 —— 它贴边，不跟这条列宽对齐（见 AGENTS.md §7.3）。 */
 .message-list > * {
   width: 100%;
   max-width: var(--chat-column);
@@ -208,12 +206,15 @@ onUnmounted(() => {
   color: var(--color-text-muted);
 }
 
+/* 三点占位条：与用户气泡、附件卡片同一个软底色 `--color-bg-subtle`。
+   这里原先用 `--color-bg`，于是同一列里出现两种气泡底色 —— 而白底的对话区要靠
+   软底才和纯文本的回答划清界限（见 AGENTS.md §4）。 */
 .loading-dots {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 10px 16px;
-  background: var(--color-bg);
+  background: var(--color-bg-subtle);
   border-radius: var(--radius-lg);
   border-bottom-left-radius: var(--radius-sm);
 }

@@ -1,11 +1,11 @@
 """「最新消息」栏目（官网资讯同步 + AI 审核发布）。
 
-这一套最容易出的问题是**静默失败**：抓取成功、接口返回 200、页面上却什么都没有。
-实测踩到过三个，都在这份用例里锁住：
+这一套最容易出的问题是静默失败：抓取成功、端点返回 200、页面上却什么都没有。
+下面三条各由一个用例锁住：
 
-1. `LatestNewsSyncOut` 漏了 `from_attributes` -> `/admin/status` 直接 500；
-2. 同一篇文章挂在多个栏目下 -> `source_url` 唯一约束冲突 -> **整个同步全失败**；
-3. `DocumentService.generate_text` 不存在（它是模块级函数）-> 审核永远失败，
+1) 回归绊线：`LatestNewsSyncOut` 漏了 `from_attributes`，`/admin/status` 因此直接 500；
+2) 同一篇文章挂在多个栏目下 -> `source_url` 唯一约束冲突 -> 整个同步全失败；
+3) `DocumentService.generate_text` 不存在（它是模块级函数）-> 审核永远失败，
    消息全部停在待审，而同步本身「成功」。
 
 第 3 条尤其难发现：异常被 `review_pending` 吞掉，日志里只有一行 warning。
@@ -19,7 +19,12 @@ from app.services import latest_news_service as svc
 
 
 def _item(url: str, category: str, title: str = "标题") -> dict:
-    return {"source_url": url, "category": category, "title": title, "published_at": None}
+    return {
+        "source_url": url,
+        "category": category,
+        "title": title,
+        "published_at": None,
+    }
 
 
 class TestCrossCategoryDedup:
@@ -28,7 +33,7 @@ class TestCrossCategoryDedup:
     实测：「信息资源建设指导小组」那一篇同时出现在最新资讯 / 通知公告 /
     讲座信息三个列表里。不去重时同一个 `source_url` 被 `session.add()` 两次，
     commit 撞 `UNIQUE constraint failed: latest_news.source_url`，
-    **一次冲突就让整批消息一条都进不去**。
+    一次冲突就让整批消息一条都进不去。
     """
 
     def test_removes_duplicates_keeping_first(self):
@@ -70,7 +75,7 @@ class TestCrossCategoryDedup:
 
 
 class TestSyncSchema:
-    """`/admin/status` 曾经直接 500。"""
+    """`/admin/status` 读的是 ORM 对象，schema 必须接受它们。"""
 
     def test_sync_out_accepts_orm_objects(self):
         """`from_attributes` 漏了的症状就是这条。
@@ -83,7 +88,11 @@ class TestSyncSchema:
         from app.database.models import LatestNewsSyncRun
         from app.schemas.latest_news import LatestNewsSyncOut
 
-        run = LatestNewsSyncRun(trigger="manual", status="completed", started_at=datetime(2026, 10, 4, 12, 0))
+        run = LatestNewsSyncRun(
+            trigger="manual",
+            status="completed",
+            started_at=datetime(2026, 10, 4, 12, 0),
+        )
         run.id = 7
         run.fetched, run.added = 12, 5
 
@@ -100,7 +109,9 @@ class TestSyncSchema:
         from app.schemas.latest_news import LatestNewsStatsOut
 
         run = LatestNewsSyncRun(
-            trigger="scheduled", status="partial", started_at=datetime(2026, 10, 4, 12, 0)
+            trigger="scheduled",
+            status="partial",
+            started_at=datetime(2026, 10, 4, 12, 0),
         )
         run.id = 9
 
@@ -110,7 +121,7 @@ class TestSyncSchema:
         assert stats.last_sync.trigger == "scheduled"
 
     def test_last_sync_serialises_to_a_nested_object(self):
-        """接口要返回对象而不是字符串 —— 前端按字段读。"""
+        """端点要返回对象而不是字符串 —— 前端按字段读。"""
         from datetime import datetime
 
         from app.database.models import LatestNewsSyncRun
@@ -135,7 +146,7 @@ class TestSyncSchema:
 class TestAiReviewWiring:
     """AI 审核的调用点。
 
-    `generate_text` 是 `document_service` 的**模块级函数**，不是 `DocumentService`
+    `generate_text` 是 `document_service` 的模块级函数，不是 `DocumentService`
     的方法。写成 `DocumentService.generate_text(...)` 会在每次审核时抛
     `AttributeError`，而 `review_pending` 会吞掉它 —— 表现成「同步成功，
     但消息永远停在待审、Agent 检索不到」，日志里只有一行 warning。
@@ -152,7 +163,7 @@ class TestAiReviewWiring:
         )
 
     def test_review_batch_uses_the_module_function(self):
-        """**只看代码，不看注释。**
+        """只看代码，不看注释。
 
         第一版直接对整段源码做子串检查，结果被我自己写在 `_review_batch` docstring 里
         的「不要写成 `DocumentService.generate_text`」那句话绊倒了 —— 断言测到了注释。
@@ -180,7 +191,12 @@ class TestSourceUrlValidation:
         assert svc._official_url("http://library.xujc.com/a/page.htm", "https://library.xujc.com/") is None
 
     def test_rejects_non_article_paths(self):
-        for path in ("/index.html", "/zxzx/list.htm", "/2026/0914/c1/", "/2026/0914/c1/page.html"):
+        for path in (
+            "/index.html",
+            "/zxzx/list.htm",
+            "/2026/0914/c1/",
+            "/2026/0914/c1/page.html",
+        ):
             assert svc._official_url(path, "https://library.xujc.com/") is None, path
 
     def test_strips_fragment(self):
@@ -291,12 +307,12 @@ class TestToolContract:
 
     @staticmethod
     def _tool_code() -> str:
-        """工具函数的源码，**去掉 docstring**。
+        """工具函数的源码，去掉 docstring。
 
         两个坑：
         - 它对模型的说明里正当地提到了「已审核发布」，直接对整段源码做子串检查会
           把说明文字当成代码判；
-        - `@tool` 装饰**异步**函数时函数体在 `.coroutine` 上，`.func` 是 `None`
+        - `@tool` 装饰异步函数时函数体在 `.coroutine` 上，`.func` 是 `None`
           （同步工具才放 `.func`）。取错了会得到 `TypeError: ... got NoneType`。
         """
         from app.tools import latest_news as tool_module

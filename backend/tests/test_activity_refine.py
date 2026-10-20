@@ -1,11 +1,11 @@
 """AI 整理层的测试。
 
-**不调用真实 LLM**：`DocumentService.refine_activity` 在需要时被替换为桩函数。
+不调用真实 LLM：`DocumentService.refine_activity` 在需要时被替换为桩函数。
 
 覆盖三件最容易出错的事：
-1. **依据回填校验** —— AI 编一个日期并顺手编一句依据，必须被抓住；
-2. **字段真的写回** —— 早先 `location` / `organizer` 通过了校验却没写库（真实缺陷）；
-3. **原文永不丢失** —— AI 改写会出错，`content_raw` 是唯一的复核依据。
+1) 依据回填校验 —— AI 编一个日期并顺手编一句依据，必须被抓住；
+2) 每个通过校验的字段都真的写回 —— 依据校验和写库是两步，只过第一步等于没抽到；
+3) 原文永不丢失 —— AI 改写会出错，`content_raw` 是唯一的复核依据。
 """
 
 from __future__ import annotations
@@ -41,10 +41,7 @@ GOOD_REPLY = {
     "notes": "未提及结束时间",
 }
 
-
-# ============================================================
 # 依据回填校验
-# ============================================================
 
 
 class TestEvidenceVerification:
@@ -81,9 +78,7 @@ class TestEvidenceVerification:
         assert svc.verify_evidence(parsed, RAW_ARTICLE)["organizer"] is False
 
 
-# ============================================================
 # 解析模型输出
-# ============================================================
 
 
 class TestResponseParsing:
@@ -104,13 +99,11 @@ class TestResponseParsing:
         assert _parse_activity_response(raw) is None
 
 
-# ============================================================
 # 写回
-# ============================================================
 
 
 class _FakeActivity:
-    """Minimal stand-in so apply_refinement can be tested without a DB."""
+    """最小替身，让 `apply_refinement` 不必连数据库也能被测。"""
 
     def __init__(self, **kw):
         self.id = 1
@@ -137,7 +130,7 @@ class _FakeActivity:
 
 class TestApplyRefinement:
     def test_writes_back_every_extracted_field(self):
-        """**真实回归**：`location` / `organizer` 曾经通过了依据校验却从未写库 ——
+        """回归绊线：`location` / `organizer` 曾经通过了依据校验却从未写库 ——
         而这两个字段正是 AI 抽取的主要目标。
         """
         activity = _FakeActivity()
@@ -224,9 +217,7 @@ class TestDatetimeParsing:
         assert svc._parse_ai_datetime(raw) is None
 
 
-# ============================================================
 # API 权限与端点
-# ============================================================
 
 
 class TestRefineApi:
@@ -262,9 +253,7 @@ class TestRefineApi:
             assert "GET" not in verbs, f"{path} 不应支持 GET"
 
 
-# ============================================================
 # 端到端（打桩 LLM）
-# ============================================================
 
 
 class TestRefinePipeline:

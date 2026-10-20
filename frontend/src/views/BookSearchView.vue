@@ -15,7 +15,7 @@ const page = ref(1)
 const pageSize = 20
 
 /**
- * 「搜过了没有」由 **URL 查询参数**决定，不用本地布尔值。
+ * 「搜过了没有」由 URL 查询参数决定，不用本地布尔值。
  *
  * 用本地布尔值的话：刷新页面回到搜索首页（丢结果）、分享链接对方看到的是空页、
  * 浏览器「后退」退不出结果页。挂在 URL 上这三件事全都自然成立 ——
@@ -52,7 +52,7 @@ onMounted(() => {
   // 前端硬编码的英文分类只命中 22 册种子书，会让「关键词 + 分类」恒为 0 条。
   store.loadCategories()
   applyQuery()
-  // **搜索首页不查数据。** 一进页面就糊上一屏默认结果，用户会把它当成全部馆藏
+  // 搜索首页不查数据。 一进页面就糊上一屏默认结果，用户会把它当成全部馆藏
   if (searched.value) runSearch()
 })
 
@@ -103,7 +103,7 @@ function countOf(c) {
 </script>
 
 <template>
-  <!-- 第一层：搜索首页。**不显示任何书目数据** —— 这里只负责把检索意图问清楚。 -->
+  <!-- 第一层：搜索首页。不显示任何书目数据 —— 这里只负责把检索意图问清楚。 -->
   <div v-if="!searched" class="book-page landing">
     <div class="landing-head">
       <h1 class="landing-title">馆藏检索</h1>
@@ -133,7 +133,7 @@ function countOf(c) {
           v-for="c in landingCategories"
           :key="c.category"
           type="button"
-          class="chip"
+          class="bs-chip"
           @click="pickCategory(c.category)"
         >
           {{ c.category }}
@@ -244,7 +244,7 @@ function countOf(c) {
   gap: var(--space-4);
 }
 
-/* ---------- 搜索首页 ---------- */
+/* 搜索首页 */
 .landing {
   max-width: 640px;
   margin: 0 auto;
@@ -320,7 +320,9 @@ function countOf(c) {
   gap: var(--space-2);
 }
 
-.chip {
+/* 分类快捷入口是「可点击的筛选片」（button + hover 变色 + 计数），
+   与共享的静态圆片 `.chip`（style.css）形状不同，用本页自己的名字。 */
+.bs-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -336,7 +338,7 @@ function countOf(c) {
     color var(--transition-fast);
 }
 
-.chip:hover {
+.bs-chip:hover {
   background: var(--color-primary-light);
   color: var(--color-primary);
 }
@@ -346,11 +348,11 @@ function countOf(c) {
   color: var(--color-text-muted);
 }
 
-.chip:hover .chip-count {
+.bs-chip:hover .chip-count {
   color: var(--color-primary);
 }
 
-/* ---------- 结果层 ---------- */
+/* 结果层 */
 .result-bar {
   display: flex;
   align-items: center;

@@ -1,3 +1,4 @@
+/** 对话正文的 Markdown 渲染：markdown-it 配置、裸 URL 自动链接、流式未闭合块判定。 */
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
 
@@ -28,7 +29,7 @@ const _URL_RE = new RegExp(`https?://${_URL_PATH}`, 'g')
 const _TRAILING_JUNK = /[.,!?;:'")\]}>]+$/
 
 // 已经位于 markdown 链接语法或行内代码里的 URL 一律不改写，链接目标尤其不能碰 ——
-// 曾把 `[t](url)` 改写成 `[t](<url>)`，输出里留下字面量 `[t](`，href 被破坏。
+// 回归绊线：把方括号链接的目标改写成尖括号形式，会在输出里留下半个链接语法，href 被破坏。
 const _SKIP_CONTEXT = /\]\([^)]*$|`[^`]*$/
 
 /**
@@ -60,7 +61,7 @@ export function renderMarkdown(text) {
 
 /**
  * 渲染流式文本，并识别尚未闭合的块。
- * 未闭合的代码围栏（```）整块缓冲，不提前渲染。
+ * 未闭合的代码围栏（三个反引号）整块缓冲，不提前渲染。
  */
 export function renderStreaming(text) {
   if (!text) return { html: '', buffer: '' }

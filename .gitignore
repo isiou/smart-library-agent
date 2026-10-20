@@ -3,6 +3,9 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+# 本机系统临时目录不可用（见 AGENTS.md 7.4），pytest 的 tmp_path 基目录会退到
+# rootdir 下，于是每次跑测试都留下一堆 pytest-of-<user>/ 目录。
+pytest-of-*/
 
 # formatter
 .ruff_cache/

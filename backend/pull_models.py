@@ -1,7 +1,7 @@
 """拉取本系统运行所需的模型。
 
-Ollama 模型走 `ollama pull`；重排模型从 HuggingFace 下载（可用 HF_ENDPOINT 走镜像）。
-嵌入模型始终需要（嵌入始终在本地跑），对话模型只在 LLM_PROVIDER=ollama 时需要。
+Ollama 模型走 `ollama pull`；重排模型从 HuggingFace 下载（`HF_ENDPOINT` 可切到镜像）。
+嵌入模型始终需要（嵌入始终在本地跑），对话模型只在 `LLM_PROVIDER=ollama` 时需要。
 
 用法：
     python pull_models.py                 # 嵌入 + 重排
@@ -23,6 +23,7 @@ from app.config import (
 
 
 def pull_ollama(model: str) -> bool:
+    """拉取一个 Ollama 模型，失败时把原因打到 stderr；返回值表示是否就绪。"""
     print(f"  Pulling {model} ...", end=" ", flush=True)
     try:
         result = subprocess.run(
@@ -33,8 +34,8 @@ def pull_ollama(model: str) -> bool:
             errors="replace",
         )
     except FileNotFoundError:
-        # `ollama` CLI 没装或不在 PATH 上。旧版会在这里抛未捕获的 traceback 崩掉整个
-        # 脚本，连重排那一步都跑不到。
+        # 回归绊线：这里必须自己接住 `ollama` CLI 缺失，未捕获的异常会崩掉整个脚本，
+        # 连重排那一步都跑不到。
         print("FAILED")
         print(
             "    `ollama` CLI not found on PATH. Install Ollama "

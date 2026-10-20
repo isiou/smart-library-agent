@@ -1,11 +1,11 @@
 """虚拟馆员人格层（Tier 1.4）。
 
-人格是**数据**而不是代码：每个预设声明身份、语气、适用服务场景，以及前端映射到头像的
-token。``DEFAULT_PERSONA`` 保持既有的「厦小嘉」定位，保证不回归。
+人格是数据而不是代码：每个预设声明身份、语气、适用服务场景，以及前端映射到头像的
+token。`DEFAULT_PERSONA` 沿用既有的「厦小嘉」定位。
 
-多模态（语音 / 表情）在客户端用 Web Speech API 实现，见
-``frontend/src/composables/useSpeech.js``；本模块只导出能力声明，供前端判断某个人格
-支持哪些模态。
+多模态里的语音（输入 ASR / 播报 TTS）在客户端用 Web Speech API 实现，见
+frontend/src/composables/useSpeech.js；本模块只导出能力声明 `modalities`，供前端
+判断某个人格支持哪些模态。表情没有实现，因此不在能力声明里。
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ class Persona:
 
 
 PERSONAS: dict[str, Persona] = {
-    # 默认人格：与既有 CHAT_SYSTEM_PROMPT 的定位一致，保证不回归
+    # 默认人格：定位与 CHAT_SYSTEM_PROMPT 一致，未选择人格时行为不变
     "xiaojia": Persona(
         key="xiaojia",
         name="厦小嘉",
@@ -119,7 +119,7 @@ def list_personas() -> list[dict]:
 def build_persona_block(persona: Persona) -> str:
     """把人格渲染成提示词块。
 
-    注入在 ``CHAT_SYSTEM_PROMPT`` **之前**，这样基础提示词的硬性规则（接地、引用纪律、
+    注入在 `CHAT_SYSTEM_PROMPT` 之前，这样基础提示词的硬性规则（接地、引用纪律、
     范围）在冲突时仍然优先。
     """
     rules = "\n".join(f"- {r}" for r in persona.style_rules)

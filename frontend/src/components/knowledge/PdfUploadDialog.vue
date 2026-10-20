@@ -76,7 +76,13 @@ function onDrop(e) {
               <span class="file-card-name">{{ file.name }}</span>
               <span class="file-card-size">{{ fileSize }}</span>
             </div>
-            <button class="btn btn-ghost file-card-remove" @click.stop="file = null" title="移除">
+            <button
+              class="btn btn-ghost file-card-remove"
+              type="button"
+              title="移除"
+              aria-label="移除附件"
+              @click.stop="file = null"
+            >
               <AppIcon name="x" :size="14" />
             </button>
           </div>

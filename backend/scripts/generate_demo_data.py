@@ -1,33 +1,29 @@
-"""演示用虚拟读者与其行为数据的**生成函数**。
+"""生成演示用虚拟读者及其行为数据的纯函数。
 
-本模块不再是可执行脚本 —— 播种入口统一是 `scripts/seed_demo.py`，
-它导入这里的生成函数，但自己拥有写库、提交节奏与重置逻辑。
-原先这里还有一套独立的 CLI 与 `--reset`，与 `seed_demo.py --reset` 重复：
-两条重置路径对「哪些行算演示数据」的判断迟早会分叉。
+这里只有生成逻辑，不是可执行脚本 —— 播种入口是 `scripts/seed_demo.py`，
+它导入这些函数，并自己拥有写库、提交节奏与重置逻辑。
+重置路径必须只有一条：两处各自判断「哪些行算演示数据」迟早会分叉。
 
-## 数据真实性边界（重要）
+数据真实性边界：
 
-开放数据里的读者标识是匿名占位值，无法与登录用户关联（实测 JOIN 命中 0 条），
-所以读者侧的数据**无法从开放数据派生**，只能生成。这里产出的是**演示数据**，
-不是真实读者行为，页面上必须如实标注。
+- 开放数据里的读者标识是匿名占位值，无法与登录用户关联（实测 JOIN 命中 0 条），
+  所以读者侧数据无法从开放数据派生，只能生成。这里产出的是演示数据，
+  不是真实读者行为，页面上必须如实标注。
 
-## 可移除性
+可移除性：
 
-所有虚拟用户的用户名以 ``demo_`` 开头。`seed_demo.py --reset` 会删除全部
-``demo_`` 用户，其借阅/偏好/推荐/记忆记录通过外键级联一并清除，**不触碰**
-真实的馆藏目录、学者档案与空间数据。
+- 所有虚拟用户的用户名以 `demo_` 开头。`seed_demo.py --reset` 删除全部 `demo_` 用户，
+  其借阅、偏好、推荐、记忆记录通过外键级联一并清除，不触碰真实的馆藏目录、
+  学者档案与空间数据。
 
-## 为什么要造「模式」而不是纯随机
+造「模式」而不是纯随机的理由：
 
-纯随机的借阅记录里没有任何可分析的东西，画像功能会显得毫无价值。因此每个虚拟
-读者被赋予：
+- 主修方向：60–75% 的借阅集中在 2–3 个中图法大类，其余分散。
+- 时段偏好：早、午、晚三种作息，影响借阅时间戳。
+- 兴趣漂移：后 1/3 的记录会向另一个方向偏移。
 
-* **主修方向**（60–75% 的借阅集中在 2–3 个中图法大类，其余分散）
-* **时段偏好**（早/午/晚三种作息，影响借阅时间戳）
-* **兴趣漂移**（后 1/3 的记录里会向另一个方向偏移）
-
-这样「AI 阅读画像」才有真实的模式可发现 —— 也才能诚实地演示它到底能做
-什么、不能做什么。
+纯随机的借阅记录里没有任何可分析的东西，画像功能会显得毫无价值；
+有上述模式，「AI 阅读画像」才有东西可发现，也才能诚实演示它能做什么、不能做什么。
 """
 
 from __future__ import annotations
@@ -58,12 +54,14 @@ TIME_PATTERNS = {
 
 GRADES = ["大一", "大二", "大三", "大四", "研一", "研二", "研三"]
 
-STATUS_WEIGHTS = [("returned", 82), ("borrowed", 10), ("returned_late", 6), ("overdue", 2)]
+STATUS_WEIGHTS = [
+    ("returned", 82),
+    ("borrowed", 10),
+    ("returned_late", 6),
+    ("overdue", 2),
+]
 
-
-# ============================================================
 # 参考数据：全部读自真实库，不硬编码
-# ============================================================
 
 
 def load_reference(db) -> tuple[list[str], dict[str, list[dict]]]:
@@ -111,9 +109,7 @@ def pick_time(rng: random.Random, pattern: str, day: date) -> datetime:
     return datetime(day.year, day.month, day.day, hour, rng.randint(0, 59))
 
 
-# ============================================================
 # 生成
-# ============================================================
 
 
 def make_users(rng: random.Random, count: int, departments: list[str]) -> list[dict]:
@@ -146,7 +142,8 @@ def make_profile(rng: random.Random, users: list[dict], pools: dict[str, list[di
     for user in users:
         primary = rng.sample(classes, k=rng.choice([1, 2, 2, 3]))
         secondary = rng.sample(
-            [c for c in classes if c not in primary], k=min(3, len(classes) - len(primary))
+            [c for c in classes if c not in primary],
+            k=min(3, len(classes) - len(primary)),
         )
         drift = rng.choice([c for c in classes if c not in primary] or classes)
         user["persona"] = {
@@ -159,7 +156,11 @@ def make_profile(rng: random.Random, users: list[dict], pools: dict[str, list[di
 
 
 def make_borrowings(
-    rng: random.Random, user: dict, count: int, today: date, pools: dict[str, list[dict]]
+    rng: random.Random,
+    user: dict,
+    count: int,
+    today: date,
+    pools: dict[str, list[dict]],
 ) -> list[dict]:
     """构造有规律可循的借阅记录：学科侧重、时间习惯、兴趣漂移。"""
     persona = user["persona"]
@@ -181,7 +182,10 @@ def make_borrowings(
             continue
         book = rng.choice(pool)
         day_offset = int(span_days * (1 - ratio)) + rng.randint(-25, 25)
-        day = max(today - timedelta(days=span_days), today - timedelta(days=max(day_offset, 0)))
+        day = max(
+            today - timedelta(days=span_days),
+            today - timedelta(days=max(day_offset, 0)),
+        )
         # 跳过寒暑假，让分布看起来像真实的学期日历。
         if day.month in (2, 8) and rng.random() < 0.75:
             day = day.replace(month=3 if day.month == 2 else 9, day=min(day.day, 28))
@@ -219,7 +223,7 @@ def make_borrowings(
 def derive_tags(borrowings: list[dict], rng: random.Random) -> list[dict]:
     """偏好标签由借阅记录本身推导。
 
-    借阅这一半走**与运行时重建同一条推导**（`tags_from_category_counts`），
+    借阅这一半走与运行时重建同一条推导（`tags_from_category_counts`），
     否则播种出来的标签和用户点「根据借阅数据重新生成」得到的标签形态会分叉。
     另外两条 `chat` 标签是为了让演示画像不至于全是分类号，仅演示数据需要。
     """

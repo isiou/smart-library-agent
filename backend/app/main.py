@@ -1,6 +1,7 @@
 """FastAPI 应用装配：lifespan 初始化与关闭、后台任务登记、路由与 CORS 注册。"""
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -31,6 +32,28 @@ from app.routers import (
 
 
 _background_tasks: set[asyncio.Task] = set()
+
+logger = logging.getLogger(__name__)
+
+
+def _cors_policy(raw: str) -> dict:
+    """由 `CORS_ORIGINS` 推出中间件参数。
+
+    通配来源与 `allow_credentials` 不能并存：浏览器会直接拒绝「`*` + 允许凭据」的
+    响应，跨域请求全部失败，而报错只出现在浏览器控制台里。本项目的认证是
+    Authorization 头里的 Bearer 令牌，不依赖 Cookie，所以通配时关掉凭据
+    不损失任何功能，也不会把带凭据的跨域请求变成可被任意站点发起的。
+    """
+    origins = [item.strip() for item in raw.split(",") if item.strip()]
+    wildcard = "*" in origins
+    if wildcard:
+        logger.warning("CORS_ORIGINS 含 * —— 已关闭 allow_credentials")
+    return {
+        "allow_origins": origins,
+        "allow_credentials": not wildcard,
+        "allow_methods": ["*"],
+        "allow_headers": ["*"],
+    }
 
 
 def track_background_task(coro) -> None:
@@ -80,8 +103,8 @@ async def lifespan(app: FastAPI):
     if _background_tasks:
         await asyncio.gather(*_background_tasks, return_exceptions=True)
 
-    # 也要关掉 Agent 的 checkpoint 连接。AgentService.shutdown() 早就存在，
-    # 但一直没有调用方，于是 aiosqlite 句柄（连同它的 WAL）会一直开到进程退出。
+    # Agent 的 checkpoint 连接必须在这里关掉：否则 aiosqlite 句柄（连同它的 WAL）
+    # 会一直开到进程退出。
     await AgentService.shutdown()
     # ChromaDB 是同步 API，关闭动作不能跑在事件循环上。
     await asyncio.to_thread(close_chromadb)
@@ -90,13 +113,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="AI Library System", version="0.1.0", lifespan=lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[o.strip() for o in CORS_ORIGINS.split(",") if o.strip()],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(CORSMiddleware, **_cors_policy(CORS_ORIGINS))
 
 app.include_router(health.router)
 app.include_router(auth.router)

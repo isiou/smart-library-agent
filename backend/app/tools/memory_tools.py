@@ -1,13 +1,10 @@
-"""Long-term memory tools.
+"""长期记忆工具。
 
-These tools previously returned success strings without writing anything — the
-actual persistence happened through a hardcoded name list in ``routers/chat.py``
-that intercepted tool calls. Any other caller (or a different executor) silently
-lost the data. They now write through to the database themselves.
+记忆工具自己落库：没有任何调用方按工具名拦截再代写，因此换一条调用路径也不会
+静默丢数据。
 
-``get_my_preferences`` was removed: ``AgentService._build_user_context`` already
-injects the same reader profile automatically, and the system prompt explicitly
-told the model not to call it.
+这里没有读取偏好的工具 —— `AgentService._build_user_context` 已经把同一份读者画像
+自动注入每轮对话，模型再调一次只是多一轮检索。
 """
 
 from __future__ import annotations
@@ -77,8 +74,8 @@ async def log_recommendation_feedback(book_title: str, interested: bool = True) 
     if matched:
         return f"已记录反馈: 对《{book_title}》{status}"
 
-    # No matching RecommendationRecord (feedback can arrive long after the
-    # recommendation) — a standalone record was written, so it is still persisted.
+    # 没有匹配到 `RecommendationRecord`（反馈可能在推荐之后很久才到来）：
+    # 这条已经单独落库，所以反馈照样被记录。
     return f"已记录反馈: 对《{book_title}》{status}（未匹配到历史推荐记录，已单独存档）"
 
 

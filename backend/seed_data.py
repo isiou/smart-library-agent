@@ -30,11 +30,11 @@ from app.utils.auth import get_password_hash
 
 # 种子书的中图法类号。
 #
-# 种子书原本没有编号，演示时全部显示 `N/A`，于是「按索书号查书」这条链路在
-# **示例数据**上走不通 —— 只有导入的 45 万册才有编号。
+# 种子书没有编号时全部显示 `N/A`，「按索书号查书」这条链路在示例数据上就走不通，
+# 只有导入的馆藏才有编号。
 #
-# 为什么不按 `category` 派生：种子书的分类是英文 demo 标签（`fiction` / `science`），
-# 粒度远粗于中图法。一对多映射会产出**看似合理但错误**的号 —— 红楼梦被归到 I267
+# 不按 `category` 派生：种子书的分类是英文 demo 标签（`fiction` / `science`），
+# 粒度远粗于中图法。一对多映射会产出看似合理但错误的号 —— 红楼梦被归到 I267
 # （散文）而不是 I242.4（章回小说），懂图书馆的人一眼能看出。所以逐本精确指定。
 CLCN_BY_TITLE = {
     "三体": "I247.55",
@@ -65,7 +65,7 @@ CLCN_BY_TITLE = {
 def assign_book_identifiers(books) -> None:
     """给每本种子书配索书号与书目记录号。
 
-    ``marc_no`` 必须唯一（该列带唯一索引），所以记录号取 ``books`` 里的位置，而不是
+    `marc_no` 必须唯一（该列带唯一索引），所以记录号取 `books` 里的位置，而不是
     由类号派生 —— 否则两本小说会撞上同一个生成的号。
     """
     for index, book in enumerate(books, start=1):
@@ -133,7 +133,8 @@ async def seed():
             print(f"数据库已有 {count} 册图书，跳过播种。")
             return
 
-        # --- 架位 ---
+        # 架位
+
         locations = [
             Location(floor=1, section="A", shelf="A-01", description="文学小说类"),
             Location(floor=1, section="A", shelf="A-02", description="文学散文类"),
@@ -147,7 +148,8 @@ async def seed():
         session.add_all(locations)
         await session.flush()
 
-        # --- 图书 ---
+        # 图书
+
         books = [
             Book(
                 title="三体",
@@ -372,10 +374,12 @@ async def seed():
         ]
         session.add_all(books)
 
-        # --- 索书号 / 书目记录号 ---
+        # 索书号 / 书目记录号
+
         assign_book_identifiers(books)
 
-        # --- 规章制度 ---
+        # 规章制度
+
         regulations = [
             Regulation(
                 title="图书馆借阅规则",
@@ -522,7 +526,8 @@ async def seed():
         ]
         session.add_all(regulations)
 
-        # --- 知识条目 ---
+        # 知识条目
+
         knowledge_entries = [
             KnowledgeEntry(
                 title="关于流通日常业务（一）",
@@ -754,7 +759,8 @@ async def seed():
 
         await session.flush()
 
-        # --- 借阅记录（student1 = users[1]，student2 = users[2]）---
+        # 借阅记录（student1 = users[1]，student2 = users[2]）
+
         borrowing_records = [
             BorrowingRecord(
                 user_id=users[1].id,  # student1 张三
@@ -815,7 +821,8 @@ async def seed():
         ]
         session.add_all(borrowing_records)
 
-        # --- 偏好标签（由借阅与对话习得）---
+        # 偏好标签（由借阅与对话习得）
+
         preference_tags = [
             UserPreferenceTag(user_id=users[1].id, tag="科幻", weight=5, source="borrowing"),
             UserPreferenceTag(user_id=users[1].id, tag="算法", weight=4, source="borrowing"),
@@ -831,7 +838,8 @@ async def seed():
         ]
         session.add_all(preference_tags)
 
-        # --- 推荐记录 ---
+        # 推荐记录
+
         recommendation_records = [
             RecommendationRecord(
                 user_id=users[1].id,

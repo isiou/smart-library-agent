@@ -17,9 +17,9 @@ const APP_NAME = 'AI 图书馆智能系统'
 
 const routes = [
   {
-    // 登录实际走 `/chat?login=1`（LoginModal 由查询参数拉起），所以这条记录
-    // 到不了任何页面。保留它是因为曾经的深链 `/login` 已被文档提及，
-    // 直接删掉会让老链接落到 catch-all 上——行为一样，但少了一层说明。
+    // 登录实际走 `/chat?login=1`（`LoginModal` 由查询参数拉起），所以这条记录
+    // 到不了任何页面。保留它是因为深链 `/login` 已被文档提及：删掉它老链接会落到
+    // catch-all 上，行为一样，但少了一层说明。
     path: '/login',
     name: 'login',
     redirect: '/chat',
@@ -82,14 +82,14 @@ const routes = [
     component: () => import('../views/AdminDashboard.vue'),
     meta: { requiresAuth: true, requiresAdmin: true, title: '管理仪表盘' },
   },
-  // ---- Tier 1.2 学习社群 / 兴趣图谱 ----
+  // Tier 1.2 学习社群 / 兴趣图谱
   {
     path: '/community',
     name: 'community',
     component: () => import('../views/CommunityView.vue'),
     meta: { requiresAuth: true, title: '学习社群' },
   },
-  // ---- Tier 2.5 特藏数字人文（阅读面向所有读者，包括游客） ----
+  // Tier 2.5 特藏数字人文（阅读面向所有读者，包括游客）
   // 学者档案做成独立路由而不是抽展：可以收藏、可以分享链接，
   // 也给「论文列表 + 关系 + 同机构学人」并排展示留出空间。
   {
@@ -104,21 +104,21 @@ const routes = [
     component: () => import('../views/SpecialCollectionView.vue'),
     meta: { title: '特藏数字人文' },
   },
-  // ---- Tier 2.7 馆藏管理智能体（管理员） ----
+  // Tier 2.7 馆藏管理智能体（管理员）
   {
     path: '/insights',
     name: 'insights',
     component: () => import('../views/InsightsView.vue'),
     meta: { requiresAuth: true, requiresAdmin: true, title: '馆藏分析' },
   },
-  // ---- 空间维度（大赛四大维度之一；阅读面向所有登录读者） ----
+  // 空间维度（大赛四大维度之一；阅读面向所有登录读者）
   {
     path: '/space',
     name: 'space',
     component: () => import('../views/SpaceView.vue'),
     meta: { requiresAuth: true, title: '空间使用' },
   },
-  // ---- 活动中心（学生可读、管理员可改，所以不加 requiresAdmin） ----
+  // 活动中心（学生可读、管理员可改，所以不加 requiresAdmin）
   {
     path: '/activities',
     name: 'activities',

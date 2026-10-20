@@ -1,6 +1,6 @@
 """演示数据语料的构造逻辑。
 
-只测**纯函数**（fixture -> 行数据的转换），不碰数据库 ——
+只测纯函数（fixture -> 行数据的转换），不碰数据库 ——
 真的去跑 `seed_demo.py` 会修改开发者的库，那是集成验证该做的事，
 不该混进单元测试。完整的「填充 -> 幂等 -> 重置」循环由
 `scripts/verify_demo_seed.py` 负责。
@@ -96,7 +96,7 @@ class TestBuildSpecialRows:
 
 class TestBuildTriples:
     def test_triples_only_use_relations_present_in_the_fixture(self, fixture):
-        """**不能凭空造关系。**
+        """不能凭空造关系。
 
         为了让图谱好看而编一条「A 位于 B」，等于把整个「可溯源」的设计作废。
         所以每条三元组都必须能在 fixture 的 relations 里找到出处。
@@ -149,15 +149,13 @@ class TestCommunityThemes:
         assert len(names) == len(set(names))
 
 
-# ---------------------------------------------------------------------------
 # 人工整理语料（带引用）
-# ---------------------------------------------------------------------------
 
 
 class TestCuratedCorpus:
     """人工语料的完整性。
 
-    它和 Wikidata 语料**分开存放**是有原因的：`demo_sources.json` 由抓取脚本
+    它和 Wikidata 语料分开存放是有原因的：`demo_sources.json` 由抓取脚本
     重新生成，人工内容混进去的话下次重跑就丢了。这里顺带把「两份不能混」锁住。
     """
 
@@ -176,7 +174,7 @@ class TestCuratedCorpus:
             assert entry.get("source_url"), f"{entry['key']} 没有来源链接"
 
     def test_evidence_matches_the_body(self):
-        """**每条依据都必须逐字出现在正文里。**
+        """每条依据都必须逐字出现在正文里。
 
         这是自校验：保证「引用」与「正文」两份数据彼此一致。实际写这份语料时
         就有一条 fact 的依据放错了条目，是这条检查抓出来的。
@@ -222,7 +220,7 @@ class TestCuratedCorpus:
             seed_demo.CURATED = original
 
     def test_validator_rejects_a_fabricated_evidence(self):
-        """**这是负向用例**：编一条正文里没有的依据，校验必须报出来。
+        """这是负向用例：编一条正文里没有的依据，校验必须报出来。
 
         没有它的话，上面那条 `test_evidence_matches_the_body` 可能只是永远通过。
         """

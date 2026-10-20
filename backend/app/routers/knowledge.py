@@ -35,16 +35,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
 
 
-# ============================================================
 # 条目增删改查
-# ============================================================
 
 
 @router.get("")
 async def list_entries(
     # 必须有上界：否则 `size=-1` 会以 `LIMIT -1` 传到 SQLAlchemy，而 SQLite 把
     # 它当成「不限量」，整张表连同每行的 PDF/公众号全文 `content` 一起返回。
-    # 同类端点早已加上界，这里曾经没有。
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=100),
     q: str = "",
@@ -108,8 +105,7 @@ async def create_entry(
         content=body.content,
         category=body.category,
         source=body.source,
-        # 建条目时就把向量格式写清楚，后续重建索引不必猜
-        # （这里创建的条目曾经默认 0 = 旧的分块格式）。
+        # 建条目时就把向量格式写清楚，后续重建索引不必猜版本。
         vectorization_version=VECTORIZATION_VERSION_CURRENT,
     )
     session.add(entry)
@@ -117,7 +113,7 @@ async def create_entry(
     await session.refresh(entry)
 
     try:
-        written = await asyncio.to_thread(_vectorize_entry, entry)
+        written, _ = await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
         # 条目建好了，索引没建成。如实报告，不能在没有向量的情况下报
         # is_vectorized=True。
@@ -161,7 +157,7 @@ async def update_entry(
     try:
         # replace_entry_vectors 先算嵌入再删旧向量，所以这里失败时原有向量分毫未动，
         # 不会出现「条目从检索中消失，而 API 返回 200」。
-        written = await asyncio.to_thread(_vectorize_entry, entry)
+        written, _ = await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
         entry.is_vectorized = False
         await session.commit()
@@ -199,9 +195,7 @@ async def delete_entry(
     return {"deleted": True, "deleted_vectors": deleted_vectors}
 
 
-# ============================================================
-# PDF 上传 —— 统一流水线
-# ============================================================
+# PDF 上传与统一流水线
 
 
 @router.post("/upload-pdf")
@@ -215,7 +209,7 @@ async def upload_pdf(
 ):
     """上传 PDF 并转入后台处理。
 
-    ``refine_provider`` 默认取服务端的 ``REFINE_PROVIDER``；DeepSeek API key 只从
+    `refine_provider` 默认取服务端的 `REFINE_PROVIDER`；DeepSeek API key 只从
     环境变量读，绝不从请求里取。
     """
     # --- 校验 ---
@@ -249,9 +243,9 @@ async def upload_pdf(
         await f.write(content)
 
     # --- 建占位条目 + 启动后台任务 ---
-    # 从这里开始，任何失败都要同时清理保存的文件与占位行。此前两者都不清理：
-    # 在上面这次写入与任务启动之间出错，会漏下已上传的文件，并留下一条永远
-    # status='processing' 的行 —— 客户端拿不到 entry_id，也就永远查不到它。
+    # 从这里开始，任何失败都要同时清理保存的文件与占位行：漏掉任一项，要么是已
+    # 上传的文件留在磁盘上，要么是留下一条永远 `status='processing'` 的行 —— 客户
+    # 端拿不到 entry_id，也就永远查不到它。
     from app.main import track_background_task
 
     title = raw_name.replace(".pdf", "")
@@ -316,9 +310,7 @@ async def get_pdf_status(
     }
 
 
-# ============================================================
-# 后台 PDF 处理 —— 统一的五步流水线
-# ============================================================
+# 后台 PDF 处理与五步流水线
 
 
 async def _process_pdf_task(
@@ -331,12 +323,22 @@ async def _process_pdf_task(
 ):
     """统一的 PDF 流水线：提取 → 清洗 → 整理 → 解析 → 嵌入。
 
-    不分块，每条知识条目对应一个向量。失败时把占位条目标为 status="failed"。
+    不分块，每条知识条目对应一个向量。失败或被取消时把占位条目标为
+    `status="failed"`，绝不留在 `processing`。
     """
     from app.database.models import KnowledgeEntry
     from app.database.session import async_session as bg_session_factory
 
     refine_provider = refine_provider or REFINE_PROVIDER
+
+    async def _mark_failed() -> None:
+        async with bg_session_factory() as bg_session:
+            result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
+            placeholder = result.scalar_one_or_none()
+            if placeholder:
+                placeholder.status = "failed"
+                placeholder.content = "处理失败：请重新上传或联系管理员检查日志。"
+                await bg_session.commit()
 
     try:
         # 步骤 1：从 PDF 提取文本
@@ -409,10 +411,9 @@ async def _process_pdf_task(
 
         # 步骤 5：先把所有行写完，再在没有打开事务的情况下嵌入。
         #
-        # 这个循环曾经在同一个打开的写事务里交替 flush 和嵌入，于是 SQLite 写锁被
-        # 跨在每一次 Ollama 往返上：一个产出 N 条目的 PDF 会把锁按住 N 次网络调用，
-        # 任何并发写入（例如另一个用户发一条对话消息）都报 "database is locked" ——
-        # 实测约 5.5 秒，已经超过默认的 5 秒 busy timeout。
+        # 回归绊线：写事务里不得夹着嵌入调用。SQLite 写锁一旦被跨在每一次 Ollama
+        # 往返上，一个产出 N 条目的 PDF 就会把锁按住 N 次网络调用，任何并发写入
+        # （例如另一个用户发一条对话消息）都会报 database is locked。
         targets: list[tuple[int, str, str]] = []
         async with bg_session_factory() as bg_session:
             result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
@@ -479,26 +480,24 @@ async def _process_pdf_task(
             embedded,
         )
 
+    except asyncio.CancelledError:
+        # 关闭进程会取消后台任务，而 CancelledError 不是 Exception：不单独接住的话
+        # 占位条目永远停在 processing，管理页面上留下一条转不完的僵尸行。
+        logger.warning("PDF processing cancelled for entry %s", entry_id)
+        with contextlib.suppress(Exception):
+            await _mark_failed()
+        raise
     except Exception:
         logger.exception("PDF processing failed for entry %s", entry_id)
-        async with bg_session_factory() as bg_session:
-            result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
-            placeholder = result.scalar_one_or_none()
-            if placeholder:
-                placeholder.status = "failed"
-                placeholder.content = "处理失败：请重新上传或联系管理员检查日志。"
-                await bg_session.commit()
+        with contextlib.suppress(Exception):
+            await _mark_failed()
     finally:
         # 清理已上传的文件
-        import contextlib
-
         with contextlib.suppress(OSError):
             os.remove(file_path)
 
 
-# ============================================================
 # 公众号导入
-# ============================================================
 
 
 @router.post("/import-wechat")
@@ -536,9 +535,9 @@ async def import_wechat(
     await session.refresh(entry)
 
     try:
-        # 先嵌入再报成功。此前是先提交行、嵌入不设保护，于是嵌入失败会返回 500，
-        # 而条目仍留在知识库列表里、永远没有索引。
-        written = await asyncio.to_thread(_vectorize_entry, entry)
+        # 先嵌入再报成功：嵌入失败时条目仍会留在知识库列表里，必须同时把它标成
+        # 未向量化，否则用户看到的是一条永远检索不到却没有异常说明的记录。
+        written, _ = await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
         entry.is_vectorized = False
         await session.commit()
@@ -558,9 +557,7 @@ async def import_wechat(
     return KnowledgeEntryResponse.model_validate(entry)
 
 
-# ============================================================
 # 重建索引端点
-# ============================================================
 
 
 @router.post("/{entry_id}/reindex")
@@ -575,7 +572,7 @@ async def reindex_entry(
         raise HTTPException(status_code=404, detail="Entry not found")
 
     try:
-        written = await asyncio.to_thread(_vectorize_entry, entry)
+        written, _ = await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
         entry.is_vectorized = False
         await session.commit()
@@ -599,10 +596,10 @@ async def reindex_all(
 ):
     """重建整个知识 collection。
 
-    每条都走 ``replace_entry_vectors``，它**先算嵌入再删该条目的旧向量**。集合不再
-    在开头被清空，所以嵌入后端故障时既不会毁掉整个索引，也不可能照样返回 200。
+    每条都走 `replace_entry_vectors`，它先算嵌入再删该条目的旧向量。集合不在开头
+    被清空，所以嵌入后端故障时既不会毁掉整个索引，也不可能照样返回 200。
 
-    一条都索引不了时返回非 2xx；部分成功返回 200，但带上明确的 ``failed`` 计数与逐条
+    一条都索引不了时返回非 2xx；部分成功返回 200，但带上明确的 `failed` 计数与逐条
     错误，调用方不会把它误当成一次干净的重建。
     """
     result = await session.execute(select(KnowledgeEntry))
@@ -614,7 +611,7 @@ async def reindex_all(
 
     for entry in entries:
         try:
-            written = await asyncio.to_thread(_vectorize_entry, entry, upgrade=upgrade)
+            written, version = await asyncio.to_thread(_vectorize_entry, entry, upgrade=upgrade)
         except Exception as e:
             errors.append({"entry_id": entry.id, "error": str(e)})
             continue
@@ -623,6 +620,9 @@ async def reindex_all(
             entry.is_vectorized = False
             continue
         entry.is_vectorized = True
+        # 版本号在事件循环线程上回写：`_vectorize_entry` 在工作线程里跑，
+        # 而 `entry` 是绑在这个会话上的 ORM 对象。
+        entry.vectorization_version = version
         indexed += 1
 
     await session.commit()
@@ -646,27 +646,29 @@ async def reindex_all(
     }
 
 
-# ============================================================
-# 内部：向量化单条条目（新旧两种格式）
-# ============================================================
+# 向量化单条条目（新旧两种格式）
 
 
-def _vectorize_entry(entry: KnowledgeEntry, *, upgrade: bool = False) -> int:
-    """（重新）索引一条条目，返回写入的向量数。
+def _vectorize_entry(entry: KnowledgeEntry, *, upgrade: bool = False) -> tuple[int, int]:
+    """（重新）索引一条条目，返回 (写入的向量数, 该行应记的版本号)。
 
-    无可索引内容（正文为空）时返回 0，调用方才能把「跳过」与「已索引」分开 ——
-    而不是两者都报成功：旧版本返回 None，于是每个调用方都无条件把
-    ``is_vectorized`` 置为 True。
+    只读 `entry` 上已经加载好的标量字段，绝不改动它：调用方用 `asyncio.to_thread`
+    把这里放到工作线程上，而 ORM 对象绑在会话上、不是线程安全的 —— 在工作线程里
+    改一个可能已过期的对象，轻则更新丢失，重则触发又一次取数。版本回写由调用方
+    在事件循环线程上完成。
 
-    ``upgrade=True`` 强制使用当前的单向量格式并记到条目上；版本号在这里写入
-    （不是由调用方事后补写），这样一行永远不会声称自己是它并非的格式。
+    无可索引内容（正文为空）时向量必须返回 0，调用方才能把「跳过」与「已索引」
+    分开；返回 None 会让每个调用方都无条件把 `is_vectorized` 置为 True。
 
-    嵌入发生在 :meth:`RAGService.replace_entry_vectors` 内部，它先算嵌入再删除，
+    嵌入发生在 `RAGService.replace_entry_vectors` 内部，它先算嵌入再删除旧向量，
     因此失败时旧索引保持完整。
     """
-    version = VECTORIZATION_VERSION_CURRENT if upgrade else getattr(entry, "vectorization_version", 0)
     # 版本 0 的行存的是遗留的分块向量；版本 1 及以上是每条一个向量。
+    version = entry.vectorization_version or 0
     chunked = version < VECTORIZATION_VERSION_CURRENT
+    if upgrade:
+        version = VECTORIZATION_VERSION_CURRENT
+        chunked = False
 
     written = RAGService.replace_entry_vectors(
         entry_id=entry.id,
@@ -677,7 +679,4 @@ def _vectorize_entry(entry: KnowledgeEntry, *, upgrade: bool = False) -> int:
         collection_name="knowledge_entries",
         chunked=chunked,
     )
-
-    if written and upgrade:
-        entry.vectorization_version = VECTORIZATION_VERSION_CURRENT
-    return written
+    return written, (version if written else entry.vectorization_version or 0)

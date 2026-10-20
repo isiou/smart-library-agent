@@ -1,7 +1,7 @@
 /**
- * 登录接口。
+ * 登录端点。
  *
- * 后端用 `OAuth2PasswordRequestForm`，即 **multipart/form-data 而不是 JSON** ——
+ * 后端用 `OAuth2PasswordRequestForm`，即 multipart/form-data 而不是 JSON ——
  * 改成 JSON 会在后端得到 422，而界面上只会看到一句看不懂的校验错误。
  */
 import client from './client'

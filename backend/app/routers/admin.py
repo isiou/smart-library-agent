@@ -1,6 +1,6 @@
 """管理端接口：统计概览、图书 / 用户 / 借阅管理。
 
-`/api/v1/admin` 下的**每个端点都要求管理员**（`Depends(require_admin)`，
+`/api/v1/admin` 下的每个端点都要求管理员（`Depends(require_admin)`，
 检查 `user.role == "admin"`）。这里的操作直接改动业务数据，其中重置密码与
 还书带有不可撤销的副作用，逐条写在各自的 docstring 里。
 """
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 
-# ==================== 统计概览 ====================
+# 统计概览
 
 
 @router.get("/stats")
@@ -66,7 +66,7 @@ async def get_stats(session: AsyncSession = Depends(get_session), _admin=Depends
     }
 
 
-# ==================== 图书管理 ====================
+# 图书管理
 
 
 @router.get("/books", response_model=list[BookAdminResponse])
@@ -113,9 +113,9 @@ async def update_book(
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
-    # exclude_none：显式传 JSON null 曾经被照写下去，触发 NOT NULL 的
+    # exclude_none：显式传 JSON null 若被照写下去，会触发 NOT NULL 的
     # IntegrityError（500）或响应校验错误。把 null 当作「保持原值」，
-    # 与 regulations.py / knowledge.py 既有的 `if body.x is not None` 写法一致。
+    # 与 regulations.py / knowledge.py 的 `if body.x is not None` 写法一致。
     for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
         setattr(book, k, v)
     await session.commit()
@@ -155,7 +155,7 @@ async def delete_book(
     return {"deleted": True}
 
 
-# ==================== 用户管理 ====================
+# 用户管理
 
 
 @router.get("/users", response_model=list[UserAdminResponse])
@@ -212,7 +212,7 @@ async def update_user(
 ):
     """更新用户资料与角色，不存在时 404。需管理员。
 
-    未提交或为 null 的字段保持原值；这里**不能改密码**，改密码走
+    未提交或为 null 的字段保持原值；这里不能改密码，改密码走
     `POST /admin/users/{id}/reset-password`。
     """
     result = await session.execute(select(User).where(User.id == user_id))
@@ -235,7 +235,7 @@ async def reset_user_password(
 ):
     """重置指定用户的登录密码，不存在时 404。需管理员。
 
-    **副作用**：覆盖 `password_hash`，该用户原密码立即失效（不校验原密码，也不
+    副作用：覆盖 `password_hash`，该用户原密码立即失效（不校验原密码，也不
     使已签发的 token 失效）。
     """
     result = await session.execute(select(User).where(User.id == user_id))
@@ -247,7 +247,7 @@ async def reset_user_password(
     return {"status": "password_reset"}
 
 
-# ==================== 借阅管理 ====================
+# 借阅管理
 
 
 @router.get("/borrowing", response_model=list[BorrowingAdminResponse])
@@ -297,7 +297,7 @@ async def return_book(
 ):
     """办理还书，记录不存在时 404、已归还时 400。需管理员。
 
-    **副作用**：写 `returned_at`，状态改为 `returned` 或 `returned_late`
+    副作用：写 `returned_at`，状态改为 `returned` 或 `returned_late`
     （按东八区当天与应还日期比较）；该书没有其他在借记录时把 `Book.status`
     置回 `available`。
     """
@@ -318,8 +318,8 @@ async def return_book(
     else:
         record.status = "returned"
 
-    # 同时把书释放出来。此前没有任何地方重置 Book.status，已归还的书会永远停在
-    # "borrowed"，`GET /books/{id}` 也就一直报它不可借。
+    # 同时把书释放出来：不重置 `Book.status` 时，已归还的书会永远停在 borrowed，
+    # `GET /books/{id}` 也就一直报它不可借。
     book = (await session.execute(select(Book).where(Book.id == record.book_id))).scalar_one_or_none()
     if book is not None:
         # 只有当这本书没有别的在借记录时才清空。
@@ -336,4 +336,8 @@ async def return_book(
             book.status = "available"
 
     await session.commit()
-    return {"status": record.status, "record_id": record_id, "book_status": book.status if book else None}
+    return {
+        "status": record.status,
+        "record_id": record_id,
+        "book_status": book.status if book else None,
+    }

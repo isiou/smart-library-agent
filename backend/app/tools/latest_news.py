@@ -1,3 +1,5 @@
+"""最新消息工具：检索官网已发布的最新资讯、通知公告与讲座信息。"""
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -30,8 +32,8 @@ async def search_latest_news(query: str, category: str = "") -> str:
         words = [w.strip("，。？?！!、：:；;（）()\"'") for w in normalized.split()]
         words = [w for w in words if len(w) >= 2]
         if words:
-            # SQLite LIKE is case-insensitive for ASCII; OR keeps phrase search useful
-            # without loading the collection into Python.
+            # SQLite 的 LIKE 对 ASCII 大小写不敏感；用 OR 组合各词，既能按短语检索，
+            # 又不必把整张表读进 Python。
             terms = [
                 or_(LatestNews.title.ilike(f"%{w}%"), LatestNews.summary.ilike(f"%{w}%")) for w in words[:5]
             ]
@@ -42,7 +44,7 @@ async def search_latest_news(query: str, category: str = "") -> str:
             )
         ).all()
         if not rows and words:
-            # Broad discovery and date-like questions may not match a title keyword.
+            # 笼统的「最近有什么」与问日期的说法常常一个题名关键词都不命中。
             fallback = select(LatestNews).where(LatestNews.status == "published")
             if category:
                 fallback = fallback.where(LatestNews.category == category)

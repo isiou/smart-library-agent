@@ -1,12 +1,10 @@
-"""Book identifier lookup tests (marc_no / call_no).
+"""图书编号检索的测试（`marc_no` / `call_no`）。
 
-Regression guard for a real defect: after the open-data import populated `marc_no`
-(453,233 rows) and `call_no` (453,138 rows), the tools still claimed those
-identifiers only existed in online mode, ignored the parameters, and fell back to a
-fuzzy title match.
+回归绊线：开放数据导入把 `marc_no`（453,233 行）与 `call_no`（453,138 行）填上之后，
+工具仍宣称这两个编号只有在线模式才有，直接把参数忽略掉退回书名模糊匹配。
+现在的约束是 `db` 与 `online` 两种模式下它们都必须生效。
 
-These tests create their own book so they pass whether or not `lib-data` has been
-imported.
+用例自建测试用书，因此导没导过 `lib-data` 都能通过。
 """
 
 import pytest
@@ -20,7 +18,7 @@ from app.tools.book_search import search_books
 from app.tools.common import format_location, identifier_conditions
 
 
-# Values chosen to be unmistakable and not collide with real catalog data.
+# 取值刻意到一眼可辨，且不会和真实书目数据撞上。
 TEST_MARC = "TESTMARC0000000000000000000000FF"
 TEST_CALL = "ZZ999.99/TTEST"
 TEST_TITLE = "测试用书：标识符检索验证"
@@ -28,7 +26,7 @@ TEST_TITLE = "测试用书：标识符检索验证"
 
 @pytest.fixture
 async def sample_book():
-    """Insert a book with known identifiers, then remove it."""
+    """插入一本编号已知的书，用完删掉。"""
     async with async_session() as session:
         await session.execute(delete(Book).where(Book.marc_no == TEST_MARC))
         await session.commit()
@@ -133,8 +131,8 @@ class TestSearchBooksByIdentifier:
 
 
 class TestMultiKeywordSearch:
-    """The tool prompts tell the model to space-separate punctuation; the tools must
-    actually split those terms instead of passing one literal ``%a b%`` LIKE."""
+    """工具提示词让模型用空格分隔关键词，工具就必须真的把这些词拆开，
+    而不是整串塞进一个 `'%a b%'` 的 LIKE 条件。"""
 
     async def test_search_books_matches_terms_across_title_and_author(self, sample_book):
         result = await search_books.ainvoke({"query": "测试用书 测试作者"})
@@ -150,9 +148,8 @@ class TestMultiKeywordSearch:
 
 
 class TestShelfAddressFallback:
-    """The imported catalog has no Location rows, but Chinese libraries shelve by
-    call number — so the call number *is* the shelf address. Returning "位置未录入"
-    for 453k records would make get_book_location useless for every real holding."""
+    """导入的馆藏没有 `Location` 行，但中文图书馆按索书号排架 —— 索书号就是架位。
+    对 45 万册都回一句「位置未录入」，`get_book_location` 对真实馆藏就毫无用处。"""
 
     def test_call_no_used_when_no_location(self):
         assert format_location(None, "I247.5/628.99") == "按索书号 I247.5/628.99 排架"
@@ -180,22 +177,21 @@ class TestShelfAddressFallback:
     async def test_location_output_includes_call_no(self, sample_book):
         result = await get_book_location.ainvoke({"call_no": TEST_CALL})
         assert TEST_CALL in result
-        # Imported books have no Location row; the tool must still give an address.
+        # 导入的书目没有 Location 行，工具仍要给出一个地址。
         assert "位置信息未录入" not in result
 
     async def test_location_output_includes_status(self, sample_book):
-        """The docstring promises 借阅状态; the output must actually carry it."""
+        """docstring 承诺了「借阅状态」，输出就必须真的带上它。"""
         result = await get_book_location.ainvoke({"call_no": TEST_CALL})
         assert "状态" in result
         assert "可借" in result
 
 
 class TestHttpBookRoutes:
-    """The **HTTP** routes are a separate code path from the tools.
+    """HTTP 路由与工具是两条独立的代码路径，必须一起改。
 
-    A re-check caught this: after call-number lookup was added to the `search_books`
-    tool, the web UI still returned 0 hits for a call number, because
-    `routers/books.py` only matched title/author/ISBN. The agent and the UI must agree.
+    回归绊线：`search_books` 工具补上索书号检索之后，网页端仍按索书号搜出 0 条，
+    因为 `routers/books.py` 只匹配书名/作者/ISBN。现在的约束是 Agent 与 UI 结果一致。
     """
 
     def test_search_finds_by_call_no(self, client, sample_book):

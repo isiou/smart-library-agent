@@ -1,10 +1,10 @@
 """公众号 Provider 工厂。
 
 与 `app/services/search/` 同构：由 `WECHAT_SYNC_PROVIDER` 选择实现，
-未配置凭据时降级到 `none` 并给出**可操作的**提示，绝不抛异常。
+未配置凭据时降级到 `none` 并给出可操作的提示，绝不抛异常。
 
-    WECHAT_SYNC_PROVIDER=api    # 微信官方 API（需 WECHAT_APPID / WECHAT_SECRET）
-    WECHAT_SYNC_PROVIDER=none   # 默认。此时「批量导入链接」仍然可用
+  - `WECHAT_SYNC_PROVIDER=api`：微信官方 API，需 `WECHAT_APPID` / `WECHAT_SECRET`
+  - `WECHAT_SYNC_PROVIDER=none`：默认，此时「批量导入链接」仍然可用
 
 默认是 `none` 而不是 `api`：没有凭据时选 `api` 只会得到一个必然失败的路径，
 而 `none` 会明确告诉管理员「去配凭据，或者用批量粘贴」—— 后者零凭据可用。
@@ -51,7 +51,7 @@ _PROVIDERS: dict[str, type[WechatProvider]] = {
 def get_provider() -> WechatProvider:
     """返回当前配置的 Provider。
 
-    所请求的 Provider 缺凭据时退回 ``none``，调用方因此总能拿到一个能自我解释的对象，
+    所请求的 Provider 缺凭据时退回 `none`，调用方因此总能拿到一个能自我解释的对象，
     而不是在 import 时吃到异常。
     """
     cls = _PROVIDERS.get((WECHAT_SYNC_PROVIDER or "none").strip().lower(), _NullProvider)

@@ -1,17 +1,14 @@
 """阅读推广智能体工具（Tier 1.1）。
 
-A tool wrapper around :mod:`app.services.promotion_service`, so the chat agent can
-generate 书评 / 荐书文案 / 读书会策划 on request.
+`app.services.promotion_service` 的工具包装，让对话智能体按需生成书评、荐书文案与
+读书会策划。
 
-Design notes:
-  * It opens its **own** DB session (``async_session``) rather than taking one from the
-    request. Tools run inside the agent's task graph, which is not guaranteed to share
-    the router's session, and reaching for a request-scoped session from here caused
-    cross-task surprises in the memory tools historically.
-  * The result is persisted, but there is no promotion-history endpoint/page. The tool
-    therefore returns the generated **content** to the model: otherwise the user only
-    sees a short confirmation and the article is never displayed. The prompt tells the
-    model to present the returned text in full.
+两条约束：
+
+1) 工具自己开 `async_session`，不取请求作用域的会话。工具跑在智能体的任务图里，
+   不保证与某个路由的会话同处一个任务，跨任务共用会话会带来状态意外。
+2) 生成结果会落库，但没有推广历史端点或页面，所以工具必须把正文返回给模型；
+   只回一句确认的话，用户永远看不到这篇文章。提示词要求模型完整呈现返回正文。
 """
 
 from __future__ import annotations

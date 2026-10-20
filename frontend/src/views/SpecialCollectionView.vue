@@ -3,14 +3,16 @@
  * 特藏数字人文（Tier 2.5）
  *
  * 赛题方向「（三）2 数字人文与特藏活化」。三个能力：
- *   1. 特藏整理与检索（结构化 + 语义）
- *   2. 知识图谱可视化（力导向图，可点边查看原文依据）
- *   3. AI 辅助虚拟策展（生成展线，可沿动线浏览）
+ *   1) 特藏整理与检索（结构化 + 语义）
+ *   2) 知识图谱可视化（力导向图，可点边查看原文依据）
+ *   3) AI 辅助虚拟策展（生成展线，可沿动线浏览）
  *
  * 图谱由 GraphCanvas / Cytoscape 渲染；本页面负责资源检索、管理与功能间联动。
  */
 import { computed, nextTick, onMounted, ref } from 'vue'
 import * as api from '../api/specialCollection'
+import { extractErrorMessage } from '../api/client'
+import { useAsyncGuard } from '../composables/useAsyncGuard'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import AppIcon from '../components/common/AppIcon.vue'
@@ -22,8 +24,6 @@ const auth = useAuthStore()
 const router = useRouter()
 
 const tab = ref('items')
-const loading = ref(false)
-const error = ref('')
 
 const types = ref([])
 const items = ref([])
@@ -102,32 +102,24 @@ function colorOf(kind) {
   return TYPE_COLORS[kind] || '#6b7280'
 }
 
-async function guard(fn) {
-  loading.value = true
-  error.value = ''
-  try {
-    return await fn()
-  } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '操作失败'
-    return null
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, error, run } = useAsyncGuard('操作失败')
 
 async function loadTypes() {
-  const data = await guard(() => api.listTypes())
+  const data = await run(() => api.listTypes())
   if (Array.isArray(data)) types.value = data
 }
 
+/** 列表会被翻页与改筛选连续重发，慢响应不能把新页覆盖回旧页。 */
 async function loadItems() {
-  const data = await guard(() =>
-    api.searchItems({
-      q: keyword.value,
-      collection_type: typeFilter.value,
-      page: page.value,
-      size: size.value,
-    }),
+  const data = await run(
+    () =>
+      api.searchItems({
+        q: keyword.value,
+        collection_type: typeFilter.value,
+        page: page.value,
+        size: size.value,
+      }),
+    { latest: true },
   )
   if (data) {
     items.value = data.items || []
@@ -168,7 +160,7 @@ function startCreateResource() {
 }
 
 async function startEditResource(item) {
-  const fullItem = await guard(() => api.getItem(item.id))
+  const fullItem = await run(() => api.getItem(item.id))
   if (!fullItem) return
   editingItemId.value = item.id
   resourceForm.value = {
@@ -219,7 +211,7 @@ async function saveResource() {
     await loadItems()
     await loadGraphStats()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '保存资源失败'
+    error.value = extractErrorMessage(e, '保存资源失败')
   } finally {
     savingItem.value = false
   }
@@ -234,7 +226,7 @@ async function extractResource(item) {
     await loadItems()
     await loadGraphStats()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '关系抽取失败'
+    error.value = extractErrorMessage(e, '关系抽取失败')
   } finally {
     extractingItemId.value = null
   }
@@ -249,7 +241,7 @@ async function removeResource(item) {
     await loadItems()
     await loadGraphStats()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '删除资源失败'
+    error.value = extractErrorMessage(e, '删除资源失败')
   }
 }
 
@@ -262,7 +254,7 @@ function openTab(name) {
 
 async function runSemantic() {
   if (!semanticQuery.value.trim()) return
-  const data = await guard(() => api.semanticSearch(semanticQuery.value.trim(), 8))
+  const data = await run(() => api.semanticSearch(semanticQuery.value.trim(), 8))
   if (data) semanticHits.value = data.items || []
 }
 
@@ -271,7 +263,7 @@ async function loadGraph() {
   if (typeFilter.value) params.collection_type = typeFilter.value
   if (predicateFilter.value) params.predicate = predicateFilter.value
   if (subjectFilter.value.trim()) params.subject = subjectFilter.value.trim()
-  const data = await guard(() => api.getGraph(params))
+  const data = await run(() => api.getGraph(params))
   if (data) {
     graph.value = data
   }
@@ -289,12 +281,12 @@ function clearSubject() {
 }
 
 async function loadGraphStats() {
-  const data = await guard(() => api.getGraphStats())
+  const data = await run(() => api.getGraphStats())
   if (data) graphStats.value = data
 }
 
 async function loadExhibitions() {
-  const data = await guard(() => api.listExhibitions())
+  const data = await run(() => api.listExhibitions())
   if (Array.isArray(data)) exhibitions.value = data
 }
 
@@ -320,12 +312,12 @@ function openStopInGraph(stop) {
 }
 
 async function openExhibition(id) {
-  const data = await guard(() => api.getExhibition(id))
+  const data = await run(() => api.getExhibition(id))
   if (data) activeExhibition.value = data
 }
 
 async function makeExhibition() {
-  const data = await guard(() =>
+  const data = await run(() =>
     api.createExhibition({ theme: curationTheme.value, collection_type: curationType.value || null }),
   )
   if (data) {
@@ -350,24 +342,24 @@ async function reindexAll() {
     await loadItems()
     await loadGraphStats()
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '建立索引失败'
+    error.value = extractErrorMessage(e, '建立索引失败')
   } finally {
     reindexing.value = false
   }
 }
 
 async function rebuildAll() {
-  await guard(() => api.rebuildGraph(typeFilter.value))
+  await run(() => api.rebuildGraph(typeFilter.value))
   await loadGraph()
   await loadGraphStats()
 }
 
-// ---------------- 详情与图谱联动 ----------------
+// 详情与图谱联动
 
 /**
  * 打开条目详情。
  *
- * 学人档案走**独立页面**：它有论文列表、关系、同机构学人三块内容，
+ * 学人档案走独立页面：它有论文列表、关系、同机构学人三块内容，
  * 挤在抽展的窄栏里读起来很累，而独立页面还能收藏、能分享链接。
  * 其他特藏内容量小，抽展就够了。
  */
@@ -412,12 +404,12 @@ function closeDetail() {
 
 /** 从详情跳到图谱并聚焦该实体（图谱节点 id 形如 `person:林鹏`）。 */
 function focusInGraph(nodeId) {
-  // **必须先关掉抽展**：它是 `position: fixed; inset: 0; z-index: 60`，
+  // 必须先关掉抽展：它是 `position: fixed; inset: 0; z-index: 60`，
   // 不关就整个盖住图谱 —— 用户点了按钮只看到抽展还在，会以为按钮没反应。
   detailItemId.value = null
   focusNodeId.value = ''
   tab.value = 'graph'
-  // 值必须**每次都变**，否则连续聚焦同一个实体会因为值相同而不触发子组件的 watcher。
+  // 值必须每次都变，否则连续聚焦同一个实体会因为值相同而不触发子组件的 watcher。
   // 先置空再赋值（用 nextTick 保证中间态被观察到），这样重复点击也有反馈。
   nextTick(() => {
     focusNodeId.value = nodeId
@@ -463,9 +455,9 @@ onMounted(async () => {
           >
         </div>
         <!--
-          建立索引是**整个特藏页**的管理操作，所以放在页头而不是某个 tab 的筛选栏里。
-          早先它只出现在「知识图谱」tab —— 而「未索引」标签是在「特藏资源」tab 的卡片上，
-          于是问题出现在一个地方、按钮在另一个地方，用户根本找不到。
+          建立索引是整个特藏页的管理操作，所以放在页头而不是某个 tab 的筛选栏里。
+          回归绊线：它曾在「知识图谱」tab，而「未索引」标签在「特藏资源」tab 的卡片上，
+          问题出现在一个地方、按钮在另一个地方，用户找不到。
           入口必须和它要解决的问题放在一起。
         -->
         <div v-if="auth.isAdmin" class="admin-actions">
@@ -491,7 +483,7 @@ onMounted(async () => {
       <button :class="{ active: tab === 'curation' }" @click="openTab('curation')">AI 虚拟策展</button>
     </nav>
 
-    <!-- ---------------- 特藏资源 ---------------- -->
+    <!-- 特藏资源 -->
     <section v-if="tab === 'items'" class="panel">
       <div class="filters">
         <input v-model="keyword" placeholder="按题名 / 责任者 / 年代检索" @keyup.enter="applyFilters" />
@@ -514,7 +506,9 @@ onMounted(async () => {
       <div v-if="semanticHits.length" class="semantic-hits">
         <h4>语义检索结果</h4>
         <div v-for="hit in semanticHits" :key="hit.item_id" class="hit">
-          <span class="badge">{{ categoryLabel(hit.collection_type) || '特藏资料' }}</span>
+          <span class="badge badge-solid scv-badge">{{
+            categoryLabel(hit.collection_type) || '特藏资料'
+          }}</span>
           <strong>{{ hit.title }}</strong>
           <span v-if="hit.score != null" class="score">相似度 {{ hit.score }}</span>
           <p>{{ hit.snippet }}</p>
@@ -534,7 +528,7 @@ onMounted(async () => {
           title="点击查看完整档案"
           @click="openDetail(item)"
         >
-          <span class="badge" :style="{ background: colorOf(item.collection_type) }">
+          <span class="badge badge-solid scv-badge" :style="{ background: colorOf(item.collection_type) }">
             {{ item.collection_type_label }}
           </span>
           <h3>{{ item.title }}</h3>
@@ -667,7 +661,7 @@ onMounted(async () => {
       </div>
     </section>
 
-    <!-- ---------------- 知识图谱 ---------------- -->
+    <!-- 知识图谱 -->
     <section v-if="tab === 'graph'" class="panel">
       <div class="filters">
         <select v-model="typeFilter" @change="loadGraph">
@@ -712,7 +706,7 @@ onMounted(async () => {
         有数据时的整个分支放在 <template v-else> 里。
 
         早先这里是「entry 一个 v-if、GraphCanvas 一个 v-else」，中间插进 entry 之后，
-        **GraphCanvas 的 v-else 配对到了 entry 上**：有数据时 entry 显示、画布被隐藏，
+        GraphCanvas 的 v-else 配对到了 entry 上：有数据时 entry 显示、画布被隐藏，
         没数据时反而画布渲染。条件整个反了，而构建与 SSR 都发现不了。
         用显式的 <template v-else> 包住整段，后续再往里插东西也不会悄悄偷走配对。
       -->
@@ -748,7 +742,7 @@ onMounted(async () => {
 
     <ItemDetailDrawer :item-id="detailItemId" @close="closeDetail" @focus-in-graph="focusInGraph" />
 
-    <!-- ---------------- 虚拟策展 ---------------- -->
+    <!-- 虚拟策展 -->
     <section v-if="tab === 'curation'" class="panel">
       <div class="filters">
         <input v-model="curationTheme" placeholder="策展主题（可留空，由 AI 从藏品中提炼）" />
@@ -787,7 +781,7 @@ onMounted(async () => {
           <ol class="stops">
             <li v-for="stop in activeExhibition.stops" :key="stop.order">
               <div class="stop-head">
-                <span class="badge">{{ stop.collection_type_label || '特藏' }}</span>
+                <span class="badge badge-solid scv-badge">{{ stop.collection_type_label || '特藏' }}</span>
                 <strong>{{ stop.title || stop.item_title }}</strong>
               </div>
               <p class="muted small">
@@ -855,25 +849,7 @@ onMounted(async () => {
   color: var(--color-primary);
   font-size: var(--text-lg);
 }
-.tabs {
-  display: flex;
-  gap: var(--space-2);
-  border-bottom: 1px solid var(--color-border);
-  margin-bottom: var(--space-4);
-}
-.tabs button {
-  background: none;
-  border: none;
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-  color: var(--color-text-muted);
-  border-bottom: 2px solid transparent;
-}
-.tabs button.active {
-  color: var(--color-primary);
-  border-bottom-color: var(--color-primary);
-  font-weight: 600;
-}
+/* 页签的容器与按钮都走共享的 `.tabs`（style.css），本页无需覆盖任何一项。 */
 .filters,
 .semantic {
   display: flex;
@@ -972,7 +948,7 @@ select {
     align-items: flex-start;
   }
 }
-/* ---- 图谱入口：给读者一个明确的起点 ---- */
+/* 图谱入口：给读者一个明确的起点 */
 .entry {
   display: flex;
   align-items: center;
@@ -1016,7 +992,7 @@ select {
   opacity: 0.72;
 }
 
-/* ---- 分页：869 页必须能跳 ---- */
+/* 分页：869 页必须能跳 */
 .pager {
   display: flex;
   align-items: center;
@@ -1048,7 +1024,7 @@ select {
   font-size: 12.5px;
 }
 
-/* ---- 学人卡片：把论文数与单位提出来 ---- */
+/* 学人卡片：把论文数与单位提出来 */
 .highlights {
   display: flex;
   gap: var(--space-2);
@@ -1155,13 +1131,10 @@ select {
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
-.badge {
-  display: inline-block;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
+/* 特藏标签的默认底色。形状走共享的 `.badge badge-solid`（style.css），
+   有色的那几处由内联 style 覆盖本条。 */
+.scv-badge {
   background: #6b7280;
-  color: #fff;
-  font-size: var(--text-xs);
 }
 .tag {
   font-size: var(--text-xs);
@@ -1170,6 +1143,7 @@ select {
   border-radius: var(--radius-sm);
   padding: 1px var(--space-2);
 }
+
 .tag.warn {
   color: #b45309;
   border-color: #f59e0b;
@@ -1253,9 +1227,9 @@ select {
 .alert {
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
+  background: var(--color-error-bg);
+  border: 1px solid var(--color-error);
+  color: var(--color-error);
   margin-bottom: var(--space-4);
 }
 .pager {

@@ -33,6 +33,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def get_password_hash(password: str) -> str:
+    """生成 bcrypt 哈希；超过 `MAX_PASSWORD_BYTES` 的输入直接抛 `ValueError`。"""
     raw = password.encode("utf-8")
     if len(raw) > MAX_PASSWORD_BYTES:
         raise ValueError(
@@ -43,6 +44,7 @@ def get_password_hash(password: str) -> str:
 
 
 def create_access_token(data: dict):
+    """按配置的有效期签发访问令牌。"""
     to_encode = data.copy()
     expire = datetime.now(UTC) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode.update({"exp": expire})
@@ -51,6 +53,7 @@ def create_access_token(data: dict):
 
 
 def _credentials_exception() -> HTTPException:
+    """401 的统一出口。"""
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -59,7 +62,7 @@ def _credentials_exception() -> HTTPException:
 
 
 def _decode_username(token: str) -> str:
-    """取出并校验 ``sub`` 声明；不可用时抛 401。"""
+    """取出并校验 `sub` 声明；不可用时抛 401。"""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError as e:
@@ -71,6 +74,7 @@ def _decode_username(token: str) -> str:
 
 
 async def get_current_user(token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_session)):
+    """必需登录的用户依赖。"""
     username = _decode_username(token)
     result = await session.execute(select(User).where(User.username == username))
     user = result.scalar_one_or_none()
@@ -85,9 +89,9 @@ async def get_optional_user(
 ) -> User | None:
     """解析调用方，只有「凭据缺失」才算游客。
 
-    凭据存在但无效或过期一律 401，不能降级为游客：静默降级曾让端点（尤其是对话）
-    返回 200 却丢弃用户的全部操作，用户既收不到重新登录的提示，也发现不了
-    自己聊了半天什么都没保存。
+    凭据存在但无效或过期一律 401，不能降级为游客。
+    回归绊线：静默降级会让端点（尤其是对话）返回 200 却丢弃用户的全部操作，
+    用户既收不到重新登录的提示，也发现不了自己聊了半天什么都没保存。
     """
     if token is None:
         return None
@@ -107,3 +111,12 @@ async def require_admin(current_user: User = Depends(get_current_user)):
             detail="Admin privileges required",
         )
     return current_user
+
+
+def is_admin(user) -> bool:
+    """判断传入主体是否管理员，供「同一端点对管理员多给一些数据」的场合使用。
+
+    接受 None 与非 User：`get_optional_user` 的游客也要能用同一个判断，两个页面
+    据此决定草稿与未发布内容可见不可见。要求必须登录的端点仍走 `require_admin`。
+    """
+    return getattr(user, "role", "") == "admin"

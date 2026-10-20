@@ -14,10 +14,10 @@ class SourcesCollector:
     工具只能向模型返回字符串，没有别的通道把结构化引用（条目 id、标题、分数）
     交回 HTTP 处理器；因此由处理器把一个收集器放进 ContextVar，检索工具往里追加。
 
-    为什么能跨 Agent 的任务边界生效：``contextvars`` 会被**复制**进子任务，而副本
-    持有的是同一批对象的**引用**。所以在 Agent 任务里改收集器，创建它的处理器能看到；
-    反过来，给 ContextVar 本身重新赋值是看不到的。
-    （``current_user_id`` 走同一条传播路径，只是方向相反。）
+    能跨 Agent 任务边界生效的原因：`contextvars` 会被复制进子任务，而副本持有的是
+    同一批对象的引用。所以在 Agent 任务里改收集器，创建它的处理器能看到；反过来，
+    给 ContextVar 本身重新赋值是看不到的。
+    （`current_user_id` 走同一条传播路径，只是方向相反。）
     """
 
     __slots__ = ("_items", "_seen")

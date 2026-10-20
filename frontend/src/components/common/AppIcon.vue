@@ -1,11 +1,11 @@
 <script setup>
 /**
- * 图标集：一条 `v-if / v-else-if` 链，**没有兜底分支**。
+ * 图标集：一条 `v-if / v-else-if` 链，没有兜底分支。
  *
  * 这个名字不存在就什么都不渲染 —— 页面不报错，只是那块空白。所以
- * 1. 新增图标名必须同时加分支，否则写的人只会看到「没画出来」；
- * 2. `ALIASES` 只覆盖下面列出的几个历史改名，**不是通用的别名保护**；
- * 3. 开发期对未实现的名字打一条 console.warn，生产环境行为不变（仍然什么都不渲染）。
+ * 1) 新增图标名必须同时加分支，否则写的人只会看到「没画出来」；
+ * 2) `ALIASES` 只覆盖下面列出的几个历史改名，不是通用的别名保护；
+ * 3) 开发期对未实现的名字打一条 console.warn，生产环境行为不变（仍然什么都不渲染）。
  */
 import { computed } from 'vue'
 
@@ -51,6 +51,9 @@ const ICON_NAMES = new Set([
   'external-link',
   'target',
   'info',
+  'mic',
+  'volume-2',
+  'stop',
 ])
 
 // 同一个名字只提示一次，否则每次重算都会刷屏
@@ -505,6 +508,52 @@ const resolved = computed(() => {
     <circle cx="12" cy="12" r="9" />
     <path d="M12 11v5" />
     <path d="M12 7.6h.01" />
+  </svg>
+
+  <svg
+    v-else-if="resolved === 'mic'"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <rect x="9" y="2" width="6" height="11" rx="3" />
+    <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+    <line x1="12" y1="18" x2="12" y2="22" />
+    <line x1="8" y1="22" x2="16" y2="22" />
+  </svg>
+
+  <svg
+    v-else-if="resolved === 'volume-2'"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+  </svg>
+  <svg
+    v-else-if="resolved === 'stop'"
+    :width="size"
+    :height="size"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />
   </svg>
 </template>
 

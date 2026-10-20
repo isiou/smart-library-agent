@@ -6,6 +6,8 @@
 图谱全量视图仅管理员可见，因为其中包含其他读者的院系与兴趣标签。
 """
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,7 +38,7 @@ async def my_matches(
 ):
     """学习伙伴撮合：与我兴趣最接近的读者 + 我可能加入的社群。
 
-    ``embedded`` 为 false 表示嵌入服务不可用，此时匹配退化为标签重叠度，
+    `embedded` 为 false 表示嵌入服务不可用，此时匹配退化为标签重叠度，
     结果仍是可用的，但精度较低。
     """
     limit = max(1, min(limit, 20))
@@ -87,7 +89,10 @@ async def interest_graph(
     """
     profiles = await igs.build_profiles(session)
     communities = igs.build_communities(profiles)
-    return InterestGraphOut(**igs.build_graph(profiles, communities))
+    # build_graph 要为每一对读者算一次余弦，是 O(读者数²) 的纯 Python 计算；
+    # 留在事件循环上会让整个进程停摆，与访问 ChromaDB 同一条规则。
+    graph = await asyncio.to_thread(igs.build_graph, profiles, communities)
+    return InterestGraphOut(**graph)
 
 
 @router.post("/recompute")
@@ -97,7 +102,7 @@ async def recompute(
 ):
     """重新计算兴趣图谱与社群（清理旧的社群分组）。
 
-    社群是**派生数据**：每次分析都从标签与借阅记录重新聚类，而不是累积历史分组，
+    社群是派生数据：每次分析都从标签与借阅记录重新聚类，而不是累积历史分组，
     否则读者兴趣变化后旧分组会一直残留。
     """
     from sqlalchemy import delete

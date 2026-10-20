@@ -1,4 +1,4 @@
-"""Feedback matching and tool-registry drift guards."""
+"""反馈书名匹配的测试，以及工具注册表与提示词、前端的防漂移守卫。"""
 
 import pytest
 
@@ -52,10 +52,10 @@ class TestNormalizeRecommendedBooks:
 
 class TestToolRegistry:
     def test_registers_the_expected_tool_set(self):
-        """Guards against drift between the registry, the prompt and the frontend.
+        """守住注册表、提示词、前端三份清单的一致性。
 
-        If a tool is added/removed/renamed, the system prompt's tool list and
-        frontend ToolCallCard metadata must change too.
+        工具新增/删除/改名时，系统提示词的工具清单与前端 `toolMeta.js` 的
+        `TOOL_META` 必须一起改；这个集合一变，此处即失败。
         """
         from app.tools.registry import ToolRegistry
 
@@ -88,7 +88,7 @@ class TestToolRegistry:
         }
 
     def test_every_registered_tool_is_documented_in_the_prompt(self):
-        """A tool the model is never told about will simply never be called."""
+        """模型从没被告知存在的工具，就永远不会被调用。"""
         from app.prompts.chat_prompt import TOOL_GUIDANCE
         from app.tools.registry import ToolRegistry
 
@@ -97,7 +97,7 @@ class TestToolRegistry:
         assert not undocumented, f"tools missing from TOOL_GUIDANCE: {undocumented}"
 
     def test_every_registered_tool_appears_in_the_quick_reference(self, quick_reference_section):
-        """The scenario table is what the model scans; body-only mentions are not enough."""
+        """模型按「场景 → 工具速查」表选工具，只写进正文别处不算数。"""
         from app.prompts.chat_prompt import TOOL_GUIDANCE
         from app.tools.registry import ToolRegistry
 
@@ -130,7 +130,7 @@ class TestToolRegistry:
             assert tool.description.strip(), f"{tool.name} has no description"
 
     def test_merged_rag_tool_accepts_scope(self):
-        """search_knowledge_base absorbed query_regulations via a scope argument."""
+        """`query_regulations` 已被并入 `search_knowledge_base`，靠 `scope` 参数区分范围。"""
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()

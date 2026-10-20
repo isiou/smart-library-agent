@@ -4,7 +4,7 @@
 「环境异常」验证页挡住（HTTP 200，内容是验证页），而 `scrape_wechat_url` 能正常
 取到 4,103 字正文。因此这条链路必须被测试护住，否则后续重构可能悄悄把它弄坏。
 
-测试全部离线：拒绝路径在任何网络请求和数据库写入**之前**就返回，因此不依赖
+测试全部离线：拒绝路径在任何网络请求和数据库写入之前就返回，因此不依赖
 网络、不依赖 Ollama，也不写库。正向路径（真实抓取 + 向量化）不适合放进离线测试套件。
 """
 
@@ -14,9 +14,7 @@ import pytest
 from app.services.document_service import DocumentService
 
 
-# ============================================================
 # validate_wechat_url —— SSRF 防护
-# ============================================================
 
 
 class TestValidateWechatUrl:
@@ -39,7 +37,7 @@ class TestValidateWechatUrl:
             "http://127.0.0.1/admin",
             "http://localhost/secret",
             "http://0.0.0.0:8000/",
-            "http://169.254.169.254/latest/meta-data/",  # cloud metadata
+            "http://169.254.169.254/latest/meta-data/",  # 云实例元数据
             "http://10.0.0.5/internal",
             "http://192.168.1.1/router",
             "http://172.16.0.1/",
@@ -79,9 +77,7 @@ class TestValidateWechatUrl:
         )
 
 
-# ============================================================
 # scrape_wechat_url —— 验证页拦截
-# ============================================================
 
 # 微信对非浏览器请求返回的验证页（真实抓到的形态：HTTP 200）。
 _CAPTCHA_WALL = (
@@ -103,7 +99,7 @@ _REAL_ARTICLE = (
 
 @pytest.fixture
 def mock_wechat(monkeypatch):
-    """Serve a canned HTML body for any outbound ``httpx.Client`` request."""
+    """给任何外发的 `httpx.Client` 请求返回一份预先准备好的 HTML 正文。"""
 
     def install(html: str, status: int = 200):
         real_client = httpx.Client
@@ -171,13 +167,13 @@ class TestScrapeWechatUrl:
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/redirect")
 
     def test_redirect_with_a_target_is_not_followed(self, monkeypatch):
-        """**带 Location 的重定向**才是真正危险的那种，必须单独覆盖。
+        """带 Location 的重定向才是真正危险的那种，必须单独覆盖。
 
-        上面那个用例返回的是**没有 Location 的 302** —— httpx 无法跟随一个没有目标的
+        上面那个用例返回的是没有 Location 的 302 —— httpx 无法跟随一个没有目标的
         重定向，所以 `follow_redirects` 设成 True 或 False 结果都一样，
         真正拦住它的是后面的状态码判断。
 
-        后果是：那个用例**无论 `follow_redirects=False` 在不在都会通过**，
+        后果是：那个用例无论 `follow_redirects=False` 在不在都会通过，
         于是这道防线实际上没有测试覆盖。把设置改成 `True` 后，
         `http://169.254.169.254/`（云元数据）这类目标会被真实请求到，而测试抓不到。
         变异测试发现过这一点。
@@ -192,7 +188,10 @@ class TestScrapeWechatUrl:
             seen.append(str(request.url))
             if str(request.url) == "https://mp.weixin.qq.com/s/redirect":
                 return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest/"})
-            return httpx.Response(200, text="<html><body><div id='js_content'>内网内容</div></body></html>")
+            return httpx.Response(
+                200,
+                text="<html><body><div id='js_content'>内网内容</div></body></html>",
+            )
 
         real_client = httpx.Client
 
@@ -212,7 +211,7 @@ class TestScrapeWechatUrl:
         with pytest.raises(ValueError, match="不允许重定向"):
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/redirect")
 
-        # 最有力的断言：内网地址**一次都没有被请求过**。
+        # 最有力的断言：内网地址一次都没有被请求过。
         # 只看是否抛异常会漏掉「先跟随、再因为别的原因报错」这种情形。
         assert not any("169.254.169.254" in url for url in seen), f"重定向目标被真实请求了：{seen}"
 
@@ -236,9 +235,7 @@ class TestScrapeWechatUrl:
         assert called["n"] == 0, "对 SSRF 目标不应发起任何请求"
 
 
-# ============================================================
 # HTTP 端点 —— 鉴权与错误码
-# ============================================================
 
 
 class _FakeAdmin:
@@ -249,10 +246,9 @@ class _FakeAdmin:
 
 @pytest.fixture
 def admin_client(client):
-    """``client`` with ``require_admin`` satisfied, so endpoint logic can be tested.
+    """在 `client` 上把 `require_admin` 满足掉，端点逻辑本身因此可测。
 
-    No seeded credentials are needed, and the override is always removed so it
-    cannot leak into other tests.
+    不需要预置凭据；这个 override 一定会被摘掉，不会串到别的用例。
     """
     from app.main import app
     from app.utils.auth import require_admin

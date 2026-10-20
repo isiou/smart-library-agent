@@ -16,7 +16,12 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.prompts import CHAT_SYSTEM_PROMPT, TOOL_GUIDANCE
-from app.prompts.persona import DEFAULT_PERSONA, PERSONAS, build_persona_block, get_persona
+from app.prompts.persona import (
+    DEFAULT_PERSONA,
+    PERSONAS,
+    build_persona_block,
+    get_persona,
+)
 from app.services.checkpoint_service import CheckpointService
 from app.services.lifecycle_service import build_lifecycle_block, stage_for_user
 from app.services.llm_factory import LLMService, build_chat_model
@@ -58,7 +63,7 @@ def _is_personalization_query(content: str) -> bool:
 
 
 def _extract_text(chunk: Any) -> str:
-    """只从流式分片里取出**回答**文本。
+    """只从流式分片里取出回答文本，不含思考内容。
 
     DeepSeek 的思考内容放在 `additional_kwargs["reasoning_content"]`，绝不能进入
     用户可见的回答；`output_version` 不同时 `content` 也可能是内容块列表，所以只挑
@@ -81,7 +86,7 @@ def _extract_text(chunk: Any) -> str:
 
 
 def _extract_reasoning(chunk: Any) -> str:
-    """从流式分片里取出**思考内容**（与回答分开）。
+    """从流式分片里取出思考内容，与回答文本分开。
 
     DeepSeek 的思考走 `additional_kwargs["reasoning_content"]`；开了 `output_version`
     的客户端则可能把它放进 `content` 的 `reasoning` / `thinking` 内容块。两条都认，
@@ -129,22 +134,21 @@ def _has_tool_calls(output: Any) -> bool:
 class AgentService:
     """进程级 Agent 运行器。懒初始化，并发安全。"""
 
-    _agent = None
-    # 每个人格一张编译好的图，共享模型/工具/checkpointer/store。
-    # 人格决定**身份与语气**，属于系统提示词，不必每轮重新向模型解释；编译三张小图
+    # 每个人格一张编译好的图，共享模型、工具、checkpointer 与 store。
+    # 人格决定身份与语气，属于系统提示词，不必每轮重新向模型解释；编译三张小图
     # 远比每个请求重建一张便宜。
     # 缓存键是 `(人格, 是否深度思考)` —— 思考模式只能在编译期决定，见 `_get_agent`。
     _agents: dict[tuple[str, bool], object] = {}
     _store: LibraryMemoryStore | None = None
-    # 可以在 import 时构造：Python 3.10 起 asyncio 原语在**首次使用**时才绑定事件
-    # 循环，不在构造时绑定。
+    # 锁在 import 时构造就够了：Python 3.10 起 asyncio 原语在首次使用时才绑定事件循环，
+    # 不要给它加懒初始化守卫。
     _init_lock = asyncio.Lock()
 
     @classmethod
     async def _get_agent(cls, persona_key: str | None = None, thinking: bool = False):
-        """返回（必要时编译）``persona_key`` + 思考模式对应的智能体。
+        """返回（必要时编译）`persona_key` 与思考模式对应的智能体。
 
-        思考模式**必须在编译期决定**：`thinking` 是通过 `extra_body` 传给
+        思考模式必须在编译期决定：`thinking` 是通过 `extra_body` 传给
         `ChatDeepSeek` 的构造参数，运行期改不了。所以「深度思考」开关会命中另一张
         编译好的图，缓存键必须带上它。
         """
@@ -178,8 +182,6 @@ class AgentService:
                 store=cls._store,
             )
             cls._agents[cache_key] = agent
-            if cls._agent is None:
-                cls._agent = agent
             return agent
 
     @classmethod
@@ -200,25 +202,22 @@ class AgentService:
         web_search: bool = False,
         attachment: dict | None = None,
     ) -> AsyncIterator[dict]:
-        """执行智能体并流式产出规范化事件。
+        """执行智能体，流式产出 `{"type": ..., "data": {...}}` 事件。
 
-        Args:
-            messages: 对话历史，形如 ``[{"role": ..., "content": ...}]``。
-            user: 用户 ORM 对象（可选，用于个性化）。
-            session_id: LangGraph 的 ``thread_id``，由调用方（`routers/chat.py`
-                的 ``_checkpoint_thread_id``）按主体命名空间化后传入：
-                ``guest:<sid>``（游客）或 ``user:<user_id>:<sid>``（登录用户）。
-                它不是前端提交的会话 UUID —— 直接拿裸会话 id 当 thread_id
-                会让游客用同一个 id 读到别人的对话状态。
-            keep_context: 为 True 时传入完整历史，否则只传最后一轮。
-            persona: 虚拟馆员人格 key（Tier 1.4）。
-            use_reader_profile: 推荐类提问是否注入已登录读者画像；与对话历史无关。
-            deep_think: 本轮启用 provider 的思考模式（命中另一张编译好的图）。
-            web_search: 本轮允许联网搜索，注入一段授权提示。
-            attachment: ``{"name": ..., "text": ...}``，本轮随问题一起注入的附件正文。
+        事件类型有 `metadata`、`token`、`reasoning`、`tool_call`、`tool_result`、
+        `error`、`done`。
 
-        产出 ``{"type": ..., "data": {...}}`` 字典，事件类型有 ``metadata``、
-        ``token``、``tool_call``、``tool_result``、``error``、``done``。
+        `session_id` 是 LangGraph 的 `thread_id`，由调用方（`routers/chat.py` 的
+        `_checkpoint_thread_id`）按主体命名空间化后传入：`guest:<sid>`（游客）或
+        `user:<user_id>:<sid>`（登录用户）。它不是前端提交的会话 UUID ——
+        直接拿裸会话 id 当 thread_id 会让游客用同一个 id 读到别人的对话状态。
+
+        `keep_context` 为 True 时传入完整历史，否则只传最后一轮。
+        `persona` 是虚拟馆员人格 key（Tier 1.4），决定编译哪张图。
+        `use_reader_profile` 控制推荐类提问是否注入已登录读者画像，与对话历史无关。
+        `deep_think` 让本轮启用 provider 的思考模式，因而命中另一张编译好的图。
+        `web_search` 让本轮允许联网搜索，注入一段授权提示。
+        `attachment` 是 `{"name": ..., "text": ...}`，本轮随问题一起注入的附件正文。
         """
         if not messages:
             yield {"type": "done", "data": {}}
@@ -237,8 +236,7 @@ class AgentService:
         content = messages[-1]["content"]
 
         # 前置到当前轮次的上下文层。
-        #
-        # 生命周期块**每一轮**都注入（读者画像只对推荐类提问注入）：大一新生的服务
+        # 生命周期块每一轮都注入（读者画像只对推荐类提问注入）：大一新生的服务
         # 重点与毕业班确实不同，普通提问同样适用。
         context_parts: list[str] = []
 
@@ -249,7 +247,7 @@ class AgentService:
                 f"[用户上传的文件：{attachment.get('name') or '附件'}]\n{attachment['text']}"
             )
 
-        # 联网搜索是**逐轮授权**：默认提示词不允许模型主动联网，
+        # 联网搜索是逐轮授权：默认提示词不允许模型主动联网，
         # 打开开关时才注入这段授权，并明确要求标注来源。
         if web_search:
             context_parts.append(
@@ -274,7 +272,7 @@ class AgentService:
                 context_parts.append(user_context)
 
         # `[用户当前问题]` 与 `_build_user_context` 产出的 `[读者画像 — 用于个性化推荐]`
-        # 都是**字面标记**，`app/prompts/chat_prompt.py` 会逐字匹配它们 —— 两处必须
+        # 都是字面标记，`app/prompts/chat_prompt.py` 会逐字匹配它们 —— 两处必须
         # 同步修改，否则模型看不到画像、静默退回普通推荐。
         if context_parts:
             content = "\n\n".join(context_parts) + f"\n\n[用户当前问题]\n{content}"
@@ -284,7 +282,7 @@ class AgentService:
         yield {"type": "metadata", "data": {"status": "processing"}}
 
         full_response = ""
-        # 思考内容与它的耗时。**跨轮次累计**：开工具时一次回答会有多次模型调用，
+        # 思考内容与它的耗时，跨轮次累计：开工具时一次回答会有多次模型调用，
         # 每次都有各自的思考，用户看到的是「这一次回答的思考过程」。
         full_reasoning = ""
         reasoning_started_at: float | None = None
@@ -316,7 +314,10 @@ class AgentService:
                         result_str = str(output.content) if hasattr(output, "content") else str(output)
                         yield {
                             "type": "tool_result",
-                            "data": {"tool": event.get("name", ""), "content": result_str},
+                            "data": {
+                                "tool": event.get("name", ""),
+                                "content": result_str,
+                            },
                         }
 
                     elif kind == "on_tool_error":
@@ -334,7 +335,7 @@ class AgentService:
 
                     elif kind == "on_chat_model_stream":
                         chunk = event.get("data", {}).get("chunk")
-                        # 思考内容**立即**下发，不进缓冲区：它本来就是要实时看到的
+                        # 思考内容立即下发，不进缓冲区：它本来就是要实时看到的
                         # （「思考中…」），而且中间轮次的思考同样属于这一次回答的
                         # 思考过程 —— 与回答文本的「只保留最终轮次」规则不同。
                         reasoning = _extract_reasoning(chunk)
@@ -369,14 +370,17 @@ class AgentService:
             # 前端不用它算时长（自己按帧计时更准），落库后刷新才显示得出耗时。
             yield {
                 "type": "done",
-                "data": {"reasoning": full_reasoning, "reasoning_seconds": reasoning_seconds},
+                "data": {
+                    "reasoning": full_reasoning,
+                    "reasoning_seconds": reasoning_seconds,
+                },
             }
 
     @classmethod
     async def _build_user_context(cls, user) -> str:
         """只为个性化提问构建精简的读者画像。
 
-        返回的段落以 `[读者画像 — 用于个性化推荐]` 开头，这是**字面标记**，
+        返回的段落以 `[读者画像 — 用于个性化推荐]` 开头，这是字面标记，
         `app/prompts/chat_prompt.py` 按原样匹配它和 `[用户当前问题]` —— 两处必须同步改。
         """
         if user is None:
@@ -405,13 +409,6 @@ class AgentService:
         return "[读者画像 — 用于个性化推荐]\n" + "\n".join(parts)
 
     @classmethod
-    async def get_state(cls, session_id: str) -> dict | None:
-        """返回某会话当前的 LangGraph 状态。"""
-        await cls.initialize()
-        state = await cls._agent.aget_state({"configurable": {"thread_id": session_id}})
-        return state.values if state else None
-
-    @classmethod
     async def clear_session_state(cls, session_id: str) -> None:
         """删除某会话持久化的对话状态。"""
         await cls.initialize()
@@ -423,6 +420,6 @@ class AgentService:
     @classmethod
     async def shutdown(cls) -> None:
         """释放智能体与 checkpointer（应用关闭时调用）。"""
-        cls._agent = None
+        cls._agents.clear()
         cls._store = None
         await CheckpointService.reset()

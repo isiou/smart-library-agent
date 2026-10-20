@@ -13,6 +13,7 @@ from app.config import HOST, PORT, RELOAD
 
 
 def get_log_config():
+    """在 uvicorn 默认日志配置上追加轮转文件 handler，日志目录为 `log/backend.log`。"""
     log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "log")
     os.makedirs(log_dir, exist_ok=True)
     log_file = os.path.join(log_dir, "backend.log")
@@ -40,6 +41,7 @@ def get_log_config():
 
 
 async def main():
+    """启动 uvicorn，并让它能被 Ctrl+C 收口。"""
     log_config = get_log_config()
     config = uvicorn.Config("app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config)
     server = uvicorn.Server(config)

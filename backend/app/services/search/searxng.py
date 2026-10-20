@@ -1,7 +1,7 @@
-"""SearXNG Provider（可选）。
+"""SearXNG 联网搜索 Provider（可选）。
 
-留给已经自行运行 SearXNG 实例的部署。它不再是必需项 ——
-早先的实现硬依赖它，导致不启 Docker 容器就无法使用联网搜索。
+只服务已经自行运行 SearXNG 实例的部署；它不是必需项，
+未配置 `SEARXNG_BASE_URL` 时由工厂返回 None。
 """
 
 from __future__ import annotations

@@ -1,15 +1,14 @@
 // SSR 渲染用的 API 打桩。
 //
 // 为什么要打桩：`SpecialCollectionView` 的图谱区域有一段 `v-if / v-else` 分支，
-// **只有「有数据」时才会走到 GraphCanvas**。不给数据的话那个分支根本不执行，
-// 于是「有数据却一片空白」这类 bug 完全测不出来 —— 而它真的发生过：
-// entry 那一块插进 v-if 和 v-else 之间，把 GraphCanvas 的 v-else 偷走了，
+// 只有「有数据」时才会走到 GraphCanvas。不给数据的话那个分支根本不执行，
+// 「有数据却一片空白」这类 bug 就完全测不出来。
+// 回归绊线：在 v-if 与 v-else 之间插入一块元素，会把 GraphCanvas 的 v-else 偷走，
 // 结果有数据时画布被隐藏、没数据时反而渲染。
 //
-// **导出面必须与 `src/api/specialCollection.js` 一致。** `verify_components_render.mjs`
-// 把整个模块别名到这里，所以这里少一个导出，检查就覆盖不到「视图调用了不存在的接口」
-// 这一类问题（曾经这里导出着真实模块没有的 `reindexVectors`，而真实的
-// `reindexSpecial` 一个都没有 —— 检查全绿，测的却是一个假接口）。改动真实模块时同步这里。
+// 导出面必须与 `src/api/specialCollection.js` 一致：`verify_components_render.mjs`
+// 把整个模块别名到这里，这里少一个导出，检查就覆盖不到「视图调用了不存在的导出」
+// 这一类问题。改动真实模块时同步这里。
 
 export async function listTypes() {
   return [
@@ -73,7 +72,7 @@ export async function deleteItem() {
   return null
 }
 
-// 这里必须返回**非空**的图数据，否则测不到 GraphCanvas 那一段分支
+// 这里必须返回非空的图数据，否则测不到 GraphCanvas 那一段分支
 export async function getGraph() {
   return {
     triple_count: 3,

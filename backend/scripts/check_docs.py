@@ -1,24 +1,27 @@
-"""文档计数一致性检查。
+"""核对文档里的计数声明是否与代码一致。
 
-**为什么需要这个脚本**：这些数字在开发中反复漂移 —— 加一个端点、一张表、一个测试模块，
-文档里的「86 个端点 / 24 张表 / 347 个测试」就悄悄错了。人工同步靠不住，交给它拦。
+端点、表、测试模块这些数字会随开发漂移，人工同步靠不住，这个脚本负责拦住它们。
+检查的是从代码里数出来的事实，不是措辞。
 
-检查的是**可计算的事实**（从代码里数出来的），不是措辞。
+五条自我约束：
 
-## 三条自我约束（都是踩过的坑）
+1) 正则必须容忍粗体与后置量词。文档里把数字和单位用格式记号切开、把「张」写在数字
+   之后都是正常写法，匹配不到就是漏检，而漏检的表现是「检查全部通过」，比误报危险。
+   同理每个指标允许多个正则，覆盖同一个数字在文档里的所有写法。
+   回归绊线：早期版本的正则带不上这些变体，测试数因此从未被检查过。
+2) 收集失败必须报错，不能退回 0。否则每个文档里的测试数都「不一致」，
+   `--fix` 会把它们全部改写成 0。
+3) 列在 `DOCS` 里的文档必须存在。静默跳过等于悄悄缩小检查面。
+4) 不写兜底性质的宽正则。要覆盖「粗体 + 后置量词」就得带锚点（如 `表（`），
+   不能匹配任意「（N 张）」。
+   回归绊线：一个匹配任意「（N 项）」的正则命中过一句关于功能核对项数的括号说明，
+   于是把测试数写进了那句无关的句子里。
+5) 行内代码（单反引号）里的数字要跳过，那是引用示例而不是计数声明。
 
-1. **每个指标允许多个正则。** 同一个数字在不同文档里的写法不同
-   （`# 376 个离线测试` / `376 个测试，全部离线`），只写一个正则会漏掉大半 ——
-   早期版本因此**从未检查过测试数**。
-2. **替换必须验证真的发生了。** 早期版本用 `if 某关键词 in text` 当守卫，
-   条件为真但 `str.replace` 因前缀不符（ruff 会去掉冗余的 `f`）而空转，
-   于是打印「已补」却什么都没改。所以 `--selftest` 会验证每个指标都真的有正则命中。
-3. **正则必须容忍 Markdown 粗体。** `（**100 个**端点）` 把数字和单位切开，
-   早期版本的正则匹配不到，于是这个错误数字长期存活 —— 漏检的表现是
-   「检查全部通过」，比误报危险得多。同理匹配不到 `表（19 张）` 这种后置量词写法。
+替换必须验证真的发生了：条件为真而 `str.replace` 因前缀不符空转时，脚本会打印「已补」
+却什么都没改。`--selftest` 因此断言每个指标都真的有正则命中。
 
-用法::
-
+用法（三个模式都从 `backend` 目录跑）：
     .venv/Scripts/python.exe scripts/check_docs.py             # 只报告，不一致则退出码 1
     .venv/Scripts/python.exe scripts/check_docs.py --fix       # 改文档里的数字
     .venv/Scripts/python.exe scripts/check_docs.py --selftest  # 验证正则仍能命中文档
@@ -37,8 +40,8 @@ import sys
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 ROOT = BACKEND.parent
-#: 参与计数核对的文档。**列在这里的文档必须存在** —— 缺失即失败，
-#: 否则删掉一份文档就等于悄悄缩小了检查面（TEST_PLAN.md 曾这样消失）。
+#: 参与计数核对的文档。列在这里的文档必须存在，缺失即失败，
+#: 否则删掉一份文档就等于悄悄缩小了检查面。
 DOCS = [
     "README.md",
     "AGENTS.md",
@@ -51,25 +54,30 @@ DOCS = [
 
 
 def measure() -> dict[str, int]:
-    """从真正的唯一事实源里数出全部计数。"""
+    """从代码里数出全部计数，文档中的这些数字以此为准。"""
     sys.path.insert(0, str(BACKEND))
 
+    from app.cli.support import child_env
     from app.database.models import Base
     from app.main import app
     from app.tools.registry import ToolRegistry
 
     ToolRegistry.initialize_defaults()
 
+    # pytest --collect-only 会打印中文收集项，必须显式按 UTF-8 解码，默认代码页会出错；
+    # env 复用 `support.child_env()`，与其它子进程一致，不在这里各写一套编码。
     collected = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "--collect-only"],
         cwd=BACKEND,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        env=child_env(),
         check=False,
     ).stdout
     match = re.search(r"(\d+)\s+tests?\s+collected", collected)
     if not match:
-        # 收集失败时**不能**退回 0：那会让每个文档里的测试数都「不一致」，
+        # 收集失败时不能退回 0：那会让每个文档里的测试数都「不一致」，
         # 而 `--fix` 会把它们全部改写成 0。宁可让检查自己报错。
         raise SystemExit(
             "pytest --collect-only produced no test count; fix collection before checking docs.\n"
@@ -90,10 +98,10 @@ def measure() -> dict[str, int]:
     }
 
 
-# 宽正则：每个指标覆盖文档里出现过的**所有**写法。
-# 宁可宽一点偶尔误报，也不要窄到漏检 —— 漏检的表现是「检查全部通过」，
-# 而文档里留着过时的数字。早期版本用了带 `**` 的窄正则，于是
-# `注册 13 个工具`、`断言恰好 13 个工具`、`# 10 个页面` 这些**根本没被检查过**。
+# 每个指标覆盖文档里出现过的所有写法。宁可宽一点偶尔误报，也不要窄到漏检 ——
+# 漏检的表现是「检查全部通过」，而文档里留着过时的数字。
+# 回归绊线：正则收紧到只认裸数字时，`注册 N 个工具`、`断言恰好 N 个工具`、`# N 个页面`
+# 这类写法会匹配不到，而检查依旧全绿。
 PATTERNS: dict[str, list[str]] = {
     "tools": [r"(\d+)\s*个\*{0,2}\s*工具"],
     "endpoints": [
@@ -101,7 +109,7 @@ PATTERNS: dict[str, list[str]] = {
         r"(\d+)\s*个 API\*{0,2}\s*端点",
         r"(\d+)\s*个 API\]",
     ],
-    "tables": [r"(\d+)\s*张\*{0,2}\s*表", r"表（\s*(\d+)\s*张\s*）", r"(\d+)\s*张）"],
+    "tables": [r"(\d+)\s*张\*{0,2}\s*表", r"表（\s*(\d+)\s*张\s*）"],
     "routers": [r"(\d+)\s*个\*{0,2}\s*路由模块", r"(\d+)\s*个 router\*{0,2}"],
     "services": [r"(\d+)\s*个\*{0,2}\s*服务模块", r"(\d+)\s*个\*{0,2}\s*服务\b"],
     "schemas": [r"(\d+)\s*个\*{0,2}\s*Pydantic"],
@@ -117,25 +125,22 @@ PATTERNS: dict[str, list[str]] = {
 
 
 def _in_inline_code(text: str, start: int) -> bool:
-    """`start` 是否落在同一行的**行内代码**里（单反引号包裹）。"""
+    """`start` 是否落在同一行的行内代码里（单反引号包裹）。"""
     line_start = text.rfind("\n", 0, start) + 1
     # 行内代码不跨行，所以只数本行匹配位置之前的反引号；奇数个说明在代码里。
     return text.count("`", line_start, start) % 2 == 1
 
 
 def _matches(metric: str, text: str) -> list[re.Match]:
-    """某个指标的全部命中，按捕获数字的 span 去重。
+    """某个指标在 `text` 里的全部命中，按捕获数字的位置去重。
 
-    两条规则：
+    两个正则可能命中同一个数字（同一行里既有「N 个端点」又有「N 个 API 端点」），
+    按捕获组的 span 去重，免得 `--fix` 重复计数、打乱偏移量。
 
-    * 两个正则可能命中同一个数字（同一行里既有「90 个端点」又有「90 个 API 端点」），
-      按捕获组的 span 去重，免得 `--fix` 重复计数、打乱偏移量。
-    * **跳过行内代码里的数字。** `` `（**100 个**端点）` `` 这类是**引用示例**，
-      不是计数声明 —— 本文件的说明文字里就有这种例子，不排除的话 `--fix`
-      会把「举例说明规则」改写成真实计数，把规则本身解释坏。
-      这也是 `（(\\d+) 项）` 那个兜底正则留下的同类教训。
-      注意：Markdown 围栏里的 shell 注释（如 `# 615 个测试`）**仍然要检查** ——
-      那是真的声明，所以只排除反引号，不排除代码块。
+    行内代码里的数字要跳过：那是引用示例而不是计数声明，本文件的说明文字里就有这种例子。
+    这也是 `（N 项）` 那个兜底正则留下的同类教训。
+    Markdown 围栏里的 shell 注释仍然要检查，那是真的声明 ——
+    所以只排除反引号，不排除代码块。
     """
     out: list[re.Match] = []
     for pattern in PATTERNS[metric]:
@@ -154,6 +159,7 @@ def _matches(metric: str, text: str) -> list[re.Match]:
 
 
 def check(fix: bool) -> tuple[list[str], int]:
+    """逐文档核对每个指标；`fix` 为真时把不一致的数字改成实测值。"""
     m = measure()
     print("measured:")
     for key, value in m.items():
@@ -162,7 +168,7 @@ def check(fix: bool) -> tuple[list[str], int]:
     failures: list[str] = []
     replaced = 0
 
-    # 先整体校验文档存在性：静默跳过等于悄悄缩小检查面（删掉文档后什么都不会报）。
+    # 文档存在性先整体校验：静默跳过等于悄悄缩小检查面。
     # 放在指标循环外，避免同一份缺失文档被每个指标各报一次。
     missing_docs = [rel for rel in DOCS if not (ROOT / rel).exists()]
     failures.extend(f"{rel}: listed in DOCS but the file does not exist" for rel in missing_docs)
@@ -192,14 +198,14 @@ def check(fix: bool) -> tuple[list[str], int]:
                 continue
 
             # 从后往前替换：前面的偏移量不会被改写打乱。
-            # 早期版本用 re.search 只替换**第一个**匹配，第一个已正确时就 continue，
-            # 后面的错误匹配永远修不到 —— 表现为「--fix 报 0 处修改但检查仍不通过」。
+            # 回归绊线：只替换第一个匹配时，第一个数字已正确就会 continue，
+            # 后面的错误数字永远修不到，表现为 `--fix` 报 0 处修改而检查仍不通过。
             for mm in reversed(wrong):
                 text = text[: mm.start(1)] + expected + text[mm.end(1) :]
                 replaced += 1
-            # newline="" 保留原有行尾。用 path.write_text() 会在 Windows 上把每个
-            # \n 翻译成 \r\n —— 早期版本因此每跑一次 --fix 就把 6 个文档全转成 CRLF，
-            # 于是 ruff / git diff 把整个文件报成改动。
+            # newline="" 保留原有行尾：path.write_text() 在 Windows 上会把每个
+            # \n 翻译成 \r\n，一次 `--fix` 就能把全部文档转成 CRLF，
+            # 于是 ruff 与 git diff 把整个文件报成改动。
             with open(path, "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
             print(f"  FIXED {rel}: {metric} -> {expected} ({len(wrong)} 处)")

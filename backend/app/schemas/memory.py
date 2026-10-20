@@ -1,14 +1,6 @@
+"""长期记忆接口模型：读者画像与推荐反馈。"""
+
 from pydantic import BaseModel
-
-
-class ContextUpdateRequest(BaseModel):
-    context_type: str = "persistent"  # "short_term" or "persistent"
-    data: dict
-
-
-class ContextResponse(BaseModel):
-    context_type: str
-    data: dict
 
 
 class RecommendationFeedbackRequest(BaseModel):

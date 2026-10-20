@@ -2,9 +2,9 @@
 
 覆盖三层：
 
-1. **解析器**（纯函数）—— 这些数据集的日期格式、制表符、伪表头都踩过坑；
-2. **洞察构建**（纯函数）—— 含一个真实回归：固定百分比阈值导致高峰洞察被静默丢弃；
-3. **API**（真实 app）—— 权限与响应形状。
+1) 解析器（纯函数）—— 这些数据集的日期格式、制表符、伪表头都踩过坑；
+2) 洞察构建（纯函数）—— 含一条回归绊线：固定百分比阈值导致高峰洞察被静默丢弃；
+3) API（真实 app）—— 权限与响应形状。
 
 API 层断言的行由 `space_corpus` fixture 提供（五份空间数据集只来自开放数据导入，
 轻量档一条都没有），不依赖开发者本机是否导入过 lib-data。
@@ -20,18 +20,20 @@ from app.lib_data import lib_data_path
 from app.services import space_service as svc
 
 
-#: 空间类数据集在磁盘上的位置**只从 `app.lib_data` 取**。这里原先自己 rglob
-#: 匹配中文文件名，目录一改成 ASCII 就全部匹配不到、静默变成 skip。
-SPACE_FILES_ON_DISK = ("seat_reservations", "study_rooms", "gate_accesses", "gate_visits")
+#: 空间类数据集在磁盘上的位置只从 `app.lib_data` 取。回归绊线：这里自己 rglob
+#: 匹配中文文件名时，目录一改成 ASCII 就全部匹配不到、静默变成 skip。
+SPACE_FILES_ON_DISK = (
+    "seat_reservations",
+    "study_rooms",
+    "gate_accesses",
+    "gate_visits",
+)
 requires_space_files = pytest.mark.skipif(
     not all(lib_data_path(name).exists() for name in SPACE_FILES_ON_DISK),
     reason="lib-data 不可用（空间类数据集未就位）",
 )
 
-
-# ============================================================
 # 1) 解析器
-# ============================================================
 
 
 class TestDateParsing:
@@ -53,7 +55,7 @@ class TestDateParsing:
 
     @pytest.mark.parametrize("raw", ["", None, "不是日期", "2022-13-45", "abc"])
     def test_returns_none_instead_of_raising(self, raw):
-        """One bad cell must not abort a 165k-row import."""
+        """一个坏单元格不能中断 16.5 万行的导入。"""
         assert svc.parse_datetime(raw) is None
 
     def test_parse_date_returns_a_date(self):
@@ -62,7 +64,7 @@ class TestDateParsing:
         assert svc.parse_date(None) is None
 
     def test_passthrough_for_datetime_objects(self):
-        """openpyxl hands back real datetimes; they must survive untouched."""
+        """openpyxl 会直接交回真正的 datetime，原样传下去，不能再解析一遍。"""
         value = datetime(2018, 1, 7, 20, 0)
         assert svc.parse_datetime(value) is value
         assert svc.parse_date(date(2018, 1, 7)) == date(2018, 1, 7)
@@ -95,9 +97,7 @@ class TestClean:
         assert svc._clean(None) == ""
 
 
-# ============================================================
 # 2) 洞察构建（纯函数）
-# ============================================================
 
 
 def _hour(hour: str, count: int) -> dict:
@@ -105,10 +105,10 @@ def _hour(hour: str, count: int) -> dict:
 
 
 class TestPeakHoursRegression:
-    """**真实回归**：高峰曾经用「单小时占全天固定百分比」判定。
+    """回归绊线：高峰曾经用「单小时占全天固定百分比」判定。
 
     实测最高峰 18:00 的 19,380 次只占全天 11.70%，低于当时的 12% 阈值，
-    于是没有任何小时达标，整条高峰洞察被**静默丢弃** —— 页面看起来正常，
+    于是没有任何小时达标，整条高峰洞察被静默丢弃 —— 页面看起来正常，
     只是少了一条最重要的结论。现在改成相对最忙小时的比值。
     """
 
@@ -261,9 +261,7 @@ class TestRoomUtilization:
         assert room.evidence["underused"], "使用量远低于均值的房间应被标记"
 
 
-# ============================================================
 # 3) 真实文件解析（数据缺失时跳过，CI 里没有 lib-data）
-# ============================================================
 
 
 @requires_space_files
@@ -298,9 +296,7 @@ class TestRealFiles:
         assert all(r["visit_count"] >= 0 for r in rows)
 
 
-# ============================================================
 # 4) API
-# ============================================================
 
 
 class TestSpaceApi:
@@ -325,7 +321,14 @@ class TestSpaceApi:
         resp = client.get("/api/v1/space/seats", headers=login_headers(client))
         assert resp.status_code == 200
         body = resp.json()
-        assert set(body) >= {"total", "by_area", "by_floor", "by_slot", "by_status", "date_range"}
+        assert set(body) >= {
+            "total",
+            "by_area",
+            "by_floor",
+            "by_slot",
+            "by_status",
+            "date_range",
+        }
         assert body["total"] >= space_corpus["seats"]
         # 绝不返回任何个人信息
         assert "student_id" not in str(body)
@@ -374,9 +377,9 @@ class TestSpaceTool:
 
 
 class TestDepartmentCoverage:
-    """**真实回归**：院系明细是 Top-N，但接口曾把截断的列表当成完整数据返回。
+    """回归绊线：院系明细是 Top-N，但端点曾把截断的列表当成完整数据返回。
 
-    后果不是界面错，而是**结论错**：AI 解读算出院系之和与门禁总量相差 13.7%，
+    后果不是界面错，而是结论错：AI 解读算出院系之和与门禁总量相差 13.7%，
     于是判定「13.7% 的记录院系缺失」。数据其实一条不缺 —— 差额就是被 `limit`
     截掉的那些院系。
 

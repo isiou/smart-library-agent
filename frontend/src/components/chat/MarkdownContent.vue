@@ -5,13 +5,24 @@ import { renderMarkdown, renderStreaming } from '../../utils/markdown'
 const props = defineProps({
   text: { type: String, default: '' },
   isStreaming: { type: Boolean, default: false },
+  // 助手回答开启后，把正文里的 `[参考 N]` 渲染成上标角标，链到下方「参考来源」。
+  citations: { type: Boolean, default: false },
 })
 
+/** 把 `[参考 N]`（含全角括号）变成上标角标 `<sup><a href="#src-N">N</a></sup>`。 */
+function linkifyCitations(html) {
+  return html.replace(
+    /(?:\[|［|【)\s*参考\s*(\d+)\s*(?:\]|］|】)/g,
+    '<sup class="md-cite"><a href="#src-$1">$1</a></sup>',
+  )
+}
+
 const rendered = computed(() => {
-  if (props.isStreaming) {
-    return renderStreaming(props.text)
-  }
-  return { html: renderMarkdown(props.text), buffer: '' }
+  const base = props.isStreaming
+    ? renderStreaming(props.text)
+    : { html: renderMarkdown(props.text), buffer: '' }
+  if (!props.citations) return base
+  return { html: linkifyCitations(base.html), buffer: base.buffer }
 })
 </script>
 
@@ -21,7 +32,10 @@ const rendered = computed(() => {
 </template>
 
 <style>
-/* ---- Markdown 正文样式（不能用 scoped：内容由 v-html 注入）---- */
+/* 这一条必须是全局的：正文由 `v-html` 注入，那些元素拿不到 scoped 用的 data-v 属性，
+   改成 scoped 后 `.markdown-body p` 之类会一条都不命中（要救回来得给每个后代选择器套 :deep()）。
+   消费方（ChatBubble / SourceDetailView）都没有从自己的 scoped 样式里指向这些元素，
+   所以不会串味，作用域靠 `.markdown-body` 前缀自己兜住。 */
 .markdown-body {
   line-height: 1.75;
   word-break: break-word;
@@ -98,6 +112,28 @@ const rendered = computed(() => {
 .markdown-body a {
   color: var(--color-primary);
   text-decoration: underline;
+}
+
+/* 内联引用角标：`[参考 N]` → 上标小圆点，链到下方来源列表 */
+.markdown-body .md-cite {
+  margin: 0 1px;
+  font-size: 0.7em;
+  line-height: 0;
+  vertical-align: super;
+}
+.markdown-body .md-cite a {
+  display: inline-block;
+  min-width: 1.35em;
+  padding: 0 0.32em;
+  color: var(--color-primary);
+  text-align: center;
+  text-decoration: none;
+  background: var(--color-primary-light);
+  border-radius: var(--radius-full);
+}
+.markdown-body .md-cite a:hover {
+  text-decoration: none;
+  filter: brightness(0.96);
 }
 
 .markdown-body img {

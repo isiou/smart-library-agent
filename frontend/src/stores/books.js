@@ -29,17 +29,25 @@ export const useBookStore = defineStore('books', () => {
     }
   }
 
+  // 请求序号：只有最后一次发出的搜索允许写结果。连续改关键词或翻页时，
+  // 先发的那次可能后到，慢响应会把新结果覆盖成旧条件的列表 —— 页面看着
+  // 「搜索结果就这几个」，而它对应的是上一次已经改掉的输入框。
+  let searchSeq = 0
+
   async function search(params = {}) {
+    const ticket = ++searchSeq
     loading.value = true
     error.value = null
     try {
       const data = await booksApi.searchBooks(params)
+      if (ticket !== searchSeq) return
       results.value = data.items
       total.value = data.total
     } catch (e) {
+      if (ticket !== searchSeq) return
       error.value = extractErrorMessage(e)
     } finally {
-      loading.value = false
+      if (ticket === searchSeq) loading.value = false
     }
   }
 

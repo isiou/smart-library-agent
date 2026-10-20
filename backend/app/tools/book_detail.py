@@ -1,13 +1,20 @@
+"""图书详情工具：按书名查馆藏详情，并附有限的同作者与同类线索。"""
+
 from langchain_core.tools import tool
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from app.database.models import Book
 from app.database.session import async_session
-from app.tools.common import format_location, is_online_mode, keyword_conditions, status_label
+from app.tools.common import (
+    format_location,
+    is_online_mode,
+    keyword_conditions,
+    status_label,
+)
 
 
-# How many "author's other works" / "same category" suggestions to append.
+# 附带「该作者的其他馆藏」与「同类图书」建议的条数。
 _MAX_SUGGESTIONS = 3
 
 
@@ -43,7 +50,7 @@ async def get_book_detail(title: str) -> str:
             f"  简介: {book.description or '暂无简介'}"
         ]
 
-        # Author's other works
+        # 同一作者的其他馆藏
         if book.author:
             others = (
                 await session.execute(
@@ -55,7 +62,7 @@ async def get_book_detail(title: str) -> str:
             if others:
                 parts.append("\n该作者的其他馆藏: " + ", ".join(f"《{b.title}》" for b in others))
 
-        # Same-category suggestions
+        # 同类图书建议
         if book.category:
             same_category = (
                 await session.execute(

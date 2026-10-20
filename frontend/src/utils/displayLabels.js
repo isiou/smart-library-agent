@@ -65,7 +65,7 @@ const SOURCE_LABELS = {
  * `returned_late` 取 `badge-warning` 而不是 `badge-error`：书已经还回架上，
  * 没有待处理的问题，只是「曾经晚还」—— 这正是 warning 的语义；`overdue`
  * 才表示书还在读者手上且已超期，需要动作。两者都标红会让「需要处理的记录」
- * 失去显著性（原先借阅页标红、仪表盘标黄，同一个状态两副面孔）。
+ * 失去显著性。同一个状态在借阅页与仪表盘必须同一副面孔，所以徽章类名只在这里定义。
  */
 export const BORROW_STATUS = {
   borrowed: { label: '借阅中', badge: 'badge-info' },

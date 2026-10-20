@@ -20,14 +20,10 @@ from app.schemas.latest_news import (
     LatestNewsUpdate,
 )
 from app.services import latest_news_service as svc
-from app.utils.auth import get_optional_user, require_admin
+from app.utils.auth import get_optional_user, is_admin, require_admin
 
 
 router = APIRouter(prefix="/api/v1/latest-news", tags=["latest-news"])
-
-
-def _admin(user) -> bool:
-    return getattr(user, "role", "") == "admin"
 
 
 @router.get("", response_model=LatestNewsListOut)
@@ -40,10 +36,10 @@ async def get_news(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    status = "" if include_unpublished and _admin(current_user) else "published"
+    status = "" if include_unpublished and is_admin(current_user) else "published"
     items, total = await svc.list_news(session, category=category, q=q, status=status, page=page, size=size)
     output = [LatestNewsSummaryOut.model_validate(item) for item in items]
-    if not _admin(current_user):
+    if not is_admin(current_user):
         output = [item.model_copy(update={"review_reason": None, "reviewed_at": None}) for item in output]
     return LatestNewsListOut(items=output, total=total, page=page, size=size)
 
@@ -63,8 +59,8 @@ async def get_admin_status(_admin_user=Depends(require_admin), session: AsyncSes
     total = sum(counts.values())
     last = await session.scalar(select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(1))
     # `last` 是 ORM 对象，交给 pydantic 自己接（`LatestNewsSyncOut` 开了 from_attributes）。
-    # 早先这里写的是 `LatestNewsSyncOut.model_validate(last).model_dump()`，而那个模型
-    # 漏了 `from_attributes`，于是这个接口直接 500 —— 列表接口却一切正常。
+    # 回归绊线：该模型必须保留 `from_attributes`，否则这个端点直接 500，
+    # 而列表端点却一切正常。
     return LatestNewsStatsOut(total=total, **counts, last_sync=last)
 
 
@@ -79,13 +75,15 @@ async def manual_sync(_admin_user=Depends(require_admin)):
 
 @router.get("/{news_id}", response_model=LatestNewsOut)
 async def get_news_item(
-    news_id: int, session: AsyncSession = Depends(get_session), current_user=Depends(get_optional_user)
+    news_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_optional_user),
 ):
     item = await session.get(LatestNews, news_id)
-    if item is None or (item.status != "published" and not _admin(current_user)):
+    if item is None or (item.status != "published" and not is_admin(current_user)):
         raise HTTPException(status_code=404, detail="消息不存在")
     result = LatestNewsOut.model_validate(item)
-    if not _admin(current_user):
+    if not is_admin(current_user):
         result = result.model_copy(update={"review_reason": None, "reviewed_at": None})
     return result
 

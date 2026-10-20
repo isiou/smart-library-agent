@@ -1,34 +1,33 @@
 """一键把每个功能都填满演示数据。
 
-## 这个脚本解决什么问题
+解决的问题：
 
-项目里有 27 张表，但**六张一直是空的**，对应三个功能根本没法演示：
+项目里长期有六张表是空的，对应三个功能根本没法演示：
 
     community_groups / community_members   兴趣图谱与学习社群
     exhibitions / exhibition_stops         AI 虚拟策展
     reading_promotions                     阅读推广
     user_memory_entries                    助手长期记忆
 
-另一处更明显：特藏表里 10,417 条**全是**一份英文文献库（海洋/环境学科 SCI 论文），
-`minnan`（闽南地方文献）与 `language`（语言文化资料）**一条都没有** ——
+另一处更明显：特藏表里全是同一份英文文献库（海洋/环境学科 SCI 论文），
+`minnan`（闽南地方文献）与 `language`（语言文化资料）一条都没有 ——
 而页面上就写着这两类。
 
-## 数据从哪来
+数据来源：
 
-- **中文特藏**：`data/demo_sources.json`，由 `fetch_demo_sources.py` 从 **Wikidata**
+- 中文特藏：`data/demo_sources.json`，由 `fetch_demo_sources.py` 从 Wikidata
   抓取（CC0，可再分发）。里面的「位于」关系取自 Wikidata 的 `P131`，
-  是**真实存在的关系**，不是为了让图谱好看而编的。
-- **用户 / 借阅 / 偏好标签**：复用 `generate_demo_data.py` 的生成函数，
-  不重复实现一遍。
-- 两者之外的策展、推广、记忆、社区由本脚本按固定随机种子生成，**可复现**。
+  是真实存在的关系，不是为了让图谱好看而编的。
+- 用户、借阅、偏好标签：复用 `generate_demo_data.py` 的生成函数，不重复实现一遍。
+- 两者之外的策展、推广、记忆、社区由本脚本按固定随机种子生成，可复现。
 
-## 三个刻意的设计
+三个刻意的设计：
 
-1. **抓取与播种分离。** 抓取要联网、可能失败；播种只读本地缓存，
+1) 抓取与播种分离。抓取要联网、可能失败；播种只读本地缓存，
    所以离线可跑、CI 里也能跑。
-2. **幂等。** 重复运行是更新而不是叠加。特藏与活动用 `source_url` 认人，
+2) 幂等。重复运行是更新而不是叠加。特藏与活动用 `source_url` 认人，
    其余表用一个 manifest 记录自己造了哪些行。
-3. **`--reset` 只删自己造的。** 靠 manifest + `demo_` 前缀，**不会误删真实数据**。
+3) `--reset` 只删自己造的。靠 manifest 与 `demo_` 前缀认人，不会误删真实数据。
 
 用法：
     .venv/Scripts/python.exe scripts/seed_demo.py                # 填充
@@ -85,18 +84,19 @@ from app.database.models import (
 )
 from app.database.session import async_session, init_database
 from app.utils.auth import get_password_hash
+from app.utils.sql import escape_like
 
 
 logger = logging.getLogger("seed_demo")
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 FIXTURE = BACKEND / "data" / "demo_sources.json"
-# 人工整理的语料（带引用）。**与 FIXTURE 分开**：FIXTURE 由 fetch_demo_sources.py
+# 人工整理的语料（带引用）。与 FIXTURE 分开：FIXTURE 由 fetch_demo_sources.py
 # 重新生成，把人工内容混进去的话，下次重跑抓取就丢了 —— 和 manifest 被第二次运行
 # 覆盖成空列表是同一类问题。
 CURATED = BACKEND / "data" / "demo_curated.json"
 MANIFEST = BACKEND / "data" / "demo_seed.json"
-# **不要拼 `data/library.db`。** 写库走 `DATABASE_URL`，读参考数据也必须是同一个库，
+# 不要拼 `data/library.db`。 写库走 `DATABASE_URL`，读参考数据也必须是同一个库，
 # 否则要么外键失败，要么静默生成指向错误书籍的借阅记录。
 DB_PATH = pathlib.Path(sqlite_file_path())
 
@@ -104,12 +104,13 @@ SEED = 20260404
 DEMO_URL_PREFIX = "demo:"
 # 没有 source_url 可用时，用 provider 字段做标记（展线、阅读推广）
 DEMO_PROVIDER = "demo"
+# SQL LIKE 里 `_` 是单字符通配符。`demo_` 直接当模式用会连 `demox0001` 这类用户名
+# 一起匹配上，而 reset 靠这个前缀认人 —— 误匹配等于删掉别人的账号。
+# 转义后必须配 `escape="\\"` 使用：SQLite 的 LIKE 没有默认转义字符。
+DEMO_USERNAME_PATTERN = f"{escape_like(DEMO_PREFIX)}%"
 ADMIN_USERNAME = "admin"
 
-
-# ============================================================
 # manifest：记录本脚本造了哪些行，--reset 靠它精确删除
-# ============================================================
 
 
 def load_manifest() -> dict:
@@ -128,9 +129,7 @@ def save_manifest(data: dict) -> None:
         fh.write("\n")
 
 
-# ============================================================
 # 一、中文特藏（来自 Wikidata）
-# ============================================================
 
 # Wikidata 的实体分组 -> 本项目的特藏类别
 GROUP_TO_TYPE = {
@@ -157,9 +156,8 @@ def load_fixture() -> dict:
 # 只收标题含中文的条目。
 #
 # fixture 里 10/75 是英文条目（`Xiamen Shimao Cross-Strait Plaza Tower B` 这类
-# 商业建筑）。放进中文馆的「闽南地方文献」特藏里就是噪音 ——
-# 而「特藏全是英文」正是这次要修的问题本身。宁可少 10 条，也不要一堆
-# 点开看不出和地方文献有什么关系的东西。
+# 商业建筑），放进中文馆的「闽南地方文献」特藏里就是噪音 —— 特藏全是英文正是
+# 这个脚本要消除的现象。宁可少 10 条，也不要一堆点开看不出和地方文献有什么关系的东西。
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -174,7 +172,7 @@ def load_curated() -> list[dict]:
 def _normalize(text: str) -> str:
     """去掉所有空白，用于「依据是否逐字出现」的比较。
 
-    硬换行会把一句完整的话切开，按原样比较会把**正确的**依据误判成对不上。
+    硬换行会把一句完整的话切开，按原样比较会把正确的依据误判成对不上。
     活动中心的 `verify_evidence` 出于同样的理由也做这一步。
     """
     return "".join(str(text or "").split())
@@ -183,7 +181,7 @@ def _normalize(text: str) -> str:
 def validate_curated(entries: list[dict]) -> list[str]:
     """每条 fact 的 evidence 必须逐字出现在本条目的正文里。
 
-    这是**自校验**，不是对来源的核验：它保证「引用」与「正文」两份数据彼此一致，
+    这是自校验，不是对来源的核验：它保证「引用」与「正文」两份数据彼此一致，
     挡得住抄写时漏字，挡不住正文本身抄错 —— 后者只能靠人比对来源页面。
     """
     problems: list[str] = []
@@ -232,7 +230,7 @@ def build_curated_rows(entries: list[dict]) -> list[dict]:
 
 
 def build_curated_triples(entries: list[dict], item_id_by_key: dict[str, int]) -> list[dict]:
-    """人工语料的三元组。`source_span` 写**来源页面里的原句**，不是我的复述。"""
+    """人工语料的三元组。`source_span` 写来源页面里的原句，不是复述。"""
     triples: list[dict] = []
     for entry in entries:
         item_id = item_id_by_key.get(entry.get("key"))
@@ -297,7 +295,7 @@ def build_special_rows(fixture: dict) -> list[dict]:
                             f"名称：{label}",
                             f"类别：{'、'.join(types)}" if types else "",
                             f"所在地：{'、'.join(parents)}" if parents else "",
-                            f"说明：{item.get('description')}" if item.get("description") else "",
+                            (f"说明：{item.get('description')}" if item.get("description") else ""),
                             f"数据来源：Wikidata {qid}（CC0）",
                         ]
                         if part
@@ -335,10 +333,10 @@ async def seed_special(session: AsyncSession, rows: list[dict], manifest: dict) 
                 setattr(existing, key, value)
             ids.append(existing.id)
             updated += 1
-    # **同步语义：产物里没有的 demo 行要删掉。**
+    # 同步语义：产物里没有的 demo 行要删掉。
     #
-    # 只做 upsert 的话，每次调整语料（比如加了「只收中文」的过滤）都会把上一轮
-    # 造出来、这一轮不再产出的行留在库里 —— 实测就漏下了 10 条英文条目。
+    # 回归绊线：只做 upsert 时，每次调整语料（比如加了「只收中文」的过滤）都会把
+    # 上一轮造出来、这一轮不再产出的行留在库里。
     # 只删带 demo 标记的，真实数据一行都不碰。
     wanted = {row["source_url"] for row in rows}
     stale = (
@@ -368,7 +366,7 @@ async def seed_special(session: AsyncSession, rows: list[dict], manifest: dict) 
 def build_triples(fixture: dict, item_id_by_qid: dict[str, int]) -> list[dict]:
     """从 Wikidata 的 P131/P31 生成三元组。
 
-    **只转换数据里真实存在的关系**：`P131` 就是「位于」，`P31` 就是「性质」。
+    只转换数据里真实存在的关系：`P131` 就是「位于」，`P31` 就是「性质」。
     这里不添加任何 fixture 里没有的断言 —— 为了让图谱好看而编关系，
     等于把整个「可溯源」的设计作废。
     """
@@ -427,9 +425,7 @@ async def seed_triples(session: AsyncSession, triples: list[dict], manifest: dic
     manifest["triple_item_ids"] = item_ids
 
 
-# ============================================================
 # 二、活动中心
-# ============================================================
 
 ACTIVITIES = [
     {
@@ -533,7 +529,10 @@ async def seed_activities(session: AsyncSession, manifest: dict) -> list[int]:
     ids: list[int] = []
     for spec in ACTIVITIES:
         start = (now + timedelta(days=spec["days_from_now"])).replace(
-            hour=9 if spec["duration_hours"] < 5 else 8, minute=30, second=0, microsecond=0
+            hour=9 if spec["duration_hours"] < 5 else 8,
+            minute=30,
+            second=0,
+            microsecond=0,
         )
         end = start + timedelta(hours=spec["duration_hours"])
         source_url = f"{DEMO_URL_PREFIX}activity:{spec['slug']}"
@@ -573,9 +572,7 @@ async def seed_activities(session: AsyncSession, manifest: dict) -> list[int]:
     return ids
 
 
-# ============================================================
 # 三、社区 / 兴趣图谱
-# ============================================================
 
 # 关键词 -> 社群。关键词要能命中演示用户的偏好标签或特藏标题。
 COMMUNITY_THEMES = [
@@ -584,9 +581,21 @@ COMMUNITY_THEMES = [
         "闽南地方文献与民俗",
         ["闽南", "闽南语", "南音", "梨园戏", "鼓浪屿", "土楼", "泉州", "厦门", "漳州"],
     ),
-    ("海洋与环境读书会", "海洋科学、环境与生态", ["海洋", "环境", "生态", "水产", "气候"]),
-    ("医学与生命科学小组", "医学、免疫与生命科学", ["医学", "免疫", "疫苗", "生物", "临床"]),
-    ("工程技术研读会", "工程、材料与信息技术", ["工程", "材料", "计算机", "算法", "网络", "电子"]),
+    (
+        "海洋与环境读书会",
+        "海洋科学、环境与生态",
+        ["海洋", "环境", "生态", "水产", "气候"],
+    ),
+    (
+        "医学与生命科学小组",
+        "医学、免疫与生命科学",
+        ["医学", "免疫", "疫苗", "生物", "临床"],
+    ),
+    (
+        "工程技术研读会",
+        "工程、材料与信息技术",
+        ["工程", "材料", "计算机", "算法", "网络", "电子"],
+    ),
     ("经济与管理沙龙", "经济、管理与金融", ["经济", "管理", "金融", "会计", "市场"]),
     ("文史哲经典共读", "文学、历史与哲学", ["文学", "历史", "哲学", "小说", "诗"]),
 ]
@@ -595,13 +604,13 @@ COMMUNITY_THEMES = [
 async def seed_theme_interests(session: AsyncSession, demo_user_ids: list[int], manifest: dict) -> None:
     """给演示用户写上社群主题相关的兴趣标签。
 
-    **为什么需要这一步。** 偏好标签是从借阅记录派生的，而借阅落在
+    为什么需要这一步。 偏好标签是从借阅记录派生的，而借阅落在
     `books.category` 上。真实馆藏（45 万册）的分类里有中文类目，派生出的标签能命中
     社群主题；轻量档只有 22 册示例书，派生出来的是 `technology` / `science` / `art`
-    这类英文类目 —— **六个主题一个都匹配不上，社群成员为 0**。
+    这类英文类目 —— 六个主题一个都匹配不上，社群成员为 0。
     页面上六个社群全是空的，而播种脚本正常退出 0。从空库跑一遍的测试抓到的。
 
-    这些用户本来就是合成的（`demo_` 前缀），指定他们的兴趣属于**设计演示数据**；
+    这些用户本来就是合成的（`demo_` 前缀），指定他们的兴趣属于设计演示数据；
     真实数据（馆藏、借阅、学人档案、空间记录）一行都没动。
 
     每个用户按确定性随机分到 1-2 个主题，取该主题的若干关键词作为标签，
@@ -660,15 +669,14 @@ async def seed_communities(session: AsyncSession, demo_user_ids: list[int], mani
 
     亲和度直接用「命中的关键词数 / 关键词总数」再抬到一个像样的区间 ——
     真实的 `interest_graph_service` 用向量余弦，那是它的职责；
-    这里只需要让页面有可信的数据，所以**不去冒充**那个算法。
+    这里只需要让页面有可信的数据，所以不去冒充那个算法。
     """
-    # **只认真实的偏好标签**（`user_preference_tags`）。
+    # 只认真实的偏好标签（`user_preference_tags`）。
     #
-    # 早先这里还读了 `UserMemoryEntry`，而 `seed_memory` 是在本函数**之后**才跑 ——
-    # 于是第一次运行没有记忆行、第二次有，匹配到的用户变多，
-    # 社群成员从 160 涨到 224。取一个「后面才会写的表」当输入，
-    # 会让函数在第二次运行时才表现出不幂等，最容易漏掉。
-    # 何况记忆里存的是会话上下文，本来就不是偏好来源。
+    # 回归绊线：这里的输入只能是「本函数之前已经写好」的表。读一张之后才会写的表
+    # （如 `UserMemoryEntry`）时，第一次与第二次运行的匹配结果不同，
+    # 不幂等要等到第二次运行才显现，最容易漏掉；而记忆里存的是会话上下文，
+    # 本来就不是偏好来源。
     tags_by_user: dict[int, list[str]] = {}
     if demo_user_ids:
         pref_rows = (
@@ -731,9 +739,7 @@ async def seed_communities(session: AsyncSession, demo_user_ids: list[int], mani
     manifest["community_member_ids"] = member_ids
 
 
-# ============================================================
 # 四、虚拟策展
-# ============================================================
 
 EXHIBITION_BLUEPRINTS = [
     {
@@ -763,7 +769,7 @@ async def seed_exhibitions(session: AsyncSession, manifest: dict) -> None:
     """从特藏条目里按关键词组展线 —— 不需要调用大模型，因此离线可跑。
 
     真正的策展功能（`generate_exhibition`）由模型生成展线并校验藏品编号；
-    这里造的是**已经生成好的结果**，让页面有东西可看。
+    这里造的是已经生成好的结果，让页面有东西可看。
     """
     all_items = (
         (await session.execute(select(SpecialCollectionItem).order_by(SpecialCollectionItem.id)))
@@ -839,9 +845,7 @@ async def seed_exhibitions(session: AsyncSession, manifest: dict) -> None:
     manifest["exhibition_stop_ids"] = list(all_stop_ids)
 
 
-# ============================================================
 # 五、阅读推广
-# ============================================================
 
 PROMOTION_BLUEPRINTS = [
     {
@@ -910,7 +914,7 @@ async def seed_promotions(session: AsyncSession, manifest: dict) -> None:
         await session.flush()
         ids.append(promo.id)
     await session.commit()
-    # 记录**全部** demo 推广的 id，而不是本次新增的 ——
+    # 记录全部 demo 推广的 id，而不是本次新增的 ——
     # 否则第二次运行时 manifest 会被覆盖成空列表，reset 就找不到它们了。
     manifest["promotion_ids"] = list(
         (await session.execute(select(ReadingPromotion.id).where(ReadingPromotion.provider == DEMO_PROVIDER)))
@@ -920,9 +924,7 @@ async def seed_promotions(session: AsyncSession, manifest: dict) -> None:
     print(f"  阅读推广：新增 {len(ids)} 条，当前共 {len(manifest['promotion_ids'])} 条")
 
 
-# ============================================================
 # 六、助手长期记忆
-# ============================================================
 
 MEMORY_TEMPLATES = [
     (
@@ -984,9 +986,7 @@ async def seed_memory(session: AsyncSession, demo_user_ids: list[int], manifest:
     manifest["memory_ids"] = ids
 
 
-# ============================================================
 # 七、演示用户 / 图书 / 借阅（复用 generate_demo_data）
-# ============================================================
 
 
 async def seed_users_and_books(
@@ -994,7 +994,7 @@ async def seed_users_and_books(
 ) -> list[int]:
     """造演示用户、借阅、偏好标签与推荐记录。
 
-    生成函数直接复用 `generate_demo_data`，**不重复实现一遍** ——
+    生成函数直接复用 `generate_demo_data`，不重复实现一遍 ——
     两套生成逻辑迟早会漂移，而漂移之后没人会发现。
     """
     rng = random.Random(SEED)
@@ -1013,7 +1013,11 @@ async def seed_users_and_books(
 
     user_specs = make_profile(rng, make_users(rng, students, departments), pools)
     existing = set(
-        (await session.execute(select(User.username).where(User.username.like(f"{DEMO_PREFIX}%"))))
+        (
+            await session.execute(
+                select(User.username).where(User.username.like(DEMO_USERNAME_PATTERN, escape="\\"))
+            )
+        )
         .scalars()
         .all()
     )
@@ -1021,10 +1025,10 @@ async def seed_users_and_books(
     for spec in user_specs:
         if spec["username"] in existing:
             continue
-        # 字段必须与 User 模型逐一对应。make_users 返回的键里**没有 email**，
-        # 早先写了 email=spec.get("email") —— 传 None 同样是非法的关键字参数，
-        # 于是抛 TypeError。这个错误只在「一个 demo 用户都没有」时才会出现：
-        # 库里已有 300 个用户时循环体根本不执行。
+        # 关键字参数必须与 User 模型逐一对应：`make_users` 返回的键里没有 email，
+        # 传 `email=spec.get("email")` 时 None 同样是非法关键字参数，直接抛 TypeError。
+        # 回归绊线：这个错误只在「一个 demo 用户都没有」时才现身 ——
+        # 库里已有用户时循环体根本不执行，测试与重跑都发现不了。
         session.add(
             User(
                 username=spec["username"],
@@ -1041,7 +1045,9 @@ async def seed_users_and_books(
     print(f"  用户：新增 {created} 个（前缀 {DEMO_PREFIX}，密码 {DEMO_PASSWORD}）")
 
     rows = (
-        await session.execute(select(User.id, User.username).where(User.username.like(f"{DEMO_PREFIX}%")))
+        await session.execute(
+            select(User.id, User.username).where(User.username.like(DEMO_USERNAME_PATTERN, escape="\\"))
+        )
     ).all()
     id_by_name = {name: uid for uid, name in rows}
     demo_user_ids = [uid for uid, _ in rows]
@@ -1109,7 +1115,12 @@ async def seed_users_and_books(
                 {
                     "user_id": user_id,
                     "query_context": rng.choice(
-                        ["找几本专业相关的书", "想看点轻松的", "准备考研", "毕业论文选题"]
+                        [
+                            "找几本专业相关的书",
+                            "想看点轻松的",
+                            "准备考研",
+                            "毕业论文选题",
+                        ]
                     ),
                     "keywords_used": json.dumps(primary[:2], ensure_ascii=False),
                     "recommended_books": json.dumps(picked, ensure_ascii=False),
@@ -1128,15 +1139,13 @@ async def seed_users_and_books(
     return demo_user_ids
 
 
-# ============================================================
 # 八、重置
-# ============================================================
 
 
 async def reset(session: AsyncSession, manifest: dict) -> None:
     """只删本脚本造的数据。
 
-    **绝不按 `LIKE '%'` 之类的宽条件删除** —— 这个库里同时有 45 万册真实馆藏
+    绝不按 `LIKE '%'` 之类的宽条件删除 —— 这个库里同时有 45 万册真实馆藏
     和 40 万条真实三元组，误删是不可逆的。
     """
     removed = {}
@@ -1145,11 +1154,10 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
         result = await session.execute(stmt)
         removed[label] = result.rowcount or 0
 
-    # **优先按标记删除，manifest 只作补充。**
+    # 优先按标记删除，manifest 只作补充。
     #
-    # 实测踩到过：`reading_promotions` 在 reset 后还剩 3 条 —— 因为第二次运行时
-    # 没有任何新建，manifest 里的 `promotion_ids` 被覆盖成了空列表。
-    # manifest 是会漂移的状态，而写进行里的标记是自带的信息。
+    # 回归绊线：manifest 是会漂移的状态 —— 第二次运行没有新建时它会被覆盖成空列表，
+    # 只靠它就删不掉已有的行。写进行里的标记才是自带的信息。
     await drop(
         "阅读推广",
         delete(ReadingPromotion).where(ReadingPromotion.provider == DEMO_PROVIDER),
@@ -1167,7 +1175,10 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
         )
         await drop("展线", delete(Exhibition).where(Exhibition.id.in_(demo_exhibition_ids)))
     if ids := manifest.get("exhibition_stop_ids"):
-        await drop("展线停靠点(manifest)", delete(ExhibitionStop).where(ExhibitionStop.id.in_(ids)))
+        await drop(
+            "展线停靠点(manifest)",
+            delete(ExhibitionStop).where(ExhibitionStop.id.in_(ids)),
+        )
     if ids := manifest.get("exhibition_ids"):
         await drop("展线(manifest)", delete(Exhibition).where(Exhibition.id.in_(ids)))
 
@@ -1189,22 +1200,17 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
         )
         await drop("社群", delete(CommunityGroup).where(CommunityGroup.id.in_(demo_group_ids)))
 
-    # 助手记忆：value.source 是 seed_demo
-    await drop(
-        "助手记忆",
-        delete(UserMemoryEntry).where(UserMemoryEntry.value.like('%"seed_demo"%')),
-    )
-
     # 特藏与活动按 `source_url` 前缀认人，因此即使 manifest 丢了也能删干净。
     await drop(
         "活动",
         delete(Activity).where(Activity.source_url.like(f"{DEMO_URL_PREFIX}activity:%")),
     )
-    # demo 特藏的三元组按**归属**（item_id）认，不靠 source_span 里的文字。
-    # 原先写成 `source_span LIKE '%Wikidata %'`：既漏掉人工语料的三元组
+    # demo 特藏的三元组按归属（`item_id`）认，不靠 `source_span` 里的文字。
+    #
+    # 回归绊线：按文字判定（`source_span LIKE '%Wikidata %'`）既漏掉人工语料的三元组
     # （它们没有这个字样，只能靠外键 CASCADE 顺带删掉），又可能在真实学人的
-    # 依据里偶然命中「Wikidata 」而**误删真实数据**。归属由 item_id 决定，是确定的。
-    # 必须排在删除特藏条目之前 —— 条目一删，外键就把三元组带走了。
+    # 依据里偶然命中「Wikidata 」而误删真实数据。归属由 `item_id` 决定，是确定的。
+    # 这一段必须排在删除特藏条目之前 —— 条目一删，外键就把三元组带走了。
     demo_item_ids = select(SpecialCollectionItem.id).where(
         SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}%")
     )
@@ -1212,9 +1218,10 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
         "demo 三元组",
         delete(KnowledgeTriple).where(KnowledgeTriple.item_id.in_(demo_item_ids)),
     )
-    # **特藏必须覆盖整个 `demo:` 家族。** 曾经这里只写 `demo:wikidata:%`，
-    # 于是每跑一次 --reset 都会漏掉全部人工语料（`demo:curated:%`）——
-    # 目前是 4 条，语料一扩就会更多，而且不报错。
+    # 特藏必须覆盖整个 `demo:` 家族。
+    #
+    # 回归绊线：只写 `demo:wikidata:%` 会漏掉全部人工语料（`demo:curated:%`），
+    # 每跑一次 `--reset` 都留一批残留，而且不报错。
     await drop(
         "特藏",
         delete(SpecialCollectionItem).where(SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}%")),
@@ -1222,12 +1229,14 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
 
     # 用户：沿用 generate_demo_data 的 demo_ 前缀约定。
     #
-    # **删除顺序不能随意**：只要还有一行通过外键指向这个用户，删除就会被 SQLite
+    # 删除顺序不能随意：只要还有一行通过外键指向这个用户，删除就会被 SQLite
     # 拒绝（`FOREIGN KEY constraint failed`）。依赖表必须全部先清掉 ——
     # 漏一张，reset 就是坏的，而「清理脚本自己坏掉」比没有清理脚本更危险：
     # 用户以为已经清干净了。
     user_ids = (
-        (await session.execute(select(User.id).where(User.username.like(f"{DEMO_PREFIX}%")))).scalars().all()
+        (await session.execute(select(User.id).where(User.username.like(DEMO_USERNAME_PATTERN, escape="\\"))))
+        .scalars()
+        .all()
     )
     if user_ids:
         for label, model in (
@@ -1246,12 +1255,18 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
             .all()
         )
         if session_ids:
-            await drop("对话消息", delete(ChatMessage).where(ChatMessage.session_id.in_(session_ids)))
+            await drop(
+                "对话消息",
+                delete(ChatMessage).where(ChatMessage.session_id.in_(session_ids)),
+            )
             await drop("对话会话", delete(ChatSession).where(ChatSession.id.in_(session_ids)))
 
         # created_by 是软引用，不阻止删除，但会留下悬空 id
         await drop("活动(按创建者)", delete(Activity).where(Activity.created_by.in_(user_ids)))
-        await drop("展线(按创建者)", delete(Exhibition).where(Exhibition.created_by.in_(user_ids)))
+        await drop(
+            "展线(按创建者)",
+            delete(Exhibition).where(Exhibition.created_by.in_(user_ids)),
+        )
         await drop(
             "阅读推广(按创建者)",
             delete(ReadingPromotion).where(ReadingPromotion.created_by.in_(user_ids)),
@@ -1266,9 +1281,7 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
     return removed
 
 
-# ============================================================
 # 入口
-# ============================================================
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -1,4 +1,4 @@
-"""在线搜索与抓取 Provider 的公共接口，以及请求与结果映射两段共用逻辑。"""
+"""在线搜索与抓取 Provider 的公共契约，以及请求与结果映射两段共用逻辑。"""
 
 from __future__ import annotations
 
@@ -80,8 +80,8 @@ async def request_json(
     """发起一次搜索 / 抓取请求并解析 JSON 响应体。
 
     四种失败 —— 超时 / 非 2xx 状态码 / 其它传输错误 / 响应体不是 JSON ——
-    统一转成 ``SearchProviderError``。HTTP 错误会尽量带上 Provider 返回的
-    ``error.message`` 与状态码，便于调用方给出可操作提示。
+    统一转成 `SearchProviderError`。HTTP 错误会尽量带上 Provider 返回的
+    `error.message` 与状态码，便于调用方给出可操作提示。
 
     返回解析后的 JSON 原值（未必是 dict），响应体形态由各 Provider 自行校验。
     """
@@ -116,10 +116,10 @@ def build_results(
     mapper: Callable[[dict[str, Any]], SearchResult],
     limit: int,
 ) -> list[SearchResult]:
-    """把 Provider 的原始条目列表映射成 ``SearchResult`` 列表，最多 ``limit`` 条。
+    """把 Provider 的原始条目列表映射成 `SearchResult` 列表，最多 `limit` 条。
 
-    非字典条目跳过且不占用配额；先追加再判断上限，凑满 ``limit`` 立即停止，
-    因此返回值不会超过 ``limit``（与各 Provider 原有的循环语义一致）。
+    非字典条目跳过且不占用配额；先追加再判断上限，凑满 `limit` 立即停止，
+    因此返回值不会超过 `limit`（与各 Provider 原有的循环语义一致）。
     """
     results: list[SearchResult] = []
     for item in items:
@@ -143,10 +143,7 @@ class SearchProvider(ABC):
 
     @abstractmethod
     async def search(self, query: str, limit: int) -> list[SearchResult]:
-        """执行搜索，返回不超过 ``limit`` 条结果。
-
-        失败时抛 ``SearchProviderError``。
-        """
+        """执行搜索，返回不超过 `limit` 条结果，失败时抛 `SearchProviderError`。"""
 
     @classmethod
     def configuration_hint(cls) -> str:

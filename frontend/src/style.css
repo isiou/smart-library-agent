@@ -25,11 +25,17 @@
   --color-bg-subtle: #f8fafc;
   --color-surface: #ffffff;
   --color-surface-hover: #f8fafc;
+  /* 开关滑块：压在边框色（关）或主色（开）上，两套主题都得是浅色，
+     所以不能用 `--color-surface`（暗色下它就是深灰）。 */
+  --color-thumb: #ffffff;
 
   /* 文字 */
   --color-text: #0f172a;
   --color-text-secondary: #475569;
-  --color-text-muted: #94a3b8;
+  /* 次要文字。原先是 #94a3b8，在白底上约 2.6:1，小字达不到 WCAG AA 的 4.5:1；
+     取色板里同一色相的深一档（slate-500），白底约 4.8:1。
+     暗色主题不跟随：那里 `--color-text-secondary` 已经是这个值，muted 反过来更沉。 */
+  --color-text-muted: #64748b;
 
   /* 边框 */
   --color-border: #e2e8f0;
@@ -85,9 +91,8 @@
   --sidebar-width: 240px;
   --navbar-height: 56px;
   --content-max: 1280px;
-  /* 对话页的会话列宽：消息、页头、输入区共用同一列宽，三者才能左右对齐。
-     只给消息区限宽、页头和输入区铺满是常见的「差一口气」——
-     气泡右侧会空出一大块，而且和上下两块对不齐。 */
+  /* 对话页的会话列宽：消息列与输入区共用同一条列宽。页头是例外 ——
+     它用普通 padding-inline 贴边，不跟这条列宽对齐（见 AGENTS.md §7.3）。 */
   --chat-column: 860px;
 
   /* 过渡 */
@@ -110,6 +115,7 @@
     --color-bg-subtle: #172032;
     --color-surface: #1e293b;
     --color-surface-hover: #273548;
+    --color-thumb: #f1f5f9;
 
     --color-text: #f1f5f9;
     --color-text-secondary: #94a3b8;
@@ -359,12 +365,22 @@ button:focus-visible {
   font-size: var(--text-xs);
 }
 
+/* ---- 工具类：动作行 ---- */
+/* 一组动作按钮的排布。原先 ConfirmDialog 与 WechatImportDialog 各写一份逐字相同的规则，
+   ActivityCenterView 的页头操作组又写了一份只差间距的 —— 这里取多数的写法
+   （右对齐 + space-3），页头那一处由父容器的 space-between 负责靠右，本条不受影响。 */
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
 /* ---- 工具类：面板 ---- */
 /* 面板容器。此前四个视图各写一份：CommunityView / InsightsView 用
    radius-lg + space-5 + space-4 外边距，ScholarProfileView 用 radius-md +
    space-4 + space-3 —— 同一种东西三种尺寸，这里统一取前者（多数的写法）。
-   注意 SpaceView 的同名 .panel 是纯布局的 flex 列（里面装 .insight 卡片），
-   不是面板，不能吃这条规则，见报告里的改名补丁。 */
+   SpaceView 的同类容器已改名 `.panel-stack`（纯布局的 flex 列，里面装 .insight 卡片），
+   与本条 `.panel` 无关。 */
 .panel {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -415,7 +431,74 @@ button:focus-visible {
   color: var(--color-info);
 }
 
-/* ---- 工具类：状态提示 ---- */
+/* 工具类：状态徽章的形状变体 */
+/* 实色小方片：在 `.badge` 之上只改形状（方角、不换行），字号与字重仍由 `.badge` 给。
+   底色属于数据而不是样式，所以由调用方提供 —— 内联 style（馆藏分析按类别取色）
+   或页面自己的修饰类（特藏的默认灰）。用法是 `class="badge badge-solid …"`，
+   单独一个 `.badge-solid` 不成立。 */
+.badge-solid {
+  display: inline-block;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  color: #fff;
+  white-space: nowrap;
+}
+
+/* 工具类：下划线式页签 */
+/* 容器 + 原生 `button` 子元素一条搞定（`.tabs button`）。按钮的排版只在这一条里给，
+   页签换成别的元素承载时不会跟着变。需要改间距或字号的页面自带修饰类，
+   不重定义本选择器。 */
+.tabs {
+  display: flex;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: var(--space-4);
+}
+
+.tabs button {
+  background: none;
+  border: none;
+  padding: var(--space-2) var(--space-4);
+  color: var(--color-text-muted);
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.tabs button.active {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+  font-weight: 600;
+}
+
+/* 工具类：卡片外壳 */
+/* 只负责「一块浮在页面底色上的内容」：底色 + 描边 + 大圆角 + 内边距。
+   卡片内部的排版由调用方的子元素选择器负责。可点击的列表行（活动目录）
+   是另一种东西，用页面自己的类名，不继承本条。 */
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 14px var(--space-4);
+}
+
+/* 工具类：小圆片标签 */
+/* 并列短词（兴趣标签、关键词）的软底圆片。可点击的筛选片与描边片是不同形状，
+   各自用页面内的修饰类，不重定义本选择器。 */
+.chip {
+  display: inline-block;
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+}
+
+.chip.small {
+  padding: 1px var(--space-2);
+  font-size: var(--text-xs);
+}
+
+/* 工具类：状态提示 */
 .status-msg {
   text-align: center;
   padding: var(--space-12) var(--space-4);

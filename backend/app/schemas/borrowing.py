@@ -1,3 +1,5 @@
+"""借阅记录的响应模型。"""
+
 from pydantic import BaseModel
 
 

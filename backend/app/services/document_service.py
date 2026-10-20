@@ -1,9 +1,9 @@
 """文档入库：PDF/公众号正文抽取、清洗、AI 整理与条目解析。
 
-整理模型由 ``REFINE_PROVIDER`` 选择：``deepseek``（默认，云端 API，上下文大、无本地
-模型体积上限）或 ``ollama``（本地模型，输入受 ``MAX_LLM_INPUT_CHARS`` 限制）。
+整理模型由 `REFINE_PROVIDER` 选择：`deepseek`（默认，云端 API，上下文大、无本地
+模型体积上限）或 `ollama`（本地模型，输入受 `MAX_LLM_INPUT_CHARS` 限制）。
 
-API key 只从 ``DEEPSEEK_API_KEY`` 读取，不接受按请求传入。
+API key 只从 `DEEPSEEK_API_KEY` 读取，不接受按请求传入。
 """
 
 from __future__ import annotations
@@ -43,9 +43,7 @@ from app.utils.json_extract import extract_json_object
 logger = logging.getLogger(__name__)
 
 
-# ============================================================
 # JSON 解析辅助（多策略）
-# ============================================================
 
 
 def _try_json_parse(text: str) -> list[dict] | None:
@@ -93,7 +91,7 @@ def _fallback_split_entries(text: str) -> list[dict]:
 def _parse_activity_response(raw: str) -> dict | None:
     """解析活动整理 JSON，容忍 Markdown 围栏与前后散文。
 
-    失败返回 ``None``（不是 ``{}``），调用方据此区分「模型答坏了」与「模型答了但字段
+    失败返回 `None`（不是 `{}`），调用方据此区分「模型答坏了」与「模型答了但字段
     为空」：前者要保留原文，后者是合法结果（正文里确实没写）。
     """
     try:
@@ -106,10 +104,10 @@ def _parse_activity_response(raw: str) -> dict | None:
 def _parse_json_response(response_text: str) -> list[dict]:
     """把 LLM 响应解析成 {title, content} 字典列表。
 
-    与 ``app.utils.json_extract`` 是两套独立实现，**不要合并**：那边只负责从文本里取出
-    一个 JSON 对象/数组、失败即抛 ``ValueError``；这里额外做逐条校验（丢掉缺标题或
-    缺正文的项、把单个对象包成数组），按优先级依次尝试四种策略，最后退回 ``---``
-    切分且**永不抛异常** —— 调用方依赖「解析不出来就用整段文本兜底」。
+    与 `app.utils.json_extract` 是两套独立实现，不要合并：那边只负责从文本里取出
+    一个 JSON 对象/数组、失败即抛 `ValueError`；这里额外做逐条校验（丢掉缺标题或
+    缺正文的项、把单个对象包成数组），按优先级依次尝试四种策略，最后退回 `---`
+    切分且永不抛异常 —— 调用方依赖「解析不出来就用整段文本兜底」。
     """
     text = response_text.strip()
     if not text:
@@ -162,16 +160,14 @@ def _deduplicate_paragraphs(paragraphs: list[str]) -> list[str]:
     return result
 
 
-# ============================================================
 # 统一的 LLM 调用入口
-# ============================================================
 
 
 def normalize_refine_provider(provider: str | None) -> str:
     """把调用方传入的 provider 名收敛到受支持的取值。
 
-    未识别的取值一律抛错，不得落回本地分支：曾有拼写错误（``DeepSeek``、``gpt``）
-    静默走本地路径，于是 100000 字符的上限被换成 6000 并截断文档。
+    未识别的取值一律抛错，不得落回本地分支：拼写错误（`DeepSeek`、`gpt`）一旦
+    静默走本地路径，100000 字符的上限就被换成 6000 并截断文档。
     """
     value = (provider or "").strip().lower()
     if not value:
@@ -224,7 +220,7 @@ _ollama_llm_temperature: float | None = None
 
 
 def _get_local_ollama(temperature: float = 0.1):
-    """共享的本地 Ollama 对话模型（只供 ``ollama`` 整理路径使用）。"""
+    """共享的本地 Ollama 对话模型（只供 `ollama` 整理路径使用）。"""
     global _ollama_llm, _ollama_llm_temperature
     # 只在温度变化时重建：AIGC 用 0.7、文档整理用 0.1，否则每次调用都要新建客户端。
     if _ollama_llm is None or _ollama_llm_temperature != temperature:
@@ -238,13 +234,13 @@ def _get_local_ollama(temperature: float = 0.1):
 
 
 def _invoke_ollama(prompt: str, text: str, *, temperature: float = 0.1) -> str:
-    """调用**本地** Ollama 模型，与 ``LLM_PROVIDER`` 无关。
+    """调用本地 Ollama 模型，与 `LLM_PROVIDER` 无关。
 
-    这里曾复用按 ``LLM_PROVIDER`` 构造的 ``LLMService``：默认 ``deepseek`` 时，运维
-    显式选了 ``REFINE_PROVIDER=ollama`` 却仍把文档发给了 DeepSeek —— 「数据不出本机」
-    的承诺失效，并且照样计费、照样按本地上限截断。截断上限由 ``_char_limit`` 决定
-    （本地默认 6000，即 ``MAX_LLM_INPUT_CHARS``），与 60000 的
-    ``DOC_LARGE_THRESHOLD_CHARS`` 拒收阈值不是一回事。
+    回归绊线：这里必须直接构造本地模型，不能复用按 `LLM_PROVIDER` 构造的 `LLMService` ——
+    默认 provider 是 `deepseek`，运维显式选了 `REFINE_PROVIDER=ollama` 时文档仍会被
+    发给 DeepSeek：「数据不出本机」的承诺失效，并且照样计费、照样按本地上限截断。
+    截断上限由 `_char_limit` 决定（本地默认 6000，即 `MAX_LLM_INPUT_CHARS`），
+    与 60000 的 `DOC_LARGE_THRESHOLD_CHARS` 拒收阈值不是一回事。
     """
     response = _get_local_ollama(temperature).invoke(
         [
@@ -266,7 +262,7 @@ def _call_llm(
 
     截断、重试、空响应检查只在这里做一次，不要再按 provider / 操作各写一份。
 
-    ``temperature`` 必须暴露：AIGC（阅读推广文案 / 策展叙述 / 社群活动策划）需要比
+    `temperature` 必须暴露：AIGC（阅读推广文案 / 策展叙述 / 社群活动策划）需要比
     文档整理那种近乎确定的 0.1 更暖的采样 —— 0.1 时生成的每篇书评都是同一段套话。
     DeepSeek 开启思考模式时会忽略该参数。
     """
@@ -299,21 +295,16 @@ def generate_text(
     """AIGC 功能用的一次性生成入口。
 
     调用方：阅读推广（Tier 1.1）、特藏策展（Tier 2.5）、社群活动策划（Tier 1.2）。
-    刻意保持同步阻塞，调用方用 ``asyncio.to_thread`` 下放到线程。
+    刻意保持同步阻塞，调用方用 `asyncio.to_thread` 下放到线程。
 
-    默认 ``temperature=0.7``（创作），高于文档整理的 0.1。
+    默认 `temperature=0.7`（创作），高于文档整理的 0.1。
     """
     resolved = normalize_refine_provider(provider)
     return _call_llm(prompt, text, resolved, temperature=temperature)
 
 
-# ============================================================
-# DocumentService
-# ============================================================
-
-
 class DocumentService:
-    # ---- 正文抽取 ----
+    # 正文抽取
 
     @staticmethod
     def extract_text_from_pdf(file_path: str) -> str:
@@ -323,11 +314,11 @@ class DocumentService:
 
     @staticmethod
     def validate_wechat_url(url: str) -> str:
-        """校验 ``url`` 是公网主机上的 http(s) 公众号文章链接。
+        """校验 `url` 是公网主机上的 http(s) 公众号文章链接。
 
         SSRF 防线第一层：协议白名单 + 字面 IP 黑名单 + 主机名黑名单。缺了它，导入
-        端点会替调用方抓取任意地址 —— ``http://127.0.0.1:...``、链路本地地址（云
-        元数据）、``file:``/``ftp:`` 协议。端点虽限管理员，但这正是 SSRF 用来横向
+        端点会替调用方抓取任意地址 —— `http://127.0.0.1:...`、链路本地地址（云
+        元数据）、`file:`/`ftp:` 协议。端点虽限管理员，但这正是 SSRF 用来横向
         移动的支点。
         """
         candidate = (url or "").strip()
@@ -356,10 +347,8 @@ class DocumentService:
         return candidate
 
     # 命中这些特征说明公众号返回的是验证页/错误页，而不是文章正文。
-    #
-    # 实测得来：非浏览器请求抓真实文章会返回「环境异常」验证页，而 HTTP 状态码是
-    # **200**。状态码 200 + 抽取环节不校验内容，旧代码就把验证页文字当成正文存了
-    # 下来并报告成功 —— 条目看着导入成功，内容全是垃圾。
+    # 实测：非浏览器请求抓真实文章会返回「环境异常」验证页，而 HTTP 状态码是 200。
+    # 状态码 200 且抽取环节不校验内容时，验证页文字会被当成正文入库并报告导入成功。
     _NON_ARTICLE_MARKERS = (
         "环境异常",
         "去验证",
@@ -373,7 +362,7 @@ class DocumentService:
 
     @staticmethod
     def looks_like_non_article(text: str) -> str | None:
-        """``text`` 是墙页时返回命中的特征串，否则返回 ``None``。
+        """`text` 是墙页时返回命中的特征串，否则返回 `None`。
 
         刻意收窄：只放真正文章里不可能出现的特征。误判会挡住一次正常导入，比存下
         一张坏页面更糟。
@@ -395,12 +384,12 @@ class DocumentService:
 
         刻意保持同步阻塞，调用方把它下放到工作线程。
 
-        回答是验证页/错误页而不是文章时抛 ``ValueError``，让调用方报出真实失败，
+        回答是验证页/错误页而不是文章时抛 `ValueError`，让调用方报出真实失败，
         而不是把垃圾入库。
 
-        SSRF 另外两层防线在这里：``socket.getaddrinfo`` 解析后复查**每一个**地址
-        （挡 DNS rebinding），以及 ``follow_redirects=False`` + 显式拒绝 3xx +
-        ``trust_env=False`` —— 重定向和代理环境变量都能绕过前两层的地址检查。
+        SSRF 另外两层防线在这里：`socket.getaddrinfo` 解析后复查每一个地址
+        （挡 DNS rebinding），以及 `follow_redirects=False` + 显式拒绝 3xx +
+        `trust_env=False` —— 重定向和代理环境变量都能绕过前两层的地址检查。
         """
         url = DocumentService.validate_wechat_url(url)
         host = urlsplit(url).hostname
@@ -436,7 +425,14 @@ class DocumentService:
                 trust_env=False,
             ) as client:
                 response = client.get(url)
-                if response.is_redirect or response.status_code in (300, 301, 302, 303, 307, 308):
+                if response.is_redirect or response.status_code in (
+                    300,
+                    301,
+                    302,
+                    303,
+                    307,
+                    308,
+                ):
                     raise ValueError("公众号文章链接不允许重定向")
                 response.raise_for_status()
                 html_text = response.text
@@ -468,7 +464,7 @@ class DocumentService:
             )
         return body_text
 
-    # ---- 正文清洗（AI 之前）----
+    # 正文清洗（AI 之前）
 
     @staticmethod
     def clean_text(raw_text: str) -> str:
@@ -495,7 +491,7 @@ class DocumentService:
 
         return re.sub(r"\n\s*\n\s*\n+", "\n\n", "\n".join(cleaned)).strip()
 
-    # ---- 文档类型判定 ----
+    # 文档类型判定
 
     @staticmethod
     def _detect_document_type(text: str) -> str:
@@ -507,7 +503,7 @@ class DocumentService:
             return "regulatory"
         return "default"
 
-    # ---- AI 整理 ----
+    # AI 整理
 
     @staticmethod
     def refine_document(raw_text: str, provider: str = "") -> str:
@@ -539,7 +535,7 @@ class DocumentService:
 
     @staticmethod
     def refine_activity(raw_text: str, provider: str = "") -> dict:
-        """整理活动正文并抽取结构化字段，**一次调用**完成两件事。
+        """整理活动正文并抽取结构化字段，一次调用完成两件事。
 
         为什么不复用 `refine_document`：那个返回纯文本，而这里还需要结构化的
         时间/地点/主办。拆成两次调用在批量导入时会翻倍计费（20 条链接 = 40 次调用），
@@ -575,7 +571,7 @@ class DocumentService:
 
     @staticmethod
     def parse_document_to_entries(refined_text: str, provider: str = "") -> list[dict]:
-        """把整理后的文本解析成结构化的 ``{title, content}`` 条目。
+        """把整理后的文本解析成结构化的 `{title, content}` 条目。
 
         解析不出内容时返回空列表而不抛异常，调用方据此把整理后的文本当作单条条目
         兜底；只有 provider / 传输层错误才向上抛。
@@ -600,7 +596,7 @@ class DocumentService:
         logger.info("Parsed %d entries via %s", len(entries), provider)
         return entries
 
-    # ---- 遗留分块（供旧格式重建索引）----
+    # 遗留分块（供旧格式重建索引）
 
     @staticmethod
     def chunk_document(

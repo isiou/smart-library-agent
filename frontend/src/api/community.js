@@ -6,7 +6,7 @@
  */
 import client from './client'
 
-// ---- Tier 1.2 兴趣图谱与学习社群 ----
+// Tier 1.2 兴趣图谱与学习社群
 
 export async function getMyMatches(limit = 5) {
   const { data } = await client.get('/community/me', { params: { limit } })

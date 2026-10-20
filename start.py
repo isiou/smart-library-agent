@@ -41,6 +41,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -247,14 +248,10 @@ def ensure_data(args: argparse.Namespace) -> bool:
 
         space_minimums = (45_000, 15_000, 150_000, 36_000, 16_000)
         space_data_ready = all(
-            actual >= minimum
-            for actual, minimum in zip(space_counts, space_minimums, strict=True)
+            actual >= minimum for actual, minimum in zip(space_counts, space_minimums, strict=True)
         )
         full_data_ready = (
-            books >= 400_000
-            and scholars >= 10_000
-            and demand_insights >= 1
-            and space_data_ready
+            books >= 400_000 and scholars >= 10_000 and demand_insights >= 1 and space_data_ready
         )
         if users and specials and (not args.full or full_data_ready):
             L.ok(f"数据库已就绪（{db_path.name}：{users} 个用户、{specials} 条特藏）")
@@ -362,7 +359,10 @@ def main() -> int:
             if frontend:
                 services.append(frontend)
                 if not L.wait_ready(
-                    frontend, L.local_urls(FRONTEND_DEFAULT_PORT), label="前端", timeout=180
+                    frontend,
+                    L.local_urls(FRONTEND_DEFAULT_PORT),
+                    label="前端",
+                    timeout=180,
                 ):
                     return 1
                 L.ok(f"前端就绪：{frontend_url}")

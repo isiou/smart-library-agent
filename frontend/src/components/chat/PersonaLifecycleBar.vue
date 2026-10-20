@@ -7,6 +7,7 @@
  * 这个组件把两者呈现为可操作的界面，而不是埋在提示词里。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { extractErrorMessage } from '../../api/client'
 import * as api from '../../api/insights'
 import AppIcon from '../common/AppIcon.vue'
 import { lifecycleStageHint, lifecycleStageShort } from '../../utils/displayLabels'
@@ -35,7 +36,7 @@ function choose(key) {
 /**
  * Esc 关闭人格菜单。
  *
- * 必须挂在 `document` 上：菜单触发器是 `<button>`，而 Esc 只在**有焦点**时才派发到
+ * 必须挂在 `document` 上：菜单触发器是 `<button>`，而 Esc 只在有焦点时才派发到
  * 组件内部；挂在根 `div` 上（`@keydown.esc`）时，焦点一旦离开这个组件就失效。
  * 只在菜单打开期间监听，关闭即摘掉。
  */
@@ -89,7 +90,7 @@ onMounted(async () => {
     if (selected && selected.key !== props.modelValue) emit('update:modelValue', selected.key)
     emit('update:persona-info', selected)
   } catch (e) {
-    error.value = e.response?.data?.detail || e.message || '无法加载馆员人格'
+    error.value = extractErrorMessage(e, '无法加载馆员人格')
   }
   try {
     lifecycle.value = await api.getMyLifecycle()
@@ -264,7 +265,7 @@ onMounted(async () => {
   margin: 0;
 }
 .error {
-  color: #b91c1c;
+  color: var(--color-error);
   font-size: var(--text-xs);
 }
 </style>

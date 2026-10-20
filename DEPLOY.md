@@ -14,7 +14,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>16 个工具 · 109 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>16 个工具 · 103 个 API]
 
         DB[(SQLite<br>data/library.db)]
         CK[(会话检查点<br>data/checkpoints.db)]
@@ -195,7 +195,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-访问 <http://127.0.0.1:8000/docs>（Swagger，109 个端点，17 个 router）。
+访问 <http://127.0.0.1:8000/docs>（Swagger，103 个端点，17 个 router）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -242,20 +242,20 @@ cd backend
 
 跨编码器重排是检索链路上最慢的一环。实测（CPU）：
 
-| 环节                        | 耗时      |
-| --------------------------- | --------- |
-| 查询嵌入                    | ~0.2 s    |
-| ChromaDB 查询（10+10 候选） | ~0.05 s   |
-| **重排 20 个候选**          | **~32 s** |
-| 重排 8 个候选               | ~12 s     |
-| 重排 4 个候选               | ~6 s      |
+| 环节                        | 耗时       |
+| --------------------------- | ---------- |
+| 查询嵌入                    | ~0.2 s     |
+| ChromaDB 查询（10+10 候选） | ~0.05 s    |
+| **重排 20 个候选**          | **~3.6 s** |
+| 重排 8 个候选               | ~1.4 s     |
+| 重排 4 个候选               | ~0.7 s     |
 
-也就是说，默认配置下每次检索约 **12 秒**都花在重排上。以下两个变量用于权衡：
+也就是说，默认配置下每次检索约 **1.4 秒**花在重排上（约 180 ms/候选）。以下两个变量用于权衡：
 
-| 变量                        | 默认 | 说明                                                                                |
-| --------------------------- | ---- | ----------------------------------------------------------------------------------- |
-| `RAG_RERANK_MAX_CANDIDATES` | `8`  | 送入重排器的候选上限（各 collection 先轮流交错取，再截断）。8 → 约 12 s，4 → 约 6 s |
-| `RAG_RERANK_ENABLED`        | `1`  | 设为 `0` **完全关闭重排**：检索约 0.3 s，仅按向量相似度排序                         |
+| 变量                        | 默认 | 说明                                                                                   |
+| --------------------------- | ---- | -------------------------------------------------------------------------------------- |
+| `RAG_RERANK_MAX_CANDIDATES` | `8`  | 送入重排器的候选上限（各 collection 先轮流交错取，再截断）。8 → 约 1.4 s，4 → 约 0.7 s |
+| `RAG_RERANK_ENABLED`        | `1`  | 设为 `0` **完全关闭重排**：检索约 0.3 s，仅按向量相似度排序                            |
 
 调低上限只影响排序精度，实测把 20 降到 8 后，Top-5 结果完全一致。
 
@@ -275,8 +275,9 @@ cd backend
 | `DEEPSEEK_MODEL`                 | `deepseek-flash`                                   | 旧的 `deepseek-v4-flash` 为已退役别名                                                                       |
 | `DEEPSEEK_THINKING`              | `disabled`                                         | 思考模式。开启会使 `temperature` 失效，且带 tools 的请求必须逐轮回传 `reasoning_content`，否则 API 返回 400 |
 | `REFINE_PROVIDER`                | `deepseek`                                         | 文档精炼 provider；`ollama` 超过 60000 字符会拒绝处理                                                       |
-| `OLLAMA_BASE_URL`                | `http://localhost:11434`                           | Ollama 地址（嵌入始终用它）                                                                                 |
+| `OLLAMA_BASE_URL`                | `http://127.0.0.1:11434`                           | Ollama 地址（嵌入始终用它；刻意用 127.0.0.1 而非 localhost —— Windows 上 localhost 先解析 `::1`）           |
 | `EMBEDDING_MODEL`                | `bge-m3`                                           | 本地嵌入模型                                                                                                |
+| `EMBEDDING_TIMEOUT_SECONDS`      | `120`                                              | 单次嵌入调用超时上限。Ollama 挂住时没有上界会让检索整体排队；批量重建需要较宽的上限                       |
 | `CHAT_MODEL`                     | `qwen3.5:4b`                                       | 仅 `LLM_PROVIDER=ollama` 时的对话模型                                                                       |
 | `RERANKER_MODEL`                 | `BAAI/bge-reranker-v2-m3`                          | 重排模型（始终本地）                                                                                        |
 | `RAG_RERANK_ENABLED`             | `1`                                                | `0` 关闭重排                                                                                                |
@@ -322,6 +323,12 @@ cd backend
 - 静态站点指向 `frontend/dist`；
 - `/api` 反代到后端 `127.0.0.1:8000`；
 - **SSE 必须关闭缓冲**：`proxy_buffering off;`、`proxy_read_timeout 3600s;`（否则流式回答会一次性吐出）。
+- **必须显式设 `client_max_body_size`**：nginx 默认 1 MB，而后端的知识库 PDF 上限是
+  `MAX_UPLOAD_SIZE_MB=50`、对话附件上限 10 MB。不写这一行时大文件在代理层就被拒成 413，
+  请求根本到不了后端，报错看起来完全像后端的问题。
+- **反代与后端同机时必须设 `TRUSTED_PROXY_IPS=127.0.0.1`**：后端只在受信代理的前提下才读
+  `X-Forwarded-For`。留着不配，对话限流看到的「游客 IP」永远是代理地址本身，
+  全体游客共用一个配额桶 —— 游客额度会变成全站额度。直连部署则相反，不要配它。
 
 ## systemd 服务（Linux）
 
@@ -414,7 +421,7 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 728 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 776 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 

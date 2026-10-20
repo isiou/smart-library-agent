@@ -46,10 +46,11 @@ async def collection_insights(kind: str = "") -> str:
 
     try:
         async with async_session() as session:
-            # `persist=False`：一次全量重算属于破坏性操作，必须由显式 POST 或按钮
-            # 触发（`POST /api/v1/insights/collection/refresh`），不能由一句对话隐式
-            # 引发。这里只读地算一份快照返回给模型。
-            insights = await cis.run_analysis(session, persist=False)
+            # persist=False：一次全量重算属于破坏性操作，必须由显式 POST 或按钮触发
+            # （POST /api/v1/insights/collection/refresh），不能由一句对话隐式引发。
+            # 这里只读地算一份快照返回给模型。
+            # kind 下传给服务层：只问采购时不该执行闲置与编目那两条全表聚合。
+            insights = await cis.run_analysis(session, persist=False, kinds=(want,) if want else None)
     except Exception as exc:
         logger.exception("collection analysis failed")
         return f"馆藏分析失败：{exc}"

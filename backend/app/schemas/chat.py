@@ -1,3 +1,5 @@
+"""对话接口模型：会话、消息请求、附件与消息响应。"""
+
 from pydantic import BaseModel, Field
 
 
@@ -50,8 +52,8 @@ class MessageResponse(BaseModel):
     session_id: str
     role: str
     content: str
-    tools_used: str | None = None
-    retrieved_docs: str | None = None
+    # 结构化工具步骤（历史回放用）：[{tool, status, summary}]；summary 是服务端算好的一行结果。
+    tool_steps: list[dict] | None = None
     # Structured RAG citations rendered as the "参考 N 条来源" panel.
     sources: list[dict] | None = None
     # 这条用户消息带过的附件名（只存名字，不存正文）；助手消息上恒为 None。

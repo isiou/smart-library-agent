@@ -1,41 +1,46 @@
 /**
  * 图谱渲染质量的回归检查。
  *
- * ## 为什么要有它
+ * 为什么要有它
  *
- * 布局参数错了的时候，**没有任何东西会报错**：页面照常渲染，只是节点叠成一团、
- * 标签一个都看不见。实际发生过 —— 手写布局的数值被直接搬进 Cytoscape 的 cose，
- * 两者量纲完全不同：
+ * 布局参数错了的时候，没有任何东西会报错：页面照常渲染，只是节点叠成一团、
+ * 标签一个都看不见。回归绊线：手写布局的数值曾被直接搬进 Cytoscape 的 cose，
+ * 两者量纲完全不同（搬过来的值 / cose 默认）：
+ *   - `nodeRepulsion`：12,000 / 400,000
+ *   - `idealEdgeLength`：100 / 10
+ *   - `edgeElasticity`：0.35 / 100
  *
- *   | 参数            | 搬过来的值 | cose 默认 |
- *   | --------------- | ---------- | --------- |
- *   | nodeRepulsion   | 12,000     | 400,000   |
- *   | idealEdgeLength | 100        | 10        |
- *   | edgeElasticity  | 0.35       | 100       |
+ * 那种量纲的结果是 30 个节点每一对都重叠（435/435），内容挤在 107x107，靠 fit 放大
+ * 5.8 倍显示，节点画出来 212px、标签被放大到 63px —— 而构建、prettier、测试、SSR
+ * 检查全绿。
  *
- * 结果 30 个节点**每一对都重叠（435/435）**，内容挤在 107x107，靠 fit 放大 5.8 倍显示，
- * 节点画出来 212px、标签被放大到 63px。构建、prettier、551 个测试、SSR 检查全绿。
+ * 它必须用真实的参数
  *
- * ## 它必须用真实的参数
- *
- * 参数从 `src/utils/graphModel.js` **直接导入**，不在这里复制一份。
+ * 参数从 `src/utils/graphModel.js` 直接导入，不在这里复制一份。
  * 复制的话，改了组件而忘了改这里，检查会继续通过 —— 那是在测副本，
  * 比没有检查更糟，因为它看起来像覆盖了。
  *
- * 用法：
- *   node scripts/verify_graph_render.mjs            # 回归检查（CI 用）
+ * 用法（本仓库没有 CI，这条守卫在本地跑）：
+ *   node scripts/verify_graph_render.mjs
  */
 
 import cytoscape from 'cytoscape'
 
-import { MAX_FIT_ZOOM, pickLayout, selectSubgraph } from '../src/utils/graphModel.js'
+import {
+  LABEL_FONT_SIZE,
+  MAX_FIT_ZOOM,
+  nodeSizeOf,
+  pickLayout,
+  selectSubgraph,
+} from '../src/utils/graphModel.js'
 
-// 与 GraphCanvas.vue 的 .canvas 和节点样式一致
+// 画布尺寸只在这里出现：它来自 GraphCanvas.vue 的样式，headless 下必须由守卫给定。
+// 节点尺寸与字号一律导入，不在这里复制 —— 复制的话改了组件忘了改检查，
+// 检查会继续全绿，而它测的是一份没人用的副本。
 const CANVAS_W = 1030
 const CANVAS_H = 700
-const FONT_SIZE = 13
-// 与 GraphCanvas.vue 的 sizeOf 一致
-const sizeOf = (degree) => 26 + Math.sqrt(degree || 0) * 4
+const FONT_SIZE = LABEL_FONT_SIZE
+const sizeOf = nodeSizeOf
 
 /** 验收区间。超出即视为退化。 */
 const ACCEPT = {

@@ -1,7 +1,7 @@
 """博查 Web Search Provider（默认）。
 
-文档：https://open.bochaai.com/ —— 国内可直连、无需代理，
-响应已按 LLM 消费的形态组织（``webPages.value[]``，含
+文档见 https://open.bochaai.com/ 。国内可直连、无需代理，
+响应已按 LLM 消费的形态组织（`webPages.value[]`，含
 name / url / snippet / summary / datePublished）。
 """
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 def _map_item(item: dict[str, Any]) -> SearchResult:
-    """映射单条结果；``summary`` 是更长的模型生成摘要，存在时优先。"""
+    """映射单条结果；`summary` 是更长的模型生成摘要，存在时优先。"""
     return SearchResult(
         title=(item.get("name") or "").strip(),
         url=(item.get("url") or "").strip(),

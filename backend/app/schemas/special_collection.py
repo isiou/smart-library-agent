@@ -3,7 +3,7 @@
 from pydantic import BaseModel, Field
 
 
-# ---------------- 特藏 ----------------
+# 特藏
 class SpecialCollectionCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     collection_type: str = Field(default="other", description="minnan / hongshu / language / other")
@@ -68,7 +68,7 @@ class SpecialCollectionSearchOut(BaseModel):
 
 
 class SpecialCollectionImportRequest(BaseModel):
-    """Import a WeChat article into 特藏 (reuses the hardened scraper)."""
+    """把一篇公众号文章导入特藏（复用同一套加固后的抓取实现）。"""
 
     url: str | None = None
     content: str | None = None
@@ -111,7 +111,7 @@ class PeerOut(BaseModel):
 class ScholarProfileOut(BaseModel):
     """学者完整档案。
 
-    **每个字段都必须在这里列全。** Pydantic 会静默丢弃模型里没有的键 ——
+    每个字段都必须在这里列全：Pydantic 会静默丢弃模型里没有的键 ——
     `GraphStatsOut` 曾经漏了 `by_predicate`，于是前端筛选下拉框永远是空的，
     而接口返回 200、测试全绿。`test_scholar_profile_keys_match_schema` 锁住这一点。
     """
@@ -145,7 +145,7 @@ class GraphOut(BaseModel):
 class GraphStatsOut(BaseModel):
     items: int
     triples: int
-    # 已建立向量索引的条数。**必须在这里显式声明** —— Pydantic 会静默丢弃模型里没有的键，
+    # 已建立向量索引的条数。必须在这里显式声明 —— Pydantic 会静默丢弃模型里没有的键，
     # `by_predicate` 就这样消失过一次，导致筛选下拉框永远是空的。
     indexed: int = 0
     by_type: list[dict]
@@ -171,7 +171,7 @@ class ExhibitionOut(BaseModel):
     created_at: str | None = None
 
 
-# ---------------- 馆藏管理 ----------------
+# 馆藏管理
 class InsightOut(BaseModel):
     kind: str
     severity: str

@@ -1,21 +1,21 @@
 """测试套件的共享 fixture 与助手。
 
-测试**离线**运行：不联网、不调 Ollama / DeepSeek，也不写开发者的
+测试离线运行：不联网、不调 Ollama / DeepSeek，也不写开发者的
 `data/library.db` 与 `data/chroma_db`。
 
-下面这段环境隔离必须在任何模块 import `app.config` **之前**完成 ——
+下面这段环境隔离必须在任何模块 import `app.config` 之前完成 ——
 `app.config` 在 import 时读一次环境变量，之后设置无效：
 
-1. `REFINE_PROVIDER` 若不覆盖，会沿用 `backend/.env` 里的 `deepseek`，于是「最新消息」
-   审核步骤在测试里调用**真实计费**的 API；
-2. `DATABASE_URL` / `CHROMA_PERSIST_DIR` 若不重定向，测试会读写生产库与向量库 ——
+1) `REFINE_PROVIDER` 若不覆盖，会沿用 `backend/.env` 里的 `deepseek`，于是「最新消息」
+   审核步骤在测试里调用真实计费的 API；
+2) `DATABASE_URL` / `CHROMA_PERSIST_DIR` 若不重定向，测试会读写生产库与向量库 ——
    重建索引的用例曾往线上集合真实写入向量，两个并发进程还在 SQLite 上死锁；
-3. `LATEST_NEWS_SYNC_ENABLED=0` 阻止 lifespan 抓三个官网栏目；没有它套件会挂十几分钟，
+3) `LATEST_NEWS_SYNC_ENABLED=0` 阻止 lifespan 抓三个官网栏目；没有它套件会挂十几分钟，
    而 CPU 只跑了 9 秒。
 
-图谱与空间类的用例**自带数据**（`graph_corpus` / `space_corpus`）：它们断言的行由
+图谱与空间类的用例自带数据（`graph_corpus` / `space_corpus`）：它们断言的行由
 fixture 写进一次性数据库，不能依赖开发者本机的开放数据导入 ——
-否则在干净检出上必然失败（这正是这些用例此前长期失败的原因）。
+否则在干净检出上必然失败。
 """
 
 import os
@@ -24,13 +24,17 @@ import shutil
 
 _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# `backend/data/` 已 gitignore、与项目同盘、且确认可写。**不能**用
+# `backend/data/` 已 gitignore、与项目同盘、且确认可写。不能用
 # `tempfile.mkdtemp()`：本机操作系统临时目录不可用，而 ChromaDB 的 Rust 绑定自己开
 # SQLite 句柄、无法告知 `temp_store=MEMORY`（应用自身的引擎可以，这也是 `library.db`
 # 不受影响的原因）。临时目录不可用时新建向量库会报
 # `InternalError: error returned from database: (code: 14) unable to open database file`。
 # 同理重定向 `TEMP` / `TMP`。
-_TEST_DATA_DIR = os.path.join(_BACKEND_DIR, "data", ".pytest")
+# 目录按进程唯一化（PID）：一个真实测试运行与 `check_docs.py` 的 `pytest --collect-only`
+# 子进程都会 import 本文件，共用固定目录时后启动者会在导入期把前者正在用的库 `rmtree` 掉
+# （Windows 上删除失败还被 `ignore_errors` 静默吞掉）。PID 命名让两者互不干涉，
+# `_cleanup_test_data_dir` 在退出时清掉本进程的那份。
+_TEST_DATA_DIR = os.path.join(_BACKEND_DIR, "data", ".pytest", f"p{os.getpid()}")
 
 shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
 os.makedirs(_TEST_DATA_DIR, exist_ok=True)
@@ -47,13 +51,14 @@ os.environ.setdefault("REFINE_PROVIDER", "ollama")
 # 测试进程不发起任何官网抓取。
 os.environ.setdefault("LATEST_NEWS_SYNC_ENABLED", "0")
 
-# 隔离的数据库与向量库。用 `setdefault`：外部显式导出的 DATABASE_URL 仍然优先，
-# 因此下面的 fixture 只**追加**行，不断言整表行数。
-os.environ.setdefault(
-    "DATABASE_URL",
-    "sqlite+aiosqlite:///" + os.path.join(_TEST_DATA_DIR, "library.db").replace("\\", "/"),
+# 隔离的数据库与向量库：一律强制覆盖，不给外部环境变量留余地。
+# 回归绊线：这里原本用 `setdefault`，于是 shell 里导出过 `DATABASE_URL`
+# （`DEPLOY.md` 正是这样教运维的）的机器上，整个测试套件会直接读写生产库和向量库 ——
+# 重建索引的用例真的往线上集合写向量，播种用例真的改库里的行。
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(_TEST_DATA_DIR, "library.db").replace(
+    "\\", "/"
 )
-os.environ.setdefault("CHROMA_PERSIST_DIR", os.path.join(_TEST_DATA_DIR, "chroma_db"))
+os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_TEST_DATA_DIR, "chroma_db")
 
 # 给 SQLite（以及 ChromaDB）一个真的能建文件的临时目录。见 `_TEST_DATA_DIR` 的说明。
 os.environ["TEMP"] = _TEST_DATA_DIR
@@ -61,7 +66,6 @@ os.environ["TMP"] = _TEST_DATA_DIR
 
 import asyncio  # noqa: E402
 import atexit  # noqa: E402
-import inspect  # noqa: E402
 import sys  # noqa: E402
 
 import httpx  # noqa: E402
@@ -90,9 +94,7 @@ def _run_async(coro):
     return asyncio.run(coro, **kwargs)
 
 
-# ============================================================
 # 数据库
-# ============================================================
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -100,8 +102,9 @@ def _seeded_database():
     """一次性播种这个临时数据库。
 
     没有它套件不是自洽的：fixture 以 `student1` / `123456` 登录，而这个用户只有
-    `seed_data.py` 会建。此前「能跑」只是因为开发者的 `data/library.db` 恰好已播种 ——
-    这也正是套件在悄悄写生产库的原因。干净检出上这些登录会 `KeyError: 'access_token'`。
+    `seed_data.py` 会建。干净检出上这些登录会 `KeyError: 'access_token'`。
+    回归绊线：库没播种时「能跑」只是因为开发者的 `data/library.db` 恰好已播种，
+    而这也正是套件在悄悄写生产库的原因。
 
     播种在嵌入后端可用时约 13 秒、不可用时约 9 秒（向量化步骤降级为 warning），
     所以按会话做一次而不是每个用例做一次。
@@ -138,9 +141,10 @@ GRAPH_ITEMS = (
 #: `(条目序号, 主语, 谓词, 宾语, 主语类型, 宾语类型)`。
 #:
 #: 两条不变量都靠这份数据成立：
-#:   1. 「厦门大学嘉庚学院」作主语时是 `org`、作宾语时是 `concept` —— 真实数据就是
-#:      这个形态，曾经让同一实体裂成两个节点、图谱静默断成两簇；
-#:   2. 谓词只有规范化写法（`normalize_predicate` 不动它们），且 `top_subjects`
+#:   1) 「厦门大学嘉庚学院」作主语时是 `org`、作宾语时是 `concept` ——
+#:      真实数据就是这个形态。回归绊线：同一实体给出两种类型时，
+#:      图谱会裂成两个节点并静默断成两簇。
+#:   2) 谓词只有规范化写法（`normalize_predicate` 不动它们），且 `top_subjects`
 #:      里唯一的 person 主体是「林伯强」，自我网络的中心因此确定。
 GRAPH_TRIPLES = (
     (0, "图书馆", "所属机构为", "厦门大学嘉庚学院", "org", "concept"),
@@ -197,9 +201,9 @@ def _insert_graph_corpus() -> list[int]:
 def graph_corpus(_seeded_database) -> dict:
     """知识图谱用例的确定性语料。
 
-    图谱的筛选、统计与实体身份此前断言的是**开放数据导入**产生的行，而
-    `seed_data.py` 一条三元组都不建 —— 于是这些用例只能在开发者本机通过。
-    这个 fixture 把需要的行写进一次性数据库，断言强度不变而不再依赖外部数据。
+    图谱的筛选、统计与实体身份只断言这份 fixture 写进一次性数据库的行，
+    不依赖开放数据导入 —— `seed_data.py` 一条三元组都不建，
+    依赖导入行的话这些用例只能在开发者本机通过。
     """
     item_ids = _insert_graph_corpus()
     return {
@@ -225,7 +229,7 @@ SPACE_ROOMS = (
     ("图书馆305室", "14:00-16:00", ""),
 )
 
-#: `(读者标识, 刷卡时间, 通道, 院系)`。**院系一律非空** ——
+#: `(读者标识, 刷卡时间, 通道, 院系)`。院系一律非空 ——
 #: 「院系明细之和小于总量」是 `limit` 截断造成的，不是数据缺失。
 SPACE_GATE_ACCESSES = (
     ("R0001", (2024, 12, 2, 8, 15), "1号通道", "计算机系"),
@@ -312,7 +316,7 @@ def _insert_space_corpus() -> None:
                 for student_id, prep_type, grade, when in SPACE_EXAM_PREP
             )
             await session.commit()
-            # 洞察列表接口默认读**快照**，不落库的话 `/space/insights` 永远是空的。
+            # 洞察列表端点默认读快照，不落库的话 `/space/insights` 永远是空的。
             await svc.analyze_space_usage(session, persist=True)
 
     _run_async(run())
@@ -322,8 +326,8 @@ def _insert_space_corpus() -> None:
 def space_corpus(_seeded_database) -> dict:
     """空间用例的确定性语料。
 
-    五份空间数据集只来自开放数据导入，轻量档一条都没有；此前这些用例断言
-    `gate_accesses` 等表非空，于是只能在导入了 41 万行的机器上通过。
+    五份空间数据集只来自开放数据导入，轻量档一条都没有，所以这些用例不能断言
+    `gate_accesses` 等表非空 —— 那样只能在导入了 41 万行的机器上通过。
     这里写入少量行并落一次洞察快照，断言强度不变而不依赖外部数据。
     """
     _insert_space_corpus()
@@ -338,9 +342,7 @@ def space_corpus(_seeded_database) -> dict:
     }
 
 
-# ============================================================
 # 出站 HTTP
-# ============================================================
 
 
 @pytest.fixture
@@ -348,7 +350,7 @@ def mock_httpx(monkeypatch):
     """安装出站 httpx 的 `MockTransport`。
 
     搜索 Provider 自己构造 `AsyncClient`，而抓取链路（`scrape_wechat_url`）用的是
-    同步 `Client` 并在请求前解析 DNS，所以按**客户端类**参数化：
+    同步 `Client` 并在请求前解析 DNS，所以按客户端类参数化：
     `client=httpx.Client` 时一并把 DNS 解析指到公网地址，
     否则第二层 SSRF 校验会先拦掉请求。
 
@@ -375,9 +377,7 @@ def mock_httpx(monkeypatch):
     return install
 
 
-# ============================================================
 # ChromaDB / 嵌入替身
-# ============================================================
 
 
 class FakeCollection:
@@ -443,11 +443,18 @@ def install_fake_embedder(monkeypatch) -> None:
 
 @pytest.fixture
 def patch_chroma(monkeypatch):
-    """特藏语义检索：集合与嵌入都换成替身。"""
+    """特藏语义检索：集合与嵌入都换成替身。
+
+    两处都要换：`rag_service` 在模块顶部绑定了这个名字，只换
+    `app.database.chroma` 上的话检索仍然会打到真库（与 `rag_fake_collections` 同理）。
+    """
 
     def install(distances) -> FakeCollection:
+        from app.services import rag_service
+
         fake = FakeCollection.from_distances(distances)
         monkeypatch.setattr("app.database.chroma.get_or_create_collection", lambda name: fake)
+        monkeypatch.setattr(rag_service, "get_or_create_collection", lambda name: fake)
         install_fake_embedder(monkeypatch)
         return fake
 
@@ -458,7 +465,7 @@ def patch_chroma(monkeypatch):
 def rag_fake_collections(monkeypatch):
     """RAG 多集合检索：`per_collection` 形如 `{"knowledge_entries": (docs, metadatas)}`。
 
-    重排器被替换成保持输入顺序的桩函数，因此断言看到的是**候选如何被拼装**
+    重排器被替换成保持输入顺序的桩函数，因此断言看到的是候选如何被拼装
     （交错、截断），而不是重排结果。
     """
 
@@ -485,51 +492,25 @@ def rag_fake_collections(monkeypatch):
     return install
 
 
-# ============================================================
 # 助手
-# ============================================================
 
 
 def login_headers(client, user: str = "admin") -> dict:
     """登录并返回 `Authorization` 头。
 
     登录协议是 `OAuth2PasswordRequestForm`（multipart），不是 JSON；
-    密码取 `seed_data.py` 建库时写死的 `123456`。此前 11 个测试模块各写了一份。
+    密码取 `seed_data.py` 建库时写死的 `123456`。
+    登录这件事只在这里做一次，测试模块各写一份时协议一改就要改十几处。
     """
     resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
     assert resp.status_code == 200, f"{user} 登录失败：{resp.status_code} {resp.text}"
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
-def source_of(func) -> str:
-    """函数源码，剥掉 docstring 与整行注释。
-
-    对源码做子串断言前必须剥掉说明文字，否则断言测的是注释：
-    `_review_batch` 的 docstring 里写着「不要写成 X」，子串检查因此永远失败。
-    能对**真实载荷**断言的场合优先不用本函数。
-    """
-    text = inspect.getsource(func)
-    docstring = func.__doc__ or ""
-    for quote in ('"""', "'''"):
-        text = text.replace(f"{quote}{docstring}{quote}", "")
-    return "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
-
-
-def code_of_tool(tool) -> str:
-    """`@tool` 包装后的函数体源码。
-
-    `@tool` 装饰**异步**函数时函数体在 `.coroutine` 上，同步工具才放 `.func`；
-    取错了会得到 `TypeError: ... got NoneType`。
-    """
-    func = getattr(tool, "func", None) or getattr(tool, "coroutine", None)
-    assert func is not None, f"拿不到 {tool!r} 的函数体"
-    return source_of(func)
-
-
 def assert_schema_covers(schema, payload, where: str) -> None:
     """`payload` 的每个键都必须在 Pydantic 模型里声明。
 
-    Pydantic 对未声明的键是**静默丢弃**：端点返回 200、测试全绿，前端却拿不到字段
+    Pydantic 对未声明的键是静默丢弃：端点返回 200、测试全绿，前端却拿不到字段
     （`GraphStatsOut.by_predicate` 就这样丢过一次，筛选下拉框永远是空的）。
     """
     missing = sorted(set(payload) - set(schema.model_fields))
@@ -551,18 +532,6 @@ def quick_reference_section(prompt: str) -> str:
 def _login_headers_fixture():
     """把 `login_headers` 暴露为 fixture，测试里免去 import conftest。"""
     return login_headers
-
-
-@pytest.fixture(name="source_of")
-def _source_of_fixture():
-    """把 `source_of` 暴露为 fixture。"""
-    return source_of
-
-
-@pytest.fixture(name="code_of_tool")
-def _code_of_tool_fixture():
-    """把 `code_of_tool` 暴露为 fixture。"""
-    return code_of_tool
 
 
 @pytest.fixture(name="assert_schema_covers")
@@ -599,8 +568,9 @@ def student(client) -> dict:
 def make_activity(client, admin):
     """新建活动，并在用例结束后删除。
 
-    登记发生在断言**之前**：`POST` 已经建出行的场合（哪怕断言随后失败）都会被清掉。
-    此前清理列表在断言之后才 append，用例早退就静默漏删，残留让下一次运行继续失败。
+    登记必须发生在断言之前：`POST` 已经建出行，哪怕随后断言失败也要被清掉。
+    回归绊线：清理列表若在断言之后才 append，用例早退就静默漏删，
+    残留会让下一次运行继续失败。
     """
 
     created_ids: list[int] = []

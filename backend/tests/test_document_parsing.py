@@ -1,4 +1,4 @@
-"""Document pipeline unit tests: cleaning, JSON parsing strategies, dedup."""
+"""文档处理管道的单元测试：正文清洗、JSON 解析的多重策略、去重。"""
 
 from app.services.document_service import (
     DocumentService,
@@ -24,19 +24,19 @@ class TestCleanText:
         assert "\x00" not in DocumentService.clean_text("a\x00b")
 
     def test_normalizes_fullwidth_to_halfwidth(self):
-        # NFKC folds fullwidth ASCII onto its halfwidth form.
+        # NFKC 会把全角 ASCII 折叠成对应的半角形式。
         assert "ABC" in DocumentService.clean_text("ＡＢＣ")
 
     def test_collapses_blank_line_runs(self):
         assert "\n\n\n" not in DocumentService.clean_text("a\n\n\n\n\nb")
 
     def test_standalone_years_are_treated_as_page_numbers(self):
-        # Documents this behaviour rather than asserting it is desirable: any
-        # bare 1-4 digit line is dropped, so a standalone year does not survive.
+        # 这条只记录当前行为，不代表它是对的：任何 1-4 位的裸数字行都会被当成页码丢掉，
+        # 所以单独成行的年份活不下来。
         assert "2024" not in DocumentService.clean_text("出版于\n2024\n年")
 
     def test_keeps_long_numeric_lines(self):
-        # 5+ digits exceed the page-number pattern and must survive.
+        # 5 位以上超出页码模式，必须保留。
         assert "12345" in DocumentService.clean_text("编号\n12345\n结束")
 
 
@@ -101,8 +101,7 @@ class TestFallbackSplit:
 
 class TestDeduplicate:
     def test_entries_deduped_by_title_prefix(self):
-        # The fingerprint is the first 30 characters, so titles that agree there
-        # but differ later are considered the same entry.
+        # 指纹取题名前 30 个字符，所以前 30 位相同、后面才分叉的题名会被当成同一条。
         shared = "同" * 30
         entries = [
             {"title": shared + "后缀一", "content": "1"},

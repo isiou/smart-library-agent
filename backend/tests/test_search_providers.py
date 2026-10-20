@@ -1,6 +1,6 @@
-"""Search provider tests — response mapping and configuration gating.
+"""搜索 Provider 的测试：响应映射与配置门控。
 
-Uses httpx.MockTransport so nothing touches the network.
+全程走 `httpx.MockTransport`，不碰真实网络。
 """
 
 import json
@@ -63,7 +63,7 @@ class TestBocha:
 
         mock_httpx(handler)
         results = await bocha_mod.BochaSearchProvider().search("q", 5)
-        assert results[0].snippet == "s"  # falls back to `snippet`
+        assert results[0].snippet == "s"  # 回退到 `snippet`
 
     @pytest.mark.asyncio
     async def test_respects_limit(self, mock_httpx):
@@ -317,7 +317,13 @@ class TestDeepSeek:
 
         mock_httpx(handler)
         result = (await DeepSeekSearchProvider().search("q", 5))[0]
-        assert (result.title, result.url, result.snippet, result.summary, result.content) == (
+        assert (
+            result.title,
+            result.url,
+            result.snippet,
+            result.summary,
+            result.content,
+        ) == (
             "",
             "",
             "",
@@ -392,7 +398,7 @@ class TestToolIntegration:
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: None)
         from app.tools.online_search import search_books_online
 
-        # .ainvoke is how the agent calls an async @tool
+        # Agent 调用异步 `@tool` 走的就是 `.ainvoke`
         message = await search_books_online.ainvoke({"query": "三体"})
         assert "未启用" in message
 

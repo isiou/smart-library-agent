@@ -1,11 +1,11 @@
 """活动中心 API。
 
-权限模型：**学生只读，管理员可写**。
+权限模型：学生只读，管理员可写。
 
 * 读取用 `get_current_user`（需登录）—— 活动面向校内，与图书、规章一致；
 * 写入用 `require_admin`。
 
-有一处刻意的不对称：**`include_unpublished` 只对管理员生效**。
+有一处刻意的不对称：`include_unpublished` 只对管理员生效。
 学生传这个参数不会看到草稿 —— 否则一个查询参数就能绕过发布流程，
 把未核对的活动（时间地点是正则抽的，可能抽错）直接暴露出去。
 """
@@ -32,15 +32,11 @@ from app.schemas.activity import (
 )
 from app.services import activity_service as svc
 from app.services import wechat
-from app.utils.auth import get_current_user, require_admin
+from app.utils.auth import get_current_user, is_admin, require_admin
 
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/activities", tags=["activities"])
-
-
-def _is_admin(user) -> bool:
-    return getattr(user, "role", "") == "admin"
 
 
 @router.get("", response_model=ActivityListOut)
@@ -55,7 +51,7 @@ async def list_activities(
     current_user=Depends(get_current_user),
 ):
     """活动目录。默认只返回已发布的活动，按时间排序。"""
-    admin = _is_admin(current_user)
+    admin = is_admin(current_user)
     items, total = await svc.list_activities(
         session,
         # 非管理员传 include_unpublished 也不生效 —— 参数不能成为绕过发布流程的入口。
@@ -93,7 +89,7 @@ async def get_activity(
         raise HTTPException(status_code=404, detail="活动不存在")
     # 草稿与已取消的活动对学生表现为「不存在」，而不是 403 ——
     # 403 会泄露「这里有一个你无权看的东西」。
-    if activity.status != "published" and not _is_admin(current_user):
+    if activity.status != "published" and not is_admin(current_user):
         raise HTTPException(status_code=404, detail="活动不存在")
     return ActivityOut.model_validate(activity)
 
@@ -150,7 +146,7 @@ async def import_urls(
 ):
     """批量粘贴公众号链接导入。
 
-    **不需要任何凭据** —— 这是默认的同步路径。已导入过的链接会被跳过，
+    不需要任何凭据 —— 这是默认的同步路径。已导入过的链接会被跳过，
     所以重复粘贴同一批不会产生重复活动。抽不到时间/地点的会在 `needs_review` 里列出。
     """
     if not body.urls:
@@ -171,7 +167,7 @@ async def sync_wechat(
 ):
     """走微信公众号 API 批量同步。
 
-    未配置凭据时返回 **503 + 可操作的提示**（去配凭据，或用批量粘贴），
+    未配置凭据时返回 503 加可操作的提示（去配凭据，或用批量粘贴），
     而不是一个语焉不详的 500。
     """
     try:
@@ -195,7 +191,7 @@ async def refine_batch(
 ):
     """批量 AI 整理。不传 ids 时整理所有待整理的（pending / failed）。
 
-    这是**显式 POST**：会真实调用 LLM，按条数计费，不能随页面加载自动触发。
+    这是显式 POST：会真实调用 LLM，按条数计费，不能随页面加载自动触发。
     """
     if body.ids:
         result = await svc.refine_many(async_session, body.ids, provider=body.provider)
@@ -213,7 +209,7 @@ async def refine_one(
 ):
     """AI 整理单条活动：重排正文 + 抽取时间/地点/主办 + 回填校验依据。
 
-    抽出的字段若**追溯不到原文出处**，活动会被自动降级为草稿 ——
+    抽出的字段若追溯不到原文出处，活动会被自动降级为草稿 ——
     一个编造的时间不能未经人工核对就展示给学生。
     """
     activity = await svc.get_activity(session, activity_id)

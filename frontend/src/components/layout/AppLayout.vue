@@ -24,7 +24,7 @@ watch(() => route.path, closeSidebar)
     <SideBar :collapsed="sidebarOpen" @close="closeSidebar" />
     <div v-if="sidebarOpen" class="sidebar-overlay" @click="closeSidebar"></div>
     <div class="main-area">
-      <NavBar :sidebar-open="sidebarOpen" @toggle-sidebar="toggleSidebar" />
+      <NavBar @toggle-sidebar="toggleSidebar" />
       <main class="content" :class="{ 'content--bleed': route.meta.fullBleed }">
         <router-view />
       </main>

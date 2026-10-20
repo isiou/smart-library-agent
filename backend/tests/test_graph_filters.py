@@ -1,12 +1,14 @@
 """知识图谱筛选、统计与批量重建索引的测试。
 
-图谱有约 40 万条边，而单次响应上限 1000 —— 筛选是让图可读的**主要手段**，
+图谱有约 40 万条边，而单次响应上限 1000 —— 筛选是让图可读的主要手段，
 不是可选装饰。这些测试锁住四件事：
 
-1. 筛选真的下推到 SQL，且返回的边数与库里的行数一致；
-2. 统计接口暴露了筛选项（`by_predicate` 曾因 `GraphStatsOut` 漏声明而被 Pydantic 静默丢弃）；
-3. 一个实体只能有一个节点，否则图谱会静默断成几簇；
-4. 批量重建索引能补齐导入数据缺失的向量（这条链路曾经完全不存在）。
+1) 筛选真的下推到 SQL，且返回的边数与库里的行数一致；
+2) 统计端点暴露了筛选项。回归绊线：`GraphStatsOut` 缺 `by_predicate` 声明时，
+   Pydantic 会把它静默丢弃，下拉框永远是空的而端点仍返回 200；
+3) 一个实体只能有一个节点，否则图谱会静默断成几簇；
+4) 批量重建索引能补齐导入数据缺失的向量 —— 这条路径必须存在，
+   否则导入的学人档案根本进不了语义检索。
 
 断言的行来自 `graph_corpus` fixture，不依赖开放数据导入。
 """
@@ -55,8 +57,11 @@ class TestGraphFilters:
             ).scalar() or 0
         assert net["edges"], f"{target} 的自我网络不应为空"
         for edge in net["edges"]:
-            # Node ids carry a kind prefix ("person:Lin, Boqiang"); compare the name part.
-            endpoints = {edge["source"].split(":", 1)[-1], edge["target"].split(":", 1)[-1]}
+            # 节点 id 带类型前缀（`person:Lin, Boqiang`），比较时只取名字那一段。
+            endpoints = {
+                edge["source"].split(":", 1)[-1],
+                edge["target"].split(":", 1)[-1],
+            }
             assert target in endpoints, "自我网络里出现了与该实体无关的边"
         assert len(net["edges"]) == min(expected, 60)
 
@@ -83,9 +88,9 @@ class TestGraphFilters:
 
 
 class TestGraphStatsExposesFilterOptions:
-    """统计接口必须给出关系类型分布，否则前端筛选下拉框是空的。
+    """统计端点必须给出关系类型分布，否则前端筛选下拉框是空的。
 
-    这曾经真的发生过：service 返回了 `by_predicate`，但 `GraphStatsOut` 没有这个字段，
+    回归绊线：service 返回了 `by_predicate`，但 `GraphStatsOut` 没有这个字段，
     Pydantic 静默丢弃，前端拿到的永远是空列表。
     """
 
@@ -152,7 +157,10 @@ class TestGraphApiFilters:
 
     def test_predicate_and_subject_params_accepted(self, client, login_headers, graph_corpus):
         headers = login_headers(client, "admin")
-        resp = client.get("/api/v1/special-collections/graph?predicate=任职于&limit=5", headers=headers)
+        resp = client.get(
+            "/api/v1/special-collections/graph?predicate=任职于&limit=5",
+            headers=headers,
+        )
         assert resp.status_code == 200
         edges = resp.json()["edges"]
         assert edges, "按关系类型筛选后 HTTP 响应为空"
@@ -177,14 +185,18 @@ class TestGraphApiFilters:
 
 
 class TestBulkReindexExists:
-    """批量重建索引曾经**完全不存在** —— 导入的学人档案无法被语义检索。"""
+    """导入的学人档案必须能被批量重建索引 —— 缺了它，语义检索一条都搜不到。"""
 
-    async def test_bulk_path_indexes_without_chunking(self, graph_corpus, monkeypatch):
-        """分块会让每位学人产生几十个向量并击穿向量库，批量路径必须是未分块。"""
+    async def test_bulk_reindex_delegates_granularity_to_item_type(self, graph_corpus, monkeypatch):
+        """批量路径不覆盖 `chunked`，粒度交给 `index_item` 按 `collection_type` 决定。
+
+        分块学人会击穿向量库（见 `test_special_collection_indexing`），但非学人长文需要尾部
+        也可检索 —— 所以学人走单向量 + 截断，其余走分块 + 不截断。
+        """
         seen: dict = {}
 
-        def fake_index_item(item, *, chunked=True):
-            seen["chunked"] = chunked
+        def fake_index_item(item, *, chunked=None):
+            seen["chunked_arg"] = chunked  # 批量路径不应显式传 chunked
             seen["item_id"] = item.id
             return 1
 
@@ -192,9 +204,15 @@ class TestBulkReindexExists:
         async with async_session() as session:
             stats = await scs.reindex_items(session, limit=1, force=True)
 
-        assert seen["chunked"] is False, "批量路径必须使用未分块索引"
+        assert seen["chunked_arg"] is None, "批量路径应让 index_item 按类型决定粒度，而不是强制 chunked"
         # 统计口径也要对得上，否则管理员看到的「已索引 N 条」是假的
-        assert stats == {"total": 1, "indexed": 1, "skipped": 0, "errors": 0, "vectors": 1}
+        assert stats == {
+            "total": 1,
+            "indexed": 1,
+            "skipped": 0,
+            "errors": 0,
+            "vectors": 1,
+        }
 
     def test_build_item_text_truncates_only_when_asked(self):
         from app.database.models import SpecialCollectionItem
@@ -241,7 +259,10 @@ class TestReindexEndpoint:
         assert client.post("/api/v1/special-collections/reindex").status_code == 401
 
     def test_non_admin_is_rejected(self, client, login_headers):
-        resp = client.post("/api/v1/special-collections/reindex", headers=login_headers(client, "student1"))
+        resp = client.post(
+            "/api/v1/special-collections/reindex",
+            headers=login_headers(client, "student1"),
+        )
         assert resp.status_code == 403
 
     def test_admin_gets_stats(self, client, login_headers, graph_corpus):
@@ -264,8 +285,9 @@ class TestReindexEndpoint:
     def test_failed_embed_does_not_delete_existing_vectors(self, monkeypatch, fake_collection):
         """`replace_entry_vectors` 先算嵌入再删旧向量 —— 嵌入失败不能把条目从检索里抹掉。
 
-        这条曾经只断言源码里有 `replace_entry_vectors` 字样（任何注释都满足）。
-        现在真的让它失败一次：只要顺序被改成「先删后嵌」，`deleted` 就不再为空。
+        回归绊线：这个用例一度只断言源码里出现 `replace_entry_vectors` 字样，
+        任何注释都能满足，等于没有守卫。现在真的让它失败一次：顺序只要被改成
+        「先删后嵌」，`deleted` 就不为空。
         """
         from app.database import chroma
         from app.services import rag_service
@@ -284,7 +306,9 @@ class TestReindexEndpoint:
 
         with pytest.raises(RuntimeError):
             RAGService.replace_entry_vectors(
-                entry_id=1, content="正文", collection_name=scs.SPECIAL_COLLECTION_CHROMA
+                entry_id=1,
+                content="正文",
+                collection_name=scs.SPECIAL_COLLECTION_CHROMA,
             )
         assert collection.deleted == [], "嵌入失败却删除了向量，条目会从检索里静默消失"
         assert collection.added == [], "嵌入失败却写入了向量"
@@ -354,7 +378,7 @@ class TestEntityIdentity:
 
     节点 id 是 `{kind}:{name}`，而同一个名字在不同三元组里可能带着不同类型 ——
     「厦门大学嘉庚学院」作为主语时是 `org`，作为「图书馆 所属机构为 …」的宾语时是
-    `concept`。于是同一实体裂成两个节点，**图谱被静默切成两簇**，看起来毫无关系。
+    `concept`。于是同一实体裂成两个节点，图谱被静默切成两簇，看起来毫无关系。
     用户看到的现象是「信息怎么这么离散」。
 
     名字本身就是这个图谱的身份：三元组里存的是字符串，没有实体表。

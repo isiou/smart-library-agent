@@ -1,6 +1,6 @@
 """对话限流的测试。
 
-**为什么这个功能必须存在**：`POST /chat/messages` 对游客开放（有意的产品设计），
+为什么这个功能必须存在：`POST /chat/messages` 对游客开放（有意的产品设计），
 而每条消息都会真实调用 DeepSeek 并计费。没有限流时任何匿名调用者都能把额度烧光。
 """
 
@@ -107,19 +107,28 @@ class TestIdentity:
         assert rl.identity_for(req, None) == "ip:unknown"
 
     def test_forwarded_header_is_ignored_from_untrusted_peer(self, monkeypatch):
-        monkeypatch.setattr("app.config.TRUSTED_PROXY_NETWORKS", (rl.ipaddress.ip_network("10.0.0.0/8"),))
+        monkeypatch.setattr(
+            "app.config.TRUSTED_PROXY_NETWORKS",
+            (rl.ipaddress.ip_network("10.0.0.0/8"),),
+        )
         assert rl.identity_for(_Req("192.0.2.8", "1.2.3.4"), None) == "ip:192.0.2.8"
 
     def test_trusted_proxy_uses_first_untrusted_forwarded_ip(self, monkeypatch):
         monkeypatch.setattr(
             "app.config.TRUSTED_PROXY_NETWORKS",
-            (rl.ipaddress.ip_network("10.0.0.0/8"), rl.ipaddress.ip_network("192.168.0.0/16")),
+            (
+                rl.ipaddress.ip_network("10.0.0.0/8"),
+                rl.ipaddress.ip_network("192.168.0.0/16"),
+            ),
         )
         request = _Req("10.0.0.4", "198.51.100.8, 192.168.1.9")
         assert rl.identity_for(request, None) == "ip:198.51.100.8"
 
     def test_malformed_forwarded_chain_falls_back_to_peer(self, monkeypatch):
-        monkeypatch.setattr("app.config.TRUSTED_PROXY_NETWORKS", (rl.ipaddress.ip_network("10.0.0.0/8"),))
+        monkeypatch.setattr(
+            "app.config.TRUSTED_PROXY_NETWORKS",
+            (rl.ipaddress.ip_network("10.0.0.0/8"),),
+        )
         assert rl.identity_for(_Req("10.0.0.4", "not-an-ip"), None) == "ip:10.0.0.4"
 
 
@@ -164,11 +173,15 @@ class TestChatEndpoint:
         真正的 LLM 调用在本套件里是离线的，会以其他方式失败。"""
         resp = client.post(
             "/api/v1/chat/messages",
-            # 字段名必须是 `content`（`schemas/chat.py::MessageRequest`）。这里曾经写成
-            # `message`，于是请求必然 422，而 `assert != 429` 恒真 —— 一条**无论限流器
-            # 是否接线都会通过**的断言。下面的 `!= 422` 是防止它再次退化：只断言
-            # "没被限流" 而不确认 "请求真的通过了校验"，等于什么都没测。
-            json={"session_id": "guest-ratelimit-test", "content": "你好", "keep_context": False},
+            # 字段名必须是 `content`（`schemas/chat.py::MessageRequest`）。
+            # 回归绊线：写成 `message` 时请求必然 422，而 `assert != 429` 恒真 ——
+            # 一条无论限流器是否接线都会通过的断言。下面的 `!= 422` 守住这条：
+            # 只断言「没被限流」而不确认「请求真的通过了校验」，等于什么都没测。
+            json={
+                "session_id": "guest-ratelimit-test",
+                "content": "你好",
+                "keep_context": False,
+            },
         )
         assert resp.status_code != 422, "request must pass validation for this assertion to mean anything"
         assert resp.status_code != 429

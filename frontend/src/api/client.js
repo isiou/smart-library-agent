@@ -2,8 +2,8 @@
  * axios 实例与全局错误处理。
  *
  * 两个职责：
- * 1. 请求拦截器统一带上 bearer token（幂等请求在 5xx / 网络错误时自动重试）；
- * 2. 401 交给 `api/session.js`，避免各调用点各写一套「登录过期」逻辑。
+ * 1) 请求拦截器统一带上 bearer token（幂等请求在 5xx / 网络错误时自动重试）；
+ * 2) 401 交给 `api/session.js`，避免各调用点各写一套「登录过期」逻辑。
  *
  * `extractErrorMessage()` 是错误文案的唯一出口：后端 `detail` 既可能是字符串，
  * 也可能是 422 的校验错误数组，直接往模板里塞会渲染出 `[object Object]`。
@@ -24,7 +24,7 @@ client.interceptors.request.use((reqConfig) => {
   if (token) {
     reqConfig.headers.Authorization = `Bearer ${token}`
   }
-  // 上传（FormData）必须让**浏览器自己**设 Content-Type —— 只有它知道 multipart 的
+  // 上传（FormData）必须让浏览器自己设 Content-Type —— 只有它知道 multipart 的
   // boundary。实例默认值是 `application/json`，而 axios 不会替你改掉显式设置的头，
   // 于是服务端收到一个「声明为 JSON 的 multipart 体」：解析不到 file 字段，
   // 直接 422（detail 是校验错误数组，看起来像后端的问题，其实是前端发错了头）。
@@ -39,7 +39,7 @@ client.interceptors.response.use(
   async (error) => {
     const { config: reqConfig } = error
     if (error.response?.status === 401) {
-      // 清存储 **并且** 同步 auth store、拉起登录框。
+      // 清存储 并且 同步 auth store、拉起登录框。
       // 只做前者会让界面看起来还登录着，而每个请求都在静默失败。
       await handleUnauthorized()
     } else if (reqConfig) {
@@ -86,9 +86,10 @@ export function detailText(detail) {
 /**
  * 从任意错误里取出可展示的中文文案。
  *
- * 取代散落在 15 个文件里的 46 份 `e.response?.data?.detail || e.message || '…'`：
- * 那个惯用法有两个缺口 —— 422 的 `detail` 是数组（渲染成 `[object Object]`），
- * 以及 `detail` 为对象时同样。
+ * 取错误文案只有这一个出口：各视图 / store / 组件里手写的
+ * `e.response?.data?.detail || e.message || '…'` 有两个缺口 —— 422 的 `detail` 是
+ * 校验错误数组，以及 `detail` 为对象时，直接落到模板都会渲染成 `[object Object]`。
+ * 所有调用点都应经此函数取错误文案。
  *
  * 顺序：422/detail → `error.message` → `fallback`。
  *

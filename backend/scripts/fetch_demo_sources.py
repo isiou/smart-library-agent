@@ -1,20 +1,19 @@
 """从 Wikidata 抓取真实的闽南语料，缓存成本地 fixture。
 
-## 为什么要有这一步
-
-`seed_demo.py` 需要一批**真实的**闽南地方文献与语言文化资料 —— 编造出来的条目
+`seed_demo.py` 需要一批真实的闽南地方文献与语言文化资料 —— 编造出来的条目
 在演示里经不起追问。Wikidata 是 CC0（可商用、可再分发），是少数几个既真实
 又能在许可上放心用的来源。
 
-抓取与播种**分成两个脚本**是刻意的：
-  - 这一步需要联网，可能因网络或许可变化而失败
-  - `seed_demo.py` 只读本地 fixture，因此**离线可复现**，CI 里也能跑
+抓取与播种分成两个脚本是刻意的：
 
-## 为什么不硬编码 QID
+- 这一步需要联网，可能因网络或许可变化而失败。
+- `seed_demo.py` 只读本地 fixture，因此离线可复现，CI 里也能跑。
 
-手写 `wd:Q68744` 这种编号看起来利落，但**写错时 SPARQL 不会报错，只会返回空**，
-于是你会得到一份空 fixture 而毫无察觉。这里一律先用 `wbsearchentities` 按名称
-查实体，查不到就**明确报错退出**，而不是产出一份空文件。
+不硬编码 QID 的理由：
+
+手写 `wd:Q68744` 这种编号看起来利落，但写错时 SPARQL 不会报错，只会返回空，
+于是得到一份空 fixture 而毫无察觉。这里一律先用 `wbsearchentities` 按名称
+查实体，查不到就明确报错退出，而不是产出一份空文件。
 
 用法：
     .venv/Scripts/python.exe scripts/fetch_demo_sources.py
@@ -76,6 +75,7 @@ SEED_ENTITIES: dict[str, list[str]] = {
 
 
 def _get(url: str, params: dict | None = None, timeout: int = 30) -> bytes:
+    """带 `USER_AGENT` 发一次 GET 并返回原始响应体。"""
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
@@ -84,7 +84,7 @@ def _get(url: str, params: dict | None = None, timeout: int = 30) -> bytes:
 
 
 def search_entity(name: str, lang: str = "zh") -> dict | None:
-    """按名称查一个 Wikidata 实体；查不到返回 None（**不猜 QID**）。"""
+    """按名称查一个 Wikidata 实体；查不到返回 None，不猜 QID。"""
     try:
         raw = _get(
             WD_API,
@@ -164,7 +164,7 @@ LIMIT {limit}
 
 
 def fetch_relations(qids: list[str]) -> dict[str, dict]:
-    """取每个实体的 `P131`（所在行政实体）与 `P31`（性质）—— 用来生成**真实**的关系。
+    """取每个实体的 `P131`（所在行政实体）与 `P31`（性质）—— 用来生成真实的关系。
 
     没有这一步，知识图谱里的中文部分就只能靠编造「A 位于 B」这类断言。
     而 `P131` 在 Wikidata 里就是「位于」，取回来的是数据里真实存在的关系。
@@ -227,8 +227,8 @@ def build(out_path: pathlib.Path) -> int:
     roots = [e["qid"] for e in fixture["groups"].get("cities", []) if e.get("qid")]
     if roots:
         print(f"[related] 以 {len(roots)} 个闽南城市为根展开下级地点…")
-        # **排除已经显式列出的实体。**
-        # 自动展开是「厦门市下辖的一切」，其中必然包含我手工放进 institutions 的
+        # 排除已经显式列出的实体。
+        # 自动展开是「厦门市下辖的一切」，其中必然包含显式列在 institutions 里的
         # 厦门大学、集美学村。同一个 qid 出现在两组里会生成两条 source_url 相同的行，
         # 写库时后写的覆盖先写的 —— 数据不会错，但条目归属会变得不确定。
         # `test_qids_are_unique` 把这条约束锁住。

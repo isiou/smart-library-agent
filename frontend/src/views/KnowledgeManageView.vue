@@ -100,7 +100,19 @@ const formFields = [
   { key: 'content', label: '内容', type: 'textarea', rows: 10, placeholder: '请输入内容' },
 ]
 
-onMounted(() => loadEntries())
+onMounted(() => {
+  loadEntries()
+  document.addEventListener('keydown', onDocumentKeydown)
+})
+
+/**
+ * Esc 只关详情抽展。表单与确认框走 BaseModal，它在捕获阶段就吃掉 Esc 并
+ * `stopPropagation`，所以那些弹窗开着时这里不会被触发 —— 不会出现「按一次 Esc
+ * 关掉两层」。
+ */
+function onDocumentKeydown(event) {
+  if (event.key === 'Escape' && selectedEntry.value) selectedEntry.value = null
+}
 
 function loadEntries() {
   return store.fetchEntries({
@@ -223,6 +235,7 @@ async function handleBatchReindex() {
 const pdfPollInterval = ref(null)
 
 onUnmounted(() => {
+  document.removeEventListener('keydown', onDocumentKeydown)
   if (pdfPollInterval.value) {
     clearInterval(pdfPollInterval.value)
     pdfPollInterval.value = null
@@ -374,13 +387,13 @@ async function handleReindexAll() {
     <!-- 提示 / 错误 -->
     <div v-if="error" class="km-notice km-notice-err">
       <span>{{ error }}</span>
-      <button class="km-notice-close" @click="error = ''">
+      <button class="km-notice-close" type="button" aria-label="关闭提示" @click="error = ''">
         <AppIcon name="x" :size="14" />
       </button>
     </div>
     <div v-if="notice" class="km-notice" :class="notice.type === 'error' ? 'km-notice-err' : 'km-notice-ok'">
       <span>{{ notice.message }}</span>
-      <button class="km-notice-close" @click="clearNotice">
+      <button class="km-notice-close" type="button" aria-label="关闭提示" @click="clearNotice">
         <AppIcon name="x" :size="14" />
       </button>
     </div>
@@ -482,7 +495,7 @@ async function handleReindexAll() {
     <!-- 详情弹窗 -->
     <teleport to="body">
       <div v-if="selectedEntry" class="km-modal-bg" @click.self="selectedEntry = null">
-        <div class="km-modal">
+        <div class="km-modal" role="dialog" aria-modal="true" :aria-label="selectedEntry.title">
           <h2 class="km-modal-title">{{ selectedEntry.title }}</h2>
           <div class="km-modal-tags">
             <span class="km-tag km-tag-cat">{{ selectedEntry.category || '未分类' }}</span>
@@ -549,9 +562,7 @@ async function handleReindexAll() {
 </template>
 
 <style scoped>
-/* ========================================
-   根容器与共用控件（按钮 / 下拉 / spinner）
-   ======================================== */
+/* 根容器与共用控件（按钮 / 下拉 / spinner） */
 .km-root {
   display: flex;
   flex-direction: column;
@@ -651,9 +662,7 @@ async function handleReindexAll() {
   animation: spin 0.6s linear infinite;
 }
 
-/* ========================================
-   顶部工具栏
-   ======================================== */
+/* 顶部工具栏 */
 .km-bar {
   display: flex;
   justify-content: space-between;
@@ -705,9 +714,7 @@ async function handleReindexAll() {
   border-color: var(--color-primary);
 }
 
-/* ========================================
-   批量操作栏
-   ======================================== */
+/* 批量操作栏 */
 .km-batch {
   display: flex;
   align-items: center;
@@ -781,9 +788,7 @@ async function handleReindexAll() {
   transform: translateY(-6px);
 }
 
-/* ========================================
-   提示条
-   ======================================== */
+/* 提示条 */
 .km-notice {
   display: flex;
   align-items: center;
@@ -794,15 +799,15 @@ async function handleReindexAll() {
 }
 
 .km-notice-ok {
-  background: #ecfdf5;
-  color: #065f46;
-  border: 1px solid #a7f3d0;
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  border: 1px solid var(--color-success);
 }
 
 .km-notice-err {
   background: var(--color-error-bg);
   color: var(--color-error);
-  border: 1px solid #fecaca;
+  border: 1px solid var(--color-error);
 }
 
 .km-notice-close {
@@ -818,9 +823,7 @@ async function handleReindexAll() {
   opacity: 1;
 }
 
-/* ========================================
-   加载与空状态
-   ======================================== */
+/* 加载与空状态 */
 .km-status,
 .km-empty {
   text-align: center;
@@ -839,9 +842,7 @@ async function handleReindexAll() {
   opacity: 0.6;
 }
 
-/* ========================================
-   卡片
-   ======================================== */
+/* 卡片 */
 .km-cards {
   display: flex;
   flex-direction: column;
@@ -986,7 +987,7 @@ async function handleReindexAll() {
 
 .km-card-act.is-del:hover {
   background: var(--color-error-bg);
-  border-color: #fecaca;
+  border-color: var(--color-error);
   color: var(--color-error);
 }
 
@@ -1028,9 +1029,7 @@ async function handleReindexAll() {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
-/* ========================================
-   分页
-   ======================================== */
+/* 分页 */
 .km-pager {
   display: flex;
   align-items: center;
@@ -1085,9 +1084,7 @@ async function handleReindexAll() {
   white-space: nowrap;
 }
 
-/* ========================================
-   详情弹窗
-   ======================================== */
+/* 详情弹窗 */
 .km-modal-bg {
   position: fixed;
   inset: 0;
@@ -1154,9 +1151,7 @@ async function handleReindexAll() {
   gap: 6px;
 }
 
-/* ========================================
-   其它
-   ======================================== */
+/* 其它 */
 @keyframes pulse {
   0%,
   100% {

@@ -1,7 +1,7 @@
-"""学者档案接口与论文解析。
+"""学者档案端点与论文解析。
 
 解析 `content` 的规则是本项目自己的业务约定（学人档案每行是一篇论文），
-所以既要测正常格式，也要测**格式不整齐时会不会凭空丢论文** ——
+所以既要测正常格式，也要测格式不整齐时会不会凭空丢论文 ——
 丢一行等于档案里少一篇论文，而少一个字段只是显示不完整，两者差别很大。
 """
 
@@ -33,7 +33,7 @@ class TestParsePapers:
         assert papers[0]["year"] == "2011"
 
     def test_missing_year_line_is_kept(self):
-        """**丢掉一行等于凭空少一篇论文**，所以缺年份也要保留题名。"""
+        """丢掉一行等于凭空少一篇论文，所以缺年份也要保留题名。"""
         papers = parse_papers("题名一 | Plos One")
         assert len(papers) == 1
         assert papers[0]["title"] == "题名一"
@@ -69,10 +69,10 @@ class TestParsePapers:
 
 
 class TestSchemaCoversServiceOutput:
-    """Pydantic 会**静默丢弃**模型里没有的键。
+    """Pydantic 会静默丢弃模型里没有的键。
 
-    `GraphStatsOut` 曾经漏了 `by_predicate`，于是前端筛选下拉框永远是空的，
-    而接口返回 200、所有测试全绿。这个用例专门盯住同一类问题。
+    回归绊线：`GraphStatsOut` 漏了 `by_predicate` 时，前端筛选下拉框永远是空的，
+    而端点返回 200、所有测试全绿。这个用例专门盯住同一类问题。
     """
 
     EXPECTED_KEYS = {
@@ -113,7 +113,7 @@ class TestProfileEndpoint:
         assert resp.status_code == 404
 
     def test_profile_shape_for_real_item(self, client):
-        """挑一条真实的学人档案，确认接口返回的结构可用。"""
+        """挑一条真实的学人档案，确认端点返回的结构可用。"""
         search = client.get(
             "/api/v1/special-collections/search",
             params={"collection_type": "hongshu", "size": 1},

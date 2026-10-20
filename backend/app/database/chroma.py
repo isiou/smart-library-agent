@@ -20,6 +20,7 @@ _client_lock = threading.Lock()
 
 
 def get_chroma_client() -> chromadb.PersistentClient:
+    """返回进程内唯一的 ChromaDB 客户端。"""
     global _client
     if _client is None:
         # 双重检查加锁：并发首次调用只建一个客户端。
@@ -33,6 +34,7 @@ def get_chroma_client() -> chromadb.PersistentClient:
 
 
 def get_or_create_collection(name: str):
+    """按名字取集合，不存在时创建。"""
     client = get_chroma_client()
     return client.get_or_create_collection(name=name)
 
@@ -40,25 +42,26 @@ def get_or_create_collection(name: str):
 # 会被 `init_chromadb` 预创建的集合。检索只走 knowledge_entries / regulations /
 # special_collections，所以只有这三个值得在启动时建出来。
 #
-# `book_info` 与 `faq` 已移除：两者在代码里都没有写入方也没有读取方，磁盘上残留的
-# 空集合不再被创建（目录由单独的清理步骤删除，这里不动）。
+# 回归绊线：集合清单必须与真实读写方一致。`book_info` 与 `faq` 既没有写入方也
+# 没有读取方，不要把空集合再加回来（磁盘残留目录由单独的清理步骤删除，这里不动）。
 COLLECTIONS = {
     "knowledge_entries": "通用知识库",
     "regulations": "规章制度",
-    # 特藏（Tier 2.5）：闽南地方文献、红树学人档案、语言文化资料。
-    # 独立于 knowledge_entries —— 检索是按集合限定的，特藏查询不该被通用条目稀释，
-    # 反之亦然。
+    # 特藏：闽南地方文献、红树学人档案、语言文化资料。
+    # 独立于 knowledge_entries——检索按集合限定，特藏查询不该被通用条目稀释，反之亦然。
     "special_collections": "特藏数字人文资源",
 }
 
 
 def init_chromadb():
+    """启动时预创建 `COLLECTIONS` 里的集合。"""
     client = get_chroma_client()
     for name in COLLECTIONS:
         client.get_or_create_collection(name=name)
 
 
 def close_chromadb():
+    """关闭并释放进程内客户端。"""
     global _client
     with _client_lock:
         if _client is not None:

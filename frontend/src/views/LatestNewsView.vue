@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import * as newsApi from '../api/latestNews'
 import { extractErrorMessage } from '../api/client'
 import { useAuthStore } from '../stores/auth'
@@ -62,6 +62,8 @@ watch([activeCategory, query], () => {
 })
 watch(isAdmin, load)
 onMounted(load)
+// 卸载要清掉待触发的防抖：否则离开本页后它照样会发一次列表请求
+onUnmounted(() => clearTimeout(searchTimer))
 
 async function sync() {
   syncing.value = true
@@ -399,11 +401,11 @@ h1 {
   font-size: var(--text-sm);
 }
 .notice-message {
-  background: #eefaf2;
-  color: #187441;
+  background: var(--color-success-bg);
+  color: var(--color-success);
 }
 .error-message {
-  background: #fff1f1;
+  background: var(--color-error-bg);
   color: var(--color-error);
 }
 .news-toolbar {
@@ -495,9 +497,11 @@ h1 {
   font-weight: 600;
 }
 .category-notice {
-  color: #a8670c;
-  background: #fff7e9;
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
 }
+/* 讲座徽章保留自调的紫：`style.css` 里没有紫色令牌，改成 --color-info 会和默认
+   （主色蓝）撞成一类，加令牌要改共享样式表。 */
 .category-lecture {
   color: #6745b6;
   background: #f4f0ff;
@@ -506,16 +510,16 @@ h1 {
   color: var(--color-text-muted);
 }
 .status-published {
-  color: #187441;
-  background: #eefaf2;
+  color: var(--color-success);
+  background: var(--color-success-bg);
 }
 .status-pending {
-  color: #a8670c;
-  background: #fff7e9;
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
 }
 .status-rejected {
-  color: #ae3434;
-  background: #fff1f1;
+  color: var(--color-error);
+  background: var(--color-error-bg);
 }
 .news-summary {
   margin: 0;
@@ -524,7 +528,7 @@ h1 {
   white-space: pre-line;
 }
 .review-note {
-  color: #946200;
+  color: var(--color-warning);
   font-size: var(--text-xs);
 }
 .card-footer {
