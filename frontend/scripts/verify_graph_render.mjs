@@ -1,50 +1,40 @@
 /**
- * 图谱渲染质量的回归检查。
+ * 图谱布局质量的回归检查（AntV G6 / @antv/layout）。
  *
  * 为什么要有它
  *
  * 布局参数错了的时候，没有任何东西会报错：页面照常渲染，只是节点叠成一团、
- * 标签一个都看不见。回归绊线：手写布局的数值曾被直接搬进 Cytoscape 的 cose，
- * 两者量纲完全不同（搬过来的值 / cose 默认）：
- *   - `nodeRepulsion`：12,000 / 400,000
- *   - `idealEdgeLength`：100 / 10
- *   - `edgeElasticity`：0.35 / 100
+ * 标签一个都看不见。这里直接用 G6 使用的同一份布局配置跑无头布局，
+ * 测量重叠、包围盒与按 fit 上限换算后的标签/节点像素。
  *
- * 那种量纲的结果是 30 个节点每一对都重叠（435/435），内容挤在 107x107，靠 fit 放大
- * 5.8 倍显示，节点画出来 212px、标签被放大到 63px —— 而构建、prettier、测试、SSR
- * 检查全绿。
+ * 参数从 `src/utils/graphLayout.js` 与 `graphModel.js` 导入，不在这里复制 ——
+ * 复制的话，改了组件而忘了改检查，检查会继续通过，那是在测副本。
  *
- * 它必须用真实的参数
- *
- * 参数从 `src/utils/graphModel.js` 直接导入，不在这里复制一份。
- * 复制的话，改了组件而忘了改这里，检查会继续通过 —— 那是在测副本，
- * 比没有检查更糟，因为它看起来像覆盖了。
- *
- * 用法（本仓库没有 CI，这条守卫在本地跑）：
- *   node scripts/verify_graph_render.mjs
+ * 用法：node scripts/verify_graph_render.mjs
  */
 
-import cytoscape from 'cytoscape'
+import { CircularLayout, ConcentricLayout, D3ForceLayout, RadialLayout } from '@antv/layout'
 
+import { labelBudget, labelOf, pickLabelled, selectSubgraph } from '../src/utils/graphModel.js'
 import {
+  GRAPH_CANVAS,
   LABEL_FONT_SIZE,
   MAX_FIT_ZOOM,
   nodeSizeOf,
-  pickLayout,
-  selectSubgraph,
-} from '../src/utils/graphModel.js'
+  pickGraphLayout,
+} from '../src/utils/graphLayout.js'
 
-// 画布尺寸只在这里出现：它来自 GraphCanvas.vue 的样式，headless 下必须由守卫给定。
-// 节点尺寸与字号一律导入，不在这里复制 —— 复制的话改了组件忘了改检查，
-// 检查会继续全绿，而它测的是一份没人用的副本。
-const CANVAS_W = 1030
-const CANVAS_H = 700
-const FONT_SIZE = LABEL_FONT_SIZE
-const sizeOf = nodeSizeOf
+const LAYOUTS = {
+  circular: CircularLayout,
+  concentric: ConcentricLayout,
+  'd3-force': D3ForceLayout,
+  radial: RadialLayout,
+}
 
 /** 验收区间。超出即视为退化。 */
 const ACCEPT = {
   maxOverlaps: 0,
+  maxLabelCollisions: 0,
   labelPx: [7, 18],
   maxNodePx: [16, 80],
   minZoom: 0.3,
@@ -59,15 +49,6 @@ function fail(message) {
 
 function ok(message) {
   console.log(`  OK   ${message}`)
-}
-
-function degreeOf(edges) {
-  const map = {}
-  for (const e of edges) {
-    map[e.source] = (map[e.source] || 0) + 1
-    map[e.target] = (map[e.target] || 0) + 1
-  }
-  return map
 }
 
 /** 形态模仿真实数据：少数枢纽 + 大量长尾（幂律）。 */
@@ -87,107 +68,185 @@ function syntheticGraph(tails = 25, hubs = 5) {
   return { nodes, edges }
 }
 
-/** 跑一次布局并测量显示质量。 */
-function run(label, graph, budget = 30, focusedId = '') {
+/** 跑一次真实布局并测量显示质量。 */
+async function run(label, graph, budget = 30, focusedId = '') {
   const sub = selectSubgraph(graph.nodes, graph.edges, { budget, focusedId })
-  const degrees = sub.degrees || degreeOf(graph.edges)
+  const nodes = sub.nodes.map((node) => ({
+    id: node.id,
+    data: {
+      size: nodeSizeOf(sub.degrees[node.id] || 0),
+      degree: sub.degrees[node.id] || 0,
+    },
+  }))
+  const edges = sub.edges.map((edge, index) => ({
+    id: `e${index}`,
+    source: edge.source,
+    target: edge.target,
+  }))
+  const options = pickGraphLayout(nodes.length, Boolean(focusedId), {
+    focusedId,
+    width: GRAPH_CANVAS.width,
+    height: GRAPH_CANVAS.height,
+    // 聚焦视图的尺寸自适应需要节点尺寸与度数（与组件侧同一份推导）
+    focusNodes: nodes,
+  })
+  const LayoutClass = LAYOUTS[options.type]
+  if (!LayoutClass) throw new Error(`未知布局：${options.type}`)
+  const layout = new LayoutClass(options)
+  await layout.execute({ nodes, edges }, options)
 
-  const elements = [
-    ...sub.nodes.map((n) => ({
-      group: 'nodes',
-      data: { id: n.id, size: sizeOf(degrees[n.id] || 0) },
-    })),
-    ...sub.edges.map((e, i) => ({
-      group: 'edges',
-      data: { id: `e${i}`, source: e.source, target: e.target },
-    })),
-  ]
+  const positions = new Map()
+  layout.forEachNode((node) => positions.set(node.id, { x: node.x, y: node.y }))
 
-  const cy = cytoscape({ headless: true, elements })
-  const layout = pickLayout(sub.nodes.length, Boolean(focusedId))
-  cy.layout({ ...layout.options, name: layout.name, fit: false, animate: false }).run()
-
-  const ns = cy.nodes()
   let overlaps = 0
-  for (let i = 0; i < ns.length; i += 1) {
-    for (let j = i + 1; j < ns.length; j += 1) {
-      const d = Math.hypot(
-        ns[i].position('x') - ns[j].position('x'),
-        ns[i].position('y') - ns[j].position('y'),
-      )
-      if (d < (ns[i].data('size') + ns[j].data('size')) / 2) overlaps += 1
+  for (let i = 0; i < nodes.length; i += 1) {
+    for (let j = i + 1; j < nodes.length; j += 1) {
+      const a = positions.get(nodes[i].id)
+      const b = positions.get(nodes[j].id)
+      const distance = Math.hypot(a.x - b.x, a.y - b.y)
+      if (distance < (nodes[i].data.size + nodes[j].data.size) / 2) overlaps += 1
     }
   }
 
-  const bb = cy.elements().boundingBox()
-  const padding = layout.options.padding ?? 46
-  const contentW = bb.w + padding * 2
-  const contentH = bb.h + padding * 2
-  // 与组件一致：fit 之后还要受 MAX_FIT_ZOOM 限制
-  const zoom = Math.min(CANVAS_W / contentW, CANVAS_H / contentH, MAX_FIT_ZOOM)
-  const maxSize = Math.max(...ns.map((n) => n.data('size')))
-  const result = {
+  // 标签碰撞检查（标签压节点、标签压标签）。
+  // 只检查圆环与同心圆：这两种排布的标签密集（聚焦/小图几乎全标），
+  // 重叠正是读者看到的问题；d3-force 大图的标签按额度收敛，另行靠
+  // `verify_graph_styles` 的标签数量约束把关。
+  let labelCollisions = null
+  if (options.type === 'circular' || options.type === 'concentric') {
+    const labelled = pickLabelled(sub.nodes, sub.edges, {
+      degrees: sub.degrees,
+      focusedId,
+      pinId: '',
+      maxLabels: labelBudget(sub.nodes.length, { focusMode: Boolean(focusedId) }),
+    })
+    const sizeOfId = (id) => nodeSizeOf(sub.degrees[id] || 0)
+    // 与 G6 渲染一致：标签在节点正下方（labelPlacement bottom），宽受
+    // labelMaxWidth 限制，按字符数估算宽度并留出底衬内边距。
+    const boxes = []
+    for (const node of sub.nodes) {
+      if (!labelled.has(node.id) && node.id !== focusedId) continue
+      const point = positions.get(node.id)
+      if (!point) continue
+      const text = labelOf(node.id)
+      const w = Math.min(190, text.length * LABEL_FONT_SIZE) + 8
+      const h = LABEL_FONT_SIZE + 6
+      boxes.push({
+        id: node.id,
+        x: point.x,
+        y: point.y + sizeOfId(node.id) / 2 + 3 + h / 2,
+        w,
+        h,
+      })
+    }
+    const circles = sub.nodes.map((node) => {
+      const point = positions.get(node.id)
+      return { id: node.id, x: point.x, y: point.y, r: sizeOfId(node.id) / 2 }
+    })
+    labelCollisions = 0
+    for (const box of boxes) {
+      for (const circle of circles) {
+        const cx = Math.max(box.x - box.w / 2, Math.min(circle.x, box.x + box.w / 2))
+        const cy = Math.max(box.y - box.h / 2, Math.min(circle.y, box.y + box.h / 2))
+        if (Math.hypot(cx - circle.x, cy - circle.y) < circle.r) {
+          labelCollisions += 1
+          break
+        }
+      }
+    }
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i]
+        const b = boxes[j]
+        if (Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2) {
+          labelCollisions += 1
+        }
+      }
+    }
+  }
+
+  const xs = [...positions.values()].map((point) => point.x)
+  const ys = [...positions.values()].map((point) => point.y)
+  const contentW = Math.max(...xs) - Math.min(...xs) + GRAPH_CANVAS.padding * 2
+  const contentH = Math.max(...ys) - Math.min(...ys) + GRAPH_CANVAS.padding * 2
+  const zoom = Math.min(GRAPH_CANVAS.width / contentW, GRAPH_CANVAS.height / contentH, MAX_FIT_ZOOM)
+  const maxSize = Math.max(...nodes.map((node) => node.data.size))
+  layout.destroy()
+
+  return {
     label,
-    layout: layout.name,
-    nodes: sub.nodes.length,
+    layout: options.type,
+    nodes: nodes.length,
     overlaps,
+    labelCollisions,
     zoom,
-    labelPx: FONT_SIZE * zoom,
+    labelPx: LABEL_FONT_SIZE * zoom,
     maxNodePx: maxSize * zoom,
     contentW,
     contentH,
   }
-  cy.destroy()
-  return result
 }
 
-function report(r) {
+function report(result) {
+  const collisionText =
+    result.labelCollisions === null ? '—' : `${result.labelCollisions} 处`
   console.log(
-    `  ${r.label}（${r.layout}，${r.nodes} 节点）\n` +
-      `    重叠 ${r.overlaps} 对 · fit ${r.zoom.toFixed(2)}x · ` +
-      `标签 ${r.labelPx.toFixed(1)}px · 最大节点 ${r.maxNodePx.toFixed(0)}px · ` +
-      `包围盒 ${r.contentW.toFixed(0)}x${r.contentH.toFixed(0)}`,
+    `  ${result.label}（${result.layout}，${result.nodes} 节点）\n` +
+      `    重叠 ${result.overlaps} 对 · 标签碰撞 ${collisionText} · fit ${result.zoom.toFixed(2)}x · ` +
+      `标签 ${result.labelPx.toFixed(1)}px · 最大节点 ${result.maxNodePx.toFixed(0)}px · ` +
+      `包围盒 ${result.contentW.toFixed(0)}x${result.contentH.toFixed(0)}`,
   )
 
-  if (r.overlaps > ACCEPT.maxOverlaps) {
-    fail(`${r.label}：${r.overlaps} 对节点重叠。节点叠在一起时图是读不了的。`)
+  if (result.overlaps > ACCEPT.maxOverlaps) {
+    fail(`${result.label}：${result.overlaps} 对节点重叠。节点叠在一起时图是读不了的。`)
   }
-  if (r.labelPx < ACCEPT.labelPx[0] || r.labelPx > ACCEPT.labelPx[1]) {
+  if (result.labelCollisions !== null && result.labelCollisions > ACCEPT.maxLabelCollisions) {
     fail(
-      `${r.label}：标签渲染成 ${r.labelPx.toFixed(1)}px，超出可读区间 ` +
+      `${result.label}：${result.labelCollisions} 处标签与节点/标签相撞。` +
+        '长地名标签压到节点上时读者读不出任何一个名字。',
+    )
+  }
+  if (result.labelPx < ACCEPT.labelPx[0] || result.labelPx > ACCEPT.labelPx[1]) {
+    fail(
+      `${result.label}：标签渲染成 ${result.labelPx.toFixed(1)}px，超出可读区间 ` +
         `${ACCEPT.labelPx.join('–')}px（字号或布局铺开的程度需要调）`,
     )
   }
-  if (r.maxNodePx < ACCEPT.maxNodePx[0] || r.maxNodePx > ACCEPT.maxNodePx[1]) {
-    fail(`${r.label}：最大节点渲染成 ${r.maxNodePx.toFixed(0)}px，超出 ${ACCEPT.maxNodePx.join('–')}px`)
+  if (result.maxNodePx < ACCEPT.maxNodePx[0] || result.maxNodePx > ACCEPT.maxNodePx[1]) {
+    fail(
+      `${result.label}：最大节点渲染成 ${result.maxNodePx.toFixed(0)}px，超出 ${ACCEPT.maxNodePx.join('–')}px`,
+    )
   }
-  if (r.zoom < ACCEPT.minZoom) {
-    fail(`${r.label}：fit 缩放只有 ${r.zoom.toFixed(2)}x，内容铺得离画布太远`)
+  if (result.zoom < ACCEPT.minZoom) {
+    fail(`${result.label}：fit 缩放只有 ${result.zoom.toFixed(2)}x，内容铺得离画布太远`)
   }
 }
 
-console.log('图谱渲染质量（用 graphModel.js 里的真实参数跑 headless 布局）')
-console.log('='.repeat(74))
+async function main() {
+  console.log('图谱渲染质量（用 graphLayout.js 里的真实参数跑无头布局）')
+  console.log('='.repeat(74))
 
-const small = syntheticGraph(25, 5)
-const large = syntheticGraph(140, 12)
+  const small = syntheticGraph(25, 5)
+  const large = syntheticGraph(140, 12)
 
-const results = [
-  run('默认子图（30 节点）', small),
-  run('较大子图（100 节点）', large, 100),
-  run('聚焦单个枢纽', small, 30, 'person:hub-0'),
-  run('节点很少（4 个）', syntheticGraph(3, 1), 30),
-]
+  const results = [
+    await run('默认子图（30 节点）', small),
+    await run('较大子图（100 节点）', large, 100),
+    await run('聚焦单个枢纽', small, 30, 'person:hub-0'),
+    await run('节点很少（4 个）', syntheticGraph(3, 1), 30),
+  ]
 
-console.log()
-for (const r of results) report(r)
+  console.log()
+  for (const result of results) report(result)
 
-console.log()
-if (failed) {
-  console.log(`  ${failed} 项不达标 —— 布局参数退化时页面不会报错，只有这个检查会发现`)
-  process.exitCode = 1
-} else {
-  console.log('  全部达标')
+  console.log()
+  if (failed) {
+    console.log(`  ${failed} 项不达标 —— 布局参数退化时页面不会报错，只有这个检查会发现`)
+    process.exitCode = 1
+  } else {
+    console.log('  全部达标')
+  }
 }
 
+await main()
 process.exit(process.exitCode ?? 0)

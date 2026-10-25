@@ -17,6 +17,8 @@ import { useSpeech } from '../../composables/useSpeech'
 
 const props = defineProps({
   disabled: { type: Boolean, default: false },
+  /** 当前会话是否就是正在生成的那一条；false 时只禁用发送，不显示停止键。 */
+  streamingHere: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['send'])
@@ -63,14 +65,22 @@ watch(input, () => nextTick(autoResize))
 
 function handleSend() {
   const text = input.value.trim()
-  if (!text || props.disabled) return
+  if (!text || props.disabled || attachmentBusy.value) return
   emit('send', text)
+}
+
+/** 只在消息真正入列后清空；会话创建失败时保留草稿。 */
+function clear() {
   input.value = ''
   nextTick(autoResize)
 }
 
+defineExpose({ clear })
+
 function onKeydown(e) {
-  if (e.key === 'Enter' && !e.shiftKey) {
+  // 输入法组合期间的 Enter 是「确认候选」而不是「发送」：`isComposing` 覆盖多数浏览器，
+  // `keyCode === 229` 兜底 Safari 等不设该标记的场景。漏掉会让中文选字回车直接发出半截内容。
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault()
     handleSend()
   }
@@ -120,7 +130,8 @@ async function onFileChange(event) {
         v-model="input"
         class="input-area"
         rows="1"
-        placeholder="给图书馆助手发送消息"
+        placeholder="输入问题或检索需求"
+        aria-label="输入问题或检索需求"
         :disabled="disabled"
         @keydown="onKeydown"
       />
@@ -131,7 +142,8 @@ async function onFileChange(event) {
             class="pill"
             type="button"
             :class="{ on: deepThink }"
-            title="让模型先推理再作答；工具调用较多时更慢，也更贵"
+            :aria-pressed="deepThink"
+            title="先分析再作答，工具调用较多时耗时更长"
             @click="deepThink = !deepThink"
           >
             <AppIcon name="target" :size="14" />
@@ -141,7 +153,8 @@ async function onFileChange(event) {
             class="pill"
             type="button"
             :class="{ on: webSearch }"
-            title="允许联网搜索与网页抓取补充馆藏与规章之外的信息"
+            :aria-pressed="webSearch"
+            title="允许联网搜索补充馆藏与规章之外的信息"
             @click="webSearch = !webSearch"
           >
             <AppIcon name="search" :size="14" />
@@ -151,7 +164,7 @@ async function onFileChange(event) {
             class="pill"
             type="button"
             :disabled="attachmentBusy || disabled"
-            title="上传 PDF / Word / 文本，就文件内容提问"
+            title="上传 PDF、Word 或文本文件"
             @click="fileRef.click()"
           >
             <AppIcon name="upload-cloud" :size="14" />
@@ -179,7 +192,7 @@ async function onFileChange(event) {
         </div>
 
         <button
-          v-if="isStreaming"
+          v-if="isStreaming && streamingHere"
           class="send-btn stop-btn"
           type="button"
           title="停止生成"
@@ -191,8 +204,12 @@ async function onFileChange(event) {
         <button
           v-else
           class="send-btn"
-          :disabled="disabled || !input.trim()"
-          :title="disabled ? '请稍候' : '发送'"
+          type="button"
+          aria-label="发送"
+          :disabled="disabled || !input.trim() || attachmentBusy"
+          :title="
+            attachmentBusy ? '附件读取中' : isStreaming ? '另一会话正在生成' : disabled ? '请稍候' : '发送'
+          "
           @click="handleSend"
         >
           <AppIcon name="send" :size="18" />
@@ -200,7 +217,11 @@ async function onFileChange(event) {
       </div>
     </div>
     <p class="composer-hint">
-      Enter 发送 · Shift + Enter 换行<span v-if="asrError" class="asr-error"> · {{ asrError }}</span>
+      {{
+        isStreaming && !streamingHere
+          ? '另一会话正在生成，请先停止或等待完成'
+          : 'Enter 发送 · Shift + Enter 换行'
+      }}<span v-if="asrError" class="asr-error"> · {{ asrError }}</span>
     </p>
   </div>
 </template>
@@ -227,7 +248,7 @@ async function onFileChange(event) {
 }
 
 .composer:focus-within {
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-text);
   box-shadow: 0 0 0 3px var(--color-primary-light);
 }
 
@@ -327,9 +348,9 @@ async function onFileChange(event) {
 }
 
 .pill.on {
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-text);
   background: var(--color-primary-light);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .pill:disabled {
@@ -379,7 +400,7 @@ async function onFileChange(event) {
   height: 34px;
   border-radius: var(--radius-full);
   border: none;
-  background: var(--color-primary);
+  background: var(--color-primary-strong);
   color: #fff;
   cursor: pointer;
   flex-shrink: 0;

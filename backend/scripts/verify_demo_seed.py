@@ -79,8 +79,10 @@ def counts() -> dict[str, int]:
     # 按文字判定（如 `source_span NOT LIKE '%Wikidata %'`）会把人工语料的三元组
     # 算进真实数据，reset 正常删掉它们时反而报「真实数据被改了」。
     # 真实学人条目用 `libdata:scholar:%`。
+    # 人工策展语料也可能是 hongshu（卢昌义档案），不能按 collection_type 数；
+    # 真实学人档案只认开放数据导入的稳定外部键。
     out["_真实学人档案"] = db.execute(
-        "select count(*) from special_collection_items where collection_type='hongshu'"
+        "select count(*) from special_collection_items where source_url like 'libdata:scholar:%'"
     ).fetchone()[0]
     out["_真实三元组"] = db.execute(
         "select count(*) from knowledge_triples t "
@@ -193,8 +195,8 @@ show(first, DEMO_KEYS)
 EXPECTED_MIN = {
     "community_groups": 6,
     "community_members": 20,
-    "exhibitions": 2,
-    "exhibition_stops": 1,
+    "exhibitions": 5,
+    "exhibition_stops": 40,
     "reading_promotions": 3,
     "user_memory_entries": 20,
     "demo 特藏": 60,

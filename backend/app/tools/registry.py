@@ -18,6 +18,7 @@ from langchain_core.tools import BaseTool
 
 class ToolRegistry:
     _tools: dict[str, BaseTool] = {}
+    _default_descriptions: dict[str, str] = {}
 
     @classmethod
     def register(cls, tool: BaseTool) -> None:
@@ -32,6 +33,7 @@ class ToolRegistry:
         """注册默认工具集；按工具名建键，重复调用无副作用。"""
         from app.tools.activity import list_activities
         from app.tools.book_detail import book_detail_tool
+        from app.tools.book_highlights import get_popular_books_tool
         from app.tools.book_location import book_location_tool
         from app.tools.book_recommend import book_recommend_tool
         from app.tools.book_search import book_search_tool
@@ -49,12 +51,16 @@ class ToolRegistry:
         from app.tools.utility_tools import get_current_datetime_tool
         from app.tools.web_fetch import fetch_web_page_tool
 
-        for tool in (
-            get_current_datetime_tool,
+        book_tools = (
             book_search_tool,
             book_detail_tool,
             book_location_tool,
             book_recommend_tool,
+        )
+        for tool in (
+            get_current_datetime_tool,
+            *book_tools,
+            get_popular_books_tool,
             search_knowledge_base,
             search_latest_news,
             online_search_tool,
@@ -68,3 +74,16 @@ class ToolRegistry:
             list_activities,
         ):
             cls.register(tool)
+
+        # 工具名在两种数据源下保持一致；只替换模型看到的描述，避免提示词、
+        # 前端过程条和会话历史因为部署模式不同而出现两套工具名。
+        from app.tools.book_descriptions import ONLINE_BOOK_TOOL_DESCRIPTIONS
+        from app.tools.common import is_online_mode
+
+        for tool in book_tools:
+            cls._default_descriptions.setdefault(tool.name, tool.description)
+            tool.description = (
+                ONLINE_BOOK_TOOL_DESCRIPTIONS[tool.name]
+                if is_online_mode()
+                else cls._default_descriptions[tool.name]
+            )

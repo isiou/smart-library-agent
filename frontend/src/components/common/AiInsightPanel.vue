@@ -1,16 +1,17 @@
 <script setup>
 /**
- * AI 解读面板（空间解读 / 阅读画像共用）。
+ * 数据解读面板（空间解读 / 阅读画像共用）。
  *
  * 三条设计约束体现在这个组件里：
  * 1) 按钮触发，绝不自动生成 —— 一次调用要等大模型跑完，且按成功请求真实计费；
- * 2) 与确定性结论并排，并且明确标注这是 AI 生成的观点，不是事实；
+ * 2) 与确定性结论并排，并说明解读由模型生成、数字可能存在误差；
  * 3) 可疑数字要显式提示 —— 回填校验发现输入事实之外的数字时不隐藏。
  */
 import { onMounted, ref } from 'vue'
 
 import * as api from '../../api/analysis'
 import { extractErrorMessage } from '../../api/client'
+import { formatDateTime } from '../../utils/format'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps({
@@ -26,15 +27,20 @@ const error = ref('')
 function describe(err) {
   // 404 是正常状态（还没生成过），不应当作错误展示。
   if (err?.response?.status === 404) return ''
-  return extractErrorMessage(err, 'AI 解读生成失败')
+  return extractErrorMessage(err, '解读生成失败')
 }
 
 async function loadCached() {
   try {
     analysis.value = props.scope === 'space' ? await api.getSpaceAnalysis() : await api.getReaderAnalysis()
-  } catch {
-    // 404 是正常状态：还没生成过。不当作错误展示。
-    analysis.value = null
+  } catch (err) {
+    // 404 是正常状态：还没生成过。其余错误必须显示 —— 把 500/断网伪装成
+    // 「尚未生成」会让管理员以为没有缓存，点一次生成白等甚至重复计费。
+    if (err?.response?.status === 404) {
+      analysis.value = null
+      return
+    }
+    error.value = describe(err)
   }
 }
 
@@ -54,17 +60,24 @@ async function generate(force = false) {
 }
 
 onMounted(loadCached)
-defineExpose({ generate })
 </script>
 
 <template>
   <section class="ai-panel">
-    <header class="ai-head">
-      <h3>
-        <AppIcon name="bot" :size="16" />
-        AI 解读
-        <small>AI 生成的观点，不是事实 —— 上方确定性结论才是数据</small>
-      </h3>
+    <header class="ai-head" :class="{ 'ai-head--compact': !loading && !analysis && !error }">
+      <div class="ai-head-copy">
+        <h3>
+          <AppIcon name="bot" :size="16" />
+          数据解读
+        </h3>
+        <p v-if="loading" class="ai-empty">
+          <AppIcon name="loader" :size="13" />
+          正在生成解读，请稍候…
+        </p>
+        <p v-else-if="!analysis && !error" class="ai-empty">
+          {{ hint || '尚未生成解读，点击「生成解读」查看分析' }}
+        </p>
+      </div>
       <div class="ai-actions">
         <button v-if="canGenerate" class="btn" :disabled="loading" @click="generate(!!analysis)">
           <AppIcon name="refresh-cw" :size="14" />
@@ -74,36 +87,22 @@ defineExpose({ generate })
     </header>
 
     <p v-if="error" class="ai-error">{{ error }}</p>
+    <p class="ai-disclaimer">解读由大模型生成，数字可能存在误差；请以确定性统计与原始记录为准。</p>
 
-    <p v-if="loading" class="ai-loading">
-      <AppIcon name="loader" :size="14" />
-      正在调用大模型解读数据，请稍候…
-    </p>
+    <template v-if="analysis">
+      <p v-if="analysis.stale" class="ai-warn">数据已更新，当前解读可能已过期，请重新生成</p>
 
-    <p v-else-if="!analysis" class="ai-empty">
-      {{ hint || '尚未生成。点击右上角按钮，让 AI 基于上面的数据写一段解读。' }}
-    </p>
-
-    <template v-else>
-      <p v-if="analysis.stale" class="ai-warn">数据已更新，这份解读可能已过期，建议重新生成。</p>
-
-      <p v-if="analysis.cited_numbers && analysis.cited_numbers.length" class="ai-warn">
-        ⚠️ 以下数字未直接出现在输入数据中（可能是模型自行推算的百分比/合计，也可能是编造）：
-        <code>{{ analysis.cited_numbers.join('、') }}</code>
-        —— 请以上方确定性结论为准。
-      </p>
-
-      <p v-if="analysis.sufficient === false" class="ai-warn">样本量偏少，以下结论仅供参考。</p>
+      <p v-if="analysis.sufficient === false" class="ai-warn">样本量偏少，以下结论仅供参考</p>
 
       <h4 v-if="analysis.title" class="ai-title">{{ analysis.title }}</h4>
       <p v-if="analysis.summary" class="ai-summary">{{ analysis.summary }}</p>
 
       <div v-if="analysis.findings?.length" class="ai-block">
-        <h5>发现</h5>
+        <h5>观察</h5>
         <ul>
           <li v-for="(f, i) in analysis.findings" :key="i">
             <span class="point">{{ f.point }}</span>
-            <span v-if="f.evidence" class="evidence">依据：{{ f.evidence }}</span>
+            <span v-if="f.evidence" class="evidence">说明：{{ f.evidence }}</span>
           </li>
         </ul>
       </div>
@@ -119,10 +118,8 @@ defineExpose({ generate })
       </div>
 
       <p class="ai-meta">
-        <template v-if="analysis.cached">（读取缓存，未重复调用大模型）</template>
-        <template v-if="analysis.generated_at"
-          >生成于 {{ analysis.generated_at.slice(0, 19).replace('T', ' ') }}</template
-        >
+        <template v-if="analysis.cached">（缓存结果）</template>
+        <template v-if="analysis.generated_at">生成于 {{ formatDateTime(analysis.generated_at) }}</template>
       </p>
       <p v-if="analysis.scope_note" class="ai-scope">{{ analysis.scope_note }}</p>
     </template>
@@ -137,67 +134,91 @@ defineExpose({ generate })
   border-radius: var(--radius-lg);
   padding: 14px 16px;
 }
+
 .ai-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
 }
+
+.ai-head--compact {
+  margin-bottom: 0;
+}
+
+.ai-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
 .ai-head h3 {
   font-size: 14px;
   margin: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
 }
-.ai-head h3 small {
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--color-text-muted);
-}
+
 .ai-title {
   font-size: 15px;
   margin: 8px 0 6px;
 }
+
 .ai-summary {
   font-size: 13px;
   line-height: 1.75;
   margin: 0 0 12px;
 }
+
 .ai-block {
   margin-bottom: 12px;
 }
+
 .ai-block h5 {
   font-size: 12.5px;
   color: var(--color-text-muted);
   margin: 0 0 6px;
   font-weight: 600;
 }
+
 .ai-block ul {
   margin: 0;
   padding-left: 18px;
 }
+
 .ai-block li {
   margin-bottom: 8px;
   font-size: 13px;
   line-height: 1.65;
 }
+
 .point {
   display: block;
 }
+
 .evidence {
   display: block;
   font-size: 12px;
   color: var(--color-text-muted);
   margin-top: 2px;
 }
+
 .ai-error {
   color: var(--color-error);
   font-size: 12.5px;
   margin: 6px 0;
 }
+
+.ai-disclaimer {
+  margin: 0 0 4px;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
 .ai-warn {
   background: var(--color-warning-bg);
   border-radius: var(--radius-sm);
@@ -206,23 +227,23 @@ defineExpose({ generate })
   line-height: 1.6;
   margin: 6px 0;
 }
-.ai-warn code {
-  font-size: 11.5px;
-}
-.ai-loading,
+
 .ai-empty {
-  font-size: 12.5px;
-  color: var(--color-text-muted);
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 6px 0;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
+
 .ai-meta {
   font-size: 11.5px;
   color: var(--color-text-muted);
   margin: 8px 0 0;
 }
+
 .ai-scope {
   font-size: 11.5px;
   color: var(--color-text-muted);

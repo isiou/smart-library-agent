@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import async_session, get_session
@@ -32,11 +32,35 @@ from app.schemas.activity import (
 )
 from app.services import activity_service as svc
 from app.services import wechat
+from app.utils import rate_limit
 from app.utils.auth import get_current_user, is_admin, require_admin
+from app.utils.datetimes import as_local_aware, as_utc_aware
 
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/activities", tags=["activities"])
+
+
+def _activity_out(activity, *, include_admin: bool) -> ActivityOut:
+    """活动响应；非管理员去掉 AI 整理的内部字段。
+
+    `refine_notes` 可能写着上游供应商异常，`field_*` 是 AI 抽取的过程数据。
+    前端虽然对非管理员隐藏了它们，但直接调 API 的客户端会照样收到。
+    """
+    out = ActivityOut.model_validate(activity)
+    # 活动时间存的是北京时间墙钟；元数据是 UTC。两种 naive 值不能套同一个时区。
+    out.start_at = as_local_aware(out.start_at)
+    out.end_at = as_local_aware(out.end_at)
+    out.created_at = as_utc_aware(out.created_at)
+    out.updated_at = as_utc_aware(out.updated_at)
+    out.refined_at = as_utc_aware(out.refined_at)
+    if not include_admin:
+        out.refine_notes = None
+        out.refine_provider = None
+        out.field_evidence = None
+        out.field_verified = None
+        out.field_confidence = None
+    return out
 
 
 @router.get("", response_model=ActivityListOut)
@@ -64,7 +88,7 @@ async def list_activities(
     )
     stats = await svc.activity_stats(session) if admin else {}
     return ActivityListOut(
-        items=[ActivityOut.model_validate(a) for a in items],
+        items=[_activity_out(a, include_admin=admin) for a in items],
         total=total,
         page=page,
         size=size,
@@ -91,7 +115,7 @@ async def get_activity(
     # 403 会泄露「这里有一个你无权看的东西」。
     if activity.status != "published" and not is_admin(current_user):
         raise HTTPException(status_code=404, detail="活动不存在")
-    return ActivityOut.model_validate(activity)
+    return _activity_out(activity, include_admin=is_admin(current_user))
 
 
 @router.post("", response_model=ActivityOut, status_code=201)
@@ -102,7 +126,7 @@ async def create_activity(
 ):
     """手动录入活动。手动录入默认直接发布（内容是人写的，不存在抽取错误）。"""
     activity = await svc.create_activity(session, body.model_dump(), user=current_user)
-    return ActivityOut.model_validate(activity)
+    return _activity_out(activity, include_admin=True)
 
 
 @router.put("/{activity_id}", response_model=ActivityOut)
@@ -116,13 +140,17 @@ async def update_activity(
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")
     try:
-        activity = await svc.update_activity(
-            session, activity, body.model_dump(exclude_unset=True, exclude_none=True)
-        )
+        # 显式 null 表示「清空该字段」（时间、地点等）；必填字段不接受 null，
+        # 否则会把 NOT NULL 列写成 NULL 并在提交时变成 500。
+        data = body.model_dump(exclude_unset=True)
+        for key in ("title", "status", "kind", "all_day"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        activity = await svc.update_activity(session, activity, data)
     except ValueError as exc:
         # 时间顺序只有服务层看得见（要与库里已有的另一端比较），所以在这里转成 422。
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return ActivityOut.model_validate(activity)
+    return _activity_out(activity, include_admin=True)
 
 
 @router.delete("/{activity_id}", status_code=200)
@@ -140,6 +168,7 @@ async def delete_activity(
 
 @router.post("/import-urls", response_model=ImportUrlsOut)
 async def import_urls(
+    request: Request,
     body: ImportUrlsRequest,
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
@@ -151,6 +180,8 @@ async def import_urls(
     """
     if not body.urls:
         raise HTTPException(status_code=422, detail="请至少提供一个链接")
+    if body.refine:
+        rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     result = await svc.import_from_urls(session, body.urls, user=current_user, kind=body.kind)
     # 导入是快的（只抓正文）；AI 整理慢，放后台跑，请求立刻返回。
     ids = [item["id"] for item in result["imported"]]
@@ -161,6 +192,7 @@ async def import_urls(
 
 @router.post("/sync-wechat", response_model=ImportUrlsOut)
 async def sync_wechat(
+    request: Request,
     body: SyncRequest,
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
@@ -170,6 +202,8 @@ async def sync_wechat(
     未配置凭据时返回 503 加可操作的提示（去配凭据，或用批量粘贴），
     而不是一个语焉不详的 500。
     """
+    if body.refine:
+        rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         result = await svc.sync_from_wechat(session, body.account, limit=body.limit, user=current_user)
     except wechat.WechatProviderError as exc:
@@ -185,6 +219,7 @@ async def sync_wechat(
 
 @router.post("/refine-batch", response_model=RefineOut)
 async def refine_batch(
+    request: Request,
     body: RefineRequest,
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
@@ -193,6 +228,7 @@ async def refine_batch(
 
     这是显式 POST：会真实调用 LLM，按条数计费，不能随页面加载自动触发。
     """
+    rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     if body.ids:
         result = await svc.refine_many(async_session, body.ids, provider=body.provider)
     else:
@@ -202,6 +238,7 @@ async def refine_batch(
 
 @router.post("/{activity_id}/refine", response_model=RefineOut)
 async def refine_one(
+    request: Request,
     activity_id: int,
     provider: str = Query("", description="留空则用服务端 REFINE_PROVIDER"),
     session: AsyncSession = Depends(get_session),
@@ -212,6 +249,7 @@ async def refine_one(
     抽出的字段若追溯不到原文出处，活动会被自动降级为草稿 ——
     一个编造的时间不能未经人工核对就展示给学生。
     """
+    rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     activity = await svc.get_activity(session, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")

@@ -18,13 +18,90 @@ from app.tools.common import (
 _MAX_MATCHES = 3
 
 
+def _online_holding_lines(title: str, marc_no: str, holdings: list, call_no: str = "") -> list[str]:
+    if not holdings:
+        fallback = f"，按索书号 {call_no} 排架" if call_no else ""
+        return [f"《{title}》（marc_no {marc_no}）暂无在线复本记录{fallback}"]
+    lines = [f"《{title}》（marc_no {marc_no}）的在线馆藏："]
+    for index, holding in enumerate(holdings[:_MAX_MATCHES], 1):
+        place = holding.location or "馆藏地未知"
+        if holding.shelf:
+            place = f"{place} {holding.shelf}"
+        line = (
+            f"  {index}. {place} | 状态: {holding.status or '未知'}"
+            f" | 索书号: {holding.call_no or call_no or '未知'}"
+        )
+        if holding.barcode:
+            line += f" | 条码号: {holding.barcode}"
+        lines.append(line)
+    if len(holdings) > _MAX_MATCHES:
+        lines.append(f"  其余 {len(holdings) - _MAX_MATCHES} 条复本可在详情中查看")
+    return lines
+
+
+async def _online_location(marc_no: str, title: str, call_no: str) -> str:
+    from app.services.catalog_service import CatalogError, CatalogService
+
+    try:
+        if marc_no:
+            detail = await CatalogService.get_detail(marc_no)
+            if detail is not None:
+                return "\n".join(
+                    _online_holding_lines(detail.title, detail.marc_no, detail.holdings, detail.call_no)
+                )
+            if not title and not call_no:
+                return f"未找到 marc_no={marc_no} 的在线馆藏"
+
+        # 索书号优先于书名；OPAC 的索书号字段区分大小写，必须先转大写。
+        if call_no:
+            result = await CatalogService.search_books(
+                call_no.upper(),
+                field="call_no",
+                page_size=_MAX_MATCHES,
+            )
+            candidates = result.items
+        else:
+            result = await CatalogService.search_books(
+                title,
+                field="title",
+                page_size=_MAX_MATCHES,
+            )
+            candidates = result.items
+
+        if not candidates:
+            asked = call_no or title or marc_no
+            return f"未找到「{asked}」的在线馆藏位置"
+        if not call_no and title:
+            # 题名检索会返回相关结果；只保留题名确实匹配的前几条，避免把同主题
+            # 的其他书当成用户问的那一本。多个关键词按 AND 判断，与检索语义一致。
+            terms = [term.lower() for term in title.split() if term]
+            candidates = [
+                item for item in candidates if terms and all(term in item.title.lower() for term in terms)
+            ]
+            if not candidates:
+                return f"未找到《{title}》的在线馆藏位置"
+
+        lines: list[str] = []
+        for item in candidates[:_MAX_MATCHES]:
+            try:
+                holdings = await CatalogService.get_holdings(item.marc_no)
+            except CatalogError:
+                holdings = []
+            lines.extend(_online_holding_lines(item.title, item.marc_no, holdings, item.call_no))
+        return "\n".join(lines)
+    except CatalogError as exc:
+        return str(exc)
+
+
 @tool
 async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "") -> str:
-    """
-    用途：查询图书的馆藏位置与借阅状态。
-    适用场景：用户询问某本书在哪里、是否在架，或已知索书号/书目记录号。
-    参数：call_no 为索书号；marc_no 为书目记录号；title 为书名（可用空格分隔多个关键词）。至少提供一项。
-    匹配顺序：优先使用已知的 marc_no 或 call_no；只有缺少编号时才用 title。不要混淆 marc_no 与 call_no。
+    """用途：查询图书的馆藏位置与借阅状态。
+    适用：用户询问某本书在哪里、是否在架，或已给出索书号 / 书目记录号。
+    不适用：查书目详情或推荐用 get_book_detail 或 recommend_books。
+    参数：call_no 为索书号；marc_no 为书目记录号；title 为书名（空格分隔多个关键词）。至少提供一项。
+    匹配顺序：优先 marc_no 或 call_no，缺少编号时才用 title；两者不可混用。
+    返回：各复本的位置（无独立架位时给出「按索书号排架」）与借阅状态。
+    边界：在线模式返回 OPAC 实时复本状态；不执行预约、委托或借阅操作。
     """
     marc_no = (marc_no or "").strip()
     title = (title or "").strip()
@@ -33,9 +110,7 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
         return "请提供 marc_no 或 call_no 或 title 参数"
 
     if is_online_mode():
-        from app.services.catalog_service import CatalogService
-
-        return await CatalogService.get_location(marc_no=marc_no, title=title, call_no=call_no)
+        return await _online_location(marc_no, title, call_no)
 
     async with async_session() as session:
         books = []

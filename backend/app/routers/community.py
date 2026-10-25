@@ -6,8 +6,6 @@
 图谱全量视图仅管理员可见，因为其中包含其他读者的院系与兴趣标签。
 """
 
-import asyncio
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,14 +40,13 @@ async def my_matches(
     结果仍是可用的，但精度较低。
     """
     limit = max(1, min(limit, 20))
-    profiles = await igs.build_profiles(session)
+    profiles, communities = await igs.load_snapshot(session)
 
     me = next((p for p in profiles if p.user_id == current_user.id), None)
     if me is None:
         raise HTTPException(status_code=404, detail="Reader profile not found")
 
     matches = igs.match_peers(me, profiles, limit=limit)
-    communities = igs.build_communities(profiles)
     mine = [c for c in communities if any(uid == current_user.id for uid, _ in c.members)]
 
     return PeerMatchOut(
@@ -66,8 +63,7 @@ async def list_communities(
     current_user: User = Depends(get_current_user),
 ):
     """社群目录公开聚合信息；详细成员只向该社群成员展示。"""
-    profiles = await igs.build_profiles(session)
-    communities = igs.build_communities(profiles)
+    profiles, communities = await igs.load_snapshot(session)
     by_id = {p.user_id: p for p in profiles}
     result = []
     for community in communities:
@@ -87,11 +83,7 @@ async def interest_graph(
 
     包含所有读者的院系与兴趣标签，因此不对外开放。
     """
-    profiles = await igs.build_profiles(session)
-    communities = igs.build_communities(profiles)
-    # build_graph 要为每一对读者算一次余弦，是 O(读者数²) 的纯 Python 计算；
-    # 留在事件循环上会让整个进程停摆，与访问 ChromaDB 同一条规则。
-    graph = await asyncio.to_thread(igs.build_graph, profiles, communities)
+    _profiles, _communities, graph = await igs.load_graph_snapshot(session)
     return InterestGraphOut(**graph)
 
 
@@ -109,30 +101,34 @@ async def recompute(
 
     from app.database.models import CommunityGroup, CommunityMember
 
-    profiles = await igs.build_profiles(session)
-    communities = igs.build_communities(profiles)
+    profiles, communities = await igs.load_snapshot(session, force=True)
 
-    await session.execute(delete(CommunityMember))
-    await session.execute(delete(CommunityGroup))
+    try:
+        await session.execute(delete(CommunityMember))
+        await session.execute(delete(CommunityGroup))
 
-    for community in communities:
-        group = CommunityGroup(
-            name=community.name,
-            theme=community.theme,
-            keywords=community.keywords,
-            member_count=len(community.members),
-        )
-        session.add(group)
-        await session.flush()
-        for user_id, affinity in community.members:
-            session.add(
-                CommunityMember(
-                    group_id=group.id,
-                    user_id=user_id,
-                    affinity=f"{affinity:.3f}",
-                )
+        for community in communities:
+            group = CommunityGroup(
+                name=community.name,
+                theme=community.theme,
+                keywords=community.keywords,
+                member_count=len(community.members),
             )
-    await session.commit()
+            session.add(group)
+            await session.flush()
+            for user_id, affinity in community.members:
+                session.add(
+                    CommunityMember(
+                        group_id=group.id,
+                        user_id=user_id,
+                        affinity=f"{affinity:.3f}",
+                    )
+                )
+        await session.commit()
+    except Exception:
+        # 落库失败时不要把这份未持久化的结果继续当作快照。
+        igs.reset_cache()
+        raise
 
     return {
         "profiles": len(profiles),
@@ -151,5 +147,5 @@ async def list_readers(
     单读者的画像不必另开端点：`build_profiles` 本来就构建全体画像，
     「按 id 查一个」等于把同一个结果集算一遍再在 Python 里过滤，不省任何开销。
     """
-    profiles = await igs.build_profiles(session)
+    profiles, _communities = await igs.load_snapshot(session)
     return [_profile_out(p) for p in profiles]

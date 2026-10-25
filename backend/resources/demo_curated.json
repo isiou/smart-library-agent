@@ -1,0 +1,329 @@
+{
+  "_note": "人工整理的语料。**这个文件不由 fetch_demo_sources.py 生成，也不会被它覆盖** —— 抓取脚本只写 demo_sources.json（Wikidata 可再生数据）。两者分开是因为：把人工内容混进可再生文件里，下次重跑抓取就丢了，这跟 manifest 被覆盖是同一类问题。",
+  "_format": "每条 facts 里的 evidence 必须是来源页面里**逐字出现**的句子，seed_demo 会把它写进 knowledge_triples.source_span —— 这是整个知识图谱「可溯源」的落点。",
+  "entries": [
+    {
+      "key": "xujc-overview",
+      "title": "厦门大学嘉庚学院",
+      "collection_type": "minnan",
+      "creator": "厦门大学嘉庚学院",
+      "era": "2003–",
+      "language": "中文",
+      "carrier": "网络资源",
+      "description": "创办于 2003 年的独立学院，由厦门大学与厦门嘉庚教育发展有限公司共同举办，位于厦门大学漳州校区。",
+      "source_url": "https://www.xujc.com/info/x64ew42j.html",
+      "source_title": "厦门大学嘉庚学院官网 · 学校简介",
+      "retrieved_at": "2026-10-04",
+      "content": [
+        "厦门大学嘉庚学院创办于2003年，是经国家教育部批准，由厦门大学和厦门嘉庚教育发展有限公司共同举办的独立学院。",
+        "2003年10月21日，时任国务委员陈至立、福建省委副书记黄瑞霖为厦门大学嘉庚学院揭牌。",
+        "学院设有涵盖工学、文学、经济学、管理学、法学、艺术学等学科的16个学院、3个公共教学单位、1个实践教学训练中心和1个科研中心，55个本科专业。",
+        "在校本科生21000多人、硕士研究生88人（与厦门大学联合培养）。",
+        "学院位于厦门大学漳州校区，校区占地2726亩。校园依山面海而建，与厦门大学思明校区隔海相望。",
+        "校园建筑以嘉庚风格建筑为主，中西合璧。",
+        "图书馆提供200多万册藏书。",
+        "投资5900万元建成工业实训基地；与600多家知名企事业单位合作建立实习基地。",
+        "拥有一支由900余名专兼职教师构成的师资队伍，11项福建省高等教育教学成果奖（含2项特等奖）。",
+        "省级科研创新平台2个、校企合作创新平台20个、各类科研项目1748项。",
+        "学校共与25所境外高校建立了校际人才培养合作关系。",
+        "地址：福建漳州招商局经济技术开发区厦门大学漳州校区，邮编363123。"
+      ],
+      "facts": [
+        {
+          "subject": "厦门大学嘉庚学院",
+          "predicate": "创办于",
+          "object": "2003年",
+          "object_type": "time",
+          "evidence": "厦门大学嘉庚学院创办于2003年",
+          "subject_type": "org"
+        },
+        {
+          "subject": "厦门大学嘉庚学院",
+          "predicate": "举办方为",
+          "object": "厦门大学",
+          "object_type": "org",
+          "evidence": "由厦门大学和厦门嘉庚教育发展有限公司共同举办的独立学院",
+          "subject_type": "org"
+        },
+        {
+          "subject": "厦门大学嘉庚学院",
+          "predicate": "举办方为",
+          "object": "厦门嘉庚教育发展有限公司",
+          "object_type": "org",
+          "evidence": "由厦门大学和厦门嘉庚教育发展有限公司共同举办的独立学院",
+          "subject_type": "org"
+        },
+        {
+          "subject": "厦门大学嘉庚学院",
+          "predicate": "位于",
+          "object": "厦门大学漳州校区",
+          "object_type": "place",
+          "evidence": "学院位于厦门大学漳州校区，校区占地2726亩",
+          "subject_type": "org"
+        },
+        {
+          "subject": "厦门大学嘉庚学院",
+          "predicate": "占地",
+          "object": "2726亩",
+          "object_type": "concept",
+          "evidence": "校区占地2726亩",
+          "subject_type": "org"
+        },
+        {
+          "subject": "厦门大学嘉庚学院",
+          "predicate": "设有",
+          "object": "55个本科专业",
+          "object_type": "concept",
+          "evidence": "55个本科专业",
+          "subject_type": "org"
+        },
+        {
+          "subject": "厦门大学嘉庚学院",
+          "predicate": "建筑风格为",
+          "object": "嘉庚风格建筑",
+          "object_type": "concept",
+          "evidence": "校园建筑以嘉庚风格建筑为主，中西合璧",
+          "subject_type": "org"
+        }
+      ]
+    },
+    {
+      "key": "tan-kah-kee-bio",
+      "title": "校主陈嘉庚",
+      "collection_type": "minnan",
+      "creator": "厦门大学嘉庚学院",
+      "era": "1874–1961",
+      "language": "中文",
+      "carrier": "网络资源",
+      "description": "爱国主义者、华侨领袖、实业家与教育家，厦门大学及集美学校的创办人，厦门大学嘉庚学院以他的名字命名。",
+      "source_url": "https://www.xujc.com/info/w84j2go3.html",
+      "source_title": "厦门大学嘉庚学院官网 · 校主简介",
+      "retrieved_at": "2026-10-04",
+      "content": [
+        "陈嘉庚先生是伟大的爱国主义者、杰出的华侨领袖、著名实业家、教育家和社会活动家。",
+        "陈嘉庚于1874年10月21日出生在福建省同安县集美社（即现厦门市集美区）。",
+        "十七岁往新加坡从父经商，后独立经营菠萝罐头厂、米店和橡胶园等。",
+        "早于1913年在家乡创办集美小学，后又增办师范、中学、水产、航海、商业、农业等校，统称为“集美学校”。",
+        "1921年，陈嘉庚创办厦门大学，亲自选择校址、校长，主持建筑校舍，设文、理、法、商、教育等五院十七系。",
+        "1937年春无力支持，遂无条件地将厦门大学献给政府。厦门大学改为“国立”后，他极为关注其发展。",
+        "1937年“七·七”抗战爆发后，组织“南洋各属华侨筹赈祖国难民总会”（简称“南侨总会”）并被选为主席。",
+        "1949年应毛泽东主席电邀回国参加新政协会议和开国大典，于1952年2月回国定居。",
+        "陈嘉庚于1961年8月12日在北京病逝，终年八十七岁，国家给予以国葬的哀荣，灵柩运回集美，安葬于“鳌园”中。"
+      ],
+      "facts": [
+        {
+          "subject": "陈嘉庚",
+          "predicate": "出生于",
+          "object": "福建省同安县集美社",
+          "object_type": "place",
+          "evidence": "陈嘉庚于1874年10月21日出生在福建省同安县集美社",
+          "subject_type": "person"
+        },
+        {
+          "subject": "陈嘉庚",
+          "predicate": "创办",
+          "object": "集美小学",
+          "object_type": "org",
+          "evidence": "早于1913年在家乡创办集美小学",
+          "subject_type": "person"
+        },
+        {
+          "subject": "陈嘉庚",
+          "predicate": "创办",
+          "object": "厦门大学",
+          "object_type": "org",
+          "evidence": "1921年，陈嘉庚创办厦门大学",
+          "subject_type": "person"
+        },
+        {
+          "subject": "陈嘉庚",
+          "predicate": "创办",
+          "object": "集美学校",
+          "object_type": "org",
+          "evidence": "统称为“集美学校”",
+          "subject_type": "person"
+        },
+        {
+          "subject": "陈嘉庚",
+          "predicate": "安葬于",
+          "object": "鳌园",
+          "object_type": "place",
+          "evidence": "灵柩运回集美，安葬于“鳌园”中",
+          "subject_type": "person"
+        }
+      ]
+    },
+    {
+      "key": "jiageng-spirit",
+      "title": "嘉庚精神与校训「自强不息，止于至善」",
+      "collection_type": "minnan",
+      "creator": "厦门大学嘉庚学院",
+      "era": "1921–",
+      "language": "中文",
+      "carrier": "网络资源",
+      "description": "「自强不息」「止于至善」由陈嘉庚于 1921 年定为厦门大学校训，其出处分别为《周易·乾》与《礼记·大学》。",
+      "source_url": "https://www.xujc.com/info/w84j2go3.html",
+      "source_title": "厦门大学嘉庚学院官网 · 校主简介（嘉庚精神）",
+      "retrieved_at": "2026-10-04",
+      "content": [
+        "1921年，陈嘉庚先生创办厦门大学时即把“自强不息”、“止于至善”定为厦门大学的校训。",
+        "“自强不息”指自觉地积极向上、奋发图强、永不懈怠。最早见于《周易·乾》：“天行健，君子以自强不息”。",
+        "“止于至善”指通过不懈的努力，以臻尽善尽美而后才停止。语出《礼记·大学》：“大学之道，在明明德，在亲民，在止于至善”。",
+        "厦门大学嘉庚学院作为以校主陈嘉庚先生名字命名的学校，学校全体同仁将秉承嘉庚先生爱国主义精神和“自强不息，止于至善”的办学精神。"
+      ],
+      "facts": [
+        {
+          "subject": "自强不息",
+          "predicate": "语出",
+          "object": "周易·乾",
+          "object_type": "work",
+          "evidence": "最早见于《周易·乾》：“天行健，君子以自强不息”",
+          "subject_type": "concept"
+        },
+        {
+          "subject": "止于至善",
+          "predicate": "语出",
+          "object": "礼记·大学",
+          "object_type": "work",
+          "evidence": "语出《礼记·大学》：“大学之道，在明明德，在亲民，在止于至善”",
+          "subject_type": "concept"
+        },
+        {
+          "subject": "厦门大学",
+          "predicate": "校训为",
+          "object": "自强不息，止于至善",
+          "object_type": "concept",
+          "evidence": "即把“自强不息”、“止于至善”定为厦门大学的校训",
+          "subject_type": "org"
+        },
+        {
+          "subject": "厦门大学嘉庚学院",
+          "predicate": "秉承",
+          "object": "嘉庚精神",
+          "object_type": "concept",
+          "evidence": "将秉承嘉庚先生爱国主义精神和“自强不息，止于至善”的办学精神",
+          "subject_type": "org"
+        },
+        {
+          "subject": "厦门大学嘉庚学院",
+          "predicate": "校主为",
+          "object": "陈嘉庚",
+          "object_type": "person",
+          "evidence": "厦门大学嘉庚学院作为以校主陈嘉庚先生名字命名的学校",
+          "subject_type": "org"
+        }
+      ]
+    },
+    {
+      "key": "lu-changyi-mangrove",
+      "title": "卢昌义红树学人档案",
+      "collection_type": "hongshu",
+      "creator": "卢昌义",
+      "era": "–2025",
+      "language": "中文",
+      "carrier": "档案",
+      "description": "厦门大学环境与生态学院教授、嘉庚学院环境科学与工程学院创院院长，从事红树林研究与修复四十余载；图书馆 503 室设卢昌义红树学人档案室。",
+      "source_url": "https://www.xujc.com/info/wnleq5og.html",
+      "source_title": "厦门大学嘉庚学院 · 缅怀卢昌义教授",
+      "retrieved_at": "2026-10-23",
+      "keywords": [
+        "卢昌义",
+        "红树林",
+        "红树学人档案室",
+        "嘉庚学院"
+      ],
+      "content": [
+        "卢昌义教授是国务院政府特殊津贴专家，厦门大学环境与生态学院教授、博士生导师，我校环境科学与工程学院创院院长。",
+        "他从事红树林研究和修复工作四十余载，是用一生铸就“绿岸传奇”的中国红树林守护者。",
+        "2026年3月25日下午，厦门大学嘉庚学院举行了卢昌义教授的追思会。",
+        "追思会上举行了“卢昌义红树学人档案室”的揭牌仪式。该档案室位于图书馆503室，将永久保存卢昌义教授生前关于红树林及其他环境生态领域的研究书稿、著作、研究成果等千余册珍贵资料，面向师生开放。"
+      ],
+      "facts": [
+        {
+          "subject": "卢昌义",
+          "predicate": "任职于",
+          "object": "厦门大学",
+          "object_type": "org",
+          "evidence": "厦门大学环境与生态学院教授、博士生导师",
+          "subject_type": "person"
+        },
+        {
+          "subject": "卢昌义",
+          "predicate": "任职于",
+          "object": "厦门大学嘉庚学院",
+          "object_type": "org",
+          "evidence": "我校环境科学与工程学院创院院长",
+          "subject_type": "person"
+        },
+        {
+          "subject": "卢昌义",
+          "predicate": "从事",
+          "object": "红树林研究与修复",
+          "object_type": "concept",
+          "evidence": "他从事红树林研究和修复工作四十余载",
+          "subject_type": "person"
+        },
+        {
+          "subject": "卢昌义",
+          "predicate": "被誉为",
+          "object": "中国红树林守护者",
+          "object_type": "concept",
+          "evidence": "是用一生铸就“绿岸传奇”的中国红树林守护者",
+          "subject_type": "person"
+        },
+        {
+          "subject": "卢昌义红树学人档案室",
+          "predicate": "位于",
+          "object": "图书馆503室",
+          "object_type": "place",
+          "evidence": "该档案室位于图书馆503室",
+          "subject_type": "org"
+        },
+        {
+          "subject": "卢昌义红树学人档案室",
+          "predicate": "保存",
+          "object": "卢昌义学术资料",
+          "object_type": "work",
+          "evidence": "将永久保存卢昌义教授生前关于红树林及其他环境生态领域的研究书稿、著作、研究成果等千余册珍贵资料",
+          "subject_type": "org"
+        }
+      ]
+    },
+    {
+      "key": "xujc-library",
+      "title": "厦门大学嘉庚学院图书馆",
+      "collection_type": "minnan",
+      "creator": "厦门大学嘉庚学院",
+      "era": "2003–",
+      "language": "中文",
+      "carrier": "网络资源",
+      "description": "馆藏 200 余万册，是学院的文献信息中心；本项目的特藏数字人文板块即以该馆的闽南地方文献为语料来源。",
+      "source_url": "https://www.xujc.com/info/x64ew42j.html",
+      "source_title": "厦门大学嘉庚学院官网 · 学校简介",
+      "retrieved_at": "2026-10-04",
+      "content": [
+        "现代化气息浓郁的图书馆，提供200多万册藏书和优雅宁静的学习环境。",
+        "图书馆位于厦门大学漳州校区，是学院的文献信息中心。",
+        "本项目的「特藏数字人文」板块以该馆的闽南地方文献、语言文化资料为语料来源，提供结构化检索、语义检索与知识图谱。"
+      ],
+      "facts": [
+        {
+          "subject": "厦门大学嘉庚学院图书馆",
+          "predicate": "馆藏",
+          "object": "200多万册",
+          "object_type": "concept",
+          "evidence": "提供200多万册藏书和优雅宁静的学习环境",
+          "subject_type": "org"
+        },
+        {
+          "subject": "厦门大学嘉庚学院图书馆",
+          "predicate": "所属机构为",
+          "object": "厦门大学嘉庚学院",
+          "object_type": "org",
+          "evidence": "现代化气息浓郁的图书馆，提供200多万册藏书",
+          "subject_type": "org"
+        }
+      ]
+    }
+  ]
+}

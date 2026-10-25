@@ -1,8 +1,10 @@
-"""图书推荐工具（本地 SQLite 模式）。
+"""图书推荐工具：本地 SQLite 与在线 OPAC 共用同一个工具入口。
 
 推荐结果会落库，`log_recommendation_feedback` 的反馈才能回到具体是哪一次推荐。
+在线模式的书目没有本地 Book.id，推荐记录里的 book_id 存 marc_no，反馈仍按书名匹配。
 """
 
+import asyncio
 import random
 import re
 
@@ -140,7 +142,7 @@ async def _collect_recommend_books(preferences: str) -> tuple[list[Book], str]:
     return merged, "multi"
 
 
-async def _persist_recommendation_record(preferences: str, books: list[Book]) -> None:
+async def _persist_recommendation_record(preferences: str, books: list[dict]) -> None:
     """记录本次推荐了哪些书，后续反馈才能对回到这一次。"""
     user_id = current_user_id.get()
     if not user_id or not books:
@@ -151,19 +153,24 @@ async def _persist_recommendation_record(preferences: str, books: list[Book]) ->
                 user_id=user_id,
                 query_context=(preferences or "").strip()[:500],
                 keywords_used=_keywords_from_preferences(preferences or ""),
-                recommended_books=[
-                    {
-                        "book_id": b.id,
-                        "title": b.title,
-                        "author": b.author,
-                        "category": b.category,
-                    }
-                    for b in books
-                ],
+                recommended_books=books,
                 accepted=None,
             )
         )
         await session.commit()
+
+
+def _local_entries(books: list[Book]) -> list[dict]:
+    return [
+        {
+            "book_id": b.id,
+            "title": b.title,
+            "author": b.author,
+            "category": b.category,
+            "source": "db",
+        }
+        for b in books
+    ]
 
 
 def _format_books(books: list[Book]) -> str:
@@ -174,18 +181,96 @@ def _format_books(books: list[Book]) -> str:
     )
 
 
+def _format_online_books(books: list) -> str:
+    return "\n".join(
+        f"- 《{item.title}》 作者: {item.author or '未知'} "
+        f"| 出版年: {item.pub_year or '未知'} "
+        f"| 出版社: {item.publisher or '未知'} "
+        f"| 索书号: {item.call_no or '未知'} "
+        f"| marc_no: {item.marc_no}"
+        for item in books
+    )
+
+
+async def _collect_online_books(preferences: str) -> tuple[list, str]:
+    """在线推荐：按关键词并发检索，失败一个不拖垮其它关键词。"""
+    from app.services.catalog_service import CatalogError, CatalogService
+
+    parts = _preference_parts(preferences)
+    empty_pref = not parts
+    if empty_pref:
+        # OPAC 没有“浏览全部”接口；用近期入藏作为无偏好时的兜底，并明确标注。
+        result = await CatalogService.search_books(
+            "图书",
+            field="any",
+            page_size=_MAX_RESULTS,
+            sort_field="cata_date",
+        )
+        return result.items, "empty_pref"
+
+    tasks = [CatalogService.search_books(part, field="any", page_size=6) for part in parts[:_MAX_RESULTS]]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    seen: set[str] = set()
+    merged: list = []
+    failures: list[CatalogError] = []
+    for result in results:
+        if isinstance(result, BaseException):
+            if isinstance(result, CatalogError):
+                failures.append(result)
+            continue
+        for item in result.items:
+            if item.marc_no in seen:
+                continue
+            seen.add(item.marc_no)
+            merged.append(item)
+            if len(merged) >= _MAX_RESULTS:
+                break
+        if len(merged) >= _MAX_RESULTS:
+            break
+
+    if not merged and failures:
+        raise failures[0]
+    return merged, "multi" if len(parts) > 1 else "single"
+
+
+def _online_entries(books: list) -> list[dict]:
+    return [
+        {
+            "book_id": item.marc_no,
+            "title": item.title,
+            "author": item.author,
+            "category": item.category,
+            "source": "opac",
+        }
+        for item in books
+    ]
+
+
 @tool
 async def recommend_books(preferences: str = "") -> str:
-    """
-    用途：根据主题或阅读偏好推荐图书馆馆藏。
-    适用场景：用户主动请求荐书，或希望按兴趣、主题、学习目标筛选图书。
-    参数：preferences 为简短关键词或偏好描述；多个方向用逗号、顿号或“和”分隔，例如“科幻、计算机”。
-    个性化：若当前消息包含系统提供的读者画像，可提炼相关偏好；不得声称读取未提供的个人信息。
+    """用途：根据主题或阅读偏好推荐书目。
+    适用：用户主动请求荐书，或希望按兴趣、主题、学习目标筛选图书。
+    不适用：只查某一本已知书名用 search_books 或 get_book_detail。
+    参数：preferences 为简短关键词或偏好描述；多个方向用逗号、顿号或「和」分隔（如「科幻、计算机」）。
+    返回：最多 8 本候选，含标题、作者、分类与推荐理由所需信息。
+    边界：在线模式从 OPAC 实时检索，空偏好时给出按入藏日期排序的目录候选；不得声称读取未提供的个人信息。
     """
     if is_online_mode():
-        from app.services.catalog_service import CatalogService
+        from app.services.catalog_service import CatalogError
 
-        return await CatalogService.recommend(preferences)
+        try:
+            books, mode = await _collect_online_books(preferences)
+        except CatalogError as exc:
+            return str(exc)
+        if not books:
+            if mode == "empty_pref":
+                return "在线目录暂时没有可取回的推荐数据"
+            return "没有找到匹配的在线书目"
+        await _persist_recommendation_record(preferences, _online_entries(books))
+        if mode == "empty_pref":
+            return "在线目录候选（按入藏日期排序）：\n" + _format_online_books(books)
+        return _format_online_books(books)
 
     books, mode = await _collect_recommend_books(preferences)
     if not books:
@@ -195,7 +280,7 @@ async def recommend_books(preferences: str = "") -> str:
             return "没有找到匹配的图书"
         return "暂时没有找到匹配的图书推荐"
 
-    await _persist_recommendation_record(preferences, books)
+    await _persist_recommendation_record(preferences, _local_entries(books))
     return _format_books(books)
 
 

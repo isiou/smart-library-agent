@@ -70,31 +70,38 @@ class TestStore:
         svc.clear()
 
     def test_round_trip(self):
-        saved = svc.put("论文.pdf", "正文内容")
+        saved = svc.put("论文.pdf", "正文内容", owner="user:1")
         assert saved["chars"] == 4
         assert saved["name"] == "论文.pdf"
-        assert svc.get(saved["id"]) == {"name": "论文.pdf", "text": "正文内容"}
+        assert svc.get(saved["id"], owner="user:1") == {"name": "论文.pdf", "text": "正文内容"}
 
     def test_preview_is_bounded(self):
-        assert len(svc.put("长.txt", "字" * 5000)["preview"]) == 200
+        assert len(svc.put("长.txt", "字" * 5000, owner="user:1")["preview"]) == 200
 
     def test_unknown_id_returns_none(self):
-        assert svc.get("不存在的-id") is None
-        assert svc.get(None) is None
+        assert svc.get("不存在的-id", owner="user:1") is None
+        assert svc.get(None, owner="user:1") is None
 
     def test_name_is_stripped_of_paths(self):
         """名字来自客户端，不能让它带着路径回显到界面上。"""
-        assert svc.put("/etc/passwd", "x")["name"] == "passwd"
+        assert svc.put("/etc/passwd", "x", owner="user:1")["name"] == "passwd"
 
     def test_store_is_bounded(self):
         for i in range(svc.MAX_ATTACHMENTS + 5):
-            svc.put(f"f{i}.txt", "x")
+            svc.put(f"f{i}.txt", "x", owner="user:1")
         assert len(svc._STORE) <= svc.MAX_ATTACHMENTS
 
     def test_clear_empties_the_store(self):
-        svc.put("a.txt", "x")
+        svc.put("a.txt", "x", owner="user:1")
         svc.clear()
         assert svc._STORE == {}
+
+    def test_owner_mismatch_returns_none(self):
+        """换号后不能读到上一位用户的附件。"""
+        saved = svc.put("私有.txt", "机密", owner="user:1")
+        assert svc.get(saved["id"], owner="user:2") is None
+        assert svc.get(saved["id"], owner="guest:guest-abcd1234") is None
+        assert svc.get(saved["id"], owner="user:1")["text"] == "机密"
 
 
 class TestAttachmentNameContract:
@@ -120,3 +127,25 @@ class TestAttachmentNameContract:
 
         source = pathlib.Path(session_module.__file__).read_text(encoding="utf-8")
         assert "chat_messages ADD COLUMN attachment_name" in source
+
+
+class TestUploadEndpointOwnership:
+    """游客上传必须绑定会话；没有会话的匿名上传直接拒绝。"""
+
+    def test_guest_upload_without_session_is_rejected(self, client):
+        response = client.post(
+            "/api/v1/chat/attachments",
+            files={"file": ("note.txt", b"hello", "text/plain")},
+        )
+        assert response.status_code == 422
+
+    def test_guest_upload_with_session_is_accepted(self, client):
+        response = client.post(
+            "/api/v1/chat/attachments",
+            data={"session_id": "guest-abcdefgh"},
+            files={"file": ("note.txt", b"hello", "text/plain")},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["name"] == "note.txt"
+        assert body["chars"] == 5

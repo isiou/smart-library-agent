@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import AiAnalysis
+from app.prompts.analysis_prompt import SYSTEM_PROMPT
 from app.services.document_service import generate_text
 from app.utils.json_extract import extract_json_object
 
@@ -47,25 +48,6 @@ SCOPE_READER = "reader"
 SCOPE_DASHBOARD = "dashboard"
 
 GENERATE_TIMEOUT_HINT = "LLM 未配置或不可用时，确定性洞察仍然可用。"
-
-
-SYSTEM_PROMPT = (
-    "你是图书馆的数据解读员。用户会给你一份**已经算好的结构化统计事实**，"
-    "你的任务是解读它，而不是重新计算。\n"
-    "\n"
-    "硬性要求：\n"
-    "1. **只能引用给定事实中的数字**，绝对不要自己推算、估算或引入外部数据。\n"
-    "2. 如果事实不足以支撑某个结论，就明说「数据不足以判断」，不要猜测。\n"
-    "3. 区分「事实」与「建议」：事实来自数据，建议是你的推断，两者要能分辨。\n"
-    "4. 建议要**具体到这份数据**。不要写「建议优化服务」这类放到任何报告里都成立的话。\n"
-    "5. 不要复述全部输入，只讲值得注意的模式、异常与关联。\n"
-    "\n"
-    "输出必须是 JSON 对象，不要 Markdown 代码块围栏、不要任何解释文字：\n"
-    '{"title":"一句话标题","summary":"150-250 字总述",'
-    '"findings":[{"point":"发现的模式或异常","evidence":"支撑它的数字"}],'
-    '"actions":[{"action":"具体建议","rationale":"为什么这么建议"}]}\n'
-    "findings 给 1-5 条、actions 给 0-4 条；事实不足时可以少写，绝不为了凑数编造。"
-)
 
 
 @dataclass

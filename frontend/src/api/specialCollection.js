@@ -42,6 +42,12 @@ export async function updateItem(id, body) {
   return data
 }
 
+/** 管理员归档 / 恢复一条特藏资料。 */
+export async function updateItemStatus(id, status, reason = '') {
+  const { data } = await client.patch(`/special-collections/${id}/status`, { status, reason })
+  return data
+}
+
 export async function deleteItem(id) {
   const { data } = await client.delete(`/special-collections/${id}`)
   return data
@@ -49,6 +55,13 @@ export async function deleteItem(id) {
 
 export async function getGraph(params = {}) {
   const { data } = await client.get('/special-collections/graph', { params })
+  return data
+}
+
+export async function getEntitySuggestions(q, limit = 10) {
+  const { data } = await client.get('/special-collections/graph/entities', {
+    params: { q, limit },
+  })
   return data
 }
 
@@ -98,8 +111,11 @@ export async function reindexSpecial({ limit = null, force = false } = {}) {
   return data
 }
 
-export async function listExhibitions() {
-  const { data } = await client.get('/special-collections/exhibitions')
+export async function listExhibitions({ includeUnpublished = false, status = '' } = {}) {
+  const params = {}
+  if (includeUnpublished) params.include_unpublished = true
+  if (status) params.status = status
+  const { data } = await client.get('/special-collections/exhibitions', { params })
   return data
 }
 
@@ -110,5 +126,20 @@ export async function getExhibition(id) {
 
 export async function createExhibition(body) {
   const { data } = await client.post('/special-collections/exhibitions', body, LONG_REQUEST)
+  return data
+}
+
+export async function updateExhibition(id, body) {
+  const { data } = await client.put(`/special-collections/exhibitions/${id}`, body)
+  return data
+}
+
+export async function updateExhibitionStatus(id, status) {
+  const { data } = await client.patch(`/special-collections/exhibitions/${id}/status`, { status })
+  return data
+}
+
+export async function deleteExhibition(id) {
+  const { data } = await client.delete(`/special-collections/exhibitions/${id}`)
   return data
 }

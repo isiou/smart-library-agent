@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,24 +20,42 @@ from app.schemas.latest_news import (
     LatestNewsUpdate,
 )
 from app.services import latest_news_service as svc
+from app.utils import rate_limit
 from app.utils.auth import get_optional_user, is_admin, require_admin
 
 
 router = APIRouter(prefix="/api/v1/latest-news", tags=["latest-news"])
 
 
+def _resolve_status(admin: bool, requested: str, include_unpublished: bool) -> str:
+    """决定列表查询的 status 条件。
+
+    非管理员永远只看已发布：`status` 与 `include_unpublished` 都是查询参数，
+    不能成为绕过发布流程的入口。管理员显式指定状态时按状态筛选；否则
+    `include_unpublished=true` 返回全部状态，默认仍是已发布。
+    """
+    if not admin:
+        return "published"
+    if requested:
+        return requested
+    return "" if include_unpublished else "published"
+
+
 @router.get("", response_model=LatestNewsListOut)
 async def get_news(
     category: str = Query("", pattern="^(|latest|notice|lecture)$"),
     q: str = Query("", max_length=100),
+    status: str = Query("", pattern="^(|published|pending|withdrawn|rejected)$"),
     include_unpublished: bool = False,
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    status = "" if include_unpublished and is_admin(current_user) else "published"
-    items, total = await svc.list_news(session, category=category, q=q, status=status, page=page, size=size)
+    resolved_status = _resolve_status(is_admin(current_user), status, include_unpublished)
+    items, total = await svc.list_news(
+        session, category=category, q=q, status=resolved_status, page=page, size=size
+    )
     output = [LatestNewsSummaryOut.model_validate(item) for item in items]
     if not is_admin(current_user):
         output = [item.model_copy(update={"review_reason": None, "reviewed_at": None}) for item in output]
@@ -65,7 +83,8 @@ async def get_admin_status(_admin_user=Depends(require_admin), session: AsyncSes
 
 
 @router.post("/sync", response_model=LatestNewsSyncOut)
-async def manual_sync(_admin_user=Depends(require_admin)):
+async def manual_sync(request: Request, _admin_user=Depends(require_admin)):
+    rate_limit.check(request, _admin_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         run = await svc.sync_news(async_session, trigger="manual")
     except RuntimeError as exc:

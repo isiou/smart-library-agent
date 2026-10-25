@@ -11,6 +11,7 @@ from app.schemas.book import (
     BookCategoryStat,
     BookResponse,
     BookSearchResult,
+    BookStats,
     LocationResponse,
 )
 from app.tools.common import format_location
@@ -125,6 +126,24 @@ async def list_categories(
         )
     ).all()
     return [BookCategoryStat(category=category, count=count) for category, count in rows]
+
+
+@router.get("/stats", response_model=BookStats)
+async def get_book_stats(
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_optional_user),
+):
+    """全馆册数与已分类册数，供检索首页展示与口径核对。
+
+    必须声明在 `/{book_id}` 之前，否则 FastAPI 会把 `stats` 当成整数 id。
+    """
+    total = (await session.execute(select(func.count(Book.id)))).scalar() or 0
+    categorized = (
+        await session.execute(
+            select(func.count(Book.id)).where(Book.category.is_not(None), Book.category != "")
+        )
+    ).scalar() or 0
+    return BookStats(total_books=total, categorized_books=categorized)
 
 
 @router.get("/{book_id}", response_model=BookResponse)

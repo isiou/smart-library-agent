@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "description": "红树学人档案清理规则。仅保留标题/期刊/年份行中命中红树林主题的论文；保留论文数低于阈值的学人条目归档但不删除。",
+  "collection_type": "hongshu",
+  "source_prefix": "libdata:scholar:",
+  "include_patterns": [
+    "\\bmangrove",
+    "红树",
+    "Kandelia",
+    "Avicennia",
+    "Rhizophora",
+    "Sonneratia",
+    "Bruguiera",
+    "Aegiceras",
+    "Xylocarpus",
+    "Heritiera",
+    "Nypa",
+    "Mangrovimonas"
+  ],
+  "exclude_patterns": [
+    "retraction",
+    "corrigendum",
+    "erratum",
+    "expression of concern"
+  ],
+  "min_kept_papers": 2,
+  "archive_items_without_matches": true
+}

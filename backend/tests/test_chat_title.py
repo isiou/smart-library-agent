@@ -65,3 +65,14 @@ class TestGenerateSessionTitle:
         """空输入直接返回空串 —— 不能为一条空消息去付一次模型调用。"""
         assert await title_service.generate_session_title("   ") == ""
         assert await title_service.generate_session_title("") == ""
+
+
+class TestSessionTimestamps:
+    def test_session_times_are_utc_aware(self, client, login_headers):
+        """SSE 之外的时间也要带时区；否则前端会把 UTC 当成本地墙钟分组。"""
+        headers = login_headers(client, "admin")
+        resp = client.post("/api/v1/chat/sessions", json={"title": "时区测试"}, headers=headers)
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["created_at"].endswith(("Z", "+00:00"))
+        assert body["updated_at"].endswith(("Z", "+00:00"))

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 from langchain_core.tools import tool
 
@@ -34,13 +35,12 @@ _EMPTY_MESSAGES = {
 
 @tool
 async def search_knowledge_base(query: str, scope: str = "all") -> str:
-    """
-    用途：检索图书馆规章制度与服务知识库，为回答提供可追溯依据。
-    适用场景：用户询问借阅规则、开放时间、办事流程、服务指南或常见问题。
-    参数：query 为完整的自然语言问题；scope 为检索范围，可选 all（默认）、regulations（正式规章）或 knowledge（服务知识）。
-    使用方式：除非用户明确限定信息类型，使用 scope="all" 一次检索即可，不要为同一问题重复调用。
-    返回值里每条资料以 `[参考 N]` 标注序号；**最终回答若依据了某条资料，必须在对应该句末尾保留
-    该 `[参考 N]` 编号**（前端据此渲染可点击的来源角标），不要丢弃或改写序号。
+    """用途：检索图书馆规章制度与服务知识库，为回答提供可追溯依据。
+    适用：借阅规则、开放时间、办事流程、服务指南与常见问题。
+    不适用：特藏与地方文献用 special_collection_search；活动用 list_activities；官网资讯用 search_latest_news。
+    参数：query 为完整的自然语言问题；scope 取 all（默认，规章与知识库联合检索）、regulations 或 knowledge。
+    返回：按相关度排序的资料正文，每条带 [参考 N] 序号；无结果时明确说明。
+    边界：除非用户明确只要某一类信息，使用 scope="all" 检索一次，不要为覆盖两类而重复调用。
     """
     resolved_scope = (scope or "all").strip().lower()
     collections = _SCOPES.get(resolved_scope)
@@ -52,11 +52,26 @@ async def search_knowledge_base(query: str, scope: str = "all") -> str:
 
     # 引用元数据不能塞进工具返回给模型的字符串里，那会污染上下文；改为发布到
     # 请求作用域的收集器，由对话端点在流结束时读取（见 `app/utils/context.py`）。
+    context = result.get("context", "")
     collector = get_sources_collector()
     if collector is not None:
-        collector.add(result.get("sources") or [])
+        sources = result.get("sources") or []
+        assigned = collector.add(sources)
+        # 本次检索的编号从 1 开始，而一轮里可能检索多次：把局部编号改写成全局编号，
+        # 否则第二次检索的 `[参考 1]` 与第一次撞号，角标会指向错误的来源。
+        # 必须一次性替换；逐个 replace 会把刚换出的新编号再次改写，造成级联错号。
+        renumber = {
+            int(source["index"]): int(global_index)
+            for source, global_index in zip(sources, assigned, strict=False)
+            if source.get("index") is not None
+        }
+        if renumber:
+            context = re.sub(
+                r"\[参考 (\d+)\]",
+                lambda match: f"[参考 {renumber.get(int(match.group(1)), int(match.group(1)))}]",
+                context,
+            )
 
-    context = result.get("context", "")
     if not context:
         return _EMPTY_MESSAGES[resolved_scope]
     return context

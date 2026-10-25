@@ -23,7 +23,7 @@ import asyncio
 import logging
 import time
 
-from app.config import WECHAT_APPID, WECHAT_SECRET
+from app.config import WECHAT_APP_ID, WECHAT_APP_SECRET
 from app.services.wechat.base import WechatArticle, WechatProvider, WechatProviderError
 
 
@@ -46,12 +46,12 @@ class ApiWechatProvider(WechatProvider):
 
     @classmethod
     def is_configured(cls) -> bool:
-        return bool(WECHAT_APPID and WECHAT_SECRET)
+        return bool(WECHAT_APP_ID and WECHAT_APP_SECRET)
 
     @classmethod
     def configuration_hint(cls) -> str:
         return (
-            "未配置微信公众号 API：请在 backend/.env 设置 WECHAT_APPID 与 WECHAT_SECRET"
+            "未配置微信公众号 API：请在 backend/.env 设置 WECHAT_APP_ID 与 WECHAT_APP_SECRET"
             "（需已认证服务号且具备发布接口权限）。"
             "在配置之前，可以用「批量导入链接」的方式同步公众号文章 —— 不需要任何凭据。"
         )
@@ -79,8 +79,8 @@ class ApiWechatProvider(WechatProvider):
                         TOKEN_URL,
                         params={
                             "grant_type": "client_credential",
-                            "appid": WECHAT_APPID,
-                            "secret": WECHAT_SECRET,
+                            "appid": WECHAT_APP_ID,
+                            "secret": WECHAT_APP_SECRET,
                         },
                     )
                     resp.raise_for_status()

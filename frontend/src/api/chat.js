@@ -7,6 +7,7 @@
  */
 import client, { detailText } from './client'
 import config from '../config'
+import { drainFrames, parseFrame } from '../utils/sse'
 import { getToken } from '../utils/session'
 import { handleUnauthorized } from './session'
 
@@ -42,9 +43,11 @@ export async function getMessages(sessionId) {
  * 用 `FormData` 让浏览器自己带 boundary —— 手写 `Content-Type: multipart/form-data`
  * 会漏掉 boundary，服务端直接解析失败。
  */
-export async function uploadAttachment(file) {
+export async function uploadAttachment(file, sessionId) {
   const form = new FormData()
   form.append('file', file)
+  // 游客的附件归属到会话；登录用户由后端按账号归属，不需要带 session_id。
+  if (sessionId) form.append('session_id', sessionId)
   const { data } = await client.post('/chat/attachments', form)
   return data
 }
@@ -61,38 +64,6 @@ const HANDLERS = {
   title: 'onTitle',
   // 思考内容（开了「深度思考」才有）：与 `token` 分开走，前端渲染成折叠块。
   reasoning: 'onReasoning',
-}
-
-/**
- * 解析一个 SSE 帧（两个空行之间的文本）。
- *
- * 帧以空行分隔，`event:` 只对它所在的那一帧有效。
- * 回归绊线：把 `event` 留在读取循环的外层变量里，每个网络分块都会把它重置 ——
- * 分块边界正好落在 `event:` 与 `data:` 之间时整帧被静默丢弃，
- * 包括 `done`（界面卡在流式中）和 `sources`（引用丢失）。
- *
- * 按 SSE 规范，重复出现的 `data:` 行属于同一份载荷，用 "\n" 连接。
- */
-function parseFrame(rawFrame) {
-  let event = 'message'
-  const dataLines = []
-
-  for (const rawLine of rawFrame.split('\n')) {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
-    if (!line || line.startsWith(':')) continue // 空行，或注释/心跳
-    if (line.startsWith('event:')) {
-      event = line.slice(6).trim()
-    } else if (line.startsWith('data:')) {
-      dataLines.push(line.slice(5).replace(/^ /, ''))
-    }
-  }
-
-  if (dataLines.length === 0) return null
-  try {
-    return { event, data: JSON.parse(dataLines.join('\n')) }
-  } catch {
-    return null // 无法解析的帧直接跳过，绝不能让整条流断掉
-  }
 }
 
 export function sendMessage(
@@ -157,7 +128,7 @@ export function sendMessage(
     }
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: response.statusText }))
-      throw new Error(detailText(err.detail) || 'Request failed')
+      throw new Error(detailText(err.detail) || '请求失败，请稍后重试')
     }
 
     const reader = response.body.getReader()
@@ -177,21 +148,11 @@ export function sendMessage(
 
       buffer += decoder.decode(value, { stream: true })
 
-      // 只有完整的帧（以空行收尾）才派发，半个帧继续留在缓冲里等后续分块。
-      let boundary = buffer.indexOf('\n\n')
-      while (boundary !== -1) {
-        resolveFrame(dispatch, buffer.slice(0, boundary))
-        buffer = buffer.slice(boundary + 2)
-        boundary = buffer.indexOf('\n\n')
-      }
+      // 兼容 LF 与 CRLF；只有完整的帧（以空行收尾）才派发。
+      buffer = drainFrames(buffer, dispatch)
     }
 
     // 服务端没有以空行收尾就关闭连接时，最后一帧仍然要处理。
     if (buffer.trim()) dispatch(buffer)
   })
-}
-
-/** 帧以 `\r\n\r\n` 分隔时，切出来的帧尾会多一个 CR，派发前去掉。 */
-function resolveFrame(dispatch, rawFrame) {
-  dispatch(rawFrame.endsWith('\r') ? rawFrame.slice(0, -1) : rawFrame)
 }

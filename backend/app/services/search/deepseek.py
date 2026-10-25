@@ -15,10 +15,10 @@ from urllib.parse import urlsplit
 
 from app.config import (
     DEEPSEEK_FETCH_ENABLED,
-    DEEPSEEK_FETCH_TIMEOUT,
+    DEEPSEEK_FETCH_TIMEOUT_SECONDS,
     DEEPSEEK_SEARCH_API_KEY,
     DEEPSEEK_SEARCH_BASE_URL,
-    DEEPSEEK_SEARCH_CONTENT_CHARS,
+    DEEPSEEK_SEARCH_CONTENT_MAX_CHARS,
     DEEPSEEK_SEARCH_NEED_CONTENT,
 )
 from app.services.search.base import (
@@ -82,7 +82,7 @@ def _map_item(item: dict[str, Any]) -> SearchResult:
         snippet=_text(item.get("snippet")),
         published=_text(item.get("date")),
         summary=_text(item.get("summary")),
-        content=_clip(_text(item.get("content")), DEEPSEEK_SEARCH_CONTENT_CHARS),
+        content=_clip(_text(item.get("content")), DEEPSEEK_SEARCH_CONTENT_MAX_CHARS),
         site_name=_text(item.get("site_name")),
     )
 
@@ -168,7 +168,7 @@ async def fetch_page(url: str) -> FetchedPage:
         f"{DEEPSEEK_SEARCH_BASE_URL}/v1/tools/fetch",
         json_body={"url": value},
         headers=_headers(),
-        timeout=DEEPSEEK_FETCH_TIMEOUT,
+        timeout=DEEPSEEK_FETCH_TIMEOUT_SECONDS,
     )
     if not isinstance(body, dict):
         logger.warning("deepseek fetch payload is not an object; degrading to empty page")

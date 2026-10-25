@@ -83,6 +83,9 @@ from app.database.models import (
     UserPreferenceTag,
 )
 from app.database.session import async_session, init_database
+from app.services.graph_alignment import to_simplified
+from app.services.rag_service import RAGService
+from app.services.special_collection_service import SPECIAL_COLLECTION_CHROMA
 from app.utils.auth import get_password_hash
 from app.utils.sql import escape_like
 
@@ -94,7 +97,7 @@ FIXTURE = BACKEND / "data" / "demo_sources.json"
 # 人工整理的语料（带引用）。与 FIXTURE 分开：FIXTURE 由 fetch_demo_sources.py
 # 重新生成，把人工内容混进去的话，下次重跑抓取就丢了 —— 和 manifest 被第二次运行
 # 覆盖成空列表是同一类问题。
-CURATED = BACKEND / "data" / "demo_curated.json"
+CURATED = BACKEND / "resources" / "demo_curated.json"
 MANIFEST = BACKEND / "data" / "demo_seed.json"
 # 不要拼 `data/library.db`。 写库走 `DATABASE_URL`，读参考数据也必须是同一个库，
 # 否则要么外键失败，要么静默生成指向错误书籍的借阅记录。
@@ -187,7 +190,13 @@ def validate_curated(entries: list[dict]) -> list[str]:
     problems: list[str] = []
     for entry in entries:
         body = _normalize("\n".join(entry.get("content") or []))
-        for fact in entry.get("facts") or []:
+        facts = entry.get("facts") or []
+        if not facts:
+            problems.append(f"{entry.get('key')}: 人工语料没有 facts")
+        for fact in facts:
+            if not (fact.get("subject") and fact.get("predicate") and fact.get("object")):
+                problems.append(f"{entry.get('key')}: fact 缺少 subject/predicate/object")
+                continue
             evidence = _normalize(fact.get("evidence", ""))
             if not evidence:
                 problems.append(f"{entry.get('key')}: {fact.get('predicate')} 缺少依据")
@@ -223,7 +232,6 @@ def build_curated_rows(entries: list[dict]) -> list[dict]:
                 "source_url": f"{DEMO_URL_PREFIX}curated:{key}",
                 "keywords": [entry["title"], *(entry.get("keywords") or [])],
                 "status": "published",
-                "is_vectorized": False,
             }
         )
     return rows
@@ -237,12 +245,18 @@ def build_curated_triples(entries: list[dict], item_id_by_key: dict[str, int]) -
         if item_id is None:
             continue
         source = entry.get("source_title") or entry.get("source_url") or "人工整理"
+        creator = entry.get("creator")
         for fact in entry.get("facts") or []:
+            default_subject_type = (
+                "person"
+                if entry.get("collection_type") == "hongshu" and fact["subject"] == creator
+                else "concept"
+            )
             triples.append(
                 {
                     "item_id": item_id,
                     "subject": fact["subject"],
-                    "subject_type": fact.get("subject_type", "concept"),
+                    "subject_type": fact.get("subject_type", default_subject_type),
                     "predicate": fact["predicate"],
                     "object": fact["object"],
                     "object_type": fact.get("object_type", "concept"),
@@ -251,6 +265,77 @@ def build_curated_triples(entries: list[dict], item_id_by_key: dict[str, int]) -
                 }
             )
     return triples
+
+
+def _curated_content_overlap(entry: dict, content: str | None) -> float:
+    """旧条目的正文有多少比例的段落来自这份人工语料。"""
+    lines = [_normalize(line) for line in entry.get("content") or []]
+    lines = [line for line in lines if line]
+    if not lines:
+        return 0.0
+    body = _normalize(content)
+    return sum(1 for line in lines if line in body) / len(lines)
+
+
+async def merge_legacy_curated_duplicates(session: AsyncSession, entries: list[dict]) -> int:
+    """合并旧版播种留在库里的同源条目。
+
+    回归绊线：人工语料的 `source_url` 曾直接写真实来源；改为
+    `demo:curated:<key>` 之后，同一份语料会在库里留下两条（一条真实 URL、
+    一条标记），列表里就是两张一模一样的卡片。旧行没有 demo 前缀，
+    按标记清理的同步逻辑认不出它。
+
+    认领条件同时要求题名、真实来源、提要逐字一致，且正文至少六成段落
+    来自同一份语料 —— 管理员按同一来源另行录入的完整正文不会命中。
+    """
+    merged = 0
+    for entry in entries:
+        key = entry.get("key")
+        real_url = entry.get("source_url")
+        title = entry.get("title")
+        if not (key and real_url and title):
+            continue
+        marker = f"{DEMO_URL_PREFIX}curated:{key}"
+        demo = (
+            await session.execute(
+                select(SpecialCollectionItem).where(SpecialCollectionItem.source_url == marker)
+            )
+        ).scalar_one_or_none()
+        candidates = (
+            (
+                await session.execute(
+                    select(SpecialCollectionItem).where(
+                        SpecialCollectionItem.source_url == real_url,
+                        SpecialCollectionItem.title == title,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for legacy in candidates:
+            if _normalize(legacy.description) != _normalize(entry.get("description")):
+                continue
+            if _curated_content_overlap(entry, legacy.content) < 0.6:
+                continue
+            if demo is None:
+                # 没有带标记的新行时，直接把旧行认领为 demo 行，保留 id 与关系。
+                legacy.source_url = marker
+                demo = legacy
+                merged += 1
+                print(f"    认领旧版语料行：{title}（id {legacy.id}）")
+                continue
+            await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == legacy.id))
+            try:
+                await asyncio.to_thread(RAGService.delete_entry_vectors, legacy.id, SPECIAL_COLLECTION_CHROMA)
+            except Exception as exc:
+                logger.warning("清理重复语料条目的旧向量失败 %s: %s", legacy.id, exc)
+            await session.delete(legacy)
+            merged += 1
+            print(f"    合并重复语料行：{title}（id {legacy.id}）")
+    if merged:
+        await session.flush()
+    return merged
 
 
 def build_special_rows(fixture: dict) -> list[dict]:
@@ -303,7 +388,6 @@ def build_special_rows(fixture: dict) -> list[dict]:
                     "source_url": f"{DEMO_URL_PREFIX}wikidata:{qid}",
                     "keywords": [label, *types[:3]],
                     "status": "published",
-                    "is_vectorized": False,
                 }
             )
     if skipped:
@@ -311,9 +395,28 @@ def build_special_rows(fixture: dict) -> list[dict]:
     return rows
 
 
+def _apply_special_row(existing: SpecialCollectionItem, row: dict) -> bool:
+    """把一行语料写进已有条目，返回内容是否变化。
+
+    只有内容变化才撤销 `is_vectorized`；未改动的条目保留原索引状态。
+    否则每次 seed 都会把整批 demo 条目重新标成未索引。
+    """
+    changed = (
+        existing.title != row.get("title")
+        or existing.content != row.get("content")
+        or existing.keywords != row.get("keywords")
+    )
+    for key, value in row.items():
+        setattr(existing, key, value)
+    if changed:
+        existing.is_vectorized = False
+    return changed
+
+
 async def seed_special(session: AsyncSession, rows: list[dict], manifest: dict) -> list[int]:
     """写入/更新特藏条目，返回它们的 id。"""
     ids: list[int] = []
+    changed_ids: list[int] = []
     created = 0
     updated = 0
     for row in rows:
@@ -329,8 +432,8 @@ async def seed_special(session: AsyncSession, rows: list[dict], manifest: dict) 
             ids.append(item.id)
             created += 1
         else:
-            for key, value in row.items():
-                setattr(existing, key, value)
+            if _apply_special_row(existing, row):
+                changed_ids.append(existing.id)
             ids.append(existing.id)
             updated += 1
     # 同步语义：产物里没有的 demo 行要删掉。
@@ -356,11 +459,71 @@ async def seed_special(session: AsyncSession, rows: list[dict], manifest: dict) 
         await session.execute(delete(SpecialCollectionItem).where(SpecialCollectionItem.id.in_(stale_ids)))
         ids = [item_id for item_id in ids if item_id not in set(stale_ids)]
 
+    # 内容变了或条目被删除时，旧向量必须一起清掉；否则语义检索会继续返回
+    # 上一次 seed 的正文，而 `is_vectorized=False` 只是 UI 标记，不拦 Chroma。
+    for item_id in set(changed_ids) | set(stale_ids):
+        try:
+            await asyncio.to_thread(RAGService.delete_entry_vectors, item_id, SPECIAL_COLLECTION_CHROMA)
+        except Exception as exc:
+            logger.warning("清理解除 demo 条目的旧向量失败 %s: %s", item_id, exc)
+
     await session.commit()
     extra = f"，清理 {len(stale_ids)} 条已不在语料中的旧条目" if stale_ids else ""
     print(f"  特藏：新增 {created} 条，更新 {updated} 条{extra}")
     manifest["special_collection_ids"] = ids
     return ids
+
+
+def wikidata_subject_type(types: list[str]) -> str:
+    """把 Wikidata 的 P31 类型标签映射到图谱实体类型。
+
+    回归绊线：这里曾把所有主体一律写成 `place`，于是「陈嘉庚」在 Wikidata
+    条目里是地点、在人工语料里是人物 —— 同一个实体在不同查询下换颜色，
+    图谱看起来像两个不同的人。类型必须按 P31 标签判断，不能用一个常量。
+    """
+    # Wikidata 的标签可能是繁体（人類/組織）；不转写会让所有人物落成 concept。
+    joined = to_simplified("、".join(types or []))
+    for person in ("人类", "人物", "政治人物", "教育家", "企业家"):
+        if person in joined:
+            return "person"
+    for org in ("组织", "大学", "学院", "学校", "公司", "机构", "图书馆", "博物馆", "乐团"):
+        if org in joined:
+            return "org"
+    for work in ("电影", "书籍", "著作", "期刊", "论文", "数据库", "文物保护单位"):
+        if work in joined:
+            return "work"
+    for place in (
+        "城市",
+        "市",
+        "县",
+        "区",
+        "岛",
+        "屿",
+        "山",
+        "河",
+        "湖",
+        "遗址",
+        "建筑",
+        "保护区",
+        "港口",
+        "铁路",
+        "车站",
+        "桥",
+        "塔",
+        "寺",
+        "庙",
+        "教堂",
+        "村",
+        "社区",
+        "校区",
+        "地理",
+        "地区",
+        "省份",
+        "国家",
+    ):
+        if place in joined:
+            return "place"
+    return "concept"
 
 
 def build_triples(fixture: dict, item_id_by_qid: dict[str, int]) -> list[dict]:
@@ -383,12 +546,13 @@ def build_triples(fixture: dict, item_id_by_qid: dict[str, int]) -> list[dict]:
         subject = label_by_qid.get(qid)
         if item_id is None or not subject:
             continue
+        subject_type = wikidata_subject_type(info.get("types") or [])
         for parent in (info.get("parents") or [])[:2]:
             triples.append(
                 {
                     "item_id": item_id,
                     "subject": subject,
-                    "subject_type": "place",
+                    "subject_type": subject_type,
                     "predicate": "位于",
                     "object": parent,
                     "object_type": "place",
@@ -401,7 +565,7 @@ def build_triples(fixture: dict, item_id_by_qid: dict[str, int]) -> list[dict]:
                 {
                     "item_id": item_id,
                     "subject": subject,
-                    "subject_type": "place",
+                    "subject_type": subject_type,
                     "predicate": "特藏类别为",
                     "object": type_label,
                     "object_type": "concept",
@@ -552,7 +716,7 @@ async def seed_activities(session: AsyncSession, manifest: dict) -> list[int]:
             "status": "published",
             "refine_status": "done",
             "refine_provider": "demo",
-            "refine_notes": "由 seed_demo.py 生成的演示数据（非 AI 整理）",
+            "refine_notes": "演示活动数据，字段由脚本生成",
         }
         existing = (
             await session.execute(select(Activity).where(Activity.source_url == source_url))
@@ -741,89 +905,160 @@ async def seed_communities(session: AsyncSession, demo_user_ids: list[int], mani
 
 # 四、虚拟策展
 
-EXHIBITION_BLUEPRINTS = [
-    {
-        "title": "山海之间：闽南的地理与聚落",
-        "theme": "闽南地方文献",
-        "narrative": (
-            "闽南地处福建南部沿海，山海相间的地理塑造了这里的聚落形态与生计方式。"
-            "本展线从城市与山川出发，沿「地理—聚落—信仰」的线索，"
-            "串联起本馆地方文献特藏中与闽南相关的条目。"
-        ),
-        "keywords": ["厦门", "泉州", "漳州", "闽南", "山", "鼓浪屿", "岛"],
-    },
-    {
-        "title": "声与腔：闽南的语言与戏曲",
-        "theme": "语言文化资料",
-        "narrative": (
-            "从闽南语到南音、梨园戏、高甲戏，闽南的语言与表演艺术构成了一套独特的文化表达。"
-            "本展线按「语言—音乐—戏曲」的顺序展开，"
-            "呈现这些非物质文化遗产在文献中的面貌。"
-        ),
-        "keywords": ["闽南语", "南音", "梨园戏", "高甲戏", "歌仔戏", "戏", "音乐"],
-    },
-]
+CURATED_EXHIBITIONS = BACKEND / "resources" / "curated_exhibitions.json"
+
+
+def _load_exhibition_blueprints() -> list[dict]:
+    if not CURATED_EXHIBITIONS.exists():
+        return []
+    return json.loads(CURATED_EXHIBITIONS.read_text(encoding="utf-8"))
+
+
+EXHIBITION_BLUEPRINTS = _load_exhibition_blueprints()
 
 
 async def seed_exhibitions(session: AsyncSession, manifest: dict) -> None:
-    """从特藏条目里按关键词组展线 —— 不需要调用大模型，因此离线可跑。
+    """按人工整理的策展语料重建 demo 展线。
 
-    真正的策展功能（`generate_exhibition`）由模型生成展线并校验藏品编号；
-    这里造的是已经生成好的结果，让页面有东西可看。
+    内容在 `resources/curated_exhibitions.json`：章节、展项说明、标签、封面主题与
+    官网/网络来源都在那里维护。这里只负责按题名解析藏品、写库与清理旧 demo 展线；
+    不调用模型，因此离线可跑。
     """
     all_items = (
-        (await session.execute(select(SpecialCollectionItem).order_by(SpecialCollectionItem.id)))
+        (
+            await session.execute(
+                select(SpecialCollectionItem)
+                .where(
+                    or_(
+                        SpecialCollectionItem.status.is_(None),
+                        SpecialCollectionItem.status != "archived",
+                    )
+                )
+                .order_by(SpecialCollectionItem.id)
+            )
+        )
         .scalars()
         .all()
     )
-    if not all_items:
-        print("  策展：特藏为空，跳过")
+    if not all_items or not EXHIBITION_BLUEPRINTS:
+        print("  策展：特藏或策展语料为空，跳过")
         return
+
+    by_title: dict[str, list[SpecialCollectionItem]] = {}
+    for item in all_items:
+        by_title.setdefault(item.title or "", []).append(item)
 
     exhibition_ids: list[int] = []
     stop_ids: list[int] = []
-    for order, blueprint in enumerate(EXHIBITION_BLUEPRINTS):
-        picked = [
-            item
-            for item in all_items
-            if any(kw in (item.title or "") or kw in (item.description or "") for kw in blueprint["keywords"])
-        ][:8]
-        if len(picked) < 3:
-            picked = all_items[order * 6 : order * 6 + 6]
 
+    for blueprint in EXHIBITION_BLUEPRINTS:
+        used_item_ids: set[int] = set()
+        stops_payload: list[dict] = []
+        sections: list[dict] = []
+        for section_index, section in enumerate(blueprint.get("sections") or []):
+            stop_orders: list[int] = []
+            for spec in section.get("items") or []:
+                title = str(spec.get("title") or "").strip()
+                candidates = by_title.get(title, [])
+                needle = str(spec.get("description_contains") or "").strip()
+                if needle:
+                    candidates = [item for item in candidates if needle in (item.description or "")]
+                item = next((row for row in candidates if row.id not in used_item_ids), None)
+                if item is None:
+                    continue
+                used_item_ids.add(item.id)
+                stops_payload.append(
+                    {
+                        "item_id": item.id,
+                        "title": title,
+                        "caption": str(spec.get("caption") or "").strip(),
+                        "order": len(stops_payload),
+                        "section_index": section_index,
+                    }
+                )
+                stop_orders.append(len(stops_payload))
+            if stop_orders:
+                sections.append(
+                    {
+                        "title": str(section.get("title") or f"第 {section_index + 1} 章").strip(),
+                        "description": str(section.get("description") or "").strip(),
+                        "stop_orders": stop_orders,
+                    }
+                )
+
+        if len(stops_payload) < 3:
+            continue
+
+        payload = {
+            "title": blueprint["title"],
+            "subtitle": blueprint.get("subtitle"),
+            "period": blueprint.get("period"),
+            "curator": blueprint.get("curator") or "图书馆特藏部",
+            "theme": blueprint.get("theme"),
+            "description": blueprint.get("description"),
+            "narrative": blueprint.get("narrative"),
+            "stops": stops_payload,
+            "sections": sections,
+            "tags": blueprint.get("tags") or [],
+            "graph_nodes": blueprint.get("graph_nodes") or [],
+            "layout": blueprint.get("layout") or {},
+            "sources": blueprint.get("sources") or [],
+            "provider": DEMO_PROVIDER,
+            "status": "published",
+        }
         existing = (
-            await session.execute(select(Exhibition).where(Exhibition.title == blueprint["title"]))
+            await session.execute(
+                select(Exhibition).where(
+                    Exhibition.title == blueprint["title"],
+                    Exhibition.provider == DEMO_PROVIDER,
+                )
+            )
         ).scalar_one_or_none()
         if existing is None:
-            exhibition = Exhibition(
-                title=blueprint["title"],
-                theme=blueprint["theme"],
-                narrative=blueprint["narrative"],
-                provider=DEMO_PROVIDER,
-            )
+            exhibition = Exhibition(**payload)
             session.add(exhibition)
             await session.flush()
         else:
             exhibition = existing
-            exhibition.theme = blueprint["theme"]
-            exhibition.narrative = blueprint["narrative"]
+            for key, value in payload.items():
+                setattr(exhibition, key, value)
             await session.execute(delete(ExhibitionStop).where(ExhibitionStop.exhibition_id == exhibition.id))
         exhibition_ids.append(exhibition.id)
 
-        for index, item in enumerate(picked):
-            stop = ExhibitionStop(
+        for index, stop in enumerate(stops_payload):
+            row = ExhibitionStop(
                 exhibition_id=exhibition.id,
-                item_id=item.id,
+                item_id=stop["item_id"],
                 order_index=index,
-                title=item.title,
-                caption=(item.description or "")[:180] or f"{item.title}（特藏条目）",
+                section_index=stop["section_index"],
+                title=stop["title"],
+                caption=stop["caption"],
             )
-            session.add(stop)
+            session.add(row)
             await session.flush()
-            stop_ids.append(stop.id)
+            stop_ids.append(row.id)
 
     await session.commit()
-    # 同样记录全量，避免二次运行把 manifest 覆盖成空
+
+    # 旧 demo 展线可能不在当前语料里（标题改过或主题合并），一并清掉；
+    # 只动 provider=demo 的行，不碰管理员生成的展线。
+    stale = (
+        (
+            await session.execute(
+                select(Exhibition.id).where(
+                    Exhibition.provider == DEMO_PROVIDER,
+                    Exhibition.id.notin_(exhibition_ids or [0]),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if stale:
+        await session.execute(delete(ExhibitionStop).where(ExhibitionStop.exhibition_id.in_(stale)))
+        await session.execute(delete(Exhibition).where(Exhibition.id.in_(stale)))
+        await session.commit()
+
     all_exhibition_ids = list(
         (await session.execute(select(Exhibition.id).where(Exhibition.provider == DEMO_PROVIDER)))
         .scalars()
@@ -1214,6 +1449,12 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
     demo_item_ids = select(SpecialCollectionItem.id).where(
         SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}%")
     )
+    vector_ids = (await session.execute(demo_item_ids)).scalars().all()
+    for item_id in vector_ids:
+        try:
+            await asyncio.to_thread(RAGService.delete_entry_vectors, item_id, SPECIAL_COLLECTION_CHROMA)
+        except Exception as exc:
+            logger.warning("清理解除 demo 条目的向量失败 %s: %s", item_id, exc)
     await drop(
         "demo 三元组",
         delete(KnowledgeTriple).where(KnowledgeTriple.item_id.in_(demo_item_ids)),
@@ -1333,6 +1574,16 @@ async def run(args: argparse.Namespace) -> int:
                     print(f"     {problem}")
                 return 1
             print(f"  人工语料：{len(curated)} 条，依据自校验通过")
+            await merge_legacy_curated_duplicates(session, curated)
+
+        # 同一实体在两个语料里都有条目时保留人工整理的那条：Wikidata 行只是
+        # 一段类型/所在地提要，和人工条目的题名完全相同，列表里会变成两张同名卡片。
+        curated_titles = {_normalize(entry.get("title")) for entry in curated if entry.get("title")}
+        if curated_titles:
+            before = len(rows)
+            rows = [row for row in rows if _normalize(row.get("title")) not in curated_titles]
+            if before != len(rows):
+                print(f"  跳过 {before - len(rows)} 条与人工语料同名的抓取条目")
 
         all_rows = rows + build_curated_rows(curated)
         ids = await seed_special(session, all_rows, manifest)

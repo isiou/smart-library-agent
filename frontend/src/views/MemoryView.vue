@@ -19,7 +19,8 @@ import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import * as memoryApi from '../api/memory'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
-import { formatDate } from '../utils/format'
+import { categoryLabel } from '../utils/displayLabels'
+import { barPercent, formatDate } from '../utils/format'
 
 const profile = ref(null)
 const { loading, error, run } = useAsyncGuard('无法读取长期记忆')
@@ -43,15 +44,27 @@ const tags = computed(() =>
 
 const maxWeight = computed(() => Math.max(1, ...tags.value.map((t) => t.weight || 0)))
 
+/** 没有任何可清除的内容时，不展示危险操作面板，也不邀请重建空数据。 */
+const hasMemory = computed(
+  () => tags.value.length > 0 || recommendations.value.length > 0 || (profile.value?.memory_count || 0) > 0,
+)
+
+const canRebuild = computed(() => (profile.value?.borrowing_categories?.length || 0) > 0)
+
+/** 姓名已经在身份卡里展示，这里只列账号资料；缺失项不占位。 */
 const identity = computed(() => {
   const p = profile.value
   if (!p) return []
   return [
-    ['姓名', p.full_name || p.username],
     ['院系', p.department],
     ['专业', p.major],
     ['年级', p.grade],
   ].filter(([, v]) => v)
+})
+
+const initial = computed(() => {
+  const name = String(profile.value?.full_name || profile.value?.username || '').trim()
+  return name ? Array.from(name)[0].toUpperCase() : '·'
 })
 
 /**
@@ -102,7 +115,7 @@ async function rebuild() {
       ? `已按 ${result.borrowings} 条借阅记录重建：写入 ${count} 个标签${
           skipped ? `，跳过 ${skipped} 个已由其它来源记录的标签` : ''
         }。`
-      : '这个账号还没有借阅记录，没有可派生的偏好标签。'
+      : '该账号暂无借阅记录，暂无可派生的偏好标签'
     await load()
   } catch (e) {
     actionError.value = extractErrorMessage(e, '重建失败')
@@ -135,7 +148,7 @@ async function confirmReset() {
   actionNote.value = ''
   try {
     await memoryApi.resetMemory()
-    actionNote.value = '长期记忆已全部清空。之后的对话会重新开始积累。'
+    actionNote.value = '长期记忆已全部清空，之后会重新开始积累。'
     await load()
   } catch (e) {
     actionError.value = extractErrorMessage(e, '清空失败')
@@ -148,108 +161,205 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page">
-    <header class="page-head">
-      <div>
+  <div class="memory-page">
+    <header class="memory-head">
+      <div class="head-copy">
+        <p class="eyebrow">个人数据</p>
         <h1>长期记忆</h1>
-        <p class="muted">
-          助手跨会话记住的偏好与借阅特征。它只由<strong>你自己的行为</strong>产生：
-          借阅记录、对话里明确表达的偏好、以及你对推荐结果的反馈。
-        </p>
+        <p class="subtitle">汇集偏好标签、阅读特征与推荐反馈</p>
       </div>
-      <div class="head-actions">
-        <button class="btn btn-ghost" type="button" :disabled="busy" @click="rebuild">
-          <AppIcon name="refresh-cw" :size="15" />
-          按借阅记录重新生成
-        </button>
-        <button class="btn btn-ghost danger" type="button" :disabled="busy" @click="showResetConfirm = true">
-          <AppIcon name="trash2" :size="15" />
-          清空全部记忆
-        </button>
-      </div>
+      <button
+        class="btn rebuild-btn"
+        type="button"
+        :disabled="busy || !canRebuild"
+        :title="canRebuild ? '' : '暂无借阅记录可派生偏好标签'"
+        @click="rebuild"
+      >
+        <AppIcon name="refresh-cw" :size="15" />
+        按借阅记录重新生成
+      </button>
     </header>
 
-    <p v-if="actionNote" class="note">{{ actionNote }}</p>
-    <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="profile && !canRebuild" class="rebuild-hint">暂无借阅记录，暂不能按借阅重新生成画像。</p>
 
-    <p v-if="loading" class="muted">加载中…</p>
+    <div v-if="actionNote" class="banner note" role="status">
+      <AppIcon name="check-circle" :size="15" />
+      <span>{{ actionNote }}</span>
+    </div>
+    <div v-if="actionError" class="banner error" role="alert">
+      <AppIcon name="info" :size="15" />
+      <span>{{ actionError }}</span>
+    </div>
+    <div v-if="error" class="banner error" role="alert">
+      <AppIcon name="info" :size="15" />
+      <span>{{ error }}</span>
+      <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
+    </div>
+
+    <div v-if="loading" class="loading-state">
+      <AppIcon name="loader" :size="18" />
+      <span>加载中…</span>
+    </div>
 
     <template v-else-if="profile">
-      <section class="panel">
-        <h2>读者画像</h2>
-        <dl v-if="identity.length" class="facts">
-          <div v-for="[label, value] in identity" :key="label">
-            <dt>{{ label }}</dt>
-            <dd>{{ value }}</dd>
-          </div>
-        </dl>
-        <p v-else class="muted small">
-          账号里还没有院系 / 专业 / 年级信息，可以在管理员端补齐，或在对话里直接告诉助手。
-        </p>
+      <section class="stats" aria-label="记忆概览">
+        <div class="stat">
+          <span class="stat-value">{{ tags.length }}</span>
+          <span class="stat-label">偏好标签</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value">{{ profile.borrowing_categories?.length || 0 }}</span>
+          <span class="stat-label">借阅分类</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value">{{ recommendations.length }}</span>
+          <span class="stat-label">推荐记录</span>
+        </div>
       </section>
 
-      <section class="panel">
-        <h2>
-          偏好标签
-          <span v-if="tags.length" class="count">{{ tags.length }}</span>
-        </h2>
-        <p v-if="!tags.length" class="muted small">
-          还没有偏好标签。可以从借阅记录派生，或在对话里告诉助手你的兴趣。
-        </p>
-        <ul v-else class="tag-list">
-          <li v-for="t in tags" :key="t.tag" class="tag-row">
-            <span class="tag-name">{{ t.tag }}</span>
-            <span class="tag-source" :data-source="t.source">{{ SOURCE_LABEL[t.source] || t.source }}</span>
-            <span class="tag-bar" aria-hidden="true">
-              <span class="tag-bar-fill" :style="{ width: (t.weight / maxWeight) * 100 + '%' }"></span>
+      <div class="memory-grid">
+        <section class="card tags-card">
+          <header class="card-head">
+            <div class="card-title">
+              <span class="card-icon">
+                <AppIcon name="target" :size="16" />
+              </span>
+              <h2>偏好标签</h2>
+              <span v-if="tags.length" class="count">{{ tags.length }}</span>
+            </div>
+          </header>
+
+          <div v-if="!tags.length" class="empty">
+            <span class="empty-icon">
+              <AppIcon name="target" :size="18" />
             </span>
-            <span class="tag-weight">权重 {{ t.weight }}</span>
-          </li>
-        </ul>
-      </section>
+            <p class="empty-title">暂无偏好标签</p>
+          </div>
+          <div v-else class="tag-grid">
+            <div v-for="t in tags" :key="t.tag" class="tag-item">
+              <div class="tag-line">
+                <span class="tag-name" :title="t.tag">{{ t.tag }}</span>
+                <span class="tag-weight" title="权重">{{ t.weight }}</span>
+              </div>
+              <span class="tag-bar" aria-hidden="true">
+                <span class="tag-bar-fill" :style="{ width: barPercent(t.weight, maxWeight) }"></span>
+              </span>
+              <span class="tag-source" :data-source="t.source">
+                {{ SOURCE_LABEL[t.source] || t.source }}
+              </span>
+            </div>
+          </div>
+        </section>
 
-      <section class="panel">
-        <h2>借阅分类</h2>
-        <p v-if="!profile.borrowing_categories?.length" class="muted small">
-          没有借阅记录，因此没有可派生的分类偏好。
-        </p>
-        <div v-else class="chips">
-          <span v-for="c in profile.borrowing_categories" :key="c" class="mv-chip">{{ c }}</span>
-        </div>
-      </section>
+        <section class="card rec-card">
+          <header class="card-head row">
+            <div class="card-title">
+              <span class="card-icon">
+                <AppIcon name="clock" :size="16" />
+              </span>
+              <h2>最近推荐</h2>
+              <span v-if="recommendations.length" class="count">{{ recommendations.length }}</span>
+            </div>
+            <button
+              v-if="recommendations.length"
+              type="button"
+              class="ghost-action danger"
+              :disabled="busy"
+              @click="showClearRecommendationsConfirm = true"
+            >
+              <AppIcon name="trash2" :size="13" />
+              清除记录
+            </button>
+          </header>
 
-      <section class="panel">
-        <div class="panel-head">
-          <h2>
-            最近推荐
-            <span v-if="recommendations.length" class="count">{{ recommendations.length }}</span>
-          </h2>
-          <button
-            v-if="recommendations.length"
-            type="button"
-            class="clear-records"
-            :disabled="busy"
-            @click="showClearRecommendationsConfirm = true"
-          >
-            <AppIcon name="trash2" :size="13" />
-            清除记录
-          </button>
-        </div>
-        <p v-if="!recommendations.length" class="muted small">还没有推荐记录。</p>
-        <ul v-else class="rec-list">
-          <li v-for="(r, i) in recommendations" :key="r.id || i">
-            <span class="rec-title">{{ r.title }}</span>
-            <span v-if="r.created_at" class="muted small">{{ formatDate(r.created_at) }}</span>
-          </li>
-        </ul>
-      </section>
+          <div v-if="!recommendations.length" class="empty">
+            <span class="empty-icon">
+              <AppIcon name="book-open" :size="18" />
+            </span>
+            <p class="empty-title">暂无推荐记录</p>
+          </div>
+          <ul v-else class="rec-list">
+            <li v-for="(r, i) in recommendations" :key="r.id || i">
+              <span class="rec-icon">
+                <AppIcon name="book-open" :size="14" />
+              </span>
+              <span class="rec-title" :title="r.title">{{ r.title }}</span>
+              <span v-if="r.created_at" class="rec-date">{{ formatDate(r.created_at) }}</span>
+            </li>
+          </ul>
+        </section>
+
+        <aside class="memory-side">
+          <section class="card profile-card">
+            <header class="card-head">
+              <div class="card-title">
+                <span class="card-icon">
+                  <AppIcon name="user" :size="16" />
+                </span>
+                <h2>阅读画像</h2>
+              </div>
+            </header>
+
+            <div class="identity">
+              <span class="identity-avatar" aria-hidden="true">{{ initial }}</span>
+              <div class="identity-copy">
+                <strong>{{ profile.full_name || profile.username }}</strong>
+                <span v-if="profile.full_name">@{{ profile.username }}</span>
+              </div>
+            </div>
+
+            <dl v-if="identity.length" class="facts">
+              <div v-for="[label, value] in identity" :key="label">
+                <dt>{{ label }}</dt>
+                <dd>{{ value }}</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="card">
+            <header class="card-head">
+              <div class="card-title">
+                <span class="card-icon">
+                  <AppIcon name="book-open" :size="16" />
+                </span>
+                <h2>借阅分类</h2>
+              </div>
+            </header>
+            <p v-if="!profile.borrowing_categories?.length" class="muted small">暂无可派生的分类偏好</p>
+            <div v-else class="chips">
+              <span v-for="c in profile.borrowing_categories" :key="c" class="category-chip">
+                {{ categoryLabel(c) }}
+              </span>
+            </div>
+          </section>
+
+          <section v-if="hasMemory" class="card danger-card">
+            <header class="card-head">
+              <div class="card-title">
+                <span class="card-icon danger">
+                  <AppIcon name="trash2" :size="16" />
+                </span>
+                <h2>清空全部记忆</h2>
+              </div>
+            </header>
+            <p class="danger-text">删除全部偏好标签与记忆条目，不可撤销</p>
+            <button
+              class="btn btn-danger btn-sm"
+              type="button"
+              :disabled="busy"
+              @click="showResetConfirm = true"
+            >
+              清空全部记忆
+            </button>
+          </section>
+        </aside>
+      </div>
     </template>
 
     <ConfirmDialog
       :show="showClearRecommendationsConfirm"
       title="清除推荐记录"
-      message="将删除你的全部推荐与推荐反馈记录；偏好标签、对话历史和借阅记录不受影响。"
+      message="删除全部推荐与推荐反馈记录，偏好标签、对话历史和借阅记录不受影响"
       @confirm="confirmClearRecommendations"
       @cancel="showClearRecommendationsConfirm = false"
     />
@@ -257,7 +367,7 @@ onMounted(load)
     <ConfirmDialog
       :show="showResetConfirm"
       title="清空全部记忆"
-      message="将删除全部偏好标签与记忆条目，且不可撤销。对话历史不受影响。"
+      message="删除全部偏好标签与记忆条目，不可撤销，对话历史不受影响"
       @confirm="confirmReset"
       @cancel="showResetConfirm = false"
     />
@@ -265,54 +375,74 @@ onMounted(load)
 </template>
 
 <style scoped>
-.page {
+.memory-page {
+  width: 100%;
   max-width: var(--content-max);
   margin: 0 auto;
-  padding: var(--space-6);
+  padding-bottom: var(--space-12);
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-5);
 }
 
-.page-head {
+/* 页头 */
+.memory-head {
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-4);
   flex-wrap: wrap;
 }
 
-.page-head h1 {
+.head-copy {
+  min-width: 0;
+}
+
+.eyebrow {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-primary-text);
+}
+
+.memory-head h1 {
   margin: 0 0 var(--space-1);
   font-size: var(--text-xl);
 }
 
-.page-head p {
+.subtitle {
   margin: 0;
   max-width: 62ch;
+  color: var(--color-text-muted);
   line-height: 1.7;
 }
 
-.head-actions {
-  display: flex;
-  gap: var(--space-2);
+.rebuild-btn {
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
-.btn.danger {
-  color: var(--color-error);
+.rebuild-hint {
+  margin: calc(var(--space-3) * -1) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 
-.btn.danger:hover:not(:disabled) {
-  background: var(--color-error-bg);
-}
-
-.note,
-.error {
+/* 状态条 */
+.banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.banner svg {
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .note {
@@ -325,22 +455,234 @@ onMounted(load)
   color: var(--color-error);
 }
 
-.panel-head {
+.loading-state {
   display: flex;
   align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-8) 0;
+  justify-content: center;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* 概览 */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: var(--space-3) 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stat + .stat {
+  border-left: 1px solid var(--color-border-light);
+}
+
+.stat-value {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* 布局 */
+.memory-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.tags-card {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.rec-card {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.memory-side {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* 卡片 */
+.card {
+  min-width: 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.card-head {
+  margin-bottom: var(--space-4);
+}
+
+.card-head.row {
+  display: flex;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-3);
 }
 
-.panel .panel-head h2 {
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.card-title h2 {
   margin: 0;
+  font-size: var(--text-base);
 }
 
-.clear-records {
+.card-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-primary-text);
+}
+
+.card-icon.danger {
+  color: var(--color-error);
+}
+
+.count {
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+/* 偏好标签 */
+.tag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: var(--space-2);
+}
+
+.tag-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.tag-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.tag-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.tag-weight {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.tag-bar {
+  display: block;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  overflow: hidden;
+}
+
+.tag-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-primary-strong);
+}
+
+.tag-source {
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+/* 借阅派生用主色标出：它是「重新生成」会替换的那一类 */
+.tag-source[data-source='borrowing'] {
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
+}
+
+/* 空状态 */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: var(--space-8) var(--space-3);
+  text-align: center;
+}
+
+.empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+}
+
+.empty-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+/* 最近推荐 */
+.ghost-action {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
   padding: 4px 8px;
   border: 0;
@@ -351,158 +693,167 @@ onMounted(load)
   cursor: pointer;
 }
 
-.clear-records:hover:not(:disabled) {
-  background: var(--color-bg-subtle);
+.ghost-action.danger:hover:not(:disabled) {
+  background: var(--color-error-bg);
   color: var(--color-error);
 }
 
-.clear-records:disabled {
+.ghost-action:disabled {
   cursor: not-allowed;
   opacity: 0.55;
-}
-
-.panel h2 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-base);
-}
-
-.count {
-  padding: 1px 8px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-weight: 500;
-}
-
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-5);
-  margin: 0;
-}
-
-.facts dt {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.facts dd {
-  margin: 2px 0 0;
-  font-size: var(--text-sm);
-}
-
-.tag-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.tag-row {
-  display: grid;
-  grid-template-columns: minmax(6em, 12em) auto 1fr auto;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--text-sm);
-}
-
-.tag-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tag-source {
-  padding: 1px 8px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-
-/* 借阅派生用主色标出：它是「重新生成」会替换的那一类 */
-.tag-source[data-source='borrowing'] {
-  background: var(--color-primary-light);
-  color: var(--color-primary);
-}
-
-.tag-bar {
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  overflow: hidden;
-}
-
-.tag-bar-fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-full);
-  background: var(--color-primary);
-}
-
-.tag-weight {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-/* 记忆标签是无色描边片，与共享的软底圆片 `.chip`（style.css）形状不同，
-   用本页自己的名字，避免继承它的软底色。 */
-.mv-chip {
-  padding: 4px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  font-size: var(--text-sm);
 }
 
 .rec-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
 }
 
 .rec-list li {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
+  align-items: center;
+  gap: var(--space-2);
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border-light);
   font-size: var(--text-sm);
 }
 
+.rec-list li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.rec-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
 .rec-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.rec-date {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* 读者画像 */
+.identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.identity-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-primary-text);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.identity-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.identity-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-base);
+}
+
+.identity-copy span {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.facts dt {
+  margin-bottom: 2px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.facts dd {
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* 借阅分类 */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.category-chip {
+  padding: 4px 11px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+/* 危险操作 */
+.danger-card {
+  background: var(--color-error-bg);
+}
+
+.danger-text {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+/* 窄屏 */
+@media (max-width: 900px) {
+  .memory-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tags-card,
+  .rec-card,
+  .memory-side {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
 @media (max-width: 767px) {
-  .page {
-    padding: var(--space-4);
+  .memory-page {
+    padding-bottom: var(--space-8);
   }
 
-  .tag-row {
-    grid-template-columns: 1fr auto;
-    row-gap: 2px;
+  .rebuild-btn {
+    width: 100%;
   }
 
-  .tag-bar {
-    grid-column: 1 / -1;
+  .tag-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

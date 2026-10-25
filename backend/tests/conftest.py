@@ -50,6 +50,10 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("REFINE_PROVIDER", "ollama")
 # 测试进程不发起任何官网抓取。
 os.environ.setdefault("LATEST_NEWS_SYNC_ENABLED", "0")
+os.environ["CATALOG_HIGHLIGHTS_SYNC_ENABLED"] = "0"
+# 图书工具默认走本地库。开发者的 backend/.env 可能为了联调设成 online；测试若跟着它
+# 走就会去请求真实 OPAC，既慢又不稳定。在线分支由用例显式 monkeypatch。
+os.environ["BOOK_DATA_SOURCE"] = "db"
 
 # 隔离的数据库与向量库：一律强制覆盖，不给外部环境变量留余地。
 # 回归绊线：这里原本用 `setdefault`，于是 shell 里导出过 `DATABASE_URL`
@@ -123,6 +127,7 @@ GRAPH_ITEMS = (
         "creator": "测试",
         "era": "近现代",
         "content": "厦门大学嘉庚学院由厦门大学创办，校主为陈嘉庚。\n学院位于漳州。",
+        "keywords": ["陈嘉庚", "嘉庚", "闽南", "厦门大学嘉庚学院"],
         "source_url": "test:graph:jiageng",
     },
     {
@@ -134,7 +139,8 @@ GRAPH_ITEMS = (
             "Energy policy in China | Energy Policy | 2011\n"
             "Carbon emission accounting | Applied Energy | 2013"
         ),
-        "source_url": "test:graph:scholar",
+        "keywords": ["红树", "能源"],
+        "source_url": "libdata:scholar:林伯强",
     },
 )
 
@@ -195,6 +201,26 @@ def _insert_graph_corpus() -> list[int]:
             return item_ids
 
     return _run_async(run())
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    """限流是进程内状态；隔离每个用例，避免登录/检索次数跨用例串扰。"""
+    from app.utils import rate_limit
+
+    rate_limit.reset()
+    yield
+    rate_limit.reset()
+
+
+@pytest.fixture(autouse=True)
+def _reset_interest_graph_cache():
+    """兴趣快照是进程级缓存；测试之间必须清掉，否则会读到上一个用例的数据。"""
+    from app.services import interest_graph_service as igs
+
+    igs.reset_cache()
+    yield
+    igs.reset_cache()
 
 
 @pytest.fixture(scope="session")
@@ -405,10 +431,12 @@ class FakeCollection:
         return len(self.documents)
 
     def query(self, query_embeddings=None, n_results=None, include=None, **kwargs) -> dict:
+        # 尊重 n_results：忽略它会让 top_k 被截断的用例在替身上永远成立。
+        limit = len(self.documents) if n_results is None else max(0, int(n_results))
         return {
-            "documents": [self.documents],
-            "metadatas": [self.metadatas],
-            "distances": [self.distances],
+            "documents": [self.documents[:limit]],
+            "metadatas": [self.metadatas[:limit]],
+            "distances": [self.distances[:limit]],
         }
 
     def get(self, where=None, include=None, **kwargs) -> dict:

@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -41,8 +42,22 @@ MIN_COMMUNITY_SIZE = 2
 MIN_AFFINITY = 0.35
 # 最多保留这么多个社群（按人数降序），以免图谱挤得看不清。
 MAX_COMMUNITIES = 8
+# 图谱只给出现频次最高的主题建节点；其余长尾词不画，避免读者被拉成一圈散点。
+MAX_THEME_NODES = 24
+# 每位读者最多保留这么多个相近读者。63 位读者两两组合有 1953 对，
+# 阈值 0.6 几乎筛不掉人 —— 不设上限就是一张完全图，任何力导向布局都会糊成一团。
+PEER_TOP_K = 3
+# 同好边的最低余弦相似度。
+MIN_PEER_SIMILARITY = 0.6
 # 构建画像文本时每位读者取用的兴趣词上限。
 MAX_TERMS_PER_USER = 12
+# 兴趣画像与社群是派生数据，构建一次要嵌入全部读者（实测约 0.8 秒）。
+# 页面每次打开都会请求两次，没有快照缓存时等于把同一份嵌入算两遍。
+# 5 分钟内复用同一份快照；显式「重新聚类」与测试会强制失效。
+SNAPSHOT_TTL_SECONDS = 300
+
+_snapshot_cache: dict | None = None
+_graph_cache: dict | None = None
 
 
 @dataclass
@@ -279,7 +294,13 @@ def match_peers(
     *,
     limit: int = 5,
 ) -> list[dict]:
-    """学习伙伴撮合：返回与 `me` 最相似的读者，并给出理由。"""
+    """学习伙伴撮合：返回与 `me` 最相似的读者，并给出理由。
+
+    没有兴趣证据的读者不参与撮合：空画像的嵌入向量来自空文本，和其它读者的
+    余弦相似度仍可能很高，直接用会给出「无共同标签却 74% 相似」的假推荐。
+    """
+    if not me.terms:
+        return []
     scored: list[tuple[float, InterestProfile]] = []
     for other in others:
         if other.user_id == me.user_id:
@@ -366,16 +387,21 @@ def build_communities(
 
 
 def build_graph(profiles: list[InterestProfile], communities: list[Community]) -> dict:
-    """前端力导向兴趣图谱所需的邻接数据。
+    """前端兴趣分析所需的邻接数据。
 
-    节点是读者与兴趣主题；边是「读者 → 有兴趣」与「读者 ↔ 读者」（相似度高于下限），
-    于是图谱既看得出主题，也看得出真实的同伴连接。
+    节点是读者与高频兴趣主题；边是「读者 → 有兴趣」与「读者 ↔ 读者」（相似度高于
+    下限，且每人最多保留 `PEER_TOP_K` 条）。同好边必须限流：读者只有几十人时，
+    阈值 0.6 往往留下接近完全图的边集，力导向布局必然糊成一团。主题只给
+    `MAX_THEME_NODES` 个建节点，兴趣边也只许指向这些节点，避免出现指向不存在节点的悬空边。
     """
     member_of = {uid: community.theme for community in communities for uid, _ in community.members}
-    theme_nodes: Counter = Counter()
+    theme_counts: Counter = Counter()
     for profile in profiles:
         for term in profile.terms:
-            theme_nodes[term] += 1
+            theme_counts[term] += 1
+
+    theme_names = [term for term, _ in theme_counts.most_common(MAX_THEME_NODES)]
+    theme_set = set(theme_names)
 
     nodes: list[dict] = []
     for profile in profiles:
@@ -389,44 +415,108 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
                 "size": len(profile.terms),
             }
         )
-    for term, count in theme_nodes.most_common(24):
+    for term in theme_names:
         nodes.append(
             {
                 "id": f"t:{term}",
                 "kind": "theme",
                 "label": term,
-                "size": count,
+                "size": theme_counts[term],
                 "community": None,
             }
         )
 
     edges: list[dict] = []
+    seen_interest: set[tuple[str, str]] = set()
     for profile in profiles:
         for term in profile.terms:
-            if theme_nodes.get(term):
-                edges.append(
-                    {
-                        "source": f"u{profile.user_id}",
-                        "target": f"t:{term}",
-                        "kind": "interest",
-                    }
-                )
+            if term not in theme_set:
+                continue
+            source, target = f"u{profile.user_id}", f"t:{term}"
+            if (source, target) in seen_interest:
+                continue
+            seen_interest.add((source, target))
+            edges.append({"source": source, "target": target, "kind": "interest"})
 
+    # 先算全部达标分数，再按分数从高到低做全局贪心：只有两端都还没满 K 条时才连边。
+    # 不能只让每人主动挑 K 个 —— 合并后同一个人可能被别人选中很多次，度数照样失控。
+    scores: dict[tuple[int, int], float] = {}
     for i, a in enumerate(profiles):
         for b in profiles[i + 1 :]:
             score = similarity(a, b)
-            if score >= 0.6:
-                edges.append(
-                    {
-                        "source": f"u{a.user_id}",
-                        "target": f"u{b.user_id}",
-                        "kind": "peer",
-                        "weight": round(score, 3),
-                    }
-                )
+            if score < MIN_PEER_SIMILARITY:
+                continue
+            pair = (min(a.user_id, b.user_id), max(a.user_id, b.user_id))
+            scores[pair] = score
+
+    degree: Counter = Counter()
+    kept: list[tuple[int, int, float]] = []
+    for (a_id, b_id), score in sorted(scores.items(), key=lambda item: (-item[1], item[0])):
+        if degree[a_id] >= PEER_TOP_K or degree[b_id] >= PEER_TOP_K:
+            continue
+        kept.append((a_id, b_id, score))
+        degree[a_id] += 1
+        degree[b_id] += 1
+    for a_id, b_id, score in kept:
+        edges.append(
+            {
+                "source": f"u{a_id}",
+                "target": f"u{b_id}",
+                "kind": "peer",
+                "weight": round(score, 3),
+            }
+        )
 
     return {
         "nodes": nodes,
         "edges": edges,
         "communities": [c.to_dict({p.user_id: p for p in profiles}) for c in communities],
     }
+
+
+# 缓存
+
+
+def reset_cache() -> None:
+    """清空画像快照与图谱缓存。显式重新聚类和测试隔离使用。"""
+    global _snapshot_cache, _graph_cache
+    _snapshot_cache = None
+    _graph_cache = None
+
+
+async def load_snapshot(
+    session: AsyncSession, *, force: bool = False
+) -> tuple[list[InterestProfile], list[Community]]:
+    """带 TTL 的画像与社群快照。
+
+    无锁：冷缓存下两个并发请求最多各算一次，结果一致；加锁会让原语绑定到
+    首个使用它的事件循环，而测试与脚本会在不同 loop 里调用，反而引入 RuntimeError。
+    """
+    global _snapshot_cache
+    if (
+        not force
+        and _snapshot_cache is not None
+        and time.monotonic() - _snapshot_cache["loaded_at"] < SNAPSHOT_TTL_SECONDS
+    ):
+        return _snapshot_cache["profiles"], _snapshot_cache["communities"]
+    profiles = await build_profiles(session)
+    communities = build_communities(profiles)
+    _snapshot_cache = {
+        "loaded_at": time.monotonic(),
+        "profiles": profiles,
+        "communities": communities,
+    }
+    return profiles, communities
+
+
+async def load_graph_snapshot(
+    session: AsyncSession,
+) -> tuple[list[InterestProfile], list[Community], dict]:
+    """图谱与画像共用同一份快照；快照变了才重算 O(n²) 的关系图。"""
+    global _graph_cache
+    profiles, communities = await load_snapshot(session)
+    if _graph_cache is not None and _graph_cache["snapshot"] is _snapshot_cache:
+        return profiles, communities, _graph_cache["graph"]
+    graph = await asyncio.to_thread(build_graph, profiles, communities)
+    _graph_cache = {"snapshot": _snapshot_cache, "graph": graph}
+    return profiles, communities, graph

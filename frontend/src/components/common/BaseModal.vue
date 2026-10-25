@@ -4,6 +4,25 @@
  * 放在普通 `<script>` 块里而不是 `<script setup>`，因为后者每个实例都会跑一遍。
  */
 const openModals = []
+let lockDepth = 0
+let previousBodyOverflow = ''
+
+function lockBackground() {
+  if (lockDepth === 0) {
+    previousBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    document.getElementById('app')?.setAttribute('inert', '')
+  }
+  lockDepth += 1
+}
+
+function unlockBackground() {
+  lockDepth = Math.max(0, lockDepth - 1)
+  if (lockDepth === 0) {
+    document.body.style.overflow = previousBodyOverflow
+    document.getElementById('app')?.removeAttribute('inert')
+  }
+}
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -35,7 +54,8 @@ function focusableWithin(root) {
  * Tab 在面板内循环、关闭后把焦点还给打开它的那个元素。各调用点自己写一份的话，
  * 一定会有人漏掉 —— 之前就是这样。
  *
- * 关闭方式只有两种：点遮罩、按 Esc。两者都发 `close` 事件交给调用方处理，
+ * 关闭入口只在面板内：X / 取消按钮，或按 Esc。点遮罩不关闭 —— 表单弹窗里
+ * 误点一次遮罩就会丢掉整页输入。所有入口都发 `close` 事件交给调用方处理，
  * 组件自己不持有任何业务状态。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -43,12 +63,24 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 
 defineProps({
-  /** 可选标题：提供后作为 aria-label，并在未提供 header 插槽时渲染默认头部。 */
+  /**
+   * 可选标题：提供后作为 aria-label。
+   * 默认在未提供 header 插槽时渲染头部；`headerless` 时只作 aria-label。
+   */
   title: { type: String, default: '' },
+  /**
+   * 调用方自己渲染头部（如 `ModalShell` 的固定头部）。
+   * 不关掉默认头部会让标题与关闭按钮各出现两次。
+   */
+  headerless: { type: Boolean, default: false },
   /** center（默认）/ right：right 为贴右满高的抽展形态。 */
   align: { type: String, default: 'center' },
   /** 面板最大宽度（CSS 值）。留空用样式表默认的 560px。 */
   maxWidth: { type: String, default: '' },
+  /** 面板主题类名，供页面级主题（如数字人文暖色）覆盖。 */
+  panelClass: { type: String, default: '' },
+  /** 正文描述元素的 id，供读屏关联 `aria-describedby`。 */
+  describedby: { type: String, default: '' },
   /**
    * 面板不留内边距、不自己滚动，交给插槽内容排版。
    * 「头部固定 + 正文滚动」的弹窗必须用它，否则整个面板一起滚，头部会被滚走。
@@ -106,6 +138,7 @@ onMounted(() => {
   restoreTarget = document.activeElement
   openModals.push(token)
   document.addEventListener('keydown', onKeydown, true)
+  lockBackground()
   const panel = panelRef.value
   if (panel) {
     const items = focusableWithin(panel)
@@ -118,6 +151,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown, true)
   const at = openModals.indexOf(token)
   if (at >= 0) openModals.splice(at, 1)
+  unlockBackground()
   const target = restoreTarget
   restoreTarget = null
   // 触发按钮可能已经随列表一起重渲染掉了，所以要确认它还在文档里
@@ -129,22 +163,22 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div
-      class="modal-overlay"
-      :class="{ 'modal-overlay--right': align === 'right' }"
-      @click.self="emit('close')"
-    >
+    <div class="modal-overlay" :class="{ 'modal-overlay--right': align === 'right' }">
       <div
         ref="panelRef"
         class="modal-panel base-panel"
-        :class="{ 'base-panel--flush': flush || align === 'right', 'base-panel--right': align === 'right' }"
+        :class="[
+          panelClass,
+          { 'base-panel--flush': flush || align === 'right', 'base-panel--right': align === 'right' },
+        ]"
         role="dialog"
         aria-modal="true"
         tabindex="-1"
         :aria-label="title || undefined"
+        :aria-describedby="describedby || undefined"
         :style="maxWidth ? { maxWidth } : null"
       >
-        <slot name="header">
+        <slot v-if="!headerless" name="header">
           <header v-if="title" class="base-head">
             <h3>{{ title }}</h3>
             <button type="button" class="base-close" aria-label="关闭" @click="emit('close')">
@@ -197,10 +231,14 @@ onBeforeUnmount(() => {
 .base-close {
   background: none;
   border: none;
-  padding: 2px;
-  border-radius: var(--radius-sm);
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
   color: var(--color-text-muted);
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 

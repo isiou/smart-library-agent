@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_session
+from app.prompts.analysis_prompt import SPACE_INSTRUCTION, build_reader_instruction
 from app.schemas.analysis import AnalysisOut
 from app.services import analysis_service as svc
 from app.services import reader_profile_service as rps
@@ -29,18 +30,6 @@ from app.utils.auth import get_current_user, require_admin
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/analysis", tags=["analysis"])
-
-
-def _reader_instruction(user) -> str:
-    return (
-        f"下面是读者「{user.full_name or user.username}」"
-        f"（{user.department or '未知院系'} / {user.grade or '未知年级'}）"
-        "在本馆的借阅与偏好统计。请为这位读者本人写一份阅读画像。"
-        "重点关注：阅读兴趣的集中度、借阅的时段与星期习惯、"
-        "兴趣随时间的变化、归还纪律，以及可以给他的具体下一步建议。"
-        "语气对读者本人说话，务实、不说教。"
-        "如果数据量不足（sufficient 为 false），要明确说明样本太少、结论仅供参考。"
-    )
 
 
 # 空间解读（管理员）
@@ -91,13 +80,14 @@ async def generate_space_analysis(
         facts = await space.build_analysis_facts(session)
     except Exception as exc:
         logger.exception("space facts failed")
-        raise HTTPException(status_code=503, detail=f"空间数据读取失败：{exc}") from exc
+        # 异常文本里有 SQL 与表结构细节，只进日志；客户端拿到可重试的通用提示。
+        raise HTTPException(status_code=503, detail="空间数据读取失败，请稍后重试") from exc
 
     result = await svc.analyze(
         session,
         svc.SCOPE_SPACE,
         facts,
-        instruction=space.SPACE_INSTRUCTION,
+        instruction=SPACE_INSTRUCTION,
         force=force,
     )
     return AnalysisOut(stale=False, **result.to_dict())
@@ -150,7 +140,7 @@ async def generate_reader_analysis(
         facts = await rps.build_reader_facts(session, current_user)
     except Exception as exc:
         logger.exception("reader facts failed")
-        raise HTTPException(status_code=503, detail=f"借阅数据读取失败：{exc}") from exc
+        raise HTTPException(status_code=503, detail="借阅数据读取失败，请稍后重试") from exc
 
     if not facts["borrowing"]["total"]:
         raise HTTPException(
@@ -164,7 +154,11 @@ async def generate_reader_analysis(
         session,
         svc.SCOPE_READER,
         facts,
-        instruction=_reader_instruction(current_user),
+        instruction=build_reader_instruction(
+            display_name=current_user.full_name or current_user.username,
+            department=current_user.department,
+            grade=current_user.grade,
+        ),
         subject_key=str(current_user.id),
         force=force,
     )

@@ -110,6 +110,13 @@ class BookAdminResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class BookAdminListResponse(BaseModel):
+    items: list[BookAdminResponse] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    size: int = 50
+
+
 # 用户管理
 class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
@@ -147,6 +154,13 @@ class UserAdminResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class UserAdminListResponse(BaseModel):
+    items: list[UserAdminResponse] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    size: int = 50
+
+
 class ResetPasswordRequest(BaseModel):
     new_password: str = Field(..., min_length=6)
 
@@ -164,3 +178,92 @@ class BorrowingAdminResponse(BaseModel):
     status: str
 
     model_config = {"from_attributes": True}
+
+
+class BorrowingAdminListResponse(BaseModel):
+    items: list[BorrowingAdminResponse] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    size: int = 50
+
+
+# 索引管理
+class IndexCollectionStatus(BaseModel):
+    key: str
+    label: str
+    description: str
+    total: int
+    indexed: int
+    unindexed: int
+    indexable: int
+    empty_entries: int
+    public: int | None = None
+    public_indexed: int | None = None
+    archived: int | None = None
+    vector_count: int
+    vector_entries: int
+    orphan_vectors: int
+    orphan_entry_sample: list[str] = Field(default_factory=list)
+    missing_entries: int
+    missing_entry_sample: list[int] = Field(default_factory=list)
+    public_vectors: int | None = None
+    archived_vectors: int | None = None
+    health: str
+    health_label: str
+    note: str = ""
+    error: str | None = None
+
+
+class IndexSummary(BaseModel):
+    total: int
+    indexed: int
+    unindexed: int
+    vectors: int
+    orphan_vectors: int
+    missing_entries: int
+
+
+class IndexJobOut(BaseModel):
+    id: str
+    status: str
+    action: str
+    collections: list[str]
+    purge: bool
+    total: int
+    done: int
+    current: str
+    phase: str
+    started_at: str
+    finished_at: str | None = None
+    results: list[dict] = Field(default_factory=list)
+    error: str | None = None
+    purged_vectors: int = 0
+
+
+class IndexStatusResponse(BaseModel):
+    collections: list[IndexCollectionStatus]
+    summary: IndexSummary
+    active_job: IndexJobOut | None = None
+    last_job: IndexJobOut | None = None
+    generated_at: str
+
+
+class IndexRebuildAllRequest(BaseModel):
+    include_special: bool = False
+    # 防止误触的显式确认；前端确认框会带上这个固定串。
+    confirm: str = ""
+
+
+class IndexCleanCollectionResult(BaseModel):
+    key: str
+    label: str
+    orphan_vectors: int
+    deleted: int
+    orphan_entry_sample: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class IndexCleanResult(BaseModel):
+    deleted: int
+    collections: list[IndexCleanCollectionResult]
+    generated_at: str

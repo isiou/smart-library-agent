@@ -2,7 +2,7 @@
 import client from './client'
 
 // 活动中心
-// 学生可读、管理员可写。读取不需要任何凭据，写入由后端 require_admin 把关。
+// 学生可读、管理员可写。读取需要登录；写入由后端 require_admin 把关。
 //
 // 关于 include_unpublished：只有管理员传它才生效 —— 后端会忽略非管理员的该参数，
 // 所以这里可以放心地按角色传。
@@ -49,7 +49,7 @@ export async function deleteActivity(id) {
   return data
 }
 
-/** 批量粘贴公众号链接导入。不需要任何凭据，是最常用的同步方式。 */
+/** 批量粘贴公众号链接导入。不需要微信凭据，但仍需管理员登录。 */
 export async function importActivityUrls(urls, { kind = '' } = {}) {
   const { data } = await client.post('/activities/import-urls', { urls, kind }, { timeout: 0 })
   return data

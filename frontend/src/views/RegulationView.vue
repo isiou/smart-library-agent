@@ -13,12 +13,17 @@ import {
 import AdminFormModal from '../components/common/AdminFormModal.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
+import ModalShell from '../components/common/ModalShell.vue'
+import PagerBar from '../components/common/PagerBar.vue'
 import { categoryLabel } from '../utils/displayLabels'
+import { isImeEnter } from '../utils/keyboard'
 
+const PAGE_SIZE = 20
 const authStore = useAuthStore()
 
 const regulations = ref([])
 const total = ref(0)
+const page = ref(1)
 const loading = ref(false)
 const error = ref(null)
 const notice = ref(null)
@@ -36,9 +41,17 @@ const formSaving = ref(false)
 const reindexing = ref(false)
 const showDeleteConfirm = ref(false)
 const deletingReg = ref(null)
+const deleting = ref(false)
+const deleteError = ref('')
+
+/** 输入法选字时的 Enter 只上屏，不触发搜索。 */
+function onSearchEnter(event) {
+  if (isImeEnter(event)) return
+  doSearch()
+}
 
 const formFields = [
-  { key: 'title', label: '标题', type: 'text', placeholder: '请输入标题' },
+  { key: 'title', label: '标题', type: 'text', placeholder: '请输入标题', required: true },
   {
     key: 'category',
     label: '分类',
@@ -46,31 +59,49 @@ const formFields = [
     options: [
       { value: 'borrowing', label: '借阅规则' },
       { value: 'conduct', label: '行为规范' },
-      { value: 'hours', label: '开放时间' },
-      { value: 'membership', label: '会员制度' },
+      { value: 'service', label: '服务指南' },
     ],
   },
   { key: 'effective_date', label: '生效日期', type: 'date' },
   { key: 'content', label: '内容', type: 'textarea', rows: 10, placeholder: '请输入规章内容' },
 ]
 
-const categories = ['', 'borrowing', 'conduct', 'hours', 'membership']
+const categories = ['', 'borrowing', 'conduct', 'service']
 onMounted(() => {
   doSearch()
 })
 
 async function doSearch() {
+  page.value = 1
+  await fetchPage()
+}
+
+async function fetchPage() {
+  const ticket = ++fetchSeq
   loading.value = true
   error.value = null
   try {
-    const data = await searchRegulations({ q: query.value, category: category.value, size: 20 })
+    const data = await searchRegulations({
+      q: query.value,
+      category: category.value,
+      page: page.value,
+      size: PAGE_SIZE,
+    })
+    if (ticket !== fetchSeq) return
     regulations.value = data.items
     total.value = data.total
   } catch (e) {
-    error.value = extractErrorMessage(e, '搜索失败')
+    if (ticket === fetchSeq) error.value = extractErrorMessage(e, '搜索失败')
   } finally {
-    loading.value = false
+    if (ticket === fetchSeq) loading.value = false
   }
+}
+
+let fetchSeq = 0
+
+function changePage(next) {
+  page.value = next
+  fetchPage()
 }
 
 function showNotice(type, message) {
@@ -133,12 +164,14 @@ async function handleSave(data) {
 
 function handleDeleteClick(reg) {
   deletingReg.value = reg
+  deleteError.value = ''
   showDeleteConfirm.value = true
 }
 
 async function handleDeleteConfirm() {
   if (!deletingReg.value) return
   const deletedId = deletingReg.value.id
+  deleting.value = true
   try {
     await deleteRegulation(deletedId)
     showDeleteConfirm.value = false
@@ -146,7 +179,11 @@ async function handleDeleteConfirm() {
     deletingReg.value = null
     doSearch()
   } catch (e) {
-    error.value = extractErrorMessage(e, '删除失败')
+    // 失败时报在确认框内部：页面横幅会被弹窗遮罩挡住，而横幅上的「重试」
+    // 重跑的是搜索，对删除失败文不对题。确认框留着，用户可直接再试一次。
+    deleteError.value = extractErrorMessage(e, '删除失败')
+  } finally {
+    deleting.value = false
   }
 }
 
@@ -180,15 +217,24 @@ async function handleReindexOne(reg) {
 
 <template>
   <div class="regulation-page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">读者服务</p>
+        <h1>规章制度</h1>
+        <p class="sub">汇集借阅规则、行为规范与服务指南</p>
+      </div>
+    </header>
+
     <div class="search-bar">
       <input
         v-model="query"
         type="text"
         class="form-input search-input"
-        placeholder="搜索规章制度..."
-        @keydown.enter="doSearch"
+        placeholder="输入规章标题或关键词"
+        aria-label="输入规章标题或关键词"
+        @keydown.enter="onSearchEnter"
       />
-      <select v-model="category" class="form-select" style="width: auto">
+      <select v-model="category" class="form-select" style="width: auto" aria-label="规章分类">
         <option v-for="c in categories" :key="c" :value="c">{{ c ? categoryLabel(c) : '全部分类' }}</option>
       </select>
       <button class="btn btn-primary" @click="doSearch">搜索</button>
@@ -200,7 +246,7 @@ async function handleReindexOne(reg) {
         @click="handleReindexAll"
       >
         <span v-if="reindexing" class="btn-spinner"></span>
-        {{ reindexing ? '索引中...' : '重建索引' }}
+        {{ reindexing ? '索引中…' : '重建索引' }}
       </button>
     </div>
 
@@ -216,7 +262,7 @@ async function handleReindexOne(reg) {
       </button>
     </div>
 
-    <div v-if="loading" class="status-msg">搜索中...</div>
+    <div v-if="loading" class="status-msg">搜索中…</div>
     <div v-else-if="error" class="status-msg error">
       <span>{{ error }}</span>
       <button class="btn btn-secondary" style="margin-top: 8px" @click="doSearch">重试</button>
@@ -231,56 +277,60 @@ async function handleReindexOne(reg) {
         <div class="reg-header">
           <h3>{{ reg.title }}</h3>
           <span class="badge badge-info">{{ categoryLabel(reg.category) }}</span>
-          <span v-if="reg.is_vectorized" class="badge badge-success">已索引</span>
-          <span v-else class="badge badge-warning">未索引</span>
+          <template v-if="authStore.isAdmin">
+            <span v-if="reg.is_vectorized" class="badge badge-success">已索引</span>
+            <span v-else class="badge badge-warning">未索引</span>
+          </template>
         </div>
-        <p class="reg-preview">
-          {{ reg.content?.slice(0, 200) }}{{ reg.content?.length > 200 ? '...' : '' }}
-        </p>
+        <p class="reg-preview">{{ reg.content?.slice(0, 200) }}{{ reg.content?.length > 200 ? '…' : '' }}</p>
         <div class="reg-footer">
           <span class="card-meta" v-if="reg.effective_date">生效: {{ reg.effective_date }}</span>
           <span class="card-meta" v-else></span>
-          <div v-if="authStore.isAdmin" class="card-actions">
-            <button v-if="!reg.is_vectorized" class="act-btn" @click.stop="handleReindexOne(reg)">
-              索引
+          <div class="reg-footer-actions">
+            <button
+              type="button"
+              class="act-btn reg-open"
+              :aria-label="`查看全文：${reg.title}`"
+              @click.stop="selectedReg = reg"
+            >
+              查看全文
             </button>
-            <button class="act-btn" @click.stop="openEditForm(reg)">编辑</button>
-            <button class="act-btn act-del" @click.stop="handleDeleteClick(reg)">删除</button>
+            <div v-if="authStore.isAdmin" class="card-actions">
+              <button v-if="!reg.is_vectorized" class="act-btn" @click.stop="handleReindexOne(reg)">
+                索引
+              </button>
+              <button class="act-btn" @click.stop="openEditForm(reg)">编辑</button>
+              <button class="act-btn act-del" @click.stop="handleDeleteClick(reg)">删除</button>
+            </div>
           </div>
         </div>
       </div>
     </div>
 
+    <PagerBar :page="page" :page-size="PAGE_SIZE" :total="total" @change="changePage" />
+
     <!-- 详情弹窗 -->
-    <teleport to="body">
-      <div v-if="selectedReg" class="modal-overlay" @click.self="selectedReg = null">
-        <div class="modal-panel" style="max-width: 700px">
-          <h2 style="font-size: var(--text-xl); margin-bottom: 4px">{{ selectedReg.title }}</h2>
-          <span class="badge badge-info" style="margin-bottom: 16px; display: inline-block">
-            {{ categoryLabel(selectedReg.category) }}
-          </span>
-          <div class="reg-content">{{ selectedReg.content }}</div>
-          <div class="modal-actions">
-            <span
-              v-if="selectedReg.effective_date"
-              style="color: var(--color-text-muted); font-size: var(--text-sm)"
-            >
-              生效日期: {{ selectedReg.effective_date }}
-            </span>
-            <div class="modal-btns">
-              <button
-                v-if="authStore.isAdmin"
-                class="btn btn-secondary"
-                @click="openEditFromDetail(selectedReg)"
-              >
-                编辑
-              </button>
-              <button class="btn btn-secondary" @click="selectedReg = null">关闭</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </teleport>
+    <ModalShell
+      v-if="selectedReg"
+      :show="true"
+      :title="selectedReg.title"
+      max-width="700px"
+      @close="selectedReg = null"
+    >
+      <span class="badge badge-info reg-category">
+        {{ categoryLabel(selectedReg.category) }}
+      </span>
+      <div class="reg-content">{{ selectedReg.content }}</div>
+      <template #footer>
+        <span v-if="selectedReg.effective_date" class="reg-effective">
+          生效日期：{{ selectedReg.effective_date }}
+        </span>
+        <button v-if="authStore.isAdmin" class="btn btn-secondary" @click="openEditFromDetail(selectedReg)">
+          编辑
+        </button>
+        <button class="btn btn-secondary" @click="selectedReg = null">关闭</button>
+      </template>
+    </ModalShell>
 
     <!-- 弹窗 -->
     <AdminFormModal
@@ -297,7 +347,9 @@ async function handleReindexOne(reg) {
     <ConfirmDialog
       :show="showDeleteConfirm"
       title="删除确认"
-      :message="`确定要删除「${deletingReg?.title}」吗？此操作不可恢复。`"
+      :message="`确定要删除「${deletingReg?.title}」吗？此操作不可恢复`"
+      :error="deleteError"
+      :busy="deleting"
       @confirm="handleDeleteConfirm"
       @cancel="showDeleteConfirm = false"
     />
@@ -305,7 +357,26 @@ async function handleReindexOne(reg) {
 </template>
 
 <style scoped>
+.page-head h1 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-xl);
+}
+.eyebrow {
+  margin: 0 0 var(--space-1);
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.sub {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
 .regulation-page {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -375,15 +446,31 @@ async function handleReindexOne(reg) {
   flex-shrink: 0;
 }
 
-/* 悬停才显示的操作 */
+.reg-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.reg-open {
+  color: var(--color-primary-text);
+}
+
+/* 悬停或键盘聚焦时显示操作；触屏没有 hover，必须常显。 */
 .card-actions {
   display: flex;
   gap: 2px;
   opacity: 0;
   transition: opacity 0.15s;
 }
-.reg-card:hover .card-actions {
+.reg-card:hover .card-actions,
+.reg-card:focus-within .card-actions {
   opacity: 1;
+}
+@media (hover: none) {
+  .card-actions {
+    opacity: 1;
+  }
 }
 
 .act-btn {
@@ -413,17 +500,14 @@ async function handleReindexOne(reg) {
   color: var(--color-text);
 }
 
-.modal-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: var(--space-4);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-border);
+.reg-category {
+  display: inline-block;
+  margin-bottom: var(--space-3);
 }
-.modal-btns {
-  display: flex;
-  gap: var(--space-2);
+.reg-effective {
+  margin-right: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 
 @media (max-width: 767px) {

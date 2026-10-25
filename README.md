@@ -11,15 +11,15 @@
 | 层       | 技术                                                                                                    |
 | -------- | ------------------------------------------------------------------------------------------------------- |
 | 对话模型 | `deepseek-flash`（DeepSeek API，默认）／`qwen3.5:4b`（Ollama，可选）                                    |
-| LLM 编排 | LangChain + LangGraph（ReAct Agent，16 个工具）                                                         |
+| LLM 编排 | LangChain + LangGraph（ReAct Agent，17 个工具）                                                         |
 | 向量化   | `bge-m3`（Ollama 本地嵌入）                                                                             |
 | 重排     | `bge-reranker-v2-m3`（本地 CrossEncoder）                                                               |
 | 向量库   | ChromaDB（嵌入式持久化，3 个 collection）                                                               |
-| 业务库   | SQLite + SQLAlchemy async（29 张表，仅支持 SQLite）                                                     |
+| 业务库   | SQLite + SQLAlchemy async（32 张表，仅支持 SQLite）                                                     |
 | 后端框架 | FastAPI + Uvicorn（Python 3.12+）                                                                       |
 | 认证     | JWT (HS256) + bcrypt                                                                                    |
 | 联网搜索 | 可插拔 Provider：博查／百度千帆／SearXNG／DeepSeek 官方 Search；DeepSeek Fetch 抓取正文（均不需要容器） |
-| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（15 个页面）                                                          |
+| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（16 个页面）                                                          |
 
 ---
 
@@ -103,6 +103,8 @@ npm ci && npm run dev
 | `student2` | `123456` | 学生   | 李四，大一，中国古代文学      |
 
 > `seed_data.py` 仅在数据库为空时插入数据；重复运行会提示“已有 N 本图书，跳过”。
+> **以上账号只用于本地演示。** 任何可被非本机访问的部署都必须先修改 `admin` 密码，
+> 并移除或禁用示例学生账号。
 
 ---
 
@@ -110,7 +112,7 @@ npm ci && npm run dev
 
 ### 智能对话
 
-- 自然语言图书检索、规章查询、借阅咨询与个性化荐书，共 16 个工具（见下文）。
+- 自然语言图书检索、规章查询、借阅咨询、热门/馆员推荐与个性化荐书，共 17 个工具（见下文）。
 - **SSE 流式通信**：前端使用原生 `fetch` 与 `AbortController`，支持精确中断。
 - **三个提问开关**（位于输入框内，与页头“设置”中的长期偏好分开）：
   - **深度思考**：本轮启用模型推理，命中另一张编译好的图；
@@ -145,6 +147,7 @@ npm ci && npm run dev
 | 14  | `space_utilization`           | 空间使用（高峰 / 区域 / 时段 / 研讨室）          |
 | 15  | `list_activities`             | 查询已发布的图书馆活动                           |
 | 16  | `search_latest_news`          | 检索已审核发布的官网资讯、通知与讲座             |
+| 17  | `get_popular_books`           | 热门榜与馆员推荐书单（读取同步快照）             |
 
 #### 虚拟馆员人格
 
@@ -169,17 +172,19 @@ npm ci && npm run dev
 
 ### 兴趣图谱与学习社群
 
-以偏好标签、借阅类目与历史检索词经 `bge-m3` 向量化后计算余弦相似度，产出学习伙伴撮合与可解释的社群聚类：每个社群锚定一个可命名主题，成员按到主题质心的相似度确定。附读者—兴趣二分图可视化。嵌入不可用时退化为标签重叠度，并在响应中标注。
+以偏好标签、借阅类目与历史检索词经 `bge-m3` 向量化后计算余弦相似度，产出学习伙伴撮合与可解释的社群聚类：每个社群锚定一个可命名主题，成员按到主题质心的相似度确定。管理员侧提供 ECharts 兴趣分析面板（主题热度、院系 × 主题热力图、读者—主题关系）；同好边按相似度从高到低限流，每人最多 3 条且默认隐藏，避免几十位读者被连成完全图。嵌入不可用时退化为标签重叠度，并在响应中标注。
 
 ### 特藏数字人文
 
 围绕闽南地方文献、红树学人档案与语言文化资料：
 
 - **独立表与独立 Chroma collection**，特藏检索不被通用 FAQ 文本稀释。
-- 同时提供**语义检索**与**结构化检索**。
-- **知识图谱**：`(主体, 关系, 客体)` 三元组，每条带 `source_span` 原文依据；重新抽取是**替换**而非追加。图谱约 40 万条边，单次响应上限 1000，因此提供按关系类型、聚焦学者/机构的自我网络、每页边数三档筛选。
-- **AI 虚拟策展**只能引用藏品清单内的 `item_id`，虚构条目会被丢弃。
-- 管理员在特藏页的“资源管理”中可增删改条目并重新抽取关系；编辑来源正文时旧关系一并清除。
+- 同时提供**语义检索**与**结构化检索**；页面按“特藏展厅 / 知识图谱 / 线上策展”组织，支持 `?tab=` 深链。
+- **首屏按需加载**：列表不返回正文，图谱渲染引擎只在打开图谱 tab 时加载；`graph/stats` 的聚合走 `item_id` 索引。
+- **知识图谱**：`(主体, 关系, 客体)` 三元组，每条带 `source_span` 原文依据；重新抽取是**替换**而非追加。图谱约 40 万条边，单次响应上限 1000，因此提供按关系类型、聚焦实体、聚焦关键词、每页边数三档筛选。
+- **实体对齐与关系融合**：简繁/敬称/人工别名统一到规范名，同一关系合并为一条边并保留全部出处；聚焦“陈嘉庚”会返回他在不同特藏资料中的关键词、类别与关系，不再按单条资料切碎。
+- **虚拟策展**支持“策展主题 + 策展说明”，生成包含章节、展项、标签、关联图谱节点与版式说明的草稿；只能引用候选清单内的 `item_id`，虚构条目会被丢弃。每档已发布展览有独立页面（`/special/exhibition/:id`），按章节呈现展项与官网、图书馆、维基数据等来源。管理员可发布、转草稿、归档与删除。
+- **红树学人档案**按可配置主题规则裁剪论文、归档低相关学人；先备份后写库，可回滚。管理员在特藏页的“档案管理”中可增删改条目、重新抽取关系、归档或恢复条目；新增/编辑走弹窗，列表支持逐行多选、全选本页与批量归档/恢复/删除。归档筛选提供“正常 / 已归档 / 全部”，归档行显示原因与日期并可查看原文、恢复；编辑来源正文时旧关系一并清除。
 
 ### AI 辅导与馆藏分析
 
@@ -242,7 +247,11 @@ npm ci && npm run dev
 
 - 多字段检索（书名 / 作者 / ISBN / 索书号 / 书目记录号）与物理位置查询。
 - **架位回退**：中文图书馆按索书号排架，无独立架位记录时显示“按索书号 X 排架”。
-- **OPAC 对接**：设 `BOOK_DATA_SOURCE=online` 后，图书查询实时路由到真实 OPAC。
+- **OPAC 对接**：设 `BOOK_DATA_SOURCE=online` 后，对话工具与图书检索页都实时查询真实 OPAC；
+  在线页隐藏本地分类、馆藏总数与“浏览全部馆藏”，详情展示 OPAC 复本状态。
+  真实接口与实测语义见 [OPAC_API.md](OPAC_API.md)。
+- **热门与馆员推荐**：后台定期同步 OPAC 热门榜与图书馆官网书单，检索首页可直接浏览；
+  对话中的 `get_popular_books` 读取同一份快照。抓取失败保留上次结果。
 - 管理员可增删改本地图书与规章制度。
 
 ### 知识库（管理员）
@@ -259,12 +268,13 @@ npm ci && npm run dev
 ### 管理仪表盘（管理员）
 
 - 概览统计、图书管理、用户管理（含重置密码）与借阅管理。
+- 索引管理：知识库 / 规章制度 / 特藏三类 Chroma 集合的状态图表、缺失与孤儿向量、指定索引重建、两种“先清空再重建”以及孤儿向量清理。重建任务在后台运行并显示进度。
 
 ---
 
 ## API 端点
 
-共 103 个端点，分布在 17 个路由模块中。
+共 125 个端点，分布在 18 个路由模块中。
 
 | 前缀                          | 端点数  | 认证                         | Admin        |
 | ----------------------------- | ------- | ---------------------------- | ------------ |
@@ -285,7 +295,7 @@ npm ci && npm run dev
 | `/api/v1/admin`               | 11      | 是                           | 是           |
 | `/api/v1/activities`          | 10      | 读需登录                     | 写需         |
 | `/api/v1/latest-news`         | 5       | 可选（游客）                 | 同步与编辑需 |
-| **合计**                      | **109** |                              |              |
+| **合计**                      | **103** |                              |              |
 
 Swagger 文档：`http://127.0.0.1:8000/docs`。逐端点清单见 [backend/README.md](backend/README.md)。
 
@@ -297,7 +307,7 @@ Swagger 文档：`http://127.0.0.1:8000/docs`。逐端点清单见 [backend/READ
 | ------ | ------------------------------------------------------------------------------ | ------------------------------------------------------ |
 | 游客   | 智能对话、图书检索、规章查询、最新消息、特藏数字人文、来源详情（6 页）         | 浏览与对话；不持久化                                   |
 | 学生   | 上述页面 + 借阅记录、长期记忆、学习社群、空间使用、活动中心、学者档案（12 页） | 查看、对话、个性化                                     |
-| 管理员 | 全部 15 个页面                                                                 | 全部操作（含知识库、规章、图书、用户、借阅、馆藏分析） |
+| 管理员 | 全部 16 个页面                                                                 | 全部操作（含知识库、规章、图书、用户、借阅、馆藏分析） |
 
 > 登录页不是独立路由：`/login` 跳转到 `/chat`，登录通过导航栏弹窗完成（`?login=1`）。
 
@@ -327,18 +337,20 @@ Swagger 文档：`http://127.0.0.1:8000/docs`。逐端点清单见 [backend/READ
 | `SECRET_KEY`                    | (自动生成)                                     | 留空时生成并保存到 `data/.secret_key`；生产必须显式设置   |
 | `DATABASE_URL`                  | 留空 → `<backend>/data/library.db`（绝对路径） | 仅支持 SQLite，其他方言启动即报错。不要手写成相对路径     |
 | `BOOK_DATA_SOURCE`              | `db`                                           | 图书数据源：`db` 本地库，`online` 真实 OPAC               |
-| `CATALOG_API_BASE`              | `http://catalog.xujc.com`                      | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                  |
+| `OPAC_BASE_URL`              | `http://catalog.xujc.com`                      | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                  |
+| `CATALOG_HIGHLIGHTS_SYNC_ENABLED` | `1` | 后台同步 OPAC 热门榜与官网书单快照 |
+| `CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS` | `6.0` | 热门/推荐快照刷新间隔（小时） |
 | `SEARCH_PROVIDER`               | `bocha`                                        | 联网搜索：`bocha`／`baidu`／`searxng`／`deepseek`／`none` |
 | `BOCHA_API_KEY`                 | (无)                                           | 博查搜索 Key（`SEARCH_PROVIDER=bocha` 时）                |
 | `BAIDU_API_KEY`                 | (无)                                           | 百度千帆 Key（`SEARCH_PROVIDER=baidu` 时）                |
 | `DEEPSEEK_SEARCH_API_KEY`       | (空 → 复用 `DEEPSEEK_API_KEY`)                 | DeepSeek Search / Fetch 独立 Key（可选）                  |
 | `DEEPSEEK_SEARCH_BASE_URL`      | (空 → 复用 `DEEPSEEK_BASE_URL`)                | 搜索 API 基址（可选）                                     |
 | `DEEPSEEK_SEARCH_NEED_CONTENT`  | `0`                                            | 1 = 搜索直接返回网页正文（更长、更慢）                    |
-| `DEEPSEEK_SEARCH_CONTENT_CHARS` | `1200`                                         | `need_content=1` 时每条结果的正文上限                     |
+| `DEEPSEEK_SEARCH_CONTENT_MAX_CHARS` | `1200`                                         | `need_content=1` 时每条结果的正文上限                     |
 | `DEEPSEEK_FETCH_ENABLED`        | `1`                                            | 0 = 关闭 `fetch_web_page`                                 |
-| `DEEPSEEK_FETCH_TIMEOUT`        | `20.0`                                         | Fetch 超时（秒）                                          |
+| `DEEPSEEK_FETCH_TIMEOUT_SECONDS`        | `20.0`                                         | Fetch 超时（秒）                                          |
 | `DEEPSEEK_FETCH_MAX_CHARS`      | `6000`                                         | 抓取正文注入模型的上限                                    |
-| `CORS_ORIGINS`                  | `http://localhost:5173,http://127.0.0.1:5173`  | 前端跨域来源                                              |
+| `CORS_ORIGINS`                  | `http://localhost:5173,http://127.0.0.1:5173`  | 前端跨域来源；写 `*` 会自动关闭 allow_credentials                                              |
 | `MAX_UPLOAD_SIZE_MB`            | `50`                                           | 上传大小上限                                              |
 
 联网搜索的四个 Provider 均为纯 HTTP 调用；未配置凭据时工具返回明确提示，不抛异常：
@@ -394,7 +406,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt
-.venv/Scripts/python.exe -m pytest -q                    # 776 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 961 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -404,7 +416,7 @@ cd backend
 cd frontend
 npm run build          # 生产构建
 npm run format:check   # Prettier
-npm run verify         # 模板绑定 / 图模型 / Cytoscape / 组件渲染守卫
+npm run verify         # 模板绑定 / 图模型 / 图谱状态与布局 / 组件渲染守卫
 ```
 
 > 本仓库没有 CI，以上守卫需在本地显式执行。改动文档中的任何计数后，先运行 `check_docs.py --fix`，再运行测试，不要手工搜索替换。
@@ -427,24 +439,24 @@ ai-library-ollama/
 │   │   ├── config.py            # 配置常量（env-driven）
 │   │   ├── lib_data.py          # lib-data/ 目录布局的唯一来源
 │   │   ├── database/            # session / models / chroma
-│   │   ├── routers/             # 17 个路由模块
-│   │   ├── services/            # 24 个服务模块
+│   │   ├── routers/             # 18 个路由模块
+│   │   ├── services/            # 30 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
-│   │   ├── tools/               # 16 个 LangChain @tool（+ common / registry）
-│   │   ├── schemas/             # 14 个 Pydantic v2 模块
+│   │   ├── tools/               # 17 个 LangChain @tool（+ common / registry）
+│   │   ├── schemas/             # 15 个 Pydantic v2 模块
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 38 个离线 pytest 模块
+│   ├── tests/                   # 53 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/
 │   ├── scripts/                 # 前端守卫（npm run verify）
 │   └── src/
-│       ├── views/               # 15 个页面
+│       ├── views/               # 16 个页面
 │       ├── components/          # layout / chat / common / knowledge / special
 │       ├── stores/              # 5 个 Pinia Store
-│       ├── api/                 # 16 个 API 模块
+│       ├── api/                 # 18 个 API 模块
 │       ├── composables/         # useSpeech（Web Speech API）
 │       └── router/              # 路由与守卫
 ├── lib-data/                    # 图书馆开放数据（gitignored，约 107 MB）

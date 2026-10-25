@@ -1,15 +1,18 @@
 <script setup>
 import { ref, watch, computed } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
+import ModalShell from '../common/ModalShell.vue'
+import { KNOWLEDGE_CATEGORIES } from '../../utils/knowledgeMeta'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
   uploading: { type: Boolean, default: false },
+  error: { type: String, default: '' },
 })
 const emit = defineEmits(['close', 'upload'])
 
 const file = ref(null)
-const category = ref('general')
+const category = ref(KNOWLEDGE_CATEGORIES[0])
 const refine = ref(true)
 // 整理用哪个模型由服务端 `REFINE_PROVIDER` 决定，此处只允许单次上传覆盖它。
 // DeepSeek 密钥保存在后端环境变量（DEEPSEEK_API_KEY）里，从不下发到浏览器。
@@ -18,7 +21,10 @@ const refineProvider = ref(localStorage.getItem('refine_provider') || '')
 watch(
   () => props.show,
   (val) => {
-    if (val) file.value = null
+    if (val) {
+      file.value = null
+      localError.value = ''
+    }
   },
 )
 
@@ -28,8 +34,28 @@ function saveProvider(val) {
   else localStorage.removeItem('refine_provider')
 }
 
+// 客户端先拦一道大小上限：等后端 400 再报，用户已经白传了一遍。
+const MAX_PDF_MB = 50
+const localError = ref('')
+
+function validateFile() {
+  if (file.value && file.value.size > MAX_PDF_MB * 1024 * 1024) {
+    localError.value = `文件超过 ${MAX_PDF_MB} MB 上限，请拆分后再上传`
+    file.value = null
+  }
+}
+
 function handleFileChange(e) {
-  file.value = e.target.files[0]
+  localError.value = ''
+  file.value = e.target.files[0] || null
+  // 先清空 value：同一个文件连选两次也要能触发 change（与 ChatInput 同一条规则）。
+  e.target.value = ''
+  validateFile()
+}
+
+function removeFile() {
+  file.value = null
+  localError.value = ''
 }
 
 function handleUpload() {
@@ -46,125 +72,118 @@ const fileSize = computed(() => {
 function onDrop(e) {
   const f = e.dataTransfer.files[0]
   if (f?.type === 'application/pdf' || f?.name?.toLowerCase().endsWith('.pdf')) {
+    localError.value = ''
     file.value = f
+    validateFile()
   }
 }
 </script>
 
 <template>
-  <teleport to="body">
-    <div v-if="show" class="modal-overlay" @click.self="!uploading && emit('close')">
-      <div class="modal-panel upload-panel">
-        <div class="panel-top">
-          <AppIcon name="upload-cloud" :size="28" class="panel-icon" />
-          <div>
-            <h2>上传 PDF 文档</h2>
-            <p class="panel-desc">支持 PDF 格式，最大 {{ 50 }} MB</p>
-          </div>
-        </div>
+  <ModalShell v-if="show" :show="true" title="上传 PDF 文档" max-width="560px" @close="emit('close')">
+    <div class="panel-top">
+      <AppIcon name="upload-cloud" :size="28" class="panel-icon" />
+      <p class="panel-desc">支持 PDF 格式，最大 50 MB</p>
+    </div>
 
-        <!-- 拖拽上传区 -->
-        <div class="drop-zone" :class="{ 'has-file': !!file }" @dragover.prevent @drop.prevent="onDrop">
-          <input type="file" accept=".pdf" @change="handleFileChange" />
-          <template v-if="!file">
-            <AppIcon name="file-text" :size="40" class="drop-icon" />
-            <p class="drop-text">拖拽 PDF 到此处，或<span class="drop-link">点击选择文件</span></p>
-          </template>
-          <div v-else class="file-card">
-            <AppIcon name="file-text" :size="24" class="file-card-icon" />
-            <div class="file-card-info">
-              <span class="file-card-name">{{ file.name }}</span>
-              <span class="file-card-size">{{ fileSize }}</span>
-            </div>
-            <button
-              class="btn btn-ghost file-card-remove"
-              type="button"
-              title="移除"
-              aria-label="移除附件"
-              @click.stop="file = null"
-            >
-              <AppIcon name="x" :size="14" />
-            </button>
-          </div>
+    <!-- 拖拽上传区 -->
+    <div class="drop-zone" :class="{ 'has-file': !!file }" @dragover.prevent @drop.prevent="onDrop">
+      <input v-if="!file" type="file" accept=".pdf" @change="handleFileChange" />
+      <template v-if="!file">
+        <AppIcon name="file-text" :size="40" class="drop-icon" />
+        <p class="drop-text">拖拽 PDF 到此处，或<span class="drop-link">点击选择文件</span></p>
+      </template>
+      <div v-else class="file-card">
+        <AppIcon name="file-text" :size="24" class="file-card-icon" />
+        <div class="file-card-info">
+          <span class="file-card-name">{{ file.name }}</span>
+          <span class="file-card-size">{{ fileSize }}</span>
         </div>
-
-        <!-- 分类与处理方式 -->
-        <div class="options-row">
-          <div class="option">
-            <label class="option-label">分类</label>
-            <select v-model="category" class="form-select">
-              <option value="general">通用</option>
-              <option value="faq">常见问答</option>
-              <option value="regulation">规章制度</option>
-            </select>
-          </div>
-          <div class="option">
-            <label class="option-label">处理方式</label>
-            <label class="toggle-row" :class="{ active: refine }">
-              <input type="checkbox" v-model="refine" />
-              <span class="toggle-track">
-                <span class="toggle-thumb"></span>
-              </span>
-              <span class="toggle-text">AI 智能整理</span>
-            </label>
-          </div>
-        </div>
-
-        <div v-if="refine" class="refine-config">
-          <div class="provider-row">
-            <label class="provider-option" :class="{ active: refineProvider === '' }">
-              <input type="radio" value="" :checked="refineProvider === ''" @change="saveProvider('')" />
-              <span>跟随服务器配置</span>
-            </label>
-            <label class="provider-option" :class="{ active: refineProvider === 'deepseek' }">
-              <input
-                type="radio"
-                value="deepseek"
-                :checked="refineProvider === 'deepseek'"
-                @change="saveProvider('deepseek')"
-              />
-              <span>DeepSeek API</span>
-            </label>
-            <label class="provider-option" :class="{ active: refineProvider === 'ollama' }">
-              <input
-                type="radio"
-                value="ollama"
-                :checked="refineProvider === 'ollama'"
-                @change="saveProvider('ollama')"
-              />
-              <span>Ollama 本地</span>
-            </label>
-          </div>
-          <div class="refine-hint">
-            <AppIcon name="bot" :size="14" />
-            <span v-if="refineProvider === 'deepseek'">
-              DeepSeek 云端模型处理，效果更佳；密钥由后端环境变量 DEEPSEEK_API_KEY 提供
-            </span>
-            <span v-else-if="refineProvider === 'ollama'">
-              本地 LLM 自动修正 OCR 乱码、合并断行、还原段落结构；大文档会超出本地模型上下文
-            </span>
-            <span v-else> 使用后端 REFINE_PROVIDER 设置（默认 DeepSeek）；无需在此填写密钥 </span>
-          </div>
-        </div>
-
-        <!-- 操作按钮 -->
-        <div class="actions-row">
-          <button class="btn btn-secondary" :disabled="uploading" @click="emit('close')">取消</button>
-          <button class="btn btn-primary upload-btn" :disabled="!file || uploading" @click="handleUpload">
-            <AppIcon v-if="uploading" name="loader" :size="16" />
-            {{ uploading ? '处理中...' : '开始上传' }}
-          </button>
-        </div>
+        <button
+          class="btn btn-ghost file-card-remove"
+          type="button"
+          title="移除"
+          aria-label="移除附件"
+          @click.stop="removeFile"
+        >
+          <AppIcon name="x" :size="14" />
+        </button>
       </div>
     </div>
-  </teleport>
+
+    <!-- 分类与处理方式 -->
+    <div class="options-row">
+      <div class="option">
+        <label for="pdf-category" class="option-label">分类</label>
+        <select id="pdf-category" v-model="category" class="form-select">
+          <option v-for="c in KNOWLEDGE_CATEGORIES" :key="c" :value="c">{{ c }}</option>
+        </select>
+      </div>
+      <div class="option">
+        <label class="option-label">处理方式</label>
+        <label class="toggle-row" :class="{ active: refine }">
+          <input type="checkbox" v-model="refine" />
+          <span class="toggle-track">
+            <span class="toggle-thumb"></span>
+          </span>
+          <span class="toggle-text">自动整理</span>
+        </label>
+      </div>
+    </div>
+
+    <div v-if="refine" class="refine-config">
+      <div class="provider-row">
+        <label class="provider-option" :class="{ active: refineProvider === '' }">
+          <input type="radio" value="" :checked="refineProvider === ''" @change="saveProvider('')" />
+          <span>服务器默认</span>
+        </label>
+        <label class="provider-option" :class="{ active: refineProvider === 'deepseek' }">
+          <input
+            type="radio"
+            value="deepseek"
+            :checked="refineProvider === 'deepseek'"
+            @change="saveProvider('deepseek')"
+          />
+          <span>DeepSeek API</span>
+        </label>
+        <label class="provider-option" :class="{ active: refineProvider === 'ollama' }">
+          <input
+            type="radio"
+            value="ollama"
+            :checked="refineProvider === 'ollama'"
+            @change="saveProvider('ollama')"
+          />
+          <span>本地处理</span>
+        </label>
+      </div>
+      <div class="refine-hint">
+        <AppIcon name="bot" :size="14" />
+        <span v-if="refineProvider === 'deepseek'"> 服务端自动整理，适合长文档；密钥由后端配置 </span>
+        <span v-else-if="refineProvider === 'ollama'">
+          本地处理，可修正 OCR 乱码、合并断行、还原段落结构；大文档可能超出上下文长度
+        </span>
+        <span v-else> 使用服务器默认整理方式，无需填写密钥 </span>
+      </div>
+    </div>
+
+    <p v-if="localError || error" class="notice-banner error" role="alert">
+      <span class="banner-text">
+        <AppIcon name="info" :size="16" />
+        <span>{{ localError || error }}</span>
+      </span>
+    </p>
+
+    <template #footer>
+      <button class="btn btn-secondary" :disabled="uploading" @click="emit('close')">取消</button>
+      <button class="btn btn-primary upload-btn" :disabled="!file || uploading" @click="handleUpload">
+        <AppIcon v-if="uploading" name="loader" :size="16" />
+        {{ uploading ? '处理中...' : '开始上传' }}
+      </button>
+    </template>
+  </ModalShell>
 </template>
 
 <style scoped>
-.upload-panel {
-  max-width: 520px;
-}
-
 .panel-top {
   display: flex;
   align-items: flex-start;
@@ -173,7 +192,7 @@ function onDrop(e) {
 }
 
 .panel-icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -204,13 +223,13 @@ function onDrop(e) {
 }
 
 .drop-zone:hover {
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-text);
   background: var(--color-primary-light);
 }
 
 .drop-zone.has-file {
   border-style: solid;
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-text);
   background: var(--color-primary-light);
   padding: var(--space-3) var(--space-4);
 }
@@ -233,7 +252,7 @@ function onDrop(e) {
 }
 
 .drop-link {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: 500;
 }
 
@@ -245,7 +264,7 @@ function onDrop(e) {
 }
 
 .file-card-icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   flex-shrink: 0;
 }
 
@@ -310,8 +329,18 @@ function onDrop(e) {
   user-select: none;
 }
 
+/* 透明而不是 display:none：隐藏输入仍要能接收键盘焦点。 */
 .toggle-row input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.toggle-row:focus-within .toggle-track {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .toggle-track {
@@ -325,7 +354,7 @@ function onDrop(e) {
 }
 
 .toggle-row.active .toggle-track {
-  background: var(--color-primary);
+  background: var(--color-primary-strong);
 }
 
 .toggle-thumb {
@@ -378,13 +407,22 @@ function onDrop(e) {
 }
 
 .provider-option.active {
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-text);
   background: var(--color-primary-light);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .provider-option input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.provider-option:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .refine-hint {
@@ -400,14 +438,6 @@ function onDrop(e) {
 }
 
 /* 操作按钮 */
-.actions-row {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-border);
-}
-
 .upload-btn {
   display: flex;
   align-items: center;
@@ -416,7 +446,7 @@ function onDrop(e) {
   justify-content: center;
 }
 
-@media (max-width: 540px) {
+@media (max-width: 560px) {
   .options-row {
     flex-direction: column;
   }

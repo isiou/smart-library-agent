@@ -466,6 +466,14 @@ async def import_scholars(
                         known.add(key)
                         stats.created += 1
                     else:
+                        # 内容变了，旧向量就不再代表这条记录。即使本轮不 embed，
+                        # 也必须把标记打回 false，否则 reindex(force=False) 会跳过它，
+                        # 语义检索会一直返回上一次导入的摘要。
+                        content_changed = any(
+                            getattr(item, field_name, None) != value for field_name, value in payload.items()
+                        )
+                        if content_changed:
+                            item.is_vectorized = False
                         for field_name, value in payload.items():
                             setattr(item, field_name, value)
                         stats.updated += 1

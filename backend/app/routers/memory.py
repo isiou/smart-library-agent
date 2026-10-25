@@ -9,6 +9,7 @@ from app.database.models import (
     BorrowingRecord,
     RecommendationRecord,
     User,
+    UserMemoryEntry,
     UserPreferenceTag,
 )
 from app.database.session import get_session
@@ -67,6 +68,12 @@ async def get_profile(
         for r in rec_result.scalars().all()
     ]
 
+    memory_count = (
+        await session.execute(
+            select(func.count(UserMemoryEntry.id)).where(UserMemoryEntry.user_id == current_user.id)
+        )
+    ).scalar() or 0
+
     return ProfileResponse(
         user_id=current_user.id,
         username=current_user.username,
@@ -78,6 +85,7 @@ async def get_profile(
         tags=tags,
         borrowing_categories=borrowing_categories,
         recent_recommendations=recent_recommendations,
+        memory_count=memory_count,
     )
 
 

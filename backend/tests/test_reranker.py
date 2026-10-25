@@ -92,7 +92,7 @@ class TestCooldown:
 
         monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: fake_load()))
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.0)
-        monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN", 60.0)
+        monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN_SECONDS", 60.0)
 
         for _ in range(5):
             RerankerService.rerank_with_indices("q", ["a"], 1)
@@ -104,7 +104,7 @@ class TestCooldown:
         starts = []
         monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: starts.append(1)))
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.0)
-        monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN", 0.0)  # 不设冷却期
+        monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN_SECONDS", 0.0)  # 不设冷却期
 
         for _ in range(3):
             RerankerService.rerank_with_indices("q", ["a"], 1)

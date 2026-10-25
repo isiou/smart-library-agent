@@ -9,7 +9,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,16 +23,27 @@ from app.database.models import (
 )
 from app.database.session import get_session
 from app.schemas.admin import (
+    BookAdminListResponse,
     BookAdminResponse,
     BookCreate,
     BookUpdate,
+    BorrowingAdminListResponse,
     BorrowingAdminResponse,
+    IndexCleanResult,
+    IndexJobOut,
+    IndexRebuildAllRequest,
+    IndexStatusResponse,
     ResetPasswordRequest,
+    UserAdminListResponse,
     UserAdminResponse,
     UserCreate,
     UserUpdate,
 )
+from app.schemas.catalog import CatalogHighlightSyncResult
+from app.services import index_admin_service as index_admin
+from app.services.catalog_highlight_service import sync_all
 from app.utils.auth import get_password_hash, require_admin
+from app.utils.sql import escape_like
 
 
 logger = logging.getLogger(__name__)
@@ -66,21 +77,116 @@ async def get_stats(session: AsyncSession = Depends(get_session), _admin=Depends
     }
 
 
+# 索引管理
+
+
+@router.get("/indexes/status", response_model=IndexStatusResponse)
+async def index_status(
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """三类向量集合的统一状态：SQL 标记、Chroma 实存、孤儿与缺失。"""
+    return await index_admin.collect_status(session)
+
+
+@router.post("/indexes/rebuild-all", response_model=IndexJobOut)
+async def rebuild_all_indexes(
+    body: IndexRebuildAllRequest,
+    _admin=Depends(require_admin),
+):
+    """先清空目标集合，再在后台重建；`include_special` 决定是否清空特藏。"""
+    if body.confirm != "REBUILD_ALL_INDEXES":
+        raise HTTPException(status_code=422, detail="缺少重建全部索引的确认标记")
+    keys = [index_admin.KNOWLEDGE, index_admin.REGULATIONS]
+    if body.include_special:
+        keys.append(index_admin.SPECIAL)
+    try:
+        return index_admin.start_rebuild(keys, purge=True)
+    except index_admin.IndexJobBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/indexes/{collection}/rebuild", response_model=IndexJobOut)
+async def rebuild_index(
+    collection: str,
+    _admin=Depends(require_admin),
+):
+    """逐条安全替换一个集合的索引，不清空集合；特藏包含归档条目。"""
+    try:
+        return index_admin.start_rebuild([collection], purge=False)
+    except index_admin.IndexJobBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/indexes/jobs/{job_id}", response_model=IndexJobOut)
+async def index_job(
+    job_id: str,
+    _admin=Depends(require_admin),
+):
+    """轮询后台索引任务的进度。"""
+    job = index_admin.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="索引任务不存在或已过期")
+    return job
+
+
+@router.post("/indexes/clean-orphans", response_model=IndexCleanResult)
+async def clean_orphan_vectors(
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """删除数据库里已不存在的条目对应的向量；归档特藏不算孤儿。"""
+    try:
+        return await index_admin.clean_orphan_vectors(session)
+    except index_admin.IndexJobBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+# 热门与推荐快照
+
+
+@router.post(
+    "/catalog/highlights/refresh",
+    response_model=list[CatalogHighlightSyncResult],
+)
+async def refresh_catalog_highlights(
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """立即重新抓取 OPAC 热门榜与图书馆官网书单；单组失败会保留旧快照。"""
+    return await sync_all(session)
+
+
 # 图书管理
 
 
-@router.get("/books", response_model=list[BookAdminResponse])
+@router.get("/books", response_model=BookAdminListResponse)
 async def list_books(
+    q: str = Query(default="", description="书名、作者、ISBN、索书号或书目记录号"),
     page: int = Query(default=1, ge=1),
     size: int = Query(default=50, ge=1, le=200),
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
     """图书分页列表（按 id 倒序，最新在前）。需管理员；只读。"""
-    result = await session.execute(
-        select(Book).order_by(Book.id.desc()).offset((page - 1) * size).limit(size)
-    )
-    return result.scalars().all()
+    query = select(Book)
+    count_query = select(func.count(Book.id))
+    if q.strip():
+        pattern = f"%{escape_like(q.strip())}%"
+        condition = or_(
+            Book.title.like(pattern, escape="\\"),
+            Book.author.like(pattern, escape="\\"),
+            Book.isbn.like(pattern, escape="\\"),
+            Book.call_no.like(pattern, escape="\\"),
+            Book.marc_no.like(pattern, escape="\\"),
+        )
+        query = query.where(condition)
+        count_query = count_query.where(condition)
+    total = (await session.execute(count_query)).scalar() or 0
+    result = await session.execute(query.order_by(Book.id.desc()).offset((page - 1) * size).limit(size))
+    return BookAdminListResponse(items=list(result.scalars().all()), total=total, page=page, size=size)
 
 
 @router.post("/books", response_model=BookAdminResponse, status_code=201)
@@ -158,16 +264,19 @@ async def delete_book(
 # 用户管理
 
 
-@router.get("/users", response_model=list[UserAdminResponse])
+@router.get("/users", response_model=UserAdminListResponse)
 async def list_users(
     page: int = Query(default=1, ge=1),
     size: int = Query(default=50, ge=1, le=200),
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """用户分页列表（按 id 升序）。需管理员；只读，不返回密码哈希。"""
-    result = await session.execute(select(User).order_by(User.id).offset((page - 1) * size).limit(size))
-    return result.scalars().all()
+    """用户分页列表（按 id 倒序，新建用户在前）。需管理员；只读，不返回密码哈希。"""
+    total = (await session.execute(select(func.count(User.id)))).scalar() or 0
+    result = await session.execute(
+        select(User).order_by(User.id.desc()).offset((page - 1) * size).limit(size)
+    )
+    return UserAdminListResponse(items=list(result.scalars().all()), total=total, page=page, size=size)
 
 
 @router.post("/users", response_model=UserAdminResponse, status_code=201)
@@ -219,6 +328,12 @@ async def update_user(
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    if user.role == "admin" and body.role is not None and body.role != "admin":
+        admins = (
+            await session.execute(select(func.count(User.id)).where(User.role == "admin"))
+        ).scalar() or 0
+        if admins <= 1:
+            raise HTTPException(status_code=400, detail="不能降级最后一个管理员")
     for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
         setattr(user, k, v)
     await session.commit()
@@ -250,7 +365,7 @@ async def reset_user_password(
 # 借阅管理
 
 
-@router.get("/borrowing", response_model=list[BorrowingAdminResponse])
+@router.get("/borrowing", response_model=BorrowingAdminListResponse)
 async def list_borrowing(
     page: int = Query(default=1, ge=1),
     size: int = Query(default=50, ge=1, le=200),
@@ -258,6 +373,7 @@ async def list_borrowing(
     _admin=Depends(require_admin),
 ):
     """借阅记录分页列表（按借出时间倒序），带书名与借阅人姓名。需管理员；只读。"""
+    total = (await session.execute(select(func.count(BorrowingRecord.id)))).scalar() or 0
     result = await session.execute(
         select(
             BorrowingRecord.id,
@@ -275,18 +391,23 @@ async def list_borrowing(
         .limit(size)
     )
     rows = result.all()
-    return [
-        BorrowingAdminResponse(
-            id=row.id,
-            user_name=row.user_name,
-            book_title=row.book_title,
-            borrowed_at=row.borrowed_at,
-            due_date=row.due_date.isoformat(),
-            returned_at=row.returned_at,
-            status=row.status,
-        )
-        for row in rows
-    ]
+    return BorrowingAdminListResponse(
+        items=[
+            BorrowingAdminResponse(
+                id=row.id,
+                user_name=row.user_name,
+                book_title=row.book_title,
+                borrowed_at=row.borrowed_at,
+                due_date=row.due_date.isoformat(),
+                returned_at=row.returned_at,
+                status=row.status,
+            )
+            for row in rows
+        ],
+        total=total,
+        page=page,
+        size=size,
+    )
 
 
 @router.post("/borrowing/{record_id}/return")

@@ -35,7 +35,7 @@ from app.schemas.space import (
     SpaceThresholdsOut,
 )
 from app.services import space_service as svc
-from app.utils.auth import get_current_user, require_admin
+from app.utils.auth import get_current_user, is_admin, require_admin
 
 
 logger = logging.getLogger(__name__)
@@ -106,7 +106,7 @@ async def space_insights(
     一个查询参数不该让任意登录用户发起昂贵计算。
     要真正更新快照请用 `POST /space/refresh`。
     """
-    if refresh and getattr(_user, "role", None) != "admin":
+    if refresh and not is_admin(_user):
         raise HTTPException(
             status_code=403,
             detail="重算空间洞察需要管理员权限；读取快照不需要。",

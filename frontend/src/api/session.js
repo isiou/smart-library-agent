@@ -21,12 +21,24 @@ export async function handleUnauthorized() {
   }
 
   try {
+    // 401 时 ChatView 可能没挂载（用户在别的页面过期）；它的登录 watcher 不会触发，
+    // 旧会话与缓存消息会留在 Pinia 里。这里主动清掉，避免跳回 /chat 后先渲染上一位用户的内容。
+    const { useChatStore } = await import('../stores/chat')
+    useChatStore().clearLocalSessions()
+  } catch {
+    // store 尚未就绪或没有活跃 Pinia。
+  }
+
+  try {
     const { default: router } = await import('../router')
     // `?login=1` 才是真正拉起登录框的入口；裸 `/login` 只是跳回 /chat，用户看不到任何东西。
-    if (router.currentRoute.value.path !== '/chat') {
-      await router.push({ path: '/chat', query: { login: '1' } })
+    const current = router.currentRoute.value
+    const query = { login: '1' }
+    if (current.path !== '/chat') query.redirect = current.fullPath
+    if (current.path !== '/chat') {
+      await router.push({ path: '/chat', query })
     } else {
-      await router.replace({ path: '/chat', query: { login: '1' } })
+      await router.replace({ path: '/chat', query })
     }
   } catch {
     // 路由不可用 —— 下一次导航本来也还是未登录状态。

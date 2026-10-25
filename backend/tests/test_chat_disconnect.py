@@ -103,3 +103,128 @@ async def test_disconnect_still_persists_answer_and_title(monkeypatch):
     assert "[响应中断]" in stored_content
     assert "不该出现" not in stored_content
     assert stored_title == "借阅规则咨询"
+
+
+async def test_anyio_cancellation_still_persists_answer_and_title(monkeypatch):
+    """真实断开走 anyio 取消，而不是 `aclose()`。
+
+    Starlette 在客户端断开时用 anyio 的取消作用域取消流任务，并在每个 await 上
+    重复投递 CancelledError。只测 `aclose()` 会得到虚假的安全感 —— 那一条走的是
+    GeneratorExit，取消作用域根本不会介入；旧实现（`asyncio.shield` + 再等待）
+    在真实取消下会连收口任务一起被杀掉，回答与标题照样丢失。
+    """
+    import anyio
+
+    session_id = uuid.uuid4().hex
+    started = asyncio.Event()
+
+    async def fake_run_stream(messages, **kwargs):
+        yield {"type": "reasoning", "data": {"text": "先想想这个问题"}}
+        yield {"type": "token", "data": {"text": "取消前的回答"}}
+        started.set()
+        await asyncio.sleep(30)
+
+    async def fake_title(content: str) -> str:
+        return "取消场景标题"
+
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+    monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
+
+    async with async_session() as session:
+        user_id = (await session.execute(select(User.id).where(User.username == "student1"))).scalar_one()
+        session.add(ChatSession(id=session_id, user_id=user_id, title=None))
+        await session.commit()
+        user = (await session.execute(select(User).where(User.id == user_id))).scalar_one()
+        body = MessageRequest(session_id=session_id, content="取消测试")
+
+        try:
+            response = await chat_router.send_message(
+                request=_Peer(), body=body, db=session, current_user=user
+            )
+
+            async def consume():
+                async for _frame in response.body_iterator:
+                    pass
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(consume)
+                await asyncio.wait_for(started.wait(), 10)
+                # 让生成器停在下一个 await（内层流的 sleep）上，再取消整个作用域
+                await asyncio.sleep(0.05)
+                tg.cancel_scope.cancel()
+
+            rows = (
+                (
+                    await session.execute(
+                        select(ChatMessage)
+                        .where(ChatMessage.session_id == session_id)
+                        .order_by(ChatMessage.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            settled = (
+                await session.execute(select(ChatSession).where(ChatSession.id == session_id))
+            ).scalar_one()
+            stored = next((message.content for message in rows if message.role == "assistant"), None)
+            stored_reasoning_seconds = next(
+                (message.reasoning_seconds for message in rows if message.role == "assistant"), None
+            )
+            stored_title = settled.title
+        finally:
+            await _cleanup(session, session_id)
+
+    assert stored is not None, "anyio 取消路径没有落库，真实断开时回答仍会丢失"
+    assert "取消前的回答" in stored
+    assert "[响应中断]" in stored
+    # 断开发生在「思考结束」事件之前：服务端用首个思考分片补算时长
+    assert stored_reasoning_seconds == 1
+    assert stored_title == "取消场景标题"
+
+
+async def test_empty_completion_does_not_persist_a_blank_message(monkeypatch):
+    """模型零 token 正常结束时，不写一条空的助手消息。
+
+    空气泡在刷新后还会再出现一次（它来自库里的行），用户看到的就是一条什么都没有的回答。
+    标题仍然要收口 —— 那一轮确实发生了。
+    """
+    session_id = uuid.uuid4().hex
+
+    async def fake_run_stream(messages, **kwargs):
+        yield {"type": "done", "data": {"reasoning_seconds": None}}
+
+    async def fake_title(content: str) -> str:
+        return "空回答会话"
+
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+    monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
+
+    async with async_session() as session:
+        user_id = (await session.execute(select(User.id).where(User.username == "student1"))).scalar_one()
+        session.add(ChatSession(id=session_id, user_id=user_id, title=None))
+        await session.commit()
+        user = (await session.execute(select(User).where(User.id == user_id))).scalar_one()
+        body = MessageRequest(session_id=session_id, content="零 token 测试")
+
+        try:
+            response = await chat_router.send_message(
+                request=_Peer(), body=body, db=session, current_user=user
+            )
+            frames = [frame async for frame in response.body_iterator]
+            roles = (
+                (await session.execute(select(ChatMessage.role).where(ChatMessage.session_id == session_id)))
+                .scalars()
+                .all()
+            )
+            settled_title = (
+                (await session.execute(select(ChatSession).where(ChatSession.id == session_id)))
+                .scalar_one()
+                .title
+            )
+        finally:
+            await _cleanup(session, session_id)
+
+    assert "assistant" not in roles, f"零产出仍然落库了：{roles}"
+    assert "event: done" in "".join(frames)
+    assert settled_title == "空回答会话"

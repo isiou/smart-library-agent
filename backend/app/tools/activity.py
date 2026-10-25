@@ -63,10 +63,12 @@ def _format(activity, now: datetime) -> str:
 
 @tool
 async def list_activities(when: str = "upcoming", keyword: str = "", limit: int = 5) -> str:
-    """用途：查询已发布的图书馆讲座、展览、读书会、培训和竞赛。
-    适用场景：用户询问活动中心里的近期、正在进行或往期活动及报名信息时调用。
-    参数：when 为 upcoming（即将开始，默认）、ongoing（进行中）、past（往期）或 all；keyword 可选筛选词；limit 为返回条数，最多 10。
-    边界：只返回已发布活动；报名方式以工具返回内容为准，不得推测。官网新闻、通知公告与官网讲座预告请用 search_latest_news。
+    """用途：查询活动中心已发布的讲座、展览、读书会、培训与竞赛。
+    适用：用户询问活动中心的活动、报名方式或往期活动。
+    不适用：官网新闻、通知公告与官网讲座预告用 search_latest_news。
+    参数：when 取 upcoming（默认）、ongoing、past 或 all；keyword 可选筛选词；limit 最多 10。
+    返回：活动标题、时间、地点、主办与报名信息（以工具返回为准）；只含已发布活动。
+    边界：查不到不代表不存在（草稿尚未发布）；不要补充未发布内容或编造报名链接。
     """
     limit = max(1, min(int(limit or 5), _MAX_ROWS))
     when = (when or "upcoming").strip().lower()

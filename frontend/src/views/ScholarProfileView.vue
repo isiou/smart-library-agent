@@ -1,18 +1,10 @@
 <script setup>
 /**
- * 学者档案页。
+ * 学人档案页。
  *
- * 为什么是独立页面而不是抽展
- *
- * 抽展宽度有限，而一位学者的档案里有三样彼此独立的东西要看：
- * 论文列表（几十到上百篇）、关系与依据（可溯源）、同机构的其他学人（延伸阅读）。
- * 挤在一条窄栏里只能上下堆叠，读起来很累。独立页面还带来两个实际好处：
- * 可以收藏、可以把链接发给别人。
- *
- * 论文是解析出来的，不是 AI 写的
- *
- * 学人档案的正文每行就是一篇论文（`题名 | 期刊 | 年份`），由后端确定性解析。
- * 页面只做展示与筛选 —— 不在这里重新解析，否则格式一变就有两处会错。
+ * 特藏展厅的延伸页面，不套应用侧栏：与 `/special`、线上展览共用同一套
+ * 暖纸底色、深色门厅与衬线标题。档案里的论文、关系与同机构学人都来自
+ * 开放数据导入，`content` 每行就是一篇论文，由后端确定性解析。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { extractErrorMessage } from '../api/client'
@@ -21,6 +13,7 @@ import { useRoute, useRouter } from 'vue-router'
 import * as api from '../api/specialCollection'
 import AppIcon from '../components/common/AppIcon.vue'
 import { evidenceOf } from '../utils/tripleEvidence.js'
+import { safeExternalUrl } from '../utils/url'
 
 const route = useRoute()
 const router = useRouter()
@@ -34,25 +27,37 @@ const yearFilter = ref('')
 const visiblePapers = ref(30)
 const showAllRelations = ref(false)
 
+let loadSeq = 0
+
 async function load(id) {
   if (!id) return
+  const ticket = ++loadSeq
   loading.value = true
   error.value = ''
   try {
-    profile.value = await api.getScholarProfile(id)
+    const data = await api.getScholarProfile(id)
+    if (ticket !== loadSeq) return
+    profile.value = data
     visiblePapers.value = 30
     paperQuery.value = ''
     yearFilter.value = ''
+    showAllRelations.value = false
+    // 同机构学人可能在页面底部点击；换人后必须回到档案开头。
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0 })
   } catch (e) {
-    error.value = extractErrorMessage(e, '加载档案失败')
-    profile.value = null
+    if (ticket === loadSeq) {
+      error.value = extractErrorMessage(e, '加载档案失败')
+      profile.value = null
+    }
   } finally {
-    loading.value = false
+    if (ticket === loadSeq) loading.value = false
   }
 }
 
 onMounted(() => load(route.params.id))
 watch(() => route.params.id, load)
+
+const sourceUrl = computed(() => safeExternalUrl(profile.value?.source_url))
 
 /** 论文很多，本地筛选即可 —— 一位学者最多几百篇，不值得再打一次端点。 */
 const filteredPapers = computed(() => {
@@ -76,6 +81,24 @@ const yearBars = computed(() => {
   return sorted.map((d) => ({ ...d, height: Math.max((d.count / max) * 100, 4) }))
 })
 
+const VISIBLE_RELATIONS = 10
+
+/** 同一谓词合并成一组：一份档案里往往有十几条「发表」，平铺后很难扫。 */
+const visibleRelations = computed(() => {
+  const rows = profile.value?.relations || []
+  return rows.slice(0, showAllRelations.value ? rows.length : VISIBLE_RELATIONS)
+})
+
+const groupedRelations = computed(() => {
+  const groups = new Map()
+  for (const relation of visibleRelations.value) {
+    const predicate = relation.predicate || '关联'
+    if (!groups.has(predicate)) groups.set(predicate, [])
+    groups.get(predicate).push(relation)
+  }
+  return Array.from(groups, ([predicate, rows]) => ({ predicate, rows }))
+})
+
 function pickYear(year) {
   yearFilter.value = yearFilter.value === year ? '' : year
   visiblePapers.value = 30
@@ -85,377 +108,815 @@ function openScholar(itemId) {
   router.push({ name: 'scholar-profile', params: { id: itemId } })
 }
 
-function backToSpecial() {
-  router.push({ name: 'special' })
+/**
+ * 返回上一页：从展览、展厅抽屉或上一位学人进入时回到来源语境，
+ * 而不是固定落到特藏首页；直链/刷新进入（无历史）才退回特藏展厅。
+ */
+function goBack() {
+  if (typeof window !== 'undefined' && window.history.state?.back) {
+    router.back()
+    return
+  }
+  router.push({ name: 'special', query: { tab: 'items' } })
 }
 
-const VISIBLE_RELATIONS = 10
+function backToLibrary() {
+  router.push({ name: 'chat' })
+}
+
+/** 回到展厅里看这条档案的著录信息与关系依据。 */
+function openItem() {
+  const id = profile.value?.item_id || Number(route.params.id)
+  if (id) router.push({ name: 'special', query: { tab: 'items', item: String(id) } })
+}
+
+function openGraph(name, mode = 'subject') {
+  const value = String(name || '').trim()
+  if (value) router.push({ name: 'special', query: { tab: 'graph', [mode]: value } })
+}
 </script>
 
 <template>
-  <div class="profile-view">
-    <header class="page-head">
-      <button class="btn btn-secondary btn-sm" @click="backToSpecial">
-        <AppIcon name="arrow-left" :size="13" /> 返回特藏
+  <div class="scholar-page">
+    <header class="sch-top">
+      <button class="btn btn-secondary btn-sm" type="button" @click="goBack">
+        <AppIcon name="arrow-left" :size="13" /> 返回
       </button>
-      <h1>
-        <AppIcon name="user" :size="22" />
-        {{ profile?.title || '学者档案' }}
-      </h1>
-      <p v-if="profile" class="sub">
-        {{ profile.paper_count }} 篇论文
-        <template v-if="profile.year_min">· {{ profile.year_min }}–{{ profile.year_max }}</template>
-        <template v-if="profile.orgs.length">
-          ·
-          {{
-            profile.orgs
-              .map((o) => o.name)
-              .slice(0, 3)
-              .join('、')
-          }}
-        </template>
-      </p>
+      <div class="sch-top-actions">
+        <button class="sch-top-link" type="button" @click="openItem">在展厅中查看</button>
+        <button class="sch-top-link" type="button" @click="backToLibrary">返回图书馆</button>
+      </div>
     </header>
 
-    <p v-if="error" class="alert">{{ error }}</p>
-    <p v-else-if="loading" class="muted pad">加载中…</p>
+    <p v-if="error" class="sch-error">
+      {{ error }}
+      <button class="sch-error-link" type="button" @click="openItem">在特藏展厅中查看该条目</button>
+    </p>
+    <p v-else-if="loading" class="sch-loading">正在载入学人档案…</p>
 
     <template v-else-if="profile">
-      <!-- 年份分布：学者活跃期一眼可见 -->
-      <section v-if="yearBars.length" class="panel">
-        <h3>发表年份分布</h3>
-        <div class="year-chart">
-          <button
-            v-for="bar in yearBars"
-            :key="bar.name"
-            class="year-bar"
-            :class="{ active: yearFilter === bar.name }"
-            :title="`${bar.name} 年 ${bar.count} 篇（点击筛选）`"
-            @click="pickYear(bar.name)"
-          >
-            <span class="bar-fill" :style="{ height: `${bar.height}%` }"></span>
-            <span class="bar-label">{{ bar.name }}</span>
-          </button>
+      <section class="sch-hero">
+        <div class="sch-hero-inner">
+          <p class="sch-kicker">特藏数字人文 · 红树学人档案</p>
+          <h1>{{ profile.title }}</h1>
+          <p v-if="profile.description" class="sch-statement">{{ profile.description }}</p>
+          <p class="sch-meta">
+            <span>{{ profile.paper_count }} 篇论文</span>
+            <span v-if="profile.year_min">{{ profile.year_min }}–{{ profile.year_max }}</span>
+            <span v-for="org in profile.orgs" :key="org.name">{{ org.name }}</span>
+          </p>
         </div>
-        <p v-if="yearFilter" class="muted small">
-          已筛选 {{ yearFilter }} 年 ·
-          <button class="link-btn" @click="pickYear(yearFilter)">清除</button>
-        </p>
       </section>
 
-      <div class="columns">
-        <!-- 论文列表 -->
-        <section class="panel papers">
-          <header class="block-head">
-            <h3>
-              论文列表 <span class="muted">（{{ filteredPapers.length }} 篇）</span>
-            </h3>
-            <input v-model="paperQuery" type="search" placeholder="在论文题名 / 期刊中筛选" />
+      <div class="sch-body">
+        <section v-if="yearBars.length" class="sch-panel sch-years">
+          <header class="sch-panel-head">
+            <div>
+              <h2>发表年份分布</h2>
+              <p class="sch-hint">点击年份可筛选下方论文</p>
+            </div>
+            <span class="sch-total">{{ profile.paper_count }} 篇</span>
           </header>
-
-          <p v-if="!filteredPapers.length" class="muted small">没有符合条件的论文。</p>
-          <ol v-else class="paper-list">
-            <li v-for="(paper, i) in shownPapers" :key="i">
-              <span class="paper-title">{{ paper.title }}</span>
-              <span class="paper-meta">
-                <em v-if="paper.venue">{{ paper.venue }}</em>
-                <b v-if="paper.year">{{ paper.year }}</b>
-              </span>
-            </li>
-          </ol>
-
-          <button
-            v-if="filteredPapers.length > visiblePapers"
-            class="btn btn-secondary btn-sm"
-            @click="visiblePapers += 30"
-          >
-            再看 30 篇（还有 {{ filteredPapers.length - visiblePapers }} 篇）
-          </button>
+          <div class="year-chart" role="group" aria-label="按发表年份筛选论文">
+            <button
+              v-for="bar in yearBars"
+              :key="bar.name"
+              class="year-bar"
+              :class="{ active: yearFilter === bar.name }"
+              :aria-pressed="yearFilter === bar.name"
+              :title="`${bar.name} 年 ${bar.count} 篇`"
+              type="button"
+              @click="pickYear(bar.name)"
+            >
+              <span class="bar-count">{{ bar.count }}</span>
+              <span class="bar-fill" :style="{ height: `${bar.height}%` }"></span>
+              <span class="bar-label">{{ bar.name }}</span>
+            </button>
+          </div>
+          <p v-if="yearFilter" class="sch-filter-note">
+            已筛选 {{ yearFilter }} 年 ·
+            <button class="link-btn" type="button" @click="pickYear(yearFilter)">清除</button>
+          </p>
         </section>
 
-        <!-- 关系 + 同机构学人 -->
-        <aside class="side-col">
-          <section class="panel">
-            <h3>主要期刊</h3>
-            <ul class="counts">
-              <li v-for="venue in profile.venues" :key="venue.name">
-                <span>{{ venue.name }}</span
-                ><b>{{ venue.count }}</b>
-              </li>
-            </ul>
-            <p v-if="!profile.venues.length" class="muted small">未记录期刊。</p>
-          </section>
+        <div class="sch-columns">
+          <section class="sch-panel sch-papers">
+            <header class="sch-panel-head">
+              <div>
+                <h2>论文列表</h2>
+                <p class="sch-hint">
+                  共 {{ filteredPapers.length }} 篇<template v-if="yearFilter">
+                    · {{ yearFilter }} 年</template
+                  >
+                </p>
+              </div>
+              <input
+                v-model="paperQuery"
+                class="sch-search"
+                type="search"
+                placeholder="在论文题名与期刊中筛选"
+              />
+            </header>
 
-          <section v-if="profile.orgs.length" class="panel">
-            <h3>任职机构</h3>
-            <ul class="counts">
-              <li v-for="org in profile.orgs" :key="org.name">
-                <span>{{ org.name }}</span
-                ><b>{{ org.count }}</b>
+            <p v-if="!filteredPapers.length" class="sch-empty">没有符合条件的论文</p>
+            <ol v-else class="paper-list">
+              <li v-for="(paper, i) in shownPapers" :key="`${paper.title}-${i}`">
+                <span class="paper-index">{{ String(i + 1).padStart(3, '0') }}</span>
+                <div class="paper-copy">
+                  <p class="paper-title">{{ paper.title }}</p>
+                  <p class="paper-meta">
+                    <span v-if="paper.venue">{{ paper.venue }}</span>
+                    <button v-if="paper.year" class="paper-year" type="button" @click="pickYear(paper.year)">
+                      {{ paper.year }}
+                    </button>
+                  </p>
+                </div>
               </li>
-            </ul>
-          </section>
+            </ol>
 
-          <section v-if="profile.peers.length" class="panel">
-            <h3>
-              同机构学人 <span class="muted">（{{ profile.peers.length }}）</span>
-            </h3>
-            <p class="muted small">与这位学者任职于同一机构的其他学人 —— 数据里真实存在的关系。</p>
             <button
-              v-for="peer in profile.peers"
-              :key="peer.item_id"
-              class="peer"
-              @click="openScholar(peer.item_id)"
-            >
-              <span>{{ peer.name }}</span>
-              <em>{{ peer.shared_orgs }} 个共同机构</em>
-            </button>
-          </section>
-
-          <section class="panel">
-            <h3>关系与原文依据</h3>
-            <p v-if="!profile.relations.length" class="muted small">还没有抽取关系。</p>
-            <ul v-else class="relations">
-              <li
-                v-for="(relation, i) in profile.relations.slice(
-                  0,
-                  showAllRelations ? profile.relations.length : VISIBLE_RELATIONS,
-                )"
-                :key="i"
-              >
-                <span class="rel-head">
-                  <b>{{ relation.subject }}</b>
-                  <em>{{ relation.predicate }}</em>
-                  <b>{{ relation.object }}</b>
-                </span>
-                <span v-if="evidenceOf(relation)" class="evidence"> 依据：{{ evidenceOf(relation) }} </span>
-              </li>
-            </ul>
-            <button
-              v-if="profile.relations.length > VISIBLE_RELATIONS"
+              v-if="filteredPapers.length > visiblePapers"
               class="btn btn-secondary btn-sm"
-              @click="showAllRelations = !showAllRelations"
+              type="button"
+              @click="visiblePapers += 30"
             >
-              {{ showAllRelations ? '收起' : `展开其余 ${profile.relations.length - VISIBLE_RELATIONS} 条` }}
+              加载更多（剩余 {{ filteredPapers.length - visiblePapers }} 篇）
             </button>
           </section>
 
-          <section v-if="profile.source_url" class="panel">
-            <h3>来源</h3>
-            <a :href="profile.source_url" target="_blank" rel="noreferrer">{{ profile.source_url }}</a>
-          </section>
-        </aside>
+          <aside class="sch-side">
+            <section v-if="profile.venues.length" class="sch-panel">
+              <h2 class="sch-side-title">主要期刊</h2>
+              <ul class="sch-counts">
+                <li v-for="venue in profile.venues" :key="venue.name">
+                  <button type="button" @click="openGraph(venue.name)">{{ venue.name }}</button>
+                  <b>{{ venue.count }}</b>
+                </li>
+              </ul>
+            </section>
+
+            <section v-if="profile.orgs.length" class="sch-panel">
+              <h2 class="sch-side-title">任职机构</h2>
+              <ul class="sch-counts">
+                <li v-for="org in profile.orgs" :key="org.name">
+                  <button type="button" @click="openGraph(org.name)">{{ org.name }}</button>
+                  <b>{{ org.count }}</b>
+                </li>
+              </ul>
+            </section>
+
+            <section v-if="profile.peers.length" class="sch-panel">
+              <header class="sch-side-head">
+                <h2 class="sch-side-title">同机构学人</h2>
+                <span>{{ profile.peers.length }}</span>
+              </header>
+              <p class="sch-hint">与这位学者任职于同一机构的其他学人</p>
+              <button
+                v-for="peer in profile.peers"
+                :key="peer.item_id"
+                class="sch-peer"
+                type="button"
+                @click="openScholar(peer.item_id)"
+              >
+                <span>{{ peer.name }}</span>
+                <em>{{ peer.shared_orgs }} 个共同机构</em>
+              </button>
+            </section>
+
+            <section class="sch-panel">
+              <h2 class="sch-side-title">关系与原文摘录</h2>
+              <p v-if="!profile.relations.length" class="sch-empty">暂无关系记录</p>
+              <template v-else>
+                <div v-for="group in groupedRelations" :key="group.predicate" class="sch-rel-group">
+                  <p class="sch-rel-predicate">
+                    {{ group.predicate }}<em>{{ group.rows.length }}</em>
+                  </p>
+                  <ul class="sch-relations">
+                    <li v-for="(relation, i) in group.rows" :key="`${group.predicate}-${i}`">
+                      <span class="sch-rel-head">
+                        <button type="button" @click="openGraph(relation.subject)">
+                          {{ relation.subject }}
+                        </button>
+                        <span>→</span>
+                        <button type="button" @click="openGraph(relation.object)">
+                          {{ relation.object }}
+                        </button>
+                      </span>
+                      <span v-if="evidenceOf(relation)" class="sch-evidence">
+                        原文：{{ evidenceOf(relation) }}
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+                <button
+                  v-if="profile.relations.length > VISIBLE_RELATIONS"
+                  class="btn btn-secondary btn-sm"
+                  type="button"
+                  @click="showAllRelations = !showAllRelations"
+                >
+                  {{
+                    showAllRelations
+                      ? '收起关系'
+                      : `展开其余 ${profile.relations.length - VISIBLE_RELATIONS} 条`
+                  }}
+                </button>
+              </template>
+            </section>
+
+            <section v-if="sourceUrl" class="sch-panel">
+              <h2 class="sch-side-title">来源</h2>
+              <a class="sch-source" :href="sourceUrl" target="_blank" rel="noopener noreferrer">
+                <span>{{ profile.source_url }}</span>
+                <em>打开原文 ↗</em>
+              </a>
+            </section>
+          </aside>
+        </div>
       </div>
+
+      <footer class="sch-footer">
+        <button class="btn btn-secondary btn-sm" type="button" @click="goBack">
+          <AppIcon name="arrow-left" :size="13" /> 返回
+        </button>
+        <div class="sch-footer-actions">
+          <button class="sch-top-link" type="button" @click="openItem">在展厅中查看条目</button>
+          <button class="sch-top-link" type="button" @click="backToLibrary">返回图书馆</button>
+        </div>
+      </footer>
     </template>
   </div>
 </template>
 
 <style scoped>
-.profile-view {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: var(--space-5) var(--space-4);
+.scholar-page {
+  /* dh 色板正典在 style.css（亮暗两套），本页直接使用。 */
+  min-height: 100vh;
+  padding: 24px 36px 48px;
+  color: var(--dh-ink);
+  background: radial-gradient(circle at 12% 0%, rgb(164 123 69 / 10%), transparent 34%), var(--dh-paper);
 }
-.page-head {
-  margin-bottom: var(--space-4);
-}
-.page-head h1 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: 24px;
-}
-.sub {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-.panel h3 {
-  margin: 0 0 var(--space-3);
-  font-size: 15px;
-}
-.columns {
-  display: grid;
-  grid-template-columns: 1fr 340px;
-  gap: var(--space-3);
-  align-items: start;
-}
-.block-head {
+
+.sch-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-3);
+  gap: 16px;
+  max-width: 1160px;
+  margin: 0 auto 16px;
 }
-.block-head h3 {
+
+.sch-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.sch-top-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dh-ink-soft);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.sch-top-link:hover {
+  color: var(--dh-accent);
+}
+
+.sch-hero {
+  position: relative;
+  max-width: 1160px;
+  margin: 0 auto 26px;
+  overflow: hidden;
+  color: #f7f1e5;
+  background:
+    radial-gradient(circle at 88% 10%, rgb(181 72 58 / 30%), transparent 44%),
+    linear-gradient(120deg, var(--dh-hero), var(--dh-hero-2));
+  border: 1px solid rgb(247 241 229 / 10%);
+  border-radius: var(--dh-radius);
+  box-shadow: 0 20px 46px -34px rgb(0 0 0 / 70%);
+}
+
+.sch-hero::before {
+  content: '';
+  position: absolute;
+  inset: 12px;
+  border: 1px solid rgb(247 241 229 / 16%);
+  pointer-events: none;
+}
+
+.sch-hero-inner {
+  position: relative;
+  z-index: 1;
+  max-width: 860px;
+  padding: 48px 48px 42px;
+}
+
+.sch-kicker {
+  margin: 0 0 14px;
+  color: #e8c9a0;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+}
+
+.sch-hero h1 {
   margin: 0;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-size: clamp(2rem, 3.8vw, 3rem);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  color: #fbf6ea;
 }
-.block-head input {
-  flex: 1;
-  min-width: 200px;
-  padding: 7px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  font-size: 13px;
+
+.sch-statement {
+  max-width: 72ch;
+  margin: 18px 0 0;
+  color: rgb(247 241 229 / 78%);
+  font-size: 13.5px;
+  line-height: 1.9;
 }
-.year-chart {
+
+.sch-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 20px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid rgb(247 241 229 / 18%);
+  color: rgb(247 241 229 / 62%);
+  font-size: 12.5px;
+}
+
+.sch-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 1160px;
+  margin: 0 auto;
+}
+
+.sch-panel {
+  padding: 20px 22px;
+  background: var(--dh-surface);
+  border: 1px solid var(--dh-line);
+  border-radius: var(--dh-radius);
+  box-shadow: 0 18px 40px -36px rgb(36 31 25 / 50%);
+}
+
+.sch-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--dh-line);
+}
+
+.sch-panel h2 {
+  margin: 0;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-size: 1.2rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.sch-hint {
+  margin: 4px 0 0;
+  color: var(--dh-ink-soft);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.sch-total {
+  color: var(--dh-ink-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sch-years .year-chart {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
-  height: 96px;
+  gap: 5px;
+  height: 118px;
   overflow-x: auto;
   padding-bottom: 2px;
 }
+
 .year-bar {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
-  min-width: 30px;
+  gap: 3px;
+  min-width: 34px;
   height: 100%;
-  background: none;
-  border: none;
-  cursor: pointer;
   padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
 }
+
+.bar-count {
+  color: var(--dh-ink-soft);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
 .bar-fill {
   width: 16px;
-  background: var(--color-primary);
-  opacity: 0.72;
+  background: var(--dh-accent);
+  opacity: 0.62;
   border-radius: 2px 2px 0 0;
-  transition: opacity 0.15s;
+  transition:
+    opacity 0.16s ease,
+    background 0.16s ease;
 }
+
 .year-bar:hover .bar-fill,
 .year-bar.active .bar-fill {
   opacity: 1;
 }
+
 .year-bar.active .bar-label {
-  color: var(--color-primary);
+  color: var(--dh-accent);
   font-weight: 600;
 }
+
 .bar-label {
+  color: var(--dh-ink-soft);
   font-size: 10.5px;
-  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
 }
-.paper-list {
-  margin: 0 0 var(--space-3);
-  padding-left: 22px;
-}
-.paper-list li {
-  margin-bottom: 10px;
-  font-size: 13.5px;
-  line-height: 1.6;
-}
-.paper-title {
-  display: block;
-  color: var(--color-text);
-}
-.paper-meta {
-  display: block;
+
+.sch-filter-note {
+  margin: 10px 0 0;
+  color: var(--dh-ink-soft);
   font-size: 12px;
-  color: var(--color-text-muted);
-  margin-top: 2px;
 }
-.paper-meta em {
-  font-style: italic;
-  margin-right: 8px;
+
+.sch-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 18px;
+  align-items: start;
 }
-.paper-meta b {
-  color: var(--color-primary);
+
+.sch-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
-.counts {
+
+.sch-side-title {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sch-side-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sch-side-head span {
+  color: var(--dh-ink-soft);
+  font-size: 11.5px;
+}
+
+.sch-search {
+  flex: 1;
+  min-width: 220px;
+  max-width: 340px;
+  padding: 8px 10px;
+  border: 1px solid var(--dh-line);
+  border-radius: 2px;
+  background: #fffdf8;
+  color: var(--dh-ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .sch-search {
+    background: #202124;
+  }
+}
+
+.paper-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+}
+
+.paper-list li {
+  display: flex;
+  gap: 14px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--dh-line);
+}
+
+.paper-list li:last-child {
+  border-bottom: 0;
+}
+
+.paper-index {
+  flex-shrink: 0;
+  padding-top: 2px;
+  color: var(--dh-accent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.paper-copy {
+  min-width: 0;
+}
+
+.paper-title {
+  margin: 0;
+  color: var(--dh-ink);
+  font-size: 13.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.paper-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin: 4px 0 0;
+  color: var(--dh-ink-soft);
+  font-size: 11.5px;
+}
+
+.paper-year {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dh-accent);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.paper-year:hover {
+  text-decoration: underline;
+}
+
+.sch-counts {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.counts li {
+
+.sch-counts li {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: 5px 0;
-  border-bottom: 1px solid var(--color-border-light);
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--dh-line);
   font-size: 12.5px;
 }
-.counts b {
-  color: var(--color-primary);
-  flex-shrink: 0;
+
+.sch-counts li:last-child {
+  border-bottom: 0;
 }
-.peer {
+
+.sch-counts button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dh-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.sch-counts button:hover {
+  color: var(--dh-accent);
+}
+
+.sch-counts b {
+  flex-shrink: 0;
+  color: var(--dh-accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sch-peer {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  align-items: center;
-  gap: var(--space-2);
+  gap: 10px;
   width: 100%;
   padding: 7px 9px;
-  margin-bottom: 5px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: 13px;
+  margin-top: 5px;
+  border: 1px solid var(--dh-line);
+  background: var(--dh-surface-2);
+  color: var(--dh-ink);
+  font: inherit;
+  font-size: 12.5px;
   text-align: left;
+  cursor: pointer;
 }
-.peer:hover {
-  border-color: var(--color-primary);
+
+.sch-peer:hover {
+  border-color: var(--dh-gold);
+  color: var(--dh-accent);
 }
-.peer em {
-  font-style: normal;
-  font-size: 11.5px;
-  color: var(--color-text-muted);
+
+.sch-peer em {
   flex-shrink: 0;
+  color: var(--dh-ink-soft);
+  font-style: normal;
+  font-size: 11px;
 }
-.relations {
+
+.sch-rel-group + .sch-rel-group {
+  margin-top: 10px;
+}
+
+.sch-rel-predicate {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  color: var(--dh-ink-soft);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.sch-rel-predicate em {
+  font-style: normal;
+  opacity: 0.7;
+}
+
+.sch-relations {
   list-style: none;
-  margin: 0 0 var(--space-2);
+  margin: 0 0 10px;
   padding: 0;
 }
-.relations li {
-  padding: 6px 0;
-  border-bottom: 1px solid var(--color-border-light);
+
+.sch-relations li {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--dh-line);
   font-size: 12.5px;
 }
-.rel-head em {
-  font-style: normal;
-  color: var(--color-primary);
-  margin: 0 5px;
+
+.sch-rel-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
 }
-.evidence {
+
+.sch-rel-head button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dh-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sch-rel-head button:hover {
+  color: var(--dh-accent);
+  text-decoration: underline;
+}
+
+.sch-rel-head span {
+  color: var(--dh-ink-soft);
+}
+
+.sch-evidence {
   display: block;
-  font-size: 11.5px;
-  color: var(--color-text-muted);
   margin-top: 3px;
+  color: var(--dh-ink-soft);
+  font-size: 11.5px;
   line-height: 1.6;
 }
-.link-btn {
-  background: none;
-  border: none;
-  color: var(--color-primary);
-  cursor: pointer;
+
+.sch-source {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--dh-ink-soft);
+  font-size: 11.5px;
+  line-height: 1.6;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.sch-source em {
+  color: var(--dh-accent);
+  font-style: normal;
+}
+
+.sch-source:hover {
+  color: var(--dh-ink);
+}
+
+.sch-empty {
+  margin: 6px 0;
+  color: var(--dh-ink-soft);
   font-size: 12px;
+}
+
+.sch-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  max-width: 1160px;
+  margin: 30px auto 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--dh-line);
+}
+
+.sch-footer-actions {
+  display: flex;
+  gap: 16px;
+}
+
+.sch-error,
+.sch-loading {
+  max-width: 1160px;
+  margin: 48px auto;
+  color: var(--dh-ink-soft);
+  text-align: center;
+  font-size: 13.5px;
+}
+
+.sch-error {
+  color: var(--dh-accent);
+}
+
+.sch-error-link {
+  display: inline-block;
+  margin-left: 10px;
   padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dh-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
-.panel a {
-  font-size: 12.5px;
-  word-break: break-all;
-  color: var(--color-primary);
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dh-accent);
+  font: inherit;
+  cursor: pointer;
 }
-.pad {
-  padding: var(--space-5);
-}
-.alert {
-  padding: var(--space-3);
-  background: var(--color-bg);
-  border-left: 3px solid var(--color-error);
-  border-radius: var(--radius-sm);
-  color: var(--color-error);
-  font-size: var(--text-sm);
-}
-@media (max-width: 1000px) {
-  .columns {
+
+@media (max-width: 1023px) {
+  .sch-columns {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 767px) {
+  .scholar-page {
+    padding: 16px 14px 32px;
+  }
+  .sch-top {
+    align-items: flex-start;
+  }
+  .sch-hero-inner {
+    padding: 32px 22px 28px;
+  }
+  .sch-panel {
+    padding: 16px;
+  }
+  .sch-search {
+    max-width: none;
+    width: 100%;
+  }
+  .sch-footer {
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scholar-page *,
+  .scholar-page *::before,
+  .scholar-page *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
   }
 }
 </style>

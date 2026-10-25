@@ -11,9 +11,15 @@ const props = defineProps({
 
 /** 把 `[参考 N]`（含全角括号）变成上标角标 `<sup><a href="#src-N">N</a></sup>`。 */
 function linkifyCitations(html) {
-  return html.replace(
-    /(?:\[|［|【)\s*参考\s*(\d+)\s*(?:\]|］|】)/g,
-    '<sup class="md-cite"><a href="#src-$1">$1</a></sup>',
+  return (
+    html
+      .replace(
+        /(?:\[|［|【)\s*参考\s*(\d+)\s*(?:\]|］|】)/g,
+        '<sup class="md-cite"><a href="#src-$1">$1</a></sup>',
+      )
+      // 模型偶尔把角标写成 Markdown 链接的文字（`[参考 1](URL)`），渲染后只剩锚文本。
+      // 角标必须回指来源面板；原标题链接由模型另行给出，来源 URL 仍在面板里。
+      .replace(/<a\s[^>]*>参考\s*(\d+)<\/a>/g, '<sup class="md-cite"><a href="#src-$1">$1</a></sup>')
   )
 }
 
@@ -110,7 +116,7 @@ const rendered = computed(() => {
 }
 
 .markdown-body a {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   text-decoration: underline;
 }
 
@@ -125,7 +131,7 @@ const rendered = computed(() => {
   display: inline-block;
   min-width: 1.35em;
   padding: 0 0.32em;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   text-align: center;
   text-decoration: none;
   background: var(--color-primary-light);

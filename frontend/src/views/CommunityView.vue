@@ -7,11 +7,14 @@
  * 数据来源全部是库里已有的东西——偏好标签、借阅类目、历史检索词——用现成的
  * bge-m3 向量化后做余弦相似度。没有新增模型或向量库。
  */
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import * as api from '../api/community'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
 import { useAuthStore } from '../stores/auth'
 import AppIcon from '../components/common/AppIcon.vue'
+import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+import InterestGraphPanel from '../components/community/InterestGraphPanel.vue'
+import { interestTermLabel } from '../utils/displayLabels'
 
 const auth = useAuthStore()
 
@@ -23,6 +26,7 @@ const allCommunities = ref([])
 
 const graph = ref({ nodes: [], edges: [] })
 const showGraph = ref(false)
+const graphLoading = ref(false)
 
 const { loading, error, run } = useAsyncGuard('操作失败')
 
@@ -43,116 +47,33 @@ async function loadAll() {
 
 /** 图谱是另一块独立数据，不参与重载的先后判定，因此不带 `latest`。 */
 async function loadGraph() {
+  if (graphLoading.value) return
+  graphLoading.value = true
   const data = await run(() => api.getInterestGraph())
   if (data) {
     graph.value = data
     showGraph.value = true
-    layout()
   }
+  graphLoading.value = false
 }
 
-/** 重新聚类的 POST 不带 `latest`：它失败时错误必须显示，即使后面又发起了刷新。 */
+/** 重新计算社群的 POST 不带 `latest`：它失败时错误必须显示，即使后面又发起了刷新。 */
 async function recompute() {
   await run(() => api.recomputeCommunities())
+  // 重新计算社群失败时保留错误提示；后面的刷新会清空 error，不能继续往下走。
+  if (error.value) return
   await loadAll()
   await loadMine()
+  if (showGraph.value) await loadGraph()
 }
 
-// 布局（本页仍是手写 SVG：确定性环形种子 + 力导向迭代；特藏图谱已迁 Cytoscape，两者不同）
-const WIDTH = 900
-const HEIGHT = 500
-const positions = ref({})
+// 重算是全量读者嵌入的昂贵操作（可能数十秒），先确认再触发，期间按钮禁用防连点。
+const showRecomputeConfirm = ref(false)
 
-function layout() {
-  const nodes = graph.value.nodes || []
-  if (!nodes.length) {
-    positions.value = {}
-    return
-  }
-  const cx = WIDTH / 2
-  const cy = HEIGHT / 2
-  const pos = {}
-
-  const readers = nodes.filter((n) => n.kind === 'reader')
-  const themes = nodes.filter((n) => n.kind === 'theme')
-
-  readers.forEach((n, i) => {
-    const angle = (i / Math.max(readers.length, 1)) * Math.PI * 2
-    pos[n.id] = { x: cx + Math.cos(angle) * 120, y: cy + Math.sin(angle) * 120 }
-  })
-  themes.forEach((n, i) => {
-    const angle = (i / Math.max(themes.length, 1)) * Math.PI * 2 + 0.4
-    pos[n.id] = { x: cx + Math.cos(angle) * 205, y: cy + Math.sin(angle) * 205 }
-  })
-
-  const edges = graph.value.edges || []
-  for (let step = 0; step < 240; step += 1) {
-    const cooling = 1 - step / 240
-    for (let i = 0; i < nodes.length; i += 1) {
-      for (let j = i + 1; j < nodes.length; j += 1) {
-        const a = pos[nodes[i].id]
-        const b = pos[nodes[j].id]
-        let dx = b.x - a.x
-        let dy = b.y - a.y
-        let dist = Math.sqrt(dx * dx + dy * dy)
-        if (dist < 0.01) {
-          dx = 0.5
-          dy = 0.5
-          dist = 1
-        }
-        const force = (11000 / (dist * dist)) * cooling
-        const fx = (dx / dist) * force
-        const fy = (dy / dist) * force
-        a.x -= fx
-        a.y -= fy
-        b.x += fx
-        b.y += fy
-      }
-    }
-    edges.forEach((edge) => {
-      const a = pos[edge.source]
-      const b = pos[edge.target]
-      if (!a || !b) return
-      const dx = b.x - a.x
-      const dy = b.y - a.y
-      const dist = Math.sqrt(dx * dx + dy * dy) || 1
-      const force = (dist - 80) * 0.014 * cooling
-      const fx = (dx / dist) * force
-      const fy = (dy / dist) * force
-      a.x += fx
-      a.y += fy
-      b.x -= fx
-      b.y -= fy
-    })
-    nodes.forEach((n) => {
-      const p = pos[n.id]
-      p.x += (cx - p.x) * 0.005 * cooling
-      p.y += (cy - p.y) * 0.005 * cooling
-      p.x = Math.min(Math.max(p.x, 26), WIDTH - 26)
-      p.y = Math.min(Math.max(p.y, 26), HEIGHT - 26)
-    })
-  }
-  positions.value = pos
+async function handleRecomputeConfirm() {
+  showRecomputeConfirm.value = false
+  await recompute()
 }
-
-const drawnNodes = computed(() =>
-  (graph.value.nodes || [])
-    .map((n) => {
-      const p = positions.value[n.id]
-      return p ? { ...n, x: p.x, y: p.y } : null
-    })
-    .filter(Boolean),
-)
-
-const drawnEdges = computed(() =>
-  (graph.value.edges || [])
-    .map((edge, i) => {
-      const a = positions.value[edge.source]
-      const b = positions.value[edge.target]
-      return a && b ? { ...edge, key: i, x1: a.x, y1: a.y, x2: b.x, y2: b.y } : null
-    })
-    .filter(Boolean),
-)
 
 onMounted(async () => {
   await loadMine()
@@ -165,37 +86,37 @@ onMounted(async () => {
     <header class="page-head">
       <div>
         <h1><AppIcon name="user" :size="22" /> 学习社群与兴趣图谱</h1>
-        <p class="sub">基于你的偏好标签、借阅类目与历史检索，匹配同好读者并推荐研读社群</p>
+        <p class="sub">汇集偏好标签、借阅类目与历史检索，推荐学习伙伴与研读社群</p>
       </div>
-      <button v-if="auth.isAdmin" class="btn ghost" @click="recompute">重新聚类</button>
+      <button v-if="auth.isAdmin" class="btn ghost" :disabled="loading" @click="showRecomputeConfirm = true">
+        {{ loading ? '重新计算中…' : '重新计算社群' }}
+      </button>
     </header>
 
     <div v-if="error" class="alert">{{ error }}</div>
-    <p v-if="loading" class="muted">计算中…</p>
+    <p v-if="loading" class="muted">正在计算匹配结果…</p>
 
     <div v-if="!embedded && me" class="alert warn">
-      嵌入服务当前不可用，匹配已退化为标签重叠度计算，结果仍可用但精度较低。
+      当前无法使用语义匹配，已改用兴趣标签重合度，结果仅供参考。
     </div>
 
     <!-- 我的兴趣画像 -->
     <section v-if="me" class="panel">
       <h2>我的兴趣画像</h2>
-      <p class="muted small">
-        画像由以下数据自动构建，无需手动填写；标签来自对话中记录的偏好，
-        类目来自借阅记录，关注来自历史荐书检索。
-      </p>
+      <p class="muted small">根据借阅记录、对话偏好与荐书关键词生成</p>
       <div class="chips">
-        <span v-for="term in me.terms" :key="term" class="chip">{{ term }}</span>
-        <span v-if="!me.terms.length" class="muted small">
-          暂无兴趣数据——多借几本书或告诉馆员你的阅读偏好即可生成。
+        <span v-for="term in me.terms" :key="term" class="chip">
+          {{ interestTermLabel(term) }}
         </span>
+        <span v-if="!me.terms.length" class="muted small">暂无兴趣数据</span>
       </div>
     </section>
 
     <!-- 学习伙伴撮合 -->
     <section class="panel">
-      <h2>学习伙伴撮合</h2>
-      <p v-if="!matches.length" class="muted">暂未找到兴趣相近的读者。兴趣数据越多，匹配越准。</p>
+      <h2>学习伙伴推荐</h2>
+      <p class="muted small">按兴趣向量相似度排序；共同标签仅作参考。</p>
+      <p v-if="!matches.length" class="muted">暂未找到兴趣相近的读者</p>
       <ul v-else class="peer-list">
         <li v-for="peer in matches" :key="peer.user_id">
           <div class="peer-main">
@@ -205,12 +126,17 @@ onMounted(async () => {
             </span>
           </div>
           <div class="peer-shared">
-            <span v-for="tag in peer.shared_interests" :key="tag" class="chip small">{{ tag }}</span>
+            <span v-for="tag in peer.shared_interests" :key="tag" class="chip small">
+              {{ interestTermLabel(tag) }}
+            </span>
             <span v-if="!peer.shared_interests.length" class="muted small">无共同标签</span>
           </div>
-          <div class="affinity">
+          <div
+            class="affinity"
+            :aria-label="`与 ${peer.display_name} 的兴趣相似度 ${Math.round(peer.similarity * 100)}%`"
+          >
             <div class="bar"><i :style="{ width: `${Math.round(peer.similarity * 100)}%` }"></i></div>
-            <span class="muted small">{{ Math.round(peer.similarity * 100) }}%</span>
+            <span class="muted small affinity-value"> 相似度 {{ Math.round(peer.similarity * 100) }}% </span>
           </div>
         </li>
       </ul>
@@ -224,7 +150,9 @@ onMounted(async () => {
           <h3>{{ c.name }}</h3>
           <p class="muted small">{{ c.member_count }} 位成员 · 主题「{{ c.theme }}」</p>
           <div class="chips">
-            <span v-for="k in c.keywords" :key="k" class="chip small">{{ k }}</span>
+            <span v-for="k in c.keywords" :key="k" class="chip small">
+              {{ interestTermLabel(k) }}
+            </span>
           </div>
         </article>
       </div>
@@ -235,9 +163,7 @@ onMounted(async () => {
       <h2>
         全部研读社群 <span class="muted small">（共 {{ allCommunities.length }} 个）</span>
       </h2>
-      <p v-if="!allCommunities.length" class="muted">
-        还没有形成社群。社群需要至少两名读者有共同兴趣才会生成。
-      </p>
+      <p v-if="!allCommunities.length" class="muted">暂无研读社群，至少两名读者有共同兴趣后生成</p>
       <div v-else class="community-grid">
         <article v-for="c in allCommunities" :key="c.theme" class="community-card">
           <h3>{{ c.name }}</h3>
@@ -252,66 +178,65 @@ onMounted(async () => {
       </div>
     </section>
 
-    <!-- 兴趣图谱 -->
+    <!-- 兴趣图谱分析 -->
     <section v-if="auth.isAdmin" class="panel">
-      <h2>兴趣图谱</h2>
-      <p class="muted small">
-        读者与兴趣主题的二分图。连线表示「读者—兴趣」（细线）与「读者—读者」（相似度 ≥ 0.6，粗线）。
-        图谱包含所有读者的院系与标签，因此仅管理员可见。
-      </p>
-      <button v-if="!showGraph" class="btn" @click="loadGraph">加载图谱</button>
-      <div v-else-if="!drawnNodes.length" class="muted">暂无图谱数据。</div>
-      <svg v-else :viewBox="`0 0 ${WIDTH} ${HEIGHT}`" class="graph">
-        <line
-          v-for="edge in drawnEdges"
-          :key="edge.key"
-          :x1="edge.x1"
-          :y1="edge.y1"
-          :x2="edge.x2"
-          :y2="edge.y2"
-          :class="{ peer: edge.kind === 'peer' }"
-        />
-        <g v-for="node in drawnNodes" :key="node.id">
-          <circle
-            :cx="node.x"
-            :cy="node.y"
-            :r="node.kind === 'reader' ? 9 : 6 + Math.min(node.size || 0, 5)"
-            :fill="node.kind === 'reader' ? '#1565c0' : '#8e44ad'"
-          />
-          <text :x="node.x" :y="node.y - 13" text-anchor="middle">{{ node.label }}</text>
-        </g>
-      </svg>
+      <h2>兴趣图谱分析</h2>
+      <button v-if="!showGraph" class="btn" :disabled="graphLoading" @click="loadGraph">
+        {{ graphLoading ? '加载中…' : '加载兴趣分析' }}
+      </button>
+      <div v-else-if="!graph.nodes.length" class="muted">暂无图谱数据</div>
+      <InterestGraphPanel v-else :graph="graph" />
     </section>
+
+    <ConfirmDialog
+      :show="showRecomputeConfirm"
+      title="重新计算社群"
+      message="将按全部读者的偏好标签与借阅类目重新计算画像与社群，数据量较大时可能需要数十秒。现在开始吗？"
+      @confirm="handleRecomputeConfirm"
+      @cancel="showRecomputeConfirm = false"
+    />
   </div>
 </template>
 
 <style scoped>
 .community-view {
   padding: var(--space-6);
-  max-width: 1100px;
+  max-width: var(--content-max);
   margin: 0 auto;
 }
+
 .page-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-3);
   margin-bottom: var(--space-5);
 }
+
+.page-head > div {
+  min-width: 0;
+}
+
 .page-head h1 {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin: 0 0 var(--space-1);
+  font-size: var(--text-xl);
 }
+
 .sub {
   color: var(--color-text-muted);
   margin: 0;
   font-size: var(--text-sm);
 }
+
 .panel h2 {
   margin: 0 0 var(--space-3);
   font-size: var(--text-lg);
 }
+
 /* 兴趣圆片（`.chip` / `.chip.small`）只在 style.css 定义一处，本页不再重定义。 */
 .chips {
   display: flex;
@@ -319,33 +244,43 @@ onMounted(async () => {
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
+
 .peer-list {
   list-style: none;
   padding: 0;
   margin: 0;
 }
+
 .peer-list li {
   display: grid;
-  grid-template-columns: 1.1fr 1.6fr 140px;
+  grid-template-columns: 1.1fr 1.6fr 168px;
   gap: var(--space-3);
   align-items: center;
   padding: var(--space-3) 0;
   border-bottom: 1px solid var(--color-border);
 }
+
 .peer-main {
   display: flex;
   flex-direction: column;
 }
+
 .peer-shared {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
 }
+
 .affinity {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
+
+.affinity-value {
+  white-space: nowrap;
+}
+
 .bar {
   flex: 1;
   height: 6px;
@@ -353,50 +288,37 @@ onMounted(async () => {
   background: var(--color-border);
   overflow: hidden;
 }
+
 .bar i {
   display: block;
   height: 100%;
-  background: var(--color-primary);
+  background: var(--color-primary-strong);
 }
+
 .community-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: var(--space-4);
 }
+
 .community-card {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: var(--space-4);
 }
+
 .community-card h3 {
   margin: 0 0 var(--space-1);
   font-size: var(--text-base);
 }
+
 .member-list {
   list-style: none;
   padding: 0;
   margin: var(--space-2) 0 0;
   font-size: var(--text-sm);
 }
-.graph {
-  width: 100%;
-  height: auto;
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.graph line {
-  stroke: #cbd5e1;
-  stroke-width: 1;
-}
-.graph line.peer {
-  stroke: #f59e0b;
-  stroke-width: 2;
-}
-.graph text {
-  font-size: 10px;
-  fill: var(--color-text);
-}
+
 .alert {
   padding: var(--space-3);
   border-radius: var(--radius-md);
@@ -405,14 +327,37 @@ onMounted(async () => {
   color: var(--color-error);
   margin-bottom: var(--space-4);
 }
+
 .alert.warn {
   background: var(--color-warning-bg);
   border-color: var(--color-warning);
   color: var(--color-warning);
 }
-@media (max-width: 800px) {
+
+@media (max-width: 767px) {
+  .community-view {
+    padding: var(--space-4);
+  }
+
+  .page-head {
+    align-items: stretch;
+  }
+
+  .page-head h1 {
+    font-size: var(--text-lg);
+  }
+
+  .page-head .btn {
+    width: 100%;
+  }
+
   .peer-list li {
     grid-template-columns: 1fr;
+    gap: var(--space-2);
+  }
+
+  .affinity {
+    max-width: 240px;
   }
 }
 </style>

@@ -24,6 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Activity, User
 from app.services.wechat import WechatProviderError, get_provider
+from app.utils.datetimes import now_local_naive
+from app.utils.sql import escape_like
 
 
 logger = logging.getLogger(__name__)
@@ -74,7 +76,7 @@ def parse_datetime_hint(text: str, *, today: datetime | None = None) -> datetime
     """
     if not text:
         return None
-    now = today or datetime.now(UTC)
+    now = today or now_local_naive()
     head = text[:2000]  # 日期几乎总在开头；限制长度避免正文里的历史日期抢先命中
 
     year, month, day = None, None, None
@@ -236,7 +238,8 @@ async def list_activities(
     page: int = 1,
     size: int = 20,
 ) -> tuple[list[Activity], int]:
-    now = datetime.now(UTC)
+    # 活动时间是北京时间墙钟，筛选也必须用同一口径；用 UTC 会整体偏移 8 小时。
+    now = now_local_naive()
     conditions = []
     if not include_unpublished:
         # 学生只看得到已发布。草稿与已取消都不出现。
@@ -244,8 +247,13 @@ async def list_activities(
     if kind:
         conditions.append(Activity.kind == kind)
     if q:
-        like = f"%{q}%"
-        conditions.append(or_(Activity.title.like(like), Activity.summary.like(like)))
+        like = f"%{escape_like(q)}%"
+        conditions.append(
+            or_(
+                Activity.title.like(like, escape="\\"),
+                Activity.summary.like(like, escape="\\"),
+            )
+        )
 
     count_stmt = select(func.count(Activity.id))
     list_stmt = select(Activity)
@@ -776,7 +784,7 @@ async def schedule_refinement(activity_ids: list[int], *, provider: str = "") ->
 
 async def activity_stats(session: AsyncSession) -> dict:
     """页头统计。学生视角与管理员视角用同一个端点，未发布的由路由决定是否计入。"""
-    now = datetime.now(UTC)
+    now = now_local_naive()
     total = (await session.execute(select(func.count(Activity.id)))).scalar() or 0
     published = (
         await session.execute(select(func.count(Activity.id)).where(Activity.status == "published"))

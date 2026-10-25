@@ -17,7 +17,7 @@ def _stable_fetch_config(monkeypatch):
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_API_KEY", "k")
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com")
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_FETCH_ENABLED", True)
-    monkeypatch.setattr(deepseek_mod, "DEEPSEEK_FETCH_TIMEOUT", 20.0)
+    monkeypatch.setattr(deepseek_mod, "DEEPSEEK_FETCH_TIMEOUT_SECONDS", 20.0)
     monkeypatch.setattr(web_fetch_mod, "DEEPSEEK_FETCH_MAX_CHARS", 6000)
 
 
@@ -154,7 +154,7 @@ class TestFetchTool:
         collector = SourcesCollector()
         token = current_sources.set(collector)
         try:
-            await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
+            out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
         finally:
             current_sources.reset(token)
 
@@ -163,6 +163,7 @@ class TestFetchTool:
         assert items[0]["collection"] == "web"
         assert items[0]["title"] == "标题"
         assert items[0]["source_url"] == "https://example.com/a"
+        assert "[参考 1]" in out, "正文必须带上与来源面板一致的编号，否则模型无号可标"
 
     @pytest.mark.asyncio
     async def test_long_content_is_truncated(self, monkeypatch):

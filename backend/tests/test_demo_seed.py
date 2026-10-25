@@ -15,6 +15,7 @@ import pytest
 from scripts.seed_demo import (
     COMMUNITY_THEMES,
     GROUP_TO_TYPE,
+    _curated_content_overlap,
     build_curated_rows,
     build_curated_triples,
     build_special_rows,
@@ -241,6 +242,19 @@ class TestCuratedCorpus:
         problems = validate_curated(fake)
         assert problems, "编造的依据竟然通过了校验"
         assert "依据不在正文里" in problems[0]
+
+    def test_legacy_curated_row_is_recognized_by_content_overlap(self):
+        """旧版播种行与人工语料的正文必须能被认成同一份。
+
+        回归绊线：同一份语料曾以「真实 source_url」写入过一次，改为
+        `demo:curated:` 标记后库里出现两条同题条目，列表里是两张相同的卡片。
+        认领旧行靠正文重合度，这里锁住阈值两侧的行为。
+        """
+        entries = load_curated()
+        entry = next(e for e in entries if e["key"] == "lu-changyi-mangrove")
+        legacy_body = "\n".join(entry["content"]).replace("我校", "厦门大学嘉庚学院")
+        assert _curated_content_overlap(entry, legacy_body) >= 0.6
+        assert _curated_content_overlap(entry, "完全无关的另一篇文章。") == 0.0
 
 
 class TestJiagengLine:

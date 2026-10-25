@@ -58,10 +58,36 @@ for (const filename of files) {
   const refs = [...new Set(template.code.match(/_ctx\.[A-Za-z_$][\w$]*/g) || [])].filter(
     (ref) => !ref.startsWith('_ctx.$'),
   )
+  // 模板里使用了未 import 的组件时，编译器生成 `_resolveComponent("X")`，
+  // 而 `_ctx` 检查抓不到它 —— 构建与 SSR 都可能继续通过，运行时才白屏。
+  const builtInComponents = new Set([
+    'RouterLink',
+    'RouterView',
+    'router-link',
+    'router-view',
+    'transition',
+    'transition-group',
+    'keep-alive',
+    'teleport',
+    'suspense',
+  ])
+  const unresolvedComponents = [
+    ...new Set(
+      [...template.code.matchAll(/_resolveComponent\("([^"]+)"\)/g)]
+        .map((match) => match[1])
+        .filter((name) => !builtInComponents.has(name)),
+    ),
+  ]
   checked += 1
-  if (refs.length) {
+  if (refs.length || unresolvedComponents.length) {
     failed += 1
-    console.log(`  [XX] ${relative}: 未解析的模板绑定 ${refs.join(', ')}`)
+    const details = [
+      refs.length ? `未解析的模板绑定 ${refs.join(', ')}` : '',
+      unresolvedComponents.length ? `未 import 的组件 ${unresolvedComponents.join(', ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('；')
+    console.log(`  [XX] ${relative}: ${details}`)
   }
 }
 

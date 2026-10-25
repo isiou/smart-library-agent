@@ -10,6 +10,12 @@ export async function listEntries(params = {}) {
   return data
 }
 
+/** 知识库总览：条目总数、索引覆盖与分类数。 */
+export async function getStats() {
+  const { data } = await client.get('/knowledge/stats')
+  return data
+}
+
 export async function getEntry(id) {
   const { data } = await client.get(`/knowledge/${id}`)
   return data
@@ -41,9 +47,7 @@ export async function uploadPdf(file, category = 'general', refine = false, refi
     // 留空表示沿用服务端的 REFINE_PROVIDER 设置。
     if (refineProvider) form.append('refine_provider', refineProvider)
   }
-  const { data } = await client.post('/knowledge/upload-pdf', form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  })
+  const { data } = await client.post('/knowledge/upload-pdf', form)
   return data
 }
 
@@ -61,5 +65,11 @@ export async function reindexAll() {
   // 服务端同步为每个条目算嵌入，可能远超 30s 默认值 —— 客户端会先行中断，
   // 而服务端仍在继续跑。
   const { data } = await client.post('/knowledge/reindex-all', null, LONG_REQUEST)
+  return data
+}
+
+/** PDF 上传后的处理状态：`{ entry_id, status, is_vectorized }`，status 为 processing 时继续轮询。 */
+export async function getPdfStatus(entryId) {
+  const { data } = await client.get(`/knowledge/upload-pdf/${entryId}/status`)
   return data
 }

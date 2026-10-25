@@ -12,7 +12,7 @@
 | 路由     | Vue Router 4（`createWebHistory`）         |
 | HTTP     | Axios（REST）+ 原生 `fetch`（SSE 流）      |
 | 渲染     | markdown-it + highlight.js                 |
-| 图谱     | Cytoscape                                  |
+| 图谱     | AntV G6（知识图谱）+ ECharts（分析图表）    |
 | 样式     | CSS 自定义属性（`src/style.css`）+ scoped  |
 | 包管理器 | **npm**（`packageManager: npm@12.0.2`）    |
 
@@ -26,7 +26,7 @@ npm ci                # 按 package-lock.json 安装（必须带 --allow-remote=
 npm run dev           # http://127.0.0.1:5173
 npm run build         # 生产构建 → dist/
 npm run preview       # 本地预览构建产物
-npm run verify        # 模板绑定 / 图谱 / Cytoscape / 组件渲染守卫（6 个脚本）
+npm run verify        # 模板绑定 / 图谱 / SSE / 分页映射 / 组件渲染守卫（10 个脚本）
 npm run format        # Prettier 格式化
 npm run format:check  # Prettier 检查
 ```
@@ -45,28 +45,34 @@ frontend/
 ├── scripts/                        # 前端守卫脚本（npm run verify 串联）
 │   ├── verify_template_bindings.mjs # 编译期检查模板是否引用了不存在的 setup 绑定
 │   ├── verify_graph_model.mjs      # 纯数据整形（budget / 聚焦 / 标签预算）
-│   ├── verify_graph_render.mjs     # 用真实参数跑 headless 布局，断言像素尺寸
-│   ├── verify_cytoscape_selectors.mjs  # 从组件源码读选择器逐条校验
+│   ├── verify_graph_styles.mjs     # G6 激活/选中/聚焦状态是否有可见差异
+│   ├── verify_graph_render.mjs     # 用真实参数跑无头布局，断言像素尺寸
 │   ├── verify_components_render.mjs    # SSR 实际执行，覆盖空/满/聚焦三态
-│   └── verify_admin_entry_placement.mjs
+│   ├── verify_admin_entry_placement.mjs
+│   ├── verify_book_search_query.mjs    # 搜索首页 / 浏览 / 翻页 URL 映射
+│   ├── verify_sse.mjs                  # SSE 分帧、CRLF、分块与坏 JSON
+│   ├── verify_async_guard.mjs          # loading 并发与 latest 丢弃
+│   └── verify_borrowing_status.mjs     # 到期日边界（当天不误报逾期）
 └── src/
     ├── main.js                     # Vue 初始化
-    ├── App.vue                     # 根组件 → AppLayout
+    ├── App.vue                     # 根组件 → NConfigProvider（Naive 主题适配）→ AppLayout
     ├── config.js                   # API 基础路径 / 超时
     ├── style.css                   # 全局设计系统（CSS 变量 + 工具类）
-    ├── router/index.js             # 18 条路由记录 + 守卫 + document.title
+    ├── router/index.js             # 19 条路由记录 + 守卫 + document.title
     ├── stores/                     # 5 个 Pinia Store
     │   ├── auth.js                 # 认证（token/user/login/logout）
     │   ├── chat.js                 # 会话 / 消息 / SSE 流状态 / 游客会话
-    │   ├── books.js                # 图书搜索 + 架位
+    │   ├── books.js                # 图书搜索 + 架位（在线时走 /catalog）
     │   ├── borrowing.js            # 借阅记录
-    │   └── knowledge.js            # 知识库 CRUD
-    ├── api/                        # 16 个 API 模块
+    │   ├── knowledge.js            # 知识库 CRUD
+│   └── catalog.js              # 在线 OPAC 配置 / 检索 / 详情
+    ├── api/                        # 18 个 API 模块
     │   ├── client.js               # Axios 实例（拦截器 / 401 / extractErrorMessage）
     │   ├── session.js              # 401 处理
     │   └── …                       # 按后端前缀一一对应
     ├── composables/
     │   ├── useAsyncGuard.js        # loading/error/run，取代逐视图复制的 guard()
+    │   ├── useNaiveTheme.js        # style.css 令牌 → Naive UI 主题（亮暗跟随系统）
     │   └── useSpeech.js            # Web Speech API（语音输入/播报，特性检测）
     ├── utils/
     │   ├── displayLabels.js        # 分类 / 来源 / 特藏类型 / 借阅状态的唯一标签表
@@ -74,7 +80,7 @@ frontend/
     │   ├── graphModel.js           # 图谱纯数据整形（与渲染库无关，必须测）
     │   ├── markdown.js             # markdown-it 实例配置
     │   └── session.js              # localStorage 键名唯一出处
-    ├── views/                      # 15 个页面
+    ├── views/                      # 16 个页面
     │   ├── ChatView.vue                    # /chat（核心：会话历史 + 对话，铺满整块）
     │   ├── BookSearchView.vue              # /books
     │   ├── BorrowingView.vue               # /borrowing
@@ -90,33 +96,35 @@ frontend/
     │   ├── SpecialCollectionView.vue       # /special
     │   ├── ScholarProfileView.vue          # /special/scholar/:id
     │   └── SourceDetailView.vue            # /sources/:collection/:id
-    └── components/                 # 19 个组件
+    └── components/                 # 21 个组件
         ├── layout/                 # AppLayout / NavBar / SideBar
         ├── chat/                   # MessageList, ChatBubble, ChatInput, MarkdownContent,
         │                           #   ChatProcess（思考+工具的统一过程时间线）,
         │                           #   PersonaLifecycleBar
-        ├── common/                 # BaseModal（唯一模态框外壳）, AppIcon, ConfirmDialog,
+        ├── common/                 # BaseModal（唯一模态框外壳）, ModalShell（头部/正文/底部）,
+        │                           #   PagerBar（共享分页）, AppIcon, ConfirmDialog,
         │                           #   AdminFormModal, LoginModal, AiInsightPanel
         ├── knowledge/              # PdfUploadDialog, WechatImportDialog
-        └── special/                # GraphCanvas（Cytoscape）, ItemDetailDrawer
+        └── special/                # GraphCanvas（AntV G6）, ItemDetailDrawer
 ```
 
 ## 路由 & 权限
 
-`src/router/index.js` 中共 **18 条路由记录**（15 个页面组件 + 3 条重定向）：
+`src/router/index.js` 中共 **19 条路由记录**（16 个页面组件 + 3 条重定向）：
 
 | 路径                       | 页面                  | 认证 | 管理员 | 说明                                           |
 | -------------------------- | --------------------- | ---- | ------ | ---------------------------------------------- |
 | `/login`                   | —（重定向到 /chat）   | —    | —      | 只为直达链接保留                               |
 | `/`                        | —（重定向到 /chat）   | —    | —      | —                                              |
 | `/chat`                    | ChatView              | 可选 | —      | 核心对话页（游客可用）                         |
-| `/books`                   | BookSearchView        | 可选 | —      | 检索首页；`?q=`/`?category=`/`?page=` 进结果层 |
+| `/books`                   | BookSearchView        | 可选 | —      | 检索首页；`?q=`/`?field=`/`?category=`/`?page=` 进结果层；`BOOK_DATA_SOURCE=online` 时走实时 OPAC |
 | `/regulations`             | RegulationView        | 可选 | —      | 规章查看；管理员可增删改                       |
-| `/special`                 | SpecialCollectionView | 可选 | —      | 特藏数字人文                                   |
+| `/special`                 | SpecialCollectionView | 可选 | —      | 全屏独立展厅；`?tab=` 切换展厅/图谱/策展 |
 | `/special/scholar/:id`     | ScholarProfileView    | 可选 | —      | 学人档案（可收藏/分享）                        |
 | `/latest-news`             | LatestNewsView        | 可选 | —      | 官网最新消息                                   |
 | `/sources/:collection/:id` | SourceDetailView      | 可选 | —      | 引用来源详情                                   |
 | `/community`               | CommunityView         | 是   | —      | 兴趣图谱与学习社群                             |
+| `/special/exhibition/:id` | ExhibitionView        | 是   | —      | 线上展览独立页（章节、展项、来源）              |
 | `/space`                   | SpaceView             | 是   | —      | 空间使用分析                                   |
 | `/activities`              | ActivityCenterView    | 是   | —      | 活动中心（管理员可改）                         |
 | `/borrowing`               | BorrowingView         | 是   | —      | 个人借阅记录                                   |
@@ -144,14 +152,14 @@ frontend/
 
 | 段           | #   | 菜单项       | 角色   |
 | ------------ | --- | ------------ | ------ |
-| **基础服务** | 1   | 智能对话     | 公开   |
-|              | 2   | 图书检索     | 公开   |
+| **基础服务** | 1   | 智能问答     | 公开   |
+|              | 2   | 馆藏检索     | 公开   |
 |              | 3   | 借阅记录     | 登录   |
-|              | 4   | 规章查询     | 公开   |
+|              | 4   | 规章制度     | 公开   |
 |              | 5   | 最新消息     | 公开   |
 |              | 6   | 活动中心     | 登录   |
 | **特色服务** | 7   | 特藏数字人文 | 公开   |
-|              | 8   | 空间使用     | 登录   |
+|              | 8   | 空间使用分析 | 登录   |
 |              | 9   | 学习社群     | 登录   |
 | **个人数据** | 10  | 长期记忆     | 登录   |
 | **管理**     | 11  | 知识库       | 管理员 |
@@ -169,8 +177,8 @@ frontend/
    **某段在当前角色下一项都不可见时，连同标题一起不渲染**（`navGroups` 会丢掉空段）——
    否则学生会在「管理」这个空标题下面找不到任何东西。
 4. **图标两两不同。** 13 个条目里有两个同图标，用户就只能靠位置去认 ——
-   与「置底」要解决的是同一类问题。注意 `AppIcon` 是纯 `v-if` 链，写错的图标名
-   不会报错，只是什么都不渲染。
+   与「置底」要解决的是同一类问题。注意 `AppIcon` 是名称到图形的映射表，
+   写错的图标名不会报错，只是什么都不渲染。
 
 按角色过滤后的实际可见项：
 
@@ -200,15 +208,16 @@ frontend/
 | `metadata`    | `{ session_id, status? }`                                        | 流开始                                   |
 | `token`       | `{ text }`                                                       | LLM 输出 token                           |
 | `tool_call`   | `{ tool, args, status }`                                         | 工具调用开始                             |
-| `tool_result` | `{ tool, content }`                                              | 工具调用结束                             |
+| `tool_result` | `{ tool, status, summary }`                                      | 工具调用结束（不回传工具原始返回）       |
 | `sources`     | `{ items: [{index, title, score, entry_id, source, category}] }` | RAG 命中时（**在 `done` 之前**）         |
 | `reasoning`   | `{ text }`                                                       | 思考内容（开了「深度思考」才有）         |
 | `title`       | `{ session_id, title }`                                          | 首轮的模型标题就绪（**在 `done` 之前**） |
 | `error`       | `{ detail }`                                                     | 错误                                     |
 | `done`        | `{ full_response }`                                              | 流完成（后端已落库）                     |
 
-> **`sources` 与 `title` 的顺序要求**：两者都必须早于 `done` ——
-> 前端在 `onDone` 里把引用与标题挂到它构建的消息／会话上，晚到就会被丢掉。
+> **`sources` 与 `title` 的顺序要求**：两者都必须早于 `done`。
+> 前端在 `onDone` 里把引用挂到构建的助手消息上；`title` 帧则在收到时立即写回会话列表，
+> 但保持在 `done` 之前可以保证列表与消息状态同时收口。
 > `title` 只在会话的**第一个回合**出现（标题由模型生成，见后端 `chat_title_service`），
 > 之后不再重复发送。
 >
@@ -335,10 +344,27 @@ frontend/
 | 分类/来源/状态标签 | `utils/displayLabels.js`（唯一标签表）                                   |
 | token / user 读写  | `utils/session.js`                                                       |
 | 模态框外壳         | `components/common/BaseModal.vue`（Teleport + Esc + 统一 z-index）       |
+| 管理端数据表格     | `n-data-table`（Naive UI，远程分页须传 `remote` + `itemCount`）          |
 
 样式同理：`.btn`、`.btn.ghost`、`.panel`、`.muted`、`.small` 只在 `style.css` 定义一次。
 **未定义的 CSS 变量不会报错** —— 它会静默解析为空值；若写了硬编码兜底，
 症状会变成暗色主题下那块面板恒为亮色。新增 `var(--x)` 前先对照 `style.css`。
+
+## Naive UI 适配
+
+管理端面板按需使用 [Naive UI](https://www.naiveui.com)（当前：管理仪表盘的
+`NDataTable`）。索引管理的状态图表复用 `components/space/SpaceChart.vue` 的通用
+ECharts 容器（图表模块仍在组件挂载时才动态导入，不让管理首屏加载整套 ECharts）。适配原则：
+
+- **主题单一事实源是 `style.css`**：`composables/useNaiveTheme.js` 在运行时把
+  `--color-*` 令牌读成 `themeOverrides` 交给 `App.vue` 里的 `NConfigProvider`，
+  亮暗两套自动跟随 `prefers-color-scheme`。给 Naive 组件调样式优先加令牌映射，
+  不要写死的十六进制色。
+- **按需引入**：从 `'naive-ui'` 具名导入用到的组件即可（tree-shaking 生效）；
+  重组件（如 `NDataTable`）只会进入引用它的懒加载路由 chunk。
+- **远程分页**：服务端分页的表格必须同时给 `remote` 与 pagination 里的
+  `itemCount`，缺 `remote` 时 Naive 按 `data.length` 算页数，翻页会失效。
+- 中文文案由 `App.vue` 的 `:locale="zhCN"` 提供，新增组件无需自行翻译。
 
 ## 注意事项
 

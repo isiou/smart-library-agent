@@ -174,7 +174,7 @@ class TestDeepSeek:
         monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_API_KEY", "k")
         monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com")
         monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_NEED_CONTENT", False)
-        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_CONTENT_CHARS", 1200)
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_CONTENT_MAX_CHARS", 1200)
 
     @pytest.mark.asyncio
     async def test_sends_payload_and_maps_fields(self, mock_httpx):
@@ -230,7 +230,7 @@ class TestDeepSeek:
 
     @pytest.mark.asyncio
     async def test_content_is_clipped(self, mock_httpx, monkeypatch):
-        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_CONTENT_CHARS", 10)
+        monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_CONTENT_MAX_CHARS", 10)
 
         def handler(request):
             return httpx.Response(200, json={"results": [{"content": "0123456789ABCDEF"}]})
@@ -447,6 +447,39 @@ class TestToolIntegration:
         assert items[0]["source_url"] == "https://x/one"
         assert items[0]["site_name"] == "Example"
         assert items[1]["source_url"] == "https://x/two"
+
+    @pytest.mark.asyncio
+    async def test_tool_numbers_results_with_global_indices(self, monkeypatch):
+        """编号要接着本轮已有来源往下排，不能用结果自带的 1、2。
+
+        局部编号与来源面板的全局编号错位时，角标会指向另一条来源，而且不报错。
+        """
+
+        class FakeProvider:
+            name = "fake"
+
+            async def search(self, query, limit):
+                from app.services.search.base import SearchResult
+
+                return [
+                    SearchResult(title="结果一", url="https://x/one"),
+                    SearchResult(title="结果二", url="https://x/two"),
+                ]
+
+        monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
+        from app.tools.online_search import search_books_online
+        from app.utils.context import SourcesCollector, current_sources
+
+        collector = SourcesCollector()
+        collector.add([{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}])
+        token = current_sources.set(collector)
+        try:
+            out = await search_books_online.ainvoke({"query": "三体"})
+        finally:
+            current_sources.reset(token)
+
+        assert "[参考 2]" in out and "[参考 3]" in out
+        assert "[参考 1]" not in out, "结果编号必须从收集器分配，不能从 1 重新开始"
 
     @pytest.mark.asyncio
     async def test_tool_returns_provider_error_text(self, monkeypatch):

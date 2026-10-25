@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import * as api from '../api/space'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
 import AiInsightPanel from '../components/common/AiInsightPanel.vue'
+import SpaceChart from '../components/space/SpaceChart.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import { useAuthStore } from '../stores/auth'
 
@@ -64,19 +65,144 @@ async function recompute() {
   loading.value = false
 }
 
-/** 相对该组最大值的百分比宽度：不引图表库也能让所有柱按同一比例缩放。 */
-function barWidth(value, series) {
-  const max = Math.max(...(series || []).map((i) => i.count), 1)
-  return `${Math.max((value / max) * 100, 1.5)}%`
-}
-
 const seatTotal = computed(() => seats.value?.total || 0)
+// 首次加载与「重新分析」共用 `loading`：重算时数据还在，只有首次进入才需要加载态，
+// 否则点一次「重新分析」整页会闪回「加载中」。
+const booting = computed(() => loading.value && !overview.value)
 const gateHours = computed(() => gate.value?.by_hour || [])
 const peakHour = computed(() => {
   const list = gateHours.value
   if (!list.length) return null
   return list.reduce((a, b) => (b.count > a.count ? b : a))
 })
+
+function horizontalBar(rows, { suffix = '', unit = '次' } = {}) {
+  return {
+    grid: {
+      left: 8,
+      right: 28,
+      top: 8,
+      bottom: 8,
+      outerBoundsMode: 'same',
+      outerBoundsContain: 'axisLabel',
+    },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      valueFormatter: (value) => `${Number(value).toLocaleString()} ${unit}`,
+    },
+    xAxis: { type: 'value' },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: rows.map((row) => `${row.label}${suffix}`),
+      axisLabel: { width: 120, overflow: 'truncate' },
+    },
+    series: [
+      {
+        type: 'bar',
+        data: rows.map((row) => row.count),
+        barMaxWidth: 16,
+        itemStyle: { borderRadius: [0, 4, 4, 0] },
+      },
+    ],
+  }
+}
+
+function verticalBar(rows, { suffix = '', unit = '次' } = {}) {
+  return {
+    grid: {
+      left: 8,
+      right: 20,
+      top: 16,
+      bottom: 8,
+      outerBoundsMode: 'same',
+      outerBoundsContain: 'axisLabel',
+    },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      valueFormatter: (value) => `${Number(value).toLocaleString()} ${unit}`,
+    },
+    xAxis: {
+      type: 'category',
+      data: rows.map((row) => `${row.label}${suffix}`),
+      axisLabel: { interval: 0, rotate: rows.length > 8 ? 30 : 0 },
+    },
+    yAxis: { type: 'value' },
+    series: [
+      {
+        type: 'bar',
+        data: rows.map((row) => row.count),
+        barMaxWidth: 24,
+        itemStyle: { borderRadius: [4, 4, 0, 0] },
+      },
+    ],
+  }
+}
+
+function hourLine(rows) {
+  return {
+    grid: {
+      left: 8,
+      right: 20,
+      top: 16,
+      bottom: 8,
+      outerBoundsMode: 'same',
+      outerBoundsContain: 'axisLabel',
+    },
+    tooltip: { trigger: 'axis', valueFormatter: (value) => `${Number(value).toLocaleString()} 人次` },
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: rows.map((row) => row.label),
+      axisLabel: { interval: Math.max(0, Math.floor(rows.length / 8) - 1) },
+    },
+    yAxis: { type: 'value' },
+    series: [
+      {
+        type: 'line',
+        data: rows.map((row) => row.count),
+        symbolSize: 5,
+        lineStyle: { width: 2 },
+        areaStyle: { opacity: 0.12 },
+      },
+    ],
+  }
+}
+
+function donut(rows, { unit = '次' } = {}) {
+  return {
+    tooltip: {
+      trigger: 'item',
+      formatter: (params) =>
+        `${params.name}<br/>${Number(params.value).toLocaleString()} ${unit}（${params.percent}%）`,
+    },
+    legend: { bottom: 0, type: 'scroll', itemWidth: 10, itemHeight: 10 },
+    series: [
+      {
+        type: 'pie',
+        radius: ['45%', '70%'],
+        center: ['50%', '44%'],
+        avoidLabelOverlap: true,
+        label: { show: false },
+        data: rows.map((row) => ({ name: row.label, value: row.count })),
+      },
+    ],
+  }
+}
+
+const seatAreaOption = computed(() => donut(seats.value?.by_area || []))
+const seatFloorOption = computed(() => verticalBar(seats.value?.by_floor || [], { suffix: 'F' }))
+const seatSlotOption = computed(() => horizontalBar(seats.value?.by_slot || []))
+const seatStatusOption = computed(() => donut(seats.value?.by_status || []))
+const gateHourOption = computed(() => hourLine(gateHours.value))
+const gateOption = computed(() => horizontalBar(gate.value?.by_gate || []))
+const departmentGateOption = computed(() => horizontalBar(gate.value?.by_department || [], { unit: '次' }))
+const departmentVisitOption = computed(() => horizontalBar(departments.value || [], { unit: '人次' }))
+const roomOption = computed(() =>
+  horizontalBar((rooms.value?.rooms || []).map((room) => ({ label: room.room, count: room.bookings }))),
+)
 
 onMounted(load)
 </script>
@@ -86,7 +212,7 @@ onMounted(load)
     <header class="page-head">
       <div>
         <h1><AppIcon name="map-pin" :size="22" /> 空间使用分析</h1>
-        <p class="sub">基于图书馆开放数据的历史快照：入馆高峰、座位区域分布、研讨室利用率与到馆频次结构</p>
+        <p class="sub">汇集座位、研讨室与门禁数据，分析空间使用情况</p>
       </div>
       <button v-if="auth.isAdmin" class="btn" :disabled="loading" @click="recompute">
         <AppIcon name="refresh-cw" :size="15" />
@@ -96,13 +222,9 @@ onMounted(load)
 
     <p v-if="error" class="alert">{{ error }}</p>
 
-    <!-- 数据边界：必须显眼，避免把历史快照当成实时空位 -->
-    <p v-if="overview?.note" class="scope-note">
-      <AppIcon name="clipboard-list" :size="14" />
-      {{ overview.note }}
-    </p>
+    <p v-if="booting" class="empty">正在加载空间数据…</p>
 
-    <section v-if="overview" class="stat-row">
+    <section v-else-if="overview" class="stat-row">
       <div class="stat">
         <span class="num">{{ overview.seats.toLocaleString() }}</span>
         <span class="lbl">座位预约</span>
@@ -129,7 +251,9 @@ onMounted(load)
       </div>
     </section>
 
-    <nav class="tabs space-tabs">
+    <p v-if="overview?.note" class="scope-note">{{ overview.note }}</p>
+
+    <nav v-if="!booting" class="tabs space-tabs">
       <button
         v-for="tab in TABS"
         :key="tab.key"
@@ -141,17 +265,33 @@ onMounted(load)
     </nav>
 
     <!-- 空间洞察 -->
-    <section v-if="activeTab === 'insights'" class="panel-stack">
+    <section v-if="!booting && activeTab === 'insights'" class="panel-stack">
       <!-- AI 解读置顶：先给结论与建议，下面的确定性洞察与阈值是它的数据依据。
            空间解读是管理员决策辅助，后端端点也只对管理员开放；学生端不展示这张卡。 -->
       <AiInsightPanel
         v-if="auth.isAdmin"
         scope="space"
         :can-generate="auth.isAdmin"
-        hint="尚未生成空间解读。管理员可点右上角按钮，让 AI 基于本页的空间数据写一段分析与建议。"
+        hint="点击「生成解读」，基于本页空间数据生成分析"
       />
 
-      <p v-if="!insights?.items?.length" class="empty">暂无空间洞察。</p>
+      <div v-if="gate?.by_hour?.length || seats?.by_area?.length" class="grid">
+        <div v-if="gate?.by_hour?.length" class="card">
+          <h4>
+            分时入馆
+            <small v-if="peakHour"
+              >最忙 {{ peakHour.label }}（{{ peakHour.count.toLocaleString() }} 人次）</small
+            >
+          </h4>
+          <SpaceChart :option="gateHourOption" height="220px" label="分时入馆人次" />
+        </div>
+        <div v-if="seats?.by_area?.length" class="card">
+          <h4>座位区域分布</h4>
+          <SpaceChart :option="seatAreaOption" height="220px" label="座位区域分布" />
+        </div>
+      </div>
+
+      <p v-if="!insights?.items?.length" class="empty">暂无空间洞察</p>
       <article v-for="item in insights?.items || []" :key="item.kind" class="insight">
         <div class="insight-head">
           <span class="sev" :class="item.severity">{{ SEVERITY_LABEL[item.severity] || '参考' }}</span>
@@ -159,13 +299,13 @@ onMounted(load)
         </div>
         <p class="detail">{{ item.detail }}</p>
         <details v-if="item.evidence">
-          <summary>查看数据依据</summary>
+          <summary>查看统计明细</summary>
           <pre>{{ JSON.stringify(item.evidence, null, 2) }}</pre>
         </details>
       </article>
 
-      <div v-if="thresholds" class="thresholds">
-        <h4>判定阈值（可复核）</h4>
+      <details v-if="thresholds" class="thresholds">
+        <summary>判定阈值</summary>
         <ul>
           <li>高峰小时：达到最忙小时的 {{ (thresholds.peak_hour_ratio * 100).toFixed(0) }}%</li>
           <li>低谷小时：低于最忙小时的 {{ (thresholds.quiet_hour_ratio * 100).toFixed(0) }}%</li>
@@ -173,45 +313,29 @@ onMounted(load)
           <li>超时签退预警：≥ {{ (thresholds.timeout_rate_alert * 100).toFixed(0) }}%</li>
           <li>预约未到预警：≥ {{ (thresholds.release_rate_alert * 100).toFixed(0) }}%</li>
         </ul>
-      </div>
+      </details>
     </section>
 
     <!-- 座位使用 -->
-    <section v-else-if="activeTab === 'seats'" class="panel-stack">
-      <p v-if="!seatTotal" class="empty">暂无座位预约数据。</p>
+    <section v-else-if="!booting && activeTab === 'seats'" class="panel-stack">
+      <p v-if="!seatTotal" class="empty">暂无座位预约数据</p>
       <template v-else>
         <div class="grid">
           <div class="card">
             <h4>按区域</h4>
-            <div v-for="row in seats.by_area" :key="row.label" class="bar-row">
-              <span class="bar-label">{{ row.label }}区</span>
-              <span class="bar"><i :style="{ width: barWidth(row.count, seats.by_area) }" /></span>
-              <span class="bar-num">{{ row.count.toLocaleString() }}</span>
-            </div>
+            <SpaceChart :option="seatAreaOption" height="240px" label="座位预约区域分布" />
           </div>
           <div class="card">
             <h4>按时段</h4>
-            <div v-for="row in seats.by_slot" :key="row.label" class="bar-row">
-              <span class="bar-label">{{ row.label }}</span>
-              <span class="bar"><i :style="{ width: barWidth(row.count, seats.by_slot) }" /></span>
-              <span class="bar-num">{{ row.count.toLocaleString() }}</span>
-            </div>
+            <SpaceChart :option="seatSlotOption" height="240px" label="座位预约时段分布" />
           </div>
           <div class="card">
             <h4>按楼层</h4>
-            <div v-for="row in seats.by_floor" :key="row.label" class="bar-row">
-              <span class="bar-label">{{ row.label }}F</span>
-              <span class="bar"><i :style="{ width: barWidth(row.count, seats.by_floor) }" /></span>
-              <span class="bar-num">{{ row.count.toLocaleString() }}</span>
-            </div>
+            <SpaceChart :option="seatFloorOption" height="240px" label="座位预约楼层分布" />
           </div>
           <div class="card">
             <h4>按状态</h4>
-            <div v-for="row in seats.by_status" :key="row.label" class="bar-row">
-              <span class="bar-label">{{ row.label }}</span>
-              <span class="bar"><i :style="{ width: barWidth(row.count, seats.by_status) }" /></span>
-              <span class="bar-num">{{ row.count.toLocaleString() }}</span>
-            </div>
+            <SpaceChart :option="seatStatusOption" height="240px" label="座位预约状态分布" />
           </div>
         </div>
         <p class="meta">
@@ -222,16 +346,19 @@ onMounted(load)
     </section>
 
     <!-- 研讨室 -->
-    <section v-else-if="activeTab === 'rooms'" class="panel-stack">
-      <p v-if="!rooms?.rooms?.length" class="empty">暂无研讨室预约数据。</p>
+    <section v-else-if="!booting && activeTab === 'rooms'" class="panel-stack">
+      <p v-if="!rooms?.rooms?.length" class="empty">暂无研讨室预约数据</p>
       <template v-else>
+        <div class="card">
+          <h4>各研讨室预约次数</h4>
+          <SpaceChart :option="roomOption" height="320px" label="各研讨室预约次数" />
+        </div>
         <table class="tbl">
           <thead>
             <tr>
               <th>研讨室</th>
               <th>预约次数</th>
               <th>平均到组人数</th>
-              <th>占比</th>
             </tr>
           </thead>
           <tbody>
@@ -239,17 +366,6 @@ onMounted(load)
               <td>{{ row.room }}</td>
               <td>{{ row.bookings.toLocaleString() }}</td>
               <td>{{ row.avg_members }}</td>
-              <td>
-                <span class="bar inline"
-                  ><i
-                    :style="{
-                      width: barWidth(
-                        { count: row.bookings },
-                        rooms.rooms.map((r) => ({ count: r.bookings })),
-                      ),
-                    }"
-                /></span>
-              </td>
             </tr>
           </tbody>
         </table>
@@ -261,8 +377,8 @@ onMounted(load)
     </section>
 
     <!-- 门禁人流 -->
-    <section v-else class="panel-stack">
-      <p v-if="!gate?.by_hour?.length" class="empty">暂无门禁数据。</p>
+    <section v-else-if="!booting" class="panel-stack">
+      <p v-if="!gate?.by_hour?.length" class="empty">暂无门禁数据</p>
       <template v-else>
         <div class="card">
           <h4>
@@ -271,22 +387,13 @@ onMounted(load)
               >最忙 {{ peakHour.label }}（{{ peakHour.count.toLocaleString() }} 次）</small
             >
           </h4>
-          <div class="hours">
-            <div v-for="row in gateHours" :key="row.label" class="hour-col">
-              <span class="hour-bar" :style="{ height: barWidth(row.count, gateHours) }" />
-              <span class="hour-lbl">{{ row.label.slice(0, 2) }}</span>
-            </div>
-          </div>
+          <SpaceChart :option="gateHourOption" height="280px" label="分时入馆人次" />
         </div>
 
         <div class="grid">
           <div class="card">
             <h4>按通道</h4>
-            <div v-for="row in gate.by_gate" :key="row.label" class="bar-row">
-              <span class="bar-label">{{ row.label }}</span>
-              <span class="bar"><i :style="{ width: barWidth(row.count, gate.by_gate) }" /></span>
-              <span class="bar-num">{{ row.count.toLocaleString() }}</span>
-            </div>
+            <SpaceChart :option="gateOption" height="260px" label="各通道刷卡次数" />
           </div>
           <div class="card">
             <h4>
@@ -298,11 +405,7 @@ onMounted(load)
                 次未列出
               </small>
             </h4>
-            <div v-for="row in gate.by_department" :key="row.label" class="bar-row">
-              <span class="bar-label" :title="row.label">{{ row.label }}</span>
-              <span class="bar"><i :style="{ width: barWidth(row.count, gate.by_department) }" /></span>
-              <span class="bar-num">{{ row.count.toLocaleString() }}</span>
-            </div>
+            <SpaceChart :option="departmentGateOption" height="320px" label="各院系刷卡次数" />
           </div>
         </div>
 
@@ -325,18 +428,12 @@ onMounted(load)
               >到馆 ≥100 次 <b>{{ (gate.visit_stats.heavy_readers || 0).toLocaleString() }}</b> 人</span
             >
           </div>
-          <p class="hint">
-            人均远高于中位数，说明使用集中在少数重度读者身上 —— 这是「空间服务如何触达低频用户」的切入点。
-          </p>
+          <p class="hint">人均远高于中位数，说明使用集中在少数重度读者，可作为提升低频读者服务的切入点</p>
         </div>
 
         <div class="card">
-          <h4>院系到馆总量（院系级汇总，非个人排行）</h4>
-          <div v-for="row in departments" :key="row.label" class="bar-row">
-            <span class="bar-label" :title="row.label">{{ row.label }}</span>
-            <span class="bar"><i :style="{ width: barWidth(row.count, departments) }" /></span>
-            <span class="bar-num">{{ row.count.toLocaleString() }}</span>
-          </div>
+          <h4>院系到馆总量（按院系汇总）</h4>
+          <SpaceChart :option="departmentVisitOption" height="320px" label="各院系到馆人次" />
         </div>
 
         <p class="meta">
@@ -351,9 +448,10 @@ onMounted(load)
 <style scoped>
 .space-view {
   padding: 24px 28px 48px;
-  max-width: 1180px;
+  max-width: var(--content-max);
   margin: 0 auto;
 }
+
 .page-head {
   display: flex;
   align-items: flex-start;
@@ -361,49 +459,50 @@ onMounted(load)
   gap: 16px;
   margin-bottom: 14px;
 }
+
 .page-head h1 {
-  font-size: 20px;
+  font-size: var(--text-xl);
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0 0 4px;
 }
+
 .sub {
   color: var(--color-text-muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
   margin: 0;
 }
+
 .alert {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error);
   color: var(--color-error);
   border-radius: var(--radius-md);
   padding: 10px 14px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   margin-bottom: 12px;
 }
+
 .scope-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  background: var(--color-info-bg);
-  border: 1px solid var(--color-info);
-  /* 正文原本就是去饱和的蓝灰，直接用 --color-info 会把整段数据边界说明染成主色蓝 */
-  color: var(--color-text-secondary);
-  border-radius: var(--radius-md);
-  padding: 10px 14px;
-  font-size: 12.5px;
-  line-height: 1.6;
-  margin: 0 0 16px;
+  margin: -6px 0 18px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.7;
 }
+
 .stat-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  /* auto-fill 而不是 auto-fit：6 项在中等宽度下排成 5+1 时，auto-fit 会把
+     第二行唯一的项拉成整行宽；auto-fill 保留空轨道，卡片宽度才一致。 */
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 10px;
   margin-bottom: 18px;
 }
+
 .stat {
-  flex: 1 1 150px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -412,228 +511,252 @@ onMounted(load)
   flex-direction: column;
   gap: 2px;
 }
+
 .stat .num {
-  font-size: 20px;
+  font-size: var(--text-xl);
   font-weight: 600;
 }
+
 .stat .lbl {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
+
 /* 页签的容器与按钮形状走共享的 `.tabs`（style.css）。
    本页排版整体小一号，所以只列与共享那条不同的四项，不重定义共享选择器。 */
 .space-tabs {
   gap: 6px;
   margin-bottom: 18px;
 }
+
 .space-tabs button {
   padding: 9px 14px;
-  font-size: 13.5px;
+  font-size: var(--text-sm);
 }
+
 .panel-stack {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
+
 .insight {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: 14px 16px;
 }
+
 .insight-head {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
 }
+
 .insight-head h3 {
-  font-size: 14.5px;
+  font-size: var(--text-base);
   margin: 0;
 }
+
 .sev {
-  font-size: 11px;
+  font-size: var(--text-xs);
   padding: 2px 7px;
   border-radius: 20px;
   white-space: nowrap;
 }
+
 .sev.high {
   background: var(--color-error-bg);
   color: var(--color-error);
 }
+
 .sev.medium {
   background: var(--color-warning-bg);
   color: var(--color-warning);
 }
+
 .sev.info {
   background: var(--color-info-bg);
   color: var(--color-info);
 }
+
 .detail {
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.7;
   color: var(--color-text);
   margin: 0;
 }
+
 details {
   margin-top: 8px;
 }
+
 details summary {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   cursor: pointer;
 }
+
 pre {
-  background: #f7f8fa;
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md);
   padding: 10px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   overflow-x: auto;
   max-height: 220px;
 }
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 12px;
 }
+
 /* 卡片外壳（底色 / 描边 / 圆角 / 内边距）走共享的 `.card`（style.css），
    这里只留本页的标题排版。 */
 .card h4 {
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   margin: 0 0 10px;
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
+
 .card h4 small {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   font-weight: 400;
 }
-.bar-row {
-  display: grid;
-  grid-template-columns: 118px 1fr 68px;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  margin-bottom: 6px;
-}
-.bar-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-muted);
-}
-.bar {
-  display: block;
-  height: 9px;
-  background: #eef0f3;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-.bar.inline {
-  height: 8px;
-}
-.bar i {
-  display: block;
-  height: 100%;
-  background: var(--color-primary);
-  border-radius: var(--radius-sm);
-}
-.bar-num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text);
-}
-.hours {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  height: 150px;
-}
-.hour-col {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  height: 100%;
-  gap: 4px;
-}
-.hour-bar {
-  width: 100%;
-  background: var(--color-primary);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  min-height: 2px;
-}
-.hour-lbl {
-  font-size: 10.5px;
-  color: var(--color-text-muted);
-}
+
 .kv {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 18px;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
+
 .kv b {
   color: var(--color-text);
 }
+
 .hint {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   margin: 10px 0 0;
   line-height: 1.6;
 }
+
 .tbl {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--text-sm);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
+
 .tbl th,
 .tbl td {
   text-align: left;
   padding: 9px 12px;
   border-bottom: 1px solid var(--color-border);
 }
+
 .tbl th {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   font-weight: 600;
 }
+
 .tbl td:nth-child(2),
 .tbl td:nth-child(3) {
   font-variant-numeric: tabular-nums;
 }
+
 .tbl td:last-child {
   width: 180px;
 }
-.thresholds {
+
+.thresholds summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 5px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  list-style: none;
+}
+
+.thresholds summary::-webkit-details-marker {
+  display: none;
+}
+
+.thresholds summary::before {
+  content: '▸';
+  font-size: 10px;
+  transition: transform var(--transition-fast);
+}
+
+.thresholds[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.thresholds summary:hover {
+  border-color: var(--color-text-muted);
+  color: var(--color-text);
+}
+
+.thresholds ul {
+  margin: 10px 0 0;
+  padding: 12px 16px 12px 34px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  padding: 12px 16px;
-}
-.thresholds h4 {
-  font-size: 13px;
-  margin: 0 0 8px;
-}
-.thresholds ul {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 12.5px;
+  background: var(--color-surface);
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   line-height: 1.9;
 }
+
 .empty,
 .meta {
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   margin: 0;
+}
+
+/* 窄屏适配：本页此前是全站唯一没有断点的页面 —— 平板以下收内边距，
+   页头改为上下排，表格转横向滚动，避免多列数据把视口撑破。 */
+@media (max-width: 767px) {
+  .space-view {
+    padding: 16px 14px 32px;
+  }
+
+  .page-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .stat {
+    flex: 1 1 calc(50% - 5px);
+  }
+
+  .tbl {
+    display: block;
+    overflow-x: auto;
+  }
+
+  .grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

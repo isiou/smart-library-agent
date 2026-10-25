@@ -13,9 +13,52 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
+import sys
+import uuid
+from datetime import datetime
 
 from app.services import latest_news_service as svc
+
+
+def _insert_news(status: str, title: str) -> int:
+    """写入一条测试消息，返回 id。"""
+    from app.database.models import LatestNews
+    from app.database.session import async_session
+
+    async def run() -> int:
+        async with async_session() as session:
+            row = LatestNews(
+                category="latest",
+                title=title,
+                content="测试正文",
+                source_url=f"https://library.xujc.com/test-{uuid.uuid4().hex}/page.htm",
+                published_at=datetime.now(),
+                status=status,
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            return row.id
+
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+    return asyncio.run(run(), **kwargs)
+
+
+def _delete_news(ids: list[int]) -> None:
+    from sqlalchemy import delete
+
+    from app.database.models import LatestNews
+    from app.database.session import async_session
+
+    async def run() -> None:
+        async with async_session() as session:
+            await session.execute(delete(LatestNews).where(LatestNews.id.in_(ids)))
+            await session.commit()
+
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+    asyncio.run(run(), **kwargs)
 
 
 def _item(url: str, category: str, title: str = "标题") -> dict:
@@ -286,7 +329,7 @@ class TestPendingNeverPublic:
 
         source = inspect.getsource(latest_news.get_news)
         assert "_admin(current_user)" in source, "列表接口没有做管理员判定"
-        assert "status = " in source
+        assert "_resolve_status(" in source, "状态参数必须经过管理员判定"
 
     def test_router_hides_review_fields_from_guests(self):
         from app.routers import latest_news
@@ -300,6 +343,86 @@ class TestPendingNeverPublic:
 
         source = inspect.getsource(latest_news.get_news_item)
         assert "status_code=404" in source, "非发布内容对游客应返回 404 而不是 403"
+
+
+class TestAdminStatusFilter:
+    """管理员可按状态筛选；学生不能通过 status 参数绕过发布流程。"""
+
+    def test_student_status_is_forced_to_published(self):
+        from app.routers.latest_news import _resolve_status
+
+        assert _resolve_status(False, "withdrawn", True) == "published"
+        assert _resolve_status(False, "pending", True) == "published"
+
+    def test_admin_can_request_withdrawn(self):
+        from app.routers.latest_news import _resolve_status
+
+        assert _resolve_status(True, "withdrawn", True) == "withdrawn"
+
+    def test_admin_default_all_and_published(self):
+        from app.routers.latest_news import _resolve_status
+
+        assert _resolve_status(True, "", True) == ""
+        assert _resolve_status(True, "", False) == "published"
+
+    def test_router_exposes_status_filter(self):
+        from app.routers import latest_news
+
+        source = inspect.getsource(latest_news.get_news)
+        assert "_resolve_status(" in source
+        assert "_admin(current_user)" in source
+
+
+class TestStatusFilterApi:
+    """状态筛选的端点行为，防止「只改了帮助函数、路由没用上」。"""
+
+    def test_admin_can_list_withdrawn(self, client, admin):
+        marker = f"状态筛选测试{uuid.uuid4().hex[:8]}"
+        ids = [
+            _insert_news("withdrawn", f"{marker}已撤下"),
+            _insert_news("published", f"{marker}已发布"),
+        ]
+        try:
+            response = client.get(
+                "/api/v1/latest-news",
+                params={
+                    "status": "withdrawn",
+                    "include_unpublished": True,
+                    "q": marker,
+                    "size": 10,
+                },
+                headers=admin,
+            )
+            assert response.status_code == 200
+            items = response.json()["items"]
+            assert [item["id"] for item in items] == [ids[0]]
+            assert items[0]["status"] == "withdrawn"
+        finally:
+            _delete_news(ids)
+
+    def test_student_cannot_filter_unpublished(self, client, student):
+        marker = f"状态筛选测试{uuid.uuid4().hex[:8]}"
+        ids = [
+            _insert_news("withdrawn", f"{marker}已撤下"),
+            _insert_news("published", f"{marker}已发布"),
+        ]
+        try:
+            response = client.get(
+                "/api/v1/latest-news",
+                params={
+                    "status": "withdrawn",
+                    "include_unpublished": True,
+                    "q": marker,
+                    "size": 10,
+                },
+                headers=student,
+            )
+            assert response.status_code == 200
+            items = response.json()["items"]
+            assert [item["id"] for item in items] == [ids[1]]
+            assert all(item["status"] == "published" for item in items)
+        finally:
+            _delete_news(ids)
 
 
 class TestToolContract:
@@ -341,3 +464,53 @@ class TestToolContract:
         code = self._tool_code()
         assert "栏目参数无效" in code
         assert "可选" in code
+
+
+class TestToolCitationNumbering:
+    """工具必须把收集器分配的编号写回给模型的文本。
+
+    只把来源交给收集器、不把编号写进返回内容时，模型在正文里无号可标：
+    来源面板显示「参考 N 条来源」，答案里却一个角标都没有。
+    """
+
+    async def test_tool_output_carries_global_index(self):
+        import uuid
+        from datetime import datetime
+
+        from sqlalchemy import delete
+
+        from app.database.models import LatestNews
+        from app.database.session import async_session
+        from app.tools import latest_news as tool_module
+        from app.utils.context import SourcesCollector, current_sources
+
+        marker = f"引用编号测试{uuid.uuid4().hex[:8]}"
+        async with async_session() as session:
+            row = LatestNews(
+                category="latest",
+                title=marker,
+                summary="测试摘要",
+                content="测试正文",
+                source_url=f"https://library.xujc.com/{uuid.uuid4().hex[:8]}/page.htm",
+                published_at=datetime.now(),
+                status="published",
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            news_id = row.id
+
+        collector = SourcesCollector()
+        collector.add([{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}])
+        token = current_sources.set(collector)
+        try:
+            output = await tool_module.search_latest_news.ainvoke({"query": marker})
+        finally:
+            current_sources.reset(token)
+            async with async_session() as session:
+                await session.execute(delete(LatestNews).where(LatestNews.id == news_id))
+                await session.commit()
+
+        assert marker in output
+        assert "[参考 2]" in output, "编号必须接着本轮已有来源排，不能从 1 重新开始"
+        assert [item["index"] for item in collector.items] == [1, 2]

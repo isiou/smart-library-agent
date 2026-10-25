@@ -90,3 +90,21 @@ def test_analysis_endpoint_is_rate_limited(client, student, monkeypatch):
     resp = client.post(url, headers=student)
     assert resp.status_code == 429
     assert "Retry-After" in resp.headers
+
+
+def test_admin_ai_bucket_is_independent_and_enforced():
+    """管理端付费操作有独立配额桶，且与对话/分析互不挤占。"""
+    req = _Req()
+
+    for _ in range(rate_limit.ADMIN_AI_LIMIT[1]):
+        rate_limit.check(req, _User(), limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
+
+    # 管理端额度用尽后，分析与对话额度仍然可用
+    rate_limit.check(req, _User(), limit=rate_limit.ANALYSIS_LIMIT, scope="analysis")
+    rate_limit.check(req, _User())
+
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as excinfo:
+        rate_limit.check(req, _User(), limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
+    assert excinfo.value.status_code == 429

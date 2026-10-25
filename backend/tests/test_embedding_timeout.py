@@ -8,6 +8,9 @@
 
 from __future__ import annotations
 
+
+import app  # noqa: F401  # isort: skip —— 必须先初始化 app 包规范化 NO_PROXY，见模块 docstring
+
 import httpx
 import ollama
 

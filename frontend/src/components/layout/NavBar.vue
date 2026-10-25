@@ -5,6 +5,10 @@ import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
 import LoginModal from '../common/LoginModal.vue'
 
+const props = defineProps({
+  sidebarOpen: { type: Boolean, default: false },
+})
+
 const emit = defineEmits(['toggle-sidebar'])
 
 const route = useRoute()
@@ -22,8 +26,19 @@ watch(
 
 // 页面标题的唯一来源是路由 `meta.title`（见 frontend/README「页面标题」约定）。
 // 组件内曾自维护一张路由名 → 标题的副本：新增或改名路由时必然漂移，
-// 8 个页面因此落到兜底名「AI 图书馆」。
-const pageTitle = computed(() => route.meta.title || 'AI 图书馆')
+// 8 个页面因此落到兜底名「图书馆服务系统」。
+const pageTitle = computed(() => route.meta.title || '图书馆服务系统')
+
+function closeLogin() {
+  showLogin.value = false
+  // 关掉后把 ?login=1 从地址里去掉：留着它，刷新或分享链接都会重新弹登录框。
+  if (route.query.login || route.query.redirect) {
+    const query = { ...route.query }
+    delete query.login
+    delete query.redirect
+    router.replace({ path: route.path, query })
+  }
+}
 
 function handleLogout() {
   authStore.logout()
@@ -39,12 +54,18 @@ function handleLogout() {
 <template>
   <header class="navbar">
     <div class="navbar-left">
-      <button class="hamburger" @click="emit('toggle-sidebar')" aria-label="菜单">
+      <button
+        class="hamburger"
+        aria-label="菜单"
+        aria-controls="app-sidebar"
+        :aria-expanded="props.sidebarOpen"
+        @click="emit('toggle-sidebar')"
+      >
         <span></span>
         <span></span>
         <span></span>
       </button>
-      <h1>{{ pageTitle }}</h1>
+      <span class="navbar-title">{{ pageTitle }}</span>
     </div>
     <div class="navbar-right">
       <template v-if="authStore.isAuthenticated">
@@ -54,7 +75,7 @@ function handleLogout() {
       <button v-else class="btn btn-primary btn-sm" @click="showLogin = true">登录</button>
     </div>
   </header>
-  <LoginModal v-if="showLogin" @close="showLogin = false" />
+  <LoginModal v-if="showLogin" @close="closeLogin" />
 </template>
 
 <style scoped>
@@ -73,17 +94,24 @@ function handleLogout() {
   display: flex;
   align-items: center;
   gap: var(--space-4);
+  flex: 1;
+  min-width: 0;
 }
 
 .navbar-right {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  flex-shrink: 0;
 }
 
 .user-name {
   font-size: var(--text-sm);
   color: var(--color-text-muted);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .logout-btn {
@@ -91,10 +119,14 @@ function handleLogout() {
   padding: 4px 12px;
 }
 
-.navbar h1 {
+.navbar-title {
   font-size: var(--text-lg);
   font-weight: 600;
   color: var(--color-text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 汉堡菜单按钮 */
@@ -120,6 +152,24 @@ function handleLogout() {
 @media (max-width: 1023px) {
   .hamburger {
     display: flex;
+  }
+}
+
+@media (max-width: 560px) {
+  .navbar {
+    padding: 0 var(--space-3);
+  }
+
+  .navbar-left {
+    gap: var(--space-2);
+  }
+
+  .navbar-title {
+    font-size: var(--text-base);
+  }
+
+  .user-name {
+    max-width: 72px;
   }
 }
 </style>

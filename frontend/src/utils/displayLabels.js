@@ -19,13 +19,11 @@ const CATEGORY_LABELS = {
   fiction: '小说',
   general: '通用资料',
   history: '历史',
-  hours: '开放时间',
   language: '语言文化资料',
   latest: '最新资讯',
   notice: '通知公告',
   lecture: '讲座信息',
   literature: '文学',
-  membership: '会员制度',
   minnan: '闽南地方文献',
   hongshu: '红树学人档案',
   other: '其他特藏',
@@ -34,14 +32,6 @@ const CATEGORY_LABELS = {
   science: '科学',
   service: '服务指南',
   technology: '技术',
-}
-
-/** 特藏类型只有这 4 个（后端 `COLLECTION_TYPES`），其余一律算「其他特藏」。 */
-const COLLECTION_TYPE_LABELS = {
-  minnan: '闽南地方文献',
-  hongshu: '红树学人档案',
-  language: '语言文化资料',
-  other: '其他特藏',
 }
 
 const SOURCE_LABELS = {
@@ -74,23 +64,57 @@ export const BORROW_STATUS = {
   overdue: { label: '已逾期', badge: 'badge-error' },
 }
 
+/**
+ * 活动状态。列表卡片与详情弹窗共用；未发布的内容对学生不可见，
+ * 这些文案只出现在管理员视角。
+ */
+export const ACTIVITY_STATUS = {
+  published: '已发布',
+  draft: '草稿',
+  cancelled: '已取消',
+}
+
+/** 活动 AI 整理状态（后端 `refine_status`）。 */
+export const REFINE_STATUS = {
+  pending: '待整理',
+  running: '整理中',
+  done: '已整理',
+  failed: '整理失败',
+  skipped: '无需整理',
+}
+
+/** 最新消息的审核状态。 */
+export const NEWS_STATUS = {
+  published: '已发布',
+  pending: '待审核',
+  withdrawn: '已撤下',
+  rejected: '未通过',
+}
+
 function containsChinese(value) {
   return /[\u3400-\u9fff]/.test(value)
 }
 
+/** 分类标签；未知的英文取值统一显示「其他分类」，中文取值原样保留。 */
 export function categoryLabel(value) {
   const key = String(value || '').trim()
   if (!key) return ''
   return CATEGORY_LABELS[key.toLowerCase()] || (containsChinese(key) ? key : '其他分类')
 }
 
-/** 特藏类型标签；未知取值统一显示「特藏资料」（与列表页兜底文案一致）。 */
-export function collectionTypeLabel(value) {
+/**
+ * 兴趣词展示：已知分类码转中文，其余原样保留。
+ *
+ * 与 `categoryLabel` 的区别是不能兜底成「其他分类」——兴趣词里还有作者名、
+ * 编程语言等自由文本（刘慈欣、Python），那些必须原样显示。
+ */
+export function interestTermLabel(value) {
   const key = String(value || '').trim()
-  if (!key) return '特藏资料'
-  return COLLECTION_TYPE_LABELS[key.toLowerCase()] || '特藏资料'
+  if (!key) return ''
+  return CATEGORY_LABELS[key.toLowerCase()] || key
 }
 
+/** 来源标签；未知的英文取值统一显示「其他来源」，中文取值原样保留。 */
 export function sourceLabel(value) {
   const key = String(value || '').trim()
   if (!key) return ''
@@ -101,6 +125,18 @@ export function sourceLabel(value) {
 export function borrowStatusMeta(status) {
   const key = String(status || '').trim()
   return BORROW_STATUS[key] || { label: key, badge: '' }
+}
+
+/** 活动状态文案；未知取值原样返回。 */
+export function activityStatusLabel(status) {
+  const key = String(status || '').trim()
+  return ACTIVITY_STATUS[key] || key
+}
+
+/** 活动 AI 整理状态文案；未知取值原样返回。 */
+export function refineStatusLabel(status) {
+  const key = String(status || '').trim()
+  return REFINE_STATUS[key] || key
 }
 
 /**

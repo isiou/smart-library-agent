@@ -5,8 +5,10 @@ import { extractErrorMessage } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import AppIcon from '../components/common/AppIcon.vue'
 import BaseModal from '../components/common/BaseModal.vue'
-import { categoryLabel } from '../utils/displayLabels'
+import PagerBar from '../components/common/PagerBar.vue'
+import { NEWS_STATUS, categoryLabel } from '../utils/displayLabels'
 import { formatDate, formatDateTime } from '../utils/format'
+import { safeExternalUrl } from '../utils/url'
 
 const auth = useAuthStore()
 const isAdmin = computed(() => auth.isAdmin)
@@ -16,8 +18,15 @@ const tabs = [
   { key: 'notice', label: '通知公告' },
   { key: 'lecture', label: '讲座信息' },
 ]
-const statusLabels = { published: '已发布', pending: '待审核', withdrawn: '已撤下', rejected: '未通过' }
+// 状态文案的映射本体在 `utils/displayLabels.js`：同一状态在列表徽章、
+// 筛选下拉与详情里必须同一副面孔。
+const statusLabels = NEWS_STATUS
+const statusFilters = ['published', 'pending', 'withdrawn', 'rejected'].map((key) => ({
+  key,
+  label: NEWS_STATUS[key],
+}))
 const activeCategory = ref('')
+const activeStatus = ref('')
 const query = ref('')
 const items = ref([])
 const total = ref(0)
@@ -34,33 +43,49 @@ const pageSize = 20
 const editForm = ref({})
 
 async function load() {
+  const ticket = ++loadSeq
   loading.value = true
   error.value = ''
   try {
     const result = await newsApi.listLatestNews({
       category: activeCategory.value,
       q: query.value.trim(),
+      status: activeStatus.value,
       includeUnpublished: isAdmin.value,
       page: page.value,
       size: pageSize,
     })
+    if (ticket !== loadSeq) return
     items.value = result.items
     total.value = result.total
-    if (isAdmin.value) status.value = await newsApi.getLatestNewsStatus()
+    if (isAdmin.value) {
+      const nextStatus = await newsApi.getLatestNewsStatus()
+      if (ticket === loadSeq) status.value = nextStatus
+    } else {
+      status.value = null
+    }
   } catch (e) {
-    error.value = extractErrorMessage(e, '消息加载失败，请稍后重试。')
+    if (ticket === loadSeq) error.value = extractErrorMessage(e, '消息加载失败，请稍后重试。')
   } finally {
-    loading.value = false
+    if (ticket === loadSeq) loading.value = false
   }
 }
 
+let loadSeq = 0
 let searchTimer
-watch([activeCategory, query], () => {
+watch([activeCategory, activeStatus, query], () => {
   page.value = 1
   clearTimeout(searchTimer)
   searchTimer = setTimeout(load, query.value ? 250 : 0)
 })
-watch(isAdmin, load)
+watch(isAdmin, (admin) => {
+  // 角色被撤下时，上一身份打开的待审核详情/编辑表单不能继续留在屏幕上。
+  if (!admin) {
+    viewing.value = null
+    editingId.value = null
+  }
+  load()
+})
 onMounted(load)
 // 卸载要清掉待触发的防抖：否则离开本页后它照样会发一次列表请求
 onUnmounted(() => clearTimeout(searchTimer))
@@ -71,7 +96,7 @@ async function sync() {
   error.value = ''
   try {
     const run = await newsApi.syncLatestNews()
-    notice.value = `${run.status === 'partial' ? '部分同步完成' : '同步完成'}：检查 ${run.fetched} 条，新增 ${run.added} 条，AI 审核发布 ${run.published} 条，待审核 ${run.pending} 条。${run.error || ''}`
+    notice.value = `${run.status === 'partial' ? '部分同步完成' : '同步完成'}：检查 ${run.fetched} 条，新增 ${run.added} 条，审核通过 ${run.published} 条，待审核 ${run.pending} 条。${run.error || ''}`
     await load()
   } catch (e) {
     error.value = extractErrorMessage(e, '同步失败，请检查网络或服务日志。')
@@ -115,7 +140,7 @@ async function saveEdit(item, statusValue) {
     if (statusValue) payload.status = statusValue
     await newsApi.updateLatestNews(item.id, payload)
     editingId.value = null
-    notice.value = statusValue === 'published' ? '消息已发布。' : '消息已保存。'
+    notice.value = statusValue === 'published' ? '消息已发布' : '消息已保存。'
     await load()
   } catch (e) {
     error.value = extractErrorMessage(e, '保存失败，请重试。')
@@ -127,10 +152,10 @@ async function saveEdit(item, statusValue) {
 async function setStatus(item, nextStatus) {
   try {
     await newsApi.updateLatestNews(item.id, { status: nextStatus })
-    notice.value = nextStatus === 'published' ? '消息已发布。' : '消息已撤下。'
+    notice.value = nextStatus === 'published' ? '消息已发布' : '消息已撤下'
     await load()
   } catch (e) {
-    error.value = extractErrorMessage(e, '状态更新失败。')
+    error.value = extractErrorMessage(e, '状态更新失败')
   }
 }
 
@@ -142,45 +167,59 @@ function pageChange(next) {
 </script>
 
 <template>
-  <main class="news-page">
+  <div class="news-page">
     <header class="news-heading">
-      <div>
+      <div class="head-copy">
         <p class="eyebrow">嘉庚学院图书馆 · 官方资讯</p>
         <h1>最新消息</h1>
-        <p class="heading-copy">汇集图书馆最新资讯、通知公告与讲座信息，内容直达官网原文。</p>
+        <p class="heading-copy">汇集图书馆最新资讯、通知公告与讲座信息</p>
       </div>
-      <button v-if="isAdmin" class="sync-button" type="button" :disabled="syncing" @click="sync">
-        <AppIcon name="refresh-cw" :size="16" />
+      <button v-if="isAdmin" class="btn btn-secondary" type="button" :disabled="syncing" @click="sync">
+        <AppIcon name="refresh-cw" :size="15" />
         {{ syncing ? '正在同步…' : '立即同步' }}
       </button>
     </header>
 
-    <section v-if="isAdmin && status" class="admin-status" aria-label="同步与审核状态">
-      <div>
-        <strong>{{ status.published }}</strong
-        ><span>已发布</span>
+    <section v-if="isAdmin && status" class="stat-strip" aria-label="同步与审核状态">
+      <div class="item">
+        <span class="value">{{ status.published }}</span>
+        <span class="label">已发布</span>
       </div>
-      <div>
-        <strong>{{ status.pending }}</strong
-        ><span>待审核</span>
+      <div class="item">
+        <span class="value">{{ status.pending }}</span>
+        <span class="label">待审核</span>
       </div>
-      <div>
-        <strong>{{ status.withdrawn }}</strong
-        ><span>已撤下</span>
+      <div class="item">
+        <span class="value">{{ status.withdrawn }}</span>
+        <span class="label">已撤下</span>
       </div>
-      <div class="sync-meta">
-        <span>最近同步</span>
-        <strong>{{
-          status.last_sync?.finished_at ? formatDateTime(status.last_sync.finished_at) : '尚未同步'
-        }}</strong>
+      <div class="item">
+        <span
+          class="value"
+          :title="status.last_sync?.finished_at ? formatDateTime(status.last_sync.finished_at) : '尚未同步'"
+        >
+          {{ status.last_sync?.finished_at ? formatDate(status.last_sync.finished_at) : '尚未同步' }}
+        </span>
+        <span class="label">最近同步</span>
       </div>
     </section>
 
-    <p v-if="notice" class="notice-message" role="status">{{ notice }}</p>
-    <p v-if="error" class="error-message" role="alert">{{ error }}</p>
+    <div v-if="notice" class="notice-banner success" role="status">
+      <span class="banner-text">
+        <AppIcon name="check-circle" :size="15" />
+        <span>{{ notice }}</span>
+      </span>
+    </div>
+    <div v-if="error" class="notice-banner error" role="alert">
+      <span class="banner-text">
+        <AppIcon name="info" :size="15" />
+        <span>{{ error }}</span>
+      </span>
+      <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
+    </div>
 
-    <section class="news-toolbar">
-      <div class="category-tabs" role="tablist" aria-label="消息栏目">
+    <section class="list-toolbar">
+      <div class="segmented" role="tablist" aria-label="消息栏目">
         <button
           v-for="tab in tabs"
           :key="tab.key"
@@ -193,17 +232,26 @@ function pageChange(next) {
           {{ tab.label }}
         </button>
       </div>
-      <label class="search-box">
-        <AppIcon name="search" :size="17" />
+      <select v-if="isAdmin" v-model="activeStatus" class="toolbar-select" aria-label="消息状态">
+        <option value="">全部状态</option>
+        <option v-for="s in statusFilters" :key="s.key" :value="s.key">{{ s.label }}</option>
+      </select>
+      <label class="search-field">
+        <AppIcon name="search" :size="15" />
         <input v-model="query" type="search" placeholder="搜索标题或内容" aria-label="搜索消息" />
       </label>
     </section>
 
-    <div v-if="loading" class="state-card">正在加载最新消息…</div>
+    <div v-if="loading" class="state-card">
+      <AppIcon name="loader" :size="18" />
+      <span>正在加载最新消息…</span>
+    </div>
     <div v-else-if="!items.length" class="state-card empty-state">
-      <span class="empty-icon"><AppIcon name="calendar" :size="24" /></span>
+      <span class="empty-icon">
+        <AppIcon name="calendar" :size="22" />
+      </span>
       <strong>{{ isAdmin ? '当前没有匹配的消息' : '暂时没有已发布的消息' }}</strong>
-      <span>{{ isAdmin ? '可尝试更换栏目或关键词。' : '新消息发布后会显示在这里。' }}</span>
+      <span>{{ isAdmin ? '可尝试更换栏目或关键词' : '新消息发布后会显示在这里' }}</span>
     </div>
 
     <section v-else class="news-list" aria-live="polite">
@@ -221,30 +269,44 @@ function pageChange(next) {
         </div>
         <template v-if="editingId !== item.id">
           <h2>
-            <a :href="item.source_url" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+            <a :href="safeExternalUrl(item.source_url)" target="_blank" rel="noopener noreferrer">{{
+              item.title
+            }}</a>
           </h2>
           <p v-if="item.summary" class="news-summary">{{ item.summary }}</p>
           <p v-if="isAdmin && item.review_reason" class="review-note">审核说明：{{ item.review_reason }}</p>
           <footer class="card-footer">
             <div class="footer-links">
               <button type="button" class="read-more" @click="openDetail(item)">
-                查看全文 <AppIcon name="file-text" :size="14" />
+                查看全文
+                <AppIcon name="file-text" :size="14" />
               </button>
-              <a class="original-link" :href="item.source_url" target="_blank" rel="noopener noreferrer">
-                阅读官网原文 <AppIcon name="upload-cloud" :size="14" />
+              <a
+                class="original-link"
+                :href="safeExternalUrl(item.source_url)"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                阅读官网原文
+                <AppIcon name="external-link" :size="14" />
               </a>
             </div>
             <div v-if="isAdmin" class="admin-actions">
-              <button type="button" @click="startEdit(item)">编辑</button>
+              <button type="button" class="btn btn-secondary btn-sm" @click="startEdit(item)">编辑</button>
               <button
                 v-if="item.status !== 'published'"
                 type="button"
-                class="publish-action"
+                class="btn btn-sm"
                 @click="setStatus(item, 'published')"
               >
                 发布
               </button>
-              <button v-else type="button" class="withdraw-action" @click="setStatus(item, 'withdrawn')">
+              <button
+                v-else
+                type="button"
+                class="btn btn-ghost-danger btn-sm"
+                @click="setStatus(item, 'withdrawn')"
+              >
                 撤下
               </button>
             </div>
@@ -266,14 +328,14 @@ function pageChange(next) {
           <label>正文<textarea v-model="editForm.content" rows="7" maxlength="30000" /></label>
           <label>官网链接<input v-model="editForm.source_url" type="url" required /></label>
           <div class="edit-actions">
-            <button type="button" class="secondary-button" @click="editingId = null">取消</button>
-            <button type="submit" class="sync-button" :disabled="saving">
+            <button type="button" class="btn btn-secondary btn-sm" @click="editingId = null">取消</button>
+            <button type="submit" class="btn btn-sm" :disabled="saving">
               {{ saving ? '保存中…' : '保存修改' }}
             </button>
             <button
               v-if="item.status !== 'published'"
               type="button"
-              class="publish-action"
+              class="btn btn-sm"
               :disabled="saving"
               @click="saveEdit(item, 'published')"
             >
@@ -296,256 +358,183 @@ function pageChange(next) {
         </p>
         <div v-if="viewing.content_html" class="article-html" v-html="viewing.content_html"></div>
         <p v-else-if="viewing.content" class="article-plain">{{ viewing.content }}</p>
-        <p v-else class="article-empty">这篇消息暂时没有可显示的正文，请阅读官网原文。</p>
+        <p v-else class="article-empty">这篇消息暂时没有可显示的正文，请阅读官网原文</p>
         <footer class="article-footer">
-          <a class="original-link" :href="viewing.source_url" target="_blank" rel="noopener noreferrer">
-            阅读官网原文 <AppIcon name="upload-cloud" :size="14" />
+          <a
+            class="original-link"
+            :href="safeExternalUrl(viewing.source_url)"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            阅读官网原文
+            <AppIcon name="external-link" :size="14" />
           </a>
         </footer>
       </div>
     </BaseModal>
 
-    <nav v-if="total > pageSize" class="pagination" aria-label="分页">
-      <button type="button" :disabled="page <= 1" @click="pageChange(page - 1)">上一页</button>
-      <span>第 {{ page }} / {{ Math.ceil(total / pageSize) }} 页 · 共 {{ total }} 条</span>
-      <button type="button" :disabled="page >= Math.ceil(total / pageSize)" @click="pageChange(page + 1)">
-        下一页
-      </button>
-    </nav>
-  </main>
+    <PagerBar :page="page" :page-size="pageSize" :total="total" @change="pageChange" />
+  </div>
 </template>
 
 <style scoped>
 .news-page {
-  width: min(100% - 40px, 1040px);
+  width: 100%;
+  max-width: var(--content-max);
   margin: 0 auto;
-  padding: 34px 0 64px;
-  color: var(--color-text);
-}
-.news-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 28px;
-}
-.eyebrow {
-  margin: 0 0 8px;
-  color: var(--color-primary);
-  font-size: var(--text-sm);
-  font-weight: 650;
-  letter-spacing: 0.04em;
-}
-h1 {
-  margin: 0;
-  font-size: clamp(28px, 4vw, 38px);
-  letter-spacing: -0.03em;
-}
-.heading-copy {
-  margin: 9px 0 0;
-  color: var(--color-text-muted);
-}
-.sync-button,
-.publish-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: white;
-  font-weight: 600;
-  cursor: pointer;
-}
-.sync-button:disabled,
-.publish-action:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-.admin-status {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(90px, 0.5fr)) minmax(220px, 2fr);
-  gap: 14px;
-  margin-bottom: 22px;
-  padding: 17px 20px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.admin-status div {
+  padding-bottom: var(--space-12);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-.admin-status strong {
+  gap: var(--space-5);
   color: var(--color-text);
-  font-size: 20px;
 }
-.admin-status .sync-meta {
-  justify-content: center;
+
+.news-heading {
+  display: flex;
   align-items: flex-end;
-}
-.admin-status .sync-meta strong {
-  font-size: var(--text-xs);
-  font-weight: 500;
-}
-.notice-message,
-.error-message {
-  padding: 12px 16px;
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-}
-.notice-message {
-  background: var(--color-success-bg);
-  color: var(--color-success);
-}
-.error-message {
-  background: var(--color-error-bg);
-  color: var(--color-error);
-}
-.news-toolbar {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  margin: 28px 0 18px;
-}
-.category-tabs {
-  display: flex;
+  gap: var(--space-4);
   flex-wrap: wrap;
-  gap: 6px;
 }
-.category-tabs button {
-  padding: 9px 13px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-full);
-  background: transparent;
+
+.head-copy {
+  min-width: 0;
+}
+
+.eyebrow {
+  margin: 0 0 var(--space-1);
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.news-heading h1 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-xl);
+}
+
+.heading-copy {
+  margin: 0;
+  max-width: 62ch;
   color: var(--color-text-muted);
-  cursor: pointer;
+  line-height: 1.7;
 }
-.category-tabs button.active {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-primary);
-  font-weight: 650;
-  box-shadow: var(--shadow-sm);
-}
-.search-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: min(280px, 100%);
-  padding: 9px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  color: var(--color-text-muted);
-}
-.search-box input {
-  width: 100%;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--color-text);
-}
+
 .news-list {
-  display: grid;
-  gap: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
-.news-card,
-.state-card {
-  padding: 22px 24px;
-  border: 1px solid var(--color-border);
+
+.news-card {
+  padding: var(--space-5);
   border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
+  background: var(--color-bg-subtle);
 }
+
 .news-card h2 {
-  margin: 14px 0 8px;
-  font-size: clamp(18px, 2.4vw, 21px);
-  line-height: 1.5;
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-lg);
+  line-height: 1.45;
 }
+
 .news-card h2 a {
   color: inherit;
   text-decoration: none;
 }
+
 .news-card h2 a:hover {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
+
 .card-topline {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--space-2);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
+
 .card-topline time {
   margin-left: auto;
   white-space: nowrap;
 }
+
 .category-badge,
 .status-badge {
-  padding: 4px 9px;
+  padding: 3px 9px;
   border-radius: var(--radius-full);
-  background: var(--color-bg);
-  color: var(--color-primary);
+  background: var(--color-surface);
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
   font-weight: 600;
 }
+
 .category-notice {
   color: var(--color-warning);
   background: var(--color-warning-bg);
 }
-/* 讲座徽章保留自调的紫：`style.css` 里没有紫色令牌，改成 --color-info 会和默认
-   （主色蓝）撞成一类，加令牌要改共享样式表。 */
+
+/* 讲座徽章用共享的紫色强调令牌：暗色主题有对应一组值，不需要本页再各写一份。 */
 .category-lecture {
-  color: #6745b6;
-  background: #f4f0ff;
+  color: var(--color-accent);
+  background: var(--color-accent-bg);
 }
+
 .status-badge {
   color: var(--color-text-muted);
 }
+
 .status-published {
   color: var(--color-success);
   background: var(--color-success-bg);
 }
+
 .status-pending {
   color: var(--color-warning);
   background: var(--color-warning-bg);
 }
+
 .status-rejected {
   color: var(--color-error);
   background: var(--color-error-bg);
 }
+
 .news-summary {
+  display: -webkit-box;
+  overflow: hidden;
   margin: 0;
   color: var(--color-text-muted);
-  line-height: 1.75;
+  line-height: 1.7;
   white-space: pre-line;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
+
 .review-note {
-  color: var(--color-warning);
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
   font-size: var(--text-xs);
+  line-height: 1.6;
 }
+
 .card-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-top: 17px;
-  padding-top: 14px;
-  border-top: 1px solid var(--color-border);
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-light);
 }
+
 .footer-links {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: var(--space-4);
 }
+
 .read-more {
   display: inline-flex;
   align-items: center;
@@ -553,26 +542,30 @@ h1 {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: var(--text-sm);
   cursor: pointer;
 }
+
 .read-more:hover {
   text-decoration: underline;
 }
+
 .original-link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: var(--text-sm);
   text-decoration: none;
 }
+
 .article-view {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
+
 .article-meta {
   display: flex;
   align-items: center;
@@ -582,15 +575,18 @@ h1 {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
+
 .article-html {
   overflow-x: auto;
   font-size: var(--text-sm);
   line-height: 1.85;
   overflow-wrap: anywhere;
 }
+
 .article-html :deep(p) {
   margin: 0 0 12px;
 }
+
 .article-html :deep(h1),
 .article-html :deep(h2),
 .article-html :deep(h3),
@@ -601,14 +597,17 @@ h1 {
   font-size: var(--text-lg);
   line-height: 1.4;
 }
+
 .article-html :deep(ul),
 .article-html :deep(ol) {
   margin: 0 0 12px;
   padding-left: 22px;
 }
+
 .article-html :deep(li) {
   margin-bottom: 5px;
 }
+
 .article-html :deep(img) {
   display: block;
   max-width: 100%;
@@ -616,12 +615,14 @@ h1 {
   margin: 14px auto;
   border-radius: var(--radius-sm);
 }
+
 .article-html :deep(table) {
   width: 100%;
   margin: 14px 0;
   border-collapse: collapse;
   font-size: var(--text-sm);
 }
+
 .article-html :deep(th),
 .article-html :deep(td) {
   padding: 8px 10px;
@@ -629,15 +630,18 @@ h1 {
   text-align: left;
   vertical-align: top;
 }
+
 .article-html :deep(th) {
   background: var(--color-bg-subtle);
   font-weight: 600;
 }
+
 .article-html :deep(a) {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   text-decoration: underline;
   overflow-wrap: anywhere;
 }
+
 .article-html :deep(blockquote) {
   margin: 14px 0;
   padding: 8px 14px;
@@ -645,62 +649,52 @@ h1 {
   background: var(--color-bg-subtle);
   color: var(--color-text-muted);
 }
+
 .article-html :deep(pre) {
   padding: 10px;
   overflow-x: auto;
   background: var(--color-bg-subtle);
   border-radius: var(--radius-sm);
 }
+
 .article-plain {
   margin: 0;
   white-space: pre-wrap;
   line-height: 1.8;
 }
+
 .article-empty {
   margin: 0;
   color: var(--color-text-muted);
 }
+
 .article-footer {
   display: flex;
   justify-content: flex-end;
   padding-top: 14px;
   border-top: 1px solid var(--color-border);
 }
+
 .admin-actions,
 .edit-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
-.admin-actions button,
-.secondary-button,
-.withdraw-action,
-.edit-actions button:not(.sync-button):not(.publish-action) {
-  padding: 7px 11px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  cursor: pointer;
-}
-.admin-actions .publish-action {
-  min-height: 34px;
-  padding: 0 12px;
-}
-.admin-actions .withdraw-action {
-  color: var(--color-error);
-}
+
 .edit-form {
   display: grid;
   gap: 13px;
   margin-top: 15px;
 }
+
 .edit-form label {
   display: grid;
   gap: 6px;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
+
 .edit-form input,
 .edit-form textarea,
 .edit-form select {
@@ -713,103 +707,88 @@ h1 {
   color: var(--color-text);
   font: inherit;
 }
+
 .edit-form textarea {
   resize: vertical;
 }
+
 .edit-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+
 .edit-actions {
   justify-content: flex-end;
   margin-top: 4px;
 }
+
 .state-card {
   display: grid;
   place-items: center;
-  gap: 9px;
+  gap: 8px;
   min-height: 210px;
-  color: var(--color-text-muted);
-}
-.empty-state strong {
-  color: var(--color-text);
-}
-.empty-icon {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
-  background: var(--color-bg);
-  color: var(--color-primary);
-}
-.pagination {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 18px;
-  margin-top: 24px;
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
-.pagination button {
-  padding: 8px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
+
+.empty-state strong {
   color: var(--color-text);
-  cursor: pointer;
+  font-size: var(--text-base);
 }
-.pagination button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+
+.empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-primary-text);
 }
-@media (max-width: 680px) {
-  .news-page {
-    width: min(100% - 26px, 1040px);
-    padding-top: 24px;
-  }
+
+@media (max-width: 640px) {
   .news-heading {
     align-items: flex-start;
     flex-direction: column;
-    gap: 16px;
+    gap: var(--space-3);
   }
-  .admin-status {
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .admin-status .sync-meta {
-    grid-column: 1 / -1;
-    align-items: flex-start;
-  }
-  .news-toolbar {
-    align-items: stretch;
-    flex-direction: column-reverse;
-  }
-  .search-box {
+
+  .news-heading > .btn {
     width: 100%;
   }
-  .news-card,
-  .state-card {
-    padding: 17px;
+
+  .list-toolbar > .segmented {
+    flex: 1 1 100%;
   }
+
+  .list-toolbar > .segmented button {
+    flex: 1;
+  }
+
+  .news-card {
+    padding: var(--space-4);
+  }
+
   .card-topline {
     flex-wrap: wrap;
   }
+
   .card-topline time {
     width: 100%;
     margin: 2px 0 0;
   }
+
   .card-footer {
     align-items: flex-start;
     flex-direction: column;
   }
+
   .edit-grid {
     grid-template-columns: 1fr;
-  }
-  .pagination {
-    gap: 9px;
-    font-size: var(--text-xs);
   }
 }
 </style>

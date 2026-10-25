@@ -1,4 +1,4 @@
-"""图书详情工具：按书名查馆藏详情，并附有限的同作者与同类线索。"""
+"""图书详情工具：本地馆藏与在线 OPAC 共用一个工具入口。"""
 
 from langchain_core.tools import tool
 from sqlalchemy import func, select
@@ -18,37 +18,153 @@ from app.tools.common import (
 _MAX_SUGGESTIONS = 3
 
 
+def _format_local_detail(book: Book) -> str:
+    parts: list[str] = [
+        f"《{book.title}》\n"
+        f"  作者: {book.author or '未知'} | 出版社: {book.publisher or '未知'}\n"
+        f"  ISBN: {book.isbn or 'N/A'} | 索书号: {book.call_no or 'N/A'} "
+        f"| 分类: {book.category or '未分类'}\n"
+        f"  位置: {format_location(book.location, book.call_no)} | 状态: {status_label(book.status)}\n"
+        f"  简介: {book.description or '暂无简介'}"
+    ]
+    if book.marc_no:
+        parts.append(f"  书目记录号: {book.marc_no}")
+    return "\n".join(parts)
+
+
+def _format_online_holdings(book) -> list[str]:
+    if not book.holdings:
+        return ["  馆藏: 在线目录暂未返回复本记录"]
+    lines = [f"  馆藏: 共 {book.total_holdings} 本，可借 {book.available_holdings} 本"]
+    for index, holding in enumerate(book.holdings[:5], 1):
+        place = holding.location or "馆藏地未知"
+        if holding.shelf:
+            place = f"{place} {holding.shelf}"
+        line = f"  {index}. {place} | 状态: {holding.status or '未知'}"
+        if holding.call_no:
+            line += f" | 索书号: {holding.call_no}"
+        if holding.barcode:
+            line += f" | 条码号: {holding.barcode}"
+        lines.append(line)
+    if book.total_holdings > 5:
+        lines.append(f"  其余 {book.total_holdings - 5} 条复本可在馆藏详情中查看")
+    return lines
+
+
+def _format_online_detail(book) -> str:
+    parts = [
+        f"《{book.title}》\n"
+        f"  作者: {book.author or '未知'} | 出版社: {book.publisher or '未知'} "
+        f"| 出版年: {book.pub_year or '未知'}\n"
+        f"  ISBN: {book.isbn or 'N/A'} | 索书号: {book.call_no or 'N/A'} "
+        f"| 分类: {book.category or '未分类'}\n"
+        f"  文献类型: {book.doc_type or '未知'} | 书目记录号: {book.marc_no}"
+    ]
+    if book.series:
+        parts.append(f"  丛编: {book.series}")
+    if book.physical:
+        parts.append(f"  载体形态: {book.physical}")
+    if book.subjects:
+        parts.append(f"  主题: {book.subjects}")
+    parts.extend(_format_online_holdings(book))
+    if book.description:
+        parts.append(f"  简介: {book.description}")
+    else:
+        parts.append("  简介: 在线目录未提供简介")
+    return "\n".join(parts)
+
+
+async def _online_suggestions(book) -> list[str]:
+    """取同作者与同类书目；线索失败不能影响主详情。"""
+    from app.services.catalog_service import CatalogError, CatalogService
+
+    suggestions: list[str] = []
+    if book.author:
+        try:
+            result = await CatalogService.search_books(
+                book.author,
+                field="author",
+                page_size=_MAX_SUGGESTIONS + 2,
+            )
+            others = [item for item in result.items if item.marc_no != book.marc_no][:_MAX_SUGGESTIONS]
+            if others:
+                suggestions.append(
+                    "该作者的其他在线馆藏: " + ", ".join(f"《{item.title}》" for item in others)
+                )
+        except CatalogError:
+            pass
+
+    if book.category:
+        try:
+            result = await CatalogService.search_books(
+                book.category,
+                field="classification",
+                page_size=_MAX_SUGGESTIONS + 2,
+            )
+            others = [item for item in result.items if item.marc_no != book.marc_no][:_MAX_SUGGESTIONS]
+            if others:
+                suggestions.append(
+                    f"同类图书推荐 ({book.category}): " + ", ".join(f"《{item.title}》" for item in others)
+                )
+        except CatalogError:
+            pass
+    return suggestions
+
+
 @tool
-async def get_book_detail(title: str) -> str:
+async def get_book_detail(title: str = "", marc_no: str = "") -> str:
+    """用途：查询图书详情，并给出有限的同作者或同类馆藏线索。
+    适用：用户追问某本书的简介、作者、出版社、馆藏信息或相似读物。
+    不适用：只问位置或借阅状态用 get_book_location；按主题找书用 search_books 或 recommend_books。
+    参数：title 为图书名称，支持模糊匹配；marc_no 为书目记录号，优先使用；两者至少提供一项。
+    返回：书目详情、馆藏复本与少量同作者/同类线索。
+    边界：在线模式实时查询 OPAC，简介缺失时如实说明，不补充外部资料。
     """
-    用途：查询馆藏图书详情，并提供有限的同作者或同类馆藏线索。
-    适用场景：用户追问某本书的简介、作者、出版社、馆藏信息或相似读物。
-    参数：title 为图书名称，支持模糊匹配；本地馆藏模式下多个关键词用空格分隔并按 AND 匹配。
-    检索提示：标题含特殊标点时用空格替代，例如“三体Ⅱ·黑暗森林”写作“三体 黑暗森林”；避免把标点单独拆成关键词。
-    """
+    title = (title or "").strip()
+    marc_no = (marc_no or "").strip()
+    if not title and not marc_no:
+        return "请提供书名或 marc_no"
+
     if is_online_mode():
-        from app.services.catalog_service import CatalogService
+        from app.services.catalog_service import CatalogError, CatalogService
 
-        return await CatalogService.get_detail(title)
+        try:
+            book = None
+            if marc_no:
+                book = await CatalogService.get_detail(marc_no)
+            if book is None and title:
+                book = await CatalogService.find_detail(title)
+        except CatalogError as exc:
+            return str(exc)
 
-    conditions = keyword_conditions((Book.title,), title)
-    if not conditions:
-        return "请提供书名"
+        if book is None:
+            asked = marc_no or title
+            return f"未找到「{asked}」的在线书目详情"
+
+        parts = [_format_online_detail(book)]
+        parts.extend(await _online_suggestions(book))
+        return "\n".join(parts)
 
     async with async_session() as session:
-        stmt = select(Book).options(joinedload(Book.location)).where(*conditions).limit(1)
-        result = await session.execute(stmt)
-        book = result.unique().scalars().first()
+        book = None
+        if marc_no:
+            result = await session.execute(
+                select(Book).options(joinedload(Book.location)).where(Book.marc_no == marc_no)
+            )
+            book = result.unique().scalars().first()
+        if book is None and title:
+            conditions = keyword_conditions((Book.title,), title)
+            if not conditions:
+                return "请提供书名或 marc_no"
+            result = await session.execute(
+                select(Book).options(joinedload(Book.location)).where(*conditions).limit(1)
+            )
+            book = result.unique().scalars().first()
         if not book:
-            return f"未找到《{title}》的详细信息"
+            asked = marc_no or title
+            return f"未找到《{asked}》的详细信息"
 
-        parts: list[str] = [
-            f"《{book.title}》\n"
-            f"  作者: {book.author or '未知'} | 出版社: {book.publisher or '未知'}\n"
-            f"  索书号: {book.call_no or 'N/A'} | 分类: {book.category or '未分类'}\n"
-            f"  位置: {format_location(book.location, book.call_no)} | 状态: {status_label(book.status)}\n"
-            f"  简介: {book.description or '暂无简介'}"
-        ]
+        parts = [_format_local_detail(book)]
 
         # 同一作者的其他馆藏
         if book.author:

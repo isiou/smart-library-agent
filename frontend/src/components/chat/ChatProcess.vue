@@ -47,12 +47,11 @@ watch(
   { flush: 'post' },
 )
 
-const hasToolStep = computed(() => props.steps.some((s) => s.type === 'tool'))
 const hasReasoning = computed(() => props.steps.some((s) => s.type === 'reasoning'))
 const toolCount = computed(() => props.steps.filter((s) => s.type === 'tool').length)
 
 const label = computed(() => {
-  if (props.active) return hasToolStep.value ? '正在检索资料…' : '正在思考…'
+  if (props.active) return toolCount.value > 0 ? '正在检索资料…' : '正在思考…'
   // 没开深度思考时只有工具步骤，别说「已完成思考」—— 那时它只是查了资料。
   const parts = [hasReasoning.value ? '已完成思考' : toolCount.value ? '已查阅资料' : '已完成']
   if (hasReasoning.value && props.seconds) parts.push(`用时 ${props.seconds} 秒`)
@@ -62,19 +61,12 @@ const label = computed(() => {
 })
 
 /**
- * 工具步骤的一句话结果。只从返回文本里数信息（条数 / 是否落空 / 是否失败），
- * 绝不把原文本本身端出来。
+ * 工具步骤的一句话结果。摘要由后端随 `tool_result` 帧下发并落库，
+ * 前端不保留工具原始返回（那是含内部标记的模型上下文）。
  */
 function toolSummary(call) {
   if (call.status === 'running') return toolMeta(call.tool).progress
-  // 摘要的单一来源在后端（随 tool_result 帧 / 落库的 tool_steps），优先用它。
   if (typeof call.summary === 'string' && call.summary) return call.summary
-  const text = typeof call.content === 'string' ? call.content : ''
-  const trimmed = text.trim()
-  if (/^(Error:|.*(?:失败|无法记录|无法保存|未能完成))/.test(trimmed)) return '本次未能完成'
-  if (/未找到|没有找到|暂无|未发现/.test(text)) return '没有找到匹配内容'
-  const count = (text.match(/(?:^|\n)-\s*《/g) || []).length
-  if (count) return `找到 ${count} 条结果`
   return '已完成'
 }
 </script>
@@ -90,7 +82,7 @@ function toolSummary(call) {
     </button>
 
     <ol v-if="open" ref="scrollRef" class="process-body" @scroll="onScroll">
-      <li v-for="(step, i) in steps" :key="i" class="process-step" :class="step.type">
+      <li v-for="(step, i) in steps" :key="i" class="process-step">
         <span class="process-dot" :class="{ tool: step.type === 'tool' }">
           <AppIcon v-if="step.type === 'tool'" :name="toolMeta(step.call.tool).icon" :size="12" />
           <span v-else class="process-dot-inner" aria-hidden="true"></span>
@@ -147,7 +139,7 @@ function toolSummary(call) {
 
 .process-icon {
   display: inline-flex;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   flex-shrink: 0;
 }
 
@@ -218,7 +210,7 @@ function toolSummary(call) {
 
 .process-dot.tool {
   background: var(--color-bg-subtle);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .process-dot-inner {

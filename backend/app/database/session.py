@@ -96,6 +96,11 @@ async def _run_migrations(conn) -> None:
     regs_cols = await get_column_names("regulations")
     if "is_vectorized" not in regs_cols:
         await conn.execute(text("ALTER TABLE regulations ADD COLUMN is_vectorized BOOLEAN DEFAULT 0"))
+    # 规章分类收敛：不单列「开放时间」「会员制度」，存量行归入服务指南。
+    # 幂等；前端筛选与新建表单也只保留 borrowing / conduct / service。
+    await conn.execute(
+        text("UPDATE regulations SET category = 'service' WHERE category IN ('hours', 'membership')")
+    )
 
     entries_cols = await get_column_names("knowledge_entries")
     if "status" not in entries_cols:
@@ -105,6 +110,21 @@ async def _run_migrations(conn) -> None:
     if "vectorization_version" not in entries_cols:
         await conn.execute(
             text("ALTER TABLE knowledge_entries ADD COLUMN vectorization_version INTEGER DEFAULT 0")
+        )
+
+    # 知识库分类与来源统一为界面直接显示的中文值，前端不再做英文→中文的二次映射。
+    # 旧库里的英文代码与 `feq` 拼写在这里幂等迁移；新写入由 Pydantic 归一化。
+    from app.schemas.knowledge import CATEGORY_ALIASES, SOURCE_ALIASES
+
+    for legacy, canonical in CATEGORY_ALIASES.items():
+        await conn.execute(
+            text("UPDATE knowledge_entries SET category = :canonical WHERE category = :legacy"),
+            {"canonical": canonical, "legacy": legacy},
+        )
+    for legacy, canonical in SOURCE_ALIASES.items():
+        await conn.execute(
+            text("UPDATE knowledge_entries SET source = :canonical WHERE source = :legacy"),
+            {"canonical": canonical, "legacy": legacy},
         )
 
     # chat_messages：对话「参考 N 条来源」面板用的结构化 RAG 引用
@@ -165,6 +185,44 @@ async def _run_migrations(conn) -> None:
     if "content_html" not in latest_news_cols:
         await conn.execute(text("ALTER TABLE latest_news ADD COLUMN content_html TEXT"))
 
+    # 特藏条目的清理/归档列。`create_all` 不会给已有表加列，缺了这一段，
+    # 存量库在清理脚本第一次写归档状态时就会失败。
+    special_cols = await get_column_names("special_collection_items")
+    for column, ddl in (
+        ("content_archive", "TEXT"),
+        ("archived_at", "DATETIME"),
+        ("archive_reason", "VARCHAR(200)"),
+    ):
+        if column not in special_cols:
+            await conn.execute(text(f"ALTER TABLE special_collection_items ADD COLUMN {column} {ddl}"))
+
+    # 策展：语义化描述、章节/标签/图谱节点/版式、状态与更新时间。
+    # 存量行必须默认为 published —— 它们本来就在页面上展示，升级后不能集体消失。
+    exhibition_cols = await get_column_names("exhibitions")
+    if exhibition_cols:
+        for column, ddl in (
+            ("subtitle", "VARCHAR(300)"),
+            ("period", "VARCHAR(100)"),
+            ("curator", "VARCHAR(100)"),
+            ("description", "TEXT"),
+            ("sections", "JSON"),
+            ("tags", "JSON"),
+            ("graph_nodes", "JSON"),
+            ("layout", "JSON"),
+            ("sources", "JSON"),
+            ("status", "VARCHAR(20) DEFAULT 'published'"),
+            ("updated_at", "DATETIME"),
+        ):
+            if column not in exhibition_cols:
+                await conn.execute(text(f"ALTER TABLE exhibitions ADD COLUMN {column} {ddl}"))
+        await conn.execute(text("UPDATE exhibitions SET status = 'published' WHERE status IS NULL"))
+        await conn.execute(text("UPDATE exhibitions SET updated_at = created_at WHERE updated_at IS NULL"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exhibitions_status ON exhibitions (status)"))
+
+    stop_cols = await get_column_names("exhibition_stops")
+    if stop_cols and "section_index" not in stop_cols:
+        await conn.execute(text("ALTER TABLE exhibition_stops ADD COLUMN section_index INTEGER DEFAULT 0"))
+
     # activities: AI 整理所需的列。
     #
     # 这一组必须走迁移：`activities` 表早已建出来，而
@@ -188,6 +246,11 @@ async def _run_migrations(conn) -> None:
         await conn.execute(
             text("CREATE INDEX IF NOT EXISTS ix_activities_refine_status ON activities (refine_status)")
         )
+        # 进程重启会中断后台整理；不能把 running 永久留在「整理中」。
+        # 必须放在补列之后：存量 activities 表可能还没有 refine_status。
+        await conn.execute(
+            text("UPDATE activities SET refine_status = 'failed' WHERE refine_status = 'running'")
+        )
 
     # 检索与馆藏分析路径补的索引。`create_all` 只建缺失的表，已有表上的新索引必须走这里，
     # 否则老库上的这些查询会一直做全表扫描（`books.title` 被编目重复的 GROUP BY 与
@@ -199,17 +262,34 @@ async def _run_migrations(conn) -> None:
     ):
         await conn.execute(text(ddl))
 
-    # `special_collection_items.source_url` 是导入的幂等键（`libdata:scholar:<姓名>` /
-    # `demo:…`），必须唯一，否则重复导入会造出两份学者档案。
+    # `special_collection_items.source_url` 上只有带导入标记的行需要唯一
+    # （`libdata:scholar:<姓名>` / `demo:…`）：它们既是出处也是导入的幂等键。
+    # 管理端手工录入的来源链接不在此列 —— 同一天然页可能对应多个条目，全局唯一会把
+    # 合法的管理操作变成 IntegrityError。所以这里建的是部分唯一索引。
     #
-    # 建之前先查历史重复：直接 `CREATE UNIQUE INDEX` 撞上有重复的库时，应用会在启动
-    # 阶段失败，而且报错只说索引建不起来，不说哪几条重复。这里改为把清单报出来并跳过，
-    # 让管理员清理后再重启 —— 启动失败不该是唯一可能的结果。
+    # 回归绊线：早期版本建过同名但无 WHERE 的全局唯一索引，而
+    # `CREATE ... IF NOT EXISTS` 不会替换已存在的索引，老库会一直保留更严的约束。
+    # 必须先按 sqlite_master 里的定义判断，必要时 DROP 再重建。
+    marker_filter = "source_url LIKE 'libdata:scholar:%' OR source_url LIKE 'demo:%'"
+    index_def = (
+        await conn.execute(
+            text(
+                "SELECT sql FROM sqlite_master "
+                "WHERE type='index' AND name='ix_special_collection_items_source_url'"
+            )
+        )
+    ).scalar()
+    if index_def is not None and "WHERE" not in index_def.upper():
+        await conn.execute(text("DROP INDEX ix_special_collection_items_source_url"))
+        index_def = None
+
+    # 建之前先查历史重复：直接建唯一索引撞上有重复的库时，应用会在启动阶段失败，
+    # 而且报错只说索引建不起来，不说哪几条重复。这里报出清单并跳过，让管理员清理后重启。
     duplicated = (
         await conn.execute(
             text(
                 "SELECT source_url, COUNT(*) FROM special_collection_items "
-                "WHERE source_url IS NOT NULL "
+                f"WHERE ({marker_filter}) "
                 "GROUP BY source_url HAVING COUNT(*) > 1 ORDER BY COUNT(*) DESC LIMIT 20"
             )
         )
@@ -221,11 +301,11 @@ async def _run_migrations(conn) -> None:
             len(duplicated),
             ", ".join(f"{row[0]}×{row[1]}" for row in duplicated),
         )
-    else:
+    elif index_def is None:
         await conn.execute(
             text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS ix_special_collection_items_source_url "
-                "ON special_collection_items (source_url)"
+                "CREATE UNIQUE INDEX ix_special_collection_items_source_url "
+                f"ON special_collection_items (source_url) WHERE {marker_filter}"
             )
         )
 

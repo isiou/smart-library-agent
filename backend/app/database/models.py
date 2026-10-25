@@ -10,11 +10,13 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 
@@ -255,6 +257,57 @@ class UserPreferenceTag(Base):
     user = relationship("User", back_populates="preference_tags")
 
 
+# 热门与馆员推荐快照
+
+
+class CatalogHighlight(Base):
+    """OPAC 热门榜与图书馆官网书单的当前快照。
+
+    每个 `(source, kind)` 是一次同步的整体，重同步时替换该组行；抓取失败时保留
+    上一份快照，避免外部站点短暂不可用就把页面清空。
+    """
+
+    __tablename__ = "catalog_highlights"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    source = Column(String(20), nullable=False, index=True)  # opac / library
+    kind = Column(String(40), nullable=False, index=True)
+    scope = Column(String(20), nullable=False, default="ALL")
+    rank = Column(Integer, nullable=False)
+    marc_no = Column(String(64), index=True)
+    title = Column(String(500), nullable=False)
+    author = Column(String(300))
+    publisher = Column(String(300))
+    call_no = Column(String(120))
+    cover_url = Column(String(500))
+    source_url = Column(String(500))
+    metric_name = Column(String(50))
+    metric_value = Column(String(80))
+    summary = Column(Text)
+    item_type = Column(String(20), nullable=False, default="book")  # book / article / search
+    published_at = Column(String(20))
+    extra = Column(JSON, default=dict)
+    synced_at = Column(DateTime, default=func.now(), nullable=False)
+
+    __table_args__ = (Index("ix_catalog_highlights_group", "source", "kind", "scope", "rank"),)
+
+
+class CatalogHighlightSync(Base):
+    """每个热门/推荐组最近一次同步的结果。"""
+
+    __tablename__ = "catalog_highlight_syncs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    source = Column(String(20), nullable=False)
+    kind = Column(String(40), nullable=False)
+    status = Column(String(20), nullable=False)  # success / error
+    item_count = Column(Integer, default=0, nullable=False)
+    error = Column(Text)
+    synced_at = Column(DateTime, default=func.now(), nullable=False)
+
+    __table_args__ = (UniqueConstraint("source", "kind", name="uq_catalog_highlight_sync"),)
+
+
 # 推荐记录
 
 
@@ -318,15 +371,31 @@ class SpecialCollectionItem(Base):
     carrier = Column(String(40))
     description = Column(Text)
     content = Column(Text)
-    # 唯一：`libdata:scholar:<规范化姓名>` / `demo:…` 标记既是出处也是导入的幂等键。
-    # 不加唯一约束时，重复导入会造出两份学者档案，而图谱里同一个名字裂成两个节点。
-    # 存量库由 `session._run_migrations` 补索引（先查出重复才建，不硬失败）。
-    source_url = Column(String(500), unique=True)
+    # 导入幂等键只在带标记的行上唯一：`libdata:scholar:<规范化姓名>` 与 `demo:…`。
+    # 这两个前缀由导入脚本生成，重复导入会造出两份学者档案，而图谱里同一个名字会裂成
+    # 两个节点。管理端手工录入的来源链接不在此列 —— 同一天然页可能对应多个条目，
+    # 全局唯一会把合法的管理操作变成 IntegrityError。
+    source_url = Column(String(500))
     keywords = Column(JSON)
     is_vectorized = Column(Boolean, default=False)
+    # completed（正常）/ archived（清理后归档，公开展示与检索均隐藏）
     status = Column(String(20), default="completed")
+    # 归档前的正文快照。清理脚本按主题裁剪论文时，原文不能被丢弃 ——
+    # 回滚、复核与「为什么删掉了这一行」都只能靠它。
+    content_archive = Column(Text)
+    archived_at = Column(DateTime)
+    archive_reason = Column(String(200))
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        Index(
+            "ix_special_collection_items_source_url",
+            "source_url",
+            unique=True,
+            sqlite_where=text("source_url LIKE 'libdata:scholar:%' OR source_url LIKE 'demo:%'"),
+        ),
+    )
 
     triples = relationship("KnowledgeTriple", back_populates="item", cascade="all, delete-orphan")
     exhibition_stops = relationship("ExhibitionStop", back_populates="item")
@@ -365,6 +434,27 @@ class KnowledgeTriple(Base):
     item = relationship("SpecialCollectionItem", back_populates="triples")
 
 
+class KnowledgeEntityAlias(Base):
+    """实体别名 → 规范名。
+
+    三元组只存字符串，没有实体表；同一实体在不同资料里可能写作简繁两体、
+    带或不带「先生/教授」，或使用约定俗成的简称。图谱展示前统一映射到规范名，
+    否则同名实体会裂成多个节点、跨资料关系断裂。
+
+    自动归一化（简繁、空白、敬称）在 `app/services/graph_alignment.py` 里完成；
+    本表只保存无法由规则推导的人工别名。
+    """
+
+    __tablename__ = "knowledge_entity_aliases"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    alias = Column(String(200), nullable=False, unique=True, index=True)
+    canonical = Column(String(200), nullable=False, index=True)
+    kind = Column(String(30))
+    note = Column(String(200))
+    created_at = Column(DateTime, default=func.now())
+
+
 class Exhibition(Base):
     """AI 辅助生成的虚拟策展（展线大纲）。"""
 
@@ -372,13 +462,30 @@ class Exhibition(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     title = Column(String(200), nullable=False)
+    # 展览副标题与时间范围：独立展览页的首屏信息，不从 narrative 里截取。
+    subtitle = Column(String(300))
+    period = Column(String(100))
+    curator = Column(String(100))
     theme = Column(String(200))
+    # 策展人输入的语义化描述。与 theme 一起交给模型，单靠一个主题词
+    # 无法表达「从海洋贸易讲到华侨网络」这类真实意图。
+    description = Column(Text)
     narrative = Column(Text)
-    # 结构：[{item_id, title, caption, order}]
+    # 结构：[{item_id, title, caption, order, section_index}]
     stops = Column(JSON)
+    # 章节 / 标签 / 关联图谱节点 / 版式建议。都是模型输出，展示前已做校验。
+    sections = Column(JSON)
+    tags = Column(JSON)
+    graph_nodes = Column(JSON)
+    layout = Column(JSON)
+    # 外部来源：[{label, url, kind}]。人工整理，不由模型生成 URL。
+    sources = Column(JSON)
+    # draft / published / archived。AI 生成先入草稿，管理员审核后再发布。
+    status = Column(String(20), default="draft", index=True)
     provider = Column(String(20))
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
     created_at = Column(DateTime, default=func.now())
+    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
 
     stop_rows = relationship("ExhibitionStop", back_populates="exhibition", cascade="all, delete-orphan")
 
@@ -397,6 +504,8 @@ class ExhibitionStop(Base):
     )
     item_id = Column(Integer, ForeignKey("special_collection_items.id", ondelete="SET NULL"))
     order_index = Column(Integer, default=0)
+    # 所属章节序号，对应 Exhibition.sections 的下标。
+    section_index = Column(Integer, default=0)
     title = Column(String(200))
     caption = Column(Text)
 

@@ -1,6 +1,6 @@
 <script setup>
 /**
- * 智能对话页。
+ * 智能问答页。
  *
  * 布局
  *
@@ -26,6 +26,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { extractErrorMessage } from '../api/client'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
 import MessageList from '../components/chat/MessageList.vue'
@@ -47,12 +48,15 @@ const {
   streamSteps,
   toolCalls,
   ragSources,
-  currentStep,
   sessions,
+  sessionsLoading,
+  sessionsError,
   keepContext,
   useReaderProfile,
   persona,
   error,
+  errorSessionId,
+  historyLoading,
 } = storeToRefs(store)
 
 // 窄屏默认收起（此时它是覆盖式抽屉），宽屏默认展开
@@ -60,6 +64,8 @@ const sideOpen = ref(typeof window === 'undefined' || window.innerWidth >= 1024)
 const settingsOpen = ref(false)
 const settingsRef = ref(null)
 const settingsBtnRef = ref(null)
+const sideToggleRef = ref(null)
+const chatInputRef = ref(null)
 const settingsPopRef = ref(null)
 const showDeleteConfirm = ref(false)
 const deletingSessionId = ref(null)
@@ -68,7 +74,7 @@ const showClearAllConfirm = ref(false)
 const personaInfo = ref(null)
 
 const currentTitle = computed(() => {
-  if (!currentSessionId.value) return 'AI 图书馆助手'
+  if (!currentSessionId.value) return '智能问答'
   return sessions.value.find((s) => s.id === currentSessionId.value)?.title || '新对话'
 })
 
@@ -76,7 +82,8 @@ const currentTitle = computed(() => {
 const groupedSessions = computed(() => {
   const groups = { 今天: [], 昨天: [], 更早: [] }
   for (const s of sessions.value) {
-    const days = daysAgo(s.created_at)
+    // 后端按 updated_at 排序；分组也必须用它，否则今天续聊的旧会话会落到「更早」。
+    const days = daysAgo(s.updated_at || s.created_at)
     if (days <= 0) groups['今天'].push(s)
     else if (days === 1) groups['昨天'].push(s)
     else groups['更早'].push(s)
@@ -92,10 +99,23 @@ function daysAgo(iso) {
   if (Number.isNaN(then.getTime())) return 0
   const startOfToday = new Date()
   startOfToday.setHours(0, 0, 0, 0)
-  return Math.floor((startOfToday - then) / 86400000)
+  const startOfThen = new Date(then)
+  startOfThen.setHours(0, 0, 0, 0)
+  // 必须比较「当天 0 点」而不是用当前时刻减时间戳：后者会把昨天下午算成 0 天。
+  return Math.round((startOfToday - startOfThen) / 86400000)
 }
 
 onMounted(async () => {
+  // 路由守卫把非管理员从管理页弹回时留下的提示：读一次即清。
+  try {
+    if (sessionStorage.getItem('admin_denied_notice')) {
+      sessionStorage.removeItem('admin_denied_notice')
+      error.value = '该页面需要管理员权限，已返回智能问答'
+      errorSessionId.value = null
+    }
+  } catch {
+    // sessionStorage 不可用（隐私模式等）时静默跳过
+  }
   try {
     await store.loadSessions()
   } catch {
@@ -124,10 +144,10 @@ function onDocumentKeydown(event) {
   else if (window.innerWidth < 1024) sideOpen.value = false
 }
 
-// 浮层声明了 `aria-modal`，那它就得真的把焦点接住：打开时把焦点移进去，
-// 关闭时还给触发它的那个按钮 —— 否则读屏用户会被丢回页面顶部。
-// 只在焦点确实还在浮层里时才归还：点浮层之外关闭时，用户已经去了别处，
-// 这时把焦点抢回按钮反而是干扰。
+// 浮层是非模态的（不锁背景、Tab 可以走出去），所以不声明 `aria-modal` ——
+// 声明了却不真的接住焦点，读屏软件会把背景当成不可用，而键盘用户一按 Tab 就出去了。
+// 这里只做两件该做的事：打开时把焦点移进去，关闭时还给触发它的按钮；
+// 且只在焦点确实还在浮层里时才归还（点外面关闭时用户已经去了别处）。
 watch(settingsOpen, (open) => {
   if (open) {
     nextTick(() => settingsPopRef.value?.focus({ preventScroll: true }))
@@ -152,24 +172,34 @@ watch(useReaderProfile, (value) => {
 
 // 登录/登出后重置本地状态并重新拉取新身份的会话。只清本地：这里曾调用删库的
 // deleteAllSessions()，于是每次登录都把该账号的全部历史删掉一次。
+// 监听账号 id 而不只是布尔值：同一标签页里从 A 换成 B 时 isAuthenticated 不会变化。
 watch(
-  () => authStore.isAuthenticated,
+  () => `${authStore.isAuthenticated}:${authStore.user?.id || authStore.user?.username || ''}`,
   async () => {
     store.clearLocalSessions()
-    try {
-      await store.loadSessions()
-    } catch {
-      // 游客态或网络故障，不打断对话
-    }
+    await store.loadSessions()
   },
 )
+
+// 窄屏会话栏是覆盖式抽屉：打开后把焦点送进第一条会话，关闭时还给触发按钮。
+watch(sideOpen, async (open) => {
+  if (typeof window === 'undefined' || window.innerWidth >= 1024) return
+  if (open) {
+    await nextTick()
+    const target =
+      document.querySelector('.chat-side .row-main') || document.querySelector('.chat-side .new-chat')
+    target?.focus({ preventScroll: true })
+  } else if (document.querySelector('.chat-side')?.contains(document.activeElement)) {
+    sideToggleRef.value?.focus({ preventScroll: true })
+  }
+})
 
 function clearError() {
   error.value = null
 }
 
 async function handleSend(content) {
-  await store.sendMessage(content)
+  await store.sendMessage(content, { onAccepted: () => chatInputRef.value?.clear() })
 }
 
 async function selectSession(id) {
@@ -177,13 +207,17 @@ async function selectSession(id) {
   try {
     await store.loadHistory(id)
   } catch (e) {
-    console.error('Failed to load history:', e)
+    // `loadHistory` 自己的失败已写进 `error`；这里的兜底只拦它没料到的异常。
+    error.value = extractErrorMessage(e, '加载会话历史失败')
+    errorSessionId.value = null
   }
 }
 
 /** 开一个新对话。不预创建服务端会话，真正的会话在首次发送时创建。 */
 function newChat() {
   store.startNewChat()
+  // 窄屏下侧栏是覆盖式抽屉，留在原地会挡住刚开的新对话输入区。
+  if (window.innerWidth < 1024) sideOpen.value = false
 }
 
 function confirmDelete(session) {
@@ -197,7 +231,9 @@ async function handleDeleteConfirm() {
     try {
       await store.deleteSession(deletingSessionId.value)
     } catch (e) {
-      console.error('Failed to delete session:', e)
+      // 只进 console 的话，侧栏点删除失败时界面毫无反应，用户只会再点几次。
+      error.value = extractErrorMessage(e, '删除会话失败，请稍后重试')
+      errorSessionId.value = null
     }
   }
   showDeleteConfirm.value = false
@@ -212,7 +248,11 @@ async function handleClearAllConfirm() {
   try {
     await store.deleteAllSessions()
   } catch (e) {
-    console.error('Failed to clear sessions:', e)
+    // `deleteAllSessions` 内部已写过一条错误；这里只在异常没带消息时补一条兜底。
+    if (!error.value) {
+      error.value = extractErrorMessage(e, '清空会话失败，请稍后重试')
+      errorSessionId.value = null
+    }
   } finally {
     showClearAllConfirm.value = false
   }
@@ -221,47 +261,70 @@ async function handleClearAllConfirm() {
 
 <template>
   <div class="chat-page" :class="{ 'side-open': sideOpen }">
-    <div v-if="sideOpen" class="side-backdrop" @click="sideOpen = false"></div>
+    <div class="side-backdrop" :class="{ show: sideOpen }" aria-hidden="true" @click="sideOpen = false"></div>
 
     <!-- 会话历史 -->
-    <aside class="chat-side" aria-label="会话历史">
+    <aside class="chat-side" aria-label="会话历史" :inert="!sideOpen">
       <div class="side-head">
-        <button class="new-chat" type="button" @click="newChat">
-          <AppIcon name="plus" :size="16" />
-          开启新对话
+        <span class="side-title">会话</span>
+        <button class="new-chat" type="button" title="开启新对话" @click="newChat">
+          <AppIcon name="plus" :size="14" />
+          新对话
         </button>
       </div>
 
       <nav class="side-list">
+        <div v-if="sessionsLoading" class="side-status" role="status">
+          <AppIcon name="loader" :size="14" />
+          正在载入会话…
+        </div>
+        <div v-else-if="sessionsError" class="side-status error" role="alert">
+          <span>{{ sessionsError }}</span>
+          <button class="side-retry" type="button" @click="store.loadSessions()">重试</button>
+        </div>
         <template v-for="group in groupedSessions" :key="group.label">
           <p class="group-label">{{ group.label }}</p>
-          <button
+          <div
             v-for="s in group.items"
             :key="s.id"
-            type="button"
             class="session-row"
-            :class="{ active: s.id === currentSessionId }"
-            :title="s.title || '新对话'"
-            @click="selectSession(s.id)"
+            :class="{ active: s.id === currentSessionId, streaming: s.id === streamingSessionId }"
           >
-            <span class="row-text">{{ s.title || '新对话' }}</span>
-            <span
+            <button
+              type="button"
+              class="row-main"
+              :title="s.title || '新对话'"
+              :aria-current="s.id === currentSessionId ? 'page' : undefined"
+              @click="selectSession(s.id)"
+            >
+              <span class="row-text">{{ s.title || '新对话' }}</span>
+            </button>
+            <span v-if="s.id === streamingSessionId" class="row-stream" role="status" aria-label="正在生成">
+              <AppIcon name="loader" :size="12" />
+            </span>
+            <button
+              type="button"
               class="row-del"
-              role="button"
-              tabindex="0"
               title="删除会话"
               aria-label="删除会话"
-              @click.stop="confirmDelete(s)"
-              @keydown.enter.stop="confirmDelete(s)"
+              @click="confirmDelete(s)"
             >
               <AppIcon name="trash2" :size="14" />
-            </span>
-          </button>
+            </button>
+          </div>
         </template>
 
-        <p v-if="!sessions.length" class="side-empty">
-          {{ authStore.isAuthenticated ? '还没有会话' : '登录后可保存历史会话' }}
-        </p>
+        <div v-if="!sessions.length && !sessionsLoading && !sessionsError" class="side-empty">
+          <span class="side-empty-icon" aria-hidden="true">
+            <AppIcon name="message-circle" :size="18" />
+          </span>
+          <p class="side-empty-title">
+            {{ authStore.isAuthenticated ? '暂无会话' : '登录后可保存历史会话' }}
+          </p>
+          <p class="side-empty-hint">
+            {{ authStore.isAuthenticated ? '从一次提问开始' : '游客对话不会保留' }}
+          </p>
+        </div>
       </nav>
 
       <div class="side-foot">
@@ -281,6 +344,7 @@ async function handleClearAllConfirm() {
       <header class="chat-bar">
         <div class="bar-left">
           <button
+            ref="sideToggleRef"
             class="icon-btn"
             type="button"
             :title="sideOpen ? '收起历史' : '展开历史'"
@@ -324,13 +388,12 @@ async function handleClearAllConfirm() {
               ref="settingsPopRef"
               class="settings-pop"
               role="dialog"
-              aria-modal="true"
               tabindex="-1"
               aria-label="对话设置"
             >
               <label class="switch-row">
                 <span class="switch-text">
-                  <span class="switch-name">个性化</span>
+                  <span class="switch-name">阅读画像</span>
                   <span class="switch-hint">{{
                     authStore.isAuthenticated ? '荐书时参考你的阅读画像' : '登录后可用'
                   }}</span>
@@ -345,7 +408,7 @@ async function handleClearAllConfirm() {
               </label>
               <label class="switch-row">
                 <span class="switch-text">
-                  <span class="switch-name">上下文</span>
+                  <span class="switch-name">对话上下文</span>
                   <span class="switch-hint">保留跨轮对话的上下文</span>
                 </span>
                 <input type="checkbox" :checked="keepContext" @change="keepContext = !keepContext" />
@@ -361,27 +424,51 @@ async function handleClearAllConfirm() {
       </header>
 
       <MessageList
+        :session-id="currentSessionId"
         :messages="currentMessages"
         :is-streaming="isStreaming && streamingSessionId === currentSessionId"
+        :history-loading="historyLoading"
         :stream-text="streamBuffer"
         :stream-reasoning="streamReasoning"
         :stream-reasoning-seconds="streamReasoningSeconds"
         :stream-steps="streamSteps"
         :tool-calls="toolCalls"
         :rag-sources="ragSources"
-        :current-step="currentStep"
         :persona-info="personaInfo"
         @send="handleSend"
       />
 
-      <div v-if="error" class="error-banner" role="alert">
+      <div
+        v-if="error && (!errorSessionId || errorSessionId === currentSessionId)"
+        class="error-banner"
+        role="alert"
+      >
         <span>{{ error }}</span>
         <button class="icon-btn sm" type="button" title="关闭提示" aria-label="关闭提示" @click="clearError">
           <AppIcon name="x" :size="14" />
         </button>
       </div>
 
-      <ChatInput :disabled="isStreaming" @send="handleSend" />
+      <div
+        v-if="isStreaming && streamingSessionId !== currentSessionId"
+        class="other-stream-banner"
+        role="status"
+      >
+        <span><AppIcon name="loader" :size="14" /> 另一会话正在生成回答…</span>
+        <span class="other-stream-actions">
+          <button type="button" class="btn btn-secondary btn-sm" @click="selectSession(streamingSessionId)">
+            查看
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" @click="store.stopStreaming()">停止</button>
+        </span>
+      </div>
+
+      <ChatInput
+        ref="chatInputRef"
+        :disabled="isStreaming || historyLoading"
+        :streaming-here="isStreaming && streamingSessionId === currentSessionId"
+        @send="handleSend"
+      />
     </section>
 
     <ConfirmDialog
@@ -394,7 +481,7 @@ async function handleClearAllConfirm() {
     <ConfirmDialog
       :show="showClearAllConfirm"
       title="清空全部会话"
-      message="确定要删除所有会话记录吗？此操作不可撤销。"
+      message="确定要删除所有会话记录吗？此操作不可撤销"
       @confirm="handleClearAllConfirm"
       @cancel="showClearAllConfirm = false"
     />
@@ -407,6 +494,8 @@ async function handleClearAllConfirm() {
   display: flex;
   width: 100%;
   height: calc(100vh - var(--navbar-height));
+  /* 移动端地址栏收起/展开时 100vh 不跟着变，输入区会被挤出视口；有 dvh 时优先用。 */
+  height: calc(100dvh - var(--navbar-height));
   min-height: 0;
   /* 对话区用白色：助手是纯文本、用户是浅色气泡，两者都靠这块底色衬托。
      这里不能用 `--color-bg` —— 用户气泡用的就是它，撞色后整页没有层次。 */
@@ -416,51 +505,71 @@ async function handleClearAllConfirm() {
 
 /* 会话历史 */
 .chat-side {
-  display: none;
+  display: flex;
   flex-direction: column;
   width: 240px;
   flex-shrink: 0;
   min-height: 0;
+  /* 收起时用负外边距滑出，内容不换行；透明度让它像淡出而不是被硬裁掉。
+     这里不用 `display: none`，否则没有任何可过渡的中间态。 */
+  margin-left: -240px;
+  opacity: 0;
   background: var(--color-bg-subtle);
-  border-right: 1px solid var(--color-border-light);
+  border-right: 1px solid transparent;
+  transition:
+    margin-left var(--transition-normal),
+    opacity var(--transition-normal),
+    border-color var(--transition-normal);
 }
 
 .chat-page.side-open .chat-side {
-  display: flex;
+  margin-left: 0;
+  opacity: 1;
+  border-right-color: var(--color-border-light);
 }
 
 .side-head {
-  padding: var(--space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
   flex-shrink: 0;
 }
 
+.side-title {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
 .new-chat {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: 9px var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: var(--text-sm);
+  gap: 4px;
+  padding: 4px 9px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
   cursor: pointer;
   transition:
     background var(--transition-fast),
-    border-color var(--transition-fast),
     color var(--transition-fast);
 }
 
 .new-chat:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  background: var(--color-primary-strong);
+  color: #fff;
 }
 
 .side-list {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   padding: 0 var(--space-2) var(--space-2);
   scrollbar-width: thin;
@@ -476,14 +585,10 @@ async function handleClearAllConfirm() {
 .session-row {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   width: 100%;
-  padding: 8px var(--space-2);
-  border: none;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-md);
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
   transition: background var(--transition-fast);
 }
 
@@ -495,9 +600,18 @@ async function handleClearAllConfirm() {
   background: var(--color-primary-light);
 }
 
-.row-text {
+.row-main {
   flex: 1;
   min-width: 0;
+  padding: 8px 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-text {
+  display: block;
   font-size: var(--text-sm);
   color: var(--color-text);
   overflow: hidden;
@@ -506,8 +620,15 @@ async function handleClearAllConfirm() {
 }
 
 .session-row.active .row-text {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: 600;
+}
+
+.row-stream {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-primary-text);
+  flex-shrink: 0;
 }
 
 /* 删除按钮悬停或键盘聚焦才出现 —— 常驻一排垃圾桶是纯噪音 */
@@ -517,9 +638,12 @@ async function handleClearAllConfirm() {
   justify-content: center;
   width: 22px;
   height: 22px;
+  border: none;
   border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--color-text-muted);
   flex-shrink: 0;
+  cursor: pointer;
 }
 
 .session-row:hover .row-del,
@@ -532,10 +656,61 @@ async function handleClearAllConfirm() {
   color: var(--color-error);
 }
 
+.side-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.side-status.error {
+  flex-wrap: wrap;
+  color: var(--color-error);
+}
+
+.side-retry {
+  border: none;
+  background: transparent;
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 .side-empty {
-  padding: var(--space-6) var(--space-3);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 var(--space-3) var(--space-6);
   text-align: center;
+}
+
+.side-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 2px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+}
+
+.side-empty-title {
+  margin: 0;
   font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.side-empty-hint {
+  margin: 0;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
 
@@ -583,8 +758,16 @@ async function handleClearAllConfirm() {
     display: block;
     position: fixed;
     inset: var(--navbar-height) 0 0 0;
-    z-index: 40;
+    z-index: var(--z-backdrop);
     background: var(--overlay-bg);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--transition-normal);
+  }
+
+  .side-backdrop.show {
+    opacity: 1;
+    pointer-events: auto;
   }
 
   .chat-side {
@@ -592,8 +775,15 @@ async function handleClearAllConfirm() {
     top: 0;
     bottom: 0;
     left: 0;
-    z-index: 50;
+    z-index: var(--z-drawer);
     box-shadow: var(--shadow-overlay);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-side,
+  .side-backdrop {
+    transition: none;
   }
 }
 
@@ -688,7 +878,7 @@ async function handleClearAllConfirm() {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 60;
+  z-index: var(--z-floating);
   width: 272px;
   padding: var(--space-2);
   background: var(--color-surface);
@@ -697,8 +887,7 @@ async function handleClearAllConfirm() {
   box-shadow: var(--shadow-overlay);
 }
 
-/* 打开时焦点落在浮层本体上（它是 `aria-modal` 声明的那个容器），
-   真正的焦点环应该由里面的开关与链接自己画出来 */
+/* 打开时焦点落在浮层本体上，真正的焦点环应该由里面的开关与链接自己画出来 */
 .settings-pop:focus {
   outline: none;
 }
@@ -767,7 +956,7 @@ async function handleClearAllConfirm() {
 }
 
 .switch-row input:checked ~ .slider {
-  background: var(--color-primary);
+  background: var(--color-primary-strong);
 }
 
 .switch-row input:checked ~ .slider::after {
@@ -815,5 +1004,69 @@ async function handleClearAllConfirm() {
   background: var(--color-error-bg);
   color: var(--color-error);
   font-size: var(--text-sm);
+}
+
+.other-stream-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0 var(--space-4);
+  padding: 8px var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
+  font-size: var(--text-sm);
+}
+
+.other-stream-banner > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.other-stream-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* 窄屏页头：服务阶段胶囊在 390px 下会把「新对话」挤出可视区，
+   人格菜单也会因为锚在胶囊右侧而左溢。隐藏阶段胶囊，并把菜单固定到视口内。 */
+@media (max-width: 767px) {
+  .chat-bar {
+    gap: var(--space-2);
+  }
+
+  :deep(.persona-bar .stage-chip) {
+    display: none;
+  }
+
+  :deep(.persona-menu) {
+    position: fixed;
+    top: calc(var(--navbar-height) + 56px);
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+    max-height: 60vh;
+  }
+
+  .other-stream-banner {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 380px) {
+  /* 页头在 320px 下只剩「智…」两个字：标题已由全局导航显示，这里让位给操作按钮。 */
+  .session-title {
+    display: none;
+  }
+
+  .chat-bar {
+    padding-inline: var(--space-2);
+  }
 }
 </style>

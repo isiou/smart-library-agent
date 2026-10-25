@@ -10,12 +10,13 @@ import client from './client'
 export async function listLatestNews({
   category = '',
   q = '',
+  status = '',
   includeUnpublished = false,
   page = 1,
   size = 20,
 } = {}) {
   const { data } = await client.get('/latest-news', {
-    params: { category, q, include_unpublished: includeUnpublished, page, size },
+    params: { category, q, status, include_unpublished: includeUnpublished, page, size },
   })
   return data
 }

@@ -17,6 +17,7 @@ from app.routers import (
     auth,
     books,
     borrowing,
+    catalog,
     chat,
     community,
     health,
@@ -53,14 +54,17 @@ def _cors_policy(raw: str) -> dict:
         "allow_credentials": not wildcard,
         "allow_methods": ["*"],
         "allow_headers": ["*"],
+        # 429 的 Retry-After 要让跨域前端读得到，否则只能看到「请求失败」。
+        "expose_headers": ["Retry-After"],
     }
 
 
-def track_background_task(coro) -> None:
-    """登记一个后台协程，进程关闭时会被取消。"""
+def track_background_task(coro) -> asyncio.Task:
+    """登记一个后台协程，进程关闭时会被取消；返回任务便于调用方挂完成回调。"""
     task = asyncio.create_task(coro)
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
+    return task
 
 
 @asynccontextmanager
@@ -84,7 +88,7 @@ async def lifespan(app: FastAPI):
     # 而且它永远不阻塞请求。
     RerankerService.warm_up_async()
 
-    from app.config import LATEST_NEWS_SYNC_ENABLED
+    from app.config import CATALOG_HIGHLIGHTS_SYNC_ENABLED, LATEST_NEWS_SYNC_ENABLED
 
     # 最新消息的官网同步默认开启；测试与 CI 用 LATEST_NEWS_SYNC_ENABLED=0 关掉它。
     # 否则任何用到 `client` fixture 的用例一启动就会真的去抓 library.xujc.com 的
@@ -94,6 +98,12 @@ async def lifespan(app: FastAPI):
         from app.services.latest_news_service import hourly_sync_loop
 
         track_background_task(hourly_sync_loop(async_session))
+
+    # 热门/推荐快照同样在后台抓取；失败只保留旧快照，不阻塞启动。
+    if CATALOG_HIGHLIGHTS_SYNC_ENABLED:
+        from app.services.catalog_highlight_service import sync_loop
+
+        track_background_task(sync_loop(async_session))
 
     yield
 
@@ -120,6 +130,7 @@ app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(knowledge.router)
 app.include_router(books.router)
+app.include_router(catalog.router)
 app.include_router(borrowing.router)
 app.include_router(regulations.router)
 app.include_router(admin.router)

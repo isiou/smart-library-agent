@@ -7,9 +7,10 @@
 
 from __future__ import annotations
 
-import pytest
-
+from app.database.models import KnowledgeTriple, SpecialCollectionItem
+from app.database.session import async_session
 from app.schemas.special_collection import ScholarProfileOut
+from app.services import special_collection_service as scs
 from app.services.special_collection_service import parse_papers
 
 
@@ -112,41 +113,84 @@ class TestProfileEndpoint:
         resp = client.get("/api/v1/special-collections/99999999/profile")
         assert resp.status_code == 404
 
-    def test_profile_shape_for_real_item(self, client):
-        """挑一条真实的学人档案，确认端点返回的结构可用。"""
-        search = client.get(
-            "/api/v1/special-collections/search",
-            params={"collection_type": "hongshu", "size": 1},
-        )
-        assert search.status_code == 200
-        items = search.json().get("items") or []
-        if not items:
-            pytest.skip("库里没有学人档案")
-
-        item_id = items[0]["id"]
+    def test_profile_shape_for_real_item(self, client, graph_corpus):
+        """用 fixture 的学人条目，不再依赖开发者库里是否有导入数据。"""
+        item_id = graph_corpus["item_ids"][1]
         resp = client.get(f"/api/v1/special-collections/{item_id}/profile")
         assert resp.status_code == 200
         body = resp.json()
 
         assert body["item_id"] == item_id
         assert body["paper_count"] == len(body["papers"])
+        assert body["paper_count"] >= 2
         assert isinstance(body["venues"], list)
         assert isinstance(body["peers"], list)
+        assert body["papers"][0]["title"]
 
-        # 论文数不能为 0 —— 学人档案的正文就是论文列表
-        if body["papers"]:
-            assert body["papers"][0]["title"]
+    def test_search_marks_only_imported_scholars(self, client, graph_corpus):
+        """`hongshu` 是类目，不等于论文档案；前端靠 `is_scholar` 决定跳哪一页。"""
+        resp = client.get("/api/v1/special-collections/search", params={"size": 50})
+        assert resp.status_code == 200
+        rows = {row["id"]: row for row in resp.json()["items"]}
+        assert rows[graph_corpus["item_ids"][1]]["is_scholar"] is True
+        assert rows[graph_corpus["item_ids"][0]]["is_scholar"] is False
 
-    def test_peers_never_include_self(self, client):
+    async def test_curated_hongshu_item_is_not_a_scholar_profile(self):
+        """人工整理的红树人物 article 不能被解析成论文列表。
+
+        回归绊线：曾经只按 `collection_type == "hongshu"` 判断，一篇连贯的
+        人物特写被拆成 5 篇「论文」，年份分布也跟着编造出来。
+        """
+        async with async_session() as session:
+            item = SpecialCollectionItem(
+                title="红树人物特写",
+                collection_type="hongshu",
+                content="这是一篇连贯的人物特写。\n第二段仍然不是论文。",
+                source_url="demo:curated:scholar-probe",
+                status="published",
+            )
+            session.add(item)
+            await session.commit()
+            try:
+                assert await scs.scholar_profile(session, item.id) is None
+            finally:
+                await session.delete(item)
+                await session.commit()
+
+    def test_peers_never_include_self(self, client, graph_corpus):
         """同机构学人列表里出现自己是很自然的错误，锁住它。"""
-        search = client.get(
-            "/api/v1/special-collections/search",
-            params={"collection_type": "hongshu", "size": 1},
-        )
-        items = search.json().get("items") or []
-        if not items:
-            pytest.skip("库里没有学人档案")
-
-        item_id = items[0]["id"]
+        item_id = graph_corpus["item_ids"][1]
         body = client.get(f"/api/v1/special-collections/{item_id}/profile").json()
         assert all(peer["item_id"] != item_id for peer in body["peers"])
+
+    async def test_archived_peers_are_excluded(self, graph_corpus):
+        """归档学人不能出现在公开档案的“同机构学人”里，否则点击即 404。"""
+        async with async_session() as session:
+            peer = SpecialCollectionItem(
+                title="归档测试学人",
+                collection_type="hongshu",
+                status="archived",
+                source_url="test:archived-peer",
+            )
+            session.add(peer)
+            await session.flush()
+            session.add(
+                KnowledgeTriple(
+                    item_id=peer.id,
+                    subject="归档测试学人",
+                    predicate="任职于",
+                    object="厦门大学",
+                    subject_type="person",
+                    object_type="org",
+                    confidence="high",
+                    source_span="测试",
+                )
+            )
+            await session.commit()
+            try:
+                profile = await scs.scholar_profile(session, graph_corpus["item_ids"][1])
+                assert profile is not None
+                assert all(row["item_id"] != peer.id for row in profile["peers"])
+            finally:
+                await session.delete(peer)
+                await session.commit()

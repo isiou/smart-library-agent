@@ -132,3 +132,56 @@ def test_collection_tool_forwards_kind_to_service(monkeypatch):
 
     assert captured["persist"] is False
     assert captured["kinds"] == ("purchase",)
+
+
+def test_overview_requires_admin(client, student):
+    resp = client.get("/api/v1/insights/collection/overview", headers=student)
+    assert resp.status_code == 403
+
+
+def test_overview_returns_holding_and_circulation_counts(client, admin):
+    resp = client.get("/api/v1/insights/collection/overview", headers=admin)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["window_days"] == cis.ACTIVE_DAYS
+    assert data["total_books"] > 0
+    assert 0 <= data["active_books"] <= data["total_books"]
+    assert data["borrow_records"] >= data["active_books"]
+    assert data["categories"] >= 0
+
+
+def test_kind_definitions_cover_owned_and_open_kinds():
+    """类别元数据只能有一份：归属与展示信息都由 KIND_DEFINITIONS 派生。"""
+    assert set(cis.OWNED_KINDS) == {"purchase", "idle", "duplicate"}
+    assert {kind.key for kind in cis.KIND_DEFINITIONS if kind.source == "open"} == {
+        "category_gap",
+        "borrowed_hot",
+    }
+    for kind in cis.KIND_DEFINITIONS:
+        assert kind.label and kind.description and kind.empty_text and kind.hint
+
+
+def test_report_exposes_kind_metadata_and_notes(client, admin, monkeypatch):
+    async def fake_load(session):
+        return []
+
+    monkeypatch.setattr(cis, "load_persisted", fake_load)
+    body = client.get("/api/v1/insights/collection", headers=admin).json()
+
+    assert [kind["key"] for kind in body["kinds"]] == [kind.key for kind in cis.KIND_DEFINITIONS]
+    assert all(kind["source_label"] for kind in body["kinds"])
+    assert "由本系统分析" in body["ownership_note"]
+    assert "开放数据导入" in body["ownership_note"]
+    assert "自动盘点" in body["limitation_note"]
+
+
+def test_thresholds_expose_renderable_fields(client, admin):
+    body = client.get("/api/v1/insights/thresholds", headers=admin).json()
+
+    assert [field["key"] for field in body["fields"]] == [
+        "active_days",
+        "high_demand_borrows",
+        "low_copies",
+        "idle_days",
+    ]
+    assert all(field["label"] and field["value"] for field in body["fields"])

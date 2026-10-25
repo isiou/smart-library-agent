@@ -7,7 +7,7 @@ import os
 import re
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,13 +20,20 @@ from app.config import (
 from app.database.models import KnowledgeEntry
 from app.database.session import get_session
 from app.schemas.knowledge import (
+    CATEGORY_ALIASES,
+    SOURCE_ALIASES,
     KnowledgeEntryCreate,
     KnowledgeEntryResponse,
     KnowledgeEntryUpdate,
+    KnowledgeStatsOut,
     WechatImportRequest,
+    normalize_knowledge_category,
+    normalize_knowledge_source,
 )
 from app.services.document_service import DocumentService
+from app.services.knowledge_vector_service import vectorize_entry as _vectorize_entry
 from app.services.rag_service import RAGService
+from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user, require_admin
 from app.utils.sql import escape_like
 
@@ -61,11 +68,24 @@ async def list_entries(
         query = query.where(filter_expr)
         count_query = count_query.where(filter_expr)
     if category:
-        query = query.where(KnowledgeEntry.category == category)
-        count_query = count_query.where(KnowledgeEntry.category == category)
+        try:
+            canonical = normalize_knowledge_category(category)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # 旧数据里可能有英文代码或 `feq` 拼写；按中文分类筛选时一并匹配别名。
+        aliases = [legacy for legacy, target in CATEGORY_ALIASES.items() if target == canonical]
+        values = [canonical, *aliases]
+        query = query.where(KnowledgeEntry.category.in_(values))
+        count_query = count_query.where(KnowledgeEntry.category.in_(values))
     if source:
-        query = query.where(KnowledgeEntry.source == source)
-        count_query = count_query.where(KnowledgeEntry.source == source)
+        try:
+            canonical_source = normalize_knowledge_source(source)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        aliases = [legacy for legacy, target in SOURCE_ALIASES.items() if target == canonical_source]
+        values = [canonical_source, *aliases]
+        query = query.where(KnowledgeEntry.source.in_(values))
+        count_query = count_query.where(KnowledgeEntry.source.in_(values))
 
     total_result = await session.execute(count_query)
     total = total_result.scalar()
@@ -79,6 +99,34 @@ async def list_entries(
         "total": total,
         "page": page,
     }
+
+
+@router.get("/stats", response_model=KnowledgeStatsOut)
+async def knowledge_stats(
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """知识库总览：条目总数、索引覆盖与分类数。"""
+    total = (await session.scalar(select(func.count(KnowledgeEntry.id)))) or 0
+    indexed = (
+        await session.scalar(
+            select(func.count(KnowledgeEntry.id)).where(KnowledgeEntry.is_vectorized.is_(True))
+        )
+    ) or 0
+    categories = (
+        await session.scalar(
+            select(func.count(func.distinct(KnowledgeEntry.category))).where(
+                KnowledgeEntry.category.is_not(None),
+                KnowledgeEntry.category != "",
+            )
+        )
+    ) or 0
+    return KnowledgeStatsOut(
+        total=int(total),
+        indexed=int(indexed),
+        unindexed=max(0, int(total) - int(indexed)),
+        categories=int(categories),
+    )
 
 
 @router.get("/{entry_id}", response_model=KnowledgeEntryResponse)
@@ -200,6 +248,7 @@ async def delete_entry(
 
 @router.post("/upload-pdf")
 async def upload_pdf(
+    request: Request,
     file: UploadFile = File(...),
     category: str = Form("general"),
     refine: bool = Form(True),
@@ -212,6 +261,12 @@ async def upload_pdf(
     `refine_provider` 默认取服务端的 `REFINE_PROVIDER`；DeepSeek API key 只从
     环境变量读，绝不从请求里取。
     """
+    if refine:
+        rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
+    try:
+        category = normalize_knowledge_category(category)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     # --- 校验 ---
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
@@ -255,7 +310,7 @@ async def upload_pdf(
             title=title,
             content="",
             category=category,
-            source="pdf",
+            source="PDF 文档导入",
             is_vectorized=False,
             status="processing",
             vectorization_version=VECTORIZATION_VERSION_CURRENT,
@@ -368,7 +423,7 @@ async def _process_pdf_task(
                     content=cleaned_text,
                     title=title,
                     category=category,
-                    source="pdf",
+                    source="PDF 文档导入",
                     collection_name="knowledge_entries",
                     chunked=False,
                 )
@@ -425,7 +480,7 @@ async def _process_pdf_task(
                     placeholder.title = ed["title"]
                     placeholder.content = ed["content"]
                     placeholder.category = category
-                    placeholder.source = "pdf"
+                    placeholder.source = "PDF 文档导入"
                     placeholder.vectorization_version = VECTORIZATION_VERSION_CURRENT
                     placeholder.status = "completed"
                     target_entry = placeholder
@@ -434,7 +489,7 @@ async def _process_pdf_task(
                         title=ed["title"],
                         content=ed["content"],
                         category=category,
-                        source="pdf",
+                        source="PDF 文档导入",
                         vectorization_version=VECTORIZATION_VERSION_CURRENT,
                         status="completed",
                     )
@@ -456,7 +511,7 @@ async def _process_pdf_task(
                     content=target_content,
                     title=target_title,
                     category=category,
-                    source="pdf",
+                    source="PDF 文档导入",
                     collection_name="knowledge_entries",
                     chunked=False,
                 )
@@ -512,20 +567,29 @@ async def import_wechat(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         title = body.title or "公众号文章"
-        source = "wechat"
+        source = "公众号文章导入"
         source_url = body.url
     elif body.content:
         text = body.content
         title = body.title or "手动导入"
-        source = "manual"
+        source = "手动录入"
         source_url = None
     else:
         raise HTTPException(status_code=400, detail="Provide url or content")
 
+    if source_url:
+        existing = (
+            await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.source_url == source_url))
+        ).scalar_one_or_none()
+        if existing:
+            # 重复导入按幂等处理：返回已有条目，不再建第二条与第二份向量。
+            logger.info("WeChat import skipped duplicate url: %s", source_url)
+            return KnowledgeEntryResponse.model_validate(existing)
+
     entry = KnowledgeEntry(
         title=title,
         content=text,
-        category="general",
+        category="通用资料",
         source=source,
         source_url=source_url,
         vectorization_version=VECTORIZATION_VERSION_CURRENT,
@@ -646,37 +710,5 @@ async def reindex_all(
     }
 
 
-# 向量化单条条目（新旧两种格式）
-
-
-def _vectorize_entry(entry: KnowledgeEntry, *, upgrade: bool = False) -> tuple[int, int]:
-    """（重新）索引一条条目，返回 (写入的向量数, 该行应记的版本号)。
-
-    只读 `entry` 上已经加载好的标量字段，绝不改动它：调用方用 `asyncio.to_thread`
-    把这里放到工作线程上，而 ORM 对象绑在会话上、不是线程安全的 —— 在工作线程里
-    改一个可能已过期的对象，轻则更新丢失，重则触发又一次取数。版本回写由调用方
-    在事件循环线程上完成。
-
-    无可索引内容（正文为空）时向量必须返回 0，调用方才能把「跳过」与「已索引」
-    分开；返回 None 会让每个调用方都无条件把 `is_vectorized` 置为 True。
-
-    嵌入发生在 `RAGService.replace_entry_vectors` 内部，它先算嵌入再删除旧向量，
-    因此失败时旧索引保持完整。
-    """
-    # 版本 0 的行存的是遗留的分块向量；版本 1 及以上是每条一个向量。
-    version = entry.vectorization_version or 0
-    chunked = version < VECTORIZATION_VERSION_CURRENT
-    if upgrade:
-        version = VECTORIZATION_VERSION_CURRENT
-        chunked = False
-
-    written = RAGService.replace_entry_vectors(
-        entry_id=entry.id,
-        content=entry.content,
-        title=entry.title or "",
-        category=entry.category or "general",
-        source=entry.source or "manual",
-        collection_name="knowledge_entries",
-        chunked=chunked,
-    )
-    return written, (version if written else entry.vectorization_version or 0)
+# 向量化单条条目的实现在 `app/services/knowledge_vector_service.py`：
+# 管理端单条/批量重建与索引管理任务共用同一份版本判断。

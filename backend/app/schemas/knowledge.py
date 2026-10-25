@@ -2,20 +2,89 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
+
+
+# 知识库分类与来源的唯一取值。库里存的就是界面显示的中文，前后端不再做二次映射。
+# 旧数据里的英文代码与 `feq` 拼写通过别名在下一次启动时迁移；新写入直接归一化。
+KNOWLEDGE_CATEGORIES = ("通用资料", "常见问题", "图书馆公告", "规章制度")
+CATEGORY_ALIASES = {
+    "general": "通用资料",
+    "faq": "常见问题",
+    "feq": "常见问题",
+    "announcement": "图书馆公告",
+    "regulation": "规章制度",
+}
+KNOWLEDGE_SOURCES = ("手动录入", "PDF 文档导入", "公众号文章导入")
+SOURCE_ALIASES = {
+    "manual": "手动录入",
+    "pdf": "PDF 文档导入",
+    "wechat": "公众号文章导入",
+}
+
+
+def normalize_knowledge_category(value: str) -> str:
+    """归一化分类；未知值直接报错，而不是静默写成通用资料。"""
+    key = (value or "").strip()
+    key = CATEGORY_ALIASES.get(key.lower(), key)
+    if key not in KNOWLEDGE_CATEGORIES:
+        raise ValueError(f"分类必须是 {' / '.join(KNOWLEDGE_CATEGORIES)}")
+    return key
+
+
+def normalize_knowledge_source(value: str) -> str:
+    """归一化来源；未知值直接报错。"""
+    key = (value or "").strip()
+    key = SOURCE_ALIASES.get(key.lower(), key)
+    if key not in KNOWLEDGE_SOURCES:
+        raise ValueError(f"来源必须是 {' / '.join(KNOWLEDGE_SOURCES)}")
+    return key
 
 
 class KnowledgeEntryCreate(BaseModel):
-    title: str
+    title: str = Field(..., min_length=1)
     content: str
-    category: str = "general"
-    source: str = "manual"
+    category: str = "通用资料"
+    source: str = "手动录入"
+
+    @field_validator("title", mode="after")
+    @classmethod
+    def _strip_title(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("标题不能为空")
+        return text
+
+    @field_validator("category")
+    @classmethod
+    def _normalize_category(cls, value: str) -> str:
+        return normalize_knowledge_category(value)
+
+    @field_validator("source")
+    @classmethod
+    def _normalize_source(cls, value: str) -> str:
+        return normalize_knowledge_source(value)
 
 
 class KnowledgeEntryUpdate(BaseModel):
-    title: str | None = None
+    title: str | None = Field(None, min_length=1)
     content: str | None = None
     category: str | None = None
+
+    @field_validator("title", mode="after")
+    @classmethod
+    def _strip_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        if not text:
+            raise ValueError("标题不能为空")
+        return text
+
+    @field_validator("category")
+    @classmethod
+    def _normalize_category(cls, value: str | None) -> str | None:
+        return None if value is None else normalize_knowledge_category(value)
 
 
 class KnowledgeEntryResponse(BaseModel):
@@ -26,10 +95,20 @@ class KnowledgeEntryResponse(BaseModel):
     source: str
     source_url: str | None = None
     is_vectorized: bool
+    # 处理状态：processing（PDF 抽取中）/ completed / failed。前端要靠它区分
+    # 「处理中」与「处理失败」，只看 content 是否为空会把失败永远显示成处理中。
+    status: str = "completed"
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class KnowledgeStatsOut(BaseModel):
+    total: int
+    indexed: int
+    unindexed: int
+    categories: int
 
 
 class WechatImportRequest(BaseModel):

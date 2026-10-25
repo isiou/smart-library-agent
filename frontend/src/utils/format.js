@@ -19,7 +19,9 @@
 
 const EMPTY = '—'
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/
+const ISO_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 const ISO_MINUTE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/
+const AWARE_SUFFIX = /(?:Z|[+-]\d{2}:?\d{2})$/
 
 /** 条形图最小可见宽度（%）：计数为 0 也画这么宽，否则「有记录但看不见」。 */
 const MIN_BAR_PERCENT = 1.5
@@ -34,10 +36,23 @@ function toDate(value) {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+function pad2(value) {
+  return String(value).padStart(2, '0')
+}
+
+/** 浏览器本地时区的 YYYY-MM-DD，用于带时区的时间（UTC / +08:00）。 */
+function localDateString(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+function localDateTimeString(date) {
+  return `${localDateString(date)} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+}
+
 /**
  * 格式化日期。
  *
- * @param {string|number|Date} value ISO 8601 字符串（后端统一格式）。
+ * @param {string|Date} value ISO 8601 字符串（后端统一格式）。
  * @param {object} [options] 空值文案与输出风格。
  * @param {string} [options.empty='—'] 空值或无法解析时的文案。
  * @param {'iso'|'locale'|'long'} [options.style='iso'] `iso` → `2026-03-05`；
@@ -49,13 +64,21 @@ export function formatDate(value, options = {}) {
   const text = textOf(value)
   if (!text) return empty
 
+  const aware = AWARE_SUFFIX.test(text)
   if (style === 'iso') {
-    const match = text.match(ISO_DATE)
-    if (match) return match[0]
+    if (ISO_DATE_ONLY.test(text)) {
+      return toDate(`${text}T00:00:00`) ? text : empty
+    }
+    // 无时区的日期时间按后端约定的墙钟显示；带时区的必须换算成本地日期。
+    if (!aware) {
+      const match = text.match(ISO_DATE)
+      if (match) return match[0]
+    }
   }
 
   const date = toDate(text)
   if (!date) return empty
+  if (style === 'iso') return localDateString(date)
   if (style === 'long') {
     return new Intl.DateTimeFormat('zh-CN', {
       year: 'numeric',
@@ -76,11 +99,13 @@ export function formatDateTime(value) {
   const text = textOf(value)
   if (!text) return EMPTY
 
-  const match = text.match(ISO_MINUTE)
-  if (match) return match[0].replace('T', ' ')
+  if (!AWARE_SUFFIX.test(text)) {
+    const match = text.match(ISO_MINUTE)
+    if (match && toDate(text)) return match[0].replace('T', ' ')
+  }
 
   const date = toDate(text)
-  return date ? date.toLocaleString('zh-CN') : EMPTY
+  return date ? localDateTimeString(date) : EMPTY
 }
 
 /**

@@ -68,6 +68,14 @@ export async function updateItem(id, body = {}) {
   return { id, title: body.title || '厦门市' }
 }
 
+export async function updateItemStatus(id, status = 'active') {
+  return { id, status }
+}
+
+export async function getEntitySuggestions() {
+  return []
+}
+
 export async function deleteItem() {
   return null
 }
@@ -139,5 +147,17 @@ export async function getExhibition() {
 }
 
 export async function createExhibition() {
+  return null
+}
+
+export async function updateExhibition(id, body = {}) {
+  return { id, ...body }
+}
+
+export async function updateExhibitionStatus(id, status = 'draft') {
+  return { id, status }
+}
+
+export async function deleteExhibition() {
   return null
 }

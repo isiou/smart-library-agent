@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 from datetime import datetime
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.services.activity_service import KINDS, STATUSES
+from app.utils.datetimes import normalize_local_naive
+
+
+def _validate_optional_http_url(value: str | None) -> str | None:
+    """活动链接只允许 http(s)，空值表示未填写。"""
+    text = (value or "").strip()
+    if not text:
+        return None
+    parsed = urlparse(text)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("链接必须是 http:// 或 https:// 开头的完整地址")
+    return text
 
 
 class ActivityBase(BaseModel):
@@ -22,6 +35,16 @@ class ActivityBase(BaseModel):
     registration_url: str | None = Field(None, max_length=500)
     cover_image_url: str | None = Field(None, max_length=500)
     status: str = "published"
+
+    @field_validator("start_at", "end_at", mode="after")
+    @classmethod
+    def to_local_wall_clock(cls, v: datetime | None) -> datetime | None:
+        return normalize_local_naive(v)
+
+    @field_validator("registration_url", "cover_image_url")
+    @classmethod
+    def valid_optional_url(cls, v: str | None) -> str | None:
+        return _validate_optional_http_url(v)
 
     @field_validator("kind")
     @classmethod
@@ -52,7 +75,7 @@ class ActivityCreate(ActivityBase):
 
 
 class ActivityUpdate(BaseModel):
-    """All-optional: the edit dialog sends only what changed."""
+    """编辑对话框只提交改动过的字段，所以全部可选。"""
 
     title: str | None = Field(None, min_length=1, max_length=300)
     summary: str | None = Field(None, max_length=500)
@@ -66,6 +89,16 @@ class ActivityUpdate(BaseModel):
     registration_url: str | None = Field(None, max_length=500)
     cover_image_url: str | None = Field(None, max_length=500)
     status: str | None = None
+
+    @field_validator("start_at", "end_at", mode="after")
+    @classmethod
+    def to_local_wall_clock(cls, v: datetime | None) -> datetime | None:
+        return normalize_local_naive(v)
+
+    @field_validator("registration_url", "cover_image_url")
+    @classmethod
+    def valid_optional_url(cls, v: str | None) -> str | None:
+        return _validate_optional_http_url(v)
 
     @field_validator("kind")
     @classmethod
@@ -130,8 +163,19 @@ class ActivityOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ActivitySummaryOut(ActivityOut):
+    """列表条目：不带 `content` 正文。
+
+    正文是抓取的整篇文章（动辄数千字），一页 20 条等于把整份活动内容
+    传一遍；列表卡片只消费 `summary`。`exclude=True` 让该字段在序列化时
+    整个消失，详情走 `GET /activities/{id}` 取完整条目。
+    """
+
+    content: str | None = Field(default=None, exclude=True)
+
+
 class ActivityListOut(BaseModel):
-    items: list[ActivityOut] = Field(default_factory=list)
+    items: list[ActivitySummaryOut] = Field(default_factory=list)
     total: int = 0
     page: int = 1
     size: int = 20

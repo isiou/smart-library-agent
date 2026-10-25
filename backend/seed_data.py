@@ -23,6 +23,7 @@ from app.database.models import (
     UserPreferenceTag,
 )
 from app.database.session import async_session, close_database, init_database
+from app.schemas.knowledge import KNOWLEDGE_CATEGORIES, KNOWLEDGE_SOURCES
 from app.services.document_service import DocumentService
 from app.services.rag_service import RAGService
 from app.utils.auth import get_password_hash
@@ -83,6 +84,7 @@ async def seed():
         user_count = (await session.execute(select(func.count(User.id)))).scalar()
         if not user_count or user_count == 0:
             print("正在写入测试用户...")
+            print("[!!] 演示管理员初始密码为 123456；非本机演示环境请立即修改。")
             users = [
                 User(
                     username="admin",
@@ -433,7 +435,7 @@ async def seed():
                     "2. 短时开放时间：08:00-17:00\n"
                     "（寒暑假及国家法定节假日短时开放，具体以图书馆公告为准）"
                 ),
-                category="hours",
+                category="service",
             ),
             Regulation(
                 title="图书馆文明守则",
@@ -551,8 +553,8 @@ async def seed():
                     "4）现刊借阅：教师凭本人图书证借阅期刊，学生暂未开通权限。借阅册数最多为3册，期刊的副刊、赠刊、随刊资料等视为1册，借期最长为5天。借阅时需填写《现刊借阅登记表》，归还时需在表格上登记归还时间。\n"
                     "5）报纸、工具书仅限在馆阅览。\n\n"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="关于流通日常业务（二）",
@@ -581,8 +583,8 @@ async def seed():
                     "22.某本期刊图书馆有无订购？\n"
                     "在厦门大学书目检索系统中检索期刊名称，在检索结果页面右侧“文献类型”中选择“中文期刊”在详细页面的馆藏信息中如有“嘉庚学院期刊”的为已订阅期刊，按“排架号”信息可以至五楼查找。"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="关于赔书",
@@ -596,8 +598,8 @@ async def seed():
                     "5.可以买旧书来赔吗？\n"
                     "原则上不可以，赔偿正常需购买正版全新图书。如果该书籍不再出版，读者买来旧书的需要图书馆前台工作人员审核，审核通过可以用旧书赔偿，如果审核没有通过需按照图书馆相关赔书规定照价赔偿。"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="关于备考联盟",
@@ -611,8 +613,8 @@ async def seed():
                     "4.我的备考联盟座位取消东西被收了。\n"
                     "可领学生到后台103房间的黑色书架上对号领取，再到前台备考联盟文件夹上签字确认。"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="关于积分专座",
@@ -630,8 +632,8 @@ async def seed():
                     "6.借书时（或在“我的图书馆”里）查看到的积分就是吗？\n"
                     "不全是，只有嘉庚系统上的积分才是。厦大系统的积分可参与厦大图书馆的积分活动。"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="关于占座",
@@ -645,8 +647,8 @@ async def seed():
                     "7.我进到座位预约系统黑名单里了，要怎么处理？\n"
                     "一般4天后系统会自动释放黑名单的，今后请注意不要违规。"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="关于中央空调",
@@ -656,8 +658,8 @@ async def seed():
                     "2.图书馆开空调了，我坐的位置很冷(热)，能把空调调高(低)些吗？\n"
                     "首先，图书馆与主 3#行政办公楼使用同一套水冷式中央空调系统，因系统特性，温度控制十分复杂，无法像家用空调般调控自如。其次，由于图书馆大开间挑高设计的建筑结构，楼层互通无法独立设置温度，同一栋楼内受楼层高低、离出风口远近、人数多寡、室外温度变化等因素影响，导致不同区域不同时段制冷效果、体感温度略有不同。然后，提醒读者自行增减衣物或调换至温度适宜的区域进行阅读。最后，因体感温度具有很强的时效性，电话沟通相对邮件、留言等反馈方式更加及时快捷，如读者发现个别区域温度显著异常，请致电总服务台（电话05966288357）反馈具体的楼层、桌号或书架号信息，以便我们及时检查处理。"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="开馆时间",
@@ -676,8 +678,8 @@ async def seed():
                     2. 短时开放时间：08:00-17:00
                     （寒暑假及国家法定节假日短时开放，具体以图书馆公告为准）"""
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="关于网络",
@@ -692,8 +694,8 @@ async def seed():
                     "厦大系统，用户名：学号（教工号），初始密码：身份证号(或护照号)后6位。\n"
                     "嘉庚系统，用户名：学号（教工号），初始密码：学号（教工号）注：嘉庚系统需使用校园网"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="参考咨询",
@@ -732,8 +734,8 @@ async def seed():
                     "18.图书馆提供哪些面向教师的信息服务？\n"
                     "根据教职工的科研需要，针对选定的主题进行文献检索和主题文献跟踪服务；期刊投稿信息咨询服务；文献检索嵌入式讲座、定制讲座服务；学科竞争力分析报告；专利分析查新服务等。详情请咨询ckzllib@xujc.com或6288320。"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
             KnowledgeEntry(
                 title="关于图书馆活动等其它问题",
@@ -751,10 +753,16 @@ async def seed():
                     "7.我想知道图书馆正在举办哪些活动、讲座\n"
                     "可以关注图书馆网站“最新资讯”、“讲座信息”栏目。或关注图书馆微信公众号、图书馆新浪微博的最新消息。"
                 ),
-                category="faq",
-                source="manual",
+                category="常见问题",
+                source="手动录入",
             ),
         ]
+        # 知识条目的分类与来源只能用后端的固定值；界面直接显示这些字符串。
+        # 种子脚本绕过 API 校验，所以这里自己拦一次 —— `feq` 之类的拼写不能再进库。
+        invalid_categories = sorted({e.category for e in knowledge_entries} - set(KNOWLEDGE_CATEGORIES))
+        invalid_sources = sorted({e.source for e in knowledge_entries} - set(KNOWLEDGE_SOURCES))
+        if invalid_categories or invalid_sources:
+            raise ValueError(f"种子知识条目包含非法分类 {invalid_categories} 或来源 {invalid_sources}")
         session.add_all(knowledge_entries)
 
         await session.flush()

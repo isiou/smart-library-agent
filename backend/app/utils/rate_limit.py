@@ -25,9 +25,18 @@ from fastapi import HTTPException, Request, status
 # (窗口秒数, 窗口内最大请求数)
 GUEST_LIMIT = (600, 20)  # 游客：10 分钟 20 条
 USER_LIMIT = (600, 60)  # 登录用户：10 分钟 60 条
-# AI 解读层：一次生成 3–10 秒且按成功请求计费。缓存命中不收钱，所以这里只约束
-# `force=true` 那一类真的打到模型上的调用。
+# AI 解读层：一次生成 3–10 秒且按成功请求计费。缓存命中不收钱，但调用方无法
+# 事先知道会不会命中，所以每次 POST 都记一次额度（10 分钟 6 次足够反复核对）。
 ANALYSIS_LIMIT = (600, 6)  # 10 分钟 6 次
+# 管理端的付费 AI 操作（批量整理、AI 策展、PDF 整理、官网同步审核）：
+# 单次请求可能触发多条模型调用，这里限制的是「请求」而不是条数。
+ADMIN_AI_LIMIT = (600, 30)  # 10 分钟 30 次
+# 登录：单 IP 与 IP + 用户名分开计数，后者用于阻止针对单个账号的慢速爆破。
+LOGIN_IP_LIMIT = (600, 120)
+LOGIN_ACCOUNT_LIMIT = (600, 10)
+LOGIN_USER_LIMIT = (600, 20)
+# 公开读接口（特藏图谱/语义、在线目录）的单 IP 配额；它们会触发数据库聚合或外部请求。
+READ_LIMIT = (600, 120)
 
 # identity -> 时间戳队列。单进程假设见模块 docstring。
 _hits: dict[str, deque[float]] = defaultdict(deque)
@@ -102,7 +111,14 @@ def _guest_ip(request: Request) -> str:
     return str(peer_ip)
 
 
-def check(request: Request, user, *, limit=None, scope: str = "chat") -> None:
+def check(
+    request: Request,
+    user,
+    *,
+    limit=None,
+    scope: str = "chat",
+    identity: str | None = None,
+) -> None:
     """调用方用尽窗口时抛 429。
 
     故意保持同步：读计数与写计数之间没有 `await`，检查不会与同一事件循环上的
@@ -111,11 +127,12 @@ def check(request: Request, user, *, limit=None, scope: str = "chat") -> None:
     `scope` 决定计入哪个独立配额桶：对话与 AI 解读是两个不同的成本，
     共用一个桶会让「聊得多的人点不动生成按钮」这种耦合凭空出现。
     `limit` 不给时沿用对话的额度（游客按 IP、登录用户按账号）。
+    `identity` 用于登录这类需要「IP + 账号」组合键的场景；不传时沿用默认主体。
     """
     window, cap = limit or (GUEST_LIMIT if user is None else USER_LIMIT)
     now = time.monotonic()
-    identity = identity_for(request, user)
-    key = identity if scope == "chat" else f"{scope}:{identity}"
+    subject = identity or identity_for(request, user)
+    key = subject if scope == "chat" else f"{scope}:{subject}"
 
     _sweep(now, max(GUEST_LIMIT[0], USER_LIMIT[0], ANALYSIS_LIMIT[0]))
 
@@ -125,12 +142,10 @@ def check(request: Request, user, *, limit=None, scope: str = "chat") -> None:
 
     if len(bucket) >= cap:
         retry_after = max(1, int(window - (now - bucket[0])) + 1)
+        action = "登录尝试" if scope.startswith("login") else "请求"
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                f"请求过于频繁：{window // 60} 分钟内最多 {cap} 次，"
-                f"请 {retry_after} 秒后再试。登录后可获得更高额度。"
-            ),
+            detail=(f"{action}过于频繁：{window // 60} 分钟内最多 {cap} 次，请 {retry_after} 秒后再试。"),
             headers={"Retry-After": str(retry_after)},
         )
 

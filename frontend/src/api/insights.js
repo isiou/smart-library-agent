@@ -7,7 +7,7 @@
  */
 import client from './client'
 
-// Tier 2.7 馆藏管理智能体
+// Tier 2.7 馆藏分析
 
 /**
  * 读取馆藏分析报告。
@@ -35,6 +35,12 @@ export async function refreshCollection(kind = '') {
 
 export async function getThresholds() {
   const { data } = await client.get('/insights/thresholds')
+  return data
+}
+
+/** 馆藏与流通总量：只读标量聚合，用于分析页概览。 */
+export async function getCollectionOverview() {
+  const { data } = await client.get('/insights/collection/overview')
   return data
 }
 

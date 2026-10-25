@@ -61,10 +61,6 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     total.value--
   }
 
-  async function uploadPdf(file, category, refine = false, refineProvider = '') {
-    return await knowledgeApi.uploadPdf(file, category, refine, refineProvider)
-  }
-
   async function importWechat(body) {
     const entry = await knowledgeApi.importWechat(body)
     entries.value.unshift(entry)
@@ -78,12 +74,6 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     if (idx !== -1) entries.value[idx].is_vectorized = true
   }
 
-  async function reindexAll() {
-    const result = await knowledgeApi.reindexAll()
-    await fetchEntries()
-    return result
-  }
-
   return {
     entries,
     loading,
@@ -93,9 +83,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     createEntry,
     updateEntry,
     deleteEntry,
-    uploadPdf,
     importWechat,
     reindexEntry,
-    reindexAll,
   }
 })

@@ -21,11 +21,11 @@ logger = logging.getLogger(__name__)
 
 @tool
 async def remember_user_preference(tag: str, detail: str = "") -> str:
-    """
-    用途：将用户明确表达的稳定阅读偏好保存到长期记忆。
-    适用场景：用户明确表示希望今后持续按某类主题、作者、体裁或阅读风格推荐时调用。
-    参数：tag 为简短偏好标签；detail 为可选的本轮补充说明，不会作为独立记忆保存。
-    使用限制：不要记录临时请求、敏感信息或模型自行推断的偏好；游客模式不持久化。
+    """用途：把用户明确表达的稳定阅读偏好写入长期记忆。
+    适用：用户表示今后持续按某主题、作者、体裁或风格推荐。
+    不适用：临时请求、敏感信息、模型自行推断的偏好。
+    参数：tag 为简短偏好标签；detail 为可选补充说明，不单独存为记忆。
+    返回：保存结果；游客模式不持久化并明确说明。
     """
     user_id = current_user_id.get()
     if not user_id:
@@ -45,11 +45,12 @@ async def remember_user_preference(tag: str, detail: str = "") -> str:
 
 @tool
 async def log_recommendation_feedback(book_title: str, interested: bool = True) -> str:
-    """
-    用途：记录用户对荐书结果中具体图书的正面或负面反馈。
-    适用场景：用户明确评价本轮推荐清单中的某一本书时调用。
-    参数：book_title 为推荐清单中的原始书名；interested 为是否感兴趣，正面为 true，负面为 false。
-    使用限制：仅记录用户明确表达的态度，不要推测；游客模式不持久化。
+    """用途：记录用户对荐书结果中具体图书的正面或负面反馈。
+    适用：用户明确评价本轮推荐清单中的某一本书。
+    不适用：用户只是继续追问详情；非荐书场景。
+    参数：book_title 必须与推荐清单中的书名一致；interested 为 true 或 false。
+    返回：记录结果；游客模式不持久化并明确说明。
+    边界：只记录用户明确表达的态度，不推测。
     """
     user_id = current_user_id.get()
     if not user_id:

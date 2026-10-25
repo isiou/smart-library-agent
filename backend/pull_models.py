@@ -14,10 +14,10 @@ import subprocess
 import sys
 
 from app.config import (
-    CHAT_MODEL,
     EMBEDDING_MODEL,
     HF_ENDPOINT,
     LLM_PROVIDER,
+    OLLAMA_CHAT_MODEL,
     RERANKER_MODEL,
 )
 
@@ -94,7 +94,7 @@ def main() -> None:
     if args.reranker_only:
         ollama_models = []
     elif LLM_PROVIDER == "ollama" or args.all_models:
-        ollama_models = [CHAT_MODEL, EMBEDDING_MODEL]
+        ollama_models = [OLLAMA_CHAT_MODEL, EMBEDDING_MODEL]
 
     targets = [f"[Ollama]\t{m}" for m in ollama_models] + [f"[HF]\t{RERANKER_MODEL}"]
 
@@ -104,7 +104,7 @@ def main() -> None:
     if not args.reranker_only and LLM_PROVIDER != "ollama" and not args.all_models:
         print(
             f"\n  Note: LLM_PROVIDER={LLM_PROVIDER}, so the local chat model "
-            f"({CHAT_MODEL}) is not needed. Use --all-models to pull it anyway."
+            f"({OLLAMA_CHAT_MODEL}) is not needed. Use --all-models to pull it anyway."
         )
     print()
 

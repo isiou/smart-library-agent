@@ -1,0 +1,64 @@
+"""登录防护与 JWT 密钥校验的回归测试。"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.config import _COMPROMISED_SECRET_KEYS, _validate_secret_key
+from app.utils import rate_limit
+
+
+class TestLoginProtection:
+    def test_repeated_wrong_passwords_are_rate_limited(self, client):
+        statuses = []
+        for _ in range(rate_limit.LOGIN_ACCOUNT_LIMIT[1] + 1):
+            response = client.post(
+                "/api/v1/auth/login",
+                data={"username": "admin", "password": "wrong-password"},
+            )
+            statuses.append(response.status_code)
+
+        assert statuses[: rate_limit.LOGIN_ACCOUNT_LIMIT[1]] == [401] * rate_limit.LOGIN_ACCOUNT_LIMIT[1]
+        assert statuses[-1] == 429
+        assert "Retry-After" in response.headers
+
+    def test_successful_logins_do_not_consume_failure_quota(self, client):
+        """共享出口下的正常登录不能被「IP + 用户名」失败桶拦住。"""
+        for _ in range(rate_limit.LOGIN_ACCOUNT_LIMIT[1] + 1):
+            response = client.post(
+                "/api/v1/auth/login",
+                data={"username": "admin", "password": "123456"},
+            )
+            assert response.status_code == 200
+            assert "access_token" in response.json()
+
+    def test_unknown_user_still_runs_password_check(self, client, monkeypatch):
+        from app.routers import auth
+
+        calls = []
+
+        def fake_verify(plain, hashed):
+            calls.append((plain, hashed))
+            return False
+
+        monkeypatch.setattr(auth, "verify_password", fake_verify)
+        response = client.post(
+            "/api/v1/auth/login",
+            data={"username": "definitely-not-a-user", "password": "whatever"},
+        )
+        assert response.status_code == 401
+        assert calls and calls[0][1] == auth._DUMMY_PASSWORD_HASH
+
+
+class TestSecretKeyValidation:
+    @pytest.mark.parametrize("key", sorted(_COMPROMISED_SECRET_KEYS))
+    def test_known_committed_keys_are_rejected(self, key):
+        with pytest.raises(RuntimeError, match="committed"):
+            _validate_secret_key(key)
+
+    def test_short_key_is_rejected(self):
+        with pytest.raises(RuntimeError, match="too short"):
+            _validate_secret_key("a" * 31)
+
+    def test_strong_key_is_accepted(self):
+        assert _validate_secret_key("a" * 64) == "a" * 64

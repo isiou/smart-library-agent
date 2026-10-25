@@ -3,8 +3,8 @@
  *
  * 为什么这里只有数据逻辑，没有布局
  *
- * 布局与渲染交给 Cytoscape（`GraphCanvas.vue`）。这个模块只保留纯数据变换 ——
- * 它们是本项目自己的业务规则（默认展示多少个节点、聚焦时看谁的邻域、
+ * 布局与渲染交给 AntV G6（`GraphCanvas.vue` + `graphLayout.js`）。这个模块只保留
+ * 纯数据变换 —— 它们是本项目自己的业务规则（默认展示多少个节点、聚焦时看谁的邻域、
  * 哪些节点配得上标签），与用哪个渲染库无关，所以既值得测、也应该被测。
  *
  * 回归绊线：这里曾有整套手写的力导向布局，换库后它就是死代码 —— 留着会比删掉更糟：
@@ -23,6 +23,7 @@ export const TYPE_COLORS = {
   work: '#8e44ad',
   event: '#d68910',
   time: '#00838f',
+  keyword: '#7c3aed',
   concept: '#6b7280',
 }
 
@@ -33,6 +34,7 @@ export const TYPE_LABELS = {
   work: '著作',
   event: '事件',
   time: '时间',
+  keyword: '关键词',
   concept: '概念',
 }
 
@@ -41,10 +43,28 @@ export function kindOf(id) {
   return String(id).split(':')[0] || 'concept'
 }
 
+/** 节点 id 的显示名：去掉类型前缀后的剩余部分，冒号可以出现多次。 */
 export function labelOf(id) {
   return String(id).split(':').slice(1).join(':') || String(id)
 }
 
+/**
+ * 点击节点应该请求什么。
+ *
+ * 关键约束：不能只在当前已加载的子图里做 1 跳过滤。从「厦门大学嘉庚学院」
+ * 的图里点击「陈嘉庚」，当前子图里只有两者之间的那一条边；用户想看的是
+ * 陈嘉庚在全部资料里的关系。所以点击一律回到后端重新查询。
+ * 返回 `{type:'keyword'}` 或 `{type:'entity'}`，由页面决定调用哪个入口。
+ */
+export function focusActionForNode(nodeId) {
+  const kind = kindOf(nodeId)
+  return {
+    type: kind === 'keyword' ? 'keyword' : 'entity',
+    name: labelOf(nodeId),
+  }
+}
+
+/** 类型对应的颜色；未知类型统一用 concept 的颜色，避免画布出现透明节点。 */
 export function colorOf(kind) {
   return TYPE_COLORS[kind] || TYPE_COLORS.concept
 }
@@ -77,8 +97,12 @@ export function buildDegrees(edges) {
 export function selectSubgraph(nodes, edges, options = {}) {
   const budget = options.budget ?? DEFAULT_BUDGET
   const focusedId = options.focusedId || ''
+  const pinId = options.pinId || ''
   const degrees = buildDegrees(edges)
   const degreeOf = (id) => degrees[id] || 0
+  const ordered = [...nodes].sort(
+    (a, b) => degreeOf(b.id) - degreeOf(a.id) || String(a.id).localeCompare(String(b.id)),
+  )
 
   let visible
   if (focusedId) {
@@ -91,9 +115,47 @@ export function selectSubgraph(nodes, edges, options = {}) {
   } else if (nodes.length <= budget) {
     visible = nodes
   } else {
-    visible = [...nodes]
-      .sort((a, b) => degreeOf(b.id) - degreeOf(a.id) || String(a.id).localeCompare(String(b.id)))
-      .slice(0, budget)
+    // 关键词节点通常度数只有 1，按度数排序会被预算挤掉；它是当前视图的锚点，
+    // 必须像聚焦节点一样拥有保留席位。
+    const pinned = pinId && nodes.some((node) => node.id === pinId)
+    const rest = ordered.filter((node) => node.id !== pinId)
+    visible = pinned
+      ? [...ordered.filter((node) => node.id === pinId), ...rest.slice(0, budget - 1)]
+      : ordered.slice(0, budget)
+  }
+
+  /**
+   * 预算先按节点度数取，再删两端不都在子图里的边。这个顺序会留下孤点：
+   * 年份「2020」度数很高（连着一批论文），但论文被预算挤掉后，它就没有任何可见边，
+   * 于是在画布边缘孤零零地悬着。先删孤点，再用仍然相连的候选补足预算。
+   */
+  if (!focusedId) {
+    const selected = new Set(visible.map((node) => node.id))
+    const connected = new Set()
+    for (const edge of edges) {
+      if (selected.has(edge.source) && selected.has(edge.target)) {
+        connected.add(edge.source)
+        connected.add(edge.target)
+      }
+    }
+    visible = visible.filter((node) => connected.has(node.id) || node.id === pinId)
+
+    const kept = new Set(visible.map((node) => node.id))
+    if (visible.length < budget) {
+      for (const node of ordered) {
+        if (visible.length >= budget) break
+        if (kept.has(node.id)) continue
+        const connects = edges.some(
+          (edge) =>
+            (edge.source === node.id && kept.has(edge.target)) ||
+            (edge.target === node.id && kept.has(edge.source)),
+        )
+        if (connects) {
+          visible.push(node)
+          kept.add(node.id)
+        }
+      }
+    }
   }
 
   const keep = new Set(visible.map((node) => node.id))
@@ -119,6 +181,7 @@ export function selectSubgraph(nodes, edges, options = {}) {
 export function pickLabelled(nodes, edges, options = {}) {
   const degrees = options.degrees || buildDegrees(edges)
   const focusedId = options.focusedId || ''
+  const pinId = options.pinId || ''
   const maxLabels = options.maxLabels ?? 22
   const degreeOf = (id) => degrees[id] || 0
 
@@ -133,91 +196,18 @@ export function pickLabelled(nodes, edges, options = {}) {
   const labelled = new Set()
   for (const node of ordered.slice(0, maxLabels)) labelled.add(node.id)
   if (focusedId) labelled.add(focusedId)
+  if (pinId) labelled.add(pinId)
   return labelled
 }
 
 /**
- * fit 之后允许的最大缩放。
+ * 常驻标签额度。
  *
- * 没有上限时小图会被放得巨大。 实测：4 个节点时 fit 到 7.45x，
- * 标签渲染成 96.8px、节点 253px；聚焦单个枢纽时 2.76x，标签 35.9px。
- * 内容小不代表要把它撑满屏幕 —— 那样反而不像一张图。
+ * 聚焦视图本来就只有一跳邻域，读者要靠名字辨认邻居；此时把标签藏起来，
+ * 悬停才显示，会让人以为标签「忽隐忽现」。小图与聚焦视图直接全标，
+ * 只有大图才按比例收敛，避免几十个标签叠在一起。
  */
-export const MAX_FIT_ZOOM = 1.3
-
-/**
- * 节点直径：随度数取平方根增长。
- *
- * 线性增长会让枢纽节点吃掉整个画布。这里的基数是量出来的：在这组布局参数下
- * fit 之后最大节点约 34px。`scripts/verify_graph_render.mjs` 直接导入这个函数，
- * 不要复制数值 —— 复制的话改了组件忘了改检查，检查会继续全绿而在测一份副本。
- */
-export function nodeSizeOf(degree) {
-  return 26 + Math.sqrt(degree || 0) * 4
-}
-
-/** 标签字号：`fit` 之后 zoom 通常不到 1，这个值按反推给，渲染出来才约 11px。 */
-export const LABEL_FONT_SIZE = 13
-
-/**
- * 选一个合适的布局。
- *
- * - 自我网络用 `concentric`：它按度数分层排成同心圆，聚焦节点自然落在中心，
- *   这正是「聚焦 + 上下文」想要的视觉。
- * - 全图用 `cose`：内置力导向，对几十到一两百节点足够。
- * - 节点很少时用 `circle` 即可，不会为了几个点跑一遍物理模拟。
- */
-export function pickLayout(nodeCount, hasFocus) {
-  // 节点很少时用 circle：把节点均匀铺在一个圆上，并有 avoidOverlap 挡重叠。
-  //
-  // 半径必须显式给：不给的话 Cytoscape 按视口尺寸推算，
-  // 而 headless（以及容器还没量到尺寸时）没有视口可用，会算出 99x99 这种退化结果 ——
-  // 4 个节点全部重叠。显式半径也让浏览器里的表现可预期。
-  if (nodeCount <= 8) {
-    return {
-      name: 'circle',
-      options: {
-        padding: 46,
-        radius: 130,
-        avoidOverlap: true,
-        spacingFactor: 1.4,
-        startAngle: -Math.PI / 2,
-      },
-    }
-  }
-  if (hasFocus) {
-    return {
-      name: 'concentric',
-      options: {
-        padding: 46,
-        // 34 太挤：实测聚焦单个枢纽时 10 个节点有 2 对重叠
-        minNodeSpacing: 90,
-        avoidOverlap: true,
-        concentric: (node) => node.degree(),
-        levelWidth: () => 1,
-      },
-    }
-  }
-  // 这些数值必须按 cose 的量纲来。
-  // 回归绊线：把上一代手写布局的参数直接搬过来 —— nodeRepulsion 12000（cose 默认
-  // 400000）、idealEdgeLength 100（默认 10）、edgeElasticity 0.35（默认 100）——
-  // 斥力小一个数量级、引力大一个数量级，30 个节点被吸成 107x107 的一团，
-  // 每一对都重叠（435/435），靠 fit 放大 5.82 倍显示，
-  // 于是节点画出来 212px、标签被放大到 63px。
-  //
-  // 下面这组是对着 `scripts/verify_graph_render.mjs` 逐个试出来的：0 重叠、
-  // 包围盒 791x771（fit 0.80x），字号反推 13.7 时渲染约 11px。
-  return {
-    name: 'cose',
-    options: {
-      padding: 46,
-      animate: false,
-      randomize: false, // 确定性：演示时可复现
-      nodeRepulsion: () => 400000,
-      idealEdgeLength: () => 70,
-      edgeElasticity: () => 100,
-      gravity: 0.9,
-      numIter: 1200,
-    },
-  }
+export function labelBudget(nodeCount, { focusMode = false } = {}) {
+  if (nodeCount <= 12 || focusMode) return Math.min(nodeCount, 24)
+  return Math.min(18, Math.max(8, Math.round(nodeCount * 0.45)))
 }

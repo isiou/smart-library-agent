@@ -38,15 +38,21 @@ client.interceptors.response.use(
   (response) => response,
   async (error) => {
     const { config: reqConfig } = error
-    if (error.response?.status === 401) {
+    // 登录失败不是会话过期：交给全局处理会清空当前身份，并把用户从当前页面
+    // 拽到 /chat 重挂登录框。
+    const isLoginAttempt = reqConfig?.url?.includes('/auth/login')
+    if (error.response?.status === 401 && !isLoginAttempt) {
       // 清存储 并且 同步 auth store、拉起登录框。
       // 只做前者会让界面看起来还登录着，而每个请求都在静默失败。
       await handleUnauthorized()
     } else if (reqConfig) {
       const status = error.response?.status
-      const isNetworkOrServerError = !error.response || status >= 500 || status === 429
+      // 429 不自动重试：限流要按 Retry-After 退避，固定 1 秒重试只会加重限流。
+      const isNetworkOrServerError = !error.response || status >= 500
       const method = reqConfig.method?.toLowerCase()
-      const isIdempotent = ['get', 'head', 'options', 'put', 'delete'].includes(method)
+      // 只重试无副作用的读取。PUT/DELETE 虽然语义幂等，但「请求已成功、响应丢失」
+      // 时重试会得到 404，调用方会把已经成功的数据删除当成失败。
+      const isIdempotent = ['get', 'head', 'options'].includes(method)
 
       if (isNetworkOrServerError && isIdempotent) {
         reqConfig._retryCount = reqConfig._retryCount || 0
@@ -58,7 +64,11 @@ client.interceptors.response.use(
         }
       }
     }
-    console.error('API Error:', error.response?.data || error.message)
+    // 生产环境不往控制台刷未消化的错误对象：界面已有统一错误文案，
+    // 排查走服务端日志；开发期保留这条输出便于定位。
+    if (import.meta.env.DEV) {
+      console.error('API Error:', error.response?.data || error.message)
+    }
     return Promise.reject(error)
   },
 )
@@ -98,10 +108,28 @@ export function detailText(detail) {
  * @returns {string} 可直接渲染的错误文案。
  */
 export function extractErrorMessage(error, fallback = '请求失败') {
-  const fromDetail = detailText(error?.response?.data?.detail)
-  if (fromDetail) return fromDetail
-
+  const status = error?.response?.status
   const message = typeof error?.message === 'string' ? error.message.trim() : ''
+
+  // 没有响应时 axios 的 message 是英文技术串（Network Error / timeout of 30000ms）。
+  if (!error?.response) {
+    if (error?.code === 'ECONNABORTED' || /timeout/i.test(message)) {
+      return '请求超时，请稍后重试'
+    }
+    if (/network error|failed to fetch|err_network/i.test(message)) {
+      return '网络连接失败，请检查网络后重试'
+    }
+  }
+
+  const fromDetail = detailText(error?.response?.data?.detail)
+  if (fromDetail) {
+    // 422 的 Pydantic 校验信息是英文技术串；没有中文时给用户一句可操作的提示。
+    if (status === 422 && !/[\u4e00-\u9fff]/.test(fromDetail)) {
+      return fallback === '请求失败' ? '提交内容有误，请检查后重试' : fallback
+    }
+    return fromDetail
+  }
+  if (status === 422 || status >= 500) return fallback
   return message || fallback
 }
 

@@ -70,6 +70,84 @@ class TestLegacySchemaUpgrade:
             await engine.dispose()
 
 
+class TestActivityRefineRunningReset:
+    async def test_legacy_activity_refine_status_is_added_before_reset(self, tmp_path):
+        """存量库缺 refine_status 时，迁移必须先补列再重置 running。"""
+        from app.database.models import Base
+        from app.database.session import _run_migrations
+
+        engine = create_async_engine(
+            f"sqlite+aiosqlite:///{(tmp_path / 'legacy-activities.db').as_posix()}",
+            poolclass=NullPool,
+        )
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            async with engine.begin() as conn:
+                await conn.execute(text("DROP INDEX ix_activities_refine_status"))
+                await conn.execute(text("ALTER TABLE activities DROP COLUMN refine_status"))
+            async with engine.begin() as conn:
+                await _run_migrations(conn)
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO activities (title, source, status, refine_status) "
+                        "VALUES ('legacy', 'manual', 'published', 'running')"
+                    )
+                )
+            async with engine.begin() as conn:
+                await _run_migrations(conn)
+                status = (
+                    await conn.execute(text("SELECT refine_status FROM activities WHERE title = 'legacy'"))
+                ).scalar_one()
+            assert status == "failed"
+        finally:
+            await engine.dispose()
+
+
+class TestSpecialCollectionSourceUrlIndex:
+    """导入幂等键只在带标记的行上唯一，管理端来源链接允许重复。
+
+    全局唯一会让「同一天然页对应多个条目」这类合法的管理操作变成 IntegrityError
+    （500）；而完全没有唯一约束时，重复导入会造出两份学者档案。
+    所以这里锁住部分唯一索引的两个方向。
+    """
+
+    async def test_marker_urls_conflict_but_admin_urls_do_not(self, tmp_path):
+        from sqlalchemy.exc import IntegrityError
+
+        from app.database.models import Base
+
+        db_path = tmp_path / "unique-index.db"
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}", poolclass=NullPool)
+        insert = (
+            "INSERT INTO special_collection_items (title, collection_type, source_url) "
+            "VALUES (:title, 'hongshu', :url)"
+        )
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+
+            async with engine.begin() as conn:
+                for index in range(2):
+                    await conn.execute(
+                        text(insert), {"title": f"管理端条目{index}", "url": "https://example.com/same-page"}
+                    )
+
+            async with engine.begin() as conn:
+                await conn.execute(text(insert), {"title": "学者甲", "url": "libdata:scholar:张三"})
+
+            async with engine.begin() as conn:
+                try:
+                    await conn.execute(text(insert), {"title": "学者乙", "url": "libdata:scholar:张三"})
+                except IntegrityError:
+                    pass
+                else:
+                    raise AssertionError("导入标记相同的两行没有被唯一索引拦住")
+        finally:
+            await engine.dispose()
+
+
 class TestChatSessionUserIdMigration:
     """`chat_sessions.user_id` 由建表之后的提交加入模型，存量库必须能补上这一列。"""
 

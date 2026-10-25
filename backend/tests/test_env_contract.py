@@ -1,0 +1,84 @@
+"""环境变量契约：config 读取项、私有 env 与示例文件保持一致，示例不藏密钥。"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+
+BACKEND = Path(__file__).resolve().parents[1]
+CONFIG = BACKEND / "app" / "config.py"
+PRIVATE_ENV = BACKEND / ".env"
+EXAMPLE_ENV = BACKEND / ".env.example"
+SECRET_NAMES = {
+    "SECRET_KEY",
+    "DEEPSEEK_API_KEY",
+    "BOCHA_API_KEY",
+    "BAIDU_API_KEY",
+    "WECHAT_APP_ID",
+    "WECHAT_APP_SECRET",
+}
+
+
+def _read_keys(path: Path) -> tuple[list[str], list[str]]:
+    active: list[str] = []
+    comments: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            comments.append(line)
+            continue
+        if "=" not in line:
+            continue
+        key = line.split("=", 1)[0].strip()
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            active.append(key)
+    return active, comments
+
+
+def _example_optional_keys() -> set[str]:
+    keys = set()
+    for line in EXAMPLE_ENV.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^#\s*([A-Za-z_][A-Za-z0-9_]*)=", line)
+        if match:
+            keys.add(match.group(1))
+    return keys
+
+
+def _config_keys() -> set[str]:
+    source = CONFIG.read_text(encoding="utf-8")
+    return set(
+        re.findall(
+            r'(?:os\.getenv|_env_num|_env_str)\(\s*["\']([A-Za-z_][A-Za-z0-9_]*)["\']',
+            source,
+        )
+    )
+
+
+def _values(path: Path) -> dict[str, str]:
+    values = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
+class TestEnvContract:
+    def test_private_and_example_have_same_keys_and_comments(self):
+        private_keys, private_comments = _read_keys(PRIVATE_ENV)
+        example_keys, example_comments = _read_keys(EXAMPLE_ENV)
+        assert private_keys == example_keys
+        assert private_comments == example_comments
+        assert len(private_keys) == len(set(private_keys)), "活动键不能重复"
+
+    def test_every_config_read_is_documented(self):
+        documented = set(_read_keys(EXAMPLE_ENV)[0]) | _example_optional_keys()
+        assert _config_keys() <= documented
+        # HF_TOKEN 由 huggingface_hub 自己读取，不是 config.py 的配置项。
+        assert _example_optional_keys() - _config_keys() == {"HF_TOKEN"}
+
+    def test_example_secrets_are_empty(self):
+        example = _values(EXAMPLE_ENV)
+        assert all(example.get(key, "") == "" for key in SECRET_NAMES)
+        assert "changeme" not in EXAMPLE_ENV.read_text(encoding="utf-8").lower()

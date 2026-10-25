@@ -16,6 +16,18 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.prompts import CHAT_SYSTEM_PROMPT, TOOL_GUIDANCE
+from app.prompts.context_blocks import (
+    READER_HISTORY_HEADER,
+    READER_LINE_DEPARTMENT,
+    READER_LINE_IDENTITY,
+    READER_LINE_INTERESTS,
+    READER_LINE_MAJOR,
+    READER_PROFILE_FOOTER,
+    READER_PROFILE_HEADER,
+    USER_QUESTION_MARKER,
+    WEB_SEARCH_GRANT,
+    attachment_block,
+)
 from app.prompts.persona import (
     DEFAULT_PERSONA,
     PERSONAS,
@@ -243,19 +255,12 @@ class AgentService:
         # 附件正文放在最前面：它是用户这一轮真正想让你读的材料，
         # 排在生命周期块与画像之前，避免长上下文把它挤到后面。
         if attachment and attachment.get("text"):
-            context_parts.append(
-                f"[用户上传的文件：{attachment.get('name') or '附件'}]\n{attachment['text']}"
-            )
+            context_parts.append(attachment_block(attachment.get("name"), attachment["text"]))
 
         # 联网搜索是逐轮授权：默认提示词不允许模型主动联网，
         # 打开开关时才注入这段授权，并明确要求标注来源。
         if web_search:
-            context_parts.append(
-                "[本轮允许联网搜索]\n"
-                "用户已为本轮开启联网搜索。馆藏目录、规章与特藏之外的信息"
-                "（如活动详情、外部资料、最新动态）可以使用联网搜索与网页抓取工具补充，"
-                "并在回答里标明信息来源。"
-            )
+            context_parts.append(WEB_SEARCH_GRANT)
 
         lifecycle_block = build_lifecycle_block(
             stage_for_user(user),
@@ -275,7 +280,7 @@ class AgentService:
         # 都是字面标记，`app/prompts/chat_prompt.py` 会逐字匹配它们 —— 两处必须
         # 同步修改，否则模型看不到画像、静默退回普通推荐。
         if context_parts:
-            content = "\n\n".join(context_parts) + f"\n\n[用户当前问题]\n{content}"
+            content = "\n\n".join(context_parts) + f"\n\n{USER_QUESTION_MARKER}\n{content}"
 
         lc_messages.append(HumanMessage(content=content))
 
@@ -362,9 +367,12 @@ class AgentService:
                                 full_response += token
                                 yield {"type": "token", "data": {"text": token}}
 
-        except Exception as e:  # 把 provider/网络故障暴露给客户端
+        except Exception:
+            # 不把 provider 的原始异常发给客户端：对话端点无需认证即可访问，
+            # 上游主机名、模型 id、响应体与内部异常文本都会随之泄露。
+            # 真实原因只进日志；客户端拿到一句可重试的通用提示。
             logger.exception("Agent stream failed for session %s", session_id)
-            yield {"type": "error", "data": {"detail": str(e) or repr(e)}}
+            yield {"type": "error", "data": {"detail": "生成回答时出错，请稍后重试"}}
         else:
             # `reasoning` 与 `reasoning_seconds` 随终止帧回去，供调用方落库；
             # 前端不用它算时长（自己按帧计时更准），落库后刷新才显示得出耗时。
@@ -386,27 +394,24 @@ class AgentService:
         if user is None:
             return ""
 
-        parts: list[str] = [f"当前读者: {user.full_name}（{user.role}）"]
+        parts: list[str] = [READER_LINE_IDENTITY.format(name=user.full_name, role=user.role)]
         if user.department:
-            parts.append(f"院系: {user.department}")
+            parts.append(READER_LINE_DEPARTMENT.format(value=user.department))
         if user.major:
-            parts.append(f"专业: {user.major}")
+            parts.append(READER_LINE_MAJOR.format(value=user.major))
 
         interests = (user.preferences or {}).get("interests", [])
         if interests:
-            parts.append(f"兴趣: {', '.join(interests)}")
+            parts.append(READER_LINE_INTERESTS.format(value=", ".join(interests)))
 
         if user.id:
             memory_text = await get_user_profile_text(user.id)
             if memory_text:
-                parts.append("\n[阅读历史与偏好]")
+                parts.append(f"\n{READER_HISTORY_HEADER}")
                 parts.append(memory_text)
 
-        parts.append(
-            "\n请根据以上读者画像，进行个性化图书推荐。"
-            "推荐时说明推荐理由（与读者专业/偏好/借阅历史的关联），而非简单罗列。"
-        )
-        return "[读者画像 — 用于个性化推荐]\n" + "\n".join(parts)
+        parts.append(f"\n{READER_PROFILE_FOOTER}")
+        return f"{READER_PROFILE_HEADER}\n" + "\n".join(parts)
 
     @classmethod
     async def clear_session_state(cls, session_id: str) -> None:

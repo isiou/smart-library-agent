@@ -68,7 +68,11 @@ class RAGService:
 
     @staticmethod
     def query_collection(
-        collection_name: str, query: str, top_k: int
+        collection_name: str,
+        query: str,
+        top_k: int,
+        *,
+        where: dict | None = None,
     ) -> list[tuple[str, dict, float | None]]:
         """单集合语义检索，返回 (正文, 元数据, 余弦相似度)。
 
@@ -78,17 +82,22 @@ class RAGService:
         if not (query or "").strip():
             return []
 
-        embedding = RAGService._embed_query(query)
+        # 先看集合里有没有东西，再付一次嵌入：空集合（刚导入、还没建索引）不该白调 Ollama。
         collection = get_or_create_collection(collection_name)
         count = collection.count()
         if not count:
             return []
 
-        results = collection.query(
-            query_embeddings=[embedding],
-            n_results=min(top_k, count),
-            include=["documents", "metadatas", "distances"],
-        )
+        embedding = RAGService._embed_query(query)
+
+        query_kwargs = {
+            "query_embeddings": [embedding],
+            "n_results": min(top_k, count),
+            "include": ["documents", "metadatas", "distances"],
+        }
+        if where:
+            query_kwargs["where"] = where
+        results = collection.query(**query_kwargs)
         documents = (results.get("documents") or [[]])[0]
         metadatas = (results.get("metadatas") or [[]])[0]
         distances = (results.get("distances") or [[]])[0]

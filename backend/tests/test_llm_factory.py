@@ -72,7 +72,7 @@ class TestDeepSeekConfig:
 class TestOllamaConfig:
     def test_uses_configured_model_and_base_url(self, monkeypatch):
         monkeypatch.setattr(factory, "LLM_PROVIDER", "ollama")
-        monkeypatch.setattr(factory, "CHAT_MODEL", "qwen3.5:4b")
+        monkeypatch.setattr(factory, "OLLAMA_CHAT_MODEL", "qwen3.5:4b")
         monkeypatch.setattr(factory, "OLLAMA_BASE_URL", "http://localhost:11434")
         model = factory.build_chat_model()
         assert model.model == "qwen3.5:4b"

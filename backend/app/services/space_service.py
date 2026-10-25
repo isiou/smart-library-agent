@@ -893,10 +893,7 @@ async def build_analysis_facts(session: AsyncSession) -> dict:
     """
     counts = await overview_counts(session)
     return {
-        "scope_note": (
-            "历史快照数据（座位预约 2022 年、研讨室 2018 年起、门禁 2024 年），不是实时数据。"
-            "所有数字均为分布级聚合，不含个人信息。"
-        ),
+        "scope_note": ("数据来源：座位预约、研讨室预约与门禁记录；均为聚合统计，不含个人信息。"),
         "dataset": counts,
         "gate_by_hour": await _gate_by_hour(session),
         "gate_by_gate": await _gate_by_gate(session),
@@ -918,13 +915,6 @@ async def build_analysis_facts(session: AsyncSession) -> dict:
             "room_underused_share": ROOM_UNDERUSED_SHARE,
         },
     }
-
-
-SPACE_INSTRUCTION = (
-    "下面是某高校图书馆的空间使用统计。请解读它，用于指导空间改造与服务排班。"
-    "重点关注：入馆人流的时段结构、座位资源的区域失衡、预约纪律（超时与爽约）、"
-    "研讨室利用率，以及这些指标之间的关联。建议要具体到本馆的这些数字。"
-)
 
 
 __all__ = [

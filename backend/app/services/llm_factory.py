@@ -16,7 +16,6 @@ import threading
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from app.config import (
-    CHAT_MODEL,
     DEEPSEEK_API_KEY,
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODEL,
@@ -25,6 +24,7 @@ from app.config import (
     LLM_RETRY_COUNT,
     LLM_TEMPERATURE,
     OLLAMA_BASE_URL,
+    OLLAMA_CHAT_MODEL,
 )
 
 
@@ -63,7 +63,7 @@ def _build_ollama() -> BaseChatModel:
     from langchain_ollama import ChatOllama
 
     return ChatOllama(
-        model=CHAT_MODEL,
+        model=OLLAMA_CHAT_MODEL,
         base_url=OLLAMA_BASE_URL,
         temperature=LLM_TEMPERATURE,
     )
@@ -71,7 +71,7 @@ def _build_ollama() -> BaseChatModel:
 
 _PROVIDER_LABEL = {
     "deepseek": f"DeepSeek ({DEEPSEEK_MODEL}, thinking={DEEPSEEK_THINKING})",
-    "ollama": f"Ollama ({CHAT_MODEL} @ {OLLAMA_BASE_URL})",
+    "ollama": f"Ollama ({OLLAMA_CHAT_MODEL} @ {OLLAMA_BASE_URL})",
 }
 
 

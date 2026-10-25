@@ -20,15 +20,16 @@
 
 # ---- Web framework / API ----
 fastapi>=0.136.1
+starlette>=1.3.1                  # security floor for form/query parsing advisories
 uvicorn>=0.47.0
-python-multipart>=0.0.28        # OAuth2PasswordRequestForm + File/Form uploads
+python-multipart>=0.0.30        # OAuth2PasswordRequestForm + File/Form uploads
 
 # ---- Validation / config ----
 pydantic>=2.13.4
 python-dotenv>=1.2.2            # optional .env loading in app/config.py
 
 # ---- Auth ----
-PyJWT>=2.12.1
+PyJWT>=2.13.0
 bcrypt>=5.0.0
 
 # ---- Database (SQLite only) ----
@@ -38,22 +39,23 @@ greenlet>=3.5.0                 # required by SQLAlchemy asyncio
 
 # ---- HTTP client (all outbound calls are async) ----
 httpx>=0.28.1
+certifi>=2026.10.19               # security floor: updated TLS trust store
 
 # ---- Document processing ----
 beautifulsoup4>=4.14.3
 lxml>=6.1.0                     # BeautifulSoup(..., "lxml")
-pypdf>=6.11.0
+pypdf>=6.21.2
 aiofiles>=25.1.0
 
 # ---- Vector store ----
 chromadb>=1.5.9
 
 # ---- LLM orchestration ----
-langchain>=1.3.1                # create_agent
+langchain>=1.3.9,<1.4            # create_agent
 langchain-core>=1.6.6           # resolved+verified with langchain-deepseek 1.1.1
 langchain-text-splitters>=1.1.2
 langgraph>=1.2.0                # langgraph.store.base for long-term memory
-langgraph-checkpoint-sqlite>=3.1.0
+langgraph-checkpoint-sqlite>=3.1.1
 
 # ---- Chat providers ----
 #

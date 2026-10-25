@@ -1,5 +1,8 @@
 """反馈书名匹配的测试，以及工具注册表与提示词、前端的防漂移守卫。"""
 
+import re
+from pathlib import Path
+
 import pytest
 
 from app.services.recommendation_feedback_service import (
@@ -68,6 +71,7 @@ class TestToolRegistry:
             "get_book_detail",
             "get_book_location",
             "recommend_books",
+            "get_popular_books",
             "search_knowledge_base",
             "search_books_online",
             "fetch_web_page",
@@ -86,6 +90,21 @@ class TestToolRegistry:
             # 官网最新消息
             "search_latest_news",
         }
+
+    def test_frontend_tool_meta_covers_every_tool(self):
+        """`TOOL_META` 的 key 必须与注册表完全一致。
+
+        原先这里只断言了后端集合，前端漏配一个工具时测试仍全绿，过程时间线
+        会静默退化成「查询相关资料」。
+        """
+        from app.tools.registry import ToolRegistry
+
+        ToolRegistry.initialize_defaults()
+        names = {tool.name for tool in ToolRegistry.get_all()}
+        meta_path = Path(__file__).resolve().parents[2] / "frontend" / "src" / "utils" / "toolMeta.js"
+        source = meta_path.read_text(encoding="utf-8")
+        keys = set(re.findall(r"^\s{2}([a-z_]+):\s*\{", source, re.MULTILINE))
+        assert keys == names
 
     def test_every_registered_tool_is_documented_in_the_prompt(self):
         """模型从没被告知存在的工具，就永远不会被调用。"""

@@ -54,10 +54,12 @@ def format_promotion_result(result, row_id: int) -> str:
 
 @tool
 async def generate_reading_promotion(book_title: str, kind: str = KIND_REVIEW) -> str:
-    """用途：基于馆藏信息生成书评、荐书文案或读书会策划案。
-    适用场景：用户明确要求创作阅读推广内容时调用。
-    参数：book_title 为书名或部分书名；kind 为 review（书评）、recommendation（荐书文案）或 activity（活动策划），默认 review。
-    使用限制：仅使用真实馆藏书目信息；需要登录后生成并保存。完整正文在返回内容中，请完整呈现给用户。
+    """用途：基于真实馆藏信息生成书评、荐书文案或读书会策划案。
+    适用：用户明确要求创作阅读推广内容。
+    不适用：仅查询书目或推荐列表用 search_books 或 recommend_books。
+    参数：book_title 为书名或部分书名；kind 取 review（默认）、recommendation 或 activity。
+    返回：完整正文（Markdown），需完整呈现给用户，不要只给概述。
+    边界：需登录后生成并保存；只使用真实馆藏信息，缺失处不编造。
     """
     kind = (kind or KIND_REVIEW).strip().lower()
     if kind not in KINDS:

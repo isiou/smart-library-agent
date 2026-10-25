@@ -24,7 +24,12 @@ const FILE = 'src/views/SpecialCollectionView.vue'
 const PAGE_LEVEL_ACTIONS = [{ binding: '@click="reindexAll"', label: '建立向量索引' }]
 
 const src = fs.readFileSync(FILE, 'utf-8')
-const lines = src.split('\n')
+// 先清掉注释再找入口：被注释掉的代码不该算「入口存在」。HTML 注释替换成等量空格，
+// 保留换行，错误行号仍指向原文件。
+const lines = src
+  .replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ' '))
+  .replace(/^\s*\/\/.*$/gm, '')
+  .split('\n')
 
 const problems = []
 

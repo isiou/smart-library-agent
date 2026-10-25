@@ -14,7 +14,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.session import get_session
-from app.schemas.special_collection import InsightOut, InsightReportOut
+from app.schemas.special_collection import (
+    CollectionOverviewOut,
+    InsightKindOut,
+    InsightOut,
+    InsightReportOut,
+)
 from app.services import collection_insight_service as cis
 from app.utils.auth import require_admin
 
@@ -33,6 +38,9 @@ def _report(insights: list[cis.Insight]) -> InsightReportOut:
         total=len(insights),
         counts=counts,
         items=[InsightOut(**i.to_dict()) for i in insights],
+        kinds=[InsightKindOut(**kind) for kind in cis.kind_definitions()],
+        ownership_note=cis.ownership_note(),
+        limitation_note=cis.LIMITATION_NOTE,
     )
 
 
@@ -85,6 +93,20 @@ async def collection_report(
     return _report(insights)
 
 
+@router.get("/collection/overview", response_model=CollectionOverviewOut)
+async def collection_overview(
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """馆藏与流通总量（只读标量聚合，不触发分析、不写库）。"""
+    try:
+        metrics = await cis.overview_metrics(session)
+    except Exception as exc:
+        logger.exception("collection overview failed")
+        raise HTTPException(status_code=503, detail="馆藏概览统计失败") from exc
+    return CollectionOverviewOut(**metrics)
+
+
 @router.get("/collection/summary")
 async def collection_summary(
     session: AsyncSession = Depends(get_session),
@@ -135,8 +157,18 @@ async def thresholds(
         "active_days": cis.ACTIVE_DAYS,
         "high_demand_borrows": cis.HIGH_DEMAND_BORROWS,
         "low_copies": cis.LOW_COPIES,
+        "fields": [
+            {"key": "active_days", "label": "统计窗口", "value": f"近 {cis.ACTIVE_DAYS} 天"},
+            {
+                "key": "high_demand_borrows",
+                "label": "高需求",
+                "value": f"借阅 ≥ {cis.HIGH_DEMAND_BORROWS} 次",
+            },
+            {"key": "low_copies", "label": "供给不足", "value": f"复本 ≤ {cis.LOW_COPIES} 册"},
+            {"key": "idle_days", "label": "闲置", "value": f"≥ {cis.IDLE_DAYS} 天未借阅"},
+        ],
         "note": (
             "指标仅基于借阅记录，不含馆内阅览、破损与丢失情况；"
-            "闲置判定使用最后一次借阅时间，从未借阅的图书直接计入闲置。"
+            "闲置判定使用最后一次借阅时间，从未借阅的图书直接计入闲置"
         ),
     }

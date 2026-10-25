@@ -5,7 +5,7 @@
 
   - 加载永远跑在工作线程上，请求本身不承担下载；
   - 请求对进行中的加载最多等 `RERANKER_WAIT_SECONDS`；
-  - 连续失败由 `RERANKER_RETRY_COOLDOWN` 限流；
+  - 连续失败由 `RERANKER_RETRY_COOLDOWN_SECONDS` 限流；
   - 模型就绪前，重排降级为按原顺序排序。
 
 回归绊线：不要在检索或任何请求路径上内联加载模型，也不要配无界的 `Event.wait()`。
@@ -21,7 +21,7 @@ from app.config import (
     HF_ENDPOINT,
     RAG_RERANK_TOP_K,
     RERANKER_MODEL,
-    RERANKER_RETRY_COOLDOWN,
+    RERANKER_RETRY_COOLDOWN_SECONDS,
     RERANKER_WAIT_SECONDS,
 )
 
@@ -94,7 +94,7 @@ class RerankerService:
         with cls._lock:
             if cls._model is not None:
                 return True
-            due = time.monotonic() - cls._last_attempt >= RERANKER_RETRY_COOLDOWN
+            due = time.monotonic() - cls._last_attempt >= RERANKER_RETRY_COOLDOWN_SECONDS
             if not cls._loading and due:
                 cls._loading = True
                 cls._last_attempt = time.monotonic()

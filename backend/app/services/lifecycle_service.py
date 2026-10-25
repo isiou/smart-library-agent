@@ -18,6 +18,14 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from app.prompts.context_blocks import (
+    LIFECYCLE_CAUTION_PREFIX,
+    LIFECYCLE_FOCUS_HEADER,
+    LIFECYCLE_HEADER,
+    LIFECYCLE_IDENTITY_PREFIX,
+    LIFECYCLE_TOOLS_PREFIX,
+)
+
 
 # 阶段标识
 FRESHMAN = "freshman"
@@ -227,15 +235,15 @@ def build_lifecycle_block(
     约定：一个系统提示词可以逐字指认的字面标记，后面跟摘要。
     """
     who = "、".join(p for p in (department, major) if p)
-    lines = [f"[读者生命周期 — 服务阶段：{stage.label}]"]
+    lines = [LIFECYCLE_HEADER.format(label=stage.label)]
     if who:
-        lines.append(f"专业背景：{who}")
-    lines.append("本阶段服务重点：")
+        lines.append(f"{LIFECYCLE_IDENTITY_PREFIX}{who}")
+    lines.append(LIFECYCLE_FOCUS_HEADER)
     lines.extend(f"- {item}" for item in stage.focus)
     if stage.preferred_tools:
-        lines.append("优先考虑的工具：" + "、".join(stage.preferred_tools))
+        lines.append(LIFECYCLE_TOOLS_PREFIX + "、".join(stage.preferred_tools))
     for caution in stage.cautions:
-        lines.append(f"注意：{caution}")
+        lines.append(f"{LIFECYCLE_CAUTION_PREFIX}{caution}")
     return "\n".join(lines)
 
 

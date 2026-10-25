@@ -1,11 +1,9 @@
 /**
  * 验证图谱的数据整形逻辑（`utils/graphModel.js`）。
  *
- * 为什么测这个而不是测布局
- *
- * 布局与渲染已经交给 Cytoscape。这里测的是本项目自己的业务规则：
- * 默认展示多少个节点、聚焦时取谁的邻域、哪些节点配得上标签。
- * 这些规则决定了图能不能读懂，且与用哪个渲染库无关。
+ * 布局与渲染在 `graphLayout.js` / `GraphCanvas.vue`（AntV G6）。这里测的是
+ * 本项目自己的业务规则：默认展示多少个节点、聚焦时取谁的邻域、
+ * 哪些节点配得上标签。这些规则决定了图能不能读懂，且与用哪个渲染库无关。
  *
  * 回归绊线：这个脚本曾测手写的力导向布局。换库之后那段代码必须一起删掉 ——
  * 代码没了而脚本还在，它会继续全绿，测的却是一段没人调用的死代码。
@@ -15,7 +13,13 @@
  * 用法：node scripts/verify_graph_model.mjs
  */
 
-import { buildDegrees, pickLabelled, pickLayout, selectSubgraph } from '../src/utils/graphModel.js'
+import {
+  buildDegrees,
+  focusActionForNode,
+  labelBudget,
+  pickLabelled,
+  selectSubgraph,
+} from '../src/utils/graphModel.js'
 
 let failed = 0
 const problems = []
@@ -77,6 +81,24 @@ console.log('='.repeat(66))
   check('预算大于总数：不截断', big.truncated === false && big.nodes.length === nodes.length)
 }
 
+// 3) 孤立节点不能留在画布上
+{
+  const nodes = [{ id: 'time:2020' }, ...Array.from({ length: 5 }, (_, i) => ({ id: `work:p${i}` }))]
+  const edges = Array.from({ length: 5 }, (_, i) => ({ source: 'time:2020', target: `work:p${i}` }))
+  for (let i = 0; i < 10; i += 1) {
+    nodes.push({ id: `person:c${i}` })
+    edges.push({ source: `person:c${i}`, target: `person:c${(i + 1) % 10}` })
+  }
+  const sub = selectSubgraph(nodes, edges, { budget: 8 })
+  const visible = new Set(sub.nodes.map((node) => node.id))
+  check('预算挤掉邻居后，孤点被移除', !visible.has('time:2020'))
+  check('移除孤点后仍补足预算', sub.nodes.length === 8, `实际 ${sub.nodes.length}`)
+  check(
+    '子图里没有孤立节点',
+    sub.nodes.every((node) => sub.edges.some((edge) => edge.source === node.id || edge.target === node.id)),
+  )
+}
+
 // 3) 没有悬空边
 {
   const { nodes, edges } = makeGraph()
@@ -135,20 +157,38 @@ console.log('='.repeat(66))
   check('聚焦节点即使超出上限也有标签', withFocus.has(top5[0]))
 }
 
-// 6) 布局选择是确定性的
+// 5.1) 标签额度：小图和聚焦视图必须全标
 {
-  const a = JSON.stringify(pickLayout(30, false))
-  const b = JSON.stringify(pickLayout(30, false))
-  check('同一输入给出同一布局（演示可复现）', a === b)
-  // 节点很少时用 circle 而不是 grid：grid 会把 4 个节点塞进 94x94，
-  // 实测 6 对全重叠。circle 有 avoidOverlap，并且半径显式给（不给会按视口算，
-  // 而容器还没量到尺寸时会退化成 99x99）。
-  check('节点很少时用 circle', pickLayout(4, false).name === 'circle')
-  check('circle 显式给了半径（否则会按视口推算而退化）', pickLayout(4, false).options.radius > 0)
-  check('circle 开启了 avoidOverlap', pickLayout(4, false).options.avoidOverlap === true)
-  check('聚焦布局也开启了 avoidOverlap', pickLayout(30, true).options.avoidOverlap === true)
-  check('聚焦时用 concentric（聚焦节点落在中心）', pickLayout(30, true).name === 'concentric')
-  check('全图用 cose 力导向', pickLayout(30, false).name === 'cose')
+  check('12 个节点以内全部显示标签', labelBudget(10) === 10)
+  check('聚焦视图全部显示标签', labelBudget(20, { focusMode: true }) === 20)
+  check('聚焦视图最多 24 个标签', labelBudget(60, { focusMode: true }) === 24)
+  check('大图仍按关联度收敛标签', labelBudget(60) < 60 && labelBudget(60) >= 8)
+}
+
+// 6) 点击节点必须回到后端重新查询，而不是本地 1 跳过滤
+{
+  const entity = focusActionForNode('person:陈嘉庚')
+  check('点击人物节点：请求实体完整关系', entity.type === 'entity' && entity.name === '陈嘉庚')
+  const keyword = focusActionForNode('keyword:陈嘉庚')
+  check('点击关键词节点：请求关键词星形', keyword.type === 'keyword' && keyword.name === '陈嘉庚')
+  const org = focusActionForNode('org:厦门大学嘉庚学院')
+  check('点击机构节点：同样请求完整关系', org.type === 'entity' && org.name === '厦门大学嘉庚学院')
+}
+
+// 8) 关键词锚点不能被节点预算挤掉
+{
+  const nodes = Array.from({ length: 40 }, (_, index) => ({ id: `concept:n${index}` }))
+  const edges = Array.from({ length: 39 }, (_, index) => ({
+    source: 'concept:n0',
+    target: `concept:n${index + 1}`,
+  }))
+  const withPin = selectSubgraph(nodes, edges, { budget: 30, pinId: 'concept:n39' })
+  check(
+    '关键词锚点在预算内',
+    withPin.nodes.some((node) => node.id === 'concept:n39'),
+  )
+  const labels = pickLabelled(withPin.nodes, withPin.edges, { pinId: 'concept:n39' })
+  check('关键词锚点始终有标签', labels.has('concept:n39'))
 }
 
 console.log('='.repeat(66))

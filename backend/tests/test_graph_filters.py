@@ -16,9 +16,9 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
-from app.database.models import KnowledgeTriple
+from app.database.models import KnowledgeEntityAlias, KnowledgeTriple, SpecialCollectionItem
 from app.database.session import async_session
 from app.services import special_collection_service as scs
 
@@ -66,12 +66,14 @@ class TestGraphFilters:
         assert len(net["edges"]) == min(expected, 60)
 
     async def test_limit_is_respected(self, graph_corpus):
+        # fixture 只有 9 条边；用 5/10 才能真正证明 limit 被应用，
+        # 而不是「10 和 40 都大于 9，所以看起来都通过」。
         async with async_session() as session:
-            small = await scs.load_graph(session, limit=10)
-            large = await scs.load_graph(session, limit=40)
-        assert len(small["edges"]) <= 10
-        assert len(large["edges"]) <= 40
-        assert len(large["edges"]) >= len(small["edges"])
+            small = await scs.load_graph(session, limit=5)
+            large = await scs.load_graph(session, limit=10)
+        assert len(small["edges"]) == 5
+        assert len(large["edges"]) == min(10, graph_corpus["triples"])
+        assert len(large["edges"]) > len(small["edges"])
 
     async def test_filters_combine(self, graph_corpus):
         async with async_session() as session:
@@ -435,3 +437,271 @@ class TestEntityIdentity:
             prefix, _, name = node["id"].partition(":")
             assert prefix == node["kind"], f"{node['id']} 的前缀与 kind 不一致"
             assert name == node["label"], f"{node['id']} 的名称部分与 label 不一致"
+
+
+class TestListItemPayload:
+    """列表卡片不返回完整正文 —— 学者正文最长 2.6 万字，首屏不该传输论文库。"""
+
+    def test_search_omits_content_by_default(self, client, graph_corpus):
+        body = client.get("/api/v1/special-collections/search", params={"size": 5}).json()
+        assert body["items"]
+        assert all(item["content"] is None for item in body["items"])
+
+    def test_search_can_explicitly_include_content(self, client, graph_corpus):
+        body = client.get(
+            "/api/v1/special-collections/search",
+            params={"size": 5, "include_content": True},
+        ).json()
+        assert any(item["content"] for item in body["items"])
+
+
+class TestKeywordNormalisation:
+    def test_json_string_from_raw_sql_is_flattened(self):
+        """原生 SQL 取出的 keywords 是 JSON 字符串。
+
+        回归绊线：不解析就塞进 focus，界面上会出现
+        `["\\u9648\\u5609\\u5e9a"]` 这种原始载荷，而不是「陈嘉庚」。
+        """
+        assert scs.flatten_keywords('["陈嘉庚", "人类"]') == ["陈嘉庚", "人类"]
+        assert scs.flatten_keywords('{"journals": ["Wetlands"], "paper_count": 3}') == ["Wetlands"]
+
+    def test_duplicate_keywords_are_removed_in_order(self):
+        assert scs.flatten_keywords(["闽南", "闽南", "嘉庚"]) == ["闽南", "嘉庚"]
+
+
+class TestKeywordFocus:
+    """关键词不是实体，但聚焦后必须成为图上可见的节点。
+
+    回归绊线：旧实现没有 keyword 参数，前端拿关键词去实体表里找，找不到就
+    显示「无关键词」。关键词节点、命中的资料以及资料里的实体必须一起返回。
+    关键词恰好与某个实体同名时则复用该实体，见 `TestKeywordEntityAnchor`。
+    """
+
+    async def test_keyword_focus_returns_keyword_node_and_relations(self, graph_corpus):
+        async with async_session() as session:
+            result = await scs.load_graph(session, keyword="嘉庚", limit=60)
+        ids = {node["id"] for node in result["nodes"]}
+        assert "keyword:嘉庚" in ids, "关键词本身没有成为节点"
+        keyword_node = next(node for node in result["nodes"] if node["id"] == "keyword:嘉庚")
+        assert keyword_node["label"].startswith("#"), "关键词节点必须与同名实体在视觉上区分"
+        assert result["edges"], "关键词聚焦返回了空关系"
+        assert result["focus"]["type"] == "keyword"
+        assert result["focus"]["matched"] is True
+        assert result["focus"]["item_count"] >= 1
+        # 命中的资料必须包含「嘉庚沿革」这条 fixture，而不是只返回关键词节点
+        assert any(item["title"] == "图谱语料：嘉庚沿革" for item in result["focus"]["items"])
+
+    async def test_keyword_focus_links_item_creator_and_triples(self, graph_corpus):
+        async with async_session() as session:
+            result = await scs.load_graph(session, keyword="嘉庚", limit=60)
+        # fixture 里的条目 creator 是「测试」，关键词应有一条「关联资料」边指向它
+        labels = {node["label"] for node in result["nodes"]}
+        assert "测试" in labels
+        assert any(edge["label"] == "关联资料" for edge in result["edges"])
+        assert any(edge["label"] == "创办" for edge in result["edges"]), (
+            "命中资料的三元组没有进入关键词图，跨资料关系仍然断裂"
+        )
+
+    async def test_unknown_keyword_still_returns_the_keyword_node(self, graph_corpus):
+        """没有命中资料时也不能是一片空白 —— 用户至少要知道「没有资料使用它」。"""
+        async with async_session() as session:
+            result = await scs.load_graph(session, keyword="完全不存在的关键词", limit=60)
+        assert [node["id"] for node in result["nodes"]] == ["keyword:完全不存在的关键词"]
+        assert result["focus"]["matched"] is False
+        assert result["focus"]["note"]
+
+    def test_keyword_and_subject_are_mutually_exclusive(self, client):
+        resp = client.get(
+            "/api/v1/special-collections/graph",
+            params={"keyword": "嘉庚", "subject": "陈嘉庚"},
+        )
+        assert resp.status_code == 422
+
+    def test_keyword_endpoint_returns_focus_payload(self, client, graph_corpus):
+        resp = client.get(
+            "/api/v1/special-collections/graph",
+            params={"keyword": "嘉庚", "limit": 20},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["focus"]["type"] == "keyword"
+        assert body["focus"]["node_id"] == "keyword:嘉庚"
+        assert body["edge_count"] >= 1
+
+
+class TestKeywordEntityAnchor:
+    """关键词与实体同名时复用实体节点，不再生成 `#同名` 的第二个节点。
+
+    回归绊线：关键词星形总会在图里额外插一个 `keyword:` 节点。用户点
+    「厦门大学嘉庚学院」时看到 `#厦门大学嘉庚学院` 与 `厦门大学嘉庚学院`
+    并列，会读成两条重复词条（真实截图反馈）。
+    """
+
+    async def test_same_name_keyword_reuses_the_entity_node(self, graph_corpus):
+        async with async_session() as session:
+            result = await scs.load_graph(session, keyword="厦门大学嘉庚学院", limit=60)
+        labels = [node["label"] for node in result["nodes"]]
+        assert labels.count("厦门大学嘉庚学院") == 1, "同名关键词与实体各建了一个节点"
+        assert not any(node["id"].startswith("keyword:") for node in result["nodes"])
+        anchor = next(n for n in result["nodes"] if n["label"] == "厦门大学嘉庚学院")
+        assert anchor["kind"] == "org"
+        assert result["focus"]["node_id"] == anchor["id"]
+        assert result["focus"]["type"] == "keyword"
+
+    async def test_alias_keyword_reuses_the_canonical_entity(self, graph_corpus):
+        """关键词写成别名时也要命中规范实体，而不是再画一个别名节点。"""
+        async with async_session() as session:
+            session.add(KnowledgeEntityAlias(alias="嘉庚", canonical="陈嘉庚", note="简称别名"))
+            await session.commit()
+            try:
+                result = await scs.load_graph(session, keyword="嘉庚", limit=60)
+            finally:
+                await session.execute(
+                    delete(KnowledgeEntityAlias).where(KnowledgeEntityAlias.alias == "嘉庚")
+                )
+                await session.commit()
+        assert not any(node["id"].startswith("keyword:") for node in result["nodes"])
+        assert any(node["id"] == "person:陈嘉庚" for node in result["nodes"])
+        assert result["focus"]["node_id"] == "person:陈嘉庚"
+
+
+class TestEntityAlignmentAndFusion:
+    """实体对齐与关系融合：同一实体一个节点，同一关系一条边。"""
+
+    async def test_alias_table_merges_surface_forms(self, graph_corpus):
+        """必须真的有一条用别名写的主体边，否则删掉 resolver 逻辑测试仍然全绿。"""
+        async with async_session() as session:
+            session.add(KnowledgeEntityAlias(alias="嘉庚先生", canonical="陈嘉庚", note="敬称别名"))
+            session.add(
+                KnowledgeTriple(
+                    item_id=graph_corpus["item_ids"][0],
+                    subject="嘉庚先生",
+                    predicate="创办",
+                    object="集美学校",
+                    subject_type="person",
+                    object_type="org",
+                    confidence="high",
+                    source_span="测试别名依据",
+                )
+            )
+            await session.commit()
+            try:
+                result = await scs.load_graph(session, subject="陈嘉庚", limit=60)
+                assert any(node["label"] == "陈嘉庚" for node in result["nodes"])
+                assert not any(node["label"] == "嘉庚先生" for node in result["nodes"])
+            finally:
+                await session.execute(
+                    delete(KnowledgeTriple).where(
+                        KnowledgeTriple.item_id == graph_corpus["item_ids"][0],
+                        KnowledgeTriple.subject == "嘉庚先生",
+                    )
+                )
+                await session.execute(
+                    delete(KnowledgeEntityAlias).where(KnowledgeEntityAlias.alias == "嘉庚先生")
+                )
+                await session.commit()
+
+    async def test_duplicate_relations_are_fused(self, graph_corpus):
+        async with async_session() as session:
+            rows = [
+                KnowledgeTriple(
+                    item_id=graph_corpus["item_ids"][index],
+                    subject="融合测试人物",
+                    predicate="任职于",
+                    object="融合测试机构",
+                    subject_type="person",
+                    object_type="org",
+                    confidence="high",
+                    source_span=f"测试依据 {index}",
+                )
+                for index in (0, 1)
+            ]
+            session.add_all(rows)
+            await session.commit()
+            try:
+                result = await scs.load_graph(session, subject="融合测试人物", limit=60)
+                assert result["triple_count"] == 2
+                assert result["edge_count"] == 1, "同一关系没有融合成一条边"
+                edge = result["edges"][0]
+                assert edge["count"] == 2
+                assert len(edge["item_ids"]) == 2
+                assert edge["evidence"]
+            finally:
+                await session.execute(
+                    delete(KnowledgeTriple).where(KnowledgeTriple.subject == "融合测试人物")
+                )
+                await session.commit()
+
+    async def test_kind_override_stabilises_entity_across_queries(self, graph_corpus):
+        """同一实体在实体聚焦与关键词聚焦下必须是同一种类型。
+
+        回归绊线：一处 `特藏类别为` 边把陈嘉庚标成 place，另一处是 person；
+        只看当前子图会让同一个实体在不同查询里换颜色。
+        """
+        async with async_session() as session:
+            by_subject = await scs.load_graph(session, subject="陈嘉庚", limit=60)
+            by_keyword = await scs.load_graph(session, keyword="陈嘉庚", limit=60)
+        subject_node = next(node for node in by_subject["nodes"] if node["label"] == "陈嘉庚")
+        keyword_nodes = [node for node in by_keyword["nodes"] if node["label"] == "陈嘉庚"]
+        assert keyword_nodes, "关键词图里没有陈嘉庚实体"
+        assert subject_node["kind"] == keyword_nodes[0]["kind"] == "person"
+
+
+class TestCrossDocumentFocus:
+    """聚焦摘要要回答「这个实体在哪些资料里出现」。"""
+
+    async def test_focus_summary_includes_items_keywords_and_categories(self, graph_corpus):
+        async with async_session() as session:
+            result = await scs.load_graph(session, subject="陈嘉庚", limit=60)
+        focus = result["focus"]
+        assert focus["type"] == "entity"
+        assert focus["node_id"] == "person:陈嘉庚"
+        assert focus["matched"] is True
+        assert any(item["title"] == "图谱语料：嘉庚沿革" for item in focus["items"])
+        keywords = {row["name"] for row in focus["keywords"]}
+        assert {"陈嘉庚", "嘉庚", "闽南"} <= keywords
+        assert any(row["type"] == "minnan" for row in focus["categories"])
+
+    async def test_fuzzy_subject_resolves_to_a_real_entity(self, graph_corpus):
+        async with async_session() as session:
+            result = await scs.load_graph(session, subject="厦门大", limit=60)
+        assert result["focus"]["fuzzy"] is True
+        assert result["focus"]["resolved"] == "厦门大学"
+        assert result["edges"]
+
+    async def test_archived_item_is_not_in_graph_or_suggestions(self, graph_corpus):
+        async with async_session() as session:
+            item = SpecialCollectionItem(
+                title="归档测试条目",
+                collection_type="minnan",
+                status="archived",
+                source_url="test:archived:graph",
+            )
+            session.add(item)
+            await session.flush()
+            session.add(
+                KnowledgeTriple(
+                    item_id=item.id,
+                    subject="归档测试实体",
+                    predicate="位于",
+                    object="测试地点",
+                    subject_type="org",
+                    object_type="place",
+                )
+            )
+            await session.commit()
+            try:
+                graph = await scs.load_graph(session, subject="归档测试实体", limit=20)
+                suggestions = await scs.entity_suggestions(session, "归档测试")
+                assert graph["edges"] == []
+                assert all(row["name"] != "归档测试实体" for row in suggestions)
+            finally:
+                await session.delete(item)
+                await session.commit()
+
+    async def test_stats_expose_keywords_and_archived_count(self, graph_corpus):
+        async with async_session() as session:
+            stats = await scs.graph_stats(session)
+        names = {row["name"] for row in stats["top_keywords"]}
+        assert {"陈嘉庚", "红树"} <= names
+        assert "archived" in stats

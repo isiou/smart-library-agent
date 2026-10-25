@@ -11,22 +11,21 @@ class SessionResponse(BaseModel):
     id: str
     title: str | None
     created_at: str
+    updated_at: str
 
     model_config = {"from_attributes": True}
 
 
 class MessageRequest(BaseModel):
     session_id: str
-    # Bounded so a single turn cannot push an arbitrarily large payload at the model.
+    # 有上限，避免一轮请求把任意大的载荷推给模型。
     content: str = Field(..., min_length=1, max_length=8000)
-    # Whether to send prior turns as context. Defaults to True so the API default
-    # matches the UI (the chat view always sent keep_context=true, making the old
-    # False default unreachable in practice).
+    # 是否带上此前轮次作为上下文。默认 True 与前端一致：页面一直传
+    # keep_context=true，旧的 False 默认值实际上永远走不到。
     keep_context: bool = True
-    # Reader profile use is explicit and independently controllable from chat history.
+    # 是否使用读者画像，与是否保留对话历史相互独立。
     use_reader_profile: bool = True
-    # Virtual-librarian persona (Tier 1.4). Unknown values fall back to the default
-    # rather than erroring, so an older client keeps working.
+    # 虚拟馆员人格（Tier 1.4）。未知取值退回默认而不是报错，旧客户端仍然可用。
     persona: str | None = Field(default=None, max_length=40)
     # 提问时的三个开关，都由前端输入框给出。
     #
@@ -54,7 +53,7 @@ class MessageResponse(BaseModel):
     content: str
     # 结构化工具步骤（历史回放用）：[{tool, status, summary}]；summary 是服务端算好的一行结果。
     tool_steps: list[dict] | None = None
-    # Structured RAG citations rendered as the "参考 N 条来源" panel.
+    # 结构化 RAG 引用，渲染成「参考 N 条来源」面板。
     sources: list[dict] | None = None
     # 这条用户消息带过的附件名（只存名字，不存正文）；助手消息上恒为 None。
     attachment_name: str | None = None

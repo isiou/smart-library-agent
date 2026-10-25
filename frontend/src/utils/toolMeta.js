@@ -14,13 +14,14 @@ export const TOOL_META = {
   get_book_detail: { icon: 'file-text', label: '查询图书详情', progress: '正在核对书目信息' },
   get_book_location: { icon: 'map-pin', label: '查询馆藏位置', progress: '正在查找书架与馆藏状态' },
   recommend_books: { icon: 'book-open', label: '筛选推荐图书', progress: '正在按需求筛选馆藏' },
+  get_popular_books: { icon: 'bar-chart', label: '查询热门与推荐', progress: '正在读取热门榜单与馆员推荐' },
   search_knowledge_base: {
     icon: 'clipboard-list',
     label: '查询服务与规章',
     progress: '正在查找相关服务说明',
   },
-  search_latest_news: { icon: 'calendar', label: '查询图书馆最新消息', progress: '正在查找官网资讯与通知' },
-  search_books_online: { icon: 'upload-cloud', label: '补充网络书目', progress: '正在查询公开网络信息' },
+  search_latest_news: { icon: 'calendar', label: '查询图书馆最新消息', progress: '正在查找最新消息与通知' },
+  search_books_online: { icon: 'external-link', label: '补充网络书目', progress: '正在查询公开网络信息' },
   fetch_web_page: { icon: 'file-text', label: '读取网页正文', progress: '正在读取网页内容' },
   remember_user_preference: { icon: 'plus', label: '更新阅读偏好', progress: '正在保存你的阅读偏好' },
   log_recommendation_feedback: {

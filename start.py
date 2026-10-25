@@ -1,36 +1,27 @@
 """一键启动：检查环境 -> 装依赖 -> 建数据 -> 起前后端。
 
-## 为什么要有它
+新机器上跑起这个项目原本要做六七件事，而且顺序与跳过条件都要自己判断：建虚拟环境
+并装 Python 依赖、装前端依赖、确认 Ollama 与模型就位、初始化数据库（示例数据 +
+演示语料 + 开放数据）、建向量索引、起前后端。
 
-新机器上跑起这个项目，原本要做六七件事，而且**顺序和跳过条件都要自己判断**：
+最容易被漏掉的是建向量索引：导入只写 SQLite 行，索引不会自动建立，而漏掉之后
+语义检索一条都搜不到，却没有任何报错。本脚本把它和其余步骤一起做掉，最后打印
+可访问的地址与演示账号。
 
-1. 建虚拟环境、装 Python 依赖
-2. 装前端依赖
-3. 确认 Ollama 在跑、模型齐了
-4. 初始化数据库（示例数据 + Wikidata + 虚拟用户 + 开放数据）
-5. 建向量索引（忘了这一步，语义检索一条都搜不到，而且**没有任何报错**）
-6. 起后端、起前端
+用法：
 
-第 5 步是最容易漏的：导入只写 SQLite 行，索引不会自动建立。
-本脚本把它和其余步骤一起做掉，并在最后打印可访问的地址与演示账号。
+- python start.py                 全流程；已就绪的步骤自动跳过
+- python start.py --reset         强制重建数据（幂等，不会碰真实数据）
+- python start.py --full          数据用完整档（含约 410 万行真实开放数据）
+- python start.py --no-install    不检查依赖（快，适合已经装好的机器）
+- python start.py --backend-only  只起后端
+- python start.py --check         只跑提交前守卫（pytest / ruff / 文档计数 / 前端 verify+build），
+                                  失败即非零退出
 
-## 用法
+Ctrl+C 会同时停掉前后端。
 
-```bash
-python start.py                 # 全流程；已就绪的步骤自动跳过
-python start.py --reset         # 强制重建数据（幂等，不会碰真实数据）
-python start.py --full          # 数据用完整档（含约 410 万行真实开放数据）
-python start.py --no-install    # 不检查依赖（快，适合已经装好的机器）
-python start.py --backend-only  # 只起后端
-```
-
-`Ctrl+C` 会同时停掉前后端。
-
-## 这个脚本不做的事
-
-- **不修改任何源码**，也不碰 `.env`（缺少配置时只提示该配什么）
-- **不碰 git**
-- 不删数据：`--reset` 走的也是各脚本自己的重置逻辑（按 `demo:` / `demo_` 标记删除）
+这个脚本不做的事：不修改任何源码，也不碰 .env（缺少配置时只提示该配什么）；
+不碰 git；不删数据 —— --reset 走的也是各脚本自己的重置逻辑，按 demo: / demo_ 标记删除。
 """
 
 from __future__ import annotations
@@ -57,9 +48,7 @@ from app.cli import support as L  # noqa: E402,N812
 FRONTEND_DEFAULT_PORT = 5173
 
 
-# ---------------------------------------------------------------------------
 # 环境
-# ---------------------------------------------------------------------------
 
 
 def parse_args() -> argparse.Namespace:
@@ -68,11 +57,20 @@ def parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    parser.add_argument("--reset", action="store_true", help="强制重建演示数据（幂等，不碰真实数据）")
-    parser.add_argument("--full", action="store_true", help="数据用完整档（含真实开放数据）")
+    parser.add_argument(
+        "--reset", action="store_true", help="强制重建演示数据（幂等，不碰真实数据）"
+    )
+    parser.add_argument(
+        "--full", action="store_true", help="数据用完整档（含真实开放数据）"
+    )
     parser.add_argument("--no-install", action="store_true", help="跳过依赖安装检查")
     parser.add_argument("--backend-only", action="store_true", help="只起后端")
     parser.add_argument("--frontend-only", action="store_true", help="只起前端")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="只跑提交前守卫（测试 / lint / 文档 / 前端构建）",
+    )
     parser.add_argument("--port", type=int, default=None, help="后端端口（默认读配置）")
     return parser.parse_args()
 
@@ -95,7 +93,9 @@ def check_environment(args: argparse.Namespace) -> bool:
             L.ok(f"Node {'.'.join(str(p) for p in node)}")
         else:
             # Vite 8 要求 20.19+ / 22.12+，低于此版本会在启动时才报错
-            L.fail(f"Node {'.'.join(str(p) for p in node)} 太低，Vite 需要 20.19+ 或 22.12+")
+            L.fail(
+                f"Node {'.'.join(str(p) for p in node)} 太低，Vite 需要 20.19+ 或 22.12+"
+            )
             fatal = True
     else:
         L.fail("找不到 node —— 前端起不来")
@@ -111,7 +111,11 @@ def check_environment(args: argparse.Namespace) -> bool:
     if L.ollama_running():
         models = L.ollama_models()
         L.ok(f"Ollama 在跑，已有模型 {len(models)} 个")
-        missing = [m for m in ("bge-m3", "bge-reranker-v2-m3") if not any(m in x for x in models)]
+        missing = [
+            m
+            for m in ("bge-m3", "bge-reranker-v2-m3")
+            if not any(m in x for x in models)
+        ]
         if missing:
             L.warn(f"缺模型：{', '.join(missing)} —— 语义检索会降级")
     else:
@@ -125,9 +129,7 @@ def check_environment(args: argparse.Namespace) -> bool:
     return not fatal
 
 
-# ---------------------------------------------------------------------------
 # 依赖
-# ---------------------------------------------------------------------------
 
 
 def marker(path: Path) -> Path:
@@ -159,8 +161,14 @@ def ensure_backend_deps() -> bool:
     # 在演示现场等它一分钟毫无意义。依赖变了（requirements 更新）就重装。
     stamp = marker(BACKEND)
     fingerprint = f"{requirements.stat().st_mtime_ns}"
-    if not recreated and stamp.exists() and stamp.read_text(encoding="utf-8").strip() == fingerprint:
-        L.skipped("依赖未变化，跳过 pip install（删掉 backend/.start_installed 可强制重装）")
+    if (
+        not recreated
+        and stamp.exists()
+        and stamp.read_text(encoding="utf-8").strip() == fingerprint
+    ):
+        L.skipped(
+            "依赖未变化，跳过 pip install（删掉 backend/.start_installed 可强制重装）"
+        )
         return True
 
     result = L.run_script([venv, "-m", "pip", "install", "-q", "-r", str(requirements)])
@@ -184,7 +192,11 @@ def ensure_frontend_deps() -> bool:
     stamp = marker(FRONTEND)
     fingerprint = str(lock.stat().st_mtime_ns) if lock.exists() else "nolock"
 
-    if node_modules.exists() and stamp.exists() and stamp.read_text(encoding="utf-8").strip() == fingerprint:
+    if (
+        node_modules.exists()
+        and stamp.exists()
+        and stamp.read_text(encoding="utf-8").strip() == fingerprint
+    ):
         L.skipped("依赖未变化，跳过 npm ci")
         return True
 
@@ -206,9 +218,7 @@ def ensure_frontend_deps() -> bool:
     return True
 
 
-# ---------------------------------------------------------------------------
 # 数据
-# ---------------------------------------------------------------------------
 
 
 def ensure_data(args: argparse.Namespace) -> bool:
@@ -222,7 +232,9 @@ def ensure_data(args: argparse.Namespace) -> bool:
         try:
             con = L.connect_sqlite(db_path)
             users = con.execute("select count(*) from users").fetchone()[0]
-            specials = con.execute("select count(*) from special_collection_items").fetchone()[0]
+            specials = con.execute(
+                "select count(*) from special_collection_items"
+            ).fetchone()[0]
             books = con.execute("select count(*) from books").fetchone()[0]
             scholars = con.execute(
                 "select count(*) from special_collection_items where source_url like 'libdata:scholar:%'"
@@ -248,10 +260,14 @@ def ensure_data(args: argparse.Namespace) -> bool:
 
         space_minimums = (45_000, 15_000, 150_000, 36_000, 16_000)
         space_data_ready = all(
-            actual >= minimum for actual, minimum in zip(space_counts, space_minimums, strict=True)
+            actual >= minimum
+            for actual, minimum in zip(space_counts, space_minimums, strict=True)
         )
         full_data_ready = (
-            books >= 400_000 and scholars >= 10_000 and demand_insights >= 1 and space_data_ready
+            books >= 400_000
+            and scholars >= 10_000
+            and demand_insights >= 1
+            and space_data_ready
         )
         if users and specials and (not args.full or full_data_ready):
             L.ok(f"数据库已就绪（{db_path.name}：{users} 个用户、{specials} 条特藏）")
@@ -259,7 +275,9 @@ def ensure_data(args: argparse.Namespace) -> bool:
             return True
 
         if users and specials and args.full and not full_data_ready:
-            L.info("当前是轻量档数据库，将补导完整开放数据；已有演示与真实数据不会被重置。")
+            L.info(
+                "当前是轻量档数据库，将补导完整开放数据；已有演示与真实数据不会被重置。"
+            )
 
         if args.full and users and specials:
             L.info("数据库已存在，继续补全演示与开放数据。")
@@ -280,9 +298,7 @@ def ensure_data(args: argparse.Namespace) -> bool:
     return True
 
 
-# ---------------------------------------------------------------------------
 # 服务
-# ---------------------------------------------------------------------------
 
 
 def start_frontend() -> L.Service | None:
@@ -315,14 +331,60 @@ def start_frontend() -> L.Service | None:
     return L.Service("frontend", proc, log_path)
 
 
-# ---------------------------------------------------------------------------
 # 主流程
-# ---------------------------------------------------------------------------
+
+
+def run_checks() -> bool:
+    """按 AGENTS.md §9 的提交前清单逐条跑守卫。任何一步失败即停。
+
+    仓库没有 CI，而这些守卫都曾被人忘记跑过（`ruff check` 与 `ruff format` 一度
+    同时是红的）。把清单收成一条命令，是让「跑一遍」比「不跑」更省事的唯一办法。
+    """
+    venv = L.venv_python()
+    npm = shutil.which("npm")
+    if not venv.exists():
+        L.fail(f"找不到虚拟环境解释器：{venv}（先跑一次 python start.py）")
+        return False
+    if not npm:
+        L.fail("找不到 npm")
+        return False
+
+    checks: list[tuple[str, list[str | Path], Path, dict[str, str] | None]] = [
+        ("后端 ruff check", [venv, "-m", "ruff", "check"], BACKEND, None),
+        ("后端 ruff format", [venv, "-m", "ruff", "format", "--check"], BACKEND, None),
+        (
+            "后端 pytest",
+            [venv, "-m", "pytest", "-q"],
+            BACKEND,
+            # Fetch 没有 SEARCH_PROVIDER 门控：显式关掉，避免本机有 Key 时误产生费用。
+            L.child_env({"DEEPSEEK_FETCH_ENABLED": "0"}),
+        ),
+        ("文档计数", [venv, "scripts/check_docs.py"], BACKEND, None),
+        ("前端格式", [npm, "run", "format:check"], FRONTEND, None),
+        ("前端守卫", [npm, "run", "verify"], FRONTEND, None),
+        ("前端构建", [npm, "run", "build"], FRONTEND, None),
+    ]
+
+    for label, command, cwd, env in checks:
+        L.step(label)
+        result = L.run_script(command, cwd=cwd, env=env)
+        if not result.ok:
+            L.fail(f"{label} 未通过（退出码 {result.code}）")
+            return False
+        L.ok(f"{label} 通过（{result.seconds:.1f}s）")
+
+    L.ok("全部守卫通过")
+    return True
 
 
 def main() -> int:
     L.setup_console()
     args = parse_args()
+
+    # `--check` 只依赖虚拟环境与 npm，不要求 Ollama 在跑，所以放在环境检查之前。
+    if args.check:
+        L.title("提交前守卫")
+        return 0 if run_checks() else 1
 
     L.title("AI 图书馆 · 一键启动")
     if not check_environment(args):
@@ -378,7 +440,9 @@ def main() -> int:
         while True:
             for service in services:
                 if service.proc.poll() is not None:
-                    L.fail(f"{service.name} 进程退出了（退出码 {service.proc.returncode}）")
+                    L.fail(
+                        f"{service.name} 进程退出了（退出码 {service.proc.returncode}）"
+                    )
                     return 1
             time.sleep(1.0)
 

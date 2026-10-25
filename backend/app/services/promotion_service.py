@@ -20,7 +20,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Book, BorrowingRecord, ReadingPromotion
+from app.prompts.promotion_prompt import PROMPTS, SYSTEM
 from app.services.document_service import generate_text
+from app.utils.sql import escape_like
 
 
 logger = logging.getLogger(__name__)
@@ -51,40 +53,11 @@ class PromotionResult:
         }
 
 
-_SYSTEM = (
-    "你是嘉庚学院图书馆的阅读推广馆员，擅长写出让大学生真正想读的介绍文字。\n"
-    "写作要求：\n"
-    "- 使用简体中文，语言自然、有温度，避免空泛套话与营销腔。\n"
-    "- **只使用提供的馆藏信息**：书名、作者、出版社、分类、简介、索书号、馆藏状态与借阅次数。"
-    "缺少的信息不要编造，尤其不要虚构 ISBN、获奖记录、销量、评分或名人评价。\n"
-    "- 不要编造书中的具体情节或原句引用；如需概括主题，用「本书围绕…展开」这类稳妥表述。\n"
-    "- 输出 Markdown，段落之间留空行，书名用《》包裹。\n"
-)
-
-_PROMPTS = {
-    KIND_REVIEW: (
-        "请为下面这本馆藏图书写一篇 300-500 字的书评。\n"
-        "结构：一个能引起共鸣的开头 → 这本书在讲什么 → 它适合什么样的读者 → 一句克制的推荐语。\n"
-        "不要写成内容简介的堆砌，要有判断和观点。"
-    ),
-    KIND_RECOMMENDATION: (
-        "请为下面这本馆藏图书写一段 150-250 字的荐书文案，用于图书馆公众号推送。\n"
-        "要求：开头一句话抓住注意力，中间讲清价值，结尾给出明确的行动指引"
-        "（索书号/如何借阅；没有具体架位信息时提示以馆藏检索为准，不要编造位置）。"
-    ),
-    KIND_ACTIVITY: (
-        "请围绕下面的馆藏图书策划一场 60-90 分钟的校园读书会，输出一份可执行的策划案。\n"
-        "必须包含：活动主题与一句话定位、目标人群、场地与物料需求、"
-        "**分环节流程表（含时间分配）**、3-5 个讨论问题、暖场破冰设计、预期产出与延伸阅读方向"
-        "（不要编造具体书名）。\n"
-        "讨论问题要具体到这本书，不要放之四海而皆准的空问题。"
-    ),
-}
-
-
 async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, int]:
     """取该题名的真实馆藏事实，外加它的借阅次数。"""
-    result = await session.execute(select(Book).where(Book.title.ilike(f"%{book_title.strip()}%")).limit(1))
+    result = await session.execute(
+        select(Book).where(Book.title.ilike(f"%{escape_like(book_title.strip())}%", escape="\\")).limit(1)
+    )
     book = result.scalar_one_or_none()
     if book is None:
         return {"title": book_title, "found": False}, 0
@@ -152,7 +125,7 @@ async def run_generate(
     if extra.strip():
         block += f"\n\n补充要求：{extra.strip()}"
 
-    prompt = _SYSTEM + "\n" + _PROMPTS[kind]
+    prompt = SYSTEM + "\n" + PROMPTS[kind]
     content = await asyncio.to_thread(generate_text, prompt, block, provider=provider)
 
     title = book.get("title") or book_title

@@ -12,7 +12,7 @@
 | 嵌入     | 本地 Ollama `bge-m3`（`OllamaEmbeddings`）                                  |
 | 重排序   | `sentence-transformers` `CrossEncoder`，`BAAI/bge-reranker-v2-m3`           |
 | 向量库   | ChromaDB（**3 个 collection**，本地持久化）                                 |
-| 关系库   | SQLite + SQLAlchemy async（**29 张表**，**仅支持 SQLite**）                 |
+| 关系库   | SQLite + SQLAlchemy async（**32 张表**，**仅支持 SQLite**）                 |
 | 认证     | JWT (**HS256**) + bcrypt                                                    |
 | 文档     | pypdf + BeautifulSoup4 + openpyxl（开放数据导入用）                         |
 | 联网搜索 | 可插拔 Provider：博查 / 百度千帆 / SearXNG / DeepSeek Search + Fetch        |
@@ -66,24 +66,25 @@ backend/
 ├── requirements-dev.txt         # ruff + pytest
 ├── pyproject.toml               # 项目元信息 + ruff / pytest 配置
 ├── .env.example                 # 环境变量示范
-├── tests/                       # 776 个离线测试（31 个模块）
+├── tests/                       # 离线测试（模块数由 check_docs 统计）
 └── app/
-    ├── main.py                  # FastAPI app + lifespan + 17 个 router 注册
+    ├── main.py                  # FastAPI app + lifespan + 18 个 router 注册
     ├── config.py                # 全部配置常量（加载 backend/.env）
     ├── database/
-    │   ├── models.py            # 29 个 SQLAlchemy ORM 模型（29 张表）
+    │   ├── models.py            # 29 个 SQLAlchemy ORM 模型（32 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
-    ├── routers/                 # 17 个模块，103 个端点
+    ├── routers/                 # 18 个模块，125 个端点
     │   ├── health.py            # 1
     │   ├── auth.py              # 1
     │   ├── chat.py              # 7（会话 CRUD + SSE 消息流）
-    │   ├── books.py             # 4
+    │   ├── books.py             # 5
+    │   ├── catalog.py           # 4（在线 OPAC 检索 / 详情 / 馆藏）
     │   ├── borrowing.py         # 1
     │   ├── regulations.py       # 7
     │   ├── knowledge.py         # 10（CRUD + PDF/微信导入 + 索引）
-    │   ├── memory.py            # 9（上下文/画像/反馈/重置）
-    │   ├── persona.py           # 4（虚拟馆员人格 + 生命周期）
+    │   ├── memory.py            # 5（画像/反馈/推荐记录/重置/按借阅重建）
+    │   ├── persona.py           # 2（虚拟馆员人格 + 我的阶段）
     │   ├── community.py         # 5（兴趣图谱 + 学习社群）
     │   ├── space.py             # 8（空间使用分析）
     │   ├── analysis.py          # 4（AI 解读：空间解读 + 个人画像）
@@ -91,8 +92,8 @@ backend/
     │   ├── insights.py          # 4（馆藏分析）
     │   ├── activities.py        # 10（活动中心：目录 / 草稿 / 发布 / 公众号导入与同步）
     │   ├── latest_news.py       # 5（最新消息：官网三栏目同步 + AI 审核）
-    │   └── admin.py             # 11（统计 + 图书/用户/借阅管理）
-    ├── services/                # 24 个服务
+    │   └── admin.py             # 16（统计 + 图书/用户/借阅/索引管理）
+    ├── services/                # 30 个服务
     │   ├── llm_factory.py       # 按 LLM_PROVIDER 构建对话模型 + LLMService 单例
     │   ├── agent_service.py     # AgentService：按人格编译 agent 图 + 流式事件 + 读者画像
     │   ├── embedding_service.py # OllamaEmbeddings 单例
@@ -102,7 +103,9 @@ backend/
     │   ├── checkpoint_service.py# AsyncSqliteSaver 生命周期（SQLite-only）
     │   ├── memory_store.py      # 长期记忆（LangGraph BaseStore + 偏好标签聚合）
     │   ├── recommendation_feedback_service.py  # 推荐反馈与 RecommendationRecord 匹配
-    │   ├── catalog_service.py   # OPAC 目录接口客户端
+    │   ├── catalog_service.py   # OPAC 检索 / 详情 / 馆藏解析（统一错误）
+    │   ├── catalog_fields.py    # OPAC 字段与排序映射
+    │   ├── catalog_highlight_service.py  # 热门榜 / 官网书单同步与快照
     │   ├── lifecycle_service.py # 全生命周期阶段推导（8 阶段）
     │   ├── interest_graph_service.py  # 兴趣向量 / 余弦相似度 / 社群聚类 / 图谱
     │   ├── promotion_service.py # 阅读推广生成（基于真实馆藏接地）
@@ -120,19 +123,27 @@ backend/
     │       ├── searxng.py       # SearXNG
     │       ├── deepseek.py      # DeepSeek Search / Fetch
     │       └── factory.py       # 按 SEARCH_PROVIDER 选择
-    ├── prompts/
-    │   ├── __init__.py          # 导出 CHAT_SYSTEM_PROMPT / TOOL_GUIDANCE / 文档提示
-    │   ├── chat_prompt.py       # 系统提示 + 工具指导
-    │   ├── persona.py           # 3 套虚拟馆员人格（形象/语气/场景/多模态声明）
-    │   └── document_prompt.py   # 文档精炼/解析提示
-    ├── tools/                   # 16 个 LangChain @tool（+ common/registry）
-    │   ├── registry.py          # ToolRegistry（注册 16 个工具）
+    ├── prompts/                 # 所有模型提示词集中在这里
+    │   ├── __init__.py          # 对话/文档提示的再导出
+    │   ├── chat_prompt.py       # 系统提示 + 跨工具路由（TOOL_GUIDANCE）
+    │   ├── persona.py           # 3 套虚拟馆员人格（身份/语气/风格/语气示例）
+    │   ├── context_blocks.py    # 每轮注入的上下文块与字面标记
+    │   ├── document_prompt.py   # 文档整理 / 拆条 / 活动整理
+    │   ├── analysis_prompt.py   # AI 解读与阅读画像
+    │   ├── promotion_prompt.py  # 阅读推广
+    │   ├── special_prompt.py    # 特藏三元组抽取与 AI 策展
+    │   ├── news_prompt.py       # 最新消息审核
+    │   └── title_prompt.py      # 会话标题
+    ├── tools/                   # 17 个 LangChain @tool（+ common/registry）
+    │   ├── registry.py          # ToolRegistry（注册 17 个工具）
     │   ├── common.py            # 图书工具的公共分发、编号匹配与架位格式化
     │   ├── utility_tools.py     # get_current_datetime
     │   ├── book_search.py       # search_books（含索书号/记录号）
-    │   ├── book_detail.py       # get_book_detail
+    │   ├── book_detail.py       # get_book_detail（支持 marc_no）
     │   ├── book_location.py     # get_book_location（编号优先，书名回退）
     │   ├── book_recommend.py    # recommend_books（含类别别名映射）
+    │   ├── book_descriptions.py # online 模式下四个图书工具的描述
+    │   ├── book_highlights.py  # get_popular_books
     │   ├── knowledge_search.py  # search_knowledge_base（query + scope）
     │   ├── memory_tools.py      # remember_user_preference / log_recommendation_feedback
     │   ├── online_search.py     # search_books_online
@@ -143,7 +154,7 @@ backend/
     │   ├── space_usage.py       # space_utilization
     │   ├── activity.py          # list_activities
     │   └── latest_news.py       # search_latest_news
-    ├── schemas/                 # 14 个 Pydantic v2 模块
+    ├── schemas/                 # 15 个 Pydantic v2 模块
     ├── lib_data.py              # lib-data/ 目录布局的唯一来源
     ├── cli/support.py           # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
     └── utils/
@@ -156,7 +167,7 @@ backend/
 
 ## 数据库模型
 
-### SQLite 表（29 张）
+### SQLite 表（32 张）
 
 **核心业务**
 
@@ -173,6 +184,8 @@ backend/
 | `user_preference_tags`   | id, user_id(FK), tag, weight, source                                                                                     |
 | `recommendation_records` | id, user_id(FK), query_context, keywords_used(JSON), recommended_books(JSON), accepted                                   |
 | `user_memory_entries`    | id, user_id(FK), namespace, key, value(JSON)，唯一约束 (user_id, namespace, key)                                         |
+| `catalog_highlights`     | id, source(opac/library), kind, scope, rank, marc_no, title, author, publisher, call_no, cover_url, source_url, metric_name, metric_value, item_type, extra(JSON), synced_at |
+| `catalog_highlight_syncs` | id, source, kind, status, item_count, error, synced_at，唯一约束 (source, kind)                                          |
 
 **特藏数字人文**
 
@@ -180,7 +193,7 @@ backend/
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `special_collection_items` | id, title, collection_type(minnan/hongshu/language/other), creator, era, language, carrier, description, content, source_url(外部键), keywords(JSON), is_vectorized |
 | `knowledge_triples`        | id, item_id(FK), subject, predicate, object, subject_type, object_type, confidence, **source_span**（原文依据）                                                     |
-| `exhibitions`              | id, title, theme, narrative, stops(JSON), provider, created_by(FK)                                                                                                  |
+| `exhibitions`              | id, title, subtitle, period, curator, theme, narrative, stops/sections(JSON), tags, graph_nodes, layout, sources, provider, created_by(FK)                         |
 | `exhibition_stops`         | id, exhibition_id(FK), item_id(FK), order_index, title, caption                                                                                                     |
 
 **阅读推广 / 社群 / 馆藏洞察**
@@ -209,7 +222,7 @@ backend/
 
 ## API 端点
 
-共 **103 个端点，分布在 17 个 router** 中。
+共 **125 个端点，分布在 18 个 router** 中。
 
 ### Health（1）
 
@@ -243,14 +256,28 @@ backend/
 标题生成见 `app/services/chat_title_service.py`。
 LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<id>:<sid>`）。
 
-### Books（4）
+### Books（5）
 
 | 方法 | 路径                               | 认证         | 说明                                             |
 | ---- | ---------------------------------- | ------------ | ------------------------------------------------ |
 | GET  | `/api/v1/books/search`             | 可选（游客） | 搜索图书（书名/作者/ISBN/**索书号**/**记录号**） |
 | GET  | `/api/v1/books/categories`         | 可选（游客） | 分类统计（搜索首页快捷入口用）                   |
+| GET  | `/api/v1/books/stats`              | 可选（游客） | 全馆册数与已分类册数（馆藏总数唯一口径）         |
 | GET  | `/api/v1/books/{book_id}`          | 可选（游客） | 图书详情（含 `call_no` 与 `shelf_address`）      |
 | GET  | `/api/v1/books/{book_id}/location` | 可选（游客） | 图书位置（无独立架位记录时回退为索书号排架）     |
+
+### Catalog（5）
+
+`BOOK_DATA_SOURCE=online` 时前端改用这组端点；`db` 模式下检索/详情/馆藏返回 409，
+`config` 仍可读取，用于前端判断当前模式。
+
+| 方法 | 路径 | 认证 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/catalog/config` | 可选（游客） | 数据源、检索字段、能力开关与提示 |
+| GET | `/api/v1/catalog/search` | 可选（游客） | 实时 OPAC 检索（关键词/字段/分页） |
+| GET | `/api/v1/catalog/books/{marc_no}` | 可选（游客） | OPAC 书目详情 + 馆藏摘要 |
+| GET | `/api/v1/catalog/books/{marc_no}/holdings` | 可选（游客） | 复本馆藏地、架位与状态 |
+| GET | `/api/v1/catalog/highlights` | 可选（游客） | OPAC 热门榜与官网书单快照（`limit` 每组上限 20） |
 
 ### Borrowing（1）
 
@@ -270,20 +297,26 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | POST   | `/api/v1/regulations/{regulation_id}/reindex` | 是           | 是    | 重建向量索引 |
 | POST   | `/api/v1/regulations/reindex-all`             | 是           | 是    | 全部重建索引 |
 
+> 规章分类只有借阅规则 / 行为规范 / 服务指南。存量 `hours` / `membership` 在启动迁移中
+> 归入 `service`；前端筛选与表单不再提供「开放时间」「会员制度」。
+
 ### Knowledge（10）
 
 | 方法   | 路径                                             | 认证 | Admin | 说明                  |
 | ------ | ------------------------------------------------ | ---- | ----- | --------------------- |
 | GET    | `/api/v1/knowledge`                              | 是   | —     | 列出条目（分页/筛选） |
+| GET    | `/api/v1/knowledge/stats`                        | 是   | 是    | 条目数 / 索引覆盖 / 分类数总览 |
 | GET    | `/api/v1/knowledge/{entry_id}`                   | 是   | —     | 单条条目详情          |
 | POST   | `/api/v1/knowledge`                              | 是   | 是    | 创建条目              |
 | PUT    | `/api/v1/knowledge/{entry_id}`                   | 是   | 是    | 更新条目              |
 | DELETE | `/api/v1/knowledge/{entry_id}`                   | 是   | 是    | 删除条目              |
 | POST   | `/api/v1/knowledge/upload-pdf`                   | 是   | 是    | 上传 PDF              |
-| GET    | `/api/v1/knowledge/upload-pdf/{entry_id}/status` | 是   | 是    | 查询 PDF 处理状态（后端已有，前端暂无调用，页面仍在靠推断） |
+| GET    | `/api/v1/knowledge/upload-pdf/{entry_id}/status` | 是   | 是    | 查询 PDF 处理状态（前端轮询） |
 | POST   | `/api/v1/knowledge/import-wechat`                | 是   | 是    | 导入微信文章          |
 | POST   | `/api/v1/knowledge/{entry_id}/reindex`           | 是   | 是    | 重建索引              |
 | POST   | `/api/v1/knowledge/reindex-all`                  | 是   | 是    | 全部重建索引          |
+
+> 知识条目的分类固定为「通用资料 / 常见问题 / 图书馆公告 / 规章制度」，来源固定为「手动录入 / PDF 文档导入 / 公众号文章导入」；库里存的就是界面显示的中文，前端不再做二次映射。创建、更新与 PDF 上传都会归一化，未知值返回 422；历史英文代码与 `feq` 拼写由启动迁移转换。前端选项的唯一来源是 `frontend/src/utils/knowledgeMeta.js`。
 
 > `GET /api/v1/knowledge` **需要认证**（`get_current_user`），不是游客可访问。
 
@@ -314,24 +347,35 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | POST | `/api/v1/community/recompute`   | 是   | 是    | 重新聚类并落库                           |
 | GET  | `/api/v1/community/readers`     | 是   | 是    | 全部读者兴趣画像                         |
 
+> 兴趣画像与社群结果走 5 分钟进程内快照（`SNAPSHOT_TTL_SECONDS`），`/me`、`/communities`、
+> `/readers` 与 `/graph` 共用同一份；`POST /community/recompute` 强制刷新并落库。
+
 > 没有「单个读者画像」端点：`readers` 已经把全部画像一次算出来（`build_profiles`），
 > 取其中一条只是多一次全量计算，没有任何额外信息。
 
-### Special Collections（18）
+### Special Collections（19）
 
 | 方法   | 路径                                           | 认证 | Admin | 说明                                 |
 | ------ | ---------------------------------------------- | ---- | ----- | ------------------------------------ |
 | GET    | `/api/v1/special-collections/types`            | 否   | —     | 特藏类别字典                         |
 | GET    | `/api/v1/special-collections/search`           | 是   | —     | 结构化检索（题名/责任者/年代）       |
 | GET    | `/api/v1/special-collections/semantic`         | 是   | —     | 语义检索（特藏集合内）               |
-| GET    | `/api/v1/special-collections/graph`            | 是   | —     | 知识图谱邻接数据                     |
-| GET    | `/api/v1/special-collections/graph/stats`      | 是   | —     | 图谱统计                             |
-| GET    | `/api/v1/special-collections/exhibitions`      | 是   | —     | 展线列表                             |
-| GET    | `/api/v1/special-collections/exhibitions/{id}` | 是   | —     | 展线详情（按动线返回）               |
-| POST   | `/api/v1/special-collections/exhibitions`      | 是   | 是    | AI 生成展线                          |
+| GET    | `/api/v1/special-collections/graph`            | 是   | —     | 图谱邻接数据（`subject` / `keyword` 聚焦） |
+| GET    | `/api/v1/special-collections/graph/entities`   | 是   | —     | 实体候选（聚焦输入框提示）           |
+| GET    | `/api/v1/special-collections/graph/aliases`    | 是   | 是    | 实体别名列表                         |
+| POST   | `/api/v1/special-collections/graph/aliases`    | 是   | 是    | 登记实体别名                         |
+| DELETE | `/api/v1/special-collections/graph/aliases/{id}` | 是 | 是    | 删除实体别名                         |
+| GET    | `/api/v1/special-collections/graph/stats`      | 是   | —     | 图谱统计（含关键词分布与归档数）     |
+| GET    | `/api/v1/special-collections/exhibitions`      | 是   | —     | 展线列表（公开端只返回已发布）       |
+| GET    | `/api/v1/special-collections/exhibitions/{id}` | 是   | —     | 展线详情（按章节与动线返回）         |
+| POST   | `/api/v1/special-collections/exhibitions`      | 是   | 是    | 生成策展草稿（策展主题 + 说明）       |
+| PUT    | `/api/v1/special-collections/exhibitions/{id}` | 是   | 是    | 更新策展元数据与展项                 |
+| PATCH  | `/api/v1/special-collections/exhibitions/{id}/status` | 是 | 是 | 发布 / 转草稿 / 归档                 |
+| DELETE | `/api/v1/special-collections/exhibitions/{id}` | 是   | 是    | 删除展线（级联展项）                 |
 | POST   | `/api/v1/special-collections`                  | 是   | 是    | 录入特藏                             |
 | POST   | `/api/v1/special-collections/import`           | 是   | 是    | 从公众号/正文导入特藏（能力已有，暂无管理页面） |
 | PUT    | `/api/v1/special-collections/{id}`             | 是   | 是    | 更新特藏                             |
+| PATCH  | `/api/v1/special-collections/{id}/status`      | 是   | 是    | 归档 / 恢复特藏（保留正文、关系与向量） |
 | DELETE | `/api/v1/special-collections/{id}`             | 是   | 是    | 删除特藏（向量先删）                 |
 | GET    | `/api/v1/special-collections/{id}`             | 是   | —     | 特藏详情                             |
 | GET    | `/api/v1/special-collections/{id}/triples`     | 是   | —     | 该特藏的三元组                       |
@@ -345,11 +389,14 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | 方法 | 路径                                  | 认证 | Admin | 说明                           |
 | ---- | ------------------------------------- | ---- | ----- | ------------------------------ |
 | GET  | `/api/v1/insights/collection`         | 是   | 是    | 馆藏分析报告，只读最近一次快照 |
+| GET  | `/api/v1/insights/collection/overview` | 是   | 是    | 馆藏与流通总量（只读标量聚合） |
 | GET  | `/api/v1/insights/collection/summary` | 是   | 是    | 快照分类计数                   |
 | POST | `/api/v1/insights/collection/refresh` | 是   | 是    | 显式重新分析                   |
 | GET  | `/api/v1/insights/thresholds`         | 是   | 是    | 当前判定阈值（让结论可复核）   |
 
 > GET 只读快照；需要重新分析时调用显式 POST `/collection/refresh`。
+> 报告同时返回 `kinds`（类别标签 / 归属 / 描述 / 空态 / 重算提示）与口径说明；
+> `/thresholds` 返回可直接渲染的 `fields`。前端不再维护第二份类别文案。
 
 ### Space（8）
 
@@ -381,7 +428,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | POST   | `/api/v1/activities/refine-batch`         | 是   | 是    | 批量 AI 整理（导入后于后台异步执行）  |
 | POST   | `/api/v1/activities/{activity_id}/refine` | 是   | 是    | 单条 AI 整理                          |
 
-> 抓取内容默认入草稿，**绝不泄露给学生**：列表默认只返回已发布，单条读取对非管理员返回 404（不是 403，避免泄露资源存在），`include_unpublished` 对非管理员不生效。
+> 抓取内容默认入草稿，**绝不泄露给学生**：列表默认只返回已发布，单条读取对非管理员返回 404（不是 403，避免泄露资源存在），`include_unpublished` 与 `status` 对非管理员都不生效（统一强制为已发布）。管理员可用 `status` 按 published / pending / withdrawn / rejected 筛选。
 
 ### Latest News（5）
 
@@ -407,12 +454,17 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 > 生成走 `POST` 而不是 `GET`：一次调用 3–10 秒且真实计费，不能随页面加载自动触发。
 > `reader` 的 `user_id` 一律取自 token，**接口不接受该参数** —— 否则任何人都能读别人的画像。
 
-### Admin（11）
+### Admin（17）
 
 | 方法   | 路径                                           | 说明                               |
 | ------ | ---------------------------------------------- | ---------------------------------- |
 | GET    | `/api/v1/admin/stats`                          | 系统统计                           |
-| GET    | `/api/v1/admin/books`                          | 图书列表                           |
+| GET    | `/api/v1/admin/indexes/status`                 | 三类索引状态、孤儿向量与最近任务   |
+| POST   | `/api/v1/admin/indexes/{collection}/rebuild`   | 逐条安全重建指定集合（后台任务）   |
+| POST   | `/api/v1/admin/indexes/rebuild-all`            | 先清空目标集合再重建（后台任务）   |
+| GET    | `/api/v1/admin/indexes/jobs/{job_id}`          | 轮询索引任务进度                   |
+| POST   | `/api/v1/admin/indexes/clean-orphans`          | 清理数据库已不存在条目的向量       |
+| GET    | `/api/v1/admin/books`                          | 图书列表（`q` 支持书名/作者/编号检索） |
 | POST   | `/api/v1/admin/books`                          | 新增图书                           |
 | PUT    | `/api/v1/admin/books/{book_id}`                | 更新图书                           |
 | DELETE | `/api/v1/admin/books/{book_id}`                | 删除图书（有借阅记录时 409）       |
@@ -422,6 +474,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | POST   | `/api/v1/admin/users/{user_id}/reset-password` | 重置用户密码                       |
 | GET    | `/api/v1/admin/borrowing`                      | 借阅记录列表                       |
 | POST   | `/api/v1/admin/borrowing/{record_id}/return`   | 归还登记（同时释放 `Book.status`） |
+| POST   | `/api/v1/admin/catalog/highlights/refresh`     | 立即刷新热门榜与官网书单快照       |
 
 Admin 路由的全部端点都需要 `require_admin`（`user.role == "admin"`）。
 
@@ -454,9 +507,11 @@ chat model (llm_factory) + ToolRegistry.get_all()
 工具只能向模型返回字符串，没有别的通道把结构化引用交回 HTTP 处理器。因此：
 
 1. 路由在 `POST /chat/messages` 中创建一个请求级 `SourcesCollector`，放入 `app/utils/context.py` 的 ContextVar；
-2. `search_knowledge_base` / `special_collection_search` 检索后调用 `collector.add(...)`；
-   `search_books_online` / `fetch_web_page` 也会把网络结果以 `collection="web"` 加入，
-   `source_url` 用于前端直接打开外链；同一 URL 由收集器去重；
+2. `search_knowledge_base` / `special_collection_search` / `search_latest_news` 检索后调用
+   `collector.add(...)`；`search_books_online` / `fetch_web_page` 也会把网络结果以
+   `collection="web"` 加入，`source_url` 用于前端直接打开外链；同一 URL 由收集器去重；
+   **`add()` 返回的全局编号必须写回工具返回给模型的文本**（`[参考 N]`），
+   否则模型在正文里无号可标，来源面板有内容而答案里没有角标；
 3. 路由在流结束、`done` 之前发出 SSE `sources` 帧（前端在 `onDone` 里读取 `st.sources`，顺序反了就会丢引用）；
 4. 引用同时写入 `chat_messages.sources`（JSON 列），`MessageResponse.sources` 让历史消息无需重放 SSE 也能展示。
    前端把馆内资料与网络来源分组展示，网络项带虚线边框、「外链」徽章，并在新标签页打开。
@@ -472,7 +527,7 @@ chat model (llm_factory) + ToolRegistry.get_all()
 | 取值               | 实现                              | 说明                                    |
 | ------------------ | --------------------------------- | --------------------------------------- |
 | `deepseek`（默认） | `langchain_deepseek.ChatDeepSeek` | 需要 `DEEPSEEK_API_KEY`，缺失时报错退出 |
-| `ollama`           | `langchain_ollama.ChatOllama`     | 本地离线开发，使用 `CHAT_MODEL`         |
+| `ollama`           | `langchain_ollama.ChatOllama`     | 本地离线开发，使用 `OLLAMA_CHAT_MODEL`         |
 
 `ChatDeepSeek` 负责把 `reasoning_content` 在工具调用轮次间回传（DeepSeek 的硬性要求，否则 HTTP 400）。
 `LLMService` 是进程级单例，首次使用时构建。
@@ -524,10 +579,26 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 - **知识图谱**：`extract_triples_for_item()` 用 LLM 从**非结构化正文**抽取关系，
   要求 `evidence` 必须是原文逐字片段（可溯源，也让幻觉关系暴露）；
   重新抽取是**替换**该 item 的全部三元组，避免重复运行累积近似重复。
-- **虚拟策展**：`generate_exhibition()` 只允许引用藏品清单内的 `item_id`，虚构条目会被丢弃。
-
-> 与开放数据导入的区别：学者库的关系**本来就是列**，因此由
-> `lib_data_service.build_triples()` 确定性生成，不调用 LLM。
+- **实体对齐**（`graph_alignment.py`）：名称先做 NFKC、空白折叠、去末尾敬称与常用简繁转换，
+  再按 `knowledge_entity_aliases` 表映射人工别名。只做**读时对齐**，不改写 40 万条已入库三元组。
+  节点 id 是 `{kind}:{规范名}`；同一实体只保留一个节点，类型按全库出现过的类型取最具体者。
+- **关系融合**：`load_graph(fuse=True)` 把同一 `(源, 谓词, 目标)` 的多条边合并为一条，
+  带回 `item_ids` / `evidences` / `count`。全球疾病负担类论文的
+  `论文—刊载于→LANCET` 会重复数百次，不融合时画布上是一叠完全重合的边。
+- **跨资料聚焦**：`GET /graph?subject=陈嘉庚` 返回 `focus`，包含命中的所有资料、
+  关键词、类别与别名；`GET /graph?keyword=…` 返回关键词节点及其命中的资料主体，
+  即使没有任何三元组也会返回关键词节点（不会显示「无关键词」）。关键词与图中实体
+  同名时复用该实体节点，不再并排画出 `#同名` 的第二个节点。
+- **虚拟策展**：`generate_exhibition()` 先按「显式 item_ids → 中文/英文主题词匹配 →
+  语义检索 → 补齐」挑选候选，再把策展主题与说明一起交给模型；输出包含章节、标签、
+  关联图谱节点与版式说明。只允许引用候选清单内的 `item_id`，虚构条目会被丢弃；
+  生成结果先入 `draft`，管理员发布后才对外可见。
+- **学人档案清理**：`scripts/clean_scholar_archive.py` 默认 dry-run，按
+  `resources/scholar_cleanup_rules.json` 裁剪主题论文、归档低相关学人；写库前生成独立
+  SQLite 备份，`--rollback` 可逐列恢复。归档条目不参与检索、图谱与策展，但行与三元组保留。
+- **列表接口默认不返回全文**：`GET /search` 的 `include_content` 默认为 false，卡片只取
+  著录信息与提要；详情抽屉按 id 再取完整 `content`。学者正文最长约 2.6 万字，列表里
+  一次返回 12 条会把首屏变成一次论文库传输。需要导出/管理时显式传 `include_content=true`。
 
 **空间维度**
 
@@ -589,7 +660,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 重算只替换自己拥有的类型，否则会把真实缺口覆盖成基于 7 条种子借阅的无意义结果
 （曾产生过 48512× 这种算术正确但毫无意义的倍率）。
 
-## 工具列表（16 个）
+## 工具列表（17 个）
 
 | #   | 名称                          | 说明                                                           | 类型           |
 | --- | ----------------------------- | -------------------------------------------------------------- | -------------- |
@@ -609,7 +680,11 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | 14  | `space_utilization`           | 空间使用（高峰/区域/时段/研讨室）                              | async          |
 | 15  | `list_activities`             | 查询已发布的图书馆活动                                         | async          |
 | 16  | `search_latest_news`          | 检索已审核发布的官网资讯、通知与讲座                           | async          |
+| 17  | `get_popular_books`           | 热门榜与馆员推荐书单（读取同步快照）                           | async          |
 
+- `BOOK_DATA_SOURCE=online` 时，前四个图书工具改为实时查询 OPAC；工具名不变，
+  模型看到的描述由 `book_descriptions.py` 动态替换。在线模式不返回本地借阅状态，
+  `marc_no` 与 `call_no` 仍可作为精确检索入口。
 - `search_knowledge_base` 用 `scope="all"`（默认）只嵌入一次即可同时检索规章制度与知识库，避免两次 RAG 往返。
 - 工具在 `ToolRegistry.initialize_defaults()` 中注册。新增/删除工具需要同步三处：`registry.py`、
   `app/prompts/chat_prompt.py` 的 `TOOL_GUIDANCE`（含「场景 → 工具速查」表）、前端
@@ -643,6 +718,24 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 **已导入规模**：10,417 位学人 + 约 40 万条关系、453,233 册馆藏目录、6 条馆藏洞察；`library.db` ≈ 395 MB。
 关系条数会随重跑变化：导入对每个学者是**替换**三元组而非累加，所以重跑后总数可能小幅不同。
 
+### 红树学人档案清理
+
+```bash
+# 默认 dry-run：只打印统计与抽样，不写库
+.venv/Scripts/python.exe scripts/clean_scholar_archive.py --sample 10
+
+# 确认后写库：先生成 data/backups/scholar-cleanup-*.db，再裁剪/归档
+.venv/Scripts/python.exe scripts/clean_scholar_archive.py --apply
+
+# 按备份恢复（正文、状态、三元组逐列恢复）
+.venv/Scripts/python.exe scripts/clean_scholar_archive.py --rollback data/backups/scholar-cleanup-YYYYmmdd-HHMMSS.db
+```
+
+规则文件是 `resources/scholar_cleanup_rules.json`：`include_patterns` / `exclude_patterns` /
+`min_kept_papers` / `source_prefix`。默认只处理 `libdata:scholar:` 开头的开放数据学人行，
+人工整理的 `demo:` 条目不受主题过滤。裁剪过的条目 `is_vectorized=0`，需要重建索引；
+归档条目的行与三元组保留，但公开展示、检索与图谱都会隐藏。
+
 设计要点：
 
 - **幂等**：学者以 `source_url = "libdata:scholar:<规范化名>"` 为外部键；馆藏以 `marc_no` 为唯一键。
@@ -663,6 +756,9 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 配置从 `os.getenv()` 读取，并自动加载 **`backend/.env`**（`python-dotenv`）。完整清单见 `.env.example`。
 
+`.env` 与 `.env.example` 的键、顺序和注释保持一致；`.env.example` 中所有密钥留空，
+真实密钥只写入已被 gitignore 的 `backend/.env`。
+
 | 环境变量                        | 默认值                                                      | 说明                                                                                       |
 | ------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `HOST` / `PORT`                 | `127.0.0.1` / `8000`                                        | 监听地址                                                                                   |
@@ -677,11 +773,11 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | `DEEPSEEK_THINKING`             | `disabled`                                                  | 默认关闭，见上文说明                                                                       |
 | `DEEPSEEK_MAX_INPUT_CHARS`      | `100000`                                                    | 单次 DeepSeek 请求字符上限                                                                 |
 | `OLLAMA_BASE_URL`               | `http://127.0.0.1:11434`                                    | Ollama 地址（刻意用 127.0.0.1，避开 Windows 上 localhost 先解析 `::1`）                    |
-| `CHAT_MODEL`                    | `qwen3.5:4b`                                                | `LLM_PROVIDER=ollama` 时的对话模型                                                         |
+| `OLLAMA_CHAT_MODEL`                    | `qwen3.5:4b`                                                | `LLM_PROVIDER=ollama` 时的对话模型                                                         |
 | `EMBEDDING_MODEL`               | `bge-m3`                                                    | 嵌入模型（始终本地）                                                                       |
 | `EMBEDDING_TIMEOUT_SECONDS`     | `120`                                                       | 单次嵌入调用超时；没有上界时 Ollama 挂住会占死线程执行器，检索整体排队                       |
 | `LLM_TEMPERATURE`               | `0.7`                                                       | 思考模式开启时被忽略                                                                       |
-| `MAX_LLM_INPUT_CHARS`           | `6000`                                                      | 本地模型单次请求字符上限                                                                   |
+| `OLLAMA_MAX_INPUT_CHARS`           | `6000`                                                      | 本地模型单次请求字符上限                                                                   |
 | `LLM_RETRY_COUNT`               | `2`                                                         | LLM 重试次数                                                                               |
 | `RERANKER_MODEL`                | `BAAI/bge-reranker-v2-m3`                                   | 重排模型                                                                                   |
 | `RAG_TOP_K`                     | `10`                                                        | 向量召回条数                                                                               |
@@ -692,19 +788,21 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | `HF_ENDPOINT`                   | `https://hf-mirror.com`                                     | 默认走国内镜像；**留空同样是镜像**，只有 `off`（兼容 none/false/0）才回官方 huggingface.co |
 | `REFINE_PROVIDER`               | `deepseek`                                                  | 文档精炼 Provider：`deepseek` / `ollama`                                                   |
 | `BOOK_DATA_SOURCE`              | `db`                                                        | `db` / `online`（OPAC）                                                                    |
-| `CATALOG_API_BASE`              | `http://catalog.xujc.com`                                   | OPAC 地址                                                                                  |
-| `CATALOG_TIMEOUT`               | `15.0`                                                      | OPAC 超时（秒）                                                                            |
+| `OPAC_BASE_URL`              | `http://catalog.xujc.com`                                   | OPAC 地址                                                                                  |
+| `OPAC_TIMEOUT_SECONDS`               | `15.0`                                                      | OPAC 超时（秒）                                                                            |
+| `CATALOG_HIGHLIGHTS_SYNC_ENABLED` | `1` | 后台同步热门榜与官网书单 |
+| `CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS` | `6.0` | 刷新间隔（小时） |
 | `SEARCH_PROVIDER`               | `bocha`                                                     | `bocha` / `baidu` / `searxng` / `deepseek` / `none`                                        |
-| `SEARCH_TIMEOUT`                | `10.0`                                                      | 联网搜索超时（秒）                                                                         |
+| `SEARCH_TIMEOUT_SECONDS`                | `10.0`                                                      | 联网搜索超时（秒）                                                                         |
 | `BOCHA_API_KEY`                 | 空                                                          | 博查搜索 Key                                                                               |
 | `BAIDU_API_KEY`                 | 空                                                          | 百度千帆 Key                                                                               |
 | `SEARXNG_BASE_URL`              | `http://localhost:8080`                                     | 仅 `searxng` Provider 使用                                                                 |
 | `DEEPSEEK_SEARCH_API_KEY`       | 空 → 复用 `DEEPSEEK_API_KEY`                                | Search / Fetch 独立 Key（可选）                                                            |
 | `DEEPSEEK_SEARCH_BASE_URL`      | 空 → 复用 `DEEPSEEK_BASE_URL`                               | 搜索 API 基址（可选）                                                                      |
 | `DEEPSEEK_SEARCH_NEED_CONTENT`  | `0`                                                         | 1 = 搜索直接返回正文                                                                       |
-| `DEEPSEEK_SEARCH_CONTENT_CHARS` | `1200`                                                      | 每条结果正文上限                                                                           |
+| `DEEPSEEK_SEARCH_CONTENT_MAX_CHARS` | `1200`                                                      | 每条结果正文上限                                                                           |
 | `DEEPSEEK_FETCH_ENABLED`        | `1`                                                         | 0 = 关闭网页抓取工具                                                                       |
-| `DEEPSEEK_FETCH_TIMEOUT`        | `20.0`                                                      | Fetch 超时（秒）                                                                           |
+| `DEEPSEEK_FETCH_TIMEOUT_SECONDS`        | `20.0`                                                      | Fetch 超时（秒）                                                                           |
 | `DEEPSEEK_FETCH_MAX_CHARS`      | `6000`                                                      | 抓取正文上限                                                                               |
 | `CORS_ORIGINS`                  | `http://localhost:5173,http://127.0.0.1:5173`               | 逗号分隔                                                                                   |
 | `MAX_UPLOAD_SIZE_MB`            | `50`                                                        | 上传大小上限                                                                               |
@@ -730,10 +828,13 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 776 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 961 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```
+
+仓库没有 CI：提交前跑 `python start.py --check`，它按 AGENTS.md §9 的清单依次执行
+后端 lint / 格式 / pytest / 文档计数与前端格式 / 守卫 / 构建，任何一步失败即退出非零。
 
 `requirements.txt` 是**直接依赖清单**（带下界、UTF-8），不使用 `pip freeze` 输出。
 开发工具在 `requirements-dev.txt`（`ruff`、`pytest`、`pytest-asyncio`）；格式化统一用 `ruff format`。

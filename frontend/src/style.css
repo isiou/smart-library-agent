@@ -1,5 +1,12 @@
 /* ===== 设计令牌：AI Library ===== */
 
+/*
+ * 响应式断点刻度（CSS 变量不能用于 @media，这里只作规范）：
+ * 新增媒体查询只许用这些档位 —— 560（小组件换行）/ 640（单列化）/
+ * 767（平板以下）/ 900（两栏收窄）/ 1023 与 min-width 1024（移动抽屉 <-> 常驻侧栏）。
+ * 散值会让「同一设备上不同页面的换行点各差几十像素」，观感即不一致。
+ */
+
 *,
 *::before,
 *::after {
@@ -10,9 +17,17 @@
 
 /* ---- 亮色主题（默认）---- */
 :root {
+  /* 让原生控件（滚动条、输入框、下拉）跟随主题：不声明时暗色下它们仍是亮色，
+     暖纸底页面上会突兀地贴一条深色原生滚动条。 */
+  color-scheme: light;
+
   /* 主色 */
   --color-primary: #2563eb;
-  --color-primary-hover: #1d4ed8;
+  /* 文字/图标用的主色：暗色主题下必须比填充色更亮，否则小字与背景对比不足。 */
+  --color-primary-text: #2563eb;
+  /* 实心按钮与激活态底色：暗色主题下保持白字可读。 */
+  --color-primary-strong: #2563eb;
+  --color-primary-strong-hover: #1d4ed8;
   --color-primary-light: #eff6ff;
   --color-primary-ring: rgba(37, 99, 235, 0.15);
 
@@ -32,24 +47,35 @@
   /* 文字 */
   --color-text: #0f172a;
   --color-text-secondary: #475569;
-  /* 次要文字。原先是 #94a3b8，在白底上约 2.6:1，小字达不到 WCAG AA 的 4.5:1；
-     取色板里同一色相的深一档（slate-500），白底约 4.8:1。
-     暗色主题不跟随：那里 `--color-text-secondary` 已经是这个值，muted 反过来更沉。 */
-  --color-text-muted: #64748b;
+  /* 次要文字。原先是 #94a3b8（白底约 2.6:1）；再上一版取 slate-500，在白底上 4.76:1，
+     但在页面底色 #f1f5f9 上只有 4.34:1，小字仍差一点。这一档：白底 5.45:1、页面底色 4.97:1。
+     暗色主题单独给值（见下方 dark 块）。 */
+  --color-text-muted: #5b6b7f;
 
   /* 边框 */
   --color-border: #e2e8f0;
   --color-border-light: #f1f5f9;
+  /* 表单边界需要可辨认；--color-border 在白底上的对比度不足。 */
+  --color-border-input: #7c8ba1;
 
   /* 语义色 */
   --color-success: #16a34a;
   --color-success-bg: #dcfce7;
+  /* 语义色用于小字时单独给深一档的前景：徽章与提示条在各自底色上需达到 4.5:1。 */
+  --color-success-text: #15803d;
   --color-warning: #d97706;
   --color-warning-bg: #fef3c7;
+  --color-warning-text: #b45309;
   --color-error: #dc2626;
   --color-error-bg: #fef2f2;
+  --color-error-text: #b91c1c;
+  --color-danger-strong: #b91c1c;
+  --color-danger-strong-hover: #991b1b;
   --color-info: #2563eb;
   --color-info-bg: #eff6ff;
+  /* 强调色（紫）：讲座类徽章等需要与主色蓝、警示黄都区分开的场合。 */
+  --color-accent: #6745b6;
+  --color-accent-bg: #f4f0ff;
 
   /* 阴影 */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
@@ -81,7 +107,6 @@
   --text-base: 0.9375rem;
   --text-lg: 1.0625rem;
   --text-xl: 1.25rem;
-  --text-2xl: 1.5rem;
   --text-3xl: 1.875rem;
 
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans SC', sans-serif;
@@ -90,14 +115,44 @@
   /* 布局 */
   --sidebar-width: 240px;
   --navbar-height: 56px;
-  --content-max: 1280px;
+  --content-max: 1200px;
   /* 对话页的会话列宽：消息列与输入区共用同一条列宽。页头是例外 ——
      它用普通 padding-inline 贴边，不跟这条列宽对齐（见 AGENTS.md §7.3）。 */
   --chat-column: 860px;
+  /* 数字人文模块（特藏/展览/学人）的共享主题族：暖纸底 + 墨色文字 + 赭红强调。
+     三页原各自复制了一份 dh / sch / exh 前缀的等值色板，正典只留这一份，
+     页面不再自定义（暗色对应值在下方 dark 块）。 */
+  --dh-paper: #f4efe4;
+  --dh-surface: #fbf8f0;
+  --dh-surface-2: #ece3d2;
+  --dh-ink: #241f19;
+  --dh-ink-soft: #6b6153;
+  --dh-line: #d8cbb4;
+  --dh-accent: #9b2c22;
+  --dh-accent-soft: #b5483a;
+  --dh-gold: #a47b45;
+  --dh-hero: #1f2729;
+  --dh-hero-2: #2c2721;
+  --dh-field: #fffdf8;
+  /* 数字人文模块的控件圆角：比常规 --radius 更收敛。
+     定义在共享样式表而不是特藏页里 —— `GraphCanvas` 等跨组件也引用它，
+     页面级定义一旦改名，组件里会静默解析为空。 */
+  --dh-radius: 4px;
 
   /* 过渡 */
   --transition-fast: 150ms ease;
   --transition-normal: 200ms ease;
+
+  /* 层级刻度：跨组件的全局层级只许用这里的值，页内装饰性层叠（局部
+     stacking context 里的 1/5）可以用字面值。刻度关系必须保持：
+     菜单 < 页内遮罩 < 页内抽屉 < 抽屉之上的浮层 < 全局侧栏遮罩 < 全局侧栏 < 模态。 */
+  --z-menu: 30;
+  --z-backdrop: 40;
+  --z-drawer: 50;
+  --z-floating: 60;
+  --z-sidebar-overlay: 150;
+  --z-sidebar: 200;
+  --z-modal: 1000;
 
   /* 遮罩 */
   --overlay-bg: rgba(15, 23, 42, 0.45);
@@ -106,8 +161,12 @@
 /* ---- 暗色主题 ---- */
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
+
     --color-primary: #3b82f6;
-    --color-primary-hover: #60a5fa;
+    --color-primary-text: #93c5fd;
+    --color-primary-strong: #2563eb;
+    --color-primary-strong-hover: #1d4ed8;
     --color-primary-light: #1e3a5f;
     --color-primary-ring: rgba(59, 130, 246, 0.25);
 
@@ -119,15 +178,44 @@
 
     --color-text: #f1f5f9;
     --color-text-secondary: #94a3b8;
-    --color-text-muted: #64748b;
+    /* 暗色下反向取亮：#64748b 在 --color-surface 上只有约 3:1。 */
+    --color-text-muted: #94a3b8;
 
     --color-border: #334155;
     --color-border-light: #1e293b;
+    --color-border-input: #64748b;
 
+    /* 语义色在暗色下必须同时换前景：只换 -bg 会让前景沿用浅色主题的深色值，
+       在深底上只有约 3:1 —— 12–13px 的提示文字读不清（实测 SpaceView 的
+       提示条与 .badge-* 都受影响）。下面四组在各自 -bg 上都 ≥ 4.5:1。 */
+    --color-success: #4ade80;
+    --color-success-text: #4ade80;
+    --color-warning: #fbbf24;
+    --color-warning-text: #fbbf24;
+    --color-error: #f87171;
+    --color-error-text: #f87171;
+    --color-danger-strong: #b91c1c;
+    --color-danger-strong-hover: #991b1b;
+    --color-info: #93c5fd;
     --color-success-bg: #052e16;
     --color-warning-bg: #422006;
     --color-error-bg: #450a0a;
     --color-info-bg: #172554;
+    --color-accent: #c4b5fd;
+    --color-accent-bg: #2e1065;
+
+    --dh-paper: #111214;
+    --dh-surface: #191a1c;
+    --dh-surface-2: #232427;
+    --dh-ink: #f0e9dc;
+    --dh-ink-soft: #b9b0a1;
+    --dh-line: #383630;
+    --dh-accent: #c45a49;
+    --dh-accent-soft: #d06b5b;
+    --dh-gold: #c9a86a;
+    --dh-hero: #0c1113;
+    --dh-hero-2: #191714;
+    --dh-field: #202124;
 
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4);
@@ -139,8 +227,8 @@
 }
 
 /* ---- 基础 ---- */
+/* 不钉死 html 字号：rem 系 token 才能跟随浏览器的用户字号设置。 */
 html {
-  font-size: 16px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -158,7 +246,7 @@ body {
 }
 
 a {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   text-decoration: none;
 }
 
@@ -185,6 +273,24 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+/* ---- 管理端 Naive 表格外壳 ---- */
+/* Naive 表格自身无圆角，分页条也贴边：套一层带描边的圆角壳，
+   并给内部分页条留出内边距与分隔线。 */
+.table-shell {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+/* 分页条类名为 BEM 双下划线；表格自带 --bottom-bordered 底边线作分隔，不再加线。
+   Naive 自带 margin-top: 12px，会与这里的 padding 叠成偏下，清零后由对称
+   的 padding 让分页内容在条内垂直居中。 */
+.table-shell .n-data-table__pagination {
+  margin: 0;
+  padding: 12px 16px;
+}
+
 /* ---- 工具类：弹窗遮罩 ---- */
 .modal-overlay {
   position: fixed;
@@ -193,7 +299,7 @@ button:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1000;
+  z-index: var(--z-modal);
   padding: var(--space-4);
   backdrop-filter: blur(4px);
   animation: fadeIn var(--transition-fast) ease;
@@ -215,6 +321,119 @@ button:focus-visible {
   font-size: var(--text-lg);
   font-weight: 600;
   margin-bottom: var(--space-5);
+}
+
+/* ---- 数字人文弹窗主题 ----
+ * 特藏页的 ModalShell / BaseModal 会 Teleport 到 body，页面级 `.special-view`
+ * 样式覆盖不到。这里用共享 token 把暖纸主题带进弹窗。 */
+.modal-panel.dh-modal {
+  background: var(--dh-surface);
+  border: 1px solid var(--dh-line);
+  border-radius: var(--dh-radius);
+  color: var(--dh-ink);
+}
+
+.dh-modal .modal-shell-head {
+  padding: 18px 22px;
+  background: var(--dh-surface-2);
+  border-bottom: 1px solid var(--dh-line);
+}
+
+.dh-modal .modal-shell-head h3 {
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  color: var(--dh-ink);
+  letter-spacing: 0.04em;
+}
+
+.dh-modal .modal-shell-close {
+  color: var(--dh-ink-soft);
+}
+
+.dh-modal .modal-shell-close:hover {
+  background: var(--dh-field);
+  color: var(--dh-ink);
+}
+
+.dh-modal .modal-shell-body {
+  padding: 20px 22px;
+  background: var(--dh-surface);
+  scrollbar-color: var(--dh-line) transparent;
+}
+
+.dh-modal .modal-shell-body::-webkit-scrollbar-thumb {
+  background: var(--dh-line);
+}
+
+.dh-modal .modal-shell-foot {
+  border-top-color: var(--dh-line);
+  background: var(--dh-surface-2);
+}
+
+.modal-panel.dh-modal input,
+.modal-panel.dh-modal select,
+.modal-panel.dh-modal textarea {
+  padding: 8px 10px;
+  border: 1px solid var(--dh-line);
+  border-radius: var(--dh-radius);
+  background: var(--dh-field);
+  color: var(--dh-ink);
+}
+
+.modal-panel.dh-modal textarea {
+  line-height: 1.6;
+}
+
+.modal-panel.dh-modal input:focus,
+.modal-panel.dh-modal select:focus,
+.modal-panel.dh-modal textarea:focus {
+  border-color: var(--dh-accent);
+  box-shadow: 0 0 0 3px rgb(155 44 34 / 14%);
+}
+
+.modal-panel.dh-modal .resource-form label,
+.modal-panel.dh-modal .row-card label {
+  color: var(--dh-ink-soft);
+}
+
+.dh-modal .block {
+  border-bottom-color: var(--dh-line);
+}
+
+.dh-modal .row-card,
+.dh-modal .search-results {
+  background: var(--dh-field);
+  border-color: var(--dh-line);
+}
+
+.dh-modal .search-results li + li {
+  border-top-color: var(--dh-line);
+}
+
+.dh-modal .btn {
+  border-radius: var(--dh-radius);
+}
+
+.dh-modal .btn.btn-primary,
+.dh-modal .btn-dh-primary {
+  border-color: var(--dh-accent);
+  background: var(--dh-accent);
+}
+
+.dh-modal .btn.btn-primary:hover:not(:disabled),
+.dh-modal .btn-dh-primary:hover:not(:disabled) {
+  border-color: var(--dh-accent-soft);
+  background: var(--dh-accent-soft);
+}
+
+.dh-modal .btn-secondary {
+  border-color: var(--dh-line);
+  background: var(--dh-surface);
+  color: var(--dh-ink-soft);
+}
+
+.dh-modal .btn-secondary:hover:not(:disabled) {
+  background: var(--dh-surface-2);
+  color: var(--dh-ink);
 }
 
 /* 贴右满高变体（抽展）。BaseModal 的 align="right" 用它：保留抽展贴边、
@@ -243,7 +462,7 @@ button:focus-visible {
 .form-textarea {
   width: 100%;
   padding: 9px 12px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-input);
   border-radius: var(--radius-md);
   font-size: var(--text-base);
   background: var(--color-bg);
@@ -256,8 +475,15 @@ button:focus-visible {
 .form-input:focus,
 .form-select:focus,
 .form-textarea:focus {
-  border-color: var(--color-primary);
+  border-color: var(--color-primary-text);
   box-shadow: 0 0 0 3px var(--color-primary-ring);
+}
+
+/* 这组控件自带边框 + 3px 焦点环；全局 `:focus-visible` 的外描边会让焦点变成双层蓝框。 */
+.form-input:focus-visible,
+.form-select:focus-visible,
+.form-textarea:focus-visible {
+  outline: none;
 }
 
 .form-textarea {
@@ -280,7 +506,7 @@ button:focus-visible {
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
   font-weight: 500;
-  background: var(--color-primary);
+  background: var(--color-primary-strong);
   color: #fff;
   transition: all var(--transition-fast);
   white-space: nowrap;
@@ -293,7 +519,7 @@ button:focus-visible {
 
 .btn:hover:not(:disabled),
 .btn-primary:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+  background: var(--color-primary-strong-hover);
   box-shadow: var(--shadow-md);
 }
 
@@ -302,7 +528,7 @@ button:focus-visible {
 .btn.ghost {
   background: transparent;
   border: 1px solid var(--color-primary);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .btn.ghost:hover:not(:disabled) {
@@ -311,7 +537,7 @@ button:focus-visible {
 }
 
 .btn-primary {
-  background: var(--color-primary);
+  background: var(--color-primary-strong);
   color: #fff;
 }
 
@@ -327,12 +553,12 @@ button:focus-visible {
 }
 
 .btn-danger {
-  background: var(--color-error);
+  background: var(--color-danger-strong);
   color: #fff;
 }
 
 .btn-danger:hover:not(:disabled) {
-  opacity: 0.9;
+  background: var(--color-danger-strong-hover);
 }
 
 .btn-ghost {
@@ -375,6 +601,175 @@ button:focus-visible {
   gap: var(--space-3);
 }
 
+/* ---- 工具类：列表页筛选栏与概览 ---- */
+/* 活动中心与最新消息共用。两页原先各写一套描边页签、搜索框与统计行，
+   形状、内边距与激活态都不一致；这里的定义是这两类页面的唯一外观来源。 */
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+}
+
+.segmented button {
+  padding: 5px 11px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.segmented button:hover {
+  color: var(--color-text);
+}
+
+.segmented button.active {
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
+  font-weight: 600;
+}
+
+.toolbar-select,
+.search-field {
+  min-height: 32px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+}
+
+.toolbar-select {
+  padding: 0 12px;
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 180px;
+  padding: 0 12px;
+  color: var(--color-text-muted);
+}
+
+.search-field input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-xs);
+}
+
+/* 输入框自己关掉了 outline，焦点环必须由外层容器补回来。 */
+.search-field:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* 仅对读屏和键盘用户可见，不占布局。 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 跳转链接：键盘用户第一次按 Tab 时出现，跳过整排导航。 */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: var(--z-modal);
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-strong);
+  color: #fff;
+  font-size: var(--text-sm);
+  text-decoration: none;
+  transform: translateY(-200%);
+  transition: transform var(--transition-fast);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+  outline: 2px solid var(--color-text);
+  outline-offset: 2px;
+}
+
+.stat-strip {
+  display: grid;
+  /* minmax(0,1fr) 配 auto-fit 永远只排一行 —— 六个统计项在窄屏会把每项压成
+     一列窄条。给最小宽度后窄屏自动换成两行。 */
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  padding: var(--space-3) 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.stat-strip > .item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 var(--space-3);
+  text-align: center;
+}
+
+.stat-strip > .item + .item {
+  border-left: 1px solid var(--color-border-light);
+}
+
+.stat-strip .value {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-strip .value.warning {
+  color: var(--color-warning);
+}
+
+.stat-strip .label {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 560px) {
+  .stat-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: var(--space-3);
+  }
+
+  .stat-strip > .item:nth-child(odd) {
+    border-left: 0;
+  }
+}
+
 /* ---- 工具类：面板 ---- */
 /* 面板容器。此前四个视图各写一份：CommunityView / InsightsView 用
    radius-lg + space-5 + space-4 外边距，ScholarProfileView 用 radius-md +
@@ -413,17 +808,17 @@ button:focus-visible {
 
 .badge-success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 
 .badge-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 
 .badge-error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .badge-info {
@@ -465,8 +860,8 @@ button:focus-visible {
 }
 
 .tabs button.active {
-  color: var(--color-primary);
-  border-bottom-color: var(--color-primary);
+  color: var(--color-primary-text);
+  border-bottom-color: var(--color-primary-text);
   font-weight: 600;
 }
 
@@ -489,7 +884,7 @@ button:focus-visible {
   padding: 2px var(--space-3);
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: var(--text-sm);
 }
 
@@ -522,17 +917,30 @@ button:focus-visible {
 
 .notice-banner.success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 
 .notice-banner.error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .notice-close {
   color: currentColor;
   padding: 4px;
+}
+
+/* 带图标的通知正文：图标与多行文字左对齐，避免图标随文字垂直居中。 */
+.notice-banner .banner-text {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  line-height: 1.5;
+}
+
+.notice-banner .banner-text svg {
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
 /* ---- 工具类：空状态 ---- */
@@ -553,6 +961,17 @@ button:focus-visible {
 }
 
 /* ---- 动画 ---- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;
@@ -579,25 +998,128 @@ button:focus-visible {
   }
 }
 
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
+/* ---- 特藏展览封面纹样 ----
+   不依赖外部图片：既是版式装饰，也避免热链与版权问题。
+   主题只表达差异，不承担信息；标题与说明始终由真实展览数据提供。 */
+.dh-motif {
+  position: relative;
+  overflow: hidden;
+  background: #1f2729;
 }
 
-@keyframes blink {
-  0%,
-  50% {
-    opacity: 1;
-  }
-  51%,
-  100% {
-    opacity: 0;
-  }
+.dh-motif::before,
+.dh-motif::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+
+.dh-motif--sea {
+  background: linear-gradient(150deg, #102a33, #17404a 58%, #0d1c22);
+}
+.dh-motif--sea::before {
+  right: -18%;
+  bottom: -42%;
+  width: 78%;
+  height: 90%;
+  border: 1px solid rgb(196 224 226 / 22%);
+  border-radius: 50%;
+}
+.dh-motif--sea::after {
+  left: -10%;
+  bottom: -26%;
+  width: 62%;
+  height: 62%;
+  border: 1px solid rgb(196 224 226 / 14%);
+  border-radius: 50%;
+}
+
+.dh-motif--architecture {
+  background: linear-gradient(150deg, #2c211b, #4a2b21 60%, #1d1713);
+}
+.dh-motif--architecture::before {
+  right: 10%;
+  bottom: -18%;
+  width: 54%;
+  height: 74%;
+  border: 1px solid rgb(232 201 160 / 24%);
+  border-radius: 2px 2px 0 0;
+}
+.dh-motif--architecture::after {
+  right: 24%;
+  bottom: 30%;
+  width: 1px;
+  height: 46%;
+  background: rgb(232 201 160 / 20%);
+  box-shadow:
+    -46px 18px 0 rgb(232 201 160 / 16%),
+    46px 18px 0 rgb(232 201 160 / 16%);
+}
+
+.dh-motif--sound {
+  background: linear-gradient(145deg, #102b2b, #17423f 58%, #0c1e1d);
+}
+.dh-motif--sound::before {
+  left: -6%;
+  top: 22%;
+  width: 112%;
+  height: 1px;
+  background: rgb(190 226 218 / 20%);
+  box-shadow:
+    0 18px 0 rgb(190 226 218 / 14%),
+    0 36px 0 rgb(190 226 218 / 10%);
+}
+.dh-motif--sound::after {
+  right: 16%;
+  top: 18%;
+  width: 18%;
+  height: 54%;
+  border: 1px solid rgb(190 226 218 / 18%);
+  border-radius: 50%;
+}
+
+.dh-motif--heritage {
+  background: linear-gradient(150deg, #2b2419, #493a22 58%, #1b1711);
+}
+.dh-motif--heritage::before {
+  left: 12%;
+  bottom: -10%;
+  width: 74%;
+  height: 54%;
+  border: 1px solid rgb(228 205 157 / 20%);
+  border-radius: 50% 50% 0 0;
+}
+.dh-motif--heritage::after {
+  left: 28%;
+  top: 18%;
+  width: 1px;
+  height: 58%;
+  background: rgb(228 205 157 / 18%);
+  box-shadow:
+    40px 8px 0 rgb(228 205 157 / 14%),
+    80px 0 0 rgb(228 205 157 / 10%);
+}
+
+.dh-motif--mangrove {
+  background: linear-gradient(145deg, #14251b, #23402c 58%, #101c15);
+}
+.dh-motif--mangrove::before {
+  left: 8%;
+  bottom: -18%;
+  width: 84%;
+  height: 70%;
+  border: 1px solid rgb(176 205 170 / 18%);
+  border-radius: 50% 50% 0 0;
+}
+.dh-motif--mangrove::after {
+  left: 20%;
+  top: 12%;
+  width: 1px;
+  height: 62%;
+  background: rgb(176 205 170 / 16%);
+  box-shadow:
+    26px 10px 0 rgb(176 205 170 / 12%),
+    52px -4px 0 rgb(176 205 170 / 10%);
 }
 
 /* ---- 滚动条 ---- */
@@ -619,6 +1141,7 @@ button:focus-visible {
 }
 
 /* ---- 响应式断点（备忘）---- */
-/* 手机：< 768px —— 单列，侧栏收起 */
-/* 平板：768px–1024px —— 侧栏部分展开，栅格自适应 */
-/* 桌面：> 1024px —— 侧栏完整，多列 */
+/* 560 / 640：小组件换行、单列化 */
+/* 767：平板以下 */
+/* 900：两栏收窄 */
+/* 1023 / 1024：移动抽屉与常驻侧栏的分界 */

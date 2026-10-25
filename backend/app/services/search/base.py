@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from app.config import SEARCH_TIMEOUT
+from app.config import SEARCH_TIMEOUT_SECONDS
 
 
 @dataclass(slots=True)
@@ -75,7 +75,7 @@ async def request_json(
     json_body: dict[str, Any] | None = None,
     params: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
-    timeout: float = SEARCH_TIMEOUT,
+    timeout: float = SEARCH_TIMEOUT_SECONDS,
 ) -> Any:
     """发起一次搜索 / 抓取请求并解析 JSON 响应体。
 

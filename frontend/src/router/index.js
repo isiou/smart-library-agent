@@ -6,11 +6,12 @@
  * - `meta.title` 在 `afterEach` 里写进 `document.title`：这是浏览器标签页的
  *   唯一来源，路由不设标题时退回应用名。
  *
- * 页面显示用的中文名与侧栏 / 顶栏保持一致（智能对话、图书检索、特藏数字人文……），
+ * 页面显示用的中文名与侧栏 / 顶栏保持一致（智能问答、馆藏检索、特藏数字人文……），
  * 同一个页面在两处叫不同名字会让人以为进错了地方。
  */
 import { createRouter, createWebHistory } from 'vue-router'
 import { getToken, getUser } from '../utils/session'
+import { reportFatalError } from '../utils/appError'
 
 /** 无 `meta.title` 路由的兜底标题，与 index.html 里的 <title> 一致。 */
 const APP_NAME = 'AI 图书馆智能系统'
@@ -32,7 +33,7 @@ const routes = [
     path: '/chat',
     name: 'chat',
     component: () => import('../views/ChatView.vue'),
-    meta: { title: '智能对话', fullBleed: true },
+    meta: { title: '智能问答', fullBleed: true },
   },
   {
     path: '/latest-news',
@@ -56,7 +57,7 @@ const routes = [
     path: '/books',
     name: 'books',
     component: () => import('../views/BookSearchView.vue'),
-    meta: { title: '图书检索' },
+    meta: { title: '馆藏检索' },
   },
   {
     path: '/borrowing',
@@ -74,7 +75,7 @@ const routes = [
     path: '/regulations',
     name: 'regulations',
     component: () => import('../views/RegulationView.vue'),
-    meta: { title: '规章查询' },
+    meta: { title: '规章制度' },
   },
   {
     path: '/admin',
@@ -87,22 +88,33 @@ const routes = [
     path: '/community',
     name: 'community',
     component: () => import('../views/CommunityView.vue'),
-    meta: { requiresAuth: true, title: '学习社群' },
+    meta: { requiresAuth: true, title: '学习社群与兴趣图谱' },
   },
   // Tier 2.5 特藏数字人文（阅读面向所有读者，包括游客）
   // 学者档案做成独立路由而不是抽展：可以收藏、可以分享链接，
   // 也给「论文列表 + 关系 + 同机构学人」并排展示留出空间。
   {
+    path: '/special/exhibition/:id',
+    name: 'exhibition',
+    component: () => import('../views/ExhibitionView.vue'),
+    // 独立展览页与特藏展厅同属一个沉浸式模块，不套应用侧栏。
+    meta: { title: '线上策展', standalone: true },
+  },
+  {
     path: '/special/scholar/:id',
     name: 'scholar-profile',
     component: () => import('../views/ScholarProfileView.vue'),
-    meta: { title: '学者档案' },
+    // 学人档案是特藏展厅的延伸：与 `/special`、`/special/exhibition/:id`
+    // 同一套沉浸式外壳，不套应用侧栏。页内保留返回特藏与返回图书馆入口。
+    meta: { title: '学人档案', standalone: true },
   },
   {
     path: '/special',
     name: 'special',
     component: () => import('../views/SpecialCollectionView.vue'),
-    meta: { title: '特藏数字人文' },
+    // 全屏独立展厅：离开应用侧栏/顶栏，页内保留「返回图书馆」入口。
+    // 数字人文展厅的可用宽度与沉浸感是产品体验的一部分，不放在普通内容页框架里。
+    meta: { title: '特藏数字人文', standalone: true },
   },
   // Tier 2.7 馆藏管理智能体（管理员）
   {
@@ -116,7 +128,7 @@ const routes = [
     path: '/space',
     name: 'space',
     component: () => import('../views/SpaceView.vue'),
-    meta: { requiresAuth: true, title: '空间使用' },
+    meta: { requiresAuth: true, title: '空间使用分析' },
   },
   // 活动中心（学生可读、管理员可改，所以不加 requiresAdmin）
   {
@@ -136,6 +148,11 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition) return savedPosition
+    if (to.hash) return { el: to.hash, behavior: 'smooth' }
+    return { top: 0 }
+  },
 })
 
 router.beforeEach((to, from, next) => {
@@ -143,9 +160,18 @@ router.beforeEach((to, from, next) => {
   const user = getUser()
 
   if (to.meta.requiresAuth && !isAuthenticated) {
-    return next('/chat?login=1')
+    // 记住用户原本要去的页面；登录成功后回到那里，而不是永远落在对话页。
+    const query = { login: '1' }
+    if (to.path !== '/chat') query.redirect = to.fullPath
+    return next({ path: '/chat', query })
   }
   if (to.meta.requiresAdmin && user?.role !== 'admin') {
+    // 静默弹回会让用户以为点错了：留一条一次性提示，ChatView 挂载时读取并清除。
+    try {
+      sessionStorage.setItem('admin_denied_notice', '1')
+    } catch {
+      // sessionStorage 不可用时退回旧行为（静默弹回）
+    }
     return next('/chat')
   }
   next()
@@ -153,6 +179,17 @@ router.beforeEach((to, from, next) => {
 
 router.afterEach((to) => {
   document.title = typeof to.meta.title === 'string' && to.meta.title ? to.meta.title : APP_NAME
+})
+
+router.onError((error) => {
+  console.error('Router error:', error)
+  // 发版后旧页面继续按旧 chunk 地址取模块会 404；给用户一个可重试的兜底页，
+  // 而不是点了导航毫无反应。
+  if (
+    /dynamically imported module|Loading chunk|Importing a module script failed/i.test(String(error?.message))
+  ) {
+    reportFatalError('页面资源已更新或加载失败，请刷新后重试。')
+  }
 })
 
 export default router

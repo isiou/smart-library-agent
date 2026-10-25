@@ -31,21 +31,28 @@ function externalHttpUrl(value) {
   }
 }
 
+let loadSeq = 0
+
 async function loadSource() {
+  const ticket = ++loadSeq
   loading.value = true
   error.value = ''
   entry.value = null
   try {
     const { collection, id } = route.params
-    if (collection === 'knowledge_entries') entry.value = await knowledgeApi.getEntry(id)
-    else if (collection === 'regulations') entry.value = await regulationApi.getRegulation(id)
-    else if (collection === 'special_collections') entry.value = await specialApi.getItem(id)
-    else if (collection === 'latest_news') entry.value = await latestNewsApi.getLatestNews(id)
+    let data = null
+    if (collection === 'knowledge_entries') data = await knowledgeApi.getEntry(id)
+    else if (collection === 'regulations') data = await regulationApi.getRegulation(id)
+    else if (collection === 'special_collections') data = await specialApi.getItem(id)
+    else if (collection === 'latest_news') data = await latestNewsApi.getLatestNews(id)
     else error.value = '不支持的来源类型'
+    if (ticket === loadSeq) entry.value = data
   } catch (e) {
-    error.value = e.response?.status === 404 ? '这条来源不存在或已被移除' : '来源详情加载失败，请稍后重试'
+    if (ticket === loadSeq) {
+      error.value = e.response?.status === 404 ? '这条来源不存在或已被移除' : '来源详情加载失败，请稍后重试'
+    }
   } finally {
-    loading.value = false
+    if (ticket === loadSeq) loading.value = false
   }
 }
 
@@ -65,7 +72,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
         <AppIcon name="arrow-left" :size="17" />
         返回对话
       </button>
-      <span>引用来源详情</span>
+      <span>来源详情</span>
     </header>
 
     <section class="source-card">
@@ -87,7 +94,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
           <span v-if="entry.creator">{{ entry.creator }}</span>
         </div>
         <div class="source-content">
-          <MarkdownContent :text="entry.content || entry.description || '该来源暂无可展示的正文。'" />
+          <MarkdownContent :text="entry.content || entry.description || '该来源暂无可展示的正文'" />
         </div>
         <a
           v-if="externalHttpUrl(entry.source_url)"
@@ -131,8 +138,8 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   cursor: pointer;
 }
 .back-button:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  border-color: var(--color-primary-text);
+  color: var(--color-primary-text);
 }
 .source-card {
   max-width: 960px;
@@ -145,7 +152,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   box-shadow: var(--shadow-sm);
 }
 .source-kicker {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: var(--text-sm);
   font-weight: 600;
 }
@@ -188,7 +195,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   align-items: center;
   gap: 6px;
   margin-top: 24px;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: var(--text-sm);
 }
 @media (max-width: 640px) {

@@ -6,6 +6,7 @@
 这些都是纯函数测试：不触网、不调模型、不写库，因此可以随测试套件离线运行。
 """
 
+from collections import Counter
 from datetime import UTC, datetime
 
 import pytest
@@ -218,6 +219,12 @@ class TestPeerMatching:
         other = _profile(2, tags=["园艺"])
         assert igs.match_peers(me, [me, other]) == []
 
+    def test_profile_without_interests_gets_no_matches(self):
+        """空画像的向量来自空文本，不能据此给出高相似度推荐。"""
+        me = _profile(1, tags=[], vector=[1.0, 0.0])
+        other = _profile(2, tags=["科幻"], vector=[1.0, 0.0])
+        assert igs.match_peers(me, [other]) == []
+
 
 class TestCommunities:
     def test_singleton_theme_is_not_a_community(self):
@@ -279,6 +286,72 @@ class TestGraph:
         readers = [n for n in graph["nodes"] if n["kind"] == "reader"]
         assert readers[0]["community"] == "科幻"
 
+    def test_interest_edges_only_reference_rendered_themes(self):
+        """主题节点只画前 N 个，兴趣边也必须只指向这些节点。
+
+        回归绊线：旧实现给全部主题都加边，而节点只保留前 24 个，
+        其余边全都指向不存在的节点，前端静默丢弃 —— 图看着正常，实际少了关系。
+        """
+        total = igs.MAX_THEME_NODES + 6
+        profiles = [_profile(i, tags=[f"主题{i}"]) for i in range(1, total + 1)]
+        graph = igs.build_graph(profiles, [])
+        theme_ids = {n["id"] for n in graph["nodes"] if n["kind"] == "theme"}
+        assert len(theme_ids) == igs.MAX_THEME_NODES
+        interest = [e for e in graph["edges"] if e["kind"] == "interest"]
+        assert interest, "长尾剪枝不能把兴趣边全删掉"
+        assert all(e["target"] in theme_ids for e in interest)
+
+    def test_peer_edges_respect_degree_cap(self):
+        """同好边必须限流：读者两两相似时不能退化成完全图。"""
+        profiles = [_profile(i, vector=[1.0, 0.0]) for i in range(1, 9)]
+        graph = igs.build_graph(profiles, [])
+        peer = [e for e in graph["edges"] if e["kind"] == "peer"]
+        assert peer, "完全相同的画像至少应保留一条同好边"
+        degrees = Counter()
+        for edge in peer:
+            degrees[edge["source"]] += 1
+            degrees[edge["target"]] += 1
+        assert max(degrees.values()) <= igs.PEER_TOP_K
+        assert len(peer) <= len(profiles) * igs.PEER_TOP_K // 2
+
+
+class TestSnapshotCache:
+    async def test_snapshot_reuses_profiles_until_forced(self, monkeypatch):
+        calls = []
+
+        async def fake_build(session):
+            calls.append(session)
+            return [_profile(1, tags=["科幻"]), _profile(2, tags=["科幻"])]
+
+        monkeypatch.setattr(igs, "build_profiles", fake_build)
+        first = await igs.load_snapshot(object())
+        second = await igs.load_snapshot(object())
+        assert first[0] is second[0]
+        assert len(calls) == 1, "TTL 内的第二次请求不应重新构建画像"
+
+        await igs.load_snapshot(object(), force=True)
+        assert len(calls) == 2, "显式重新聚类必须绕过快照"
+
+    async def test_graph_cache_reuses_build_until_snapshot_changes(self, monkeypatch):
+        builds = []
+
+        async def fake_build(session):
+            return [_profile(1, tags=["科幻"]), _profile(2, tags=["科幻"])]
+
+        def fake_graph(profiles, communities):
+            builds.append(profiles)
+            return {"nodes": [], "edges": [], "communities": []}
+
+        monkeypatch.setattr(igs, "build_profiles", fake_build)
+        monkeypatch.setattr(igs, "build_graph", fake_graph)
+        await igs.load_graph_snapshot(object())
+        await igs.load_graph_snapshot(object())
+        assert len(builds) == 1, "同一快照不应重复计算 O(n²) 图谱"
+
+        await igs.load_snapshot(object(), force=True)
+        await igs.load_graph_snapshot(object())
+        assert len(builds) == 2, "快照更新后图谱必须重算"
+
 
 class TestProfileText:
     def test_profile_text_labels_sections(self):
@@ -314,16 +387,17 @@ class TestProfileText:
 
 class TestPromotionPrompts:
     def test_all_kinds_have_prompts(self):
-        from app.services.promotion_service import _PROMPTS, KINDS
+        from app.prompts.promotion_prompt import PROMPTS
+        from app.services.promotion_service import KINDS
 
-        assert set(KINDS) == set(_PROMPTS), "every kind needs a prompt"
+        assert set(KINDS) == set(PROMPTS), "every kind needs a prompt"
 
     def test_prompts_forbid_fabrication(self):
         """提示词必须明确禁止编造书目信息——这是区别于"直接问大模型"的地方。"""
-        from app.services.promotion_service import _SYSTEM
+        from app.prompts.promotion_prompt import SYSTEM
 
-        assert "不要编造" in _SYSTEM or "不得编造" in _SYSTEM
-        assert "只使用提供的馆藏信息" in _SYSTEM
+        assert "不要编造" in SYSTEM or "不得编造" in SYSTEM
+        assert "只使用提供的馆藏信息" in SYSTEM
 
     def test_unfound_book_block_warns(self):
         from app.services.promotion_service import _render_book_block

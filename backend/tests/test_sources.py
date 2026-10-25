@@ -196,6 +196,44 @@ class TestToolPublishesSources:
         assert len(collector) == 0
 
 
+class TestSpecialCollectionCitationNumbering:
+    """特藏工具也要把全局编号写回给模型的文本。
+
+    编号只存在于来源面板与正文角标之间：工具不回写，模型就无号可标。
+    """
+
+    @pytest.mark.asyncio
+    async def test_tool_output_carries_global_index(self, monkeypatch, graph_corpus):
+        from app.services import special_collection_service as scs
+        from app.tools import special_collection
+
+        active_id = graph_corpus["item_ids"][0]
+        monkeypatch.setattr(
+            scs,
+            "retrieve_special",
+            lambda *args, **kwargs: [
+                {
+                    "item_id": str(active_id),
+                    "title": "闽南地方文献",
+                    "collection_type": "minnan",
+                    "snippet": "摘要",
+                    "score": 0.9,
+                }
+            ],
+        )
+
+        collector = SourcesCollector()
+        collector.add([{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}])
+        token = current_sources.set(collector)
+        try:
+            output = await special_collection.special_collection_search.ainvoke({"query": "闽南"})
+        finally:
+            current_sources.reset(token)
+
+        assert "[参考 2]" in output, "编号必须接着本轮已有来源排，不能从 1 重新开始"
+        assert [item["index"] for item in collector.items] == [1, 2]
+
+
 class TestRagServiceSourceMapping:
     """ChromaDB 的 metadata 到引用载荷的映射。
 
@@ -595,3 +633,132 @@ class TestSessionIdHardening:
         assert _checkpoint_thread_id("abc12345-xyz", FakeUser()) == "user:7:abc12345-xyz"
         # 两个命名空间在同一个裸 id 上也不可能相撞。
         assert _checkpoint_thread_id("x", None) != _checkpoint_thread_id("x", FakeUser())
+
+
+class TestGlobalCitationNumbering:
+    """一轮里多次检索的编号必须连续，且工具要把局部编号改写成全局编号。
+
+    每次 `search_knowledge_base` 的上下文都从 `[参考 1]` 开始，而前端按收集器
+    分配的全局编号渲染角标。不改写时，第二次检索的 `[参考 1]` 会指向第一次的
+    来源 —— 模型照着写下的角标因此是错的，而且不会报错。
+    """
+
+    def test_collector_returns_global_indices_and_reuses_deduped_entries(self):
+        from app.utils.context import SourcesCollector
+
+        collector = SourcesCollector()
+        first = {
+            "collection": "knowledge_entries",
+            "entry_id": 1,
+            "title": "借阅规则",
+            "source": "pdf",
+            "category": "规则",
+        }
+        second = {
+            "collection": "regulations",
+            "entry_id": 2,
+            "title": "开放时间",
+            "source": "manual",
+            "category": "规章",
+        }
+
+        assert collector.add([first]) == [1]
+        # 重复来源复用原编号，新来源接着往后排
+        assert collector.add([first, second]) == [1, 2]
+        assert [item["index"] for item in collector.items] == [1, 2]
+
+    def test_tool_rewrites_local_indices_to_global(self, monkeypatch):
+        from app.services.rag_service import RAGService
+        from app.tools.knowledge_search import search_knowledge_base
+        from app.utils import context as ctx
+
+        calls = {"n": 0}
+
+        def fake_retrieve_multi(query, collections, top_k=None):
+            calls["n"] += 1
+            return {
+                "context": f"[参考 1] (相关度: 0.90)\n第 {calls['n']} 次检索的内容",
+                "sources": [
+                    {
+                        "index": 1,
+                        "collection": "knowledge_entries",
+                        "entry_id": calls["n"],
+                        "title": f"条目 {calls['n']}",
+                        "source": "pdf",
+                        "category": "规则",
+                        "score": 0.9,
+                    }
+                ],
+            }
+
+        monkeypatch.setattr(RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi))
+
+        collector = ctx.SourcesCollector()
+        token = ctx.current_sources.set(collector)
+        try:
+            first = asyncio.run(search_knowledge_base.ainvoke({"query": "借阅规则"}))
+            second = asyncio.run(search_knowledge_base.ainvoke({"query": "开放时间"}))
+        finally:
+            ctx.current_sources.reset(token)
+
+        assert "[参考 1]" in first
+        # 第二次检索的局部编号 1 必须变成全局编号 2
+        assert "[参考 2]" in second
+        assert "[参考 1]" not in second
+        assert [item["index"] for item in collector.items] == [1, 2]
+
+    def test_tool_renumbers_overlapping_local_indices_in_one_pass(self, monkeypatch):
+        """局部编号撞上已有全局编号时，不能发生级联改写。"""
+        from app.services.rag_service import RAGService
+        from app.tools.knowledge_search import search_knowledge_base
+        from app.utils import context as ctx
+
+        collector = ctx.SourcesCollector()
+        collector.add(
+            [
+                {
+                    "collection": "knowledge_entries",
+                    "entry_id": 1,
+                    "title": "已有 1",
+                    "source": "pdf",
+                    "category": "规则",
+                },
+                {
+                    "collection": "knowledge_entries",
+                    "entry_id": 2,
+                    "title": "已有 2",
+                    "source": "pdf",
+                    "category": "规则",
+                },
+            ]
+        )
+
+        def fake_retrieve_multi(query, collections, top_k=None):
+            return {
+                "context": "[参考 1] A\n[参考 2] B\n[参考 3] C",
+                "sources": [
+                    {
+                        "index": local,
+                        "collection": "knowledge_entries",
+                        "entry_id": 10 + local,
+                        "title": f"新条目 {local}",
+                        "source": "pdf",
+                        "category": "规则",
+                        "score": 0.9,
+                    }
+                    for local in (1, 2, 3)
+                ],
+            }
+
+        monkeypatch.setattr(RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi))
+        token = ctx.current_sources.set(collector)
+        try:
+            output = asyncio.run(search_knowledge_base.ainvoke({"query": "规则"}))
+        finally:
+            ctx.current_sources.reset(token)
+
+        assert "[参考 3] A" in output
+        assert "[参考 4] B" in output
+        assert "[参考 5] C" in output
+        assert "[参考 1]" not in output
+        assert "[参考 2]" not in output

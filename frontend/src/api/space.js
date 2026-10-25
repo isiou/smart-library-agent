@@ -1,7 +1,7 @@
 /** 空间使用分析前端 API：座位、研讨室、门禁与入馆的聚合快照。 */
 import client from './client'
 
-// 空间维度（大赛四大维度之一）
+// 空间使用分析（大赛四大维度之一）
 // 所有端点都是历史快照的聚合结果，不是实时空位。
 
 export async function getSpaceOverview() {

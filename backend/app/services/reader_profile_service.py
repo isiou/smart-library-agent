@@ -370,11 +370,7 @@ async def build_reader_facts(session: AsyncSession, user: User) -> dict:
             "accepted": rec_accepted,
             "acceptance_rate": round(rec_accepted / rec_total, 4) if rec_total else 0.0,
         },
-        "scope_note": (
-            "本画像仅基于该读者本人的借阅、偏好与推荐反馈。"
-            "馆藏开放数据中的读者标识是匿名化占位值，无法与账号关联，"
-            "因此不包含任何到馆、座位或研讨室数据。"
-        ),
+        "scope_note": ("画像仅基于本人借阅、偏好与推荐反馈，不包含任何到馆、座位或研讨室数据。"),
         # 这里不要放时间戳：`analysis_service.fingerprint` 会对整个 payload
         # 取哈希，任何易变字段都会让缓存键每次都变，于是每个请求都白付一次 LLM 往返。
         # 生成时间记在 AiAnalysis 行上。

@@ -13,11 +13,13 @@
  */
 import { computed, onBeforeUnmount, ref } from 'vue'
 
+/** 取浏览器实现的语音识别构造器；不支持时返回 null（入口据此隐藏）。 */
 function getSpeechRecognition() {
   if (typeof window === 'undefined') return null
   return window.SpeechRecognition || window.webkitSpeechRecognition || null
 }
 
+/** 语音输入与播报：能力检测 + 识别回调 + 卸载时释放，全部在客户端完成。 */
 export function useSpeech() {
   const asrSupported = computed(() => !!getSpeechRecognition())
   const ttsSupported = computed(() => typeof window !== 'undefined' && 'speechSynthesis' in window)

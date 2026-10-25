@@ -129,7 +129,7 @@ EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3")
 EMBEDDING_TIMEOUT_SECONDS = _env_num("EMBEDDING_TIMEOUT_SECONDS", int, "120", minimum=1, maximum=600)
 
 # 对话模型名。LLM_PROVIDER=ollama 时按 Ollama tag 解释。
-CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.5:4b")
+OLLAMA_CHAT_MODEL = os.getenv("OLLAMA_CHAT_MODEL", "qwen3.5:4b")
 LLM_TEMPERATURE = _env_num("LLM_TEMPERATURE", float, "0.7", minimum=0.0, maximum=2.0)
 
 # DeepSeek（在线对话 API）
@@ -148,7 +148,7 @@ DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
 DEEPSEEK_THINKING = _env_str("DEEPSEEK_THINKING", "disabled", allowed=("enabled", "disabled"))
 
 DEEPSEEK_MAX_INPUT_CHARS = _env_num("DEEPSEEK_MAX_INPUT_CHARS", int, "100000", minimum=1000)
-MAX_LLM_INPUT_CHARS = _env_num("MAX_LLM_INPUT_CHARS", int, "6000", minimum=500)
+OLLAMA_MAX_INPUT_CHARS = _env_num("OLLAMA_MAX_INPUT_CHARS", int, "6000", minimum=500)
 
 # 文档处理（统一流水线）
 
@@ -157,7 +157,7 @@ MAX_LLM_INPUT_CHARS = _env_num("MAX_LLM_INPUT_CHARS", int, "6000", minimum=500)
 # 想改用本地模型就设 REFINE_PROVIDER=ollama。
 REFINE_PROVIDER = _env_str("REFINE_PROVIDER", "deepseek", allowed=("deepseek", "ollama"))
 
-DOC_LARGE_THRESHOLD_CHARS = 60000  # 本地模型直接拒收的上限（截断上限另见 MAX_LLM_INPUT_CHARS）
+DOC_LARGE_THRESHOLD_CHARS = 60000  # 本地模型直接拒收的上限（截断上限另见 OLLAMA_MAX_INPUT_CHARS）
 
 # knowledge_entries 的向量化版本：0 = 旧的分块向量（一条内容多个向量），
 # 1 = 现在的单向量方案。分块索引仍以 "0" 写入 Chroma 元数据。
@@ -229,11 +229,11 @@ else:
 # 重排模型从磁盘/HuggingFace 加载。两个上界保证冷启动、缓慢或损坏的下载
 # 不会拖住用户请求：
 #   RERANKER_WAIT_SECONDS   —— 一次检索最多等正在进行的加载多久
-#   RERANKER_RETRY_COOLDOWN —— 两次加载尝试之间的最小间隔，让失败的下载
+#   RERANKER_RETRY_COOLDOWN_SECONDS —— 两次加载尝试之间的最小间隔，让失败的下载
 #                              偶尔重试，而不是每次请求都重试
 # 模型未就绪期间，重排降级为简单按分数排序。
 RERANKER_WAIT_SECONDS = _env_num("RERANKER_WAIT_SECONDS", float, "10.0", minimum=0.0)
-RERANKER_RETRY_COOLDOWN = _env_num("RERANKER_RETRY_COOLDOWN", float, "300.0", minimum=0.0)
+RERANKER_RETRY_COOLDOWN_SECONDS = _env_num("RERANKER_RETRY_COOLDOWN_SECONDS", float, "300.0", minimum=0.0)
 
 # RAG（检索增强生成）
 
@@ -275,8 +275,20 @@ RAG_RERANK_MAX_CANDIDATES = _env_num("RAG_RERANK_MAX_CANDIDATES", int, "8", mini
 # "db"     —— 查本地 SQLite 库（默认）
 # "online" —— 查 OPAC 目录 API
 BOOK_DATA_SOURCE = _env_str("BOOK_DATA_SOURCE", "db", allowed=("db", "online"))
-CATALOG_API_BASE = os.getenv("CATALOG_API_BASE", "http://catalog.xujc.com")
-CATALOG_TIMEOUT = _env_num("CATALOG_TIMEOUT", float, "15.0", minimum=1.0)
+OPAC_BASE_URL = os.getenv("OPAC_BASE_URL", "http://catalog.xujc.com")
+OPAC_TIMEOUT_SECONDS = _env_num("OPAC_TIMEOUT_SECONDS", float, "15.0", minimum=1.0)
+
+# 图书馆官网热门/推荐快照。同步抓取 OPAC 热门榜与 library.xujc.com 的七个书单栏目，
+# 启动后立即同步一次，之后按间隔刷新；失败保留上一份快照。
+CATALOG_HIGHLIGHTS_SYNC_ENABLED = os.getenv("CATALOG_HIGHLIGHTS_SYNC_ENABLED", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS = _env_num(
+    "CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS", float, "6.0", minimum=0.5
+)
 
 # 联网搜索
 # 可插拔的搜索后端，不需要容器。
@@ -290,7 +302,7 @@ SEARCH_PROVIDER = _env_str(
     "bocha",
     allowed=("bocha", "baidu", "searxng", "deepseek", "none", "off", "disabled"),
 )
-SEARCH_TIMEOUT = _env_num("SEARCH_TIMEOUT", float, "10.0", minimum=1.0)
+SEARCH_TIMEOUT_SECONDS = _env_num("SEARCH_TIMEOUT_SECONDS", float, "10.0", minimum=1.0)
 
 BOCHA_API_KEY = os.getenv("BOCHA_API_KEY", "").strip()
 BOCHA_BASE_URL = os.getenv("BOCHA_BASE_URL", "https://api.bochaai.com")
@@ -317,8 +329,8 @@ DEEPSEEK_SEARCH_NEED_CONTENT = os.getenv("DEEPSEEK_SEARCH_NEED_CONTENT", "0").st
     "on",
 )
 # 每条 Search 结果注入模型的正文上限（仅 need_content=1 时生效）。
-DEEPSEEK_SEARCH_CONTENT_CHARS = _env_num(
-    "DEEPSEEK_SEARCH_CONTENT_CHARS", int, "1200", minimum=200, maximum=8000
+DEEPSEEK_SEARCH_CONTENT_MAX_CHARS = _env_num(
+    "DEEPSEEK_SEARCH_CONTENT_MAX_CHARS", int, "1200", minimum=200, maximum=8000
 )
 
 # DeepSeek Fetch：把单个网页抓成 Markdown，供 fetch_web_page 工具使用。
@@ -328,19 +340,19 @@ DEEPSEEK_FETCH_ENABLED = os.getenv("DEEPSEEK_FETCH_ENABLED", "1").strip().lower(
     "no",
     "off",
 )
-DEEPSEEK_FETCH_TIMEOUT = _env_num("DEEPSEEK_FETCH_TIMEOUT", float, "20.0", minimum=1.0)
+DEEPSEEK_FETCH_TIMEOUT_SECONDS = _env_num("DEEPSEEK_FETCH_TIMEOUT_SECONDS", float, "20.0", minimum=1.0)
 DEEPSEEK_FETCH_MAX_CHARS = _env_num("DEEPSEEK_FETCH_MAX_CHARS", int, "6000", minimum=500, maximum=50000)
 
 # 微信公众号同步（活动中心）
 #
-#   "api"  —— 微信官方 API，需已认证服务号 + WECHAT_APPID / WECHAT_SECRET
+#   "api"  —— 微信官方 API，需已认证服务号 + WECHAT_APP_ID / WECHAT_APP_SECRET
 #   "none" —— 默认。自动同步关闭，但活动中心的「批量导入链接」照样可用（零凭据）
 #
 # 默认取 none 而不是 api：没有凭据时选 api 只会得到一条必然失败的路径，
 # 而 none 会给出可操作的提示（去配凭据，或用批量粘贴）。
 WECHAT_SYNC_PROVIDER = _env_str("WECHAT_SYNC_PROVIDER", "none", allowed=("api", "none", "off", "disabled"))
-WECHAT_APPID = os.getenv("WECHAT_APPID", "").strip()
-WECHAT_SECRET = os.getenv("WECHAT_SECRET", "").strip()
+WECHAT_APP_ID = os.getenv("WECHAT_APP_ID", "").strip()
+WECHAT_APP_SECRET = os.getenv("WECHAT_APP_SECRET", "").strip()
 
 # 认证（JWT）
 ALGORITHM = "HS256"

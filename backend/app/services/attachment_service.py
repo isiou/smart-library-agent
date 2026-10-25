@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 # 注入模型的正文字符上限。超出部分截断 —— 附件是补充材料，不该挤掉对话与检索结果。
 MAX_ATTACHMENT_CHARS = 20000
+# DOCX 解压后的正文 XML 上限。压缩包可以把几 MB 展开成几 GB（zip bomb）。
+_MAX_DOCX_XML_BYTES = 20 * 1024 * 1024
 # 同时保留的附件数量上限（超出时淘汰最旧的）。
 MAX_ATTACHMENTS = 32
 # 附件存活时间（秒）。超过后即便没被淘汰也不再可用。
@@ -65,12 +67,24 @@ def _decode_text(data: bytes) -> str:
 
 
 def _extract_docx(data: bytes) -> str:
-    """从 `.docx` 取正文文字（只读 `word/document.xml`）。"""
+    """从 `.docx` 取正文文字（只读 `word/document.xml`）。
+
+    解压后按上限读取：压缩包能把 10 MB 展开成几 GB（zip bomb），而附件对游客开放。
+    `ZipInfo.file_size` 只是中央目录里的声明值，真正的边界是带上限的 `read()`。
+    """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            xml = archive.read("word/document.xml").decode("utf-8", "replace")
+            info = archive.getinfo("word/document.xml")
+            if info.file_size > _MAX_DOCX_XML_BYTES:
+                raise ValueError("这个 .docx 的正文过大，无法解析")
+            with archive.open(info) as handle:
+                raw = handle.read(_MAX_DOCX_XML_BYTES + 1)
     except (KeyError, zipfile.BadZipFile) as exc:
         raise ValueError("这个 .docx 文件无法解析，可能已损坏或不是 Word 文档") from exc
+
+    if len(raw) > _MAX_DOCX_XML_BYTES:
+        raise ValueError("这个 .docx 的正文过大，无法解析")
+    xml = raw.decode("utf-8", "replace")
 
     # `</w:p>` 是段落边界，先换成换行，再去掉所有标签留下文本节点。
     xml = re.sub(r"</w:p\s*>", "\n", xml)
@@ -122,13 +136,18 @@ def _sweep() -> None:
         _STORE.pop(oldest, None)
 
 
-def put(filename: str, text: str) -> dict:
-    """存入抽取好的文本，返回可回传给前端的摘要。"""
+def put(filename: str, text: str, *, owner: str) -> dict:
+    """存入抽取好的文本，返回可回传给前端的摘要。
+
+    `owner` 是归属键（`user:<id>` 或 `guest:<session_id>`），发送时必须一致。
+    附件暂存在进程内存里，没有它就无法阻止同一浏览器换号后读取上一位用户的文件。
+    """
     _sweep()
     attachment_id = uuid.uuid4().hex
     _STORE[attachment_id] = {
         "name": Path(filename or "附件").name[:120],
         "text": text,
+        "owner": owner,
         "created_at": time.time(),
     }
     return {
@@ -139,12 +158,12 @@ def put(filename: str, text: str) -> dict:
     }
 
 
-def get(attachment_id: str | None) -> dict | None:
-    """按 id 取出附件；不存在或已过期返回 None。"""
+def get(attachment_id: str | None, *, owner: str) -> dict | None:
+    """按 id 与归属取出附件；不存在、已过期或归属不符返回 None。"""
     if not attachment_id:
         return None
     entry = _STORE.get(attachment_id)
-    if entry is None:
+    if entry is None or entry.get("owner") != owner:
         return None
     if time.time() - entry["created_at"] > ATTACHMENT_TTL_SECONDS:
         _STORE.pop(attachment_id, None)

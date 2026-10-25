@@ -4,9 +4,15 @@ import { useBorrowingStore } from '../stores/borrowing'
 import AiInsightPanel from '../components/common/AiInsightPanel.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import { borrowStatusMeta } from '../utils/displayLabels'
+import { displayBorrowStatus } from '../utils/borrowing'
 import { formatDate } from '../utils/format'
 
 const store = useBorrowingStore()
+
+/** 展示用状态：后端不翻转 `overdue`，按本地日历日判断，规则见 `utils/borrowing.js`。 */
+function displayStatus(rec) {
+  return displayBorrowStatus(rec)
+}
 
 onMounted(() => {
   store.fetchRecords()
@@ -15,10 +21,22 @@ onMounted(() => {
 
 <template>
   <div class="borrowing-page">
-    <!-- 阅读画像放在列表之前：先给解读，再看明细 -->
-    <AiInsightPanel scope="reader" hint="点右上角按钮，让 AI 根据你的借阅与偏好写一份阅读画像与建议。" />
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">个人数据</p>
+        <h1>借阅记录</h1>
+        <p class="sub">查看借阅中、逾期与已归还记录</p>
+      </div>
+    </header>
 
-    <div v-if="store.loading" class="status-msg">加载中...</div>
+    <!-- 阅读画像放在列表之前：先给解读，再看明细。没有借阅记录时不邀请生成。 -->
+    <AiInsightPanel
+      v-if="store.records.length"
+      scope="reader"
+      hint="点击「生成解读」，根据借阅记录生成阅读分析"
+    />
+
+    <div v-if="store.loading" class="status-msg">加载中…</div>
 
     <div v-else-if="store.error" class="status-msg error">
       {{ store.error }}
@@ -43,13 +61,13 @@ onMounted(() => {
         <span class="col-book">{{ rec.book_title }}</span>
         <span class="col-author">{{ rec.book_author || '—' }}</span>
         <span class="col-date col-borrowed">{{ formatDate(rec.borrowed_at) }}</span>
-        <span class="col-date" :class="{ overdue: rec.status === 'overdue' }">
+        <span class="col-date" :class="{ overdue: displayStatus(rec) === 'overdue' }">
           {{ formatDate(rec.due_date) }}
         </span>
         <span class="col-date col-returned">{{ formatDate(rec.returned_at) }}</span>
         <span class="col-status">
-          <span class="badge" :class="borrowStatusMeta(rec.status).badge">
-            {{ borrowStatusMeta(rec.status).label }}
+          <span class="badge" :class="borrowStatusMeta(displayStatus(rec)).badge">
+            {{ borrowStatusMeta(displayStatus(rec)).label }}
           </span>
         </span>
       </div>
@@ -58,6 +76,38 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.borrowing-page {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.page-head h1 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-xl);
+}
+.eyebrow {
+  margin: 0 0 var(--space-1);
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.sub {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
 .borrowing-page > .ai-panel {
   margin-bottom: var(--space-4);
 }

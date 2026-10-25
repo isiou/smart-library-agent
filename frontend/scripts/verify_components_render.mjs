@@ -61,7 +61,7 @@ const server = await createServer({
 
 let failed = 0
 
-async function render(label, modulePath, props, expect, setup, forbid = []) {
+async function render(label, modulePath, props, expect, setup, forbid = [], counts = []) {
   const errors = []
   const origError = console.error
   const origWarn = console.warn
@@ -106,13 +106,18 @@ async function render(label, modulePath, props, expect, setup, forbid = []) {
   const vueErrors = errors.filter((e) => /Unhandled error|Cannot read|is not a function|undefined/.test(e))
   const missing = expect.filter((probe) => !html.includes(probe))
   const present = forbid.filter((probe) => html.includes(probe))
+  const countOf = (probe) => html.split(probe).length - 1
+  const wrongCounts = counts.filter(({ probe, count }) => countOf(probe) !== count)
 
-  if (vueErrors.length || missing.length || present.length) {
+  if (vueErrors.length || missing.length || present.length || wrongCounts.length) {
     failed += 1
     console.log(`  FAIL ${label}（${name}）`)
     for (const e of vueErrors) console.log(`       ${e.slice(0, 160)}`)
     for (const m of missing) console.log(`       缺少预期内容: ${m}`)
     for (const p of present) console.log(`       不应出现的内容: ${p}`)
+    for (const { probe, count } of wrongCounts) {
+      console.log(`       数量不符: ${probe}（期望 ${count}，实际 ${countOf(probe)}）`)
+    }
     return
   }
 
@@ -149,7 +154,7 @@ await render('图谱：有数据', '/src/components/special/GraphCanvas.vue', { 
   'graph-shell',
   'class="canvas"',
   'graph-toolbar',
-  '怎么用',
+  '操作说明',
 ])
 
 await render(
@@ -164,6 +169,75 @@ await render(
   '/src/components/special/GraphCanvas.vue',
   { nodes, edges, focusNodeId: 'person:甲' },
   ['graph-shell', 'class="canvas"'],
+)
+
+// 对话正文的引用角标：`[参考 N]` 必须变成回指来源面板的上标。
+await render(
+  '对话正文：引用角标',
+  '/src/components/chat/MarkdownContent.vue',
+  { text: '开放时间 07:00–23:00 [参考 1][参考 2]', citations: true },
+  ['md-cite', 'href="#src-1"', 'href="#src-2"'],
+)
+
+// 回归绊线：模型把角标写成 Markdown 链接文字（`[参考 3](URL)`）时，
+// markdown-it 会把它渲染成普通锚文本，正文里就看不到角标了。
+await render(
+  '对话正文：链接化的角标',
+  '/src/components/chat/MarkdownContent.vue',
+  { text: '[参考 3](https://library.xujc.com/a/page.htm)', citations: true },
+  ['md-cite', 'href="#src-3"'],
+  null,
+  ['library.xujc.com'],
+)
+
+// 回归绊线：ModalShell 自己渲染固定头部，若仍让 BaseModal 渲染默认头部，
+// 标题与关闭按钮会各出现两次（管理端编辑图书 / 用户、活动详情都出现过）。
+await render(
+  '弹窗外壳：标题与关闭按钮只出现一次',
+  '/src/components/common/ModalShell.vue',
+  { show: true, title: '弹窗标题回归测试' },
+  ['modal-shell-head', 'modal-shell-close'],
+  null,
+  [],
+  [
+    // 标题还会出现在面板的 aria-label 上，这里只数元素正文。
+    { probe: '>弹窗标题回归测试<', count: 1 },
+    { probe: 'aria-label="关闭"', count: 1 },
+  ],
+)
+
+// 兴趣分析面板：SSR 不执行 onMounted，因此 ECharts 不会被导入；
+// 这里验证图表容器、指标与关系图外壳都能渲染，避免模板绑定再次静默失效。
+const interestGraph = {
+  nodes: [
+    { id: 'u1', kind: 'reader', label: '读者甲', department: '信息学院', community: '科幻', size: 2 },
+    { id: 'u2', kind: 'reader', label: '读者乙', department: '法学院', size: 1 },
+    { id: 't:科幻', kind: 'theme', label: '科幻', size: 2 },
+    { id: 't:历史', kind: 'theme', label: '历史', size: 1 },
+  ],
+  edges: [
+    { source: 'u1', target: 't:科幻', kind: 'interest' },
+    { source: 'u1', target: 't:历史', kind: 'interest' },
+    { source: 'u2', target: 't:科幻', kind: 'interest' },
+    { source: 'u1', target: 'u2', kind: 'peer', weight: 0.8 },
+  ],
+  communities: [
+    {
+      name: '科幻研读社',
+      theme: '科幻',
+      member_count: 2,
+      members: [
+        { user_id: 1, display_name: '读者甲', affinity: 1 },
+        { user_id: 2, display_name: '读者乙', affinity: 0.8 },
+      ],
+    },
+  ],
+}
+await render(
+  '兴趣分析面板：图表外壳与指标',
+  '/src/components/community/InterestGraphPanel.vue',
+  { graph: interestGraph },
+  ['interest-analytics', 'theme-chart', 'heat-chart', 'network-chart', '读者与主题关系'],
 )
 
 await render('详情抽展：关闭态', '/src/components/special/ItemDetailDrawer.vue', { itemId: null }, [])
@@ -184,10 +258,10 @@ console.log('='.repeat(66))
 // 端点数据在 Node 里取不到，走的是错误分支 —— 但页面骨架必须渲染出来，
 // 这正是「模板引用了不存在的变量就整块空白」那类 bug 的检测点。
 await render(
-  '学者档案页',
+  '学人档案页',
   '/src/views/ScholarProfileView.vue',
   {},
-  ['profile-view', 'page-head'],
+  ['scholar-page', 'sch-top'],
   async (app) => {
     const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')
     const router = createRouter({
@@ -205,6 +279,35 @@ await render(
     router.push('/special/scholar/1')
     await router.isReady()
     app.use(router)
+  },
+)
+
+await render(
+  '线上展览页（加载态）',
+  '/src/views/ExhibitionView.vue',
+  {},
+  ['exhibition-page', '正在载入展览'],
+  async (app) => {
+    // 组件为展项抽屉的 `isAdmin` 读取 auth store：SSR 渲染必须装同一份 pinia
+    //（`setActivePinia` 影响不到组件用的那份，见下方特藏页用例的注释）。
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div/>' } },
+        { path: '/special', name: 'special', component: { template: '<div/>' } },
+        {
+          path: '/special/exhibition/:id',
+          name: 'exhibition',
+          component: { template: '<div/>' },
+        },
+      ],
+    })
+    router.push('/special/exhibition/1')
+    await router.isReady()
+    app.use(router)
+    app.use(pinia)
   },
 )
 

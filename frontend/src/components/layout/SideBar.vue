@@ -5,7 +5,8 @@ import { useAuthStore } from '../../stores/auth'
 import AppIcon from '../common/AppIcon.vue'
 
 defineProps({
-  collapsed: { type: Boolean, default: false },
+  /** 侧栏是否可见。窄屏下侧栏是覆盖式抽屉，`open` 为真才滑入。 */
+  open: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['close'])
@@ -29,16 +30,15 @@ const authStore = useAuthStore()
  *    连同它的标题一起不渲染（见 `navGroups`）—— 否则学生会在「管理」
  *    这个空标题下面找不到任何东西。
  *
- * 图标必须两两不同：13 个条目里有两个同图标就会让人靠位置而不是图标去认，
- * 与「置底」要解决的正是同一类问题（另注意 `AppIcon` 是纯 `v-if` 链，
- * 写错的图标名不会报错，只是什么都不渲染）。
+ * 图标必须两两不同：13 个条目里有两个同图标就会让人靠位置而不是图标去认（另注意
+ * `AppIcon` 是名称到图形的映射表，写错的图标名不会报错，只是什么都不渲染）。
  */
 const NAV_GROUPS = [
   {
     label: '基础服务',
     items: [
-      { path: '/chat', name: 'chat', label: '智能对话', icon: 'message-circle' },
-      { path: '/books', name: 'books', label: '图书检索', icon: 'search' },
+      { path: '/chat', name: 'chat', label: '智能问答', icon: 'message-circle' },
+      { path: '/books', name: 'books', label: '馆藏检索', icon: 'search' },
       {
         path: '/borrowing',
         name: 'borrowing',
@@ -46,7 +46,7 @@ const NAV_GROUPS = [
         icon: 'file-text',
         authRequired: true,
       },
-      { path: '/regulations', name: 'regulations', label: '规章查询', icon: 'clipboard-list' },
+      { path: '/regulations', name: 'regulations', label: '规章制度', icon: 'clipboard-list' },
       { path: '/latest-news', name: 'latest-news', label: '最新消息', icon: 'info' },
       // 活动中心同样面向所有登录读者：学生只读，管理员在页面内直接编辑
       {
@@ -64,7 +64,7 @@ const NAV_GROUPS = [
       // 特藏面向所有读者（含游客）—— 地方文献是公共资源
       { path: '/special', name: 'special', label: '特藏数字人文', icon: 'building' },
       // 空间使用面向所有登录读者（选座参考）—— 游客不可见
-      { path: '/space', name: 'space', label: '空间使用', icon: 'map-pin', authRequired: true },
+      { path: '/space', name: 'space', label: '空间使用分析', icon: 'map-pin', authRequired: true },
       { path: '/community', name: 'community', label: '学习社群', icon: 'user', authRequired: true },
     ],
   },
@@ -104,12 +104,12 @@ function isActive(name) {
 </script>
 
 <template>
-  <aside class="sidebar" :class="{ collapsed }">
+  <aside id="app-sidebar" class="sidebar" :class="{ open }">
     <div class="sidebar-brand">
       <AppIcon name="building" :size="22" />
       <span class="brand-text">AI 图书馆</span>
     </div>
-    <nav class="sidebar-nav">
+    <nav class="sidebar-nav" aria-label="主导航">
       <template v-for="group in navGroups" :key="group.label">
         <p class="nav-group-label">{{ group.label }}</p>
         <router-link
@@ -118,6 +118,7 @@ function isActive(name) {
           :to="item.path"
           class="nav-item"
           :class="{ active: isActive(item.name) }"
+          :aria-current="isActive(item.name) ? 'page' : undefined"
           @click="emit('close')"
         >
           <AppIcon :name="item.icon" :size="18" class="nav-icon" />
@@ -139,7 +140,7 @@ function isActive(name) {
   border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
-  z-index: 200;
+  z-index: var(--z-sidebar);
   transition: transform var(--transition-normal);
 }
 
@@ -151,7 +152,7 @@ function isActive(name) {
   gap: var(--space-3);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .brand-text {
@@ -201,7 +202,7 @@ function isActive(name) {
 }
 
 .nav-item.active {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   background: var(--color-primary-light);
 }
 
@@ -214,7 +215,7 @@ function isActive(name) {
     transform: translateX(-100%);
     box-shadow: var(--shadow-lg);
   }
-  .sidebar.collapsed {
+  .sidebar.open {
     transform: translateX(0);
   }
 }

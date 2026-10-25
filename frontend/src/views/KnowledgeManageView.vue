@@ -1,5 +1,14 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+/**
+ * 知识库管理页。
+ *
+ * 管理可检索的知识条目：正文、分类、来源、语义索引状态与批量操作。
+ * 分类与来源选项统一来自 `utils/knowledgeMeta.js`；种子数据里的 `faq`
+ * 等英文代码只在数据库里存在，界面一律显示中文标签。
+ */
+import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
+import { NDataTable } from 'naive-ui'
+import * as knowledgeApi from '../api/knowledge'
 import { extractErrorMessage } from '../api/client'
 import { useKnowledgeStore } from '../stores/knowledge'
 import { useAuthStore } from '../stores/auth'
@@ -7,27 +16,14 @@ import AdminFormModal from '../components/common/AdminFormModal.vue'
 import PdfUploadDialog from '../components/knowledge/PdfUploadDialog.vue'
 import WechatImportDialog from '../components/knowledge/WechatImportDialog.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+import BaseModal from '../components/common/BaseModal.vue'
 import AppIcon from '../components/common/AppIcon.vue'
-import { sourceLabel } from '../utils/displayLabels'
-// 卡片与弹窗的日期沿用本地化格式（2026/3/5），共享层的默认输出是 ISO 日期。
-import { formatDate } from '../utils/format'
+import { KNOWLEDGE_CATEGORIES, KNOWLEDGE_CATEGORY_OPTIONS, KNOWLEDGE_SOURCES } from '../utils/knowledgeMeta'
+import { formatDate, formatNumber } from '../utils/format'
 
 const store = useKnowledgeStore()
 const authStore = useAuthStore()
-
-const showForm = ref(false)
-const showPdfUpload = ref(false)
-const uploadingPdf = ref(false)
-const showWechatImport = ref(false)
-const reindexing = ref(false)
-const showDeleteConfirm = ref(false)
-const selectedEntry = ref(null)
-const editingEntry = ref(null)
-const deletingEntry = ref(null)
-const error = ref('')
-const notice = ref(null)
-const formSaving = ref(false)
-const formError = ref('')
+const isAdmin = computed(() => authStore.isAdmin)
 
 const query = ref('')
 const categoryFilter = ref('')
@@ -35,93 +31,185 @@ const sourceFilter = ref('')
 const page = ref(1)
 
 const PS_KEY = 'knowledge_page_size'
-const pageSize = ref(parseInt(localStorage.getItem(PS_KEY), 10) || 25)
+const PAGE_SIZES = [10, 25, 50, 100]
+const storedPageSize = parseInt(localStorage.getItem(PS_KEY), 10)
+const pageSize = ref(PAGE_SIZES.includes(storedPageSize) ? storedPageSize : 25)
 watch(pageSize, (v) => localStorage.setItem(PS_KEY, String(v)))
 
-const totalPages = computed(() => Math.max(1, Math.ceil(store.total / pageSize.value)))
+const stats = ref(null)
+const statsError = ref(false)
 
-const selectedIds = ref(new Set())
-const isAllSelected = computed(
-  () => store.entries.length > 0 && store.entries.every((e) => selectedIds.value.has(e.id)),
-)
+// 窄屏隐藏次要列，而不是让操作列被横向滚动藏到最右边。
+// 用「表格可用宽度」而不是视口宽度判断：1024px 时侧栏常驻，内容区反而比
+// 1023px 的抽屉式布局更窄，直接按视口断点会在 1024 处误判。
+const isNarrow = ref(false)
+const isMobile = ref(false)
+function syncViewport() {
+  if (typeof window === 'undefined') return
+  const contentWidth = window.innerWidth >= 1024 ? window.innerWidth - 240 - 48 : window.innerWidth - 48
+  isNarrow.value = contentWidth < 900
+  isMobile.value = contentWidth < 480
+}
+syncViewport()
+onMounted(() => {
+  syncViewport()
+  window.addEventListener('resize', syncViewport)
+})
+onUnmounted(() => window.removeEventListener('resize', syncViewport))
+const notice = ref(null)
+
+const showForm = ref(false)
+const showPdfUpload = ref(false)
+const uploadingPdf = ref(false)
+const pdfError = ref('')
+const showWechatImport = ref(false)
+const wechatImporting = ref(false)
+const wechatImportError = ref('')
+const reindexing = ref(false)
+const showDeleteConfirm = ref(false)
+const selectedEntry = ref(null)
+const editingEntry = ref(null)
+const deletingEntry = ref(null)
+const deleting = ref(false)
+const deleteError = ref('')
+const formSaving = ref(false)
+const formError = ref('')
+
+const selectedRowKeys = ref([])
+const batchReindexing = ref(false)
 const showBatchDeleteConfirm = ref(false)
 const batchDeleting = ref(false)
-const batchReindexing = ref(false)
-const selectMode = computed(() => selectedIds.value.size > 0)
+const batchDeleteDone = ref(0)
 
-function toggleSelectAll() {
-  if (isAllSelected.value) {
-    selectedIds.value = new Set()
-  } else {
-    selectedIds.value = new Set(store.entries.map((e) => e.id))
-  }
+const selectMode = computed(() => selectedRowKeys.value.length > 0)
+const listError = computed(() => store.error || '')
+
+/** 远程分页对象：翻页 / 每页条数 / 跳页都由 Naive 分页条接管。 */
+const pagination = computed(() => ({
+  page: page.value,
+  pageSize: pageSize.value,
+  itemCount: store.total,
+  pageSizes: PAGE_SIZES,
+  showSizePicker: true,
+  showQuickJumper: true,
+  onChange: onPaginationChange,
+  onUpdatePageSize: onPageSizeChange,
+  prefix: ({ itemCount }) => `共 ${formatNumber(itemCount)} 条`,
+}))
+
+/** 表格列。动作沿用全局 .btn / 内联样式的链接按钮，与管理端其余表格同一副面孔。 */
+function linkBtn(label, onClick, { danger = false } = {}) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      style: `background: none; border: none; padding: 0; cursor: pointer; font-size: var(--text-sm); color: ${
+        danger ? 'var(--color-error)' : 'var(--color-primary-text)'
+      }`,
+      onClick,
+    },
+    label,
+  )
 }
 
-function toggleSelect(id) {
-  const next = new Set(selectedIds.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  selectedIds.value = next
-}
+const columns = computed(() => [
+  { type: 'selection' },
+  {
+    title: '题名',
+    key: 'title',
+    minWidth: isMobile.value ? 130 : 220,
+    ellipsis: { tooltip: true },
+  },
+  ...(isNarrow.value
+    ? []
+    : [
+        { title: '分类', key: 'category', width: 120, render: (row) => row.category || '—' },
+        { title: '来源', key: 'source', width: 140, render: (row) => row.source || '—' },
+      ]),
+  ...(isMobile.value
+    ? []
+    : [
+        {
+          title: '索引',
+          key: 'index_status',
+          width: 100,
+          render: (row) => {
+            const [label, cls] = row.is_vectorized
+              ? ['已索引', 'badge-success']
+              : entryFailed(row)
+                ? ['处理失败', 'badge-error']
+                : entryProcessing(row)
+                  ? ['处理中', 'badge-info']
+                  : ['未索引', 'badge-warning']
+            return h('span', { class: ['badge', cls] }, label)
+          },
+        },
+      ]),
+  ...(isNarrow.value
+    ? []
+    : [
+        {
+          title: '创建时间',
+          key: 'created_at',
+          width: 130,
+          render: (row) => formatDate(row.created_at, { style: 'locale' }),
+        },
+      ]),
+  {
+    title: '操作',
+    key: 'actions',
+    width: isMobile.value ? 170 : 190,
+    // 极窄屏仍可能需要横向滚动：操作列固定在右侧，避免用户滑到最右才够得着。
+    fixed: 'right',
+    render: (row) =>
+      h('div', { style: 'display: flex; gap: 10px; white-space: nowrap' }, [
+        linkBtn('查看', () => (selectedEntry.value = row)),
+        row.is_vectorized || !row.content ? null : linkBtn('索引', () => handleReindexEntry(row)),
+        linkBtn('编辑', () => handleEdit(row)),
+        linkBtn('删除', () => handleDeleteClick(row), { danger: true }),
+      ]),
+  },
+])
 
-function clearSelection() {
-  selectedIds.value = new Set()
-}
-
-const jumpPage = ref('')
-
-function doJumpPage() {
-  const p = parseInt(jumpPage.value, 10)
-  if (p >= 1 && p <= totalPages.value) {
-    goToPage(p)
-  }
-  jumpPage.value = ''
-}
-
-function onPageSizeChange() {
-  page.value = 1
-  clearSelection()
-  loadEntries()
-}
+const tableScrollX = computed(() => {
+  if (!isNarrow.value) return 900
+  return isMobile.value ? 340 : undefined
+})
 
 const formFields = [
-  { key: 'title', label: '标题', type: 'text', placeholder: '请输入标题' },
+  { key: 'title', label: '标题', type: 'text', placeholder: '请输入标题', required: true },
   {
     key: 'category',
     label: '分类',
     type: 'select',
-    options: [
-      { value: 'general', label: '通用' },
-      { value: 'faq', label: '常见问答' },
-      { value: 'announcement', label: '公告' },
-      { value: 'regulation', label: '规章制度' },
-    ],
+    options: KNOWLEDGE_CATEGORY_OPTIONS,
   },
   { key: 'content', label: '内容', type: 'textarea', rows: 10, placeholder: '请输入内容' },
 ]
 
-onMounted(() => {
-  loadEntries()
-  document.addEventListener('keydown', onDocumentKeydown)
-})
-
-/**
- * Esc 只关详情抽展。表单与确认框走 BaseModal，它在捕获阶段就吃掉 Esc 并
- * `stopPropagation`，所以那些弹窗开着时这里不会被触发 —— 不会出现「按一次 Esc
- * 关掉两层」。
- */
-function onDocumentKeydown(event) {
-  if (event.key === 'Escape' && selectedEntry.value) selectedEntry.value = null
-}
-
-function loadEntries() {
-  return store.fetchEntries({
+function fetchParams() {
+  return {
     page: page.value,
     size: pageSize.value,
-    q: query.value,
+    q: query.value.trim(),
     category: categoryFilter.value,
     source: sourceFilter.value,
-  })
+  }
+}
+
+async function loadStats() {
+  try {
+    stats.value = await knowledgeApi.getStats()
+    statsError.value = false
+  } catch {
+    // 概览是辅助信息；列表本身仍可用时不必因它弹错，但要说明缺了哪一块。
+    statsError.value = true
+  }
+}
+
+async function loadEntries() {
+  loadStats()
+  await store.fetchEntries(fetchParams())
 }
 
 function onFilterChange() {
@@ -129,15 +217,33 @@ function onFilterChange() {
   clearSelection()
   loadEntries()
 }
-function goToPage(p) {
-  page.value = p
+
+/** Naive 分页条回调：换页 / 改每页条数都回第一页语义由调用方定，这里保持选中清空。 */
+function onPaginationChange(nextPage) {
+  page.value = nextPage
   clearSelection()
   loadEntries()
+}
+
+function onPageSizeChange(size) {
+  pageSize.value = size
+  page.value = 1
+  clearSelection()
+  loadEntries()
+}
+
+function onCheckedRowKeys(keys) {
+  selectedRowKeys.value = keys
+}
+
+function clearSelection() {
+  selectedRowKeys.value = []
 }
 
 function showNotice(type, message) {
   notice.value = { type, message }
 }
+
 function clearNotice() {
   notice.value = null
 }
@@ -155,6 +261,7 @@ function handleNew() {
   formError.value = ''
   showForm.value = true
 }
+
 function handleEdit(entry) {
   editingEntry.value = entry
   formError.value = ''
@@ -173,7 +280,7 @@ async function handleSave(data) {
     if (editingEntry.value) {
       await store.updateEntry(editingEntry.value.id, data)
     } else {
-      await store.createEntry({ ...data, source: 'manual' })
+      await store.createEntry({ ...data, source: '手动录入' })
     }
     showForm.value = false
     loadEntries()
@@ -186,11 +293,15 @@ async function handleSave(data) {
 
 function handleDeleteClick(entry) {
   deletingEntry.value = entry
+  deleteError.value = ''
+  deleting.value = false
   showDeleteConfirm.value = true
 }
 
 async function handleDeleteConfirm() {
-  if (!deletingEntry.value) return
+  if (!deletingEntry.value || deleting.value) return
+  deleting.value = true
+  deleteError.value = ''
   try {
     const deletedId = deletingEntry.value.id
     await store.deleteEntry(deletedId)
@@ -200,31 +311,54 @@ async function handleDeleteConfirm() {
     clearSelection()
     loadEntries()
   } catch (e) {
-    error.value = extractErrorMessage(e, '删除失败')
+    // 弹窗保持打开，错误放在弹窗内：页面横幅会被遮罩挡住，用户看不到失败。
+    deleteError.value = extractErrorMessage(e, '删除失败')
+  } finally {
+    deleting.value = false
   }
 }
 
 async function handleBatchDelete() {
+  if (batchDeleting.value) return
   batchDeleting.value = true
-  const ids = [...selectedIds.value]
-  const results = await Promise.allSettled(ids.map((id) => store.deleteEntry(id)))
-  const ok = results.filter((r) => r.status === 'fulfilled').length
-  const fail = results.filter((r) => r.status === 'rejected').length
+  const ids = [...selectedRowKeys.value]
+  let ok = 0
+  let fail = 0
+  // 有限并发地分批删：一次全发会同时打出一两百个 DELETE，既慢又容易整批超时。
+  const CHUNK = 8
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const results = await Promise.allSettled(ids.slice(i, i + CHUNK).map((id) => store.deleteEntry(id)))
+    for (const r of results) {
+      if (r.status === 'fulfilled') ok += 1
+      else fail += 1
+    }
+    batchDeleteDone.value = ok + fail
+  }
   showBatchDeleteConfirm.value = false
   clearSelection()
   loadEntries()
   if (fail > 0) showNotice('error', `删除完成：成功 ${ok} 条，失败 ${fail} 条`)
   else showNotice('success', `已删除 ${ok} 条`)
   batchDeleting.value = false
+  batchDeleteDone.value = 0
 }
 
 async function handleBatchReindex() {
+  if (batchReindexing.value) return
   batchReindexing.value = true
   clearNotice()
-  const ids = [...selectedIds.value]
-  const results = await Promise.allSettled(ids.map((id) => store.reindexEntry(id)))
-  const ok = results.filter((r) => r.status === 'fulfilled').length
-  const fail = results.filter((r) => r.status === 'rejected').length
+  const ids = [...selectedRowKeys.value]
+  let ok = 0
+  let fail = 0
+  // 与批量删除同理：分批重建，避免并发打满后端。
+  const CHUNK = 4
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const results = await Promise.allSettled(ids.slice(i, i + CHUNK).map((id) => store.reindexEntry(id)))
+    for (const r of results) {
+      if (r.status === 'fulfilled') ok += 1
+      else fail += 1
+    }
+  }
   clearSelection()
   loadEntries()
   if (fail > 0) showNotice('error', `索引完成：成功 ${ok} 条，失败 ${fail} 条`)
@@ -234,58 +368,81 @@ async function handleBatchReindex() {
 
 const pdfPollInterval = ref(null)
 
+onMounted(loadEntries)
+
 onUnmounted(() => {
-  document.removeEventListener('keydown', onDocumentKeydown)
   if (pdfPollInterval.value) {
     clearInterval(pdfPollInterval.value)
     pdfPollInterval.value = null
   }
 })
 
+function openPdfUpload() {
+  pdfError.value = ''
+  showPdfUpload.value = true
+}
+
 async function handlePdfUpload(file, category, refine, refineProvider) {
   uploadingPdf.value = true
+  pdfError.value = ''
   try {
-    await store.uploadPdf(file, category, refine, refineProvider)
+    const upload = await knowledgeApi.uploadPdf(file, category, refine, refineProvider)
     showPdfUpload.value = false
     loadEntries()
-    // 轮询是权宜之计：后端已有 GET /knowledge/upload-pdf/{entry_id}/status
-    // （返回 { entry_id, status, is_vectorized }），但 src/api/knowledge.js 还没有对应包装，
-    // 这里只能反复拉列表、按「source=pdf 且正文为空」猜上传是否结束。
-    // 待补包装后改为按 uploadPdf 返回的 entry_id 查状态。
-    let pollCount = 0
+    // 按 `entry_id` 轮询后端的处理状态，而不是拉整张列表、靠「有没有正文为空的
+    // PDF」去猜：猜错时要么一直转圈，要么提前停下，而用户看到的是同一条条目。
+    const entryId = upload?.entry_id
     if (pdfPollInterval.value) clearInterval(pdfPollInterval.value)
-    pdfPollInterval.value = setInterval(async () => {
-      await loadEntries()
-      pollCount++
-      const pending = store.entries.some((e) => e.source === 'pdf' && !e.content)
-      if (!pending || pollCount > 20) {
-        clearInterval(pdfPollInterval.value)
-        pdfPollInterval.value = null
-      }
-    }, 3000)
+    if (entryId) {
+      let pollCount = 0
+      pdfPollInterval.value = setInterval(async () => {
+        pollCount++
+        try {
+          const state = await knowledgeApi.getPdfStatus(entryId)
+          if (state.status !== 'processing' || pollCount > 40) {
+            clearInterval(pdfPollInterval.value)
+            pdfPollInterval.value = null
+            await loadEntries()
+          }
+        } catch {
+          if (pollCount > 40) {
+            clearInterval(pdfPollInterval.value)
+            pdfPollInterval.value = null
+          }
+        }
+      }, 3000)
+    }
   } catch (e) {
-    error.value = extractErrorMessage(e, 'PDF上传失败')
+    pdfError.value = extractErrorMessage(e, 'PDF上传失败')
   } finally {
     uploadingPdf.value = false
   }
 }
 
+function openWechatImport() {
+  wechatImportError.value = ''
+  showWechatImport.value = true
+}
+
 async function handleWechatImport(data) {
+  wechatImporting.value = true
+  wechatImportError.value = ''
   try {
     await store.importWechat(data)
     showWechatImport.value = false
     loadEntries()
   } catch (e) {
-    error.value = extractErrorMessage(e, '微信导入失败')
+    wechatImportError.value = extractErrorMessage(e, '微信导入失败')
+  } finally {
+    wechatImporting.value = false
   }
 }
 
 async function handleReindexEntry(entry) {
   clearNotice()
-  error.value = ''
   try {
     await store.reindexEntry(entry.id)
-    entry.is_vectorized = true
+    loadStats()
     showNotice('success', `「${entry.title}」索引重建成功`)
   } catch (e) {
     showNotice('error', `「${entry.title}」索引重建失败：${extractErrorMessage(e, '重建索引失败')}`)
@@ -295,9 +452,8 @@ async function handleReindexEntry(entry) {
 async function handleReindexAll() {
   reindexing.value = true
   clearNotice()
-  error.value = ''
   try {
-    const result = await store.reindexAll()
+    const result = await knowledgeApi.reindexAll()
     showReindexAllNotice(result)
     await loadEntries()
   } catch (e) {
@@ -306,223 +462,200 @@ async function handleReindexAll() {
     reindexing.value = false
   }
 }
+
+/** 条目是否仍在抽取正文：优先看后端 `status`，存量行退回「正文为空」的老判据。 */
+function entryProcessing(entry) {
+  if (entry.status === 'processing') return true
+  return !entry.content && entry.status !== 'failed'
+}
+
+/** PDF 抽取失败：只有 `status` 能区分「失败」与「还在处理」，失败必须可见、可重传。 */
+function entryFailed(entry) {
+  return entry.status === 'failed'
+}
 </script>
 
 <template>
-  <div class="km-root">
-    <!-- 工具栏 -->
-    <div class="km-bar">
-      <div class="km-bar-left">
-        <div class="km-search-wrap">
-          <AppIcon name="search" :size="15" class="km-search-icon" />
-          <input
-            v-model="query"
-            class="km-search"
-            placeholder="搜索标题或内容..."
-            @keydown.enter="onFilterChange"
-          />
-        </div>
-        <select v-model="categoryFilter" class="km-select" @change="onFilterChange">
-          <option value="">全部分类</option>
-          <option value="general">通用</option>
-          <option value="faq">常见问答</option>
-          <option value="announcement">公告</option>
-          <option value="regulation">规章制度</option>
-        </select>
-        <select v-model="sourceFilter" class="km-select" @change="onFilterChange">
-          <option value="">全部来源</option>
-          <option value="manual">手动</option>
-          <option value="pdf">PDF</option>
-          <option value="wechat">公众号</option>
-        </select>
+  <div class="km-page">
+    <header class="page-head">
+      <div class="head-copy">
+        <p class="eyebrow">参考资料 · 内容与索引</p>
+        <h1>知识库</h1>
+        <p class="sub">管理知识条目、分类与语义索引</p>
       </div>
-      <div v-if="authStore.isAdmin" class="km-bar-right">
-        <button class="km-btn km-btn-ghost" :disabled="reindexing" @click="handleReindexAll">
-          <span v-if="reindexing" class="spinner"></span>
-          <AppIcon v-else name="refresh-cw" :size="14" />
-          {{ reindexing ? '重建中...' : '重建索引' }}
+      <div v-if="isAdmin" class="head-actions">
+        <button class="btn btn-secondary" type="button" :disabled="reindexing" @click="handleReindexAll">
+          <AppIcon :name="reindexing ? 'loader' : 'refresh-cw'" :size="14" />
+          {{ reindexing ? '重建中…' : '重建索引' }}
         </button>
-        <button class="km-btn km-btn-ghost" @click="showWechatImport = true">
+        <button class="btn btn-secondary" type="button" @click="openWechatImport">
           <AppIcon name="link" :size="14" /> 导入公众号
         </button>
-        <button class="km-btn km-btn-ghost" @click="showPdfUpload = true">
+        <button class="btn btn-secondary" type="button" @click="openPdfUpload">
           <AppIcon name="upload" :size="14" /> 上传 PDF
         </button>
-        <button class="km-btn km-btn-primary" @click="handleNew">
+        <button class="btn" type="button" @click="handleNew">
           <AppIcon name="plus" :size="14" /> 新建条目
         </button>
       </div>
+    </header>
+
+    <section v-if="stats" class="stat-strip" aria-label="知识库概览">
+      <div class="item">
+        <span class="value">{{ formatNumber(stats.total) }}</span>
+        <span class="label">知识条目</span>
+      </div>
+      <div class="item">
+        <span class="value">{{ formatNumber(stats.indexed) }}</span>
+        <span class="label">已索引</span>
+      </div>
+      <div class="item">
+        <span class="value">{{ formatNumber(stats.unindexed) }}</span>
+        <span class="label">待索引</span>
+      </div>
+      <div class="item">
+        <span class="value">{{ formatNumber(stats.categories) }}</span>
+        <span class="label">分类</span>
+      </div>
+    </section>
+    <p v-if="statsError" class="muted small">概览统计暂不可用，列表仍可正常使用</p>
+
+    <div class="list-toolbar">
+      <label class="search-field">
+        <AppIcon name="search" :size="15" />
+        <input v-model="query" type="search" placeholder="搜索标题或内容" @keydown.enter="onFilterChange" />
+      </label>
+      <select v-model="categoryFilter" class="toolbar-select" aria-label="分类筛选" @change="onFilterChange">
+        <option value="">全部分类</option>
+        <option v-for="c in KNOWLEDGE_CATEGORIES" :key="c" :value="c">{{ c }}</option>
+      </select>
+      <select v-model="sourceFilter" class="toolbar-select" aria-label="来源筛选" @change="onFilterChange">
+        <option value="">全部来源</option>
+        <option v-for="s in KNOWLEDGE_SOURCES" :key="s" :value="s">{{ s }}</option>
+      </select>
+      <button class="btn btn-sm" type="button" @click="onFilterChange">搜索</button>
     </div>
 
-    <!-- 批量操作栏 -->
     <transition name="slide-down">
-      <div v-if="authStore.isAdmin && selectMode" class="km-batch">
-        <div class="km-batch-left">
-          <button class="km-chip" @click="toggleSelectAll">
-            <span class="km-chip-dot" :class="{ on: isAllSelected }">
-              <AppIcon v-if="isAllSelected" name="check" :size="10" />
-            </span>
-            {{ isAllSelected ? '取消全选' : '全选' }}
-          </button>
-          <span class="km-batch-n"
-            >已选 <b>{{ selectedIds.size }}</b> 项</span
+      <div v-if="isAdmin && selectMode" class="batch-bar">
+        <div class="batch-left">
+          <span class="batch-count"
+            >已选 <b>{{ selectedRowKeys.length }}</b> 项</span
           >
         </div>
-        <div class="km-batch-right">
+        <div class="batch-actions">
           <button
-            class="km-btn km-btn-ghost km-btn-sm"
+            class="btn btn-secondary btn-sm"
+            type="button"
             :disabled="batchReindexing"
             @click="handleBatchReindex"
           >
             <AppIcon name="refresh-cw" :size="13" /> 批量索引
           </button>
-          <button class="km-btn km-btn-danger-text km-btn-sm" @click="showBatchDeleteConfirm = true">
+          <button class="btn btn-ghost-danger btn-sm" type="button" @click="showBatchDeleteConfirm = true">
             <AppIcon name="trash-2" :size="13" /> 批量删除
           </button>
-          <button class="km-btn km-btn-ghost km-btn-sm" @click="clearSelection">取消</button>
+          <button class="btn btn-ghost btn-sm" type="button" @click="clearSelection">取消</button>
         </div>
       </div>
     </transition>
 
-    <!-- 提示 / 错误 -->
-    <div v-if="error" class="km-notice km-notice-err">
-      <span>{{ error }}</span>
-      <button class="km-notice-close" type="button" aria-label="关闭提示" @click="error = ''">
-        <AppIcon name="x" :size="14" />
+    <div v-if="listError" class="notice-banner error" role="alert">
+      <span class="banner-text">
+        <AppIcon name="info" :size="15" />
+        <span>{{ listError }}</span>
+      </span>
+    </div>
+    <div
+      v-if="notice"
+      class="notice-banner"
+      :class="notice.type === 'error' ? 'error' : 'success'"
+      role="status"
+    >
+      <span class="banner-text">
+        <AppIcon :name="notice.type === 'error' ? 'info' : 'check-circle'" :size="15" />
+        <span>{{ notice.message }}</span>
+      </span>
+      <button class="btn btn-ghost notice-close" type="button" aria-label="关闭提示" @click="clearNotice">
+        <AppIcon name="x" :size="13" />
       </button>
     </div>
-    <div v-if="notice" class="km-notice" :class="notice.type === 'error' ? 'km-notice-err' : 'km-notice-ok'">
-      <span>{{ notice.message }}</span>
-      <button class="km-notice-close" type="button" aria-label="关闭提示" @click="clearNotice">
-        <AppIcon name="x" :size="14" />
-      </button>
+
+    <div v-if="store.loading && !store.entries.length" class="state-card">
+      <AppIcon name="loader" :size="18" />
+      <span>正在加载知识条目…</span>
+    </div>
+    <div v-else-if="!store.entries.length" class="state-card">
+      <span class="empty-icon">
+        <AppIcon name="file-text" :size="22" />
+      </span>
+      <strong>{{ listError ? '知识条目加载失败' : '暂无知识库条目' }}</strong>
+      <span>{{ listError ? '请检查网络后重试' : '点击「新建条目」或「上传 PDF」添加内容' }}</span>
     </div>
 
-    <!-- 加载中 / 空状态 -->
-    <div v-if="store.loading" class="km-status">加载中...</div>
-    <div v-else-if="store.entries.length === 0" class="km-empty">
-      <AppIcon name="file-text" :size="36" />
-      <p>暂无知识库条目</p>
-      <p class="km-empty-hint">点击「新建条目」或「上传 PDF」添加内容</p>
+    <!--
+      列表用 NDataTable：勾选列接批量操作（表头复选框 = 全选本页），
+      翻页 / 每页条数 / 跳页 / 总数前缀都由 Naive 分页条接管，远程模式必须
+      同时给 `remote` 与 pagination 里的 itemCount，否则按 data.length 算页数。
+    -->
+    <div v-else class="table-shell">
+      <n-data-table
+        remote
+        :columns="columns"
+        :data="store.entries"
+        :loading="store.loading"
+        :pagination="pagination"
+        :row-key="(row) => row.id"
+        :checked-row-keys="selectedRowKeys"
+        size="small"
+        :bordered="false"
+        :scroll-x="tableScrollX"
+        @update:checked-row-keys="onCheckedRowKeys"
+      />
     </div>
 
-    <!-- 卡片列表 -->
-    <div v-else class="km-cards">
-      <article
-        v-for="entry in store.entries"
-        :key="entry.id"
-        class="km-card"
-        :class="{ 'is-selected': selectedIds.has(entry.id) }"
-        @click="selectedEntry = entry"
-      >
-        <div class="km-card-inner">
-          <!-- 第一行：勾选框 + 标题 + 标签 -->
-          <div class="km-card-row1">
-            <span
-              v-if="authStore.isAdmin"
-              class="km-card-check"
-              :class="{ on: selectedIds.has(entry.id) }"
-              @click.stop="toggleSelect(entry.id)"
-            >
-              <AppIcon v-if="selectedIds.has(entry.id)" name="check" :size="11" />
-            </span>
-            <h3 class="km-card-title">{{ entry.title }}</h3>
-            <div class="km-card-tags">
-              <span class="km-tag km-tag-cat">{{ entry.category || '未分类' }}</span>
-              <span v-if="entry.is_vectorized" class="km-tag km-tag-ok">已索引</span>
-              <span v-else-if="!entry.content" class="km-tag km-tag-busy">处理中</span>
-              <span v-else class="km-tag km-tag-warn">未索引</span>
-              <span class="km-tag km-tag-src">{{ sourceLabel(entry.source) }}</span>
-            </div>
-          </div>
-          <!-- 中间：简介 -->
-          <p class="km-card-desc">
-            {{ entry.content?.slice(0, 300) }}{{ entry.content?.length > 300 ? '…' : '' }}
-          </p>
-          <!-- 底部：日期在左、操作在右 -->
-          <div class="km-card-row3">
-            <span class="km-card-date">{{ formatDate(entry.created_at, { style: 'locale' }) }}</span>
-            <div v-if="authStore.isAdmin" class="km-card-acts">
-              <button
-                v-if="!entry.is_vectorized && entry.content"
-                class="km-card-act"
-                @click.stop="handleReindexEntry(entry)"
-              >
-                索引
-              </button>
-              <button class="km-card-act" @click.stop="handleEdit(entry)">编辑</button>
-              <button class="km-card-act is-del" @click.stop="handleDeleteClick(entry)">删除</button>
-            </div>
-          </div>
+    <BaseModal
+      v-if="selectedEntry"
+      :title="selectedEntry.title"
+      max-width="760px"
+      @close="selectedEntry = null"
+    >
+      <div class="entry-detail">
+        <div class="entry-tags">
+          <span class="tag cat">{{ selectedEntry.category }}</span>
+          <span class="tag src">{{ selectedEntry.source }}</span>
+          <span v-if="selectedEntry.is_vectorized" class="tag ok">已索引</span>
+          <span v-else-if="entryFailed(selectedEntry)" class="tag err">处理失败</span>
+          <span v-else-if="entryProcessing(selectedEntry)" class="tag busy">处理中</span>
+          <span v-else class="tag warn">未索引</span>
+          <a
+            v-if="selectedEntry.source_url"
+            class="detail-link"
+            :href="selectedEntry.source_url"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            原文
+            <AppIcon name="external-link" :size="12" />
+          </a>
         </div>
-      </article>
-    </div>
-
-    <!-- 分页 -->
-    <div class="km-pager" :class="{ visible: store.total > 0 }">
-      <div class="km-pager-left">
-        <select v-model="pageSize" class="km-select km-select-sm" @change="onPageSizeChange">
-          <option :value="10">10 条/页</option>
-          <option :value="25">25 条/页</option>
-          <option :value="50">50 条/页</option>
-          <option :value="100">100 条/页</option>
-        </select>
+        <pre v-if="selectedEntry.content" class="entry-text">{{ selectedEntry.content }}</pre>
+        <p v-else-if="entryFailed(selectedEntry)" class="muted">正文抽取失败，请删除后重新上传</p>
+        <p v-else class="muted">正文处理中…</p>
+        <footer class="entry-detail-foot">
+          <span>{{ formatDate(selectedEntry.created_at, { style: 'locale' }) }}</span>
+          <button
+            v-if="isAdmin"
+            class="btn btn-secondary btn-sm"
+            type="button"
+            @click="editAndClearSelection(selectedEntry)"
+          >
+            编辑
+          </button>
+        </footer>
       </div>
-      <div v-if="totalPages > 1" class="km-pager-mid">
-        <button class="km-btn km-btn-ghost km-btn-sm" :disabled="page <= 1" @click="goToPage(page - 1)">
-          上一页
-        </button>
-        <span class="km-pager-pages">
-          <input
-            v-model="jumpPage"
-            class="km-pager-jump"
-            :placeholder="String(page)"
-            @keydown.enter="doJumpPage"
-          />
-          <span class="km-pager-of">/ {{ totalPages }}</span>
-        </span>
-        <button
-          class="km-btn km-btn-ghost km-btn-sm"
-          :disabled="page >= totalPages"
-          @click="goToPage(page + 1)"
-        >
-          下一页
-        </button>
-      </div>
-      <span class="km-pager-total">共 {{ store.total }} 条</span>
-    </div>
+    </BaseModal>
 
-    <!-- 详情弹窗 -->
-    <teleport to="body">
-      <div v-if="selectedEntry" class="km-modal-bg" @click.self="selectedEntry = null">
-        <div class="km-modal" role="dialog" aria-modal="true" :aria-label="selectedEntry.title">
-          <h2 class="km-modal-title">{{ selectedEntry.title }}</h2>
-          <div class="km-modal-tags">
-            <span class="km-tag km-tag-cat">{{ selectedEntry.category || '未分类' }}</span>
-            <span class="km-tag km-tag-src">{{ sourceLabel(selectedEntry.source) }}</span>
-            <span v-if="selectedEntry.is_vectorized" class="km-tag km-tag-ok">已索引</span>
-            <span v-else-if="!selectedEntry.content" class="km-tag km-tag-busy">处理中</span>
-            <span v-else class="km-tag km-tag-warn">未索引</span>
-          </div>
-          <pre class="km-modal-text">{{ selectedEntry.content }}</pre>
-          <div class="km-modal-foot">
-            <span class="km-modal-date">{{ formatDate(selectedEntry.created_at, { style: 'locale' }) }}</span>
-            <div class="km-modal-acts">
-              <button
-                v-if="authStore.isAdmin"
-                class="km-btn km-btn-ghost km-btn-sm"
-                @click="editAndClearSelection(selectedEntry)"
-              >
-                编辑
-              </button>
-              <button class="km-btn km-btn-ghost km-btn-sm" @click="selectedEntry = null">关闭</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </teleport>
-
-    <!-- 弹窗 -->
     <AdminFormModal
       :show="showForm"
       :title="editingEntry ? '编辑条目' : '新建条目'"
@@ -536,25 +669,35 @@ async function handleReindexAll() {
     <PdfUploadDialog
       :show="showPdfUpload"
       :uploading="uploadingPdf"
+      :error="pdfError"
       @close="showPdfUpload = false"
       @upload="handlePdfUpload"
     />
     <WechatImportDialog
       :show="showWechatImport"
+      :importing="wechatImporting"
+      :error="wechatImportError"
       @close="showWechatImport = false"
       @import="handleWechatImport"
     />
     <ConfirmDialog
       :show="showDeleteConfirm"
       title="删除确认"
-      :message="`确定要删除「${deletingEntry?.title}」吗？此操作不可恢复。`"
+      :message="`确定要删除「${deletingEntry?.title}」吗？此操作不可恢复`"
+      :error="deleteError"
+      :busy="deleting"
       @confirm="handleDeleteConfirm"
       @cancel="showDeleteConfirm = false"
     />
     <ConfirmDialog
       :show="showBatchDeleteConfirm"
       title="批量删除确认"
-      :message="`确定要删除选中的 ${selectedIds.size} 个条目吗？此操作不可恢复。`"
+      :message="
+        batchDeleting
+          ? `正在删除 ${batchDeleteDone}/${selectedRowKeys.length} 条…`
+          : `确定要删除选中的 ${selectedRowKeys.length} 个条目吗？此操作不可恢复`
+      "
+      :busy="batchDeleting"
       @confirm="handleBatchDelete"
       @cancel="showBatchDeleteConfirm = false"
     />
@@ -562,639 +705,238 @@ async function handleReindexAll() {
 </template>
 
 <style scoped>
-/* 根容器与共用控件（按钮 / 下拉 / spinner） */
-.km-root {
+.km-page {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding-bottom: var(--space-12);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-4);
 }
 
-.km-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 7px 14px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    border-color 0.15s,
-    box-shadow 0.15s;
-  white-space: nowrap;
-}
-
-.km-btn:hover {
-  background: var(--color-surface-hover);
-}
-
-.km-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.km-btn-ghost {
-  border-color: transparent;
-  background: transparent;
-}
-
-.km-btn-ghost:hover {
-  background: var(--color-surface-hover);
-  border-color: var(--color-border);
-}
-
-.km-btn-primary {
-  background: var(--color-primary);
-  border-color: transparent;
-  color: #fff;
-}
-
-.km-btn-primary:hover {
-  background: var(--color-primary-hover);
-}
-
-.km-btn-danger-text {
-  border-color: transparent;
-  background: transparent;
-  color: var(--color-error);
-}
-
-.km-btn-danger-text:hover {
-  background: var(--color-error-bg);
-}
-
-.km-btn-sm {
-  padding: 4px 10px;
-  font-size: 12px;
-  border-radius: 6px;
-}
-
-.km-select {
-  padding: 7px 28px 7px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 13px;
-  cursor: pointer;
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23999'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-}
-
-.km-select-sm {
-  padding: 3px 24px 3px 8px;
-  font-size: 12px;
-  border-radius: 6px;
-}
-
-.spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: spin 0.6s linear infinite;
-}
-
-/* 顶部工具栏 */
-.km-bar {
+/* 页头 */
+.page-head {
   display: flex;
+  align-items: flex-end;
   justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.km-bar-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   flex-wrap: wrap;
 }
 
-.km-bar-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+.head-copy {
+  min-width: 0;
 }
 
-.km-search-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
+.eyebrow {
+  margin: 0 0 var(--space-1);
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
 }
 
-.km-search-icon {
-  position: absolute;
-  left: 10px;
+.page-head h1 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-xl);
+}
+
+.sub {
+  margin: 0;
+  max-width: 62ch;
   color: var(--color-text-muted);
-  pointer-events: none;
+  line-height: 1.7;
 }
 
-.km-search {
-  width: 220px;
-  padding: 7px 10px 7px 32px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 13px;
-  outline: none;
-  transition: border-color 0.15s;
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
 
-.km-search:focus {
-  border-color: var(--color-primary);
-}
-
-/* 批量操作栏 */
-.km-batch {
+/* 批量操作 */
+.batch-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-primary);
-  border-radius: 12px;
-  box-shadow:
-    0 2px 4px var(--color-primary-ring),
-    0 6px 16px var(--color-primary-ring);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-light);
 }
 
-.km-batch-left,
-.km-batch-right {
+.batch-left,
+.batch-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
 
-.km-batch-n {
-  font-size: 13px;
-  color: var(--color-text);
-}
-
-.km-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px 4px 6px;
-  border: none;
-  border-radius: 16px;
-  background: var(--color-bg);
-  font-size: 12px;
+.batch-count {
   color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: background 0.15s;
+  font-size: var(--text-xs);
 }
 
-.km-chip:hover {
-  background: var(--color-surface-hover);
-}
-
-.km-chip-dot {
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  border: 1.5px solid var(--color-border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.18s ease;
-  color: #fff;
-  background: transparent;
-}
-
-.km-chip-dot.on {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
+.batch-count b {
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .slide-down-enter-active,
 .slide-down-leave-active {
-  transition: all 0.2s ease;
+  transition:
+    opacity var(--transition-fast),
+    transform var(--transition-fast);
 }
 
 .slide-down-enter-from,
 .slide-down-leave-to {
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(-4px);
 }
 
-/* 提示条 */
-.km-notice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 14px;
-  border-radius: 8px;
-  font-size: 13px;
-}
-
-.km-notice-ok {
-  background: var(--color-success-bg);
-  color: var(--color-success);
-  border: 1px solid var(--color-success);
-}
-
-.km-notice-err {
-  background: var(--color-error-bg);
-  color: var(--color-error);
-  border: 1px solid var(--color-error);
-}
-
-.km-notice-close {
-  border: none;
-  background: none;
-  cursor: pointer;
-  color: inherit;
-  opacity: 0.6;
-  padding: 2px;
-}
-
-.km-notice-close:hover {
-  opacity: 1;
-}
-
-/* 加载与空状态 */
-.km-status,
-.km-empty {
-  text-align: center;
-  padding: 48px 0;
-  color: var(--color-text-muted);
-}
-
-.km-empty p {
-  margin: 8px 0 0;
-  font-size: 14px;
-}
-
-/* 比 `.km-empty p` 更具体，不需要 !important 覆盖上一行的字号 */
-.km-empty p.km-empty-hint {
-  font-size: 12px;
-  opacity: 0.6;
-}
-
-/* 卡片 */
-.km-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.km-card {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 2px 6px rgba(0, 0, 0, 0.03);
-}
-
-.km-card:hover {
-  border-color: #c4c4d0;
-  box-shadow:
-    0 2px 4px rgba(0, 0, 0, 0.06),
-    0 6px 16px rgba(0, 0, 0, 0.06);
-  transform: translateY(-1px);
-}
-
-.km-card.is-selected {
-  border-color: var(--color-primary);
-  box-shadow:
-    0 0 0 1px var(--color-primary),
-    0 4px 12px var(--color-primary-ring);
-}
-
-.km-card-inner {
-  padding: 16px 18px;
-}
-
-/* 第一行：勾选框 + 标题 + 标签 */
-.km-card-row1 {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-
-.km-card-check {
-  flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
-  border: 1.5px solid var(--color-border);
-  border-radius: 5px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.18s ease;
-  color: #fff;
-  background: transparent;
-}
-
-.km-card:hover .km-card-check {
-  border-color: var(--color-text-muted);
-}
-
-.km-card-check.on {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-}
-
-.km-card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--color-text);
-  margin: 0;
-  flex: 1;
-  min-width: 0;
-  line-height: 1.4;
-}
-
-.km-card-tags {
+/* 列表 */
+.entry-tags {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  flex-shrink: 0;
 }
 
-/* 第二行：简介 */
-.km-card-desc {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-  line-height: 1.65;
-  margin: 0 0 10px 30px;
-  /* 左缩进 30px，缩进到标题那一列的下方 */
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-/* 第三行：日期 + 操作 */
-.km-card-row3 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-left: 30px;
-}
-
-.km-card-date {
-  font-size: 12px;
-  color: #9ca3af;
-}
-
-.km-card-acts {
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.km-card:hover .km-card-acts {
-  opacity: 1;
-}
-
-.km-card-act {
-  padding: 3px 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.12s;
-}
-
-.km-card-act:hover {
-  background: var(--color-surface-hover);
-  border-color: var(--color-border);
-  color: var(--color-text);
-}
-
-.km-card-act.is-del:hover {
-  background: var(--color-error-bg);
-  border-color: var(--color-error);
-  color: var(--color-error);
-}
-
-/* 标签 */
-.km-tag {
+.tag {
   display: inline-flex;
   align-items: center;
+  gap: 3px;
   padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 11px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
   font-weight: 500;
   white-space: nowrap;
-  letter-spacing: 0.01em;
 }
 
-.km-tag-cat {
-  background: var(--color-bg);
-  color: var(--color-text-muted);
+.tag.cat {
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
 }
 
-.km-tag-src {
-  background: var(--color-bg);
-  color: var(--color-text-muted);
-}
-
-.km-tag-ok {
+.tag.ok {
   background: var(--color-success-bg);
   color: var(--color-success);
 }
 
-.km-tag-warn {
+.tag.warn {
   background: var(--color-warning-bg);
   color: var(--color-warning);
 }
 
-.km-tag-busy {
+.tag.err {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+}
+
+.tag.busy {
   background: var(--color-info-bg);
   color: var(--color-info);
-  animation: pulse 1.2s ease-in-out infinite;
 }
 
-/* 分页 */
-.km-pager {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 0;
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-
-.km-pager.visible {
-  opacity: 1;
-}
-
-.km-pager-left,
-.km-pager-mid {
-  display: flex;
-  align-items: center;
+/* 状态 */
+.state-card {
+  display: grid;
+  place-items: center;
   gap: 8px;
-}
-
-.km-pager-pages {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 13px;
+  min-height: 220px;
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 
-.km-pager-jump {
-  width: 44px;
-  padding: 4px 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  text-align: center;
-  font-size: 13px;
+.state-card strong {
   color: var(--color-text);
+  font-size: var(--text-base);
+}
+
+.empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
   background: var(--color-surface);
-  outline: none;
+  color: var(--color-primary-text);
 }
 
-.km-pager-jump:focus {
-  border-color: var(--color-primary);
-}
-
-.km-pager-of {
-  white-space: nowrap;
-}
-
-.km-pager-total {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-
-/* 详情弹窗 */
-.km-modal-bg {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  padding: 24px;
-}
-
-.km-modal {
-  background: var(--color-surface);
-  border-radius: 12px;
-  max-width: 680px;
-  width: 100%;
-  max-height: 85vh;
+/* 详情 */
+.entry-detail {
   display: flex;
   flex-direction: column;
-  padding: 24px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.15);
+  gap: var(--space-3);
 }
 
-.km-modal-title {
-  font-size: 18px;
-  font-weight: 700;
-  margin: 0 0 12px;
-}
-
-.km-modal-tags {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.km-modal-text {
-  font-size: 14px;
-  line-height: 1.75;
-  color: var(--color-text);
-  white-space: pre-wrap;
-  overflow-y: auto;
-  flex: 1;
+.entry-text {
+  max-height: 55vh;
   margin: 0;
+  padding: var(--space-3);
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
   font-family: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.km-modal-foot {
+.detail-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
+  text-decoration: none;
+}
+
+.detail-link:hover {
+  text-decoration: underline;
+}
+
+.entry-detail-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--color-border);
-}
-
-.km-modal-date {
-  font-size: 12px;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-light);
   color: var(--color-text-muted);
-}
-
-.km-modal-acts {
-  display: flex;
-  gap: 6px;
-}
-
-/* 其它 */
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.55;
-  }
+  font-size: var(--text-xs);
 }
 
 @media (max-width: 767px) {
-  .km-bar {
-    flex-direction: column;
-    align-items: stretch;
+  .page-head {
+    align-items: flex-start;
   }
 
-  .km-bar-right {
-    justify-content: flex-end;
-  }
-
-  .km-search {
+  .head-actions {
     width: 100%;
   }
 
-  .km-card-row1 {
-    flex-wrap: wrap;
+  .head-actions .btn {
+    flex: 1 1 calc(50% - var(--space-1));
   }
 
-  .km-card-tags {
+  .entry-tags {
     justify-content: flex-start;
   }
 
-  .km-card-desc {
-    margin-left: 0;
-  }
-
-  .km-card-row3 {
-    margin-left: 0;
-  }
-
-  .km-card-acts {
-    opacity: 1;
+  .batch-bar {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 </style>

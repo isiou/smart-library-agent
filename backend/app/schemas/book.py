@@ -50,3 +50,14 @@ class BookCategoryStat(BaseModel):
 
     category: str
     count: int
+
+
+class BookStats(BaseModel):
+    """全馆册数与已分类册数。
+
+    分类接口只统计非空分类，前端不能用分类求和代替全馆总数；否则未分类的
+    几百册会让检索首页与后台统计显示两个不同的数字。
+    """
+
+    total_books: int
+    categorized_books: int

@@ -14,7 +14,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>16 个工具 · 103 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>17 个工具 · 125 个 API]
 
         DB[(SQLite<br>data/library.db)]
         CK[(会话检查点<br>data/checkpoints.db)]
@@ -176,6 +176,20 @@ cd backend
 
 导入后 `library.db` 约 **395 MB**，单次 `books` 导入约 **160 秒**。
 
+**红树学人档案清理（建议在导入后执行一次）**：学者库是全学科作者，直接导入会在
+「红树学人档案」里混入大量无关论文。清理脚本默认 dry-run，先看统计再写库：
+
+```bash
+cd backend
+.venv/Scripts/python.exe scripts/clean_scholar_archive.py --sample 10
+.venv/Scripts/python.exe scripts/clean_scholar_archive.py --apply
+```
+
+写库前会自动生成 `data/backups/scholar-cleanup-*.db`，报告写在同一目录；
+`--rollback <备份.db>` 可恢复。规则在 `resources/scholar_cleanup_rules.json`，
+默认只保留红树林主题论文、最少 2 篇，其余学人条目归档（不删除、不公开）。
+裁剪过的条目需要重新建立向量索引。
+
 > **导入需要 `openpyxl`**（读 `.xlsx`），已在 `requirements.txt` 中。
 > 原始数据放在项目根的 `lib-data/`（约 107 MB，已 gitignore）。
 
@@ -195,7 +209,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-访问 <http://127.0.0.1:8000/docs>（Swagger，103 个端点，17 个 router）。
+访问 <http://127.0.0.1:8000/docs>（Swagger，125 个端点，18 个 router）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -222,6 +236,9 @@ curl http://127.0.0.1:8000/api/v1/health
 curl -X POST http://127.0.0.1:8000/api/v1/auth/login \
   -d 'username=admin&password=123456'
 ```
+
+> `admin / 123456` 只用于本机演示；部署到任何可被外部访问的环境前必须修改密码，
+> 并移除示例学生账号。
 
 浏览器打开前端，用 `admin / 123456` 登录，然后：
 
@@ -278,7 +295,7 @@ cd backend
 | `OLLAMA_BASE_URL`                | `http://127.0.0.1:11434`                           | Ollama 地址（嵌入始终用它；刻意用 127.0.0.1 而非 localhost —— Windows 上 localhost 先解析 `::1`）           |
 | `EMBEDDING_MODEL`                | `bge-m3`                                           | 本地嵌入模型                                                                                                |
 | `EMBEDDING_TIMEOUT_SECONDS`      | `120`                                              | 单次嵌入调用超时上限。Ollama 挂住时没有上界会让检索整体排队；批量重建需要较宽的上限                       |
-| `CHAT_MODEL`                     | `qwen3.5:4b`                                       | 仅 `LLM_PROVIDER=ollama` 时的对话模型                                                                       |
+| `OLLAMA_CHAT_MODEL`                     | `qwen3.5:4b`                                       | 仅 `LLM_PROVIDER=ollama` 时的对话模型                                                                       |
 | `RERANKER_MODEL`                 | `BAAI/bge-reranker-v2-m3`                          | 重排模型（始终本地）                                                                                        |
 | `RAG_RERANK_ENABLED`             | `1`                                                | `0` 关闭重排                                                                                                |
 | `RAG_RERANK_MAX_CANDIDATES`      | `8`                                                | 重排候选上限                                                                                                |
@@ -286,9 +303,11 @@ cd backend
 | `HF_HOME`                        | `backend/data/hf_cache`                            | 重排模型缓存目录（约 2 GB，**备份请排除**）                                                                 |
 | `HF_ENDPOINT`                    | `https://hf-mirror.com`                            | **默认国内镜像**；`off` 切回官方                                                                            |
 | `RERANKER_WAIT_SECONDS`          | `10.0`                                             | 重排未就绪时单次检索最多等待秒数（超时退化为相似度排序）                                                    |
-| `RERANKER_RETRY_COOLDOWN`        | `300.0`                                            | 加载失败后的重试冷却，避免每次请求都重试下载                                                                |
+| `RERANKER_RETRY_COOLDOWN_SECONDS`        | `300.0`                                            | 加载失败后的重试冷却，避免每次请求都重试下载                                                                |
 | `BOOK_DATA_SOURCE`               | `db`                                               | `db` 本地库 / `online` 真实 OPAC                                                                            |
-| `CATALOG_API_BASE`               | `http://catalog.xujc.com`                          | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                                                    |
+| `OPAC_BASE_URL`               | `http://catalog.xujc.com`                          | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                                                    |
+| `CATALOG_HIGHLIGHTS_SYNC_ENABLED` | `1` | 后台同步 OPAC 热门榜与官网书单快照 |
+| `CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS` | `6.0` | 热门/推荐快照刷新间隔（小时） |
 | `SEARCH_PROVIDER`                | `bocha`                                            | `bocha` / `baidu` / `searxng` / `deepseek` / `none`                                                         |
 | `BOCHA_API_KEY`                  | 空                                                 | 博查搜索 Key                                                                                                |
 | `BAIDU_API_KEY`                  | 空                                                 | 百度千帆 Key（免费额度 100 次/天）                                                                          |
@@ -296,11 +315,11 @@ cd backend
 | `DEEPSEEK_SEARCH_API_KEY`        | 空 → 复用 `DEEPSEEK_API_KEY`                       | DeepSeek Search / Fetch 独立 Key（可选）                                                                    |
 | `DEEPSEEK_SEARCH_BASE_URL`       | 空 → 复用 `DEEPSEEK_BASE_URL`                      | 搜索 API 基址（可选）                                                                                       |
 | `DEEPSEEK_SEARCH_NEED_CONTENT`   | `0`                                                | 1 = 搜索直接返回正文                                                                                        |
-| `DEEPSEEK_SEARCH_CONTENT_CHARS`  | `1200`                                             | `need_content=1` 时每条结果的正文上限                                                                       |
+| `DEEPSEEK_SEARCH_CONTENT_MAX_CHARS`  | `1200`                                             | `need_content=1` 时每条结果的正文上限                                                                       |
 | `DEEPSEEK_FETCH_ENABLED`         | `1`                                                | 0 = 关闭网页抓取工具                                                                                        |
-| `DEEPSEEK_FETCH_TIMEOUT`         | `20.0`                                             | Fetch 超时（秒）                                                                                            |
+| `DEEPSEEK_FETCH_TIMEOUT_SECONDS`         | `20.0`                                             | Fetch 超时（秒）                                                                                            |
 | `DEEPSEEK_FETCH_MAX_CHARS`       | `6000`                                             | 抓取正文注入模型的上限                                                                                      |
-| `CORS_ORIGINS`                   | `http://localhost:5173,http://127.0.0.1:5173`      | 前端跨域来源                                                                                                |
+| `CORS_ORIGINS`                   | `http://localhost:5173,http://127.0.0.1:5173`      | 前端跨域来源；写 `*` 会自动关闭 allow_credentials                                                                                                |
 | `MAX_UPLOAD_SIZE_MB`             | `50`                                               | 上传大小上限                                                                                                |
 
 ## 联网搜索 provider 对比
@@ -421,7 +440,7 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 776 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 961 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 

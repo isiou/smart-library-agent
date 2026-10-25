@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select
+
+from app.utils.datetimes import now_local_naive
 
 
 def _headers(client, user: str) -> dict:
@@ -151,7 +153,7 @@ class TestTimeFilters:
         """回归绊线：`end_at` 为空曾被当作「永远进行中」，
         于是一条 2020 年的活动同时出现在 ongoing 和 past 里。
         """
-        now = datetime.now(UTC)
+        now = now_local_naive()
         _mk(
             client,
             admin,
@@ -187,7 +189,7 @@ class TestTimeFilters:
         assert "陈年-无结束XYZ" not in ongoing
 
     def test_upcoming_only_returns_future(self, client, admin, cleanup):
-        now = datetime.now(UTC)
+        now = now_local_naive()
         _mk(
             client,
             admin,
@@ -263,7 +265,7 @@ class TestWechatDegradation:
         )
         assert resp.status_code == 503
         detail = resp.json()["detail"]
-        assert "WECHAT_APPID" in detail
+        assert "WECHAT_APP_ID" in detail
         assert "批量导入" in detail, "提示里必须给出零凭据的替代方案"
 
     def test_status_reports_unconfigured(self, client, admin):
@@ -424,7 +426,7 @@ class TestProviderFactory:
             pytest.skip("本环境已配置公众号凭据")
         with pytest.raises(wechat.WechatProviderError) as exc:
             asyncio.run(provider.fetch_articles("x", 1))
-        assert "WECHAT_APPID" in str(exc.value) or "批量导入" in str(exc.value)
+        assert "WECHAT_APP_ID" in str(exc.value) or "批量导入" in str(exc.value)
 
 
 # 工具注册（三处同步）
@@ -440,3 +442,39 @@ class TestToolRegistration:
         draft = _mk(client, admin, cleanup, title="草稿不可被工具读出XYZ", status="draft")
         output = asyncio.run(list_activities.ainvoke({"when": "all", "limit": 10}))
         assert draft["title"] not in output
+
+
+# 时间边界与可清空字段
+
+
+class TestActivityTimeBoundary:
+    def test_times_are_returned_as_beijing_wall_clock(self, client, admin, cleanup):
+        body = _mk(client, admin, cleanup, start_at="2026-10-21T09:00:00")
+        assert body["start_at"].startswith("2026-10-21T09:00:00")
+        assert body["start_at"].endswith("+08:00")
+        assert body["created_at"].endswith(("Z", "+00:00"))
+
+    def test_update_can_clear_times(self, client, admin, cleanup):
+        body = _mk(
+            client,
+            admin,
+            cleanup,
+            start_at="2026-10-21T09:00:00",
+            end_at="2026-10-21T10:00:00",
+        )
+        resp = client.put(
+            f"/api/v1/activities/{body['id']}",
+            json={"start_at": None, "end_at": None},
+            headers=admin,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["start_at"] is None
+        assert resp.json()["end_at"] is None
+
+    def test_rejects_javascript_url(self, client, admin):
+        resp = client.post(
+            "/api/v1/activities",
+            json={"title": "链接校验XYZ", "registration_url": "javascript:alert(1)"},
+            headers=admin,
+        )
+        assert resp.status_code == 422

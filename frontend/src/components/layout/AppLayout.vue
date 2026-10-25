@@ -1,11 +1,13 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import NavBar from './NavBar.vue'
 import SideBar from './SideBar.vue'
 
 const route = useRoute()
 const sidebarOpen = ref(false)
+const isMobile = ref(false)
+let mediaQuery = null
 
 function toggleSidebar() {
   sidebarOpen.value = !sidebarOpen.value
@@ -15,17 +17,93 @@ function closeSidebar() {
   sidebarOpen.value = false
 }
 
+function syncViewport() {
+  isMobile.value = mediaQuery ? mediaQuery.matches : false
+  if (!isMobile.value) sidebarOpen.value = false
+}
+
+function onKeydown(event) {
+  if (event.key === 'Escape' && isMobile.value && sidebarOpen.value) closeSidebar()
+}
+
 // 移动端切路由时收起侧边栏
 watch(() => route.path, closeSidebar)
+
+// 抽屉打开后把焦点送进导航；关闭时还给汉堡按钮，否则焦点会留在 inert 区域。
+watch(sidebarOpen, async (open) => {
+  if (!isMobile.value) return
+  await nextTick()
+  if (open) {
+    document.querySelector('#app-sidebar .nav-item')?.focus({ preventScroll: true })
+  } else {
+    document.querySelector('.hamburger')?.focus({ preventScroll: true })
+  }
+})
+
+// 换页后把焦点移到 main，读屏用户才能知道内容已更新。
+// 只监听 path：搜索条件、翻页、展区页签等查询参数变化不应抢走输入框焦点。
+let firstRoute = true
+watch(
+  () => route.path,
+  async () => {
+    if (firstRoute) {
+      firstRoute = false
+      return
+    }
+    await nextTick()
+    // 让同一轮路由变化里的抽屉关闭/焦点归还先完成，再把焦点交给新页面。
+    window.setTimeout(() => {
+      if (!document.querySelector('.modal-panel')) {
+        document.getElementById('main-content')?.focus({ preventScroll: true })
+      }
+    }, 0)
+  },
+)
+
+onMounted(() => {
+  mediaQuery = window.matchMedia('(max-width: 1023px)')
+  syncViewport()
+  mediaQuery.addEventListener('change', syncViewport)
+  document.addEventListener('keydown', onKeydown)
+})
+
+onBeforeUnmount(() => {
+  mediaQuery?.removeEventListener('change', syncViewport)
+  document.removeEventListener('keydown', onKeydown)
+})
 </script>
 
 <template>
-  <div class="app-layout">
-    <SideBar :collapsed="sidebarOpen" @close="closeSidebar" />
-    <div v-if="sidebarOpen" class="sidebar-overlay" @click="closeSidebar"></div>
-    <div class="main-area">
-      <NavBar @toggle-sidebar="toggleSidebar" />
-      <main class="content" :class="{ 'content--bleed': route.meta.fullBleed }">
+  <!--
+    全屏展厅（`meta.standalone`）只隐藏应用侧栏/顶栏，**不换 router-view 实例**。
+    回归绊线：曾用两个 v-if 分支各放一个 router-view；快速点击侧栏时，旧分支先卸载、
+    新路由的异步组件还没就绪，会闪出一帧「旧壳子 + 空白内容」。一个 router-view
+    能让旧页面一直挂到新页面 resolve，布局只做横移/宽度变化。
+  -->
+  <div class="app-layout" :class="{ 'app-layout--standalone': route.meta.standalone }">
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
+    <SideBar
+      v-if="!route.meta.standalone"
+      :open="sidebarOpen"
+      :inert="isMobile && !sidebarOpen"
+      @close="closeSidebar"
+    />
+    <div v-if="sidebarOpen && !route.meta.standalone" class="sidebar-overlay" @click="closeSidebar"></div>
+    <div
+      class="main-area"
+      :class="{ 'main-area--standalone': route.meta.standalone }"
+      :inert="isMobile && sidebarOpen"
+    >
+      <NavBar v-if="!route.meta.standalone" :sidebar-open="sidebarOpen" @toggle-sidebar="toggleSidebar" />
+      <main
+        id="main-content"
+        tabindex="-1"
+        class="content"
+        :class="{
+          'content--bleed': route.meta.fullBleed && !route.meta.standalone,
+          'content--standalone': route.meta.standalone,
+        }"
+      >
         <router-view />
       </main>
     </div>
@@ -36,6 +114,30 @@ watch(() => route.path, closeSidebar)
 .app-layout {
   display: flex;
   min-height: 100vh;
+}
+
+/* 独立展厅：只改外壳宽度与底色，router-view 本身不搬家。 */
+.app-layout--standalone {
+  min-height: 100vh;
+  background: #f4efe4;
+}
+
+@media (prefers-color-scheme: dark) {
+  .app-layout--standalone {
+    background: #111214;
+  }
+}
+
+.content.content--standalone {
+  padding: 0;
+  max-width: none;
+  display: block;
+}
+
+@media (min-width: 1024px) {
+  .main-area.main-area--standalone {
+    margin-left: 0;
+  }
 }
 
 .main-area {
@@ -51,6 +153,10 @@ watch(() => route.path, closeSidebar)
   max-width: var(--content-max);
   width: 100%;
   margin: 0 auto;
+}
+
+.content:focus {
+  outline: none;
 }
 
 /* 需要铺满整块的页面（对话页）在路由上声明 `meta.fullBleed`。
@@ -79,7 +185,7 @@ watch(() => route.path, closeSidebar)
     position: fixed;
     inset: 0;
     background: var(--overlay-bg);
-    z-index: 150;
+    z-index: var(--z-sidebar-overlay);
     animation: fadeIn var(--transition-fast) ease;
   }
 }
@@ -94,6 +200,14 @@ watch(() => route.path, closeSidebar)
 @media (max-width: 767px) {
   .content {
     padding: var(--space-4);
+  }
+
+  /* 对话页与独立展厅要铺满视口：这里的 `.content` 规则晚于上面的
+     `.content--bleed` / `.content--standalone`，不补回来会给它们加出一圈
+     16px 内边距，对话页因此比视口高出 32px。 */
+  .content--bleed,
+  .content--standalone {
+    padding: 0;
   }
 }
 </style>

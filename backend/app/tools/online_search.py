@@ -41,13 +41,12 @@ def _format_result(index: int, result: SearchResult) -> str:
 
 @tool
 async def search_books_online(query: str) -> str:
-    """
-    用途：在公共互联网补充图书资讯与馆外书目。
-    适用场景：馆藏无法满足需求，或用户明确询问新书、网络书评、榜单和馆外资源时使用。
-    参数：query 为自然语言检索词，例如“近期出版的科幻小说”；也支持 site:、lang:、
-         after:、before: 等常见搜索语法（是否生效取决于后端搜索服务）。
-    边界：结果来自互联网，不代表图书馆馆藏；回答时应说明来源，且不得将网络信息描述为馆内可借。
-         需要核对网页细节时，可对最相关的结果调用 fetch_web_page。
+    """用途：在公共互联网补充图书资讯与馆外书目。
+    适用：馆藏无法满足，或用户明确询问新书、网络书评、榜单与馆外资源。
+    不适用：馆内可满足时先用 search_books 或 recommend_books。
+    参数：query 为自然语言检索词，也支持 site:、lang:、after:、before: 等语法（取决于后端搜索服务）。
+    返回：最多 5 条网络结果，含标题、链接、摘要与 [参考 N] 编号。
+    边界：结果不代表馆藏，回答必须说明来源；需要细节时对最相关的 1–2 条调用 fetch_web_page。
     """
     query = query.strip()
     if not query:
@@ -70,9 +69,12 @@ async def search_books_online(query: str) -> str:
         return "未在互联网上找到相关图书信息，可以尝试调整关键词重试或使用馆内检索"
 
     # 网络结果也要进入参考来源；由请求级收集器交给 chat 路由统一发 sources 帧。
+    # 编号必须回写到给模型的文本里，否则正文无法标注、面板却有来源。
+    refs_by_url: dict[str, int] = {}
     collector = get_sources_collector()
     if collector is not None:
-        collector.add(
+        with_url = [result for result in results if result.url]
+        assigned = collector.add(
             [
                 {
                     "collection": "web",
@@ -80,14 +82,18 @@ async def search_books_online(query: str) -> str:
                     "source_url": result.url,
                     "site_name": result.site_name,
                 }
-                for result in results
-                if result.url
+                for result in with_url
             ]
         )
+        refs_by_url = {result.url: index for result, index in zip(with_url, assigned, strict=False)}
 
     lines = [f"互联网搜索「{query}」的结果："]
     for i, result in enumerate(results, 1):
-        lines.append(_format_result(i, result))
+        formatted = _format_result(i, result)
+        ref = refs_by_url.get(result.url)
+        if ref is not None:
+            formatted = f"{formatted} [参考 {ref}]"
+        lines.append(formatted)
     return "\n\n".join(lines)
 
 

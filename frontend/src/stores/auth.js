@@ -32,5 +32,16 @@ export const useAuthStore = defineStore('auth', () => {
     clearSession()
   }
 
+  // 另一个标签页登录/登出后，storage 事件只在其它标签页触发；同步一份到本页的 store，
+  // 否则侧栏与顶栏会继续显示旧身份，直到刷新或下一次 401。
+  function syncFromStorage() {
+    token.value = getToken()
+    user.value = getUser()
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', syncFromStorage)
+  }
+
   return { token, user, isAuthenticated, isAdmin, displayName, login, logout }
 })

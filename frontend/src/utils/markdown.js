@@ -1,10 +1,62 @@
-/** 对话正文的 Markdown 渲染：markdown-it 配置、裸 URL 自动链接、流式未闭合块判定。 */
+/** 对话正文的 Markdown 渲染：markdown-it 配置与流式未闭合块判定。 */
 import MarkdownIt from 'markdown-it'
-import hljs from 'highlight.js'
+import hljs from 'highlight.js/lib/core'
+import bash from 'highlight.js/lib/languages/bash'
+import c from 'highlight.js/lib/languages/c'
+import cpp from 'highlight.js/lib/languages/cpp'
+import css from 'highlight.js/lib/languages/css'
+import go from 'highlight.js/lib/languages/go'
+import java from 'highlight.js/lib/languages/java'
+import javascript from 'highlight.js/lib/languages/javascript'
+import json from 'highlight.js/lib/languages/json'
+import markdown from 'highlight.js/lib/languages/markdown'
+import python from 'highlight.js/lib/languages/python'
+import rust from 'highlight.js/lib/languages/rust'
+import sql from 'highlight.js/lib/languages/sql'
+import typescript from 'highlight.js/lib/languages/typescript'
+import xml from 'highlight.js/lib/languages/xml'
+import yaml from 'highlight.js/lib/languages/yaml'
+
+// 只注册常用语言：完整包会把 2 MB 左右的全语言打进对话首屏 chunk。
+const LANGUAGES = {
+  bash,
+  c,
+  cpp,
+  css,
+  go,
+  java,
+  javascript,
+  json,
+  markdown,
+  python,
+  rust,
+  sql,
+  typescript,
+  xml,
+  yaml,
+}
+const ALIASES = {
+  js: 'javascript',
+  ts: 'typescript',
+  py: 'python',
+  sh: 'bash',
+  shell: 'bash',
+  yml: 'yaml',
+  md: 'markdown',
+  html: 'xml',
+}
+for (const [name, language] of Object.entries(LANGUAGES)) {
+  hljs.registerLanguage(name, language)
+}
+for (const [alias, name] of Object.entries(ALIASES)) {
+  hljs.registerLanguage(alias, LANGUAGES[name])
+}
 
 const md = new MarkdownIt({
   html: false,
-  linkify: false,
+  // 交给 markdown-it 自己的链接识别：它会跳过代码块、行内代码与链接目标，
+  // 不会把 `**https://…**` 的强调符号吃进 href。
+  linkify: true,
   breaks: true,
   typographer: true,
   highlight(code, lang) {
@@ -19,44 +71,20 @@ const md = new MarkdownIt({
   },
 })
 
-// RFC 3986 的合法 URL 字符（仅 ASCII，不含中文与全角）。
-// 空格、中文字符、全角标点与中文引号都充当分隔符。
-const _URL_PATH = "[A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%]+"
-const _URL_RE = new RegExp(`https?://${_URL_PATH}`, 'g')
-
-// 结尾这些字符几乎总是句子标点，而不是 URL 的一部分。带上它们会生成
-// "https://x/a."、"https://x/a)" 这类 404 的 href，并弄坏 markdown 链接目标。
-const _TRAILING_JUNK = /[.,!?;:'")\]}>]+$/
-
-// 已经位于 markdown 链接语法或行内代码里的 URL 一律不改写，链接目标尤其不能碰 ——
-// 回归绊线：把方括号链接的目标改写成尖括号形式，会在输出里留下半个链接语法，href 被破坏。
-const _SKIP_CONTEXT = /\]\([^)]*$|`[^`]*$/
-
-/**
- * 把文本里的裸 URL 包进尖括号，让 markdown-it 渲染成可点击链接。
- * 只捕获 ASCII URL 字符，中文、全角标点与空格都充当分隔符。
- */
-function _autoLinkUrls(text) {
-  return text.replace(_URL_RE, (url, offset, whole) => {
-    if (_SKIP_CONTEXT.test(whole.slice(0, offset))) return url
-    const trimmed = url.replace(_TRAILING_JUNK, '')
-    if (!trimmed) return url
-    const trailing = url.slice(trimmed.length)
-    // 结尾的 ')' 可能属于路径里成对的括号：URL 自身左括号多于右括号时才保留它。
-    let keep = trimmed
-    let rest = trailing
-    if (rest.startsWith(')') && (keep.match(/\(/g) || []).length > (keep.match(/\)/g) || []).length) {
-      keep += ')'
-      rest = rest.slice(1)
-    }
-    return `<${keep}>${rest}`
-  })
+// 模型回答里的外部链接不应把整个 SPA 导航走；引用角标由 MarkdownContent 单独处理。
+md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+  const href = tokens[idx].attrGet('href') || ''
+  if (/^https?:\/\//i.test(href)) {
+    tokens[idx].attrSet('target', '_blank')
+    tokens[idx].attrSet('rel', 'noopener noreferrer')
+  }
+  return self.renderToken(tokens, idx, options)
 }
 
 /** 渲染完整 markdown 文本。 */
 export function renderMarkdown(text) {
   if (!text) return ''
-  return md.render(_autoLinkUrls(text))
+  return md.render(text)
 }
 
 /**
@@ -66,16 +94,13 @@ export function renderMarkdown(text) {
 export function renderStreaming(text) {
   if (!text) return { html: '', buffer: '' }
 
-  const linked = _autoLinkUrls(text)
-
-  const fenceMatches = linked.match(/```/g)
+  const fenceMatches = text.match(/```/g)
   if (fenceMatches && fenceMatches.length % 2 === 1) {
-    const lastFence = linked.lastIndexOf('```')
-    const safe = linked.slice(0, lastFence)
-    const buffer = linked.slice(lastFence)
+    const lastFence = text.lastIndexOf('```')
+    const safe = text.slice(0, lastFence)
+    const buffer = text.slice(lastFence)
     return { html: safe ? md.render(safe) : '', buffer }
   }
 
-  const html = md.render(linked)
-  return { html, buffer: '' }
+  return { html: md.render(text), buffer: '' }
 }

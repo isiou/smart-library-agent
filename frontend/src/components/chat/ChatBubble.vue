@@ -1,10 +1,11 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import * as memoryApi from '../../api/memory'
 import MarkdownContent from './MarkdownContent.vue'
 import ChatProcess from './ChatProcess.vue'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel, sourceLabel } from '../../utils/displayLabels'
+import { safeExternalUrl } from '../../utils/url'
 import { useSpeech } from '../../composables/useSpeech'
 
 const props = defineProps({
@@ -18,15 +19,47 @@ const props = defineProps({
   streamSteps: { type: Array, default: () => [] },
 })
 
+const bubbleRootRef = ref(null)
+
 const isUser = computed(() => props.message.role === 'user')
 const sources = computed(() => props.message.sources || props.ragSources)
 const internalSources = computed(() => (sources.value || []).filter((s) => s.collection !== 'web'))
 const externalSources = computed(() => (sources.value || []).filter((s) => s.collection === 'web'))
-const allToolCalls = computed(() =>
-  props.toolCalls.length > 0 ? props.toolCalls : props.message.toolCalls || [],
+const historyToolCalls = computed(() =>
+  (props.message.tool_steps || []).map((s) => ({
+    tool: s.tool,
+    status: s.status,
+    summary: s.summary,
+  })),
 )
+const allToolCalls = computed(() => {
+  if (props.toolCalls.length > 0) return props.toolCalls
+  if (props.message.toolCalls) return props.message.toolCalls
+  // 历史回放只有结构化 tool_steps；推荐反馈按钮也要能据此出现。
+  return historyToolCalls.value
+})
 
-const displayContent = computed(() => (props.isStreaming ? props.streamText : props.message.content))
+// 流式 token 可能每秒几十片；每片都跑一次 markdown-it 会让长回答明显卡顿。
+// 最多每 40ms 重渲染一次，最终文本在流结束时由 message.content 接管。
+const renderedStreamText = ref(props.streamText)
+let streamTimer = null
+watch(
+  () => props.streamText,
+  () => {
+    if (!props.isStreaming) {
+      renderedStreamText.value = props.streamText
+      return
+    }
+    if (streamTimer) return
+    streamTimer = setTimeout(() => {
+      streamTimer = null
+      renderedStreamText.value = props.streamText
+    }, 40)
+  },
+)
+onBeforeUnmount(() => clearTimeout(streamTimer))
+
+const displayContent = computed(() => (props.isStreaming ? renderedStreamText.value : props.message.content))
 
 /**
  * 过程步骤：流式用实时时间线（思考与工具按发生顺序交错）；历史回放没有保存步骤间的
@@ -38,9 +71,7 @@ const processSteps = computed(() => {
   const out = []
   if (props.message.reasoning) out.push({ type: 'reasoning', text: props.message.reasoning })
   // 会话内消息带流式构建的 `toolCalls`；刷新后 API 返回的是结构化 `tool_steps`。
-  const calls =
-    props.message.toolCalls ||
-    (props.message.tool_steps || []).map((s) => ({ tool: s.tool, status: s.status, summary: s.summary }))
+  const calls = props.message.toolCalls || historyToolCalls.value
   for (const call of calls) out.push({ type: 'tool', call })
   return out
 })
@@ -79,8 +110,7 @@ const COLLECTION_LABELS = {
 }
 
 function externalUrl(source) {
-  const url = String(source?.source_url || '').trim()
-  return /^https?:\/\//i.test(url) ? url : ''
+  return safeExternalUrl(source?.source_url)
 }
 
 function sourceLink(source) {
@@ -92,6 +122,15 @@ function sourceLink(source) {
   if (!Number.isSafeInteger(id) || id < 1) return ''
   if (!COLLECTION_LABELS[source.collection]) return ''
   return `/sources/${source.collection}/${id}`
+}
+
+/**
+ * 来源列表里的出处标签；与集合类型同义时不再重复。
+ * 「图书馆官网」已经由「图书馆最新消息」表达，特藏的 `source` 恒为同一句「特藏」。
+ */
+function originLabel(source) {
+  if (source.collection === 'latest_news' || source.collection === 'special_collections') return ''
+  return sourceLabel(source.source)
 }
 
 async function handleFeedback(bookTitle, interested) {
@@ -125,13 +164,15 @@ function onAnswerClick(event) {
   const id = link.getAttribute('href').slice(1)
   expandedSource.value = 'open'
   nextTick(() => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    // 每条回答都从 src-1 起排，id 会重复；必须在当前气泡内找，不能全文档取首个。
+    const target = bubbleRootRef.value?.querySelector(`#${id}`)
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   })
 }
 </script>
 
 <template>
-  <div class="chat-bubble" :class="{ user: isUser }">
+  <div ref="bubbleRootRef" class="chat-bubble" :class="{ user: isUser }">
     <div class="bubble-avatar">
       <AppIcon v-if="isUser" name="user" :size="18" />
       <AppIcon v-else name="bot" :size="18" />
@@ -156,7 +197,7 @@ function onAnswerClick(event) {
         <span class="bubble-file-name" :title="message.attachment_name">{{ message.attachment_name }}</span>
       </div>
 
-      <div v-if="displayContent" class="bubble-text" :class="{ user: isUser }" @click="onAnswerClick">
+      <div v-if="displayContent" class="bubble-text" @click="onAnswerClick">
         <template v-if="isUser">{{ displayContent }}</template>
         <MarkdownContent v-else :text="displayContent" :is-streaming="isStreaming" :citations="true" />
       </div>
@@ -236,7 +277,7 @@ function onAnswerClick(event) {
                 <span class="source-meta">
                   <span class="source-type">{{ COLLECTION_LABELS[src.collection] || '参考资料' }}</span>
                   <span v-if="src.category" class="source-cat">{{ categoryLabel(src.category) }}</span>
-                  <span v-if="src.source" class="source-src">{{ sourceLabel(src.source) }}</span>
+                  <span v-if="originLabel(src)" class="source-src">{{ originLabel(src) }}</span>
                 </span>
                 <AppIcon v-if="sourceLink(src)" name="arrow-left" :size="12" class="source-link-icon" />
               </RouterLink>
@@ -246,7 +287,6 @@ function onAnswerClick(event) {
           <section v-if="externalSources.length" class="source-group">
             <p class="source-group-head">
               网络来源 <span>{{ externalSources.length }}</span>
-              <em>外链</em>
             </p>
             <div class="source-group-items">
               <template v-for="(src, i) in externalSources" :key="`${src.source_url || src.title || i}`">
@@ -261,15 +301,7 @@ function onAnswerClick(event) {
                 >
                   <span class="source-index">{{ src.index || i + 1 }}</span>
                   <span class="source-title">{{ src.title || '查看网络来源' }}</span>
-                  <span class="source-meta">
-                    <span class="source-type">网络来源</span>
-                    <span v-if="src.site_name" class="source-src">{{ src.site_name }}</span>
-                    <span v-else-if="src.source" class="source-src">{{ sourceLabel(src.source) }}</span>
-                    <span class="source-external-badge">
-                      <AppIcon name="external-link" :size="11" />
-                      外链
-                    </span>
-                  </span>
+                  <span v-if="src.site_name" class="source-site">{{ src.site_name }}</span>
                   <AppIcon name="external-link" :size="12" class="source-link-icon" />
                 </a>
                 <span
@@ -280,10 +312,7 @@ function onAnswerClick(event) {
                 >
                   <span class="source-index">{{ src.index || i + 1 }}</span>
                   <span class="source-title">{{ src.title || '查看网络来源' }}</span>
-                  <span class="source-meta">
-                    <span class="source-type">网络来源</span>
-                    <span class="source-src">链接不可用</span>
-                  </span>
+                  <span class="source-meta">链接不可用</span>
                 </span>
               </template>
             </div>
@@ -367,6 +396,8 @@ function onAnswerClick(event) {
   border-radius: var(--radius-lg);
   border-bottom-right-radius: var(--radius-sm);
   background: var(--color-bg-subtle);
+  /* Shift+Enter 的换行是用户的排版意图，不能压成一段。 */
+  white-space: pre-wrap;
 }
 
 /* 附件卡片：和用户气泡同一侧、同一视觉语言 */
@@ -389,7 +420,7 @@ function onAnswerClick(event) {
   height: 26px;
   border-radius: var(--radius-sm);
   background: var(--color-surface);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   flex-shrink: 0;
 }
 
@@ -452,14 +483,14 @@ function onAnswerClick(event) {
 }
 
 .btn-feedback:hover:not(:disabled) {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  border-color: var(--color-primary-text);
+  color: var(--color-primary-text);
 }
 
 .btn-interested.active {
   background: var(--color-primary-light);
-  color: var(--color-primary);
-  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+  border-color: var(--color-primary-text);
 }
 .btn-not-interested.active {
   background: var(--color-error-bg);
@@ -491,8 +522,8 @@ function onAnswerClick(event) {
 }
 
 .sources-toggle:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  border-color: var(--color-primary-text);
+  color: var(--color-primary-text);
 }
 
 .sources-arrow {
@@ -503,7 +534,7 @@ function onAnswerClick(event) {
   padding: 0 6px;
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: 10px;
   line-height: 16px;
 }
@@ -536,59 +567,35 @@ function onAnswerClick(event) {
   opacity: 0.7;
 }
 
-.source-group-head em {
-  padding: 0 5px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-primary);
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 500;
-}
-
 .source-group-items {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  overflow: hidden;
 }
 
 .source-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: fit-content;
-  max-width: 100%;
-  padding: 7px 10px;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  border: 1px solid transparent;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
   font-size: var(--text-xs);
   color: var(--color-text);
   text-decoration: none;
-  transition:
-    border-color var(--transition-fast),
-    background var(--transition-fast);
+  transition: background var(--transition-fast);
+}
+.source-item + .source-item {
+  border-top: 1px solid var(--color-border-light);
 }
 .source-item[href]:hover {
-  border-color: var(--color-primary);
   background: var(--color-primary-light);
 }
 .source-item-disabled {
   cursor: default;
   pointer-events: none;
-}
-
-/* 外链用虚线边框和「外链」徽章，和可站内打开的图书馆资料区分开 */
-.source-item-external {
-  border-style: dashed;
-}
-
-.source-external-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--color-primary);
-  font-weight: 600;
+  opacity: 0.6;
 }
 
 .source-item-external .source-link-icon {
@@ -599,30 +606,48 @@ function onAnswerClick(event) {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  min-width: 18px;
+  width: 22px;
   height: 18px;
-  padding: 0 4px;
+  padding: 0;
   border-radius: var(--radius-full);
   background: var(--color-primary-light);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: 11px;
   font-weight: 700;
 }
 .source-title {
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--color-text);
-  max-width: 22ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .source-meta {
-  color: var(--color-text-muted);
+  flex: 0 0 auto;
   display: inline-flex;
+  align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  max-width: 45%;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.source-meta > span + span::before {
+  content: '·';
+  margin-right: 5px;
+  opacity: 0.55;
+}
+.source-site {
+  flex: 0 0 auto;
+  max-width: 45%;
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .source-type {
-  color: var(--color-primary);
+  color: var(--color-text-secondary);
   font-weight: 600;
 }
 .source-cat,
@@ -630,9 +655,21 @@ function onAnswerClick(event) {
   opacity: 0.75;
 }
 .source-link-icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   flex: 0 0 auto;
   transform: rotate(180deg);
+}
+
+/* 窄屏优先保留标题：分类与出处让位，站点名截断显示 */
+@media (max-width: 560px) {
+  .source-cat,
+  .source-src,
+  .source-site {
+    display: none;
+  }
+  .source-meta {
+    max-width: none;
+  }
 }
 
 /* 播报操作条：放在回答下方，小按钮、弱样式，不抢正文注意力 */
@@ -658,13 +695,13 @@ function onAnswerClick(event) {
 }
 
 .action-btn:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  border-color: var(--color-primary-text);
+  color: var(--color-primary-text);
 }
 
 .action-btn.playing {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  border-color: var(--color-primary-text);
+  color: var(--color-primary-text);
   background: var(--color-primary-light);
 }
 

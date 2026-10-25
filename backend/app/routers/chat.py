@@ -1,11 +1,14 @@
 """对话端点：会话管理、SSE 流式消息（含游客路径）与历史读取。"""
 
 import asyncio
+import contextlib
 import logging
 import re
+import time
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+import anyio
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +27,7 @@ from app.services.agent_service import AgentService
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user
 from app.utils.context import SourcesCollector, current_sources, current_user_id
+from app.utils.datetimes import as_utc_iso
 from app.utils.sse import sse_event
 
 
@@ -55,6 +59,13 @@ def _checkpoint_thread_id(session_id: str, user: User | None) -> str:
     return f"user:{user.id}:{session_id}"
 
 
+def _attachment_owner(user: User | None, session_id: str | None) -> str:
+    """附件归属键。登录用户只认账号，游客只认可校验过的游客会话。"""
+    if user is not None:
+        return f"user:{user.id}"
+    return f"guest:{session_id}"
+
+
 def _error_detail(exc: Exception) -> tuple[str, str]:
     """记录内部错误，返回可安全外传的 (客户端说明, 关联编号)。
 
@@ -80,9 +91,15 @@ def _tool_step_summary(content: str) -> str:
     if not text:
         return "已完成"
     head = text.splitlines()[0]
-    if re.match(r"^(?:Error:|[^，。；]{0,24}(?:失败|错误)[：:]|无法(?:记录|保存)|未能完成)", head):
+    if re.match(
+        r"^(?:Error:|[^，。；]{0,24}(?:失败|错误)[：:]|无法(?:记录|保存)|未能完成|.*需要登录后使用)",
+        head,
+    ):
         return "本次未能完成"
-    if re.match(r"^[^，。；]{0,24}(?:未找到|没有找到|暂时没有找到|未发现|暂无)", head):
+    if re.match(
+        r"^[^，。；]{0,24}(?:未找到|未在|没有找到|暂时没有找到|未发现|暂无|暂未|目前没有)",
+        head,
+    ):
         return "没有找到匹配内容"
     count = len(re.findall(r"(?:^|\n)-\s*《", text))
     if count:
@@ -112,6 +129,10 @@ async def _settle_title(
         chat_session.title = title
         await db.commit()
     except Exception:
+        # 回滚：不清掉失败的事务状态时，同一会话上紧接着的助手消息 commit 会直接失败，
+        # 一条装饰性信息就把整轮回答拖没了。
+        with contextlib.suppress(Exception):
+            await db.rollback()
         logger.exception("会话标题写库失败")
     return title
 
@@ -131,7 +152,8 @@ async def create_session(
     return SessionResponse(
         id=chat_session.id,
         title=chat_session.title,
-        created_at=chat_session.created_at.isoformat(),
+        created_at=as_utc_iso(chat_session.created_at) or "",
+        updated_at=as_utc_iso(chat_session.updated_at) or "",
     )
 
 
@@ -150,7 +172,8 @@ async def list_sessions(
         SessionResponse(
             id=s.id,
             title=s.title,
-            created_at=s.created_at.isoformat(),
+            created_at=as_utc_iso(s.created_at) or "",
+            updated_at=as_utc_iso(s.updated_at) or "",
         )
         for s in sessions
     ]
@@ -207,6 +230,7 @@ async def delete_all_sessions(
 async def upload_attachment(
     request: Request,
     file: UploadFile = File(...),
+    session_id: str | None = Form(default=None),
     current_user: User | None = Depends(get_optional_user),
 ):
     """上传附件并抽取纯文本。
@@ -214,10 +238,18 @@ async def upload_attachment(
     与对话一致地对游客开放，因此同样受限流约束 —— 解析 PDF 是 CPU 活，
     不限流的话匿名调用方可以拿它打满 CPU。抽取本身走 `asyncio.to_thread`，
     它是同步的 CPU 密集操作，直接在事件循环里跑会卡住所有并发请求。
+
+    附件按上传者归属：登录用户绑定账号，游客绑定校验过的会话 id。
+    发送时归属不符会按「无附件」处理，避免换号后读到上一位用户的文件。
     """
     rate_limit.check(request, current_user)
 
-    data = await file.read()
+    if current_user is None and (not session_id or not _GUEST_SESSION_ID.match(session_id)):
+        raise HTTPException(status_code=422, detail="游客上传附件需要有效的会话 ID")
+
+    # 按上限 +1 字节读，而不是 `await file.read()`：后者会把整个请求体读进内存之后
+    # 才比较大小，没有体积上限的客户端可以先把进程内存打满。超出的部分直接丢掉。
+    data = await file.read(MAX_ATTACHMENT_BYTES + 1)
     if not data:
         raise HTTPException(status_code=422, detail="文件是空的")
     if len(data) > MAX_ATTACHMENT_BYTES:
@@ -232,7 +264,8 @@ async def upload_attachment(
         logger.exception("附件抽取失败: %s", file.filename)
         raise HTTPException(status_code=422, detail="这个文件无法解析") from None
 
-    return attachment_service.put(file.filename or "附件", text)
+    owner = _attachment_owner(current_user, session_id)
+    return attachment_service.put(file.filename or "附件", text, owner=owner)
 
 
 @router.post("/messages")
@@ -264,9 +297,12 @@ async def send_message(
     # 附件在这里解析一次，之后整轮都用这份文本。id 不存在（过期或伪造）时按
     # 「没有附件」处理并明确告知前端，而不是静默丢掉 —— 用户会以为文件传上去了。
     # 必须在写用户消息之前取，那条记录要带上附件名。
-    attachment = attachment_service.get(body.attachment_id)
+    attachment = attachment_service.get(
+        body.attachment_id,
+        owner=_attachment_owner(current_user, body.session_id),
+    )
     if body.attachment_id and attachment is None:
-        logger.info("附件 %s 不存在或已过期，本轮按无附件处理", body.attachment_id)
+        logger.info("附件 %s 不存在、已过期或不属于当前用户，本轮按无附件处理", body.attachment_id)
 
     if not is_guest:
         result = await db.execute(
@@ -315,11 +351,10 @@ async def send_message(
         title_task = asyncio.create_task(chat_title_service.generate_session_title(body.content))
 
     async def generate():
-        yield sse_event("metadata", {"session_id": body.session_id})
-
         full_response = ""
         full_reasoning = ""
         reasoning_seconds: int | None = None
+        reasoning_started_at: float | None = None
         tool_steps: list[dict] = []
 
         # 末尾只做发帧，副作用收在 `_settle_turn` 里：正常结束、流内出错与客户端
@@ -337,7 +372,7 @@ async def send_message(
             这种情况下一个字都没有产出时不写空消息，但标题仍然要收口 ——
             侧栏里一条永远叫「新对话」的会话比一条没有回答的记录更糟。
             """
-            nonlocal finalized, title, sources, persist_error
+            nonlocal finalized, title, sources, persist_error, reasoning_seconds
             if finalized:
                 return
             finalized = True
@@ -348,8 +383,14 @@ async def send_message(
 
             if is_guest:
                 return
-            if partial and not full_response:
+            # 零产出（模型一个字都没回、也没有工具调用）不落库：正常结束时它会变成
+            # 一条空气泡，提前断开时也没有可保留的内容。
+            if not full_response and not tool_steps:
                 return
+            # 断开发生在「思考结束」事件之前时，服务端还没来得及给出权威时长；
+            # 用本轮首个思考分片到现在的时间补一个，刷新后仍能显示「已思考（N 秒）」。
+            if reasoning_seconds is None and full_reasoning and reasoning_started_at is not None:
+                reasoning_seconds = max(1, round(time.monotonic() - reasoning_started_at))
 
             content = full_response + ("\n\n[响应中断]" if partial else "")
             try:
@@ -378,6 +419,10 @@ async def send_message(
         token_sources = current_sources.set(sources_collector)
         stream_error: dict | None = None
         try:
+            # 元数据帧也在 try 里发：如果在第一个 yield 上就断开，finally 仍然要
+            # 收口标题任务，否则它就成了没人取消的孤儿任务。
+            yield sse_event("metadata", {"session_id": body.session_id})
+
             async for event in AgentService.run_stream(
                 chat_history,
                 user=current_user,
@@ -400,6 +445,8 @@ async def send_message(
                     yield sse_event("token", {"text": text})
                 elif etype == "reasoning":
                     # 思考内容与回答分开走：前端把它渲染成「已思考」折叠块。
+                    if reasoning_started_at is None:
+                        reasoning_started_at = time.monotonic()
                     full_reasoning += data.get("text", "")
                     yield sse_event("reasoning", {"text": data.get("text", "")})
                 elif etype == "tool_call":
@@ -433,15 +480,13 @@ async def send_message(
             # 放在这里，取消走的就是同一条路径。
             try:
                 cleanup_task = asyncio.create_task(AgentService.clear_session_state(thread_id))
+                # anyio 的取消作用域会在每个 await 上重复投递 CancelledError。
+                # `asyncio.shield` 只保护「内层任务不被取消」；一旦在 recovery 分支里
+                # 再 `await cleanup_task`，它就成为当前任务的 _fut_waiter，下一次取消
+                # 会把清理任务本身杀掉。shield 住整个作用域才真的跑得完。
                 try:
-                    await asyncio.shield(cleanup_task)
-                except asyncio.CancelledError:
-                    # 等被 shield 的清理跑完，别让紧接着的重试复用同一个 checkpoint 线程。
-                    try:
+                    with anyio.CancelScope(shield=True):
                         await cleanup_task
-                    except Exception:
-                        logger.warning("Checkpoint cleanup failed during stream cancellation")
-                    raise
                 except Exception:
                     logger.warning(
                         "Could not clear checkpoint for thread %s; the next turn may see duplicated history",
@@ -454,19 +499,20 @@ async def send_message(
                     # 客户端断开或任务被取消时，GeneratorExit / CancelledError 从循环里的
                     # 某个 yield 抛出，末尾的发帧与落库一步都走不到：这条提问会留下一段
                     # 永不落库的回答，标题任务也成了没人收口的孤儿任务（侧栏永远显示
-                    # 「新对话」）。这里补一次收口，等待方式与上面的 checkpoint 清理一致。
+                    # 「新对话」）。这里补一次收口，且必须在屏蔽取消的作用域里等待 ——
+                    # 真实断开走的是 anyio 取消，不屏蔽时会连收口任务一起被杀掉。
                     settle_task = asyncio.create_task(_settle_turn(partial=True))
                     try:
-                        await asyncio.shield(settle_task)
-                    except asyncio.CancelledError:
-                        await settle_task
-                        raise
+                        with anyio.CancelScope(shield=True):
+                            await settle_task
                     except Exception:
                         logger.exception("Aborted turn finalization failed for %s", thread_id)
 
         # 先做完所有有副作用的事，再发帧：中途被断开时落库已经发生，不会像把落库
-        # 放在最后一个 yield 之后那样整个跳过。
-        await _settle_turn(partial=stream_error is not None)
+        # 放在最后一个 yield 之后那样整个跳过。这里同样屏蔽取消：循环跑完之后、
+        # 标题的有界等待期间仍可能断开。
+        with anyio.CancelScope(shield=True):
+            await _settle_turn(partial=stream_error is not None)
 
         # 标题必须在 `done` 之前发出：前端在终结帧里把它写回会话列表。
         # 失败路径同样发 —— 标题已经生成并入库了，没有理由丢掉。
@@ -545,7 +591,7 @@ async def get_messages(
             attachment_name=m.attachment_name,
             reasoning=m.reasoning,
             reasoning_seconds=m.reasoning_seconds,
-            created_at=m.created_at.isoformat(),
+            created_at=as_utc_iso(m.created_at) or "",
         )
         for m in messages
     ]

@@ -3,7 +3,7 @@
 与 `app/services/search/` 同构：由 `WECHAT_SYNC_PROVIDER` 选择实现，
 未配置凭据时降级到 `none` 并给出可操作的提示，绝不抛异常。
 
-  - `WECHAT_SYNC_PROVIDER=api`：微信官方 API，需 `WECHAT_APPID` / `WECHAT_SECRET`
+  - `WECHAT_SYNC_PROVIDER=api`：微信官方 API，需 `WECHAT_APP_ID` / `WECHAT_APP_SECRET`
   - `WECHAT_SYNC_PROVIDER=none`：默认，此时「批量导入链接」仍然可用
 
 默认是 `none` 而不是 `api`：没有凭据时选 `api` 只会得到一个必然失败的路径，
@@ -37,7 +37,7 @@ class _NullProvider(WechatProvider):
     def configuration_hint(cls) -> str:
         return (
             "未启用公众号自动同步。批量导入链接不需要任何凭据，可直接使用；"
-            "若要开启自动同步，请在 backend/.env 设置 WECHAT_APPID、WECHAT_SECRET，"
+            "若要开启自动同步，请在 backend/.env 设置 WECHAT_APP_ID、WECHAT_APP_SECRET，"
             "并把 WECHAT_SYNC_PROVIDER 设为 api（需已认证服务号且有发布接口权限）。"
         )
 

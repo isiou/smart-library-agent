@@ -13,43 +13,91 @@ import AppIcon from '../common/AppIcon.vue'
 defineEmits(['send'])
 
 const props = defineProps({
+  sessionId: { type: String, default: null },
   messages: { type: Array, default: () => [] },
   isStreaming: { type: Boolean, default: false },
+  historyLoading: { type: Boolean, default: false },
   streamText: { type: String, default: '' },
   streamReasoning: { type: String, default: '' },
   streamReasoningSeconds: { type: Number, default: null },
   streamSteps: { type: Array, default: () => [] },
   toolCalls: { type: Array, default: () => [] },
   ragSources: { type: Array, default: null },
-  currentStep: { type: Object, default: null },
   personaInfo: { type: Object, default: null },
 })
 
 const listRef = ref(null)
 
-const suggestedQuestions = computed(() => {
-  const suggestions = {
-    xiaojia: [
-      '帮我找一本适合入门的人工智能书',
-      '《三体》第二部在哪里可以借到？',
-      '图书馆最近有什么阅读活动？',
-      '图书馆开放时间是什么？',
-    ],
-    jiashu: [
-      '我最近读不进去，有什么轻松的书推荐吗？',
-      '陪我一起拆解《小王子》里最打动人的一段',
-      '读完一本书后，怎么把感受整理成自己的想法？',
-      '给我一个每天读 15 分钟的小计划',
-    ],
-    nanyang: [
-      '我想研究数字人文，如何把选题缩小到可执行？',
-      '如何检索生成式人工智能对高等教育的影响？',
-      '帮我梳理一份文献综述的结构提纲',
-      '有哪些方法可以判断一篇论文是否适合作为核心文献？',
-    ],
+// 长会话打开时先只渲染最近 50 条；更早的内容按需分批展开。
+const RENDER_BATCH = 50
+const visibleCount = ref(RENDER_BATCH)
+const visibleMessages = computed(() => props.messages.slice(-visibleCount.value))
+watch(
+  () => props.messages[0]?.id || props.messages[0]?.clientId || '',
+  () => {
+    visibleCount.value = RENDER_BATCH
+  },
+)
+
+const suggestedQuestions = ref([])
+const SUGGESTION_COUNT = 4
+const SUGGESTIONS = {
+  xiaojia: [
+    '如何按索书号找到一本书的具体架位？',
+    '帮我检索近三年出版的人工智能入门书',
+    '图书馆的借阅期限和续借规则是什么？',
+    '校外访问电子资源需要怎样登录？',
+    '帮我找一本适合入门的数据分析教材',
+    '图书馆最近有哪些讲座或阅读活动？',
+    '如何预约研讨室？',
+    '论文写作可以使用哪些数据库？',
+  ],
+  jiashu: [
+    '我最近读不进去，推荐一本轻松但有内容的书',
+    '陪我拆解《小王子》里最打动人的一段',
+    '怎样把读后的感受整理成一篇读书笔记？',
+    '给我一个每天 20 分钟的阅读计划',
+    '推荐一本适合通勤时读的短篇集',
+    '怎样做读书摘录而不变成抄书？',
+    '读完一本书后，怎样和别人讨论？',
+    '这本书的主线是什么，值得继续读吗？',
+  ],
+  nanyang: [
+    '我研究数字人文，如何把选题缩小到可执行？',
+    '如何检索生成式人工智能对高等教育的影响？',
+    '帮我梳理一份文献综述的结构提纲',
+    '怎样判断一篇论文是否适合作为核心文献？',
+    '推荐几个适合我研究方向的数据库',
+    '如何从特藏文献中找到研究切口？',
+    '帮我设计一个研究问题的检索式',
+    '如何整理某一研究热点的时间线？',
+  ],
+}
+
+/** 每次进入空白对话或切换馆员时，从清单里随机取几条，避免欢迎页永远相同。 */
+function pickSuggestions(key) {
+  const pool = SUGGESTIONS[key] || SUGGESTIONS.xiaojia
+  const shuffled = [...pool]
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
   }
-  return suggestions[props.personaInfo?.key] || suggestions.xiaojia
-})
+  suggestedQuestions.value = shuffled.slice(0, SUGGESTION_COUNT)
+}
+
+watch(
+  () => props.personaInfo?.key,
+  (key, previous) => {
+    if (key && key !== previous) pickSuggestions(key)
+  },
+)
+
+watch(
+  () => props.messages.length,
+  (length, previous) => {
+    if (length === 0 && previous > 0) pickSuggestions(props.personaInfo?.key)
+  },
+)
 
 const showLoading = () =>
   props.isStreaming && !props.streamText && props.toolCalls.length === 0 && !props.streamReasoning
@@ -88,9 +136,27 @@ watch(
   },
 )
 
+// 切换会话时消息数可能恰好相同，不能只靠长度判断：直接按会话 id 强制回到底部。
+watch(
+  () => props.sessionId,
+  () => nextTick(() => scrollToBottom(true)),
+)
+
+// 流式回答只在开始/结束时播报，不把每个 token 都送进读屏。
+const liveAnnouncement = ref('')
+let wasStreaming = false
+watch(
+  () => props.isStreaming,
+  (value) => {
+    if (value) liveAnnouncement.value = '正在生成回答'
+    else if (wasStreaming) liveAnnouncement.value = '回答已完成'
+    wasStreaming = value
+  },
+)
+
 // 只用一个 watcher 跟随流式内容（正文、工具调用、步骤）
 watch(
-  () => [props.streamText, props.streamReasoning, props.toolCalls, props.currentStep],
+  () => [props.streamText, props.streamReasoning, props.toolCalls],
   () => {
     if (followStream.value) scrollToBottom(false)
   },
@@ -98,6 +164,7 @@ watch(
 )
 
 onMounted(() => {
+  pickSuggestions(props.personaInfo?.key)
   if (props.messages.length > 0) {
     nextTick(() => scrollToBottom(true))
   }
@@ -109,17 +176,23 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="message-list" ref="listRef" @scroll="onScroll">
-    <div v-if="messages.length === 0 && !isStreaming" class="welcome">
+  <div class="message-list" ref="listRef" :aria-busy="isStreaming" @scroll="onScroll">
+    <p class="sr-only" aria-live="polite">{{ liveAnnouncement }}</p>
+    <div v-if="historyLoading" class="loading-row">
+      <div class="loading-avatar">
+        <AppIcon name="loader" :size="18" />
+      </div>
+      <span class="muted small">正在读取会话…</span>
+    </div>
+
+    <div v-if="messages.length === 0 && !isStreaming && !historyLoading" class="welcome">
       <div class="welcome-orb">
         <AppIcon :name="personaInfo?.avatar || 'bot'" :size="34" class="welcome-icon" />
       </div>
-      <span class="welcome-eyebrow">{{ personaInfo?.tagline || '图书馆智能服务' }}</span>
+      <span class="welcome-eyebrow">{{ personaInfo?.tagline || '图书馆服务' }}</span>
       <h2>{{ personaInfo?.name || '虚拟馆员' }}</h2>
       <p>{{ personaInfo?.greeting || '可以问我关于图书检索、馆藏位置、规章制度与阅读推荐的问题。' }}</p>
-      <p class="welcome-hint">你可以随时切换馆员风格，也可以关闭阅读画像个性化。</p>
       <div class="welcome-hints">
-        <span>试试问：</span>
         <button
           v-for="question in suggestedQuestions"
           :key="question"
@@ -131,7 +204,16 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <ChatBubble v-for="(msg, idx) in messages" :key="msg.id || idx" :message="msg" />
+    <button
+      v-if="visibleMessages.length < messages.length"
+      type="button"
+      class="load-earlier"
+      @click="visibleCount += RENDER_BATCH"
+    >
+      显示更早的 {{ messages.length - visibleMessages.length }} 条
+    </button>
+
+    <ChatBubble v-for="(msg, idx) in visibleMessages" :key="msg.id || msg.clientId || idx" :message="msg" />
 
     <!-- 已开始流式，但还什么都没收到 -->
     <div v-if="showLoading()" class="loading-row">
@@ -141,7 +223,7 @@ onUnmounted(() => {
       <div class="loading-dots"><span></span><span></span><span></span></div>
     </div>
 
-    <div v-if="isStreaming && !showLoading()" class="streaming-row">
+    <div v-if="isStreaming && !showLoading()">
       <ChatBubble
         :message="{ role: 'assistant', content: '' }"
         :is-streaming="true"
@@ -169,6 +251,7 @@ onUnmounted(() => {
   max-width: var(--chat-column);
   margin-inline: auto;
 }
+
 .welcome-orb {
   display: grid;
   place-items: center;
@@ -177,10 +260,11 @@ onUnmounted(() => {
   margin: 0 auto 18px;
   border-radius: 22px;
   background: var(--color-primary-light);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
+
 .welcome-eyebrow {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: var(--text-xs);
   font-weight: 700;
 }
@@ -223,16 +307,18 @@ onUnmounted(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--color-primary);
+  background: var(--color-primary-strong);
   animation: dotWave 1.2s ease-in-out infinite both;
 }
 
 .loading-dots span:nth-child(1) {
   animation-delay: -0.3s;
 }
+
 .loading-dots span:nth-child(2) {
   animation-delay: -0.15s;
 }
+
 .loading-dots span:nth-child(3) {
   animation-delay: 0s;
 }
@@ -244,6 +330,7 @@ onUnmounted(() => {
     transform: translateY(0);
     opacity: 0.4;
   }
+
   30% {
     transform: translateY(-6px);
     opacity: 1;
@@ -264,7 +351,7 @@ onUnmounted(() => {
 }
 
 .welcome-icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   margin-bottom: 0;
 }
 
@@ -280,12 +367,6 @@ onUnmounted(() => {
   font-size: var(--text-sm);
   margin: 0 auto 12px;
   line-height: 1.7;
-}
-
-.welcome > p.welcome-hint {
-  margin: 2px auto 22px;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
 }
 
 .welcome-hints {
@@ -315,8 +396,8 @@ onUnmounted(() => {
 }
 
 .hint-chip:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+  border-color: var(--color-primary-text);
+  color: var(--color-primary-text);
   background: var(--color-primary-light);
 }
 
@@ -324,18 +405,38 @@ onUnmounted(() => {
   .message-list {
     padding: var(--space-3);
   }
+
   .welcome h2 {
     font-size: 27px;
   }
+
   .welcome {
     padding: 28px 8px;
   }
+
   .welcome-hints {
     gap: 6px;
   }
+
   .hint-chip {
     padding: 7px 11px;
     font-size: var(--text-xs);
   }
+}
+
+.load-earlier {
+  align-self: center;
+  margin: 0 auto var(--space-3);
+  padding: 4px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.load-earlier:hover {
+  color: var(--color-text);
+  border-color: var(--color-text-muted);
 }
 </style>

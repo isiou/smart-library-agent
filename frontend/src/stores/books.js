@@ -1,13 +1,14 @@
 /**
- * 图书检索页的状态：结果、分页、分类，以及单册的架位查询。
+ * 图书检索页的状态：结果、分页、分类与数据源。
  *
- * `location` / `getLocation` 供 `BookSearchView` 展开架位用：后端
- * `GET /books/{id}/location` 经 `format_location()` 把没有 Location 行的
- * 45 万册导入馆藏回退成「按索书号排架」，否则整片真实馆藏都显示「位置未录入」。
+ * db 模式走 `GET /books/search`，online 模式走 `GET /catalog/search`。
+ * 单册详情由视图按需直取（本地 `/books/{id}` 或在线 `/catalog/books/{marc_no}`），
+ * 不在 store 里长期保存 —— 详情抽屉一次一取，没有跨页复用的需求。
  */
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import * as booksApi from '../api/books'
+import * as catalogApi from '../api/catalog'
 import { extractErrorMessage } from '../api/client'
 
 export const useBookStore = defineStore('books', () => {
@@ -15,17 +16,40 @@ export const useBookStore = defineStore('books', () => {
   const total = ref(0)
   const loading = ref(false)
   const error = ref(null)
-  const location = ref(null)
+  // 数据源由后端 BOOK_DATA_SOURCE 决定；db 走本地接口，online 走 /catalog。
+  const config = ref(null)
+  const source = ref('db')
+  const configLoaded = ref(false)
+  const configError = ref('')
+  const isOnline = computed(() => source.value === 'online')
   // 真实馆藏分类，由 GET /books/categories 提供。空数组 = 尚未加载。
   const categories = ref([])
+  // 分类失败与检索失败分开：分类只影响下拉框，不该把已成功的搜索结果顶掉。
+  const categoriesError = ref('')
+
+  async function loadConfig() {
+    if (configLoaded.value) return config.value
+    try {
+      config.value = await catalogApi.getCatalogConfig()
+      source.value = config.value.source === 'online' ? 'online' : 'db'
+      configError.value = ''
+    } catch (e) {
+      // 配置不可用时退回本地接口；页面仍要能检索，错误只影响模式提示。
+      source.value = 'db'
+      configError.value = extractErrorMessage(e, '读取馆藏数据源失败')
+    } finally {
+      configLoaded.value = true
+    }
+    return config.value
+  }
 
   async function loadCategories() {
-    if (categories.value.length) return
+    if (isOnline.value || categories.value.length) return
     try {
       categories.value = await booksApi.listCategories()
+      categoriesError.value = ''
     } catch (e) {
-      // 分类拉取失败不该让整页报错：下拉框退化为「全部分类」仍然可用。
-      error.value = extractErrorMessage(e)
+      categoriesError.value = extractErrorMessage(e)
     }
   }
 
@@ -39,7 +63,16 @@ export const useBookStore = defineStore('books', () => {
     loading.value = true
     error.value = null
     try {
-      const data = await booksApi.searchBooks(params)
+      const data = isOnline.value
+        ? await catalogApi.searchCatalog({
+            q: params.q || '',
+            field: params.field || 'any',
+            page: params.page || 1,
+            size: params.size || 20,
+            sort: params.sort || 'relevance',
+            order: params.order || 'desc',
+          })
+        : await booksApi.searchBooks(params)
       if (ticket !== searchSeq) return
       results.value = data.items
       total.value = data.total
@@ -51,23 +84,20 @@ export const useBookStore = defineStore('books', () => {
     }
   }
 
-  async function getLocation(id) {
-    try {
-      location.value = await booksApi.getBookLocation(id)
-    } catch (e) {
-      error.value = extractErrorMessage(e)
-    }
-  }
-
   return {
     results,
     total,
     loading,
     error,
-    location,
+    config,
+    source,
+    configLoaded,
+    configError,
+    isOnline,
     categories,
+    categoriesError,
     search,
-    getLocation,
+    loadConfig,
     loadCategories,
   }
 })

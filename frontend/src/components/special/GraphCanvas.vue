@@ -1,97 +1,92 @@
 <script setup>
 /**
- * 知识图谱画布（Cytoscape 版）。
+ * 知识图谱画布（AntV G6 v5）。
  *
- * 为什么换成 Cytoscape
+ * 数据整形在 `utils/graphModel.js`，布局与尺度在 `utils/graphLayout.js`。
+ * 本组件只负责把数据交给 G6、绑定交互，并把选中的节点/边同步到侧栏。
  *
- * 之前是手写的 SVG + 力导向布局。它最终能跑，但代价是缩放/平移/命中检测/
- * 标签管理全要自己实现 —— 用户实际撞到的三个 bug 里有两个就源于这种自研状态管理
- * （聚焦 id 跨数据存活导致空白、模板引用失效变量导致整块不渲染）。
- * 渲染引擎这类东西不该自己造。Cytoscape 是网络可视化的事实标准，MIT、可离线，
- * 缩放/平移/选择/悬停/布局全部开箱即用。
- *
- * 保留的设计：聚焦 + 上下文
- *
- * 一次全画 176 节点 / 300 边必然是一团毛线球 —— 这不是布局参数没调好，是范式错了。
- * 默认只画高度数子图，点任一节点只看它的邻域，再点回到全图。
- * 数据整形在 `utils/graphModel.js`（纯函数，可独立测试）。
- *
- * 可溯源不能省
- *
- * 点连线可以看到它在原文中的依据（后端 `source_span`，在图上叫 `evidence`）——
- * 这是整个知识图谱「不是编出来的」的落点。
+ * 交互约定不能变：
+ * - 点节点不在本地做 1 跳过滤，而是 emit 给父组件回后端重查该实体的完整关系；
+ * - 点连线展示原文摘录，这是「关系不是编出来的」的落点；
+ * - 标签按关联度分级显示，悬停时补全全名；
+ * - 聚焦节点固定在布局中心，关键词锚点不会被节点预算挤掉。
  */
-import cytoscape from 'cytoscape'
+import { CanvasEvent, EdgeEvent, Graph, NodeEvent } from '@antv/g6'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
 import {
   BUDGET_CHOICES,
   DEFAULT_BUDGET,
-  LABEL_FONT_SIZE,
-  MAX_FIT_ZOOM,
   TYPE_COLORS,
   TYPE_LABELS,
   colorOf,
+  focusActionForNode,
   kindOf,
+  labelBudget,
   labelOf,
-  nodeSizeOf,
   pickLabelled,
-  pickLayout,
   selectSubgraph,
   shortLabel,
 } from '../../utils/graphModel.js'
+import {
+  GRAPH_CANVAS,
+  MAX_FIT_ZOOM,
+  createEdgeOptions,
+  createNodeOptions,
+  nodeSizeOf,
+  pickGraphLayout,
+} from '../../utils/graphLayout.js'
 
 const props = defineProps({
   nodes: { type: Array, default: () => [] },
   edges: { type: Array, default: () => [] },
   /** 外部请求聚焦某个节点（例如从详情里点「在图谱中聚焦」）。 */
   focusNodeId: { type: String, default: '' },
+  /** 不参与 1 跳聚焦、但必须保留在预算内并显示标签的节点（关键词锚点）。 */
+  pinNodeId: { type: String, default: '' },
 })
 
-const emit = defineEmits(['select-node'])
+const emit = defineEmits(['select-node', 'focus-entity', 'focus-keyword', 'reset-focus'])
 
 const container = ref(null)
-const cy = shallowRef(null)
+const graph = shallowRef(null)
 const focusedId = ref('')
 const selectedNodeId = ref('')
 const selectedEdge = ref(null)
-const hoveredId = ref('')
 const nodeBudget = ref(DEFAULT_BUDGET)
 const renderError = ref('')
 
-
 // 数据整形
-
 
 /**
  * `focusedId` 指向具体节点 id，但它不会随数据一起更新。
- * 早先正是这个原因导致「聚焦某个作者后图谱空白」：拿旧 id 去过滤新数据，
- * 找不到就是 0 个节点，画布一片空白；而「返回全图」会清掉它，
- * 所以症状表现为「返回全部就正常」。判据是「这个 id 还在不在数据里」，
- * 而不是「数据是否变了」—— 后者会在每次 props 引用变化时误清用户刚设的聚焦。
+ * 判据是「这个 id 还在不在数据里」，而不是「数据是否变了」——
+ * 后者会在每次 props 引用变化时误清用户刚设的聚焦。
  */
-watch(
-  () => props.nodes,
-  (nodes) => {
-    if (focusedId.value && !nodes.some((node) => node.id === focusedId.value)) {
-      focusedId.value = ''
-      selectedNodeId.value = ''
-    }
-  },
-)
+watch([() => props.nodes, () => props.edges], ([nodes]) => {
+  if (focusedId.value && !nodes.some((node) => node.id === focusedId.value)) {
+    focusedId.value = ''
+  }
+  selectedEdge.value = null
+  if (selectedNodeId.value && !nodes.some((node) => node.id === selectedNodeId.value)) {
+    selectedNodeId.value = ''
+  }
+})
 
 watch(
   () => props.focusNodeId,
   (value) => {
-    if (value) focusedId.value = value
+    focusedId.value = value || ''
   },
+  { immediate: true },
 )
 
 const subgraph = computed(() =>
   selectSubgraph(props.nodes, props.edges, {
     budget: nodeBudget.value,
     focusedId: focusedId.value,
+    pinId: props.pinNodeId,
   }),
 )
 
@@ -99,6 +94,11 @@ const labelled = computed(() =>
   pickLabelled(subgraph.value.nodes, subgraph.value.edges, {
     degrees: subgraph.value.degrees,
     focusedId: focusedId.value,
+    pinId: props.pinNodeId,
+    // 聚焦视图与 12 个节点以内的小图全标；大图才收敛，避免标签叠成一团。
+    maxLabels: labelBudget(subgraph.value.nodes.length, {
+      focusMode: Boolean(focusedId.value || props.pinNodeId),
+    }),
   }),
 )
 
@@ -114,321 +114,400 @@ const legendKinds = computed(() => {
     .map((kind) => ({ kind, label: TYPE_LABELS[kind] || kind, color: TYPE_COLORS[kind] }))
 })
 
+// 渲染
 
-// Cytoscape 渲染
+let resizeObserver = null
+let renderChain = Promise.resolve()
+let renderSeq = 0
+/** 当前通过 selected 状态高亮的元素，数据重绘后要能清掉。 */
+let selectedStateIds = []
 
-
-// 节点尺寸与标签字号来自 `utils/graphModel.js`：headless 的渲染守卫导入的是同一份，
-// 在这里另写一套会让守卫测的不再是真正上线的参数。
-
-function buildElements() {
-  const { nodes, edges, degrees } = subgraph.value
-
-  const elements = nodes.map((node) => {
-    const degree = degrees[node.id] || 0
+function readTheme(el) {
+  if (typeof document === 'undefined') {
     return {
-      group: 'nodes',
-      data: {
-        id: node.id,
-        label: shortLabel(labelOf(node.id)),
-        full: labelOf(node.id),
-        kind: kindOf(node.id),
-        degree,
-        color: colorOf(kindOf(node.id)),
-        size: nodeSizeOf(degree),
-        // 常驻标签只给一部分节点；其余悬停或选中时才显示，
-        // 否则一屏几百个标签叠成一团 —— 那正是原来最大的问题。
-        showLabel: labelled.value.has(node.id) || node.id === focusedId.value,
-      },
+      label: '#1f2937',
+      muted: '#6b6153',
+      surface: '#ffffff',
+      line: '#d8cbb4',
+      accent: '#9b2c22',
     }
-  })
-
-  let index = 0
-  for (const edge of edges) {
-    index += 1
-    elements.push({
-      group: 'edges',
-      data: {
-        // 同一对节点之间可能有多种关系，所以序号也要进 id，否则会互相覆盖
-        id: `e${index}`,
-        source: edge.source,
-        target: edge.target,
-        label: edge.label,
-        evidence: edge.source_span || edge.evidence || '',
-        itemId: edge.item_id ?? null,
-        weight: Math.max(degrees[edge.source] || 0, degrees[edge.target] || 0),
-      },
-    })
   }
-  return elements
+  // 特藏展厅的暖纸变量定义在 `.special-view` 上；挂载后再从容器读，才能拿到继承值。
+  const style = getComputedStyle(el || document.documentElement)
+  const read = (name, fallback) => style.getPropertyValue(name).trim() || fallback
+  return {
+    label: read('--dh-ink', read('--color-text', '#1f2937')),
+    muted: read('--dh-ink-soft', read('--color-text-muted', '#6b6153')),
+    surface: read('--dh-surface', read('--color-surface', '#ffffff')),
+    line: read('--dh-line', read('--color-border', '#d8cbb4')),
+    accent: read('--dh-accent', read('--color-primary-text', '#9b2c22')),
+  }
 }
 
-const STYLE = [
-  {
-    selector: 'node',
-    style: {
-      'background-color': 'data(color)',
-      width: 'data(size)',
-      height: 'data(size)',
-      'border-width': 1.5,
-      'border-color': '#ffffff',
-      label: 'data(label)',
-      color: '#374151',
-      // fit 之后的 zoom 通常不到 1，字号要按反推值给，渲染出来才约 11px
-      'font-size': LABEL_FONT_SIZE,
-      'text-valign': 'bottom',
-      'text-margin-y': 4,
-      // 半透明底衬：标签压在连线或别的节点上也读得清
-      'text-background-color': '#ffffff',
-      'text-background-opacity': 0.85,
-      'text-background-padding': 2,
-      'text-background-shape': 'roundrectangle',
-      // 不要把 min-zoomed-font-size 设成大值（这里取 2，几乎不拦，是刻意取值）。
+let theme = readTheme()
 
-      // 它是「缩放后小于这个像素就不画标签」。fit 之后 zoom 常常小于 1，
-      // 于是一个 11px 的字号渲染出来低于阈值，所有标签一起消失 ——
-      // 概览图上一个标签都没有、聚焦时只剩一个被放大到 63px 的标签，
-      // 就是这么来的。这是隐藏的失败：没有报错，只是什么都没画。
-      'min-zoomed-font-size': 2,
-      'transition-property': 'opacity, border-width',
-      'transition-duration': '120ms',
+function buildData() {
+  const { nodes, edges, degrees } = subgraph.value
+  const fullLabel = new Map(nodes.map((node) => [node.id, node.label || labelOf(node.id)]))
+
+  return {
+    nodes: nodes.map((node) => {
+      const degree = degrees[node.id] || 0
+      const kind = kindOf(node.id)
+      const full = node.label || labelOf(node.id)
+      return {
+        id: node.id,
+        data: {
+          label: shortLabel(full, 22),
+          full,
+          kind,
+          degree,
+          color: colorOf(kind),
+          size: nodeSizeOf(degree),
+          // 常驻标签只给一部分节点；其余悬停、选中或聚焦时才显示全名。
+          showLabel: labelled.value.has(node.id) || node.id === focusedId.value,
+        },
+        states: node.id === focusedId.value ? ['focused'] : [],
+      }
+    }),
+    edges: edges.map((edge, index) => ({
+      id: `e${index + 1}`,
+      source: edge.source,
+      target: edge.target,
+      data: {
+        label: edge.label || '关联',
+        evidence: edge.source_span || edge.evidence || '',
+        evidences: edge.evidences || [],
+        count: edge.count || 1,
+        itemIds: edge.item_ids || (edge.item_id != null ? [edge.item_id] : []),
+        itemId: edge.item_id ?? null,
+        sourceLabel: fullLabel.get(edge.source) || labelOf(edge.source),
+        targetLabel: fullLabel.get(edge.target) || labelOf(edge.target),
+      },
+    })),
+  }
+}
+
+function layoutOptions() {
+  const width = container.value?.clientWidth || GRAPH_CANVAS.width
+  const height = container.value?.clientHeight || GRAPH_CANVAS.height
+  // 聚焦视图的尺寸自适应需要节点尺寸与度数（与 verify_graph_render 同一份推导）
+  const focusNodes = subgraph.value.nodes.map((node) => ({
+    id: node.id,
+    data: {
+      size: nodeSizeOf(subgraph.value.degrees[node.id] || 0),
+      degree: subgraph.value.degrees[node.id] || 0,
     },
-  },
-  {
-    // 布尔属性要用 `[!attr]`，不能用 `[attr = false]`。
-
-    // `node[showLabel = false]` 是 Cytoscape 不认的写法，而不合法的选择器会匹配
-    // 所有元素 —— 于是 `label: ''` 作用到了每一个节点上，整个图谱一个标签都不显示。
-    // 构建、测试、浏览器控制台全都不会报这一条，所以由
-    // `scripts/verify_cytoscape_selectors.mjs` 拦住这类写法。
-    selector: 'node[!showLabel]',
-    style: { label: '' },
-  },
-  {
-    selector: 'node.hovered, node.selected',
-    style: { label: 'data(label)', 'z-index': 30, 'border-width': 3, 'border-color': '#1f2937' },
-  },
-  {
-    selector: 'node.focused',
-    style: { 'border-width': 4, 'border-color': '#2563eb', 'z-index': 40, label: 'data(full)' },
-  },
-  {
-    selector: 'edge',
-    style: {
-      width: 1,
-      'line-color': '#cbd5e1',
-      'curve-style': 'bezier',
-      'target-arrow-shape': 'none',
-      opacity: 0.6,
-      'transition-property': 'opacity, line-color, width',
-      'transition-duration': '120ms',
-    },
-  },
-  { selector: 'edge.hot', style: { 'line-color': '#2563eb', width: 2, opacity: 1, 'z-index': 20 } },
-  { selector: '.dimmed', style: { opacity: 0.12 } },
-]
-
-/** 悬停或选中时只高亮它的邻域，其余压暗 —— 图一大就靠这个保持可读。 */
-function applyHighlight() {
-  const instance = cy.value
-  if (!instance) return
-  const activeId = hoveredId.value || selectedNodeId.value
-  instance.batch(() => {
-    instance.elements().removeClass('dimmed hot')
-    if (!activeId) return
-    const keep = new Set([activeId])
-    instance
-      .getElementById(activeId)
-      .neighborhood('node')
-      .forEach((n) => keep.add(n.id()))
-    instance.nodes().forEach((n) => {
-      if (!keep.has(n.id())) n.addClass('dimmed')
-    })
-    instance.edges().forEach((e) => {
-      if (e.source().id() === activeId || e.target().id() === activeId) e.addClass('hot')
-      else e.addClass('dimmed')
-    })
+  }))
+  return pickGraphLayout(subgraph.value.nodes.length, Boolean(focusedId.value), {
+    focusedId: focusedId.value,
+    width,
+    height,
+    focusNodes,
   })
 }
+
+/** 视图收进内容，但限制放大倍率；缩放后相机位置不变，内容仍然居中。 */
+async function fitCapped() {
+  const instance = graph.value
+  if (!instance) return
+  await instance.fitView({ when: 'always', direction: 'both' })
+  if (instance.getZoom() > MAX_FIT_ZOOM) {
+    await instance.zoomTo(MAX_FIT_ZOOM)
+  }
+}
+
+async function renderOnce() {
+  const instance = graph.value
+  if (!instance) return
+  const seq = ++renderSeq
+  renderError.value = ''
+  try {
+    instance.setData(buildData())
+    instance.setLayout(layoutOptions())
+    await instance.render()
+    if (seq !== renderSeq) return
+    await fitCapped()
+    // 重绘后旧元素已被替换，悬停状态随旧元素一起丢弃，直接清空记录。
+    hoverStateIds = []
+    // 数据重绘会重建元素，旧的 selected 状态随之消失；当前选中的节点若还在，重新标出。
+    selectedStateIds = []
+    if (selectedNodeId.value && instance.hasNode(selectedNodeId.value)) {
+      selectElements([selectedNodeId.value])
+    }
+  } catch (e) {
+    if (seq !== renderSeq) return
+    renderError.value = `图谱布局失败，已改用网格：${e?.message || e}`
+    try {
+      instance.setLayout({ type: 'grid', animate: false, preventOverlap: true })
+      await instance.render()
+      await fitCapped()
+    } catch {
+      /* 兜底也失败就只能保留报错信息 */
+    }
+  }
+}
+
+function scheduleRender() {
+  renderChain = renderChain.then(renderOnce).catch((e) => {
+    renderError.value = `图谱渲染失败：${e?.message || e}`
+  })
+}
+
+function clearSelectedStates() {
+  const instance = graph.value
+  if (!instance || !selectedStateIds.length) return
+  const updates = Object.fromEntries(selectedStateIds.map((id) => [id, []]))
+  selectedStateIds = []
+  instance.setElementState(updates, false)
+}
+
+/** 去掉 hover 施加的 active，保留 focused / selected。 */
+function statesWithoutHover(instance, id) {
+  return instance.getElementState(id).filter((state) => state !== 'active')
+}
+
+let hoverStateIds = []
 
 /**
- * 把视野收进内容，但限制放大倍率。
+ * 显式管理悬停高亮。
  *
- * `cy.fit()` 在小图上会放得非常大：实测 4 个节点时 7.45x（标签渲染成 96.8px、
- * 节点 253px），聚焦单个枢纽时 2.76x（标签 35.9px）。
- * 内容少不代表要撑满屏幕 —— 那样反而不像一张图。
- *
- * 缩到 `MAX_FIT_ZOOM` 之后还要重新居中，否则内容会跑到画布一角。
+ * 只给悬停节点、它的邻域和关联边加 `active`，不改其余元素的状态 ——
+ * 回归绊线：这里曾用 G6 的 `hover-activate` 并把非邻域设为 `inactive`。
+ * 聚焦会整图重绘，旧元素上的灰色状态在重绘后仍会作用到新元素；
+ * 更直接的问题是鼠标经过任何节点，整张图都会变灰。悬停应当是强调，不是遮掉上下文。
  */
-function fitCapped(instance, padding = 46) {
-  instance.fit(undefined, padding)
-  if (instance.zoom() > MAX_FIT_ZOOM) {
-    instance.zoom({
-      level: MAX_FIT_ZOOM,
-      renderedPosition: {
-        x: instance.width() / 2,
-        y: instance.height() / 2,
-      },
-    })
-    instance.center()
-  }
-}
-
-function runLayout() {
-  const instance = cy.value
+function applyHover({ nodeId = '', edgeId = '' } = {}) {
+  const instance = graph.value
   if (!instance) return
-  const layout = pickLayout(subgraph.value.nodes.length, Boolean(focusedId.value))
-  try {
-    // fit: false —— 布局跑完再由 fitCapped 统一收视野，这样上限只有一处生效
-    instance.layout({ ...layout.options, name: layout.name, fit: false }).run()
-    fitCapped(instance, layout.options?.padding ?? 46)
-  } catch (e) {
-    // 布局失败不该白屏 —— 退回网格至少还能看见节点与关系
-    renderError.value = `布局 ${layout.name} 失败，已改用网格：${e?.message || e}`
-    try {
-      instance.layout({ name: 'grid', padding: 40, fit: false }).run()
-      fitCapped(instance, 40)
-    } catch {
-      /* 兜底也失败就只能保持现状 */
+  const activeNodes = new Set(nodeId ? [nodeId] : [])
+  const activeEdges = new Set()
+  for (const edge of instance.getEdgeData()) {
+    if ((edgeId && edge.id === edgeId) || (nodeId && (edge.source === nodeId || edge.target === nodeId))) {
+      activeEdges.add(edge.id)
+      activeNodes.add(String(edge.source))
+      activeNodes.add(String(edge.target))
     }
   }
+
+  const updates = {}
+  // 先清掉上一次的 active，再把新的 active 加上；其余元素完全不动。
+  for (const id of hoverStateIds) updates[id] = statesWithoutHover(instance, id)
+  for (const id of activeNodes) {
+    updates[id] = [...statesWithoutHover(instance, id), 'active']
+  }
+  for (const id of activeEdges) {
+    updates[id] = [...statesWithoutHover(instance, id), 'active']
+  }
+  hoverStateIds = [...activeNodes, ...activeEdges]
+  instance.setElementState(updates, false)
 }
 
-function render() {
-  if (!container.value) return
-  renderError.value = ''
-  const elements = buildElements()
-
-  if (!cy.value) {
-    cy.value = cytoscape({
-      container: container.value,
-      elements,
-      style: STYLE,
-      wheelSensitivity: 0.22,
-      minZoom: 0.15,
-      maxZoom: 4,
-      boxSelectionEnabled: false,
-    })
-    bindEvents(cy.value)
-  } else {
-    cy.value.batch(() => {
-      cy.value.elements().remove()
-      cy.value.add(elements)
-    })
+function clearHoverStates() {
+  const instance = graph.value
+  if (!instance || !hoverStateIds.length) return
+  const updates = {}
+  for (const id of hoverStateIds) {
+    const next = statesWithoutHover(instance, id)
+    if (next.length || instance.getElementState(id).length) updates[id] = next
   }
+  hoverStateIds = []
+  if (Object.keys(updates).length) instance.setElementState(updates, false)
+}
 
-  cy.value.nodes().forEach((node) => {
-    if (node.id() === focusedId.value) node.addClass('focused')
-    if (node.id() === selectedNodeId.value) node.addClass('selected')
-  })
-  runLayout()
-  applyHighlight()
+function selectElements(ids) {
+  const instance = graph.value
+  if (!instance) return
+  const updates = {}
+  for (const id of selectedStateIds) updates[id] = []
+  const kept = []
+  for (const id of ids) {
+    if (!id) continue
+    if (instance.hasNode(id) || instance.hasEdge(id)) {
+      updates[id] = ['selected']
+      kept.push(id)
+    }
+  }
+  selectedStateIds = kept
+  instance.setElementState(updates, false)
+}
+
+/** 节点与连线的选中逻辑同时服务画布鼠标事件和键盘列表，不能各写一份。 */
+function activateNode(id) {
+  clearHoverStates()
+  selectedEdge.value = null
+  selectedNodeId.value = id
+  selectElements([id])
+  // 不在本地做 1 跳过滤：把名字交给父组件重新查询完整跨资料关系。
+  const action = focusActionForNode(id)
+  if (action.type === 'keyword') emit('focus-keyword', action.name)
+  else emit('focus-entity', action.name)
+}
+
+function activateEdge(id) {
+  const edge = props.edges.find((row) => row.id === id) || graph.value?.getEdgeData(id)
+  if (!edge) return
+  const data = edge.data || edge
+  clearHoverStates()
+  selectedEdge.value = {
+    source: data.sourceLabel || labelOf(edge.source),
+    target: data.targetLabel || labelOf(edge.target),
+    label: data.label || '关联',
+    evidence: data.evidence || '',
+    evidences: data.evidences || [],
+    count: data.count || 1,
+    itemIds: data.itemIds || [],
+  }
+  selectedNodeId.value = String(edge.source)
+  selectElements([id, String(edge.source), String(edge.target)])
+}
+
+function clearSelection() {
+  selectedNodeId.value = ''
+  selectedEdge.value = null
+  clearSelectedStates()
 }
 
 function bindEvents(instance) {
-  instance.on('tap', 'node', (event) => {
-    const id = event.target.id()
+  instance.on(NodeEvent.CLICK, (event) => activateNode(String(event.target.id)))
+  instance.on(EdgeEvent.CLICK, (event) => activateEdge(String(event.target.id)))
+
+  instance.on(NodeEvent.POINTER_ENTER, (event) => {
+    applyHover({ nodeId: String(event.target.id) })
+  })
+  instance.on(NodeEvent.POINTER_LEAVE, clearHoverStates)
+  instance.on(EdgeEvent.POINTER_ENTER, (event) => {
+    applyHover({ edgeId: String(event.target.id) })
+  })
+  instance.on(EdgeEvent.POINTER_LEAVE, clearHoverStates)
+  instance.on(CanvasEvent.POINTER_LEAVE, clearHoverStates)
+
+  instance.on(CanvasEvent.CLICK, () => {
+    selectedNodeId.value = ''
     selectedEdge.value = null
-    selectedNodeId.value = id
-    // 再点同一个节点 = 回到全图
-    focusedId.value = focusedId.value === id ? '' : id
-  })
-
-  instance.on('tap', 'edge', (event) => {
-    const edge = event.target
-    selectedEdge.value = {
-      source: edge.source().data('full'),
-      target: edge.target().data('full'),
-      label: edge.data('label'),
-      evidence: edge.data('evidence'),
-    }
-    selectedNodeId.value = edge.source().id()
-  })
-
-  instance.on('tap', (event) => {
-    // 点空白 = 取消选择
-    if (event.target === instance) {
-      selectedNodeId.value = ''
-      selectedEdge.value = null
-      applyHighlight()
-    }
-  })
-
-  instance.on('mouseover', 'node', (event) => {
-    hoveredId.value = event.target.id()
-    event.target.addClass('hovered')
-    applyHighlight()
-  })
-  instance.on('mouseout', 'node', (event) => {
-    hoveredId.value = ''
-    event.target.removeClass('hovered')
-    applyHighlight()
+    clearSelectedStates()
+    clearHoverStates()
   })
 }
 
-watch([subgraph, labelled], render)
-watch(focusedId, () => {
-  const instance = cy.value
-  if (!instance) return
-  instance.nodes().removeClass('focused')
-  instance.nodes().forEach((node) => {
-    if (node.id() === focusedId.value) node.addClass('focused')
-  })
-})
+async function initGraph() {
+  if (!container.value) return
+  theme = readTheme(container.value)
+  try {
+    if (!graph.value) {
+      graph.value = new Graph({
+        container: container.value,
+        autoResize: true,
+        data: buildData(),
+        layout: layoutOptions(),
+        node: createNodeOptions(theme),
+        edge: createEdgeOptions(theme),
+        behaviors: ['drag-canvas', 'zoom-canvas', 'drag-element'],
+        transforms: [{ type: 'process-parallel-edges', mode: 'bundle', distance: 14 }],
+        animation: false,
+        padding: GRAPH_CANVAS.padding,
+        zoomRange: [0.15, 4],
+        background: 'transparent',
+      })
+      bindEvents(graph.value)
+      if (typeof ResizeObserver !== 'undefined') {
+        // 回归绊线：冷启动（首次进入图谱 tab）时初始化可能在容器量到尺寸之前
+        // 完成，fit 按空视口缩放，内容挤在画布一角 —— 看起来就是「默认聚焦
+        // 效果差」，手动再聚焦一次（容器已有尺寸）才正常。observer 此前只
+        // resize 不补 fit。首次量到真实尺寸后补一次 fit；之后用户可能已手动
+        // 缩放平移，只 resize 不再动视口。
+        let fittedToSize = false
+        resizeObserver = new ResizeObserver(() => {
+          graph.value?.resize()
+          if (!fittedToSize && container.value?.clientWidth > 0) {
+            fittedToSize = true
+            fitCapped()
+          }
+        })
+        resizeObserver.observe(container.value)
+      }
+    }
+    await graph.value.render()
+    hoverStateIds = []
+    await fitCapped()
+  } catch (e) {
+    renderError.value = `图谱初始化失败：${e?.message || e}`
+  }
+}
 
-onMounted(render)
+/** 等容器量到真实尺寸（最多约 1 秒）：初始化与首次 fit 都依赖视口正确。 */
+async function waitForContainer(frames = 60) {
+  while (frames-- > 0) {
+    if (container.value?.clientWidth > 0) return
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+  }
+}
+
+watch([subgraph, labelled], scheduleRender)
+
+onMounted(() => {
+  // 首次渲染也进同一条链：数据若在初始化途中变化，scheduleRender 不会与它并发跑布局。
+  renderChain = renderChain
+    .then(waitForContainer)
+    .then(initGraph)
+    .catch((e) => {
+      renderError.value = `图谱初始化失败：${e?.message || e}`
+    })
+})
 
 onBeforeUnmount(() => {
-  cy.value?.destroy()
-  cy.value = null
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  graph.value?.destroy()
+  graph.value = null
+  selectedStateIds = []
+  hoverStateIds = []
 })
-
 
 // 工具栏
 
-
-function centerOf() {
-  const el = container.value
-  return el ? { x: el.clientWidth / 2, y: el.clientHeight / 2 } : undefined
+async function zoomIn() {
+  await graph.value?.zoomBy(1.25)
 }
 
-function zoomIn() {
-  const instance = cy.value
-  if (instance) instance.zoom({ level: instance.zoom() * 1.25, renderedPosition: centerOf() })
+async function zoomOut() {
+  await graph.value?.zoomBy(0.8)
 }
 
-function zoomOut() {
-  const instance = cy.value
-  if (instance) instance.zoom({ level: instance.zoom() * 0.8, renderedPosition: centerOf() })
-}
-
-function fit() {
-  // 用同一个带上限的实现 —— 两处各写一遍迟早会不一致
-  if (cy.value) fitCapped(cy.value, 50)
+async function fit() {
+  await fitCapped()
 }
 
 function resetView() {
   focusedId.value = ''
   selectedNodeId.value = ''
   selectedEdge.value = null
+  clearSelectedStates()
+}
+
+/** 本地复位还不够：父组件仍持有 subject/keyword 筛选，必须让它重新载图。 */
+function requestReset() {
+  resetView()
+  emit('reset-focus')
 }
 
 function changeBudget(value) {
   nodeBudget.value = Number(value)
-  focusedId.value = ''
-  selectedNodeId.value = ''
+  // 只改预算，不擅自清掉当前聚焦；否则页面仍按 subject 查询，图却回到全图。
+  selectedEdge.value = null
 }
 
-const selectedNode = computed(() =>
-  selectedNodeId.value
-    ? {
-        id: selectedNodeId.value,
-        label: labelOf(selectedNodeId.value),
-        kind: kindOf(selectedNodeId.value),
-        degree: subgraph.value.degrees[selectedNodeId.value] || 0,
-      }
-    : null,
-)
+const selectedNode = computed(() => {
+  if (!selectedNodeId.value) return null
+  const node = props.nodes.find((row) => row.id === selectedNodeId.value)
+  return {
+    id: selectedNodeId.value,
+    label: node?.label || labelOf(selectedNodeId.value),
+    kind: node?.kind || kindOf(selectedNodeId.value),
+    degree: subgraph.value.degrees[selectedNodeId.value] || 0,
+    aliases: node?.aliases || [],
+  }
+})
 
 const relationsOfSelected = computed(() => {
   if (!selectedNodeId.value) return []
@@ -436,6 +515,15 @@ const relationsOfSelected = computed(() => {
     (edge) => edge.source === selectedNodeId.value || edge.target === selectedNodeId.value,
   )
 })
+
+// 画布本身是 canvas，无法 Tab 进入节点。键盘列表是同一份数据的可聚焦入口，
+// 上限与图预算一致，避免一次渲染上千个按钮。
+const keyboardNodes = computed(() => subgraph.value.nodes.slice(0, 80))
+const keyboardEdges = computed(() =>
+  // G6 的边 id 是 buildData 里按顺序生成的 `e1`、`e2`…，键盘列表必须用同一套 id。
+  subgraph.value.edges.slice(0, 80).map((edge, index) => ({ ...edge, id: `e${index + 1}` })),
+)
+const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge.value))
 </script>
 
 <template>
@@ -443,12 +531,12 @@ const relationsOfSelected = computed(() => {
     <div class="graph-toolbar">
       <div class="crumbs">
         <template v-if="focusedId">
-          <button class="btn btn-secondary btn-sm" @click="resetView">
+          <button class="btn btn-secondary btn-sm" @click="requestReset">
             <AppIcon name="arrow-left" :size="13" /> 返回全图
           </button>
           <span class="focused-name">
             聚焦：<strong>{{ labelOf(focusedId) }}</strong>
-            <span class="muted">（{{ subgraph.nodes.length }} 个邻居）</span>
+            <span class="muted">（{{ Math.max(subgraph.nodes.length - 1, 0) }} 个邻居）</span>
           </span>
         </template>
         <span v-else class="muted small">
@@ -476,20 +564,52 @@ const relationsOfSelected = computed(() => {
       </div>
     </div>
 
+    <details class="keyboard-nav">
+      <summary>键盘浏览节点与关系</summary>
+      <div class="keyboard-columns">
+        <section>
+          <h5>节点（{{ keyboardNodes.length }}）</h5>
+          <ul>
+            <li v-for="node in keyboardNodes" :key="node.id">
+              <button type="button" :aria-pressed="selectedNodeId === node.id" @click="activateNode(node.id)">
+                {{ node.label || labelOf(node.id) }}
+                <span class="muted">{{ TYPE_LABELS[node.kind] || node.kind }}</span>
+              </button>
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h5>关系（{{ keyboardEdges.length }}）</h5>
+          <ul>
+            <li v-for="edge in keyboardEdges" :key="edge.id">
+              <button type="button" @click="activateEdge(edge.id)">
+                {{ labelOf(edge.source) }} · {{ edge.data?.label || edge.label || '关联' }} ·
+                {{ labelOf(edge.target) }}
+              </button>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </details>
+
     <div class="graph-body">
       <div class="canvas-wrap">
-        <div ref="container" class="canvas"></div>
+        <div
+          ref="container"
+          class="canvas"
+          role="img"
+          :aria-label="`知识图谱，显示 ${subgraph.nodes.length} 个节点、${subgraph.edges.length} 条关系`"
+        ></div>
 
         <!-- 空白时给出原因。原来的实现只留一个空容器，用户只能看到一片白。 -->
         <div v-if="!subgraph.nodes.length" class="canvas-empty">
           <AppIcon name="info" :size="26" />
           <p v-if="focusMissing">
-            当前数据里没有「{{ labelOf(props.focusNodeId) }}」这个实体。 它可能是在别的筛选条件下载入的 ——
-            清空「聚焦」或换回全部关系类型后再试。
+            当前数据中没有「{{ labelOf(props.focusNodeId) }}」。请取消聚焦或放宽筛选条件后重试。
           </p>
-          <p v-else-if="nodes.length">当前筛选下没有可画的节点，请放宽筛选条件。</p>
-          <p v-else>暂无关系数据。请先录入特藏资料，再点击「重新抽取关系」。</p>
-          <button v-if="focusedId" class="btn btn-secondary btn-sm" @click="resetView">
+          <p v-else-if="nodes.length">当前筛选下没有可画的节点，请放宽筛选条件</p>
+          <p v-else>暂无关系数据</p>
+          <button v-if="focusedId" class="btn btn-secondary btn-sm" @click="requestReset">
             <AppIcon name="arrow-left" :size="13" /> 返回全图
           </button>
         </div>
@@ -500,11 +620,20 @@ const relationsOfSelected = computed(() => {
               <i :style="{ background: item.color }"></i>{{ item.label }}
             </span>
           </div>
-          <p class="hint">滚轮缩放 · 拖动平移 · 点击节点聚焦其邻域 · 点击连线看原文依据</p>
+          <p class="hint">滚轮缩放 · 拖动平移 · 拖拽节点调整 · 点击节点查看全部关联 · 点击连线查看原文摘录</p>
         </div>
       </div>
 
-      <aside class="side">
+      <aside class="side" :class="{ 'side--active': hasSelection }" aria-live="polite">
+        <button
+          v-if="hasSelection"
+          class="side-close"
+          type="button"
+          aria-label="关闭详情"
+          @click="clearSelection"
+        >
+          ×
+        </button>
         <template v-if="selectedEdge">
           <h4><AppIcon name="target" :size="14" /> 关系详情</h4>
           <p class="rel">
@@ -512,8 +641,19 @@ const relationsOfSelected = computed(() => {
             <em>{{ selectedEdge.label }}</em>
             <b>{{ selectedEdge.target }}</b>
           </p>
-          <p class="muted small">原文依据：</p>
-          <blockquote>{{ selectedEdge.evidence || '（未记录原文片段）' }}</blockquote>
+          <p v-if="selectedEdge.count > 1" class="muted small">
+            同一关系在 {{ selectedEdge.count }} 条三元组中出现，融合自
+            {{ selectedEdge.itemIds.length }} 条资料。
+          </p>
+          <p class="muted small">原文摘录：</p>
+          <blockquote
+            v-for="(evidence, index) in selectedEdge.evidences.length
+              ? selectedEdge.evidences
+              : [selectedEdge.evidence]"
+            :key="index"
+          >
+            {{ evidence || '（未记录原文片段）' }}
+          </blockquote>
         </template>
 
         <template v-else-if="selectedNode">
@@ -521,8 +661,15 @@ const relationsOfSelected = computed(() => {
           <p class="muted small">
             {{ TYPE_LABELS[selectedNode.kind] || selectedNode.kind }} · {{ selectedNode.degree }} 条关系
           </p>
-          <button class="btn btn-secondary btn-sm full" @click="emit('select-node', selectedNode.id)">
-            <AppIcon name="info" :size="13" /> 查看完整档案
+          <p v-if="selectedNode.aliases.length" class="muted small">
+            别名：{{ selectedNode.aliases.join('、') }}
+          </p>
+          <button
+            v-if="selectedNode.kind === 'person'"
+            class="btn btn-secondary btn-sm full"
+            @click="emit('select-node', selectedNode.id)"
+          >
+            <AppIcon name="info" :size="13" /> 查看人物档案
           </button>
           <ul class="rels">
             <li v-for="(edge, i) in relationsOfSelected.slice(0, 40)" :key="i">
@@ -536,14 +683,13 @@ const relationsOfSelected = computed(() => {
         </template>
 
         <template v-else>
-          <h4><AppIcon name="info" :size="14" /> 怎么用</h4>
+          <h4><AppIcon name="info" :size="14" /> 操作说明</h4>
           <ol class="howto">
-            <li><b>点击节点</b>：只看它和它的邻居，图立刻变得可读。</li>
-            <li><b>再次点击</b>同一节点：回到全图。</li>
-            <li><b>点击连线</b>：查看这条关系在原文中的依据。</li>
-            <li><b>滚轮 / 拖动</b>：缩放与平移。</li>
+            <li><b>点击节点</b>：查看该实体在全部资料中的关系</li>
+            <li><b>返回全图</b>：取消实体或关键词聚焦</li>
+            <li><b>点击连线</b>：查看原文摘录</li>
+            <li><b>滚轮拖动</b>：缩放、平移与调整节点</li>
           </ol>
-          <p class="muted small">标签按关联度分级显示 —— 放不下的不画，鼠标悬停任一节点可看全名。</p>
         </template>
 
         <p v-if="renderError" class="render-error">{{ renderError }}</p>
@@ -558,6 +704,7 @@ const relationsOfSelected = computed(() => {
   flex-direction: column;
   gap: var(--space-2);
 }
+
 .graph-toolbar {
   display: flex;
   align-items: center;
@@ -565,20 +712,24 @@ const relationsOfSelected = computed(() => {
   gap: var(--space-3);
   flex-wrap: wrap;
 }
+
 .crumbs {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-height: 28px;
 }
+
 .focused-name {
   font-size: var(--text-sm);
 }
+
 .tools {
   display: flex;
   align-items: center;
   gap: 4px;
 }
+
 .budget {
   display: inline-flex;
   align-items: center;
@@ -587,6 +738,7 @@ const relationsOfSelected = computed(() => {
   color: var(--color-text-secondary);
   margin-right: 4px;
 }
+
 .budget select {
   padding: 4px 6px;
   border: 1px solid var(--color-border);
@@ -595,24 +747,28 @@ const relationsOfSelected = computed(() => {
   color: var(--color-text);
   font-size: 12px;
 }
+
 .graph-body {
   display: grid;
   grid-template-columns: 1fr 300px;
   gap: var(--space-3);
 }
+
 .canvas-wrap {
   position: relative;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  background: var(--dh-surface);
+  border: 1px solid var(--dh-line);
+  border-radius: var(--dh-radius);
   overflow: hidden;
 }
+
 .canvas {
   width: 100%;
-  /* 力导向布局天然是近似圆形的，而画布是宽的 —— 高度给足可以少浪费横向空间。
-     实测 30 个节点的包围盒约 791x771（近正方形），画布 1030x620 的比例是 1.66。 */
-  height: 700px;
+  /* 力导向布局天然是近似圆形的，而画布是宽的 —— 高度给足可以少浪费横向空间。 */
+  height: 760px;
+  touch-action: none;
 }
+
 .canvas-empty {
   position: absolute;
   inset: 0;
@@ -624,14 +780,16 @@ const relationsOfSelected = computed(() => {
   padding: var(--space-5);
   text-align: center;
   color: var(--color-text-muted);
-  background: var(--color-surface);
+  background: var(--dh-surface);
 }
+
 .canvas-empty p {
   margin: 0;
   font-size: var(--text-sm);
   line-height: 1.7;
   max-width: 420px;
 }
+
 .graph-overlay {
   position: absolute;
   left: 10px;
@@ -639,6 +797,7 @@ const relationsOfSelected = computed(() => {
   right: 10px;
   pointer-events: none;
 }
+
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -647,52 +806,135 @@ const relationsOfSelected = computed(() => {
   color: var(--color-text-secondary);
   margin-bottom: 4px;
 }
+
 .legend-item {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
+
 .legend i {
   width: 9px;
   height: 9px;
   border-radius: 50%;
   display: inline-block;
 }
+
 .hint {
   font-size: 11px;
   color: var(--color-text-muted);
   margin: 0;
 }
+
 .side {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  position: relative;
+  background: var(--dh-surface);
+  border: 1px solid var(--dh-line);
+  border-radius: var(--dh-radius);
   padding: var(--space-3);
-  max-height: 680px;
+  max-height: 740px;
   overflow-y: auto;
   font-size: var(--text-sm);
 }
+
 .side h4 {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding-right: 24px;
   margin: 0 0 4px;
   font-size: 14px;
 }
+
+.side-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--dh-line);
+  border-radius: var(--radius-full);
+  background: var(--dh-surface);
+  color: var(--dh-ink-soft);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.keyboard-nav {
+  border: 1px solid var(--dh-line);
+  border-radius: var(--dh-radius);
+  background: var(--dh-surface);
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+.keyboard-nav summary {
+  cursor: pointer;
+  color: var(--dh-ink-soft);
+}
+
+.keyboard-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-top: 8px;
+}
+
+.keyboard-columns h5 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--dh-ink-soft);
+}
+
+.keyboard-columns ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.keyboard-columns button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--dh-ink);
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.keyboard-columns button:hover,
+.keyboard-columns button[aria-pressed='true'] {
+  background: var(--color-bg);
+  color: var(--color-primary-text);
+}
+
 .btn.full {
   width: 100%;
   justify-content: center;
   margin: var(--space-2) 0;
 }
+
 .rel {
   margin: var(--space-2) 0;
   line-height: 1.9;
 }
+
 .rel em {
   font-style: normal;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   margin: 0 6px;
 }
+
 blockquote {
   margin: var(--space-2) 0 0;
   padding: var(--space-2) var(--space-3);
@@ -703,20 +945,24 @@ blockquote {
   line-height: 1.75;
   color: var(--color-text-secondary);
 }
+
 .rels {
   list-style: none;
   margin: var(--space-2) 0 0;
   padding: 0;
 }
+
 .rels li {
   padding: 5px 0;
   border-bottom: 1px solid var(--color-border-light);
   font-size: 12.5px;
 }
+
 .rels b {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   margin-right: 6px;
 }
+
 .howto {
   margin: 0 0 var(--space-2);
   padding-left: 18px;
@@ -724,18 +970,37 @@ blockquote {
   line-height: 1.8;
   color: var(--color-text-secondary);
 }
+
 .render-error {
   margin-top: var(--space-3);
   font-size: 12px;
   color: var(--color-error);
 }
+
 /* .muted / .small 已提到 style.css（六个文件里的同一份） */
-@media (max-width: 1000px) {
+@media (max-width: 1023px) {
   .graph-body {
     grid-template-columns: 1fr;
   }
+
   .canvas {
-    height: 440px;
+    height: 560px;
+  }
+
+  /* 手机上点节点后，详情不能落在 560px 画布下面 —— 用户会以为点击没反应。
+     选中时改成底部浮层，关闭按钮回到画布。 */
+  .side--active {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    z-index: var(--z-floating);
+    max-height: 45vh;
+    box-shadow: var(--shadow-overlay);
+  }
+
+  .keyboard-columns {
+    grid-template-columns: 1fr;
   }
 }
 </style>

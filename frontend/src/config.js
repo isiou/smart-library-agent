@@ -2,13 +2,11 @@
  * 前端全局配置文件
  * 优先读取环境变量 (import.meta.env)，若无则使用默认值
  */
-export const config = {
-
+const config = {
   // 基础环境配置
 
   // API 请求基础路径
   apiBaseUrl: import.meta.env.VITE_API_BASE_URL || '/api/v1',
-
 
   // 网络请求配置
 

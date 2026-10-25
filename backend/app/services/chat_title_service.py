@@ -21,6 +21,7 @@ import re
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.prompts.title_prompt import build_title_system_prompt
 from app.services.llm_factory import LLMService
 
 
@@ -36,12 +37,6 @@ TITLE_WAIT_SECONDS = 1.5
 
 # 传给模型的用户文本上限：标题只需要开场白，不需要整段长文。
 _SOURCE_MAX_CHARS = 500
-
-_SYSTEM_PROMPT = (
-    "你是会话标题生成器，为用户与图书馆助手的这段对话起一个标题。\n"
-    f"要求：不超过 {TITLE_MAX_CHARS} 个汉字；概括用户想做什么（如「闽南地方文献检索」"
-    "「借阅规则咨询」「推荐科幻小说」）；不要引号、书名号、句号或任何解释；只输出标题本身。"
-)
 
 # 需要剥掉的前缀：模型有时会把提示词里的字段名一起写出来。
 _PREFIX_RE = re.compile(r"^\s*(?:标题|会话标题|title)\s*[:：]\s*", re.IGNORECASE)
@@ -120,7 +115,10 @@ async def generate_session_title(first_message: str) -> str:
 
     try:
         response = await LLMService.get_instance().llm.ainvoke(
-            [SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=source)]
+            [
+                SystemMessage(content=build_title_system_prompt(TITLE_MAX_CHARS)),
+                HumanMessage(content=source),
+            ]
         )
     except Exception:
         logger.warning("会话标题生成失败，改用首句截断", exc_info=True)

@@ -1,7 +1,7 @@
 """文档入库：PDF/公众号正文抽取、清洗、AI 整理与条目解析。
 
 整理模型由 `REFINE_PROVIDER` 选择：`deepseek`（默认，云端 API，上下文大、无本地
-模型体积上限）或 `ollama`（本地模型，输入受 `MAX_LLM_INPUT_CHARS` 限制）。
+模型体积上限）或 `ollama`（本地模型，输入受 `OLLAMA_MAX_INPUT_CHARS` 限制）。
 
 API key 只从 `DEEPSEEK_API_KEY` 读取，不接受按请求传入。
 """
@@ -28,7 +28,7 @@ from app.config import (
     DEEPSEEK_MODEL,
     DOC_LARGE_THRESHOLD_CHARS,
     LLM_RETRY_COUNT,
-    MAX_LLM_INPUT_CHARS,
+    OLLAMA_MAX_INPUT_CHARS,
     REFINE_PROVIDER,
 )
 from app.prompts import (
@@ -179,7 +179,7 @@ def normalize_refine_provider(provider: str | None) -> str:
 
 def _char_limit(provider: str) -> int:
     """该 provider 的输入上限。"""
-    return DEEPSEEK_MAX_INPUT_CHARS if provider == "deepseek" else MAX_LLM_INPUT_CHARS
+    return DEEPSEEK_MAX_INPUT_CHARS if provider == "deepseek" else OLLAMA_MAX_INPUT_CHARS
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -226,9 +226,9 @@ def _get_local_ollama(temperature: float = 0.1):
     if _ollama_llm is None or _ollama_llm_temperature != temperature:
         from langchain_ollama import ChatOllama
 
-        from app.config import CHAT_MODEL, OLLAMA_BASE_URL
+        from app.config import OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL
 
-        _ollama_llm = ChatOllama(model=CHAT_MODEL, base_url=OLLAMA_BASE_URL, temperature=temperature)
+        _ollama_llm = ChatOllama(model=OLLAMA_CHAT_MODEL, base_url=OLLAMA_BASE_URL, temperature=temperature)
         _ollama_llm_temperature = temperature
     return _ollama_llm
 
@@ -239,7 +239,7 @@ def _invoke_ollama(prompt: str, text: str, *, temperature: float = 0.1) -> str:
     回归绊线：这里必须直接构造本地模型，不能复用按 `LLM_PROVIDER` 构造的 `LLMService` ——
     默认 provider 是 `deepseek`，运维显式选了 `REFINE_PROVIDER=ollama` 时文档仍会被
     发给 DeepSeek：「数据不出本机」的承诺失效，并且照样计费、照样按本地上限截断。
-    截断上限由 `_char_limit` 决定（本地默认 6000，即 `MAX_LLM_INPUT_CHARS`），
+    截断上限由 `_char_limit` 决定（本地默认 6000，即 `OLLAMA_MAX_INPUT_CHARS`），
     与 60000 的 `DOC_LARGE_THRESHOLD_CHARS` 拒收阈值不是一回事。
     """
     response = _get_local_ollama(temperature).invoke(
