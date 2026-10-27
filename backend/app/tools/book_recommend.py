@@ -9,7 +9,7 @@ import random
 import re
 
 from langchain_core.tools import tool
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.database.models import Book, RecommendationRecord
 from app.database.session import async_session
@@ -113,8 +113,32 @@ async def _fetch_books(query: str, limit: int, *, include_category: bool = True)
             conditions.append(Book.title.like(like_pattern(query), escape="\\"))
             conditions.append(Book.description.like(like_pattern(query), escape="\\"))
             stmt = stmt.where(or_(*conditions))
-        stmt = stmt.order_by(Book.id).limit(pool)
-        rows = list((await session.execute(stmt)).scalars().all())
+            stmt = stmt.order_by(Book.id).limit(pool)
+            rows = list((await session.execute(stmt)).scalars().all())
+        else:
+            # 无偏好时不能恒取 id 最小的几十行：45 万册里绝大多数永远进不了推荐。
+            # 从随机 id 起点取一段，不足时从开头环绕补齐；随后统一 shuffle。
+            max_id = await session.scalar(select(func.max(Book.id))) or 0
+            if max_id <= 0:
+                rows = []
+            else:
+                start = random.randint(1, max_id)
+                rows = list(
+                    (await session.execute(stmt.where(Book.id >= start).order_by(Book.id).limit(pool)))
+                    .scalars()
+                    .all()
+                )
+                remaining = pool - len(rows)
+                if remaining > 0:
+                    rows.extend(
+                        (
+                            await session.execute(
+                                stmt.where(Book.id < start).order_by(Book.id).limit(remaining)
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
 
     # 在 Python 里打乱，结果不依赖各家数据库的 RANDOM() 实现。
     random.shuffle(rows)

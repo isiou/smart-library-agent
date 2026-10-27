@@ -1,7 +1,7 @@
 """图书端点：检索、分类统计、详情与架位。"""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -14,8 +14,11 @@ from app.schemas.book import (
     BookStats,
     LocationResponse,
 )
+from app.services import book_search_service as bss
 from app.tools.common import format_location
+from app.utils import rate_limit
 from app.utils.auth import get_optional_user
+from app.utils.pagination import page_window
 from app.utils.sql import escape_like
 
 
@@ -57,6 +60,7 @@ def _to_response(book: Book) -> BookResponse:
 
 @router.get("/search", response_model=BookSearchResult)
 async def search_books(
+    request: Request,
     q: str = Query(default="", description="Search query (title / author / ISBN / call number)"),
     author: str = Query(default=""),
     category: str = Query(default=""),
@@ -65,22 +69,23 @@ async def search_books(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
+    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="books_read")
+    keyword = (q or "").strip()
+    if keyword:
+        books, total = await bss.search_page(
+            session,
+            keyword,
+            author=author,
+            category=category,
+            offset=(page - 1) * size,
+            limit=size,
+        )
+        return BookSearchResult(items=[_to_response(b) for b in books], total=total)
+
+    offset, limit = page_window(page, size)
     query = select(Book).options(joinedload(Book.location))
     count_query = select(func.count(Book.id))
 
-    if q:
-        pattern = f"%{escape_like(q)}%"
-        # 包含 call_no / marc_no：导入的馆藏目录带这两个字段，读者也按索书号找书。
-        # 对话工具早已支持，而 HTTP 路由没有，于是按索书号查询在页面上返回 0 条。
-        filter_expr = or_(
-            Book.title.like(pattern, escape="\\"),
-            Book.author.like(pattern, escape="\\"),
-            Book.isbn.like(pattern, escape="\\"),
-            Book.call_no.like(pattern, escape="\\"),
-            Book.marc_no.like(pattern, escape="\\"),
-        )
-        query = query.where(filter_expr)
-        count_query = count_query.where(filter_expr)
     if author:
         query = query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
         count_query = count_query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
@@ -91,7 +96,7 @@ async def search_books(
     total_result = await session.execute(count_query)
     total = total_result.scalar()
 
-    query = query.order_by(Book.title).offset((page - 1) * size).limit(size)
+    query = query.order_by(Book.title).offset(offset).limit(limit)
     result = await session.execute(query)
     books = result.unique().scalars().all()
 
@@ -155,7 +160,7 @@ async def get_book(
     result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))
     book = result.unique().scalar_one_or_none()
     if not book:
-        raise HTTPException(status_code=404, detail="Book not found")
+        raise HTTPException(status_code=404, detail="图书不存在")
 
     return _to_response(book)
 
@@ -174,7 +179,7 @@ async def get_book_location(
     result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))
     book = result.unique().scalar_one_or_none()
     if not book:
-        raise HTTPException(status_code=404, detail="Book not found")
+        raise HTTPException(status_code=404, detail="图书不存在")
 
     if book.location:
         return LocationResponse(
@@ -194,4 +199,4 @@ async def get_book_location(
             description=f"《{book.title}》按索书号 {book.call_no} 排架（该书目无独立架位记录）",
         )
 
-    raise HTTPException(status_code=404, detail="Location not found")
+    raise HTTPException(status_code=404, detail="馆藏位置不存在")

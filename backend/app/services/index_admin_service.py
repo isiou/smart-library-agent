@@ -13,11 +13,13 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
+import time
 import uuid
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.chroma import get_chroma_client, get_or_create_collection
@@ -27,6 +29,7 @@ from app.services import special_collection_service as scs
 from app.services.knowledge_vector_service import vectorize_entry
 from app.services.rag_service import RAGService
 from app.utils.datetimes import now_local_iso
+from app.utils.executors import run_rag
 
 
 logger = logging.getLogger(__name__)
@@ -56,6 +59,15 @@ COLLECTION_KEYS = tuple(INDEX_DEFINITIONS)
 _JOBS: dict[str, dict[str, Any]] = {}
 _ACTIVE_JOB_ID: str | None = None
 _JOB_LIMIT = 20
+# 状态页会全量读取 Chroma 元数据；空闲时 30 秒复用，任务运行时绕过缓存。
+_STATUS_CACHE_TTL_SECONDS = 30.0
+_status_cache: tuple[float, dict] | None = None
+_status_cache_lock = asyncio.Lock()
+
+
+def _invalidate_status_cache() -> None:
+    global _status_cache
+    _status_cache = None
 
 
 class IndexJobBusyError(RuntimeError):
@@ -248,7 +260,29 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
 
 
 async def collect_status(session: AsyncSession) -> dict[str, Any]:
-    """扫描 SQLite 与 Chroma，返回统一索引状态与最近任务。"""
+    """扫描 SQLite 与 Chroma，返回统一索引状态与最近任务。
+
+    空闲时复用 30 秒缓存；索引任务运行期间跳过缓存，进度与完成状态必须实时。
+    """
+    global _status_cache
+    if _ACTIVE_JOB_ID:
+        return await _collect_status_uncached(session)
+
+    now = time.monotonic()
+    if _status_cache is not None and now - _status_cache[0] < _STATUS_CACHE_TTL_SECONDS:
+        return copy.deepcopy(_status_cache[1])
+
+    async with _status_cache_lock:
+        now = time.monotonic()
+        if _status_cache is not None and now - _status_cache[0] < _STATUS_CACHE_TTL_SECONDS:
+            return copy.deepcopy(_status_cache[1])
+        result = await _collect_status_uncached(session)
+        _status_cache = (time.monotonic(), result)
+        return copy.deepcopy(result)
+
+
+async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
+    """实际执行 SQLite + Chroma 扫描，不读缓存。"""
     collections: list[dict[str, Any]] = []
     summary = {
         "total": 0,
@@ -264,7 +298,7 @@ async def collect_status(session: AsyncSession) -> dict[str, Any]:
         sql = await _sql_snapshot(session, key)
         scan_error = None
         try:
-            vectors = await asyncio.to_thread(
+            vectors = await run_rag(
                 _vector_scan,
                 key,
                 valid_ids=sql["valid_ids"],
@@ -453,7 +487,7 @@ async def _index_with_retry(fn, *args):
     raise last_error  # type: ignore[misc]
 
 
-async def _target_total(session: AsyncSession, keys: list[str]) -> int:
+async def _target_total(session: AsyncSession, keys: list[str], *, include_archived: bool) -> int:
     total = 0
     for key in keys:
         if key == KNOWLEDGE:
@@ -461,7 +495,15 @@ async def _target_total(session: AsyncSession, keys: list[str]) -> int:
         elif key == REGULATIONS:
             total += (await session.execute(select(func.count(Regulation.id)))).scalar() or 0
         else:
-            total += (await session.execute(select(func.count(SpecialCollectionItem.id)))).scalar() or 0
+            stmt = select(func.count(SpecialCollectionItem.id))
+            if not include_archived:
+                stmt = stmt.where(
+                    or_(
+                        SpecialCollectionItem.status.is_(None),
+                        SpecialCollectionItem.status != scs.ARCHIVED_STATUS,
+                    )
+                )
+            total += (await session.execute(stmt)).scalar() or 0
     return total
 
 
@@ -548,13 +590,15 @@ async def _rebuild_regulations(session: AsyncSession, job: dict[str, Any], base:
     }
 
 
-async def _rebuild_special(session: AsyncSession, job: dict[str, Any], base: int) -> dict[str, Any]:
-    job["current"] = "特藏数字人文：包含归档条目"
+async def _rebuild_special(
+    session: AsyncSession, job: dict[str, Any], base: int, *, include_archived: bool
+) -> dict[str, Any]:
+    job["current"] = "特藏数字人文：重建全部条目" if include_archived else "特藏数字人文：重建活跃条目"
 
     def progress(done: int, _total: int) -> None:
         _advance(job, base + done)
 
-    stats = await scs.reindex_items(session, force=True, progress=progress)
+    stats = await scs.reindex_items(session, force=True, include_archived=include_archived, progress=progress)
     return {
         "key": SPECIAL,
         "label": INDEX_DEFINITIONS[SPECIAL]["label"],
@@ -568,6 +612,7 @@ async def _rebuild_special(session: AsyncSession, job: dict[str, Any], base: int
 
 
 async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> None:
+    _invalidate_status_cache()
     try:
         async with async_session() as session:
             job["phase"] = "清理旧向量" if purge else "重建索引"
@@ -590,7 +635,7 @@ async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> Non
                 await asyncio.sleep(0.5)
 
             job["phase"] = "重建索引"
-            job["total"] = await _target_total(session, keys)
+            job["total"] = await _target_total(session, keys, include_archived=purge)
             base = 0
             for key in keys:
                 if key == KNOWLEDGE:
@@ -598,7 +643,7 @@ async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> Non
                 elif key == REGULATIONS:
                     result = await _rebuild_regulations(session, job, base)
                 else:
-                    result = await _rebuild_special(session, job, base)
+                    result = await _rebuild_special(session, job, base, include_archived=purge)
                 job["results"].append(result)
                 base = job["done"]
             job["phase"] = "完成"
@@ -609,6 +654,7 @@ async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> Non
         job["error"] = str(exc)[:500]
         job["phase"] = "失败"
     finally:
+        _invalidate_status_cache()
         job["finished_at"] = _now_iso()
         job["current"] = ""
 
@@ -622,7 +668,7 @@ async def clean_orphan_vectors(session: AsyncSession) -> dict[str, Any]:
     for key in COLLECTION_KEYS:
         sql = await _sql_snapshot(session, key)
         try:
-            scanned = await asyncio.to_thread(
+            scanned = await run_rag(
                 _vector_scan,
                 key,
                 valid_ids=sql["valid_ids"],
@@ -644,7 +690,7 @@ async def clean_orphan_vectors(session: AsyncSession) -> dict[str, Any]:
             continue
         deleted = 0
         if scanned["orphan_ids"]:
-            deleted = await asyncio.to_thread(
+            deleted = await run_rag(
                 _delete_vector_ids,
                 key,
                 scanned["orphan_ids"],
@@ -660,4 +706,5 @@ async def clean_orphan_vectors(session: AsyncSession) -> dict[str, Any]:
                 "error": None,
             }
         )
+    _invalidate_status_cache()
     return {"deleted": total_deleted, "collections": results, "generated_at": _now_iso()}

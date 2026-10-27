@@ -15,6 +15,7 @@ from typing import Any
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 
+from app.config import MAX_HISTORY_CHARS
 from app.prompts import CHAT_SYSTEM_PROMPT, TOOL_GUIDANCE
 from app.prompts.context_blocks import (
     READER_HISTORY_HEADER,
@@ -42,6 +43,23 @@ from app.tools.registry import ToolRegistry
 
 
 logger = logging.getLogger(__name__)
+
+
+def _trim_history(messages: list[dict], limit: int = MAX_HISTORY_CHARS) -> list[dict]:
+    """从最早消息开始丢弃，保留最近的历史与至少一条消息。"""
+    if limit <= 0:
+        return []
+    kept: list[dict] = []
+    total = 0
+    for message in reversed(messages):
+        chars = len(str(message.get("content") or ""))
+        if kept and total + chars > limit:
+            break
+        kept.append(message)
+        total += chars
+    kept.reverse()
+    return kept
+
 
 # 需要携带读者画像的提问。普通检索类问题（查书、FAQ、规章）不注入，以保持提示精简、
 # 工具参数抽取稳定。
@@ -119,6 +137,33 @@ def _extract_reasoning(chunk: Any) -> str:
         ]
         return "".join(parts)
     return ""
+
+
+# 流式回答的短门控：模型有时会在工具调用轮先写一句过程性正文，再给出
+# `tool_call_chunks`。在第一个正文分片后等一小段时间再放行，可以避免这段文字
+# 进入用户可见的答案；迟到的工具调用另有 token_reset 兜底。
+_STREAM_GATE_SECONDS = 0.15
+
+
+def _chunk_has_tool_calls(chunk: Any) -> bool:
+    """判断流式分片是否已经携带工具调用信号。"""
+    if not chunk:
+        return False
+    if (
+        getattr(chunk, "tool_call_chunks", None)
+        or getattr(chunk, "tool_calls", None)
+        or getattr(chunk, "invalid_tool_calls", None)
+    ):
+        return True
+    kwargs = getattr(chunk, "additional_kwargs", None)
+    if isinstance(kwargs, dict) and (kwargs.get("tool_calls") or kwargs.get("function_call")):
+        return True
+    content = getattr(chunk, "content", None)
+    if isinstance(content, list):
+        return any(
+            isinstance(block, dict) and block.get("type") in ("tool_use", "tool_call") for block in content
+        )
+    return False
 
 
 def _has_tool_calls(output: Any) -> bool:
@@ -217,7 +262,8 @@ class AgentService:
         """执行智能体，流式产出 `{"type": ..., "data": {...}}` 事件。
 
         事件类型有 `metadata`、`token`、`reasoning`、`tool_call`、`tool_result`、
-        `error`、`done`。
+        `error`、`done`，以及路由内部使用的 `token_reset`（撤回工具轮前缀）与
+        `reasoning_done`（思考段结束的权威秒数）。
 
         `session_id` 是 LangGraph 的 `thread_id`，由调用方（`routers/chat.py` 的
         `_checkpoint_thread_id`）按主体命名空间化后传入：`guest:<sid>`（游客）或
@@ -239,7 +285,7 @@ class AgentService:
 
         lc_messages: list = []
         if keep_context:
-            for m in messages[:-1]:
+            for m in _trim_history(messages[:-1]):
                 if m["role"] == "user":
                     lc_messages.append(HumanMessage(content=m["content"]))
                 elif m["role"] == "assistant":
@@ -286,15 +332,58 @@ class AgentService:
 
         yield {"type": "metadata", "data": {"status": "processing"}}
 
-        full_response = ""
-        # 思考内容与它的耗时，跨轮次累计：开工具时一次回答会有多次模型调用，
-        # 每次都有各自的思考，用户看到的是「这一次回答的思考过程」。
+        # 当前回答可见文本的长度。工具轮若在放行后才暴露工具调用，用 token_reset
+        # 让路由与前端把它撤回；最终答案只由没有工具调用的 run 贡献。
+        emitted_total = 0
+        run_states: dict[str, dict] = {}
         full_reasoning = ""
-        reasoning_started_at: float | None = None
+        reasoning_total = 0.0
+        reasoning_seen = False
         reasoning_seconds: int | None = None
-        # 每次模型调用先缓冲，等它的 end 事件说明有没有请求工具。工具调用轮次里可能
-        # 夹带过程性文字，绝不能与最终答案拼接。
-        model_text_buffers: dict[str, list[str]] = {}
+
+        def _new_run(run_id: str) -> dict:
+            return run_states.setdefault(
+                run_id,
+                {
+                    "buffer": [],
+                    "is_tool": False,
+                    "released": False,
+                    "first_content_at": None,
+                    "reasoning_started_at": None,
+                    "reasoning_counted": False,
+                    "emitted_chars": 0,
+                },
+            )
+
+        def _finish_reasoning(run: dict) -> int | None:
+            """结束当前 run 的思考计时，返回累计思考秒数。"""
+            nonlocal reasoning_total, reasoning_seen
+            started = run.get("reasoning_started_at")
+            if started is None or run.get("reasoning_counted"):
+                return None
+            run["reasoning_counted"] = True
+            reasoning_total += max(0.0, time.monotonic() - started)
+            reasoning_seen = True
+            return max(1, round(reasoning_total))
+
+        def _mark_tool(run: dict) -> tuple[int, int]:
+            """把 run 标记为工具轮，返回 (撤回字符数, 保留长度)。"""
+            nonlocal emitted_total
+            run["is_tool"] = True
+            run["buffer"].clear()
+            run["released"] = True
+            removed = run.get("emitted_chars", 0)
+            if removed:
+                run["emitted_chars"] = 0
+                emitted_total -= removed
+            return removed, max(0, emitted_total)
+
+        def _should_release(run: dict) -> bool:
+            if run["released"] or run["is_tool"]:
+                return False
+            started = run["first_content_at"]
+            return started is not None and time.monotonic() - started >= _STREAM_GATE_SECONDS
+
         try:
             async with asyncio.timeout(120):
                 async for event in agent.astream_events(
@@ -336,36 +425,93 @@ class AgentService:
                         }
 
                     elif kind == "on_chat_model_start":
-                        model_text_buffers[event.get("run_id", "")] = []
+                        _new_run(event.get("run_id", ""))
 
                     elif kind == "on_chat_model_stream":
+                        run_id = event.get("run_id", "")
+                        run = _new_run(run_id)
                         chunk = event.get("data", {}).get("chunk")
-                        # 思考内容立即下发，不进缓冲区：它本来就是要实时看到的
-                        # （「思考中…」），而且中间轮次的思考同样属于这一次回答的
-                        # 思考过程 —— 与回答文本的「只保留最终轮次」规则不同。
+
+                        # 先处理工具信号：同一分片里的正文绝不能先于工具判定下发。
+                        if _chunk_has_tool_calls(chunk) and not run["is_tool"]:
+                            removed, keep_chars = _mark_tool(run)
+                            if removed:
+                                yield {"type": "token_reset", "data": {"keep_chars": keep_chars}}
+                            seconds = _finish_reasoning(run)
+                            if seconds is not None:
+                                reasoning_seconds = seconds
+                                yield {"type": "reasoning_done", "data": {"seconds": seconds}}
+
+                        # 思考内容立即下发，不进正文缓冲区。
                         reasoning = _extract_reasoning(chunk)
                         if reasoning:
-                            if reasoning_started_at is None:
-                                reasoning_started_at = time.monotonic()
+                            if run["reasoning_started_at"] is None or run["reasoning_counted"]:
+                                run["reasoning_started_at"] = time.monotonic()
+                                run["reasoning_counted"] = False
                             full_reasoning += reasoning
                             yield {"type": "reasoning", "data": {"text": reasoning}}
 
                         token = _extract_text(chunk)
-                        if token:
-                            run_id = event.get("run_id", "")
-                            model_text_buffers.setdefault(run_id, []).append(token)
+                        if token and not run["is_tool"]:
+                            now = time.monotonic()
+                            if run["first_content_at"] is None:
+                                run["first_content_at"] = now
+                            if not run["reasoning_counted"]:
+                                seconds = _finish_reasoning(run)
+                                if seconds is not None:
+                                    reasoning_seconds = seconds
+                                    yield {"type": "reasoning_done", "data": {"seconds": seconds}}
+
+                            if run["released"]:
+                                run["emitted_chars"] += len(token)
+                                emitted_total += len(token)
+                                yield {"type": "token", "data": {"text": token}}
+                            else:
+                                run["buffer"].append(token)
+                                if _should_release(run):
+                                    run["released"] = True
+                                    for piece in run["buffer"]:
+                                        run["emitted_chars"] += len(piece)
+                                        emitted_total += len(piece)
+                                        yield {"type": "token", "data": {"text": piece}}
+                                    run["buffer"].clear()
 
                     elif kind == "on_chat_model_end":
                         run_id = event.get("run_id", "")
-                        buffered_tokens = model_text_buffers.pop(run_id, [])
-                        if not _has_tool_calls(event.get("data", {}).get("output")):
-                            # 第一个回答 token 出现的时刻就是「思考结束」的时刻 ——
-                            # 这正是用户感知到的思考时长（DeepSeek 的「用时 N 秒」同义）。
-                            if reasoning_started_at is not None and reasoning_seconds is None:
-                                reasoning_seconds = max(1, round(time.monotonic() - reasoning_started_at))
-                            for token in buffered_tokens:
-                                full_response += token
-                                yield {"type": "token", "data": {"text": token}}
+                        run = _new_run(run_id)
+                        output = event.get("data", {}).get("output")
+
+                        if _has_tool_calls(output) or run["is_tool"]:
+                            if not run["is_tool"]:
+                                removed, keep_chars = _mark_tool(run)
+                                if removed:
+                                    yield {"type": "token_reset", "data": {"keep_chars": keep_chars}}
+                            seconds = _finish_reasoning(run)
+                            if seconds is not None:
+                                reasoning_seconds = seconds
+                                yield {"type": "reasoning_done", "data": {"seconds": seconds}}
+                            run_states.pop(run_id, None)
+                            continue
+
+                        seconds = _finish_reasoning(run)
+                        if seconds is not None:
+                            reasoning_seconds = seconds
+                            yield {"type": "reasoning_done", "data": {"seconds": seconds}}
+
+                        if not run["released"]:
+                            # 有些 provider 在 end 才给完整文本，或短回答没有任何流分片。
+                            if not run["buffer"]:
+                                fallback = _extract_text(output)
+                                if fallback:
+                                    run["buffer"].append(fallback)
+                                    run["first_content_at"] = run["first_content_at"] or time.monotonic()
+                            run["released"] = True
+                            for piece in run["buffer"]:
+                                run["emitted_chars"] += len(piece)
+                                emitted_total += len(piece)
+                                yield {"type": "token", "data": {"text": piece}}
+                            run["buffer"].clear()
+                        run_states.pop(run_id, None)
 
         except Exception:
             # 不把 provider 的原始异常发给客户端：对话端点无需认证即可访问，
@@ -376,6 +522,8 @@ class AgentService:
         else:
             # `reasoning` 与 `reasoning_seconds` 随终止帧回去，供调用方落库；
             # 前端不用它算时长（自己按帧计时更准），落库后刷新才显示得出耗时。
+            if reasoning_seen:
+                reasoning_seconds = max(1, round(reasoning_total))
             yield {
                 "type": "done",
                 "data": {

@@ -1,16 +1,21 @@
 """ChromaDB 客户端与集合清单。
 
-客户端是同步 API，调用方必须用 `asyncio.to_thread` 下放，否则会阻塞事件循环。
-进程内只保留一个客户端实例，关闭动作由 `_client_lock` 保护。
+客户端是同步 API，调用方必须经 `app.utils.executors.run_rag` 的专用线程池调用，
+否则会占住默认执行器并拖慢登录与上传。进程内只保留一个客户端实例，关闭动作由
+`_client_lock` 保护。
 """
+
+from __future__ import annotations
 
 import logging
 import threading
-
-import chromadb
-from chromadb.config import Settings
+from typing import TYPE_CHECKING
 
 from app.config import CHROMA_PERSIST_DIR
+
+
+if TYPE_CHECKING:
+    import chromadb
 
 
 logger = logging.getLogger(__name__)
@@ -20,12 +25,15 @@ _client_lock = threading.Lock()
 
 
 def get_chroma_client() -> chromadb.PersistentClient:
-    """返回进程内唯一的 ChromaDB 客户端。"""
+    """返回进程内唯一的 ChromaDB 客户端；模块导入时不加载 chromadb。"""
     global _client
     if _client is None:
         # 双重检查加锁：并发首次调用只建一个客户端。
         with _client_lock:
             if _client is None:
+                import chromadb
+                from chromadb.config import Settings
+
                 _client = chromadb.PersistentClient(
                     path=CHROMA_PERSIST_DIR,
                     settings=Settings(anonymized_telemetry=False),

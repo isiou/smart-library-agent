@@ -1,7 +1,5 @@
 """文本分块：按中文问答、列表与章节边界切分文档，供向量化使用。"""
 
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-
 from app.config import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE
 
 
@@ -32,7 +30,14 @@ SEPARATORS = [
 
 
 def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = DEFAULT_CHUNK_OVERLAP):
-    """按 `SEPARATORS` 构造递归分块器。"""
+    """按 `SEPARATORS` 构造递归分块器。
+
+    `langchain_text_splitters` 会连带导入 `sentence_transformers` 与 torch，
+    冷启动实测约 5 秒。它只在真正切分文档时才需要，因此在这里惰性导入：
+    服务启动、对话检索与列表页都不该为一次尚未发生的索引重建付这份代价。
+    """
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
+
     return RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
