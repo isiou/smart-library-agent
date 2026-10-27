@@ -445,20 +445,21 @@ async def sync_reading_articles(
             if reached_old:
                 break
 
-        # 先一次性读取已有摘要；不要在 gather 里并发使用同一个 AsyncSession。
+        # 先一次性读取已有行；不要在 gather 里并发使用同一个 AsyncSession。
         known_urls = [item["source_url"] for item in collected]
-        known = {}
+        known: dict[str, ReadingArticle] = {}
         if known_urls:
             rows = (
                 await session.execute(select(ReadingArticle).where(ReadingArticle.source_url.in_(known_urls)))
             ).scalars()
-            known = {row.source_url: row.summary for row in rows}
+            known = {row.source_url: row for row in rows}
 
         async def enrich(item: dict, semaphore: asyncio.Semaphore, known=known) -> None:
             if item["is_external"]:
                 return
-            if known.get(item["source_url"]):
-                item["summary"] = known[item["source_url"]]
+            existing = known.get(item["source_url"])
+            if existing and existing.summary:
+                item["summary"] = existing.summary
                 return
             async with semaphore:
                 content = await _fetch_article(client, item["source_url"])
@@ -468,9 +469,7 @@ async def sync_reading_articles(
         await asyncio.gather(*(enrich(item, semaphore) for item in collected))
 
         for item in collected:
-            existing = await session.scalar(
-                select(ReadingArticle).where(ReadingArticle.source_url == item["source_url"])
-            )
+            existing = known.get(item["source_url"])
             if existing:
                 changed = (
                     existing.title != item["title"]

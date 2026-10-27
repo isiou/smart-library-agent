@@ -43,6 +43,7 @@ def _resolve_status(admin: bool, requested: str, include_unpublished: bool) -> s
 
 @router.get("", response_model=LatestNewsListOut)
 async def get_news(
+    request: Request,
     category: str = Query("", pattern="^(|latest|notice|lecture)$"),
     q: str = Query("", max_length=100),
     status: str = Query("", pattern="^(|published|pending|withdrawn|rejected)$"),
@@ -52,6 +53,7 @@ async def get_news(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
+    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="latest_news_read")
     resolved_status = _resolve_status(is_admin(current_user), status, include_unpublished)
     items, total = await svc.list_news(
         session, category=category, q=q, status=resolved_status, page=page, size=size

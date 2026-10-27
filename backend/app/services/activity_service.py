@@ -63,11 +63,6 @@ _RANGE = re.compile(
 )
 
 
-def _year_from(text: str, fallback: int) -> int:
-    m = re.search(r"(20\d{2})\s*年", text)
-    return int(m.group(1)) if m else fallback
-
-
 def parse_datetime_hint(text: str, *, today: datetime | None = None) -> datetime | None:
     """尽力抽取第一个看起来像活动时间的日期时间。
 
@@ -208,8 +203,8 @@ def _apply_when(stmt, when: str, now: datetime):
     在 2025 年既被判为 ongoing 又被判为 past。
     没有结束时间时按「当天结束」兜底，这是唯一不会把陈年旧事说成正在进行的解释。
     """
-    # 没有 end_at 时用 start_at 当天末尾兜底。
-    effective_end = func.coalesce(Activity.end_at, func.datetime(Activity.start_at, "+1 day"))
+    # 没有 end_at 时用 start_at 当天末尾（次日 00:00）兜底。
+    effective_end = func.coalesce(Activity.end_at, func.datetime(func.date(Activity.start_at), "+1 day"))
 
     if when == "upcoming":
         return stmt.where(Activity.start_at.is_not(None), Activity.start_at >= now)

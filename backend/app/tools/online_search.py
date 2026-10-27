@@ -8,7 +8,7 @@ from langchain_core.tools import tool
 
 from app.services.search import get_search_provider
 from app.services.search.base import SearchProviderError, SearchResult
-from app.utils.context import get_sources_collector
+from app.utils.context import get_sources_collector, web_search_blocked
 
 
 logger = logging.getLogger(__name__)
@@ -48,6 +48,9 @@ async def search_books_online(query: str) -> str:
     返回：最多 5 条网络结果，含标题、链接、摘要与 [参考 N] 编号。
     边界：结果不代表馆藏，回答必须说明来源；需要细节时对最相关的 1–2 条调用 fetch_web_page。
     """
+    if web_search_blocked():
+        return "本轮未开启联网搜索。请使用馆内检索；如需联网，请在输入框开启联网搜索。"
+
     query = query.strip()
     if not query:
         return "请提供要搜索的关键词。"

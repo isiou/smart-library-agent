@@ -120,7 +120,7 @@ async def space_insights(
             ]
     except Exception as exc:
         logger.exception("space analysis failed")
-        raise HTTPException(status_code=503, detail=f"空间分析失败：{exc}") from exc
+        raise HTTPException(status_code=503, detail="空间分析暂时不可用，请稍后重试。") from exc
 
     by_severity: dict[str, int] = {}
     for d in drafts:

@@ -243,46 +243,37 @@ def iter_visit_rows(path: Path) -> Iterator[dict]:
 # 导入
 
 
-async def _bulk_insert(
-    session_factory: async_sessionmaker[AsyncSession],
-    model,
-    rows: Iterable[dict],
-    *,
-    batch_size: int = BATCH_SIZE,
-) -> int:
-    """分批插入，每批一个 session。
-
-    每批一个 session，单个事务就不会大到需要 SQLite 临时存储（本环境禁用系统临时
-    目录，见 `AGENTS.md` 的 `temp_store=MEMORY` 说明）。
-    """
-    total = 0
-    batch: list[dict] = []
-    async with session_factory() as session:
-        for row in rows:
-            batch.append(row)
-            if len(batch) >= batch_size:
-                await session.execute(model.__table__.insert(), batch)
-                await session.commit()
-                total += len(batch)
-                batch = []
-        if batch:
-            await session.execute(model.__table__.insert(), batch)
-            await session.commit()
-            total += len(batch)
-    return total
-
-
 async def _replace_dataset(
     session_factory: async_sessionmaker[AsyncSession],
     model,
     rows: Iterable[dict],
 ) -> int:
-    """先清空再写入 —— 这些数据集彼此独立的快照，整体替换既正确又幂等
-    （重跑不会产生重复行）。"""
+    """在同一事务里清空并写入 —— 数据集是独立快照，失败时必须保留旧表。
+
+    分批 flush 而不 commit，既限制单次 INSERT 的语句大小，又保证删除与插入
+    要么同时生效、要么同时回滚。
+    """
+    total = 0
     async with session_factory() as session:
-        await session.execute(delete(model))
-        await session.commit()
-    return await _bulk_insert(session_factory, model, rows)
+        try:
+            await session.execute(delete(model))
+            batch: list[dict] = []
+            for row in rows:
+                batch.append(row)
+                if len(batch) >= BATCH_SIZE:
+                    await session.execute(model.__table__.insert(), batch)
+                    await session.flush()
+                    total += len(batch)
+                    batch = []
+            if batch:
+                await session.execute(model.__table__.insert(), batch)
+                await session.flush()
+                total += len(batch)
+            await session.commit()
+            return total
+        except Exception:
+            await session.rollback()
+            raise
 
 
 async def import_seat_reservations(session_factory, path: Path) -> int:

@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-import asyncio
+import logging
 import re
 
 from langchain_core.tools import tool
@@ -18,6 +18,10 @@ from app.services.rag_service import (
     RAGService,
 )
 from app.utils.context import get_sources_collector
+from app.utils.executors import run_rag
+
+
+logger = logging.getLogger(__name__)
 
 
 _SCOPES = {
@@ -48,7 +52,16 @@ async def search_knowledge_base(query: str, scope: str = "all") -> str:
         return f"scope 参数无效（{scope!r}），应为 all、regulations 或 knowledge 之一"
 
     # RAGService 是同步的（ChromaDB 与 sentence-transformers），必须下放线程。
-    result = await asyncio.to_thread(RAGService.retrieve_multi, query, collections)
+    try:
+        result = await run_rag(RAGService.retrieve_multi, query, collections)
+    except Exception:
+        # 一次 Ollama 502 不应该让整轮对话变成错误；交给模型说明检索暂不可用。
+        logger.exception("knowledge retrieval failed")
+        return "知识库检索暂时不可用，请稍后重试；已有资料仍可继续浏览。"
+
+    if result.get("error"):
+        logger.warning("knowledge retrieval unavailable for collections %s", collections)
+        return "知识库检索暂时不可用，请稍后重试；已有资料仍可继续浏览。"
 
     # 引用元数据不能塞进工具返回给模型的字符串里，那会污染上下文；改为发布到
     # 请求作用域的收集器，由对话端点在流结束时读取（见 `app/utils/context.py`）。

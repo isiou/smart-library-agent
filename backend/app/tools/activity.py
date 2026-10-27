@@ -87,9 +87,9 @@ async def list_activities(when: str = "upcoming", keyword: str = "", limit: int 
                 page=1,
                 size=limit,
             )
-    except Exception as exc:
-        logger.warning("list_activities tool failed: %s", exc)
-        return f"活动查询失败：{exc}"
+    except Exception:
+        logger.exception("list_activities tool failed")
+        return "活动查询暂时不可用，请稍后重试。"
 
     if not items:
         scope = {

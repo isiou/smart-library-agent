@@ -288,7 +288,7 @@ class TestImportWechatEndpoint:
     def test_requires_url_or_content(self, admin_client):
         response = admin_client.post("/api/v1/knowledge/import-wechat", json={})
         assert response.status_code == 400
-        assert "url or content" in response.json()["detail"]
+        assert "请提供链接或正文" in response.json()["detail"]
 
 
 class TestSpecialCollectionImportEndpoint:

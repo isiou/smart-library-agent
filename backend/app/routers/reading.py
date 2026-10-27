@@ -12,6 +12,7 @@ from app.database.session import get_session
 from app.schemas.reading import ReadingArticleOut, ReadingListOut, ReadingProjectOut
 from app.services.official_content_service import READING_PROJECTS
 from app.utils import rate_limit
+from app.utils.pagination import page_window
 from app.utils.sql import escape_like
 
 
@@ -32,6 +33,7 @@ async def list_reading_activities(
         return ReadingListOut(enabled=False, items=[], total=0, page=page, size=size, projects=[])
 
     rate_limit.check(request, None, limit=rate_limit.READ_LIMIT, scope="reading_activities")
+    offset, limit = page_window(page, size)
 
     stmt = select(ReadingArticle)
     count_stmt = select(func.count()).select_from(ReadingArticle)
@@ -55,8 +57,8 @@ async def list_reading_activities(
                     ReadingArticle.published_at.desc(),
                     ReadingArticle.id.desc(),
                 )
-                .offset((page - 1) * size)
-                .limit(size)
+                .offset(offset)
+                .limit(limit)
             )
         )
         .scalars()

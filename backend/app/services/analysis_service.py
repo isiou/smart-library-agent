@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import AiAnalysis
@@ -45,7 +46,6 @@ logger = logging.getLogger(__name__)
 # 允许的 scope。新增 scope 时记得同步路由的权限校验。
 SCOPE_SPACE = "space"
 SCOPE_READER = "reader"
-SCOPE_DASHBOARD = "dashboard"
 
 GENERATE_TIMEOUT_HINT = "LLM 未配置或不可用时，确定性洞察仍然可用。"
 
@@ -252,6 +252,11 @@ async def analyze(
             generated_at=as_local_iso(cached.created_at) or "",
         )
 
+    # 读缓存的事务不能跨 3–10 秒的 LLM 调用：先释放连接与快照，
+    # 生成结束后再按 id 重新取行。
+    cached_id = cached.id if cached is not None else None
+    await session.commit()
+
     result = await asyncio.to_thread(
         build_analysis,
         scope,
@@ -267,14 +272,18 @@ async def analyze(
         # 不写库：缓存里的上一次成功结果（如果有）应继续可读。
         return result
 
-    if cached:
-        cached.fingerprint = fp
-        cached.title = result.title
-        cached.summary = result.summary
-        cached.findings = result.findings
-        cached.actions = result.actions
-        cached.cited_numbers = result.cited_numbers
-        cached.provider = result.provider
+    def _apply(row: AiAnalysis) -> None:
+        row.fingerprint = fp
+        row.title = result.title
+        row.summary = result.summary
+        row.findings = result.findings
+        row.actions = result.actions
+        row.cited_numbers = result.cited_numbers
+        row.provider = result.provider
+
+    target = await session.get(AiAnalysis, cached_id) if cached_id is not None else None
+    if target is not None:
+        _apply(target)
     else:
         session.add(
             AiAnalysis(
@@ -289,5 +298,13 @@ async def analyze(
                 provider=result.provider,
             )
         )
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # 并发请求先插入同一 (scope, subject_key)：回滚后更新那一行。
+        await session.rollback()
+        existing = await load_cached(session, scope, subject_key)
+        if existing is not None:
+            _apply(existing)
+            await session.commit()
     return result

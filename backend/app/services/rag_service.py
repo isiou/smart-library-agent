@@ -1,12 +1,14 @@
 """基于 ChromaDB 的检索增强（RAG）。
 
 嵌入由 Ollama 的 `bge-m3` 提供，重排由本地 CrossEncoder 提供。ChromaDB 客户端是
-同步的，调用方必须在工作线程里调用这些方法（`asyncio.to_thread`），见 `app/tools`。
+同步的，调用方必须经 `app.utils.executors.run_rag` 的专用线程池调用，否则会占住
+默认执行器并拖慢登录与上传。
 """
 
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 
 from app.config import (
@@ -40,7 +42,19 @@ def _safe_int(value: object) -> int | None:
 class RAGService:
     @staticmethod
     def _embed_query(query: str) -> list[float]:
-        return EmbeddingService.get_instance().embed(query)
+        """查询嵌入；一次瞬时失败（常见是 Ollama 502）重试一次。"""
+        embedder = EmbeddingService.get_instance()
+        last_error: Exception | None = None
+        for attempt in range(2):
+            try:
+                return embedder.embed(query)
+            except Exception as exc:
+                last_error = exc
+                if attempt == 0:
+                    logger.warning("Query embedding failed, retrying once: %s", exc)
+                    time.sleep(0.2)
+        assert last_error is not None
+        raise last_error
 
     @staticmethod
     def _query_one(collection_name: str, embedding: list[float], top_k: int) -> tuple[list[str], list[dict]]:
@@ -77,7 +91,7 @@ class RAGService:
         """单集合语义检索，返回 (正文, 元数据, 余弦相似度)。
 
         向量库访问统一走 `RAGService`：Chroma 是同步 API，调用方必须经
-        `asyncio.to_thread`，否则阻塞事件循环。
+        `run_rag`（写入路径除外），否则阻塞事件循环。
         """
         if not (query or "").strip():
             return []
@@ -125,15 +139,22 @@ class RAGService:
         query_embedding = RAGService._embed_query(query)
 
         per_collection: list[list[tuple[str, dict]]] = []
+        failed: list[str] = []
         for name in collection_names:
             try:
                 docs, metas = RAGService._query_one(name, query_embedding, top_k)
             except Exception as e:
                 logger.warning("Vector search failed for collection %s: %s", name, e)
+                failed.append(name)
                 continue
             per_collection.append(
                 [(doc, {**meta, "_collection": name}) for doc, meta in zip(docs, metas, strict=False)]
             )
+
+        # 全部集合失败与「检索成功但没有命中」必须区分：前者是服务不可用，
+        # 不能让工具把它答成「馆内没有相关规定」。
+        if collection_names and len(failed) == len(collection_names):
+            return {"context": "", "sources": [], "error": "vector_search_failed"}
 
         if not per_collection:
             return {"context": "", "sources": []}

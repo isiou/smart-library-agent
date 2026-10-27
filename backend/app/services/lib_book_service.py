@@ -61,7 +61,6 @@ CLCN_CLASSES: dict[str, str] = {
 MIN_DEMAND_ROWS = 30  # 分类内借阅样本太少则不做结论
 MIN_HOLDINGS = 100  # 馆藏太少则倍率不稳定
 GAP_RATIO = 1.3  # 借阅占比 / 馆藏占比 达到此值视为缺口
-HOT_TITLES = 15  # 高频借阅榜条数
 
 _CALLNO_CLASS_RE = re.compile(r"^\s*([A-Za-z])")
 

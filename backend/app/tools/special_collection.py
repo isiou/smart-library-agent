@@ -7,13 +7,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from langchain_core.tools import tool
 
 from app.services import special_collection_service as scs
 from app.utils.context import get_sources_collector
+from app.utils.executors import run_rag
 
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ async def special_collection_search(query: str, collection_type: str = "", top_k
             "",
         )
     try:
-        hits = await asyncio.to_thread(
+        hits = await run_rag(
             scs.retrieve_special,
             query,
             top_k=top_k,
@@ -53,9 +53,9 @@ async def special_collection_search(query: str, collection_type: str = "", top_k
 
         async with async_session() as session:
             hits = await scs.filter_active_hits(session, hits)
-    except Exception as exc:
+    except Exception:
         logger.exception("special collection search failed")
-        return f"特藏检索失败：{exc}"
+        return "特藏检索暂时不可用，请稍后重试。"
 
     if not hits:
         return (

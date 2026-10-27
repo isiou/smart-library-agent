@@ -307,8 +307,10 @@ class DocumentService:
     # 正文抽取
 
     @staticmethod
-    def extract_text_from_pdf(file_path: str) -> str:
+    def extract_text_from_pdf(file_path: str, max_pages: int | None = None) -> str:
         reader = PdfReader(file_path)
+        if max_pages is not None and len(reader.pages) > max_pages:
+            raise ValueError(f"这个 PDF 超过 {max_pages} 页，无法解析")
         text_parts = [page_text for page in reader.pages if (page_text := page.extract_text())]
         return "\n\n".join(text_parts)
 

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,7 +16,9 @@ from app.schemas.regulation import (
     RegulationUpdate,
 )
 from app.services.rag_service import RAGService
+from app.utils import rate_limit
 from app.utils.auth import get_optional_user, require_admin
+from app.utils.pagination import page_window
 from app.utils.sql import escape_like
 
 
@@ -27,6 +29,7 @@ router = APIRouter(prefix="/api/v1/regulations", tags=["regulations"])
 
 @router.get("/search", response_model=RegulationSearchResult)
 async def search_regulations(
+    request: Request,
     q: str = Query(default=""),
     category: str = Query(default=""),
     page: int = Query(default=1, ge=1),
@@ -34,6 +37,8 @@ async def search_regulations(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
+    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="regulations_read")
+    offset, limit = page_window(page, size)
     query = select(Regulation)
     count_query = select(func.count(Regulation.id))
 
@@ -51,7 +56,7 @@ async def search_regulations(
     total_result = await session.execute(count_query)
     total = total_result.scalar()
 
-    query = query.order_by(Regulation.title).offset((page - 1) * size).limit(size)
+    query = query.order_by(Regulation.title).offset(offset).limit(limit)
     result = await session.execute(query)
     regulations = result.scalars().all()
 
@@ -70,7 +75,7 @@ async def get_regulation(
     result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
     regulation = result.scalar_one_or_none()
     if not regulation:
-        raise HTTPException(status_code=404, detail="Regulation not found")
+        raise HTTPException(status_code=404, detail="规章不存在")
     return RegulationResponse.model_validate(regulation)
 
 
@@ -126,7 +131,7 @@ async def update_regulation(
     result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
     regulation = result.scalar_one_or_none()
     if not regulation:
-        raise HTTPException(status_code=404, detail="Regulation not found")
+        raise HTTPException(status_code=404, detail="规章不存在")
 
     if body.title is not None:
         regulation.title = body.title
@@ -184,7 +189,7 @@ async def delete_regulation(
     result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
     regulation = result.scalar_one_or_none()
     if not regulation:
-        raise HTTPException(status_code=404, detail="Regulation not found")
+        raise HTTPException(status_code=404, detail="规章不存在")
 
     # 先删 ChromaDB 里的向量再删 SQL 行，否则失败会留下再也无法从数据库定位的
     # 孤儿向量。
@@ -200,7 +205,7 @@ async def delete_regulation(
         logging.getLogger(__name__).exception(
             "Failed to delete regulation %s vectors from ChromaDB", regulation_id
         )
-        raise HTTPException(status_code=500, detail=f"Failed to delete vectors: {e}") from e
+        raise HTTPException(status_code=500, detail="删除语义索引失败，请稍后重试。") from e
 
     await session.delete(regulation)
     await session.commit()
@@ -222,9 +227,9 @@ async def reindex_regulation(
     result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
     reg = result.scalar_one_or_none()
     if not reg:
-        raise HTTPException(status_code=404, detail="Regulation not found")
+        raise HTTPException(status_code=404, detail="规章不存在")
     if not reg.content.strip():
-        raise HTTPException(status_code=400, detail="Regulation content is empty")
+        raise HTTPException(status_code=400, detail="规章内容不能为空")
 
     try:
         written = await asyncio.to_thread(
@@ -243,7 +248,7 @@ async def reindex_regulation(
         logger.warning("Failed to reindex regulation %s: %s", reg.id, e)
         raise HTTPException(
             status_code=500,
-            detail=f"重建索引失败：{e}。原有索引未被破坏。",
+            detail="重建索引失败，请稍后重试。原有索引未被破坏。",
         ) from e
 
     reg.is_vectorized = written > 0

@@ -432,77 +432,109 @@ async def import_scholars(
                 .all()
             )
             existing = {row.source_url: row for row in existing_rows}
+            pending_embed: list[int] = []
 
             for scholar in batch:
                 key = external_key_for(scholar.display_name)
+                created = False
+                updated = False
+                triple_count = 0
+                item_id: int | None = None
                 try:
-                    item = existing.get(key)
-                    years = scholar.years
-                    payload = {
-                        "title": scholar.display_name[:200],
-                        "collection_type": COLLECTION_TYPE,
-                        "creator": scholar.display_name[:120],
-                        "era": (
-                            f"{years[0]}–{years[-1]}" if len(years) > 1 else (years[0] if years else None)
-                        ),
-                        "language": "en",
-                        "carrier": "论文",
-                        "description": build_description(scholar),
-                        "content": build_content(scholar),
-                        "keywords": {
-                            "journals": scholar.journals,
-                            "institutions": scholar.institutions,
-                            "doc_types": scholar.doc_types,
-                            "paper_count": len(scholar.papers),
-                            "source": "图书馆开放数据·学者库",
-                        },
-                    }
+                    # 每条一个 savepoint：坏数据只回滚该条，不会让整个批次进入
+                    # PendingRollback 状态。
+                    async with session.begin_nested():
+                        item = existing.get(key)
+                        years = scholar.years
+                        payload = {
+                            "title": scholar.display_name[:200],
+                            "collection_type": COLLECTION_TYPE,
+                            "creator": scholar.display_name[:120],
+                            "era": (
+                                f"{years[0]}–{years[-1]}" if len(years) > 1 else (years[0] if years else None)
+                            ),
+                            "language": "en",
+                            "carrier": "论文",
+                            "description": build_description(scholar),
+                            "content": build_content(scholar),
+                            "keywords": {
+                                "journals": scholar.journals,
+                                "institutions": scholar.institutions,
+                                "doc_types": scholar.doc_types,
+                                "paper_count": len(scholar.papers),
+                                "source": "图书馆开放数据·学者库",
+                            },
+                        }
 
-                    if item is None:
-                        item = SpecialCollectionItem(source_url=key, is_vectorized=False, **payload)
-                        session.add(item)
-                        await session.flush()
-                        existing[key] = item
-                        known.add(key)
-                        stats.created += 1
-                    else:
-                        # 内容变了，旧向量就不再代表这条记录。即使本轮不 embed，
-                        # 也必须把标记打回 false，否则 reindex(force=False) 会跳过它，
-                        # 语义检索会一直返回上一次导入的摘要。
-                        content_changed = any(
-                            getattr(item, field_name, None) != value for field_name, value in payload.items()
+                        if item is None:
+                            item = SpecialCollectionItem(source_url=key, is_vectorized=False, **payload)
+                            session.add(item)
+                            await session.flush()
+                            created = True
+                        else:
+                            # 内容变了，旧向量就不再代表这条记录。即使本轮不 embed，
+                            # 也必须把标记打回 false，否则 reindex(force=False) 会跳过它，
+                            # 语义检索会一直返回上一次导入的摘要。
+                            content_changed = any(
+                                getattr(item, field_name, None) != value
+                                for field_name, value in payload.items()
+                            )
+                            if content_changed:
+                                item.is_vectorized = False
+                            for field_name, value in payload.items():
+                                setattr(item, field_name, value)
+                            updated = True
+
+                        # 整体替换该条目的图谱边；savepoint 失败时旧边仍在。
+                        await session.execute(
+                            delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id)
                         )
-                        if content_changed:
-                            item.is_vectorized = False
-                        for field_name, value in payload.items():
-                            setattr(item, field_name, value)
-                        stats.updated += 1
+                        triples = build_triples(scholar)
+                        for triple in triples:
+                            session.add(KnowledgeTriple(item_id=item.id, **triple))
+                        triple_count = len(triples)
+                        await session.flush()
+                        item_id = item.id
 
-                    # 整体替换该条目的图谱边。
-                    await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id))
-                    triples = build_triples(scholar)
-                    for triple in triples:
-                        session.add(KnowledgeTriple(item_id=item.id, **triple))
-                    stats.triples += len(triples)
-
-                    if embed:
-                        import asyncio
-
-                        from app.services.special_collection_service import index_item
-
-                        # 这里必须 `chunked=False`。学人条目的 content 是完整论文列表，
-                        # 分块后每位学者约 64 个向量：既慢到约 1 条/秒，又会让新集合的
-                        # metadata segment 与 vector segment 失去同步，整个集合变成不可读。
-                        # 与 `reindex_items(chunked=False)` 走同一条安全路径。
-                        written = await asyncio.to_thread(index_item, item, chunked=False)
-                        item.is_vectorized = written > 0
-                        stats.embedded += 1 if written else 0
-
+                    existing[key] = item
+                    known.add(key)
+                    stats.created += int(created)
+                    stats.updated += int(updated)
+                    stats.triples += triple_count
+                    if embed and item_id is not None:
+                        pending_embed.append(item_id)
                 except Exception as exc:
                     logger.exception("Failed to import scholar %s", scholar.display_name)
                     stats.errors.append(f"{scholar.display_name}: {exc}")
 
             await session.commit()
+
+            if embed and pending_embed:
+                import asyncio
+
+                from app.services.special_collection_service import index_item
+
+                for item_id in pending_embed:
+                    try:
+                        item = await session.get(SpecialCollectionItem, item_id)
+                        if item is None:
+                            continue
+                        # 先把已加载字段脱离 session，避免嵌入线程运行期间继续持有读事务。
+                        session.expunge(item)
+                        await session.commit()
+                        # 这里必须 `chunked=False`。学人条目的 content 是完整论文列表，
+                        # 分块后每位学者约 64 个向量：既慢到约 1 条/秒，又会让新集合的
+                        # metadata segment 与 vector segment 失去同步，整个集合变成不可读。
+                        written = await asyncio.to_thread(index_item, item, chunked=False)
+                        row = await session.get(SpecialCollectionItem, item_id)
+                        if row is not None:
+                            row.is_vectorized = written > 0
+                            await session.commit()
+                        stats.embedded += 1 if written else 0
+                    except Exception as exc:
+                        await session.rollback()
+                        logger.exception("Failed to embed scholar item %s", item_id)
+                        stats.errors.append(f"item {item_id}: {exc}")
 
         done += len(batch)
         if progress is not None:

@@ -16,7 +16,7 @@ from langchain_core.tools import tool
 
 from app.database.session import async_session
 from app.services import space_service as svc
-from app.utils.context import current_user_id
+from app.utils.context import current_user_id, current_user_role
 
 
 logger = logging.getLogger(__name__)
@@ -42,24 +42,28 @@ async def space_utilization(kind: str = "") -> str:
     不适用：实时空位查询（数据是历史快照）；个人到馆记录不提供。
     参数：kind 可选 peak_hours、area_imbalance、slot_demand、timeout_rate、room_utilization、gate_flow 或 exam_prep。
     返回：分布级结论与可复核阈值，需区分结论与建议动作。
-    边界：需登录；输出楼层 / 区域 / 时段级分布，绝不输出针对个人的结论。
+    边界：需管理员；读取最近一次空间分析快照，不因一句对话触发全量重算；输出楼层 / 区域 / 时段级分布，绝不输出针对个人的结论。
     """
     uid = current_user_id.get()
     if uid is None:
         return "空间使用分析需要登录后使用。"
+    role = current_user_role.get()
+    if role is not None and role != "admin":
+        return "空间使用分析仅管理员可用。"
 
     want = (kind or "").strip().lower()
 
     try:
         async with async_session() as session:
             counts = await svc.overview_counts(session)
-            # `persist=False`：`analyze_space_usage(persist=True)` 会先
-            # `delete(SpaceInsight)` 再重写整张表，而那是显式入口
-            # `POST /api/v1/space/refresh` 的职责。工具只读地算一份快照。
-            drafts = await svc.analyze_space_usage(session, persist=False)
-    except Exception as exc:
+            # 与 /space/insights 一样优先读已落库快照；只有快照不存在时才
+            # 只读重算一次。POST /space/refresh 才允许替换快照。
+            drafts = await svc.load_persisted_insights(session)
+            if not drafts:
+                drafts = await svc.analyze_space_usage(session, persist=False)
+    except Exception:
         logger.exception("space analysis failed")
-        return f"空间分析失败：{exc}"
+        return "空间分析暂时不可用，请稍后重试。"
 
     if not counts.get("gate") and not counts.get("seats"):
         return (

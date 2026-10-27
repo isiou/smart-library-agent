@@ -172,7 +172,6 @@ LIBRARY_TAB_SPECS = (
 )
 
 GROUP_SPECS = OPAC_SPECS + LIBRARY_TAB_SPECS
-GROUP_BY_KEY = {(spec.source, spec.kind): spec for spec in GROUP_SPECS}
 
 
 class CatalogHighlightError(RuntimeError):

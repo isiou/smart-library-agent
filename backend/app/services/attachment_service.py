@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 # 注入模型的正文字符上限。超出部分截断 —— 附件是补充材料，不该挤掉对话与检索结果。
 MAX_ATTACHMENT_CHARS = 20000
+# 对话附件的 PDF 页数上限：高页数 PDF 会让解析线程长时间占用 CPU，而该端点对游客开放。
+MAX_PDF_PAGES = 200
 # DOCX 解压后的正文 XML 上限。压缩包可以把几 MB 展开成几 GB（zip bomb）。
 _MAX_DOCX_XML_BYTES = 20 * 1024 * 1024
 # 同时保留的附件数量上限（超出时淘汰最旧的）。
@@ -98,7 +100,7 @@ def _extract_pdf(data: bytes) -> str:
         handle.write(data)
         temp_path = handle.name
     try:
-        return DocumentService.extract_text_from_pdf(temp_path)
+        return DocumentService.extract_text_from_pdf(temp_path, max_pages=MAX_PDF_PAGES)
     finally:
         Path(temp_path).unlink(missing_ok=True)
 

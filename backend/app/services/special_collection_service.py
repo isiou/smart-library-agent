@@ -7,7 +7,8 @@
   - 知识图谱以三元组关系化存储，每条边带 `source_span` 以便溯源到原文；这也让编造
     出来的关系无处藏身。不引入图数据库：语料规模小、SQLite 已是唯一数据库、前端只
     需要邻接表，多一个运维依赖没有任何收益。
-  - 刻意保持同步阻塞（嵌入 + LLM），调用方用 `asyncio.to_thread`。
+  - 刻意保持同步阻塞（嵌入 + LLM），调用方用专用线程池或 `asyncio.to_thread`
+    下放，不能压在事件循环上。
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from app.prompts.special_prompt import CURATION_SYSTEM, build_triple_system
 from app.services.document_service import generate_text
 from app.services.graph_alignment import EntityResolver, canonical_kind, normalize_entity_name
 from app.services.rag_service import RAGService
+from app.utils.executors import run_rag
 from app.utils.json_extract import extract_json_array, extract_json_object
 from app.utils.sql import escape_like
 
@@ -198,10 +200,16 @@ async def reindex_items(
     *,
     limit: int | None = None,
     force: bool = False,
+    include_archived: bool = False,
     batch_size: int = 200,
     progress=None,
 ) -> dict:
     """批量建立特藏条目的向量索引。
+
+    默认只处理公开可见的活跃条目。归档条目（清理后保留的行）的向量仍留在
+    Chroma 供回滚使用，但重建它们只是重复计算：当前库里 10,287 条归档占全部
+    10,497 条的 98%，把它们一起重做会让一次按钮操作从几十秒变成约 25 分钟。
+    只有“重建全部”先清空集合时，才需要 include_archived=True 把归档向量补回。
 
     导入只写 SQLite 行，条目落地时 `is_vectorized=False`，索引必须由这里显式建立
     （不要靠重跑导入代替：那会重新解析 9 MB 表格，只为再生成一遍本来就正确的行）。
@@ -217,41 +225,62 @@ async def reindex_items(
     """
     from sqlalchemy import select as _select
 
-    stmt = _select(SpecialCollectionItem).order_by(SpecialCollectionItem.id)
+    id_stmt = _select(SpecialCollectionItem.id).order_by(SpecialCollectionItem.id)
+    if not include_archived:
+        id_stmt = id_stmt.where(
+            or_(
+                SpecialCollectionItem.status.is_(None),
+                SpecialCollectionItem.status != ARCHIVED_STATUS,
+            )
+        )
     if not force:
-        stmt = stmt.where(SpecialCollectionItem.is_vectorized.is_not(True))
+        id_stmt = id_stmt.where(SpecialCollectionItem.is_vectorized.is_not(True))
     if limit:
-        stmt = stmt.limit(limit)
+        id_stmt = id_stmt.limit(limit)
 
-    items = list((await session.execute(stmt)).scalars().all())
-    total = len(items)
+    # 只先取 id，再按批取整行。直接 select(SpecialCollectionItem) 会把 1 万条
+    # 学人档案的正文（实测约 17 MB）与归档副本一次性读进内存；分页后峰值只与
+    # batch_size 有关。
+    item_ids = list((await session.execute(id_stmt)).scalars().all())
+    total = len(item_ids)
     stats = {"total": total, "indexed": 0, "skipped": 0, "errors": 0, "vectors": 0}
 
     if not total:
         return stats
 
-    for done, item in enumerate(items, 1):
-        try:
-            written = await asyncio.to_thread(index_item, item)
-        except Exception as exc:
-            # 单条出错不能中断上万行的重建。
-            logger.warning("reindex failed for item %s: %s", item.id, exc)
-            stats["errors"] += 1
-        else:
-            if written > 0:
-                item.is_vectorized = True
-                stats["indexed"] += 1
-                stats["vectors"] += written
+    for batch_start in range(0, total, batch_size):
+        batch_ids = item_ids[batch_start : batch_start + batch_size]
+        batch_items = (
+            (
+                await session.execute(
+                    _select(SpecialCollectionItem).where(SpecialCollectionItem.id.in_(batch_ids))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for item in batch_items:
+            done = stats["indexed"] + stats["skipped"] + stats["errors"] + 1
+            try:
+                written = await asyncio.to_thread(index_item, item)
+            except Exception as exc:
+                # 单条出错不能中断上万行的重建。
+                logger.warning("reindex failed for item %s: %s", item.id, exc)
+                stats["errors"] += 1
             else:
-                item.is_vectorized = False
-                stats["skipped"] += 1
+                if written > 0:
+                    item.is_vectorized = True
+                    stats["indexed"] += 1
+                    stats["vectors"] += written
+                else:
+                    item.is_vectorized = False
+                    stats["skipped"] += 1
 
-        if done % batch_size == 0:
-            await session.commit()
-        if progress is not None:
-            progress(done, total)
+            if progress is not None:
+                progress(done, total)
 
-    await session.commit()
+        await session.commit()
+
     return stats
 
 
@@ -550,21 +579,26 @@ async def rebuild_graph_for_item(
         if triples is None:
             raise ValueError("模型输出无法解析，已保留原有关系。")
 
-    await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id))
-    for triple in triples:
-        session.add(
-            KnowledgeTriple(
-                item_id=item.id,
-                subject=triple.subject,
-                predicate=triple.predicate,
-                object=triple.object,
-                subject_type=triple.subject_type,
-                object_type=triple.object_type,
-                confidence=triple.confidence,
-                source_span=triple.source_span,
+    try:
+        await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id))
+        for triple in triples:
+            session.add(
+                KnowledgeTriple(
+                    item_id=item.id,
+                    subject=triple.subject,
+                    predicate=triple.predicate,
+                    object=triple.object,
+                    subject_type=triple.subject_type,
+                    object_type=triple.object_type,
+                    confidence=triple.confidence,
+                    source_span=triple.source_span,
+                )
             )
-        )
-    await session.commit()
+        await session.commit()
+    except Exception:
+        # 删除与写入必须一起回滚；否则模型解析成功但入库失败时旧图谱被清空。
+        await session.rollback()
+        raise
     logger.info("Item %s: %d triples", item.id, len(triples))
     return len(triples)
 
@@ -1766,7 +1800,7 @@ async def _curation_candidates(
                 remember(row[0], score=score * weight)
 
         try:
-            hits = await asyncio.to_thread(retrieve_special, query_text, top_k=min(20, limit))
+            hits = await run_rag(retrieve_special, query_text, top_k=min(20, limit))
         except Exception as exc:
             logger.warning("Curation semantic retrieval unavailable: %s", exc)
             hits = []

@@ -86,7 +86,7 @@ async def collection_report(
             ]
     except Exception as exc:
         logger.exception("collection analysis failed")
-        raise HTTPException(status_code=503, detail=f"馆藏分析失败：{exc}") from exc
+        raise HTTPException(status_code=503, detail="馆藏分析暂时不可用，请稍后重试。") from exc
 
     if kind:
         insights = [i for i in insights if i.kind == kind]

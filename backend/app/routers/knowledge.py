@@ -35,6 +35,7 @@ from app.services.knowledge_vector_service import vectorize_entry as _vectorize_
 from app.services.rag_service import RAGService
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user, require_admin
+from app.utils.pagination import page_window
 from app.utils.sql import escape_like
 
 
@@ -57,6 +58,7 @@ async def list_entries(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_current_user),
 ):
+    offset, limit = page_window(page, size)
     query = select(KnowledgeEntry)
     count_query = select(func.count(KnowledgeEntry.id))
 
@@ -90,7 +92,7 @@ async def list_entries(
     total_result = await session.execute(count_query)
     total = total_result.scalar()
 
-    query = query.order_by(KnowledgeEntry.updated_at.desc()).offset((page - 1) * size).limit(size)
+    query = query.order_by(KnowledgeEntry.updated_at.desc()).offset(offset).limit(limit)
     result = await session.execute(query)
     entries = result.scalars().all()
 
@@ -138,7 +140,7 @@ async def get_entry(
     """读取单条知识库来源，供对话引用链接查看原文。"""
     entry = await session.get(KnowledgeEntry, entry_id)
     if entry is None:
-        raise HTTPException(status_code=404, detail="Knowledge entry not found")
+        raise HTTPException(status_code=404, detail="知识条目不存在")
     return KnowledgeEntryResponse.model_validate(entry)
 
 
@@ -190,7 +192,7 @@ async def update_entry(
     result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
-        raise HTTPException(status_code=404, detail="Entry not found")
+        raise HTTPException(status_code=404, detail="条目不存在")
 
     if body.title is not None:
         entry.title = body.title
@@ -212,7 +214,7 @@ async def update_entry(
         logger.warning("Re-vectorization failed for entry %s: %s", entry.id, e)
         raise HTTPException(
             status_code=500,
-            detail=f"内容已保存，但重建向量索引失败：{e}。原有索引未被破坏，请稍后重试。",
+            detail="内容已保存，但重建语义索引失败。原有索引未被破坏，请稍后重试。",
         ) from e
 
     entry.is_vectorized = written > 0
@@ -230,13 +232,13 @@ async def delete_entry(
     result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
-        raise HTTPException(status_code=404, detail="Entry not found")
+        raise HTTPException(status_code=404, detail="条目不存在")
 
     try:
         deleted_vectors = await asyncio.to_thread(RAGService.delete_entry_vectors, entry_id)
     except Exception as e:
         logger.exception("Failed to delete vectors for knowledge entry %s", entry_id)
-        raise HTTPException(status_code=500, detail=f"Failed to delete vectors: {e}") from e
+        raise HTTPException(status_code=500, detail="删除语义索引失败，请稍后重试。") from e
 
     await session.delete(entry)
     await session.commit()
@@ -267,9 +269,10 @@ async def upload_pdf(
         category = normalize_knowledge_category(category)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # --- 校验 ---
+    # 校验
+
     if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported")
+        raise HTTPException(status_code=400, detail="仅支持 PDF 文件")
 
     # 分块读取：超限的上传要尽早拒绝，而不是先整个读进内存。
     max_bytes = MAX_UPLOAD_SIZE_MB * 1024 * 1024
@@ -278,14 +281,15 @@ async def upload_pdf(
     while chunk := await file.read(1024 * 1024):
         total += len(chunk)
         if total > max_bytes:
-            raise HTTPException(status_code=400, detail=f"File exceeds {MAX_UPLOAD_SIZE_MB}MB limit")
+            raise HTTPException(status_code=400, detail=f"文件超过 {MAX_UPLOAD_SIZE_MB} MB 上限")
         chunks.append(chunk)
     content = b"".join(chunks)
 
     if not content.startswith(b"%PDF-"):
-        raise HTTPException(status_code=400, detail="File does not appear to be a valid PDF")
+        raise HTTPException(status_code=400, detail="文件不是有效的 PDF")
 
-    # --- 保存文件 ---
+    # 保存文件
+
     import aiofiles
 
     # 清洗客户端传来的文件名：它既写进 `title`，也用于磁盘上的文件名。
@@ -297,7 +301,8 @@ async def upload_pdf(
     async with aiofiles.open(file_path, "wb") as f:
         await f.write(content)
 
-    # --- 建占位条目 + 启动后台任务 ---
+    # 建占位条目并启动后台任务
+
     # 从这里开始，任何失败都要同时清理保存的文件与占位行：漏掉任一项，要么是已
     # 上传的文件留在磁盘上，要么是留下一条永远 `status='processing'` 的行 —— 客户
     # 端拿不到 entry_id，也就永远查不到它。
@@ -343,7 +348,7 @@ async def upload_pdf(
                     await session.delete(stale)
                     await session.commit()
         logger.exception("PDF upload failed before processing could start")
-        raise HTTPException(status_code=500, detail=f"上传处理失败：{e}") from e
+        raise HTTPException(status_code=500, detail="上传处理失败，请稍后重试。") from e
 
     return {"entry_id": entry_id, "status": "processing", "refined": refine}
 
@@ -357,7 +362,7 @@ async def get_pdf_status(
     result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
-        raise HTTPException(status_code=404, detail="Entry not found")
+        raise HTTPException(status_code=404, detail="条目不存在")
     return {
         "entry_id": entry_id,
         "status": entry.status,
@@ -575,7 +580,7 @@ async def import_wechat(
         source = "手动录入"
         source_url = None
     else:
-        raise HTTPException(status_code=400, detail="Provide url or content")
+        raise HTTPException(status_code=400, detail="请提供链接或正文")
 
     if source_url:
         existing = (
@@ -633,14 +638,15 @@ async def reindex_entry(
     result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
-        raise HTTPException(status_code=404, detail="Entry not found")
+        raise HTTPException(status_code=404, detail="条目不存在")
 
     try:
         written, _ = await asyncio.to_thread(_vectorize_entry, entry)
     except Exception as e:
         entry.is_vectorized = False
         await session.commit()
-        raise HTTPException(status_code=500, detail=f"Reindex failed (embed): {e}") from e
+        logger.exception("Reindex failed for knowledge entry %s", entry.id)
+        raise HTTPException(status_code=500, detail="重建语义索引失败，请稍后重试。") from e
 
     entry.is_vectorized = written > 0
     await session.commit()

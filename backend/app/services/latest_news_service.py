@@ -337,34 +337,49 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
             .limit(limit)
         )
     ).all()
+    # 先把 ORM 行转成纯数据并释放读事务，再进入最多 4 次模型往返。
+    payloads = [
+        {
+            "id": r.id,
+            "source_url": r.source_url,
+            "title": r.title,
+            "content": r.content or "",
+        }
+        for r in rows
+    ]
+    await session.commit()
+
     published = rejected = 0
-    for offset in range(0, len(rows), 5):
-        batch = rows[offset : offset + 5]
+    for offset in range(0, len(payloads), 5):
+        batch = payloads[offset : offset + 5]
         try:
             decisions = await asyncio.to_thread(
                 _review_batch,
                 [
                     {
-                        "source_url": r.source_url,
-                        "title": r.title,
-                        "content": r.content or "",
+                        "source_url": item["source_url"],
+                        "title": item["title"],
+                        "content": item["content"],
                     }
-                    for r in batch
+                    for item in batch
                 ],
             )
         except Exception:
             logger.exception("AI review of latest news failed; leaving records pending")
             continue
-        for row in batch:
-            decision = decisions.get(row.source_url)
+        for item in batch:
+            decision = decisions.get(item["source_url"])
             if decision is None:
+                continue
+            row = await session.get(LatestNews, item["id"])
+            if row is None:
                 continue
             row.status = "published" if decision[0] else "rejected"
             row.review_reason = decision[1]
             row.reviewed_at = now_local_naive()
             published += int(decision[0])
             rejected += int(not decision[0])
-    await session.commit()
+        await session.commit()
     return published, rejected
 
 

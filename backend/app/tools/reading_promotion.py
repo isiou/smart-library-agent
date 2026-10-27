@@ -73,9 +73,9 @@ async def generate_reading_promotion(book_title: str, kind: str = KIND_REVIEW) -
         async with async_session() as session:
             result = await run_generate(session, book_title=book_title, kind=kind)
             row = await save_promotion(session, result, user_id=uid)
-    except Exception as exc:
+    except Exception:
         logger.exception("reading promotion generation failed")
-        return f"生成{_KIND_LABELS.get(kind, '内容')}失败：{exc}。请稍后重试。"
+        return f"生成{_KIND_LABELS.get(kind, '内容')}失败，请稍后重试。"
 
     return format_promotion_result(result, row.id)
 
