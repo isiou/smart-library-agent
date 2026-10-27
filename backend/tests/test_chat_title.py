@@ -68,11 +68,11 @@ class TestGenerateSessionTitle:
 
 
 class TestSessionTimestamps:
-    def test_session_times_are_utc_aware(self, client, login_headers):
-        """SSE 之外的时间也要带时区；否则前端会把 UTC 当成本地墙钟分组。"""
+    def test_session_times_are_beijing_aware(self, client, login_headers):
+        """SSE 之外的时间也要带 +08:00；前端固定按北京时间分组。"""
         headers = login_headers(client, "admin")
         resp = client.post("/api/v1/chat/sessions", json={"title": "时区测试"}, headers=headers)
         assert resp.status_code == 201, resp.text
         body = resp.json()
-        assert body["created_at"].endswith(("Z", "+00:00"))
-        assert body["updated_at"].endswith(("Z", "+00:00"))
+        assert body["created_at"].endswith("+08:00")
+        assert body["updated_at"].endswith("+08:00")

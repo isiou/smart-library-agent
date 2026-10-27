@@ -29,6 +29,9 @@ export function useSpeech() {
   const error = ref('')
 
   let recognition = null
+  // Chrome 下 `SpeechSynthesisUtterance` 若没有外部引用，可能在播报结束前被回收，
+  // `onend` 不再触发，`speaking` 会永远停在 true。
+  let currentUtterance = null
 
   /**
    * 开始听写，最终转写文本交给 `onResult`。
@@ -42,6 +45,18 @@ export function useSpeech() {
     }
     error.value = ''
     stopSpeaking()
+    // 上一次识别若还在跑，先摘掉回调再中止；否则它的 `onend` 会把新一次识别的
+    // `listening` 置回 false。
+    if (recognition) {
+      recognition.onresult = null
+      recognition.onerror = null
+      recognition.onend = null
+      try {
+        recognition.abort()
+      } catch {
+        /* 已经结束 */
+      }
+    }
 
     try {
       recognition = new Recognition()
@@ -114,11 +129,14 @@ export function useSpeech() {
     utterance.lang = lang
     utterance.rate = 1.0
     utterance.onend = () => {
+      currentUtterance = null
       speaking.value = false
     }
     utterance.onerror = () => {
+      currentUtterance = null
       speaking.value = false
     }
+    currentUtterance = utterance
     window.speechSynthesis.speak(utterance)
     speaking.value = true
     return true
@@ -132,6 +150,7 @@ export function useSpeech() {
         /* 忽略 */
       }
     }
+    currentUtterance = null
     speaking.value = false
   }
 

@@ -51,9 +51,8 @@ class ApiWechatProvider(WechatProvider):
     @classmethod
     def configuration_hint(cls) -> str:
         return (
-            "未配置微信公众号 API：请在 backend/.env 设置 WECHAT_APP_ID 与 WECHAT_APP_SECRET"
-            "（需已认证服务号且具备发布接口权限）。"
-            "在配置之前，可以用「批量导入链接」的方式同步公众号文章 —— 不需要任何凭据。"
+            "未启用公众号同步；可改用批量导入，或在 backend/.env 配置 "
+            "WECHAT_APP_ID、WECHAT_APP_SECRET 并设 WECHAT_SYNC_PROVIDER=api"
         )
 
     @classmethod
@@ -85,8 +84,10 @@ class ApiWechatProvider(WechatProvider):
                     )
                     resp.raise_for_status()
                     data = resp.json()
-            except Exception as exc:
-                raise WechatProviderError("获取 access_token 失败，请检查网络后重试") from exc
+            except Exception:
+                # 不保留异常链：httpx 的 HTTPStatusError 文本包含完整 URL，
+                # AppSecret 会因此进入日志与运行记录的 error 字段。
+                raise WechatProviderError("获取 access_token 失败，请检查网络后重试") from None
 
             # 微信出错时也是 HTTP 200，必须看 errcode。
             if data.get("errcode"):
@@ -141,13 +142,17 @@ class ApiWechatProvider(WechatProvider):
         try:
             async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
                 while len(collected) < limit:
-                    resp = await client.post(
-                        FREEPUBLISH_URL,
-                        params={"access_token": token},
-                        json={"offset": offset, "count": page_size, "no_content": 1},
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
+                    try:
+                        resp = await client.post(
+                            FREEPUBLISH_URL,
+                            params={"access_token": token},
+                            json={"offset": offset, "count": page_size, "no_content": 1},
+                        )
+                        resp.raise_for_status()
+                        data = resp.json()
+                    except Exception:
+                        # access_token 在查询串里，异常链同样不能保留。
+                        raise WechatProviderError("拉取公众号发布列表失败，请稍后重试") from None
                     if data.get("errcode"):
                         raise WechatProviderError(
                             f"拉取发布列表被拒绝（errcode={data.get('errcode')}）：{data.get('errmsg', '')}"
@@ -187,10 +192,12 @@ class ApiWechatProvider(WechatProvider):
 
 
 def _format_ts(value) -> str:
-    """Unix 秒 -> ISO 字符串（UTC 时区）；缺值或越界时返回空串。"""
-    from datetime import UTC, datetime
+    """Unix 秒 -> 北京时间 ISO 字符串；缺值或越界时返回空串。"""
+    from datetime import datetime
+
+    from app.utils.datetimes import BEIJING_TZ, as_local_iso
 
     try:
-        return datetime.fromtimestamp(int(value), tz=UTC).isoformat()
+        return as_local_iso(datetime.fromtimestamp(int(value), tz=BEIJING_TZ))
     except (TypeError, ValueError, OSError):
         return ""

@@ -164,7 +164,7 @@ class TestHighlightSyncAndAPI:
         borrow = next(group for group in body["groups"] if group["kind"] == "borrow")
         assert borrow["items"][0]["marc_no"] == "0000000001"
         assert borrow["items"][0]["metric_value"] == "9"
-        assert body["latest_synced_at"].endswith("Z")
+        assert body["latest_synced_at"].endswith("+08:00")
 
         async def failing_fetch(url: str) -> str:
             raise service.CatalogHighlightError("upstream unavailable")

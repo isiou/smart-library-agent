@@ -9,6 +9,7 @@ from __future__ import annotations
 from sqlalchemy import or_
 
 from app.config import BOOK_DATA_SOURCE
+from app.utils.context import get_cards_collector
 
 
 # 借阅状态 -> 中文标签，与 models.Book 的 CheckConstraint 取值一致。
@@ -32,6 +33,19 @@ def status_label(status: str | None) -> str:
 def is_online_mode() -> bool:
     """图书数据是否取自 OPAC 书目接口。"""
     return BOOK_DATA_SOURCE == "online"
+
+
+def publish_books_card(mode: str, items: list[dict]) -> bool:
+    """把结构化书目交给本轮对话的卡片收集器，返回是否真的发布。
+
+    `mode` 取 `recommend` 或 `location`；不在对话请求里（脚本或测试直接调用工具）
+    时没有收集器，工具照常只返回文本。
+    """
+    collector = get_cards_collector()
+    if collector is None or not items:
+        return False
+    collector.add("books", mode, items)
+    return True
 
 
 def format_location(location, call_no: str | None = None) -> str:

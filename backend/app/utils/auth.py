@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -84,6 +84,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme), session: AsyncSe
 
 
 async def get_optional_user(
+    request: Request,
     token: str | None = Depends(oauth2_scheme_optional),
     session: AsyncSession = Depends(get_session),
 ) -> User | None:
@@ -94,6 +95,10 @@ async def get_optional_user(
     用户既收不到重新登录的提示，也发现不了自己聊了半天什么都没保存。
     """
     if token is None:
+        # OAuth2PasswordBearer(auto_error=False) 对非 Bearer 方案也返回 None；
+        # 有 Authorization 头就说明调用方尝试过认证，必须按坏凭据拒绝。
+        if request.headers.get("Authorization", "").strip():
+            raise _credentials_exception()
         return None
     username = _decode_username(token)
     result = await session.execute(select(User).where(User.username == username))

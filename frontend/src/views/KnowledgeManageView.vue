@@ -20,6 +20,7 @@ import BaseModal from '../components/common/BaseModal.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import { KNOWLEDGE_CATEGORIES, KNOWLEDGE_CATEGORY_OPTIONS, KNOWLEDGE_SOURCES } from '../utils/knowledgeMeta'
 import { formatDate, formatNumber } from '../utils/format'
+import { safeExternalUrl } from '../utils/url'
 
 const store = useKnowledgeStore()
 const authStore = useAuthStore()
@@ -66,6 +67,7 @@ const showWechatImport = ref(false)
 const wechatImporting = ref(false)
 const wechatImportError = ref('')
 const reindexing = ref(false)
+const reindexingId = ref(null)
 const showDeleteConfirm = ref(false)
 const selectedEntry = ref(null)
 const editingEntry = ref(null)
@@ -164,7 +166,9 @@ const columns = computed(() => [
     render: (row) =>
       h('div', { style: 'display: flex; gap: 10px; white-space: nowrap' }, [
         linkBtn('查看', () => (selectedEntry.value = row)),
-        row.is_vectorized || !row.content ? null : linkBtn('索引', () => handleReindexEntry(row)),
+        row.is_vectorized || !row.content
+          ? null
+          : linkBtn(reindexingId.value === row.id ? '索引中…' : '索引', () => handleReindexEntry(row)),
         linkBtn('编辑', () => handleEdit(row)),
         linkBtn('删除', () => handleDeleteClick(row), { danger: true }),
       ]),
@@ -210,6 +214,12 @@ async function loadStats() {
 async function loadEntries() {
   loadStats()
   await store.fetchEntries(fetchParams())
+  // 删除末页最后一条后，当前页码可能已经越界；夹到最后一页并重取。
+  const pages = Math.max(1, Math.ceil(store.total / pageSize.value))
+  if (page.value > pages) {
+    page.value = pages
+    await store.fetchEntries(fetchParams())
+  }
 }
 
 function onFilterChange() {
@@ -251,9 +261,17 @@ function clearNotice() {
 function showReindexAllNotice(result) {
   const total = result?.total ?? 0
   const indexed = result?.indexed ?? 0
+  const skipped = Array.isArray(result?.skipped_empty)
+    ? result.skipped_empty.length
+    : Number(result?.skipped_empty || 0)
   const errorCount = Array.isArray(result?.errors) ? result.errors.length : Number(result?.errors || 0)
-  if (errorCount > 0) showNotice('error', `索引重建完成，成功 ${indexed}/${total} 条，失败 ${errorCount} 条`)
-  else showNotice('success', `索引重建成功，共处理 ${indexed}/${total} 条`)
+  if (errorCount > 0) {
+    showNotice('error', `索引重建完成，成功 ${indexed}/${total} 条，失败 ${errorCount} 条`)
+  } else if (skipped > 0) {
+    showNotice('success', `索引重建完成，成功 ${indexed}/${total} 条，跳过空正文 ${skipped} 条`)
+  } else {
+    showNotice('success', `索引重建成功，共处理 ${indexed}/${total} 条`)
+  }
 }
 
 function handleNew() {
@@ -439,6 +457,8 @@ async function handleWechatImport(data) {
 }
 
 async function handleReindexEntry(entry) {
+  if (reindexingId.value) return
+  reindexingId.value = entry.id
   clearNotice()
   try {
     await store.reindexEntry(entry.id)
@@ -446,6 +466,8 @@ async function handleReindexEntry(entry) {
     showNotice('success', `「${entry.title}」索引重建成功`)
   } catch (e) {
     showNotice('error', `「${entry.title}」索引重建失败：${extractErrorMessage(e, '重建索引失败')}`)
+  } finally {
+    reindexingId.value = null
   }
 }
 
@@ -463,10 +485,12 @@ async function handleReindexAll() {
   }
 }
 
-/** 条目是否仍在抽取正文：优先看后端 `status`，存量行退回「正文为空」的老判据。 */
+/** 只有后端明确标记 processing 才算处理中；手工新建的空正文条目不是抽取任务。 */
 function entryProcessing(entry) {
   if (entry.status === 'processing') return true
-  return !entry.content && entry.status !== 'failed'
+  // 旧数据没有 status 时退回「正文为空」判据，保持兼容。
+  if (entry.status) return false
+  return !entry.content
 }
 
 /** PDF 抽取失败：只有 `status` 能区分「失败」与「还在处理」，失败必须可见、可重传。 */
@@ -481,7 +505,7 @@ function entryFailed(entry) {
       <div class="head-copy">
         <p class="eyebrow">参考资料 · 内容与索引</p>
         <h1>知识库</h1>
-        <p class="sub">管理知识条目、分类与语义索引</p>
+        <p class="page-subtitle">管理知识条目、分类与语义索引</p>
       </div>
       <div v-if="isAdmin" class="head-actions">
         <button class="btn btn-secondary" type="button" :disabled="reindexing" @click="handleReindexAll">
@@ -523,7 +547,13 @@ function entryFailed(entry) {
     <div class="list-toolbar">
       <label class="search-field">
         <AppIcon name="search" :size="15" />
-        <input v-model="query" type="search" placeholder="搜索标题或内容" @keydown.enter="onFilterChange" />
+        <input
+          v-model="query"
+          type="search"
+          aria-label="搜索标题或内容"
+          placeholder="搜索标题或内容"
+          @keydown.enter="onFilterChange"
+        />
       </label>
       <select v-model="categoryFilter" class="toolbar-select" aria-label="分类筛选" @change="onFilterChange">
         <option value="">全部分类</option>
@@ -629,9 +659,9 @@ function entryFailed(entry) {
           <span v-else-if="entryProcessing(selectedEntry)" class="tag busy">处理中</span>
           <span v-else class="tag warn">未索引</span>
           <a
-            v-if="selectedEntry.source_url"
+            v-if="safeExternalUrl(selectedEntry.source_url)"
             class="detail-link"
-            :href="selectedEntry.source_url"
+            :href="safeExternalUrl(selectedEntry.source_url)"
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -726,25 +756,6 @@ function entryFailed(entry) {
 
 .head-copy {
   min-width: 0;
-}
-
-.eyebrow {
-  margin: 0 0 var(--space-1);
-  color: var(--color-primary-text);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
-.page-head h1 {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
-}
-
-.sub {
-  margin: 0;
-  max-width: 62ch;
-  color: var(--color-text-muted);
-  line-height: 1.7;
 }
 
 .head-actions {

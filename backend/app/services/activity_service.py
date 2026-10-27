@@ -17,14 +17,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Activity, User
 from app.services.wechat import WechatProviderError, get_provider
-from app.utils.datetimes import now_local_naive
+from app.utils.datetimes import as_local_iso, now_local_naive
 from app.utils.sql import escape_like
 
 
@@ -412,7 +412,7 @@ async def import_from_urls(
                 "id": activity.id,
                 "title": activity.title,
                 "kind": activity.kind,
-                "start_at": (activity.start_at.isoformat() if activity.start_at else None),
+                "start_at": as_local_iso(activity.start_at),
                 "location": activity.location,
                 "needs_review": fields["needs_review"],
             }
@@ -637,7 +637,7 @@ def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") ->
     activity.refine_notes = str(parsed.get("notes") or "")[:2000]
     activity.refine_provider = provider or ""
     activity.refine_status = "done"
-    activity.refined_at = datetime.now(UTC)
+    activity.refined_at = now_local_naive()
     return {"changed": changed, "unverified": unverified}
 
 

@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select, update
@@ -27,6 +26,7 @@ from app.database.session import async_session
 from app.services import special_collection_service as scs
 from app.services.knowledge_vector_service import vectorize_entry
 from app.services.rag_service import RAGService
+from app.utils.datetimes import now_local_iso
 
 
 logger = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ class IndexJobBusyError(RuntimeError):
 
 
 def _now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return now_local_iso()
 
 
 def _safe_int(value: Any) -> int | None:
@@ -502,6 +502,8 @@ async def _rebuild_knowledge(session: AsyncSession, job: dict[str, Any], base: i
 
 
 def _vectorize_regulation(reg: Regulation) -> int:
+    # 规章正文短，单向量足够；同时规避 Chroma 1.5.9 在连续 chunked add 时的
+    # metadata segment compaction 错误（实测约 17 个 chunk 后触发）。
     return RAGService.replace_entry_vectors(
         entry_id=reg.id,
         content=reg.content,
@@ -509,7 +511,7 @@ def _vectorize_regulation(reg: Regulation) -> int:
         category=reg.category or "general",
         source="manual",
         collection_name=REGULATIONS,
-        chunked=True,
+        chunked=False,
     )
 
 

@@ -4,6 +4,7 @@
  * 响应式断点刻度（CSS 变量不能用于 @media，这里只作规范）：
  * 新增媒体查询只许用这些档位 —— 560（小组件换行）/ 640（单列化）/
  * 767（平板以下）/ 900（两栏收窄）/ 1023 与 min-width 1024（移动抽屉 <-> 常驻侧栏）。
+ * 例外只有两处：380（对话页头极窄屏隐藏标题）与 1100（同步任务卡改单列）。
  * 散值会让「同一设备上不同页面的换行点各差几十像素」，观感即不一致。
  */
 
@@ -34,9 +35,8 @@
   /* 表面与底色 */
   --color-bg: #f1f5f9;
   /* 内嵌区块底色（代码块 / 标签 / 画布底 / 选中项）：取 --color-surface 与 --color-bg
-     的中间调，比卡片沉一点、比页面底色浅一点。此前有 4 处写成
-     var(--color-bg-subtle, #浅色)，令牌未定义，于是回退值在暗色主题下照样生效，
-     面板始终发白。 */
+     的中间调，比卡片沉一点、比页面底色浅一点。组件里直接引用本令牌，不要写浅色兜底：
+     令牌缺失时兜底会在暗色主题下照样生效，面板始终发白。 */
   --color-bg-subtle: #f8fafc;
   --color-surface: #ffffff;
   --color-surface-hover: #f8fafc;
@@ -47,9 +47,8 @@
   /* 文字 */
   --color-text: #0f172a;
   --color-text-secondary: #475569;
-  /* 次要文字。原先是 #94a3b8（白底约 2.6:1）；再上一版取 slate-500，在白底上 4.76:1，
-     但在页面底色 #f1f5f9 上只有 4.34:1，小字仍差一点。这一档：白底 5.45:1、页面底色 4.97:1。
-     暗色主题单独给值（见下方 dark 块）。 */
+  /* 次要文字在白底上 5.45:1、页面底色 4.97:1；暗色主题单独给值（见下方 dark 块）。
+     回归绊线：不要退回 #94a3b8（白底约 2.6:1），小字在两种底色上都会读不清。 */
   --color-text-muted: #5b6b7f;
 
   /* 边框 */
@@ -120,8 +119,7 @@
      它用普通 padding-inline 贴边，不跟这条列宽对齐（见 AGENTS.md §7.3）。 */
   --chat-column: 860px;
   /* 数字人文模块（特藏/展览/学人）的共享主题族：暖纸底 + 墨色文字 + 赭红强调。
-     三页原各自复制了一份 dh / sch / exh 前缀的等值色板，正典只留这一份，
-     页面不再自定义（暗色对应值在下方 dark 块）。 */
+     三页共用这一份，页面不再自定义（暗色对应值在下方 dark 块）。 */
   --dh-paper: #f4efe4;
   --dh-surface: #fbf8f0;
   --dh-surface-2: #ece3d2;
@@ -130,6 +128,8 @@
   --dh-line: #d8cbb4;
   --dh-accent: #9b2c22;
   --dh-accent-soft: #b5483a;
+  /* 数字人文控件焦点环：暗色主题必须单独给值，不能复用亮色的赭红透明色。 */
+  --dh-accent-ring: rgb(155 44 34 / 14%);
   --dh-gold: #a47b45;
   --dh-hero: #1f2729;
   --dh-hero-2: #2c2721;
@@ -153,6 +153,8 @@
   --z-sidebar-overlay: 150;
   --z-sidebar: 200;
   --z-modal: 1000;
+  /* 全局轻提示要盖住模态；它不承接交互，只做一次性反馈。 */
+  --z-toast: 1100;
 
   /* 遮罩 */
   --overlay-bg: rgba(15, 23, 42, 0.45);
@@ -212,6 +214,7 @@
     --dh-line: #383630;
     --dh-accent: #c45a49;
     --dh-accent-soft: #d06b5b;
+    --dh-accent-ring: rgb(196 90 73 / 22%);
     --dh-gold: #c9a86a;
     --dh-hero: #0c1113;
     --dh-hero-2: #191714;
@@ -268,7 +271,9 @@ select {
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
-button:focus-visible {
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
@@ -387,7 +392,7 @@ button:focus-visible {
 .modal-panel.dh-modal select:focus,
 .modal-panel.dh-modal textarea:focus {
   border-color: var(--dh-accent);
-  box-shadow: 0 0 0 3px rgb(155 44 34 / 14%);
+  box-shadow: 0 0 0 3px var(--dh-accent-ring);
 }
 
 .modal-panel.dh-modal .resource-form label,
@@ -492,10 +497,8 @@ button:focus-visible {
 }
 
 /* ---- 工具类：按钮 ---- */
-/* .btn 默认就是实心主色按钮。此前这里没有 background / color，裸 class="btn" 渲染成
-   透明文字按钮，于是 InsightsView / CommunityView / SpecialCollectionView 各自复制了
-   一份实心样式（作用域样式还管不到子组件内部，AiInsightPanel 的按钮就一直没上色）。
-   透明变体改用 .btn.ghost。 */
+/* .btn 默认是实心主色按钮；裸 class="btn" 必须实心，透明变体用 .btn.ghost。
+   作用域样式管不到子组件内部，不要在视图里另复制一份实心样式。 */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -582,7 +585,7 @@ button:focus-visible {
 
 .btn-ghost-danger:hover:not(:disabled) {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 /* ---- 工具类：小号按钮 ---- */
@@ -592,9 +595,8 @@ button:focus-visible {
 }
 
 /* ---- 工具类：动作行 ---- */
-/* 一组动作按钮的排布。原先 ConfirmDialog 与 WechatImportDialog 各写一份逐字相同的规则，
-   ActivityCenterView 的页头操作组又写了一份只差间距的 —— 这里取多数的写法
-   （右对齐 + space-3），页头那一处由父容器的 space-between 负责靠右，本条不受影响。 */
+/* 一组动作按钮的排布：右对齐 + space-3。ConfirmDialog / WechatImportDialog / 页头
+   操作组共用；页头那一处靠父容器的 space-between 负责靠右，本条不受影响。 */
 .actions {
   display: flex;
   justify-content: flex-end;
@@ -602,8 +604,7 @@ button:focus-visible {
 }
 
 /* ---- 工具类：列表页筛选栏与概览 ---- */
-/* 活动中心与最新消息共用。两页原先各写一套描边页签、搜索框与统计行，
-   形状、内边距与激活态都不一致；这里的定义是这两类页面的唯一外观来源。 */
+/* 活动中心与最新消息共用这一套外观；这里是描边页签、搜索框与统计行的唯一来源。 */
 .list-toolbar {
   display: flex;
   align-items: center;
@@ -751,7 +752,8 @@ button:focus-visible {
 }
 
 .stat-strip .value.warning {
-  color: var(--color-warning);
+  /* 20px/600 仍属小字号范畴，亮色主题下必须用 -text 变体才能达到 4.5:1。 */
+  color: var(--color-warning-text);
 }
 
 .stat-strip .label {
@@ -771,10 +773,8 @@ button:focus-visible {
 }
 
 /* ---- 工具类：面板 ---- */
-/* 面板容器。此前四个视图各写一份：CommunityView / InsightsView 用
-   radius-lg + space-5 + space-4 外边距，ScholarProfileView 用 radius-md +
-   space-4 + space-3 —— 同一种东西三种尺寸，这里统一取前者（多数的写法）。
-   SpaceView 的同类容器已改名 `.panel-stack`（纯布局的 flex 列，里面装 .insight 卡片），
+/* 面板容器。各内容页共用 radius-lg + space-5 + space-4 外边距；
+   SpaceView 的同类容器是 `.panel-stack`（纯布局的 flex 列，里面装 .insight 卡片），
    与本条 `.panel` 无关。 */
 .panel {
   background: var(--color-surface);
@@ -785,15 +785,36 @@ button:focus-visible {
 }
 
 /* ---- 工具类：文本 ---- */
-/* .muted 在六个文件里逐字相同；.small 有两种写法 —— 三处视图用 var(--text-sm)（13px），
-   三处组件写死 12px。统一取 var(--text-sm)：它是有令牌的写法，且是多数派。
-   小一号的正文（--text-base 15px）在 13px 下仍可读，12px 则接近 --text-xs。 */
+/* .muted / .small 是全局唯一写法；小一号正文统一用 --text-sm（13px），不要写死 12px。 */
 .muted {
   color: var(--color-text-muted);
 }
 
 .small {
   font-size: var(--text-sm);
+}
+
+/* 内容页页头副标题的唯一写法：标题 20px 之下统一 13px，行宽限制在 62ch。 */
+.page-subtitle {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+}
+
+/* 内容页页头的公共骨架：eyebrow 与标题字号由各页面共用；
+   页面只在需要时追加布局差异。 */
+.eyebrow {
+  margin: 0 0 var(--space-1);
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.page-head h1 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-xl);
 }
 
 /* ---- 工具类：状态徽章 ---- */
@@ -902,7 +923,7 @@ button:focus-visible {
 }
 
 .status-msg.error {
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .notice-banner {
@@ -1004,7 +1025,7 @@ button:focus-visible {
 .dh-motif {
   position: relative;
   overflow: hidden;
-  background: #1f2729;
+  background: var(--dh-hero);
 }
 
 .dh-motif::before,
@@ -1145,3 +1166,4 @@ button:focus-visible {
 /* 767：平板以下 */
 /* 900：两栏收窄 */
 /* 1023 / 1024：移动抽屉与常驻侧栏的分界 */
+/* 380 / 1100：对话页头与同步任务卡的例外档位（见文件头部说明） */

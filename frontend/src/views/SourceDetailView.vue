@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as knowledgeApi from '../api/knowledge'
 import * as regulationApi from '../api/regulations'
@@ -8,27 +8,21 @@ import * as latestNewsApi from '../api/latestNews'
 import MarkdownContent from '../components/chat/MarkdownContent.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import { categoryLabel, sourceLabel } from '../utils/displayLabels'
+import { formatDate } from '../utils/format'
+import { safeExternalUrl } from '../utils/url'
 
 const route = useRoute()
 const router = useRouter()
 const entry = ref(null)
 const loading = ref(true)
 const error = ref('')
+const sourceUrl = computed(() => safeExternalUrl(entry.value?.source_url || ''))
 
 const COLLECTION_LABELS = {
   knowledge_entries: '图书馆知识库',
   regulations: '图书馆规章制度',
   special_collections: '图书馆特藏',
   latest_news: '图书馆最新消息',
-}
-
-function externalHttpUrl(value) {
-  try {
-    const url = new URL(value)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : ''
-  } catch {
-    return ''
-  }
 }
 
 let loadSeq = 0
@@ -89,20 +83,15 @@ watch(() => [route.params.collection, route.params.id], loadSource)
           <span v-if="entry.source">{{ sourceLabel(entry.source) }}</span>
           <span v-if="entry.effective_date">生效日期：{{ entry.effective_date }}</span>
           <span v-if="entry.published_at"
-            >发布日期：{{ new Date(entry.published_at).toLocaleDateString('zh-CN') }}</span
+            >发布日期：{{ formatDate(entry.published_at, { style: 'long' }) }}</span
           >
           <span v-if="entry.creator">{{ entry.creator }}</span>
         </div>
-        <div class="source-content">
+        <div v-if="entry.content_html" class="source-content source-html" v-html="entry.content_html"></div>
+        <div v-else class="source-content">
           <MarkdownContent :text="entry.content || entry.description || '该来源暂无可展示的正文'" />
         </div>
-        <a
-          v-if="externalHttpUrl(entry.source_url)"
-          class="original-link"
-          :href="externalHttpUrl(entry.source_url)"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
+        <a v-if="sourceUrl" class="original-link" :href="sourceUrl" target="_blank" rel="noopener noreferrer">
           查看原始网页
           <AppIcon name="upload-cloud" :size="14" />
         </a>
@@ -178,6 +167,25 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   color: var(--color-text);
   line-height: 1.8;
   overflow-wrap: anywhere;
+}
+
+.source-html :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+}
+
+.source-html :deep(th),
+.source-html :deep(td) {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  text-align: left;
+}
+
+.source-html :deep(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
 }
 .source-state {
   display: flex;

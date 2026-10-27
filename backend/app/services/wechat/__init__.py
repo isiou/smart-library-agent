@@ -36,9 +36,8 @@ class _NullProvider(WechatProvider):
     @classmethod
     def configuration_hint(cls) -> str:
         return (
-            "未启用公众号自动同步。批量导入链接不需要任何凭据，可直接使用；"
-            "若要开启自动同步，请在 backend/.env 设置 WECHAT_APP_ID、WECHAT_APP_SECRET，"
-            "并把 WECHAT_SYNC_PROVIDER 设为 api（需已认证服务号且有发布接口权限）。"
+            "未启用公众号同步；可改用批量导入，或在 backend/.env 配置 "
+            "WECHAT_APP_ID、WECHAT_APP_SECRET 并设 WECHAT_SYNC_PROVIDER=api"
         )
 
 

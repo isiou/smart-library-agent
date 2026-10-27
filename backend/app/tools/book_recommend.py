@@ -13,7 +13,7 @@ from sqlalchemy import or_, select
 
 from app.database.models import Book, RecommendationRecord
 from app.database.session import async_session
-from app.tools.common import is_online_mode, like_pattern
+from app.tools.common import is_online_mode, like_pattern, publish_books_card, status_label
 from app.utils.context import current_user_id
 
 
@@ -46,6 +46,18 @@ CATEGORY_ALIASES = {
 }
 
 _MAX_RESULTS = 8
+
+#: OPAC 的“相关度”对宽泛中文词排序很差：检索“计算机”时首页是 2001 年的图书馆学
+#: 报告与期刊。荐书改用入藏日期排序，并排除期刊/报纸，候选才与“可借阅的图书”一致。
+_ONLINE_PAGE_SIZE = 10
+_ONLINE_CONCURRENCY = 3
+_ONLINE_RETRY_DELAY_SECONDS = 0.2
+_NON_BOOK_DOC_TYPES = ("期刊", "报纸", "杂志")
+
+# 卡片已经在界面上呈现完整字段，模型再把它们抄一遍只会造成重复。
+_RECOMMEND_CARD_NOTE = (
+    "\n\n（以上书目已由界面以卡片呈现，回答中概括推荐方向与理由即可，不要逐条复述书名与作者。）"
+)
 
 
 # 「和」只有两侧都是两字以上的词段时才当连接词切开。只看两侧非空白不够：
@@ -173,6 +185,48 @@ def _local_entries(books: list[Book]) -> list[dict]:
     ]
 
 
+def _local_card_items(books: list[Book]) -> list[dict]:
+    return [
+        {
+            "book_id": b.id,
+            "marc_no": b.marc_no or None,
+            "title": b.title,
+            "author": b.author or None,
+            "category": b.category or None,
+            "call_no": b.call_no or None,
+            "year": None,
+            "publisher": b.publisher or None,
+            "status": status_label(b.status) if b.status else None,
+            "location": None,
+            "source": "db",
+            "holdings": [],
+            "holdings_total": 0,
+        }
+        for b in books
+    ]
+
+
+def _online_card_items(books: list) -> list[dict]:
+    return [
+        {
+            "book_id": None,
+            "marc_no": item.marc_no or None,
+            "title": item.title,
+            "author": item.author or None,
+            "category": item.category or None,
+            "call_no": item.call_no or None,
+            "year": item.pub_year or None,
+            "publisher": item.publisher or None,
+            "status": item.status or None,
+            "location": None,
+            "source": "opac",
+            "holdings": [],
+            "holdings_total": item.total_holdings or 0,
+        }
+        for item in books
+    ]
+
+
 def _format_books(books: list[Book]) -> str:
     return "\n".join(
         f"- 《{b.title}》 作者: {b.author or '未知'} | 分类: {b.category or '未分类'}\n"
@@ -192,45 +246,84 @@ def _format_online_books(books: list) -> str:
     )
 
 
+def _is_book_item(item) -> bool:
+    """荐书只保留图书；OPAC 的检索结果会混入期刊与报纸。"""
+    doc_type = (getattr(item, "doc_type", "") or "").strip()
+    return not any(kind in doc_type for kind in _NON_BOOK_DOC_TYPES)
+
+
 async def _collect_online_books(preferences: str) -> tuple[list, str]:
-    """在线推荐：按关键词并发检索，失败一个不拖垮其它关键词。"""
-    from app.services.catalog_service import CatalogError, CatalogService
+    """在线推荐：按入藏日期检索，过滤期刊/报纸，并对超时做一次重试。"""
+    from app.services.catalog_service import (
+        CatalogError,
+        CatalogService,
+        CatalogUnavailableError,
+    )
+
+    async def search(part: str):
+        try:
+            return await CatalogService.search_books(
+                part,
+                field="any",
+                page_size=_ONLINE_PAGE_SIZE,
+                sort_field="cata_date",
+            )
+        except CatalogUnavailableError:
+            # 外部目录的瞬时超时很常见；一次短延迟重试比让模型改用别的工具更可靠。
+            await asyncio.sleep(_ONLINE_RETRY_DELAY_SECONDS)
+            return await CatalogService.search_books(
+                part,
+                field="any",
+                page_size=_ONLINE_PAGE_SIZE,
+                sort_field="cata_date",
+            )
+
+    def collect(results: list, failures: list[CatalogError]) -> list:
+        seen: set[str] = set()
+        merged: list = []
+        for result in results:
+            if isinstance(result, BaseException):
+                if isinstance(result, CatalogError):
+                    failures.append(result)
+                continue
+            for item in result.items:
+                if not _is_book_item(item) or item.marc_no in seen:
+                    continue
+                seen.add(item.marc_no)
+                merged.append(item)
+                if len(merged) >= _MAX_RESULTS:
+                    return merged
+        return merged
 
     parts = _preference_parts(preferences)
-    empty_pref = not parts
-    if empty_pref:
+    if not parts:
         # OPAC 没有“浏览全部”接口；用近期入藏作为无偏好时的兜底，并明确标注。
-        result = await CatalogService.search_books(
-            "图书",
-            field="any",
-            page_size=_MAX_RESULTS,
-            sort_field="cata_date",
-        )
-        return result.items, "empty_pref"
+        result = await search("图书")
+        return [item for item in result.items if _is_book_item(item)][:_MAX_RESULTS], "empty_pref"
 
-    tasks = [CatalogService.search_books(part, field="any", page_size=6) for part in parts[:_MAX_RESULTS]]
+    # 限制同时发出的请求数：OPAC 是外部单库，并发过高时更容易超时或返回空响应。
+    semaphore = asyncio.Semaphore(_ONLINE_CONCURRENCY)
+
+    async def limited(part: str):
+        async with semaphore:
+            return await search(part)
+
+    tasks = [limited(part) for part in parts[:_MAX_RESULTS]]
     results = await asyncio.gather(*tasks, return_exceptions=True)
-
-    seen: set[str] = set()
-    merged: list = []
     failures: list[CatalogError] = []
-    for result in results:
-        if isinstance(result, BaseException):
-            if isinstance(result, CatalogError):
-                failures.append(result)
-            continue
-        for item in result.items:
-            if item.marc_no in seen:
-                continue
-            seen.add(item.marc_no)
-            merged.append(item)
-            if len(merged) >= _MAX_RESULTS:
-                break
-        if len(merged) >= _MAX_RESULTS:
-            break
+    merged = collect(results, failures)
 
     if not merged and failures:
-        raise failures[0]
+        # 多关键词都失败时，再用完整偏好做最后一次尝试：可能是某个拆分片段触发了
+        # OPAC 的参数问题，完整词反而能命中。
+        try:
+            fallback = await search(preferences.strip())
+        except CatalogError:
+            raise failures[0] from None
+        merged = collect([fallback], failures)
+        if not merged:
+            raise failures[0]
+
     return merged, "multi" if len(parts) > 1 else "single"
 
 
@@ -254,7 +347,7 @@ async def recommend_books(preferences: str = "") -> str:
     不适用：只查某一本已知书名用 search_books 或 get_book_detail。
     参数：preferences 为简短关键词或偏好描述；多个方向用逗号、顿号或「和」分隔（如「科幻、计算机」）。
     返回：最多 8 本候选，含标题、作者、分类与推荐理由所需信息。
-    边界：在线模式从 OPAC 实时检索，空偏好时给出按入藏日期排序的目录候选；不得声称读取未提供的个人信息。
+    边界：在线模式从 OPAC 实时检索，按入藏日期排序并排除期刊/报纸；空偏好时给出近期入藏候选；不得声称读取未提供的个人信息。
     """
     if is_online_mode():
         from app.services.catalog_service import CatalogError
@@ -268,9 +361,10 @@ async def recommend_books(preferences: str = "") -> str:
                 return "在线目录暂时没有可取回的推荐数据"
             return "没有找到匹配的在线书目"
         await _persist_recommendation_record(preferences, _online_entries(books))
-        if mode == "empty_pref":
-            return "在线目录候选（按入藏日期排序）：\n" + _format_online_books(books)
-        return _format_online_books(books)
+        text = "在线目录候选（按入藏日期排序）：\n" + _format_online_books(books)
+        if publish_books_card("recommend", _online_card_items(books)):
+            text += _RECOMMEND_CARD_NOTE
+        return text
 
     books, mode = await _collect_recommend_books(preferences)
     if not books:
@@ -281,7 +375,10 @@ async def recommend_books(preferences: str = "") -> str:
         return "暂时没有找到匹配的图书推荐"
 
     await _persist_recommendation_record(preferences, _local_entries(books))
-    return _format_books(books)
+    text = _format_books(books)
+    if publish_books_card("recommend", _local_card_items(books)):
+        text += _RECOMMEND_CARD_NOTE
+    return text
 
 
 book_recommend_tool = recommend_books

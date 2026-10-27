@@ -1,8 +1,10 @@
 """规章制度条目的接口模型。"""
 
-from datetime import date, datetime
+from datetime import date
 
 from pydantic import BaseModel
+
+from app.schemas.datetimes import LocalDatetime
 
 
 class RegulationResponse(BaseModel):
@@ -11,8 +13,9 @@ class RegulationResponse(BaseModel):
     content: str
     category: str
     effective_date: date | None = None
+    source_url: str | None = None
     is_vectorized: bool = False
-    created_at: datetime
+    created_at: LocalDatetime
 
     model_config = {"from_attributes": True}
 

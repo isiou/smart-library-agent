@@ -59,6 +59,8 @@ const HANDLERS = {
   metadata: 'onMetadata',
   tool_call: 'onToolCall',
   tool_result: 'onToolResult',
+  // 书目与馆藏位置的结构化卡片：在 `done` 之前到达，由 `done` 挂到助手消息上。
+  cards: 'onCards',
   sources: 'onSources',
   // 模型生成的会话标题在 `done` 之前到达（见后端 `_settle_title`）。
   title: 'onTitle',
@@ -77,6 +79,7 @@ export function sendMessage(
     onMetadata,
     onToolCall,
     onToolResult,
+    onCards,
     onSources,
     onTitle,
     onReasoning,
@@ -95,6 +98,7 @@ export function sendMessage(
     onMetadata,
     onToolCall,
     onToolResult,
+    onCards,
     onSources,
     onTitle,
     onReasoning,
@@ -123,7 +127,8 @@ export function sendMessage(
     signal,
   }).then(async (response) => {
     if (response.status === 401) {
-      await handleUnauthorized()
+      // 带上本次请求的凭据：换号后迟到的 401 不能清掉新登录态。
+      await handleUnauthorized(token)
       throw new Error('登录状态已过期，请重新登录')
     }
     if (!response.ok) {

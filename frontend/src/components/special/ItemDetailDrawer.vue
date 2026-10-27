@@ -113,7 +113,8 @@ async function load(id) {
     const [detail, rels] = await Promise.all([
       api.getItem(id),
       api.getItemTriples(id).catch((e) => {
-        triplesError.value = extractErrorMessage(e, '关系加载失败')
+        // 快速切换条目时，旧请求的失败不能写到新条目的关系区。
+        if (ticket === loadSeq) triplesError.value = extractErrorMessage(e, '关系加载失败')
         return []
       }),
     ])
@@ -152,7 +153,13 @@ const tripleGroups = computed(() => {
 
 async function copyLink() {
   try {
-    await navigator.clipboard.writeText(window.location.href)
+    // 复制条目的规范地址，而不是当前页面地址：从展览页 / 管理页打开时，
+    // `location.href` 指向的是展览或管理界面，不是这条档案。
+    const base = String(import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+    const url = new URL(`${base}/special`, window.location.origin)
+    url.searchParams.set('tab', 'items')
+    url.searchParams.set('item', String(props.itemId))
+    await navigator.clipboard.writeText(url.toString())
     copyState.value = 'done'
   } catch {
     copyState.value = 'fail'
@@ -167,7 +174,13 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 </script>
 
 <template>
-  <BaseModal v-if="itemId" align="right" :title="item?.title || '正在载入档案'" @close="emit('close')">
+  <BaseModal
+    v-if="itemId"
+    align="right"
+    panel-class="dh-modal"
+    :title="item?.title || '正在载入档案'"
+    @close="emit('close')"
+  >
     <template #header>
       <header class="drawer-head">
         <div class="head-copy">
@@ -365,15 +378,15 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   gap: var(--space-3);
   flex-shrink: 0;
   padding: var(--space-4);
-  background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border-light);
+  background: var(--dh-surface);
+  border-bottom: 1px solid var(--dh-line);
 }
 .head-copy {
   min-width: 0;
 }
 .drawer-eyebrow {
   margin: 0 0 3px;
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
   font-size: 11.5px;
   letter-spacing: 0.06em;
 }
@@ -400,12 +413,12 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   border: 0;
   border-radius: var(--radius-full);
   background: none;
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
   cursor: pointer;
 }
 .icon-btn:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-text);
+  background: var(--dh-surface-2);
+  color: var(--dh-ink);
 }
 .drawer-body {
   flex: 1;
@@ -443,9 +456,9 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   font-size: 11.5px;
   padding: 2px 9px;
   border-radius: 10px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border-light);
-  color: var(--color-text-secondary);
+  background: var(--dh-surface-2);
+  border: 1px solid var(--dh-line);
+  color: var(--dh-ink-soft);
 }
 .idd-badge.ok {
   color: var(--color-success);
@@ -472,7 +485,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   font-size: var(--text-sm);
 }
 .fields dt {
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
 }
 .fields dd {
   margin: 0;
@@ -480,9 +493,9 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .summary {
   margin: 0 0 var(--space-3);
   padding: 10px 12px;
-  border-left: 2px solid var(--color-primary);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
+  border-left: 2px solid var(--dh-accent);
+  background: var(--dh-surface-2);
+  color: var(--dh-ink-soft);
   font-size: var(--text-sm);
   line-height: 1.75;
 }
@@ -494,7 +507,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   margin-bottom: var(--space-3);
 }
 .keyword-label {
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
   font-size: 12.5px;
 }
 .tag {
@@ -503,19 +516,19 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   padding: 1px 8px;
   margin: 0 4px 4px 0;
   border-radius: 9px;
-  background: var(--color-bg);
-  color: var(--color-text-secondary);
+  background: var(--dh-surface-2);
+  color: var(--dh-ink-soft);
 }
 .tag-button {
-  border: 1px solid var(--color-border-light);
+  border: 1px solid var(--dh-line);
   cursor: pointer;
 }
 .tag-button:hover {
-  border-color: var(--color-primary-text);
-  color: var(--color-primary-text);
+  border-color: var(--dh-accent);
+  color: var(--dh-accent);
 }
 .block {
-  border-top: 1px solid var(--color-border-light);
+  border-top: 1px solid var(--dh-line);
   padding-top: var(--space-3);
   margin-top: var(--space-3);
 }
@@ -538,7 +551,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   margin-bottom: 0;
 }
 .count {
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
   font-size: 11.5px;
   font-weight: 400;
 }
@@ -550,7 +563,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   align-items: baseline;
   gap: 6px;
   margin: 0;
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
   font-size: 11.5px;
   letter-spacing: 0.04em;
 }
@@ -565,7 +578,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 }
 .triples li {
   padding: 7px 0;
-  border-bottom: 1px solid var(--color-border-light);
+  border-bottom: 1px solid var(--dh-line);
   font-size: 13px;
 }
 .triples li:last-child {
@@ -578,7 +591,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   gap: 4px;
 }
 .triple-arrow {
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
   font-size: 12px;
 }
 .entity-link {
@@ -587,24 +600,24 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   background: none;
   font: inherit;
   font-weight: 600;
-  color: var(--color-text);
+  color: var(--dh-ink);
   cursor: pointer;
 }
 .entity-link:hover {
-  color: var(--color-primary-text);
+  color: var(--dh-accent);
   text-decoration: underline;
 }
 .evidence {
   display: block;
   margin-top: 3px;
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
   font-size: 12px;
   line-height: 1.6;
 }
 .content {
   margin: 0;
   padding-left: 22px;
-  color: var(--color-text-secondary);
+  color: var(--dh-ink-soft);
   font-size: 13px;
   line-height: 1.85;
 }
@@ -626,7 +639,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   flex-wrap: wrap;
   gap: 6px;
   font-size: 12.5px;
-  color: var(--color-primary-text);
+  color: var(--dh-accent);
   text-decoration: none;
 }
 .source-link:hover {
@@ -638,7 +651,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .source-url {
   max-width: 100%;
   overflow-wrap: anywhere;
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
   font-size: 11.5px;
 }
 .source-open {
@@ -651,17 +664,17 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   gap: var(--space-2);
   flex-shrink: 0;
   padding: 10px var(--space-4);
-  border-top: 1px solid var(--color-border-light);
-  background: var(--color-surface);
+  border-top: 1px solid var(--dh-line);
+  background: var(--dh-surface);
 }
 .nav-item {
   display: grid;
   gap: 2px;
   max-width: 46%;
   padding: 6px 10px;
-  border: 1px solid var(--color-border-light);
+  border: 1px solid var(--dh-line);
   border-radius: var(--radius-md);
-  background: var(--color-surface);
+  background: var(--dh-surface);
   text-align: left;
   cursor: pointer;
 }
@@ -670,7 +683,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   text-align: right;
 }
 .nav-item span {
-  color: var(--color-text-muted);
+  color: var(--dh-ink-soft);
   font-size: 11px;
 }
 .nav-item strong {
@@ -681,12 +694,12 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   white-space: nowrap;
 }
 .nav-item:hover {
-  border-color: var(--color-primary-text);
+  border-color: var(--dh-accent);
 }
 .sk {
   display: block;
   border-radius: 2px;
-  background: var(--color-bg-subtle);
+  background: var(--dh-surface-2);
   animation: sk-pulse 1.2s ease-in-out infinite alternate;
 }
 .sk-badge {

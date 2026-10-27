@@ -87,6 +87,8 @@ class TestToolRegistry:
             "space_utilization",
             # 活动中心
             "list_activities",
+            # 阅读活动档案
+            "list_reading_activities",
             # 官网最新消息
             "search_latest_news",
         }

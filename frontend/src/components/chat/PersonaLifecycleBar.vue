@@ -6,7 +6,7 @@
  * 服务场景规划；「（二）3 全生命周期读者服务」要求按阶段提供服务。
  * 这个组件把两者呈现为可操作的界面，而不是埋在提示词里。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { extractErrorMessage } from '../../api/client'
 import * as api from '../../api/insights'
 import { useAuthStore } from '../../stores/auth'
@@ -25,6 +25,11 @@ const lifecycle = ref(null)
 const open = ref(false)
 const error = ref('')
 const rootRef = ref(null)
+const chipRef = ref(null)
+
+function focusChip() {
+  nextTick(() => chipRef.value?.focus({ preventScroll: true }))
+}
 
 const current = computed(
   () => personas.value.find((p) => p.key === props.modelValue) || personas.value[0] || null,
@@ -34,6 +39,7 @@ function choose(key) {
   emit('update:modelValue', key)
   emit('update:persona-info', personas.value.find((p) => p.key === key) || null)
   open.value = false
+  focusChip()
 }
 
 /**
@@ -44,7 +50,9 @@ function choose(key) {
  * 只在菜单打开期间监听，关闭即摘掉。
  */
 function onDocumentKeydown(event) {
-  if (event.key === 'Escape') open.value = false
+  if (event.key !== 'Escape') return
+  open.value = false
+  focusChip()
 }
 
 function onDocumentPointerdown(event) {
@@ -101,7 +109,7 @@ async function loadLifecycle() {
 
 // 阶段跟着登录身份走：换号（尤其登出）后不刷新，胶囊会一直显示上一个账号的服务阶段。
 watch(
-  () => authStore.user?.id ?? null,
+  () => authStore.user?.id || authStore.user?.username || '',
   () => {
     loadLifecycle()
   },
@@ -128,6 +136,7 @@ onMounted(async () => {
 <template>
   <div ref="rootRef" class="persona-bar">
     <button
+      ref="chipRef"
       class="persona-chip"
       :title="current?.tagline"
       :aria-expanded="open"
@@ -139,7 +148,13 @@ onMounted(async () => {
       <span class="caret">▾</span>
     </button>
 
-    <div v-if="lifecycle && stageShort" class="stage-chip" :title="stageHint">
+    <div
+      v-if="lifecycle && stageShort"
+      class="stage-chip"
+      tabindex="0"
+      :title="stageHint"
+      :aria-label="`服务阶段：${stageShort}。${stageHint}`"
+    >
       <AppIcon name="user" :size="14" />
       <span>服务阶段 · {{ stageShort }}</span>
     </div>

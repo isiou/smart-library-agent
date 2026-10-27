@@ -34,6 +34,11 @@ export const TOOL_META = {
   collection_insights: { icon: 'bar-chart', label: '分析馆藏数据', progress: '正在汇总馆藏情况' },
   space_utilization: { icon: 'map-pin', label: '分析空间使用', progress: '正在汇总空间使用数据' },
   list_activities: { icon: 'calendar', label: '查询图书馆活动', progress: '正在查找近期活动' },
+  list_reading_activities: {
+    icon: 'newspaper',
+    label: '检索阅读活动档案',
+    progress: '正在查找阅读活动文章',
+  },
 }
 
 /** 取某个工具的展示元数据；未登记的工具有兜底，不会渲染成空白。 */

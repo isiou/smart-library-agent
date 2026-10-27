@@ -26,6 +26,7 @@ async def search_latest_news(query: str, category: str = "") -> str:
     category = category.strip().lower()
     if category not in {"", "latest", "notice", "lecture"}:
         return "栏目参数无效，可选最新资讯、通知公告或讲座信息。"
+    used_fallback = False
     async with async_session() as session:
         stmt = select(LatestNews).where(LatestNews.status == "published")
         if category:
@@ -50,6 +51,7 @@ async def search_latest_news(query: str, category: str = "") -> str:
         ).all()
         if not rows and words:
             # 笼统的「最近有什么」与问日期的说法常常一个题名关键词都不命中。
+            used_fallback = True
             fallback = select(LatestNews).where(LatestNews.status == "published")
             if category:
                 fallback = fallback.where(LatestNews.category == category)
@@ -79,7 +81,11 @@ async def search_latest_news(query: str, category: str = "") -> str:
             ]
         )
     labels = {"latest": "最新资讯", "notice": "通知公告", "lecture": "讲座信息"}
-    lines = [f"共找到 {len(rows)} 条已发布的图书馆消息："]
+    if used_fallback:
+        # 不能把「最近消息」伪装成关键词命中：用户问的是特定主题。
+        lines = ["没有匹配关键词的已发布消息；以下为最近消息，未按关键词匹配："]
+    else:
+        lines = [f"共找到 {len(rows)} 条已发布的图书馆消息："]
     for position, row in enumerate(rows):
         date = (
             row.published_at.strftime("%Y-%m-%d") if isinstance(row.published_at, datetime) else "日期未注明"

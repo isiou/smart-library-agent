@@ -765,7 +765,12 @@ async def _items_by_keyword(session: AsyncSession, keyword: str) -> list[dict]:
     pattern = f"%{escape_like(value)}%"
     partial = (
         await session.execute(
-            text(base_sql.replace("AND {condition}", "AND lower(trim(jt.value)) LIKE lower(:pattern)")),
+            text(
+                base_sql.replace(
+                    "AND {condition}",
+                    "AND lower(trim(jt.value)) LIKE lower(:pattern) ESCAPE '\\'",
+                )
+            ),
             {"pattern": pattern, "archived": ARCHIVED_STATUS},
         )
     ).all()
@@ -2171,6 +2176,9 @@ def parse_papers(content: str | None) -> list[dict[str, str]]:
     for line in (content or "").splitlines():
         text = line.strip()
         if not text:
+            continue
+        # 导入侧在超过 200 篇时会追加「…（另有 N 篇未列出）」；它是提示，不是论文。
+        if re.fullmatch(r"…（另有 \d+ 篇未列出）", text):
             continue
         parts = [part.strip() for part in _PAPER_SPLIT.split(text)]
         title = parts[0] if parts else ""

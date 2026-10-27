@@ -18,8 +18,6 @@ class SpaceOverviewOut(BaseModel):
     # 字段时 Pydantic 会静默丢弃，概览页就永远看不到（与 by_predicate 同一类 bug）。
     exam: int = 0
     insights: int = 0
-    # 数据边界说明，直接展示给使用者，避免把 40,000 当成全部读者。
-    note: str = ""
 
 
 class SpaceInsightOut(BaseModel):

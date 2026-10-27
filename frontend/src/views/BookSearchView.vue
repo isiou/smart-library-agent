@@ -7,9 +7,12 @@ import * as catalogApi from '../api/catalog'
 import { extractErrorMessage } from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
 import BaseModal from '../components/common/BaseModal.vue'
+import PagerBar from '../components/common/PagerBar.vue'
 import CatalogHighlights from '../components/books/CatalogHighlights.vue'
 import { readSearchQuery, hasSearchQuery, buildSearchQuery } from '../utils/bookSearchQuery'
 import { isImeEnter } from '../utils/keyboard'
+import { scrollBehavior } from '../utils/motion'
+import { safeExternalUrl } from '../utils/url'
 
 const store = useBookStore()
 const route = useRoute()
@@ -19,12 +22,14 @@ const query = ref('')
 const field = ref('any')
 const category = ref('')
 const page = ref(1)
-const jumpPage = ref(1)
-const pageSize = 20
+const BASE_PAGE_SIZE = 20
+const pageSize = ref(BASE_PAGE_SIZE)
 const ready = ref(false)
 const searchNotice = ref('')
 const searchInput = ref(null)
+const shellRef = ref(null)
 const highlights = ref(null)
+let shellObserver = null
 const highlightsLoading = ref(false)
 // 全馆总数由后端计数；分类求和会漏掉未分类的馆藏，两个页面因此显示不同数字。
 const totalBooks = ref(null)
@@ -34,7 +39,6 @@ const highlightGroups = computed(() => highlights.value?.groups || [])
 const highlightsSyncedAt = computed(() => highlights.value?.latest_synced_at || '')
 const highlightsStale = computed(() => Boolean(highlights.value?.stale))
 const fieldOptions = computed(() => store.config?.search_fields || [])
-const onlineNotice = computed(() => store.config?.notice || '检索结果来自图书馆 OPAC。')
 const landingSubtitle = computed(() =>
   isOnline.value
     ? '实时查询图书馆 OPAC，支持书名、作者、ISBN 与索书号'
@@ -121,13 +125,16 @@ function holdingBadge(status) {
  */
 const searched = computed(() => hasSearchQuery(route.query))
 
-const totalPages = computed(() => Math.max(1, Math.ceil(store.total / pageSize)))
+const totalPages = computed(() => Math.max(1, Math.ceil(store.total / pageSize.value)))
 
-/** 馆藏规模优先用后端全馆计数；接口失败时才退回分类求和。 */
-const collectionSize = computed(() => {
-  if (totalBooks.value != null) return totalBooks.value
-  if (!store.categories.length) return null
-  return store.categories.reduce((sum, item) => sum + (item.count || 0), 0)
+/** 馆藏规模只能来自 `/books/stats`；分类接口只统计非空分类，求和会漏掉未分类馆藏。 */
+const collectionSize = computed(() => totalBooks.value)
+
+const resultContext = computed(() => {
+  const keyword = query.value.trim()
+  if (keyword) return `“${keyword}”`
+  if (category.value) return category.value
+  return '全部馆藏'
 })
 
 /** 搜索首页的分类快捷入口：只取前若干个，避免摆成一堵墙。 */
@@ -140,7 +147,6 @@ function applyQuery() {
   field.value = next.field
   category.value = next.category
   page.value = next.page
-  jumpPage.value = next.page
 }
 
 function runSearch() {
@@ -157,14 +163,14 @@ function runSearch() {
     field: field.value,
     category: isOnline.value ? '' : category.value,
     page: page.value,
-    size: pageSize,
+    size: pageSize.value,
   })
 }
 
 async function loadHighlights() {
   highlightsLoading.value = true
   try {
-    highlights.value = await catalogApi.getHighlights({ limit: 8 })
+    highlights.value = await catalogApi.getHighlights({ limit: 10 })
   } catch {
     // 热门区是补充内容，失败时不遮挡检索主流程。
     highlights.value = null
@@ -193,7 +199,8 @@ function selectHighlight({ item }) {
     return
   }
   if (item.source_url) {
-    window.open(item.source_url, '_blank', 'noopener')
+    const url = safeExternalUrl(item.source_url)
+    if (url) window.open(url, '_blank', 'noopener,noreferrer')
   }
 }
 
@@ -205,8 +212,34 @@ function searchHighlight(item) {
   pushQuery({ q: term, field: 'any', browse: true })
 }
 
+/**
+ * 每页条数取当前列数的整数倍，否则最后一页一定有空位。
+ * 列宽与间距读自 `.book-shell` 上的自定义属性，和 `.book-grid` 共用一份定义。
+ */
+function updatePageSize() {
+  const shell = shellRef.value
+  if (!shell) return
+  const styles = getComputedStyle(shell)
+  const innerWidth =
+    shell.clientWidth -
+    (Number.parseFloat(styles.paddingLeft) || 0) -
+    (Number.parseFloat(styles.paddingRight) || 0)
+  const contentMax = Number.parseFloat(styles.getPropertyValue('--content-max')) || innerWidth
+  const gridWidth = Math.min(innerWidth, contentMax)
+  const cardMin = Number.parseFloat(styles.getPropertyValue('--result-card-min')) || 320
+  const gap = Number.parseFloat(styles.getPropertyValue('--result-grid-gap')) || 12
+  if (gridWidth <= 0) return
+  const columns = Math.max(1, Math.floor((gridWidth + gap) / (cardMin + gap)))
+  const rows = Math.max(1, Math.round(BASE_PAGE_SIZE / columns))
+  const next = Math.min(50, columns * rows)
+  if (next !== pageSize.value) pageSize.value = next
+}
+
 onMounted(async () => {
   document.addEventListener('keydown', onGlobalKeydown)
+  updatePageSize()
+  shellObserver = new ResizeObserver(updatePageSize)
+  if (shellRef.value) shellObserver.observe(shellRef.value)
   const configPromise = store.loadConfig()
   loadHighlights()
   await configPromise
@@ -220,7 +253,7 @@ onMounted(async () => {
         totalBooks.value = data.total_books
       })
       .catch(() => {
-        // 统计失败不影响检索，退回分类求和。
+        // 统计失败不影响检索，只是隐藏馆藏总数。
       })
   }
   applyQuery()
@@ -231,6 +264,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onGlobalKeydown)
+  shellObserver?.disconnect()
+  shellObserver = null
 })
 
 // 搜索 / 翻页 / 点分类 / 浏览器前进后退 —— 全部收敛到这一条路径
@@ -239,9 +274,16 @@ watch(
   () => {
     if (!ready.value) return
     applyQuery()
+    // 退回搜索首页时详情抽屉必须一起关闭，否则它会盖住首页。
+    if (!searched.value) closeBookDetail()
     if (searched.value) runSearch()
   },
 )
+
+// 列数变化时页容量也会变，重新取当前页，避免页面沿用旧条数留下空位。
+watch(pageSize, () => {
+  if (ready.value && searched.value) runSearch()
+})
 
 /** 统一在查询串里表达搜索条件；空条件退化成「浏览全部」。 */
 function pushQuery(next) {
@@ -309,7 +351,7 @@ function goPage(p) {
     page: p,
     browse: true,
   })
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
 function backToLanding() {
@@ -328,10 +370,9 @@ watch(query, () => {
 // 否则页面会停在空白结果且分页按钮全部无效。
 watch([() => store.loading, () => store.total], ([loading, total]) => {
   if (loading || !searched.value || store.error) return
-  const maxPage = Math.max(1, Math.ceil(total / pageSize))
+  const maxPage = Math.max(1, Math.ceil(total / pageSize.value))
   if (page.value <= maxPage) return
   page.value = maxPage
-  jumpPage.value = maxPage
   router.replace({
     query: buildSearchQuery({
       q: query.value,
@@ -349,233 +390,241 @@ function countOf(c) {
 </script>
 
 <template>
-  <!-- 第一层：搜索首页。不显示任何书目数据 —— 这里只负责把检索意图问清楚。 -->
-  <div v-if="!searched" class="book-page landing">
-    <section class="landing-hero">
-      <div class="landing-head">
-        <p class="landing-eyebrow">
-          {{ isOnline ? '图书馆 OPAC · 实时目录' : '图书馆馆藏目录' }}
+  <div ref="shellRef" class="book-shell">
+    <!-- 第一层：搜索首页。不显示任何书目数据 —— 这里只负责把检索意图问清楚。 -->
+    <div v-if="!searched" class="book-page landing">
+      <section class="landing-hero">
+        <div class="landing-head">
+          <p class="landing-eyebrow">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            {{ isOnline ? '图书馆 OPAC · 实时目录' : '图书馆馆藏目录' }}
+          </p>
+          <h1 class="landing-title">馆藏检索</h1>
+          <p class="landing-sub">{{ landingSubtitle }}</p>
+          <p v-if="collectionSize && !isOnline" class="landing-sub landing-sub--count">
+            当前馆藏数：{{ collectionSize.toLocaleString() }} 册
+          </p>
+          <p v-if="store.configError" class="muted small">{{ store.configError }}</p>
+          <p v-if="!isOnline && store.categoriesError" class="muted small">
+            分类暂时不可用，仍可按关键词检索
+          </p>
+        </div>
+
+        <div class="landing-search" :class="{ 'has-field': isOnline }">
+          <AppIcon name="search" :size="18" class="landing-search-icon" />
+          <select v-if="isOnline" v-model="field" class="form-select landing-field" aria-label="检索字段">
+            <option v-for="item in fieldOptions" :key="item.code" :value="item.code">
+              {{ item.label }}
+            </option>
+          </select>
+          <div class="landing-input-wrap">
+            <input
+              ref="searchInput"
+              v-model="query"
+              type="text"
+              class="landing-input"
+              :placeholder="searchPlaceholder"
+              aria-label="检索馆藏"
+              aria-keyshortcuts="/"
+              @keydown.enter="onSearchEnter"
+              @keydown.esc="clearQuery"
+            />
+            <button
+              v-if="query"
+              class="landing-clear"
+              type="button"
+              aria-label="清空检索词"
+              title="清空"
+              @click="clearQuery"
+            >
+              <AppIcon name="x" :size="14" />
+            </button>
+          </div>
+          <button class="btn btn-primary landing-submit" @click="handleSearch">
+            <AppIcon name="search" :size="15" />
+            检索
+          </button>
+        </div>
+        <p v-if="searchNotice" class="search-alert" role="alert">
+          <AppIcon name="alert-circle" :size="14" />
+          <span>{{ searchNotice }}</span>
         </p>
-        <h1 class="landing-title">馆藏检索</h1>
-        <p class="landing-sub">{{ landingSubtitle }}</p>
-        <p v-if="collectionSize && !isOnline" class="landing-sub landing-sub--count">
-          当前馆藏数：{{ collectionSize.toLocaleString() }} 册
-        </p>
-        <p v-if="store.configError" class="muted small">{{ store.configError }}</p>
-        <p v-if="!isOnline && store.categoriesError" class="muted small">分类暂时不可用，仍可按关键词检索</p>
+      </section>
+
+      <CatalogHighlights
+        v-if="highlightGroups.length || highlightsLoading"
+        :groups="highlightGroups"
+        :loading="highlightsLoading"
+        :synced-at="highlightsSyncedAt"
+        :stale="highlightsStale"
+        @select="selectHighlight"
+        @search="searchHighlight"
+      />
+
+      <div v-if="!isOnline && store.categories.length" class="landing-block">
+        <p class="landing-block-title">按分类浏览</p>
+        <div class="chip-row">
+          <button
+            v-for="c in landingCategories"
+            :key="c.category"
+            type="button"
+            class="bs-chip"
+            @click="pickCategory(c.category)"
+          >
+            {{ c.category }}
+            <span class="chip-count">{{ c.count }}</span>
+          </button>
+        </div>
       </div>
 
-      <div class="landing-search" :class="{ 'has-field': isOnline }">
-        <AppIcon name="search" :size="18" class="landing-search-icon" />
-        <select v-if="isOnline" v-model="field" class="form-select landing-field" aria-label="检索字段">
+      <div v-if="!isOnline" class="landing-block">
+        <button type="button" class="btn btn-secondary" @click="browseAll">浏览全部馆藏</button>
+      </div>
+    </div>
+
+    <!-- 第二层：检索结果 -->
+    <div v-else class="book-page">
+      <div class="result-bar">
+        <button type="button" class="back-link" @click="backToLanding">
+          <AppIcon name="arrow-left" :size="16" />
+          <span>馆藏检索</span>
+        </button>
+        <span class="result-context">{{ resultContext }}</span>
+        <span v-if="!store.loading && !store.error" class="result-total"> 共 {{ store.total }} 本 </span>
+      </div>
+
+      <div class="search-bar">
+        <select v-if="isOnline" v-model="field" class="form-select" style="width: auto" aria-label="检索字段">
           <option v-for="item in fieldOptions" :key="item.code" :value="item.code">
             {{ item.label }}
           </option>
         </select>
-        <div class="landing-input-wrap">
-          <input
-            ref="searchInput"
-            v-model="query"
-            type="text"
-            class="landing-input"
-            :placeholder="searchPlaceholder"
-            aria-label="检索馆藏"
-            aria-keyshortcuts="/"
-            @keydown.enter="onSearchEnter"
-            @keydown.esc="clearQuery"
-          />
-          <button
-            v-if="query"
-            class="landing-clear"
-            type="button"
-            aria-label="清空检索词"
-            title="清空"
-            @click="clearQuery"
-          >
-            <AppIcon name="x" :size="14" />
-          </button>
-        </div>
-        <button class="btn btn-primary landing-submit" @click="handleSearch">
-          <AppIcon name="search" :size="15" />
-          检索
-        </button>
+        <input
+          v-model="query"
+          type="text"
+          class="form-input search-input"
+          :placeholder="searchPlaceholder"
+          :aria-label="searchPlaceholder"
+          @keydown.enter="onSearchEnter"
+        />
+        <select
+          v-if="!isOnline"
+          v-model="category"
+          class="form-select"
+          style="width: auto"
+          aria-label="按分类筛选"
+        >
+          <option value="">全部分类</option>
+          <option v-for="c in store.categories" :key="c.category" :value="c.category">
+            {{ categoryLabel(c.category) }}
+          </option>
+        </select>
+        <button class="btn btn-primary" @click="handleSearch">检索</button>
       </div>
       <p v-if="searchNotice" class="search-alert" role="alert">
         <AppIcon name="alert-circle" :size="14" />
         <span>{{ searchNotice }}</span>
       </p>
-      <p v-if="isOnline" class="landing-note">{{ onlineNotice }}</p>
-      <p class="landing-keyhint"><kbd>/</kbd> 快速定位检索框</p>
-    </section>
 
-    <CatalogHighlights
-      v-if="highlightGroups.length || highlightsLoading"
-      :groups="highlightGroups"
-      :loading="highlightsLoading"
-      :synced-at="highlightsSyncedAt"
-      :stale="highlightsStale"
-      @select="selectHighlight"
-      @search="searchHighlight"
-    />
-
-    <div v-if="!isOnline && store.categories.length" class="landing-block">
-      <p class="landing-block-title">按分类浏览</p>
-      <div class="chip-row">
-        <button
-          v-for="c in landingCategories"
-          :key="c.category"
-          type="button"
-          class="bs-chip"
-          @click="pickCategory(c.category)"
-        >
-          {{ c.category }}
-          <span class="chip-count">{{ c.count }}</span>
-        </button>
+      <div v-if="store.loading" class="book-skeleton-grid" role="status" aria-label="正在检索">
+        <div v-for="index in 6" :key="index" class="book-skeleton" aria-hidden="true">
+          <span class="skeleton-line wide"></span>
+          <span class="skeleton-line"></span>
+          <span class="skeleton-line short"></span>
+          <span class="skeleton-line medium"></span>
+        </div>
+        <span class="sr-only">搜索中…</span>
       </div>
-    </div>
-
-    <div v-if="!isOnline" class="landing-block">
-      <button type="button" class="btn btn-secondary" @click="browseAll">浏览全部馆藏</button>
-    </div>
-  </div>
-
-  <!-- 第二层：检索结果 -->
-  <div v-else class="book-page">
-    <div class="result-bar">
-      <button type="button" class="back-link" @click="backToLanding">
-        <AppIcon name="arrow-left" :size="16" />
-        <span>馆藏检索</span>
-      </button>
-    </div>
-
-    <div class="search-bar">
-      <select v-if="isOnline" v-model="field" class="form-select" style="width: auto" aria-label="检索字段">
-        <option v-for="item in fieldOptions" :key="item.code" :value="item.code">
-          {{ item.label }}
-        </option>
-      </select>
-      <input
-        v-model="query"
-        type="text"
-        class="form-input search-input"
-        :placeholder="searchPlaceholder"
-        :aria-label="searchPlaceholder"
-        @keydown.enter="onSearchEnter"
-      />
-      <select
-        v-if="!isOnline"
-        v-model="category"
-        class="form-select"
-        style="width: auto"
-        aria-label="按分类筛选"
-      >
-        <option value="">全部分类</option>
-        <option v-for="c in store.categories" :key="c.category" :value="c.category">
-          {{ categoryLabel(c.category) }}
-        </option>
-      </select>
-      <button class="btn btn-primary" @click="handleSearch">检索</button>
-    </div>
-    <p v-if="searchNotice" class="search-alert" role="alert">
-      <AppIcon name="alert-circle" :size="14" />
-      <span>{{ searchNotice }}</span>
-    </p>
-
-    <div v-if="store.loading" class="status-msg">搜索中…</div>
-    <div v-else-if="store.error" class="status-msg error">
-      <span>{{ store.error }}</span>
-      <button class="btn btn-secondary" style="margin-top: 8px" @click="runSearch">重试</button>
-    </div>
-    <div v-else-if="store.results.length === 0" class="empty-state">
-      <AppIcon name="book-open" :size="40" />
-      <p>{{ isOnline && !query.trim() ? '请输入检索词开始检索' : '未找到相关图书，试试其他关键词' }}</p>
-    </div>
-
-    <div v-else>
-      <div class="book-grid">
-        <article
-          v-for="book in store.results"
-          :key="book.id || book.marc_no"
-          class="book-card"
-          role="button"
-          tabindex="0"
-          :aria-label="`查看《${book.title}》详情`"
-          @click="openBookDetail(book)"
-          @keydown.enter="openBookDetail(book)"
-          @keydown.space.prevent="openBookDetail(book)"
-        >
-          <div class="card-top">
-            <h3>{{ book.title }}</h3>
-            <span v-if="isOnline && book.doc_type" class="badge badge-info">{{ book.doc_type }}</span>
-            <span v-else-if="!isOnline" class="badge" :class="statusBadge(book.status)">
-              {{ statusLabel(book.status) }}
-            </span>
-          </div>
-          <div class="book-meta">
-            <span v-if="book.author">{{ book.author }}</span>
-            <span v-if="book.publisher">{{ book.publisher }}</span>
-            <span v-if="isOnline && book.pub_year">出版年 {{ book.pub_year }}</span>
-            <span v-if="book.isbn">ISBN {{ book.isbn }}</span>
-          </div>
-          <p v-if="book.description" class="book-desc">
-            {{ book.description.slice(0, 150) }}{{ book.description.length > 150 ? '…' : '' }}
-          </p>
-          <!-- `shelf_address` 是后端 `format_location()` 的唯一输出，始终可用：
-               有 Location 行的 22 册种子书显示「3F B区 B-12号书架」，其余 45 万册
-               导入馆藏回退成「按索书号 I247.5/628.99 排架」。前端曾经只读
-               `book.location`，而导入馆藏该字段为 null，于是整个真实馆藏都显示不出
-               位置 —— 后端那条修复在 HTTP 层生效、在页面上等于没做。 -->
-          <div v-if="!isOnline && (book.shelf_address || book.location)" class="book-location">
-            <AppIcon name="map-pin" :size="14" />
-            <span v-if="book.shelf_address">{{ book.shelf_address }}</span>
-            <span v-else>
-              {{ book.location.floor }}F {{ book.location.section }}区 {{ book.location.shelf }}架
-            </span>
-            <span v-if="book.location && book.location.description"> · {{ book.location.description }} </span>
-          </div>
-          <div v-if="isOnline && book.call_no" class="book-location">
-            <AppIcon name="map-pin" :size="14" />
-            <span>索书号 {{ book.call_no }}</span>
-          </div>
-          <div class="card-more">
-            <span class="card-more-link">查看详情</span>
-            <AppIcon name="arrow-left" :size="13" class="card-more-icon" />
-          </div>
-        </article>
+      <div v-else-if="store.error" class="status-msg error">
+        <span>{{ store.error }}</span>
+        <button class="btn btn-secondary" style="margin-top: 8px" @click="runSearch">重试</button>
+      </div>
+      <div v-else-if="store.results.length === 0" class="empty-state">
+        <AppIcon name="book-open" :size="40" />
+        <p>{{ isOnline && !query.trim() ? '请输入检索词开始检索' : '未找到相关图书，试试其他关键词' }}</p>
       </div>
 
-      <!-- 分页 -->
-      <div v-if="totalPages > 1" class="pager">
-        <button class="btn btn-ghost btn-sm" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
-        <span class="pager-info">{{ page }} / {{ totalPages }} (共 {{ store.total }} 条)</span>
-        <button class="btn btn-ghost btn-sm" :disabled="page >= totalPages" @click="goPage(page + 1)">
-          下一页
-        </button>
-        <label class="pager-jump">
-          跳至
-          <input
-            v-model.number="jumpPage"
-            type="number"
-            min="1"
-            :max="totalPages"
-            @keyup.enter="goPage(jumpPage)"
-          />
-          页
-          <button
-            class="btn btn-ghost btn-sm"
-            type="button"
-            :disabled="jumpPage === page"
-            @click="goPage(jumpPage)"
+      <div v-else>
+        <div class="book-grid">
+          <article
+            v-for="(book, index) in store.results"
+            :key="book.id || book.marc_no"
+            class="book-card"
+            :style="{ '--card-delay': `${Math.min(index, 8) * 35}ms` }"
+            role="button"
+            tabindex="0"
+            :aria-label="`查看《${book.title}》详情`"
+            @click="openBookDetail(book)"
+            @keydown.enter="openBookDetail(book)"
+            @keydown.space.prevent="openBookDetail(book)"
           >
-            跳转
-          </button>
-        </label>
+            <div class="card-top">
+              <h3>{{ book.title }}</h3>
+              <span v-if="isOnline && book.doc_type" class="badge badge-info">{{ book.doc_type }}</span>
+              <span v-else-if="!isOnline" class="badge" :class="statusBadge(book.status)">
+                {{ statusLabel(book.status) }}
+              </span>
+            </div>
+            <div class="book-meta">
+              <span v-if="book.author">{{ book.author }}</span>
+              <span v-if="book.publisher">{{ book.publisher }}</span>
+              <span v-if="isOnline && book.pub_year">出版年 {{ book.pub_year }}</span>
+              <span v-if="book.isbn">ISBN {{ book.isbn }}</span>
+            </div>
+            <p v-if="book.description" class="book-desc">
+              {{ book.description.slice(0, 150) }}{{ book.description.length > 150 ? '…' : '' }}
+            </p>
+            <!-- `shelf_address` 是后端 `format_location()` 的唯一输出，始终可用：
+               有 Location 行的 22 册种子书显示「3F B区 B-12号书架」，其余 45 万册
+               导入馆藏回退成「按索书号 I247.5/628.99 排架」。
+               回归绊线：只读 `book.location` 时，导入馆藏该字段为 null，整个真实馆藏
+               都显示不出位置 —— 后端那条修复在 HTTP 层生效、在页面上等于没做。 -->
+            <div v-if="!isOnline && (book.shelf_address || book.location)" class="book-location">
+              <AppIcon name="map-pin" :size="14" />
+              <span v-if="book.shelf_address">{{ book.shelf_address }}</span>
+              <span v-else>
+                {{ book.location.floor }}F {{ book.location.section }}区 {{ book.location.shelf }}架
+              </span>
+              <span v-if="book.location && book.location.description">
+                · {{ book.location.description }}
+              </span>
+            </div>
+            <div v-if="isOnline && book.call_no" class="book-location">
+              <AppIcon name="map-pin" :size="14" />
+              <span>索书号 {{ book.call_no }}</span>
+            </div>
+            <div class="card-more">
+              <span class="card-more-link">查看详情</span>
+              <AppIcon name="arrow-left" :size="13" class="card-more-icon" />
+            </div>
+          </article>
+        </div>
+
+        <!-- 分页 -->
+        <PagerBar
+          v-if="totalPages > 1"
+          :page="page"
+          :page-size="pageSize"
+          :total="store.total"
+          @change="goPage"
+        />
       </div>
     </div>
   </div>
 
   <!-- 详情抽屉：贴右满高，展示卡片放不下的索书号、记录号与完整架位 -->
   <BaseModal v-if="detailBook" :title="detailBook.title" align="right" @close="closeBookDetail">
+    <template #header>
+      <header class="detail-drawer-head">
+        <div class="detail-title">
+          <p class="detail-eyebrow">{{ isOnline ? 'OPAC 书目' : '馆藏书目' }}</p>
+          <h3>{{ detailBook.title }}</h3>
+        </div>
+        <button type="button" class="detail-close" aria-label="关闭" @click="closeBookDetail">
+          <AppIcon name="x" :size="16" />
+        </button>
+      </header>
+    </template>
     <div class="detail-body">
       <p v-if="detailLoading" class="detail-status">正在载入详情…</p>
       <p v-if="detailError" class="detail-status error">
@@ -668,11 +717,11 @@ function countOf(c) {
 
       <p v-if="detailBook.description" class="detail-desc">{{ detailBook.description }}</p>
       <a
-        v-if="isOnline && detailBook.source_url"
+        v-if="isOnline && safeExternalUrl(detailBook.source_url)"
         class="source-link"
-        :href="detailBook.source_url"
+        :href="safeExternalUrl(detailBook.source_url)"
         target="_blank"
-        rel="noopener"
+        rel="noopener noreferrer"
       >
         在 OPAC 查看原始记录
       </a>
@@ -681,6 +730,20 @@ function countOf(c) {
 </template>
 
 <style scoped>
+.book-shell {
+  --result-card-min: 320px;
+  --result-grid-gap: 12px;
+  width: 100%;
+  min-height: calc(100vh - var(--navbar-height));
+  padding: var(--space-5) var(--space-5) var(--space-8);
+  background: linear-gradient(
+    180deg,
+    var(--color-primary-light) 0,
+    var(--color-surface) 380px,
+    var(--color-bg) 900px
+  );
+}
+
 .book-page {
   width: 100%;
   max-width: var(--content-max);
@@ -693,19 +756,31 @@ function countOf(c) {
 /* 搜索首页 */
 .landing {
   max-width: none;
-  padding-top: var(--space-8);
+  padding-top: var(--space-4);
   gap: var(--space-6);
 }
 
 .landing-hero {
+  position: relative;
   width: 100%;
   max-width: 980px;
   margin: 0 auto;
-  padding: var(--space-8) var(--space-6);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, var(--color-primary-light), var(--color-surface) 62%);
-  box-shadow: var(--shadow-sm);
+  padding: var(--space-6) var(--space-6) var(--space-8);
+  border: 0;
+  background: transparent;
+  animation: hero-in 0.45s ease both;
+}
+
+.eyebrow-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--color-success);
+  box-shadow: 0 0 0 4px var(--color-success-bg);
+  vertical-align: 1px;
+  animation: dot-pulse 2.4s ease-in-out infinite;
 }
 
 .landing-head {
@@ -857,33 +932,15 @@ function countOf(c) {
   gap: 5px;
   min-height: 40px;
   padding-inline: 20px;
+  transition:
+    transform var(--transition-fast),
+    box-shadow var(--transition-fast),
+    background var(--transition-fast);
 }
 
-.landing-note {
-  margin: var(--space-3) auto 0;
-  max-width: 640px;
-  text-align: center;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 1.6;
-}
-
-.landing-keyhint {
-  margin: var(--space-2) 0 0;
-  text-align: center;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.landing-keyhint kbd {
-  display: inline-block;
-  min-width: 18px;
-  padding: 0 4px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-subtle);
-  font-family: var(--font-mono);
-  line-height: 18px;
+.landing-submit:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px var(--color-primary-ring);
 }
 
 .landing-block {
@@ -919,11 +976,13 @@ function countOf(c) {
   font-size: var(--text-sm);
   cursor: pointer;
   transition:
+    transform var(--transition-fast),
     background var(--transition-fast),
     color var(--transition-fast);
 }
 
 .bs-chip:hover {
+  transform: translateY(-1px);
   background: var(--color-primary-light);
   color: var(--color-primary-text);
 }
@@ -942,6 +1001,25 @@ function countOf(c) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+}
+
+.result-context {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result-total {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .back-link {
@@ -968,8 +1046,45 @@ function countOf(c) {
 
 .search-bar {
   display: flex;
-  gap: var(--space-3);
+  align-items: center;
+  gap: var(--space-2);
   flex-wrap: wrap;
+  padding: var(--space-2);
+  padding-left: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.search-bar:focus-within {
+  border-color: var(--color-primary-text);
+  box-shadow: 0 0 0 3px var(--color-primary-ring);
+}
+
+.search-bar .form-select {
+  border-color: var(--color-border-light);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.search-bar .form-input {
+  border-color: transparent;
+  background: transparent;
+  font-size: var(--text-base);
+}
+
+.search-bar .form-input:focus,
+.search-bar .form-select:focus {
+  box-shadow: none;
+}
+
+.search-bar .form-input:focus {
+  border-color: transparent;
 }
 
 .search-input {
@@ -977,23 +1092,82 @@ function countOf(c) {
   min-width: 200px;
 }
 
-.book-grid {
+.book-grid,
+.book-skeleton-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(var(--result-card-min), 1fr));
+  gap: var(--result-grid-gap);
+}
+
+.book-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 220px;
+  padding: var(--space-5);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.skeleton-line {
+  display: block;
+  width: 64%;
+  height: 12px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(
+    100deg,
+    var(--color-bg-subtle) 30%,
+    var(--color-surface-hover) 50%,
+    var(--color-bg-subtle) 70%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-line.wide {
+  width: 86%;
+  height: 18px;
+}
+
+.skeleton-line.medium {
+  width: 72%;
+  margin-top: auto;
+}
+
+.skeleton-line.short {
+  width: 38%;
 }
 
 .book-card {
+  position: relative;
+  overflow: hidden;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: var(--space-5);
-  transition: box-shadow var(--transition-fast);
   cursor: pointer;
+  animation: card-rise 0.36s ease both;
+  animation-delay: var(--card-delay, 0ms);
+  transition:
+    transform var(--transition-fast),
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.book-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, var(--color-primary), var(--color-primary-light));
+  opacity: 0.7;
 }
 
 .book-card:hover,
 .book-card:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--color-primary-text);
   box-shadow: var(--shadow-md);
 }
 
@@ -1011,6 +1185,57 @@ function countOf(c) {
 }
 
 /* 详情抽屉 */
+.detail-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-6);
+  border-bottom: 1px solid var(--color-border-light);
+  background: var(--color-surface);
+}
+
+.detail-title {
+  min-width: 0;
+}
+
+.detail-eyebrow {
+  margin: 0 0 var(--space-1);
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.detail-drawer-head h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.detail-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.detail-close:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
 .detail-body {
   padding: var(--space-6);
   display: flex;
@@ -1171,40 +1396,81 @@ function countOf(c) {
   border-top: 1px solid var(--color-border-light);
 }
 
-.pager {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  padding: var(--space-4) 0;
+@keyframes hero-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
-.pager-info {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px var(--color-success-bg);
+  }
+  50% {
+    box-shadow: 0 0 0 7px var(--color-success-bg);
+  }
 }
-.pager-jump {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
 }
-.pager-jump input {
-  width: 72px;
-  padding: 4px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-text);
+
+@keyframes card-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-hero,
+  .eyebrow-dot,
+  .book-card,
+  .skeleton-line {
+    animation: none;
+  }
+
+  .landing-submit,
+  .bs-chip,
+  .book-card {
+    transition: none;
+  }
+
+  .landing-submit:hover,
+  .bs-chip:hover,
+  .book-card:hover,
+  .book-card:focus-visible {
+    transform: none;
+  }
 }
 
 @media (max-width: 767px) {
-  .book-grid {
+  .book-shell {
+    padding: var(--space-4) var(--space-3) var(--space-6);
+  }
+
+  .book-grid,
+  .book-skeleton-grid {
     grid-template-columns: 1fr;
   }
   .search-bar {
     flex-direction: column;
+    align-items: stretch;
   }
   .search-bar .btn {
     width: 100%;
@@ -1214,13 +1480,13 @@ function countOf(c) {
     gap: var(--space-5);
   }
   .landing-hero {
-    padding: var(--space-6) var(--space-5);
+    padding: var(--space-5) var(--space-4) var(--space-6);
   }
 }
 
 @media (max-width: 560px) {
   .landing-hero {
-    padding: var(--space-5) var(--space-4);
+    padding: var(--space-4) var(--space-1) var(--space-5);
   }
 
   .landing-search {
@@ -1260,10 +1526,6 @@ function countOf(c) {
 
   .landing-search:not(.has-field) .landing-submit {
     width: 100%;
-  }
-
-  .landing-keyhint {
-    display: none;
   }
 }
 </style>

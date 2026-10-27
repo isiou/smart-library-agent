@@ -466,6 +466,46 @@ class TestToolContract:
         assert "可选" in code
 
 
+class TestToolKeywordFallback:
+    async def test_fallback_is_labeled_as_unmatched(self):
+        """关键词零命中时不能把最近消息伪装成命中结果。"""
+        import uuid
+        from datetime import datetime
+
+        from sqlalchemy import delete
+
+        from app.database.models import LatestNews
+        from app.database.session import async_session
+        from app.tools import latest_news as tool_module
+
+        marker = f"兜底提示测试{uuid.uuid4().hex[:8]}"
+        async with async_session() as session:
+            row = LatestNews(
+                category="latest",
+                title=marker,
+                summary="测试摘要",
+                content="测试正文",
+                source_url=f"https://library.xujc.com/{uuid.uuid4().hex[:8]}/page.htm",
+                published_at=datetime.now(),
+                status="published",
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            news_id = row.id
+
+        try:
+            output = await tool_module.search_latest_news.ainvoke(
+                {"query": f"绝不命中的关键词{uuid.uuid4().hex[:8]}"}
+            )
+        finally:
+            async with async_session() as session:
+                await session.execute(delete(LatestNews).where(LatestNews.id == news_id))
+                await session.commit()
+
+        assert "未按关键词匹配" in output
+
+
 class TestToolCitationNumbering:
     """工具必须把收集器分配的编号写回给模型的文本。
 

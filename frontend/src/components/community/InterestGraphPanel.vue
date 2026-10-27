@@ -545,13 +545,15 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <p v-if="chartError" class="chart-error" role="alert">{{ chartError }}</p>
+
     <div class="chart-grid">
       <article class="chart-card">
         <header class="chart-head">
           <h3>主题热度</h3>
           <p class="muted small">统计兴趣词中出现该主题的读者数</p>
         </header>
-        <div ref="themeEl" class="chart theme-chart"></div>
+        <div ref="themeEl" class="chart theme-chart" role="img" aria-label="兴趣主题分布图"></div>
       </article>
 
       <article class="chart-card">
@@ -559,7 +561,7 @@ onBeforeUnmount(() => {
           <h3>院系 × 主题</h3>
           <p class="muted small">格子颜色越深，表示该院系关注该主题的读者越多</p>
         </header>
-        <div ref="heatEl" class="chart heat-chart"></div>
+        <div ref="heatEl" class="chart heat-chart" role="img" aria-label="院系与主题关注热力图"></div>
       </article>
     </div>
 
@@ -592,8 +594,10 @@ onBeforeUnmount(() => {
           <button type="button" class="btn btn-secondary btn-sm" @click="resetView">重置视图</button>
         </div>
       </header>
-      <div ref="graphEl" class="chart network-chart"></div>
-      <p v-if="chartError" class="chart-error">{{ chartError }}</p>
+      <div ref="graphEl" class="chart network-chart" role="img" aria-label="读者与主题关系图"></div>
+      <p v-if="!filteredNetwork.readers.length && !filteredNetwork.themes.length" class="chart-empty">
+        当前筛选下没有可展示的读者或主题
+      </p>
     </article>
   </div>
 </template>
@@ -711,8 +715,15 @@ onBeforeUnmount(() => {
 
 .chart-error {
   margin: var(--space-3) 0 0;
-  color: var(--color-error);
+  color: var(--color-error-text);
   font-size: var(--text-sm);
+}
+
+.chart-empty {
+  padding: var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
 }
 
 @media (max-width: 900px) {

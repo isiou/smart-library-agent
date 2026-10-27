@@ -266,6 +266,10 @@ function startIndexPolling(jobId) {
       }
     } catch (e) {
       indexError.value = extractErrorMessage(e, '索引任务状态读取失败')
+      // 轮询失败（包括进程重启后的 404）不能让任务面板停在 running：
+      // indexBusy 依赖它，会把刷新、清理与重建按钮永久锁死。清空后用户可重新
+      // 「刷新状态」，仍在前台运行的任务会被重新发现。
+      indexJob.value = null
       stopIndexPolling()
     } finally {
       indexPolling = false
@@ -396,18 +400,22 @@ const bookForm = ref({
   location_id: null,
 })
 
+let booksSeq = 0
+
 async function fetchBooks(page = booksPage.value) {
+  const ticket = ++booksSeq
   booksLoading.value = true
   error.value = null
   try {
     const data = await api.listAdminBooks({ q: bookQuery.value.trim(), page, size: PAGE_SIZE })
+    if (ticket !== booksSeq) return
     books.value = data.items
     booksTotal.value = data.total
     booksPage.value = data.page
   } catch (e) {
-    error.value = extractErrorMessage(e, '图书列表加载失败')
+    if (ticket === booksSeq) error.value = extractErrorMessage(e, '图书列表加载失败')
   } finally {
-    booksLoading.value = false
+    if (ticket === booksSeq) booksLoading.value = false
   }
 }
 
@@ -539,18 +547,22 @@ const pwdError = ref('')
 const pwdSaving = ref(false)
 const notice = ref('')
 
+let usersSeq = 0
+
 async function fetchUsers(page = usersPage.value) {
+  const ticket = ++usersSeq
   usersLoading.value = true
   error.value = null
   try {
     const data = await api.listAdminUsers({ page, size: PAGE_SIZE })
+    if (ticket !== usersSeq) return
     users.value = data.items
     usersTotal.value = data.total
     usersPage.value = data.page
   } catch (e) {
-    error.value = extractErrorMessage(e, '用户列表加载失败')
+    if (ticket === usersSeq) error.value = extractErrorMessage(e, '用户列表加载失败')
   } finally {
-    usersLoading.value = false
+    if (ticket === usersSeq) usersLoading.value = false
   }
 }
 
@@ -641,18 +653,22 @@ const recordsLoading = ref(false)
 const recordsPage = ref(1)
 const recordsTotal = ref(0)
 
+let recordsSeq = 0
+
 async function fetchRecords(page = recordsPage.value) {
+  const ticket = ++recordsSeq
   recordsLoading.value = true
   error.value = null
   try {
     const data = await api.listAdminBorrowing({ page, size: PAGE_SIZE })
+    if (ticket !== recordsSeq) return
     records.value = data.items
     recordsTotal.value = data.total
     recordsPage.value = data.page
   } catch (e) {
-    error.value = extractErrorMessage(e, '借阅记录加载失败')
+    if (ticket === recordsSeq) error.value = extractErrorMessage(e, '借阅记录加载失败')
   } finally {
-    recordsLoading.value = false
+    if (ticket === recordsSeq) recordsLoading.value = false
   }
 }
 
@@ -676,6 +692,7 @@ async function returnBook(id) {
 // tab 切换
 function switchTab(key, event) {
   activeTab.value = key
+  error.value = null
   // 窄屏页签可能横向滚动；切到被折叠的页签时把它带回可视区。
   event?.currentTarget?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   if (key === 'stats' && !stats.value) fetchStats()
@@ -797,7 +814,7 @@ const recordColumns = [
     width: 110,
     fixed: 'right',
     render: (row) =>
-      row.status === 'borrowed'
+      row.status === 'borrowed' || row.status === 'overdue'
         ? actionBtn('确认归还', 'check-circle', 'btn-primary', () => returnBook(row.id))
         : h('span', { style: 'color: var(--color-text-muted); font-size: var(--text-sm)' }, '—'),
   },
@@ -812,7 +829,7 @@ onMounted(fetchStats)
       <div>
         <p class="eyebrow">管理</p>
         <h1>管理仪表盘</h1>
-        <p class="sub">查看向量状态、馆藏、用户与借阅数据</p>
+        <p class="page-subtitle">查看向量状态、馆藏、用户与借阅数据</p>
       </div>
     </header>
 
@@ -832,12 +849,15 @@ onMounted(fetchStats)
       <button class="btn btn-ghost btn-sm" @click="notice = ''">关闭</button>
     </div>
     <!-- tab 栏 -->
-    <div class="tab-bar">
+    <div class="tab-bar" role="tablist" aria-label="管理仪表盘分区">
       <button
         v-for="tab in tabs"
         :key="tab.key"
         class="tab-btn"
+        type="button"
+        role="tab"
         :class="{ active: activeTab === tab.key }"
+        :aria-selected="activeTab === tab.key"
         @click="switchTab(tab.key, $event)"
       >
         {{ tab.label }}
@@ -1376,18 +1396,6 @@ onMounted(fetchStats)
 </template>
 
 <style scoped>
-.page-head h1 {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
-}
-
-.eyebrow {
-  margin: 0 0 var(--space-1);
-  color: var(--color-primary-text);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
 .sub {
   margin: 0;
   color: var(--color-text-muted);
@@ -1461,7 +1469,7 @@ onMounted(fetchStats)
   padding: var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-warning-bg);
-  color: var(--color-warning-text, var(--color-warning));
+  color: var(--color-warning-text);
   font-size: var(--text-sm);
   line-height: 1.6;
 }

@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "format": "prettier --write \"src/**/*.{js,vue,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{js,vue,css,json}\"",
-    "verify": "node scripts/verify_template_bindings.mjs && node scripts/verify_admin_entry_placement.mjs && node scripts/verify_components_render.mjs && node scripts/verify_graph_styles.mjs && node scripts/verify_graph_model.mjs && node scripts/verify_graph_render.mjs && node scripts/verify_book_search_query.mjs && node scripts/verify_sse.mjs && node scripts/verify_async_guard.mjs && node scripts/verify_borrowing_status.mjs"
+    "verify": "node scripts/verify_template_bindings.mjs && node scripts/verify_admin_entry_placement.mjs && node scripts/verify_components_render.mjs && node scripts/verify_graph_styles.mjs && node scripts/verify_graph_model.mjs && node scripts/verify_graph_render.mjs && node scripts/verify_book_search_query.mjs && node scripts/verify_sse.mjs && node scripts/verify_async_guard.mjs && node scripts/verify_borrowing_status.mjs && node scripts/verify_ui_contracts.mjs"
   },
   "dependencies": {
     "@antv/g6": "^5.1.1",

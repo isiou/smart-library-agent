@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.datetimes import LocalDatetimeOptional
 from app.services.activity_service import KINDS, STATUSES
 from app.utils.datetimes import normalize_local_naive
 
@@ -138,8 +139,8 @@ class ActivityOut(BaseModel):
     title: str
     summary: str | None = None
     content: str | None = None
-    start_at: datetime | None = None
-    end_at: datetime | None = None
+    start_at: LocalDatetimeOptional = None
+    end_at: LocalDatetimeOptional = None
     all_day: bool | None = None
     location: str | None = None
     organizer: str | None = None
@@ -151,14 +152,14 @@ class ActivityOut(BaseModel):
     status: str = "published"
     # AI 整理状态
     refine_status: str | None = None
-    refined_at: datetime | None = None
+    refined_at: LocalDatetimeOptional = None
     refine_provider: str | None = None
     refine_notes: str | None = None
     field_evidence: dict | None = None
     field_verified: dict | None = None
     field_confidence: dict | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
+    created_at: LocalDatetimeOptional = None
+    updated_at: LocalDatetimeOptional = None
 
     model_config = {"from_attributes": True}
 

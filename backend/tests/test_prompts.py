@@ -153,7 +153,7 @@ class TestToolDescriptions:
                 assert "边界：" in doc or "返回：" in doc, f"{path.name}:{node.name} 缺少边界或返回"
                 assert "**" not in doc and "``" not in doc, f"{path.name}:{node.name} 含 Markdown 装饰"
                 checked += 1
-        assert checked == 17, f"工具数量变了：{checked}（同步 registry / 速查表 / toolMeta）"
+        assert checked == 18, f"工具数量变了：{checked}（同步 registry / 速查表 / toolMeta）"
 
 
 class TestMarkersAndPersona:

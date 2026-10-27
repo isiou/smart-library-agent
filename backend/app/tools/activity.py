@@ -10,12 +10,13 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 
 from langchain_core.tools import tool
 
 from app.database.session import async_session
 from app.services import activity_service as svc
+from app.utils.datetimes import now_local_naive
 
 
 logger = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ async def list_activities(when: str = "upcoming", keyword: str = "", limit: int 
         suffix = f"（关键词「{keyword}」）" if keyword else ""
         return f"目前没有{scope}的活动{suffix}。可以到「活动中心」页面查看完整列表。"
 
-    now = datetime.now(UTC)
+    now = now_local_naive()
     header = {
         "upcoming": "即将开始的活动",
         "ongoing": "正在进行中的活动",

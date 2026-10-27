@@ -29,6 +29,7 @@ import { storeToRefs } from 'pinia'
 import { extractErrorMessage } from '../api/client'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
+import { beijingDateKey } from '../utils/format'
 import MessageList from '../components/chat/MessageList.vue'
 import ChatInput from '../components/chat/ChatInput.vue'
 import PersonaLifecycleBar from '../components/chat/PersonaLifecycleBar.vue'
@@ -48,6 +49,7 @@ const {
   streamSteps,
   toolCalls,
   ragSources,
+  streamCards,
   sessions,
   sessionsLoading,
   sessionsError,
@@ -72,6 +74,12 @@ const deletingSessionId = ref(null)
 const deletingSessionTitle = ref('')
 const showClearAllConfirm = ref(false)
 const personaInfo = ref(null)
+let desktopMedia = null
+
+/** 跨断点时纠正侧栏形态：窄屏的覆盖式抽屉不能在旋转后盖住对话。 */
+function syncSideOpen(event) {
+  sideOpen.value = event.matches
+}
 
 const currentTitle = computed(() => {
   if (!currentSessionId.value) return '智能问答'
@@ -95,17 +103,16 @@ const groupedSessions = computed(() => {
 
 function daysAgo(iso) {
   if (!iso) return 0
-  const then = new Date(iso)
-  if (Number.isNaN(then.getTime())) return 0
-  const startOfToday = new Date()
-  startOfToday.setHours(0, 0, 0, 0)
-  const startOfThen = new Date(then)
-  startOfThen.setHours(0, 0, 0, 0)
-  // 必须比较「当天 0 点」而不是用当前时刻减时间戳：后者会把昨天下午算成 0 天。
-  return Math.round((startOfToday - startOfThen) / 86400000)
+  const today = beijingDateKey(new Date())
+  const then = beijingDateKey(iso)
+  if (!then) return 0
+  const [ty, tm, td] = today.split('-').map(Number)
+  const [ny, nm, nd] = then.split('-').map(Number)
+  // 用 UTC 零点做日期差，避免浏览器本地时区或夏令时影响分组。
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(ny, nm - 1, nd)) / 86400000)
 }
 
-onMounted(async () => {
+function showAdminDenied() {
   // 路由守卫把非管理员从管理页弹回时留下的提示：读一次即清。
   try {
     if (sessionStorage.getItem('admin_denied_notice')) {
@@ -116,6 +123,11 @@ onMounted(async () => {
   } catch {
     // sessionStorage 不可用（隐私模式等）时静默跳过
   }
+}
+
+onMounted(async () => {
+  showAdminDenied()
+  window.addEventListener('admin-denied', showAdminDenied)
   try {
     await store.loadSessions()
   } catch {
@@ -123,11 +135,17 @@ onMounted(async () => {
   }
   document.addEventListener('mousedown', onDocumentMousedown)
   document.addEventListener('keydown', onDocumentKeydown)
+  if (typeof window.matchMedia === 'function') {
+    desktopMedia = window.matchMedia('(min-width: 1024px)')
+    desktopMedia.addEventListener('change', syncSideOpen)
+  }
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', onDocumentMousedown)
   document.removeEventListener('keydown', onDocumentKeydown)
+  window.removeEventListener('admin-denied', showAdminDenied)
+  desktopMedia?.removeEventListener('change', syncSideOpen)
 })
 
 /** 点击浮层之外即关闭设置。 */
@@ -170,8 +188,8 @@ watch(useReaderProfile, (value) => {
   localStorage.setItem('chat_reader_profile', value ? 'true' : 'false')
 })
 
-// 登录/登出后重置本地状态并重新拉取新身份的会话。只清本地：这里曾调用删库的
-// deleteAllSessions()，于是每次登录都把该账号的全部历史删掉一次。
+// 登录/登出后重置本地状态并重新拉取新身份的会话。只清本地：绝不能调用删库的
+// deleteAllSessions()，否则每次登录都会把该账号的全部历史删掉一次。
 // 监听账号 id 而不只是布尔值：同一标签页里从 A 换成 B 时 isAuthenticated 不会变化。
 watch(
   () => `${authStore.isAuthenticated}:${authStore.user?.id || authStore.user?.username || ''}`,
@@ -434,6 +452,7 @@ async function handleClearAllConfirm() {
         :stream-steps="streamSteps"
         :tool-calls="toolCalls"
         :rag-sources="ragSources"
+        :stream-cards="streamCards"
         :persona-info="personaInfo"
         @send="handleSend"
       />
@@ -653,7 +672,14 @@ async function handleClearAllConfirm() {
 
 .row-del:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
+}
+
+/* 触屏没有 hover，删除入口必须常显，否则用户根本不知道会话可以删。 */
+@media (hover: none) {
+  .session-row .row-del {
+    display: inline-flex;
+  }
 }
 
 .side-status {

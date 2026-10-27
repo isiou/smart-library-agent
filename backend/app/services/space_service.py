@@ -491,10 +491,13 @@ def build_space_insights(
         # 相对于最忙的那一小时，而不是占全天的固定比例 —— 固定比例为什么会让整条
         # 洞察静默消失，见 PEAK_HOUR_RATIO 的注释。
         peaks = [h for h in gate_by_hour if h["count"] >= busiest["count"] * PEAK_HOUR_RATIO]
+        # 展示时按小时升序，但证据仍按热度降序；区间必须取最小/最大小时，
+        # 不能按计数排序后取首尾 —— 多峰时会把 12/17/18 写成「13–19」甚至倒序。
         peaks.sort(key=lambda h: h["count"], reverse=True)
+        peak_hours = sorted(int(h["hour"]) for h in peaks)
         quiet = [h for h in gate_by_hour if h["count"] <= busiest["count"] * QUIET_HOUR_RATIO]
         if peaks:
-            span = f"{peaks[-1]['hour']}:00–{int(peaks[0]['hour']) + 1}:00"
+            span = f"{peak_hours[0]:02d}:00–{peak_hours[-1] + 1:02d}:00"
             drafts.append(
                 SpaceInsightDraft(
                     kind="peak_hours",
@@ -536,7 +539,7 @@ def build_space_insights(
                     detail=(
                         "各区域预约量："
                         + "、".join(f"{a['area']}区 {a['count']:,}" for a in seat_by_area)
-                        + f"。{coldest['area']}区的量级说明它大概率**不是自习座位区**"
+                        + f"。{coldest['area']}区的量级说明它大概率不是自习座位区"
                         "（可能是服务台、展区或非预约区域），因此不应按「冷门区域」去改造。"
                         f"真正需要关注的是{hottest['area']}区与其他自习区的落差。"
                     ),
@@ -683,7 +686,7 @@ def build_space_insights(
                 )
                 + (
                     f"其中 {repeats:,} 人（{share:.0%}）登记了不止一次，"
-                    "说明相当一部分人是**连续多个学期**备考 —— 他们要的是能长期固定的座位，"
+                    "说明相当一部分人是连续多个学期备考 —— 他们要的是能长期固定的座位，"
                     "而现有座位是 3 小时时段制，每 3 小时要重新抢一次。"
                     "建议在备考高峰学期划出固定的备考专区，用学期制而非时段制分配。"
                 )

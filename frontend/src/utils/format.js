@@ -14,7 +14,8 @@
  * `{ style: 'long' }` 显式选择 ——
  * 默认值只保留一种，避免同一个日期在列表与详情里长得不一样。
  *
- * 输入约定：后端返回 ISO 8601 字符串（`2026-03-05T14:30:00`）。
+ * 输入约定：后端返回带 `+08:00` 的 ISO 8601 字符串；无时区值按北京时间墙钟处理。
+ * 所有展示固定使用 Asia/Shanghai，不跟随访问者浏览器的本地时区。
  */
 
 const EMPTY = '—'
@@ -40,13 +41,54 @@ function pad2(value) {
   return String(value).padStart(2, '0')
 }
 
-/** 浏览器本地时区的 YYYY-MM-DD，用于带时区的时间（UTC / +08:00）。 */
-function localDateString(date) {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+const BEIJING_TIME_ZONE = 'Asia/Shanghai'
+const beijingParts = new Intl.DateTimeFormat('en-CA', {
+  timeZone: BEIJING_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+function beijingPartsOf(date) {
+  return Object.fromEntries(beijingParts.formatToParts(date).map((part) => [part.type, part.value]))
 }
 
-function localDateTimeString(date) {
-  return `${localDateString(date)} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+/** 北京时间的 YYYY-MM-DD；带时区的时间按 Asia/Shanghai 换算。 */
+export function beijingDateKey(value) {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return ''
+    const parts = beijingPartsOf(value)
+    return `${parts.year}-${parts.month}-${parts.day}`
+  }
+  const text = textOf(value)
+  if (!text) return ''
+  // 无时区的日期时间按后端约定就是北京时间墙钟，直接取日期段。
+  if (!AWARE_SUFFIX.test(text)) {
+    if (ISO_DATE_ONLY.test(text)) return text
+    const match = text.match(ISO_DATE)
+    if (match) return match[0]
+  }
+  const date = toDate(text)
+  if (!date) return ''
+  const parts = beijingPartsOf(date)
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
+
+function beijingDateTimeString(date) {
+  const parts = beijingPartsOf(date)
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`
+}
+
+function parseAsBeijing(value) {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+  const text = String(value).trim()
+  if (AWARE_SUFFIX.test(text)) return toDate(text)
+  let normalized = text.includes('T') ? text : text.replace(' ', 'T')
+  if (!normalized.includes('T')) normalized += 'T00:00:00'
+  return toDate(`${normalized}+08:00`)
 }
 
 /**
@@ -64,29 +106,29 @@ export function formatDate(value, options = {}) {
   const text = textOf(value)
   if (!text) return empty
 
-  const aware = AWARE_SUFFIX.test(text)
   if (style === 'iso') {
     if (ISO_DATE_ONLY.test(text)) {
       return toDate(`${text}T00:00:00`) ? text : empty
     }
-    // 无时区的日期时间按后端约定的墙钟显示；带时区的必须换算成本地日期。
-    if (!aware) {
+    // 无时区的日期时间按后端约定的北京时间墙钟显示；带时区的按 Asia/Shanghai 换算。
+    if (!AWARE_SUFFIX.test(text)) {
       const match = text.match(ISO_DATE)
       if (match) return match[0]
     }
   }
 
-  const date = toDate(text)
+  const date = parseAsBeijing(text)
   if (!date) return empty
-  if (style === 'iso') return localDateString(date)
+  if (style === 'iso') return beijingDateKey(date)
   if (style === 'long') {
     return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: BEIJING_TIME_ZONE,
       year: 'numeric',
       month: 'long',
       day: 'numeric',
     }).format(date)
   }
-  return date.toLocaleDateString('zh-CN')
+  return new Intl.DateTimeFormat('zh-CN', { timeZone: BEIJING_TIME_ZONE }).format(date)
 }
 
 /**
@@ -101,11 +143,11 @@ export function formatDateTime(value) {
 
   if (!AWARE_SUFFIX.test(text)) {
     const match = text.match(ISO_MINUTE)
-    if (match && toDate(text)) return match[0].replace('T', ' ')
+    if (match && parseAsBeijing(text)) return match[0].replace('T', ' ')
   }
 
-  const date = toDate(text)
-  return date ? localDateTimeString(date) : EMPTY
+  const date = parseAsBeijing(text)
+  return date ? beijingDateTimeString(date) : EMPTY
 }
 
 /**

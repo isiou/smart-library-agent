@@ -452,7 +452,7 @@ class TestActivityTimeBoundary:
         body = _mk(client, admin, cleanup, start_at="2026-10-21T09:00:00")
         assert body["start_at"].startswith("2026-10-21T09:00:00")
         assert body["start_at"].endswith("+08:00")
-        assert body["created_at"].endswith(("Z", "+00:00"))
+        assert body["created_at"].endswith("+08:00")
 
     def test_update_can_clear_times(self, client, admin, cleanup):
         body = _mk(

@@ -12,9 +12,9 @@ import client from './client'
 /**
  * 读取馆藏分析报告。
  *
- * 默认 不 触发重新分析：分析会写库，而且要在整张 books 表上做聚合。
- * 旧版默认 refresh:true，于是每次打开页面都会隐式跑一次全量分析并长时间持锁，
- * 把登录等无关请求也一起拖死（database is locked）。
+ * 默认不触发重算：一次全量分析要写库，并在 books 表上做聚合；长时间持锁会把
+ * 登录等无关请求一起拖死（database is locked）。不能因为「打开了页面」就隐式执行。
+ * 回归绊线：默认 `refresh:true` 会让每次打开页面都跑一次全量分析。
  * 「重新分析」按钮走 refreshCollection()。
  */
 export async function getCollectionReport(params = {}) {

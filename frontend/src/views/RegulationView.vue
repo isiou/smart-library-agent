@@ -17,6 +17,7 @@ import ModalShell from '../components/common/ModalShell.vue'
 import PagerBar from '../components/common/PagerBar.vue'
 import { categoryLabel } from '../utils/displayLabels'
 import { isImeEnter } from '../utils/keyboard'
+import { safeExternalUrl } from '../utils/url'
 
 const PAGE_SIZE = 20
 const authStore = useAuthStore()
@@ -221,7 +222,7 @@ async function handleReindexOne(reg) {
       <div>
         <p class="eyebrow">读者服务</p>
         <h1>规章制度</h1>
-        <p class="sub">汇集借阅规则、行为规范与服务指南</p>
+        <p class="page-subtitle">汇集借阅规则、行为规范与服务指南</p>
       </div>
     </header>
 
@@ -321,6 +322,16 @@ async function handleReindexOne(reg) {
         {{ categoryLabel(selectedReg.category) }}
       </span>
       <div class="reg-content">{{ selectedReg.content }}</div>
+      <a
+        v-if="safeExternalUrl(selectedReg.source_url)"
+        class="reg-source-link"
+        :href="safeExternalUrl(selectedReg.source_url)"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <AppIcon name="external-link" :size="13" />
+        查看官网原文
+      </a>
       <template #footer>
         <span v-if="selectedReg.effective_date" class="reg-effective">
           生效日期：{{ selectedReg.effective_date }}
@@ -357,22 +368,6 @@ async function handleReindexOne(reg) {
 </template>
 
 <style scoped>
-.page-head h1 {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
-}
-.eyebrow {
-  margin: 0 0 var(--space-1);
-  color: var(--color-primary-text);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-.sub {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
 .regulation-page {
   width: 100%;
   max-width: var(--content-max);
@@ -498,6 +493,20 @@ async function handleReindexOne(reg) {
   white-space: pre-wrap;
   margin: var(--space-4) 0;
   color: var(--color-text);
+}
+
+.reg-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: var(--space-3);
+  color: var(--color-primary-text);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.reg-source-link:hover {
+  text-decoration: underline;
 }
 
 .reg-category {

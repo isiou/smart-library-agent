@@ -40,6 +40,7 @@ shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
 os.makedirs(_TEST_DATA_DIR, exist_ok=True)
 
 # 必须在任何地方 import app.config 之前设置，使测试不需要 DeepSeek key 也能 import 应用。
+os.environ["ONLINE_DATA_MODE"] = "off"
 os.environ.setdefault("LLM_PROVIDER", "ollama")
 os.environ.setdefault("SEARCH_PROVIDER", "none")
 # Fetch 没有 SEARCH_PROVIDER 门控：本机 .env 有 DEEPSEEK_API_KEY 时，
@@ -51,6 +52,7 @@ os.environ.setdefault("REFINE_PROVIDER", "ollama")
 # 测试进程不发起任何官网抓取。
 os.environ.setdefault("LATEST_NEWS_SYNC_ENABLED", "0")
 os.environ["CATALOG_HIGHLIGHTS_SYNC_ENABLED"] = "0"
+os.environ["OFFICIAL_CONTENT_SYNC_ENABLED"] = "0"
 # 图书工具默认走本地库。开发者的 backend/.env 可能为了联调设成 online；测试若跟着它
 # 走就会去请求真实 OPAC，既慢又不稳定。在线分支由用例显式 monkeypatch。
 os.environ["BOOK_DATA_SOURCE"] = "db"

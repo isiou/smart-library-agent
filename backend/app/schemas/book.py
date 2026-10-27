@@ -1,8 +1,8 @@
 """馆藏检索的响应模型：书目、架位、分页结果与分类统计。"""
 
-from datetime import datetime
-
 from pydantic import BaseModel
+
+from app.schemas.datetimes import LocalDatetimeOptional
 
 
 class LocationResponse(BaseModel):
@@ -31,7 +31,7 @@ class BookResponse(BaseModel):
     # 无 Location 行时，由 call_no 合成的架位描述（见 routers/books.py）。
     shelf_address: str | None = None
     location: LocationResponse | None = None
-    created_at: datetime | None = None
+    created_at: LocalDatetimeOptional = None
 
     model_config = {"from_attributes": True}
 

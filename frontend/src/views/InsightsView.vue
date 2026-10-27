@@ -199,7 +199,7 @@ onMounted(load)
       <div class="head-copy">
         <p class="eyebrow">馆藏数据 · 运营分析</p>
         <h1>馆藏分析</h1>
-        <p class="sub">汇集采购、闲置、编目与借阅数据</p>
+        <p class="page-subtitle">汇集采购、闲置、编目与借阅数据</p>
       </div>
       <button
         class="btn"
@@ -241,14 +241,13 @@ onMounted(load)
       </p>
 
       <div class="list-toolbar">
-        <div class="segmented" role="tablist" aria-label="分析类别">
+        <div class="segmented" role="group" aria-label="分析类别">
           <button
             v-for="tab in kindTabs"
             :key="tab.key"
             type="button"
-            role="tab"
             :class="{ active: activeKind === tab.key }"
-            :aria-selected="activeKind === tab.key"
+            :aria-pressed="activeKind === tab.key"
             :title="tab.hint || '显示全部类别'"
             @click="activeKind = tab.key"
           >
@@ -540,25 +539,6 @@ onMounted(load)
   min-width: 0;
 }
 
-.eyebrow {
-  margin: 0 0 var(--space-1);
-  color: var(--color-primary-text);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
-.page-head h1 {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
-}
-
-.sub {
-  margin: 0;
-  max-width: 62ch;
-  color: var(--color-text-muted);
-  line-height: 1.7;
-}
-
 .overview-note {
   display: flex;
   align-items: center;
@@ -713,12 +693,12 @@ onMounted(load)
 }
 
 .ratio-high {
-  color: var(--color-error);
+  color: var(--color-error-text);
   background: var(--color-error-bg);
 }
 
 .ratio-medium {
-  color: var(--color-warning);
+  color: var(--color-warning-text);
   background: var(--color-warning-bg);
 }
 

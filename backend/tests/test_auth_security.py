@@ -50,6 +50,17 @@ class TestLoginProtection:
         assert calls and calls[0][1] == auth._DUMMY_PASSWORD_HASH
 
 
+class TestOptionalAuth:
+    def test_missing_credentials_still_means_guest(self, client):
+        response = client.get("/api/v1/regulations/search")
+        assert response.status_code == 200
+
+    @pytest.mark.parametrize("header", ["Basic abc", "Token abc", "Bearer not-a-jwt"])
+    def test_present_but_invalid_credentials_are_rejected(self, client, header):
+        response = client.get("/api/v1/regulations/search", headers={"Authorization": header})
+        assert response.status_code == 401
+
+
 class TestSecretKeyValidation:
     @pytest.mark.parametrize("key", sorted(_COMPROMISED_SECRET_KEYS))
     def test_known_committed_keys_are_rejected(self, key):

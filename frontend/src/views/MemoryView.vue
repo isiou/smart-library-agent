@@ -13,15 +13,17 @@
  * 开放数据里的读者标识是匿名占位值，无法与登录用户关联，所以页面里不出现
  * 「你常去的座位区」这类需要关联的结论。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { extractErrorMessage } from '../api/client'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import * as memoryApi from '../api/memory'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
+import { useAuthStore } from '../stores/auth'
 import { categoryLabel } from '../utils/displayLabels'
 import { barPercent, formatDate } from '../utils/format'
 
+const auth = useAuthStore()
 const profile = ref(null)
 const { loading, error, run } = useAsyncGuard('无法读取长期记忆')
 const actionError = ref('')
@@ -44,10 +46,8 @@ const tags = computed(() =>
 
 const maxWeight = computed(() => Math.max(1, ...tags.value.map((t) => t.weight || 0)))
 
-/** 没有任何可清除的内容时，不展示危险操作面板，也不邀请重建空数据。 */
-const hasMemory = computed(
-  () => tags.value.length > 0 || recommendations.value.length > 0 || (profile.value?.memory_count || 0) > 0,
-)
+/** 没有任何可清除的标签或记忆条目时，不展示危险操作面板。推荐记录有自己的清除入口。 */
+const hasMemory = computed(() => tags.value.length > 0 || (profile.value?.memory_count || 0) > 0)
 
 const canRebuild = computed(() => (profile.value?.borrowing_categories?.length || 0) > 0)
 
@@ -157,7 +157,23 @@ async function confirmReset() {
   }
 }
 
-onMounted(load)
+// 另一标签页换号后 auth store 会同步；旧账号的画像与推荐不能继续留在屏幕上。
+watch(
+  () => auth.user?.id || auth.user?.username || '',
+  () => {
+    profile.value = null
+    actionError.value = ''
+    actionNote.value = ''
+    busy.value = false
+    showResetConfirm.value = false
+    showClearRecommendationsConfirm.value = false
+    if (auth.isAuthenticated) load()
+  },
+)
+
+onMounted(() => {
+  if (auth.isAuthenticated) load()
+})
 </script>
 
 <template>
@@ -166,7 +182,7 @@ onMounted(load)
       <div class="head-copy">
         <p class="eyebrow">个人数据</p>
         <h1>长期记忆</h1>
-        <p class="subtitle">汇集偏好标签、阅读特征与推荐反馈</p>
+        <p class="page-subtitle">汇集偏好标签、阅读特征与推荐反馈</p>
       </div>
       <button
         class="btn rebuild-btn"
@@ -398,23 +414,9 @@ onMounted(load)
   min-width: 0;
 }
 
-.eyebrow {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--color-primary-text);
-}
-
 .memory-head h1 {
   margin: 0 0 var(--space-1);
   font-size: var(--text-xl);
-}
-
-.subtitle {
-  margin: 0;
-  max-width: 62ch;
-  color: var(--color-text-muted);
-  line-height: 1.7;
 }
 
 .rebuild-btn {

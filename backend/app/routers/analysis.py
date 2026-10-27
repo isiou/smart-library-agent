@@ -26,6 +26,7 @@ from app.services import reader_profile_service as rps
 from app.services import space_service as space
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, require_admin
+from app.utils.datetimes import as_local_iso
 
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ async def get_space_analysis(
         provider=cached.provider or "",
         cached=True,
         stale=False,
-        generated_at=cached.created_at.isoformat() if cached.created_at else "",
+        generated_at=as_local_iso(cached.created_at) or "",
     )
 
 
@@ -116,7 +117,7 @@ async def get_reader_analysis(
         provider=cached.provider or "",
         cached=True,
         stale=False,
-        generated_at=cached.created_at.isoformat() if cached.created_at else "",
+        generated_at=as_local_iso(cached.created_at) or "",
     )
 
 

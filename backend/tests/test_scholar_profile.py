@@ -57,6 +57,11 @@ class TestParsePapers:
         assert parse_papers("") == []
         assert parse_papers(None) == []
 
+    def test_truncation_notice_is_not_a_paper(self):
+        """导入侧超过 200 篇时追加的提示行不能变成一条伪论文。"""
+        papers = parse_papers("题名一 | Plos One | 2011\n…（另有 37 篇未列出）")
+        assert [p["title"] for p in papers] == ["题名一"]
+
     def test_no_papers_lost_on_messy_input(self):
         """格式混乱时，只要行里有内容就不能整行丢掉。"""
         raw = "题名一 | A | 2011\n只有题名\n| 空题名 | 2011\n题名四｜B｜2012"

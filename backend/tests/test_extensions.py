@@ -303,7 +303,7 @@ class TestGraph:
 
     def test_peer_edges_respect_degree_cap(self):
         """同好边必须限流：读者两两相似时不能退化成完全图。"""
-        profiles = [_profile(i, vector=[1.0, 0.0]) for i in range(1, 9)]
+        profiles = [_profile(i, tags=["共同兴趣"], vector=[1.0, 0.0]) for i in range(1, 9)]
         graph = igs.build_graph(profiles, [])
         peer = [e for e in graph["edges"] if e["kind"] == "peer"]
         assert peer, "完全相同的画像至少应保留一条同好边"

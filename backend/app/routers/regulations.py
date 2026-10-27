@@ -102,7 +102,7 @@ async def create_regulation(
             category=body.category or "general",
             source="manual",
             collection_name="regulations",
-            chunked=True,
+            chunked=False,
         )
     except Exception as e:
         logger.warning("Failed to vectorize regulation %s: %s", regulation.id, e)
@@ -134,11 +134,16 @@ async def update_regulation(
         regulation.content = body.content
     if body.category is not None:
         regulation.category = body.category
-    if body.effective_date is not None:
+    if "effective_date" in body.model_fields_set:
         regulation.effective_date = body.effective_date
 
     await session.commit()
     await session.refresh(regulation)
+
+    # 只改生效日期等元数据时不要重建向量：嵌入是外部调用，失败会把一次纯元数据
+    # 更新变成 500，也会让离线环境无法编辑日期。正文、题名与分类才影响检索文本。
+    if not (body.model_fields_set & {"title", "content", "category"}):
+        return RegulationResponse.model_validate(regulation)
 
     # 重建向量。先嵌入再删除是关键：回归绊线 —— 先删旧向量再嵌入并吞掉嵌入失败时，
     # 更新失败仍返回 200 且 is_vectorized=true，而该规章一个向量都没有，
@@ -152,7 +157,7 @@ async def update_regulation(
             category=regulation.category or "general",
             source="manual",
             collection_name="regulations",
-            chunked=True,
+            chunked=False,
         )
     except Exception as e:
         regulation.is_vectorized = False
@@ -230,7 +235,7 @@ async def reindex_regulation(
             category=reg.category or "general",
             source="manual",
             collection_name="regulations",
-            chunked=True,
+            chunked=False,
         )
     except Exception as e:
         reg.is_vectorized = False
@@ -278,7 +283,7 @@ async def reindex_regulations(
                 category=reg.category or "general",
                 source="manual",
                 collection_name="regulations",
-                chunked=True,
+                chunked=False,
             )
             reg.is_vectorized = written > 0
             if written:

@@ -69,31 +69,82 @@ function toolSummary(call) {
   if (typeof call.summary === 'string' && call.summary) return call.summary
   return '已完成'
 }
+
+function measuredHeight(el) {
+  return `${el.getBoundingClientRect().height || el.scrollHeight}px`
+}
+
+// 用高度过渡代替 v-if 的瞬间增删：展开时从 0 长到内容高度，收起时反向收回。
+function onBodyEnter(el) {
+  const height = measuredHeight(el)
+  el.style.height = '0px'
+  el.style.opacity = '0'
+  el.style.overflow = 'hidden'
+  requestAnimationFrame(() => {
+    el.style.height = height
+    el.style.opacity = '1'
+  })
+}
+
+function onBodyAfterEnter(el) {
+  el.style.height = ''
+  el.style.opacity = ''
+  el.style.overflow = ''
+}
+
+function onBodyLeave(el) {
+  el.style.height = measuredHeight(el)
+  el.style.opacity = '1'
+  el.style.overflow = 'hidden'
+  requestAnimationFrame(() => {
+    el.style.height = '0px'
+    el.style.opacity = '0'
+  })
+}
+
+function onBodyAfterLeave(el) {
+  el.style.height = ''
+  el.style.opacity = ''
+  el.style.overflow = ''
+}
 </script>
 
 <template>
   <div v-if="steps.length" class="process" :class="{ active }">
     <button class="process-head" type="button" :aria-expanded="open" @click="toggle">
-      <span class="process-icon" :class="{ spin: active }">
+      <span class="process-icon">
         <AppIcon :name="active ? 'loader' : 'target'" :size="14" />
       </span>
       <span class="process-label">{{ label }}</span>
       <span class="process-caret" :class="{ open }" aria-hidden="true">›</span>
     </button>
 
-    <ol v-if="open" ref="scrollRef" class="process-body" @scroll="onScroll">
-      <li v-for="(step, i) in steps" :key="i" class="process-step">
-        <span class="process-dot" :class="{ tool: step.type === 'tool' }">
-          <AppIcon v-if="step.type === 'tool'" :name="toolMeta(step.call.tool).icon" :size="12" />
-          <span v-else class="process-dot-inner" aria-hidden="true"></span>
-        </span>
-        <p v-if="step.type === 'reasoning'" class="process-reasoning">{{ step.text }}</p>
-        <div v-else class="process-tool">
-          <span class="process-tool-label">{{ toolMeta(step.call.tool).label }}</span>
-          <span class="process-tool-summary">{{ toolSummary(step.call) }}</span>
-        </div>
-      </li>
-    </ol>
+    <Transition
+      name="process-drop"
+      @enter="onBodyEnter"
+      @after-enter="onBodyAfterEnter"
+      @leave="onBodyLeave"
+      @after-leave="onBodyAfterLeave"
+    >
+      <ol v-if="open" ref="scrollRef" class="process-body" @scroll="onScroll">
+        <li
+          v-for="(step, i) in steps"
+          :key="i"
+          class="process-step"
+          :class="{ failed: step.type === 'tool' && step.call?.status === 'failed' }"
+        >
+          <span class="process-dot" :class="{ tool: step.type === 'tool' }">
+            <AppIcon v-if="step.type === 'tool'" :name="toolMeta(step.call.tool).icon" :size="12" />
+            <span v-else class="process-dot-inner" aria-hidden="true"></span>
+          </span>
+          <p v-if="step.type === 'reasoning'" class="process-reasoning">{{ step.text }}</p>
+          <div v-else class="process-tool">
+            <span class="process-tool-label">{{ toolMeta(step.call.tool).label }}</span>
+            <span class="process-tool-summary">{{ toolSummary(step.call) }}</span>
+          </div>
+        </li>
+      </ol>
+    </Transition>
   </div>
 </template>
 
@@ -143,16 +194,6 @@ function toolSummary(call) {
   flex-shrink: 0;
 }
 
-.process-icon.spin {
-  animation: process-spin 0.9s linear infinite;
-}
-
-@keyframes process-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .process-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -172,6 +213,13 @@ function toolSummary(call) {
 }
 
 /* 展开体：一条竖线 + 每个步骤一个标记。 */
+.process-drop-enter-active,
+.process-drop-leave-active {
+  transition:
+    height 200ms ease,
+    opacity 160ms ease;
+}
+
 .process-body {
   list-style: none;
   margin: 0;
@@ -255,9 +303,21 @@ function toolSummary(call) {
   white-space: nowrap;
 }
 
+/* 没有被补足的失败步骤仍然要显示；只把动作名与图标染成错误色，摘要保持弱化。 */
+.process-step.failed .process-tool-label {
+  color: var(--color-error-text);
+}
+
+.process-step.failed .process-dot.tool {
+  background: var(--color-error-bg);
+  color: var(--color-error-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .process-icon.spin {
-    animation: none;
+  .process-caret,
+  .process-drop-enter-active,
+  .process-drop-leave-active {
+    transition: none;
   }
 }
 </style>

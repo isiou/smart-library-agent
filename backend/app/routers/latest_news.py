@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -22,6 +21,7 @@ from app.schemas.latest_news import (
 from app.services import latest_news_service as svc
 from app.utils import rate_limit
 from app.utils.auth import get_optional_user, is_admin, require_admin
+from app.utils.datetimes import now_local_naive
 
 
 router = APIRouter(prefix="/api/v1/latest-news", tags=["latest-news"])
@@ -139,11 +139,11 @@ async def update_news(
         if duplicate is not None:
             raise HTTPException(status_code=409, detail="该官网文章已存在")
     if values.get("status") == "published":
-        item.reviewed_at = datetime.now()
+        item.reviewed_at = now_local_naive()
         item.review_reason = "管理员审核发布"
     for key, value in values.items():
         setattr(item, key, value)
-    item.updated_at = datetime.now()
+    item.updated_at = now_local_naive()
     await session.commit()
     await session.refresh(item)
     return LatestNewsOut.model_validate(item)

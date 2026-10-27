@@ -1,9 +1,8 @@
 """管理端书目、用户与借阅的请求/响应模型（含口令字节上限校验）。"""
 
-from datetime import datetime
-
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.datetimes import LocalDatetimeOptional
 from app.utils.auth import MAX_PASSWORD_BYTES
 
 
@@ -104,8 +103,8 @@ class BookAdminResponse(BaseModel):
     category: str | None = None
     status: str
     location_id: int | None = None
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
+    created_at: LocalDatetimeOptional = None
+    updated_at: LocalDatetimeOptional = None
 
     model_config = {"from_attributes": True}
 
@@ -149,7 +148,7 @@ class UserAdminResponse(BaseModel):
     department: str | None = None
     major: str | None = None
     grade: str | None = None
-    created_at: datetime | None = None
+    created_at: LocalDatetimeOptional = None
 
     model_config = {"from_attributes": True}
 
@@ -172,9 +171,9 @@ class BorrowingAdminResponse(BaseModel):
     id: int
     user_name: str | None = None
     book_title: str
-    borrowed_at: datetime | None = None
+    borrowed_at: LocalDatetimeOptional = None
     due_date: str
-    returned_at: datetime | None = None
+    returned_at: LocalDatetimeOptional = None
     status: str
 
     model_config = {"from_attributes": True}

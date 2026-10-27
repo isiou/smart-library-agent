@@ -9,7 +9,7 @@
  * 因为正文里的时间地点是正则抽的、会抽错；如果草稿在列表里不可见，
  * 管理员就没有入口去核对它们，草稿会永远堆积。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 
 import * as api from '../api/activities'
 import { extractErrorMessage } from '../api/client'
@@ -34,6 +34,10 @@ const page = ref(1)
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
+
+function dismissNotice() {
+  notice.value = ''
+}
 
 const summaryStats = computed(() => {
   const s = stats.value || {}
@@ -66,6 +70,7 @@ const detail = ref(null)
 // 详情正文单独拉取（列表条目已瘦身不带 content）
 const detailLoading = ref(false)
 const detailError = ref('')
+let detailSeq = 0
 
 // 编辑
 const showEditor = ref(false)
@@ -138,14 +143,16 @@ function confidenceLabel(level) {
 }
 
 async function refineOne(item) {
+  const ticket = ++detailSeq
   refining.value = true
   detailError.value = ''
   try {
     const res = await api.refineActivity(item.id)
     notice.value = res.status === 'done' ? '自动整理完成' : `自动整理未完成：${res.reason || res.status}`
-    // 重新拉取，让详情里显示整理后的字段与原文摘录
+    // 重新拉取，让详情里显示整理后的字段与原文摘录。
+    // 用户可能在整理期间关闭详情或打开了另一条，只在原详情仍打开时回写。
     const fresh = await api.getActivity(item.id)
-    detail.value = fresh
+    if (ticket === detailSeq && detail.value?.id === item.id) detail.value = fresh
     await load()
   } catch (err) {
     detailError.value = extractErrorMessage(err, '自动整理失败')
@@ -236,19 +243,20 @@ function resetAndLoad() {
  * 再取完整条目补正文与整理详情。
  */
 async function openDetail(item) {
+  const ticket = ++detailSeq
   detail.value = item
   detailLoading.value = true
   detailError.value = ''
   try {
     const fresh = await api.getActivity(item.id)
     // 用户可能在请求返回前关掉了详情或打开了另一条：不要把它重新弹出来。
-    if (detail.value?.id === item.id) detail.value = fresh
+    if (ticket === detailSeq && detail.value?.id === item.id) detail.value = fresh
   } catch (err) {
-    if (detail.value?.id === item.id) {
+    if (ticket === detailSeq && detail.value?.id === item.id) {
       detailError.value = extractErrorMessage(err, '正文加载失败，请重试')
     }
   } finally {
-    detailLoading.value = false
+    if (ticket === detailSeq) detailLoading.value = false
   }
 }
 
@@ -351,6 +359,11 @@ async function doRemove() {
     detail.value = null
     pendingRemove.value = null
     await load()
+    // 删掉当前页最后一条时页码会越界，退回上一页而不是停在空列表。
+    if (!items.value.length && page.value > 1) {
+      page.value -= 1
+      await load()
+    }
   } catch (err) {
     // 报在确认框内部：页面横幅会被弹窗遮罩挡住，确认框留着可直接重试。
     removeError.value = extractErrorMessage(err, '删除失败')
@@ -439,6 +452,24 @@ function discardEditor() {
   showEditor.value = false
 }
 
+// 换号 / 角色变化后，上一位管理员打开的草稿与详情必须立即消失；学生视角也不能
+// 继续看到旧账号的未发布内容。
+watch(
+  () => `${auth.user?.id || auth.user?.username || ''}:${isAdmin.value}`,
+  () => {
+    detail.value = null
+    pendingRemove.value = null
+    showEditor.value = false
+    showSync.value = false
+    items.value = []
+    total.value = 0
+    stats.value = {}
+    if (!auth.isAuthenticated) return
+    page.value = 1
+    load()
+  },
+)
+
 onMounted(() => {
   load()
 })
@@ -450,23 +481,43 @@ onMounted(() => {
       <div class="head-copy">
         <p class="eyebrow">读者活动 · 讲座与展览</p>
         <h1>活动中心</h1>
-        <p class="subtitle">汇集讲座、展览、读书会与培训信息</p>
+        <p class="page-subtitle">汇集讲座、展览、读书会与培训信息</p>
       </div>
-      <div v-if="isAdmin" class="head-actions">
-        <button class="btn btn-secondary" type="button" @click="openSync">
-          <AppIcon name="external-link" :size="14" /> 同步公众号
-        </button>
-        <button class="btn btn-secondary" type="button" :disabled="refining" @click="refinePending">
-          <AppIcon name="refresh-cw" :size="14" />
-          {{ refining ? '自动整理中…' : '待自动整理' }}
-        </button>
-        <button class="btn" type="button" @click="openEditor(null)">
-          <AppIcon name="plus" :size="14" /> 新增活动
-        </button>
+      <div class="head-actions">
+        <router-link class="btn btn-secondary" to="/reading-activities">
+          <AppIcon name="book-open" :size="14" /> 阅读活动档案
+        </router-link>
+        <template v-if="isAdmin">
+          <button class="btn btn-secondary" type="button" @click="openSync">
+            <AppIcon name="external-link" :size="14" /> 同步公众号
+          </button>
+          <button
+            class="btn btn-secondary"
+            type="button"
+            :disabled="refining"
+            title="对尚未整理的活动调用 AI 整理，可能产生调用费用"
+            @click="refinePending"
+          >
+            <AppIcon name="refresh-cw" :size="14" />
+            {{ refining ? '整理中…' : '整理待处理活动' }}
+          </button>
+          <button class="btn" type="button" @click="openEditor(null)">
+            <AppIcon name="plus" :size="14" /> 新增活动
+          </button>
+        </template>
       </div>
     </header>
 
-    <div v-if="notice" class="notice-banner success" role="status" title="点击关闭" @click="notice = ''">
+    <div
+      v-if="notice"
+      class="notice-banner success notice-dismissable"
+      role="status"
+      title="点击或按 Enter 关闭"
+      tabindex="0"
+      @click="dismissNotice"
+      @keydown.enter="dismissNotice"
+      @keydown.space.prevent="dismissNotice"
+    >
       <span class="banner-text">
         <AppIcon name="check-circle" :size="15" />
         <span>{{ notice }}</span>
@@ -497,14 +548,13 @@ onMounted(() => {
     </div>
 
     <div class="list-toolbar">
-      <div class="segmented" role="tablist" aria-label="活动时间">
+      <div class="segmented" role="group" aria-label="活动时间">
         <button
           v-for="t in WHEN_TABS"
           :key="t.value"
           type="button"
           :class="{ active: filters.when === t.value }"
-          role="tab"
-          :aria-selected="filters.when === t.value"
+          :aria-pressed="filters.when === t.value"
           @click="switchWhen(t.value)"
         >
           {{ t.label }}
@@ -641,10 +691,10 @@ onMounted(() => {
         <table class="ev-table">
           <thead>
             <tr>
-              <th>字段</th>
-              <th>值</th>
-              <th>原文摘录</th>
-              <th>核对结果</th>
+              <th scope="col">字段</th>
+              <th scope="col">值</th>
+              <th scope="col">原文摘录</th>
+              <th scope="col">核对结果</th>
             </tr>
           </thead>
           <tbody>
@@ -755,11 +805,21 @@ onMounted(() => {
     <!-- 同步 -->
     <ModalShell v-if="showSync" :show="true" title="同步公众号活动" @close="showSync = false">
       <div class="form">
-        <div class="segmented dialog-segmented">
-          <button type="button" :class="{ active: syncMode === 'urls' }" @click="syncMode = 'urls'">
+        <div class="segmented dialog-segmented" role="group" aria-label="同步方式">
+          <button
+            type="button"
+            :class="{ active: syncMode === 'urls' }"
+            :aria-pressed="syncMode === 'urls'"
+            @click="syncMode = 'urls'"
+          >
             批量导入链接
           </button>
-          <button type="button" :class="{ active: syncMode === 'api' }" @click="syncMode = 'api'">
+          <button
+            type="button"
+            :class="{ active: syncMode === 'api' }"
+            :aria-pressed="syncMode === 'api'"
+            @click="syncMode = 'api'"
+          >
             公众号自动同步
           </button>
         </div>
@@ -872,23 +932,9 @@ onMounted(() => {
   min-width: 0;
 }
 
-.eyebrow {
-  margin: 0 0 var(--space-1);
-  color: var(--color-primary-text);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
 .activity-head h1 {
   margin: 0 0 var(--space-1);
   font-size: var(--text-xl);
-}
-
-.subtitle {
-  margin: 0;
-  max-width: 62ch;
-  color: var(--color-text-muted);
-  line-height: 1.7;
 }
 
 .head-actions {
@@ -1361,5 +1407,13 @@ onMounted(() => {
   .go {
     display: none;
   }
+}
+.notice-dismissable {
+  cursor: pointer;
+}
+
+.notice-dismissable:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 </style>

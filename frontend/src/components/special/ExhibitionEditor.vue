@@ -182,23 +182,28 @@ function removeSource(index) {
   form.sources.splice(index, 1)
 }
 
+let stopSearchSeq = 0
+
 function searchStops() {
   window.clearTimeout(searchTimer)
+  const ticket = ++stopSearchSeq
   const q = stopQuery.value.trim()
   if (!q) {
     stopResults.value = []
+    stopSearching.value = false
     return
   }
   searchTimer = window.setTimeout(async () => {
+    if (ticket !== stopSearchSeq) return
     stopSearching.value = true
     error.value = ''
     try {
       const data = await api.searchItems({ q, page: 1, size: 8, include_content: false })
-      stopResults.value = data.items || []
+      if (ticket === stopSearchSeq) stopResults.value = data.items || []
     } catch (e) {
-      error.value = extractErrorMessage(e, '检索藏品失败')
+      if (ticket === stopSearchSeq) error.value = extractErrorMessage(e, '检索藏品失败')
     } finally {
-      stopSearching.value = false
+      if (ticket === stopSearchSeq) stopSearching.value = false
     }
   }, 250)
 }
@@ -223,6 +228,10 @@ async function save() {
     return
   }
   clampStops()
+  if (form.stops.some((stop) => !stop.item_id)) {
+    error.value = '有展项的藏品已被删除，请移除该展项或重新选择藏品后再保存'
+    return
+  }
   saving.value = true
   error.value = ''
   try {

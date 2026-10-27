@@ -52,6 +52,12 @@ def _env_str(name: str, default: str, *, allowed: tuple[str, ...] | None = None)
     return value
 
 
+# 在线数据开关：off 完全使用本地/演示数据；on 才允许所有外部数据能力。
+# 这是总开关，优先于 BOOK_DATA_SOURCE、各类 SYNC_ENABLED 与 SEARCH_PROVIDER。
+ONLINE_DATA_MODE = _env_str("ONLINE_DATA_MODE", "off", allowed=("off", "on"))
+ONLINE_DATA_ENABLED = ONLINE_DATA_MODE == "on"
+
+
 # 路径
 
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -166,6 +172,9 @@ VECTORIZATION_VERSION_CURRENT = 1
 # 重排（本地）
 
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
+# 重排执行设备。auto 优先 CUDA、不可用时用 CPU；cuda 显式指定 GPU，
+# 但启动或加载失败仍回退 CPU，避免整条 RAG 因显卡不可用而不可用。
+RERANKER_DEVICE = _env_str("RERANKER_DEVICE", "auto", allowed=("auto", "cpu", "cuda"))
 
 # HuggingFace 下载设置。
 #
@@ -242,7 +251,9 @@ DEFAULT_CHUNK_OVERLAP = 100
 RAG_TOP_K = _env_num("RAG_TOP_K", int, "10", minimum=1, maximum=100)
 RAG_RERANK_TOP_K = _env_num("RAG_RERANK_TOP_K", int, "5", minimum=1, maximum=100)
 
-# 交叉编码器重排是检索中最慢的一环，下列上限按实测延迟定：
+# 交叉编码器重排是 CPU 检索中最慢的一环，下列上限按实测延迟定。
+# 若安装 CUDA 版 torch 并设 RERANKER_DEVICE=auto，8 候选可降到约 0.10 秒；
+# 下面的上界仍按 CPU 保守值保留，便于无 GPU 部署直接使用：
 #
 #   1 对                    ~180 ms
 #   8 对（一次 predict）    ~1.4 s      <- 默认上限下每轮的工作量
@@ -274,13 +285,23 @@ RAG_RERANK_MAX_CANDIDATES = _env_num("RAG_RERANK_MAX_CANDIDATES", int, "8", mini
 
 # "db"     —— 查本地 SQLite 库（默认）
 # "online" —— 查 OPAC 目录 API
-BOOK_DATA_SOURCE = _env_str("BOOK_DATA_SOURCE", "db", allowed=("db", "online"))
+# ONLINE_DATA_MODE=off 时无论该变量写什么，都强制回退到 db：演示数据不能依赖外网。
+_configured_book_source = _env_str(
+    "BOOK_DATA_SOURCE",
+    "online" if ONLINE_DATA_ENABLED else "db",
+    allowed=("db", "online"),
+)
+if not ONLINE_DATA_ENABLED and _configured_book_source != "db":
+    logger.warning("ONLINE_DATA_MODE=off：忽略 BOOK_DATA_SOURCE=%s，使用本地 db", _configured_book_source)
+BOOK_DATA_SOURCE = _configured_book_source if ONLINE_DATA_ENABLED else "db"
 OPAC_BASE_URL = os.getenv("OPAC_BASE_URL", "http://catalog.xujc.com")
 OPAC_TIMEOUT_SECONDS = _env_num("OPAC_TIMEOUT_SECONDS", float, "15.0", minimum=1.0)
 
 # 图书馆官网热门/推荐快照。同步抓取 OPAC 热门榜与 library.xujc.com 的七个书单栏目，
 # 启动后立即同步一次，之后按间隔刷新；失败保留上一份快照。
-CATALOG_HIGHLIGHTS_SYNC_ENABLED = os.getenv("CATALOG_HIGHLIGHTS_SYNC_ENABLED", "1").strip().lower() not in (
+CATALOG_HIGHLIGHTS_SYNC_ENABLED = ONLINE_DATA_ENABLED and os.getenv(
+    "CATALOG_HIGHLIGHTS_SYNC_ENABLED", "1"
+).strip().lower() not in (
     "0",
     "false",
     "no",
@@ -297,11 +318,16 @@ CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS = _env_num(
 #   "searxng"  —— 自建/远端 SearXNG（需要 SEARXNG_BASE_URL）
 #   "deepseek" —— DeepSeek 官方 Search API（复用 DEEPSEEK_API_KEY，按成功请求计费）
 #   "none"     —— 关闭联网搜索工具
-SEARCH_PROVIDER = _env_str(
+_configured_search_provider = _env_str(
     "SEARCH_PROVIDER",
     "bocha",
     allowed=("bocha", "baidu", "searxng", "deepseek", "none", "off", "disabled"),
 )
+if not ONLINE_DATA_ENABLED and _configured_search_provider not in {"none", "off", "disabled"}:
+    logger.warning(
+        "ONLINE_DATA_MODE=off：忽略 SEARCH_PROVIDER=%s，联网搜索已关闭", _configured_search_provider
+    )
+SEARCH_PROVIDER = _configured_search_provider if ONLINE_DATA_ENABLED else "none"
 SEARCH_TIMEOUT_SECONDS = _env_num("SEARCH_TIMEOUT_SECONDS", float, "10.0", minimum=1.0)
 
 BOCHA_API_KEY = os.getenv("BOCHA_API_KEY", "").strip()
@@ -334,7 +360,9 @@ DEEPSEEK_SEARCH_CONTENT_MAX_CHARS = _env_num(
 )
 
 # DeepSeek Fetch：把单个网页抓成 Markdown，供 fetch_web_page 工具使用。
-DEEPSEEK_FETCH_ENABLED = os.getenv("DEEPSEEK_FETCH_ENABLED", "1").strip().lower() not in (
+DEEPSEEK_FETCH_ENABLED = ONLINE_DATA_ENABLED and os.getenv(
+    "DEEPSEEK_FETCH_ENABLED", "1"
+).strip().lower() not in (
     "0",
     "false",
     "no",
@@ -350,7 +378,14 @@ DEEPSEEK_FETCH_MAX_CHARS = _env_num("DEEPSEEK_FETCH_MAX_CHARS", int, "6000", min
 #
 # 默认取 none 而不是 api：没有凭据时选 api 只会得到一条必然失败的路径，
 # 而 none 会给出可操作的提示（去配凭据，或用批量粘贴）。
-WECHAT_SYNC_PROVIDER = _env_str("WECHAT_SYNC_PROVIDER", "none", allowed=("api", "none", "off", "disabled"))
+_configured_wechat_provider = _env_str(
+    "WECHAT_SYNC_PROVIDER", "none", allowed=("api", "none", "off", "disabled")
+)
+if not ONLINE_DATA_ENABLED and _configured_wechat_provider not in {"none", "off", "disabled"}:
+    logger.warning(
+        "ONLINE_DATA_MODE=off：忽略 WECHAT_SYNC_PROVIDER=%s，自动同步已关闭", _configured_wechat_provider
+    )
+WECHAT_SYNC_PROVIDER = _configured_wechat_provider if ONLINE_DATA_ENABLED else "none"
 WECHAT_APP_ID = os.getenv("WECHAT_APP_ID", "").strip()
 WECHAT_APP_SECRET = os.getenv("WECHAT_APP_SECRET", "").strip()
 
@@ -450,17 +485,35 @@ MAX_UPLOAD_SIZE_MB = _env_num("MAX_UPLOAD_SIZE_MB", int, "50", minimum=1, maximu
 
 # 最新消息（官网栏目同步）
 
-# 应用启动时立即同步一次，之后每小时一次（`main.py` 的 lifespan）。
+# 应用启动时立即同步一次，之后按间隔执行（`main.py` 的 lifespan）。
 # 关掉它的场景是测试与 CI：`tests/conftest.py` 的 docstring 一直写着
 # "Tests are offline by design: no network"，但这条循环会真的去抓
 # library.xujc.com 的三个栏目、并对新条目调用 LLM 审批，实测整套测试因此
 # 卡住十几分钟、CPU 只走了 9 秒（全在等网络）。默认保持开启，生产行为不变。
-LATEST_NEWS_SYNC_ENABLED = os.getenv("LATEST_NEWS_SYNC_ENABLED", "1").strip().lower() not in (
+LATEST_NEWS_SYNC_ENABLED = ONLINE_DATA_ENABLED and os.getenv(
+    "LATEST_NEWS_SYNC_ENABLED", "1"
+).strip().lower() not in (
     "0",
     "false",
     "no",
     "off",
 )
+LATEST_NEWS_SYNC_INTERVAL_HOURS = _env_num("LATEST_NEWS_SYNC_INTERVAL_HOURS", float, "1.0", minimum=1.0)
+
+# 图书馆官网内容（服务指南 / 规章制度 / 阅读活动档案）。
+# 仅在 ONLINE_DATA_MODE=on 时允许抓取与写入；off 环境完全使用演示数据。
+OFFICIAL_CONTENT_SYNC_ENABLED = ONLINE_DATA_ENABLED and os.getenv(
+    "OFFICIAL_CONTENT_SYNC_ENABLED", "1"
+).strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+OFFICIAL_CONTENT_SYNC_INTERVAL_HOURS = _env_num(
+    "OFFICIAL_CONTENT_SYNC_INTERVAL_HOURS", float, "24.0", minimum=1.0
+)
+OFFICIAL_CONTENT_MONTHS = _env_num("OFFICIAL_CONTENT_MONTHS", int, "24", minimum=1, maximum=120)
 
 # LLM 调用策略
 LLM_RETRY_COUNT = _env_num("LLM_RETRY_COUNT", int, "2", minimum=0, maximum=10)

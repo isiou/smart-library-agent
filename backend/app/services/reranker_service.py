@@ -20,6 +20,7 @@ import time
 from app.config import (
     HF_ENDPOINT,
     RAG_RERANK_TOP_K,
+    RERANKER_DEVICE,
     RERANKER_MODEL,
     RERANKER_RETRY_COOLDOWN_SECONDS,
     RERANKER_WAIT_SECONDS,
@@ -35,6 +36,31 @@ logger = logging.getLogger(__name__)
 # 设在这里会让缓存冻结到不可写的 ~/.cache/huggingface，重排报 WinError 5，
 # 而 RAG 静默降级为按分数排序。config.py 是任何代码最早导入的模块，
 # 因此它是唯一安全的位置；完整说明见那里。
+
+
+def resolve_reranker_device(configured: str, cuda_available: bool) -> str:
+    """把配置解析成 CrossEncoder 的 device；CUDA 不可用时回退 CPU。"""
+    if configured == "cpu":
+        return "cpu"
+    return "cuda" if cuda_available else "cpu"
+
+
+def _cuda_available() -> bool:
+    """惰性探测 CUDA；torch 缺失或驱动异常都按 CPU 处理。"""
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
+
+def _model_device(model) -> str:
+    """读取实际加载设备，只用于日志。"""
+    try:
+        return str(model.model.device)
+    except Exception:
+        return "unknown"
 
 
 class RerankerService:
@@ -56,7 +82,19 @@ class RerankerService:
         """
         from sentence_transformers import CrossEncoder
 
-        cls._model = CrossEncoder(RERANKER_MODEL)
+        cuda_available = False if RERANKER_DEVICE == "cpu" else _cuda_available()
+        device = resolve_reranker_device(RERANKER_DEVICE, cuda_available)
+        if RERANKER_DEVICE == "cuda" and device == "cpu":
+            logger.warning("RERANKER_DEVICE=cuda requested but CUDA is unavailable; using CPU")
+        try:
+            cls._model = CrossEncoder(RERANKER_MODEL, device=device)
+        except Exception:
+            if device != "cuda":
+                raise
+            # 显卡驱动、显存不足或 CUDA wheel 不匹配都可能让加载失败；
+            # 回退 CPU 比让整条 RAG 持续降级更可控。
+            logger.exception("Reranker failed to load on CUDA; retrying on CPU")
+            cls._model = CrossEncoder(RERANKER_MODEL, device="cpu")
 
     @classmethod
     def _load_worker(cls) -> None:
@@ -75,7 +113,11 @@ class RerankerService:
             )
         else:
             cls._load_error = None
-            logger.info("Reranker model loaded: %s", RERANKER_MODEL)
+            logger.info(
+                "Reranker model loaded: %s on %s",
+                RERANKER_MODEL,
+                _model_device(cls._model),
+            )
         finally:
             with cls._lock:
                 cls._loading = False

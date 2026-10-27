@@ -53,8 +53,12 @@ class MessageResponse(BaseModel):
     content: str
     # 结构化工具步骤（历史回放用）：[{tool, status, summary}]；summary 是服务端算好的一行结果。
     tool_steps: list[dict] | None = None
+    # 思考与工具按发生顺序的完整时间线；旧消息为空，前端退回 reasoning + tool_steps。
+    process_steps: list[dict] | None = None
     # 结构化 RAG 引用，渲染成「参考 N 条来源」面板。
     sources: list[dict] | None = None
+    # 结构化结果卡片：[{kind, mode, items}]。书目字段由工具提供，模型不参与。
+    cards: list[dict] | None = None
     # 这条用户消息带过的附件名（只存名字，不存正文）；助手消息上恒为 None。
     attachment_name: str | None = None
     # 助手消息的思考内容与耗时（开了「深度思考」才有）；用户消息上恒为 None。

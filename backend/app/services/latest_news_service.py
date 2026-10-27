@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import LatestNews, LatestNewsSyncRun
 from app.prompts.news_prompt import build_review_prompt
+from app.utils.datetimes import now_local_naive
 from app.utils.json_extract import extract_json_array
 from app.utils.sql import escape_like
 
@@ -328,13 +329,15 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
         await session.scalars(
             select(LatestNews)
             .where(LatestNews.status == "pending")
+            # 抓不到正文时只剩下一条题名占位，这种记录绝不自动发布。
+            # 过滤必须下推到 SQL：先 LIMIT 再过滤会让最近 20 条短正文永久占满
+            # 名额，更早的合格记录永远轮不到审核。
+            .where(func.length(func.trim(func.coalesce(LatestNews.content, ""))) >= 30)
             .order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc())
             .limit(limit)
         )
     ).all()
     published = rejected = 0
-    # 抓不到正文时只剩下一条题名占位，这种记录绝不自动发布。
-    rows = [row for row in rows if len((row.content or "").strip()) >= 30]
     for offset in range(0, len(rows), 5):
         batch = rows[offset : offset + 5]
         try:
@@ -358,7 +361,7 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
                 continue
             row.status = "published" if decision[0] else "rejected"
             row.review_reason = decision[1]
-            row.reviewed_at = datetime.now()
+            row.reviewed_at = now_local_naive()
             published += int(decision[0])
             rejected += int(not decision[0])
     await session.commit()
@@ -388,7 +391,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
     if _sync_lock.locked():
         raise RuntimeError("最新消息同步正在进行，请稍后再试")
     async with _sync_lock, session_factory() as session:
-        run = LatestNewsSyncRun(trigger=trigger, status="running", started_at=datetime.now())
+        run = LatestNewsSyncRun(trigger=trigger, status="running", started_at=now_local_naive())
         session.add(run)
         await session.commit()
         await session.refresh(run)
@@ -479,7 +482,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                         item["summary"] = None
                     if len((item.get("content") or "").strip()) < 30:
                         item["review_reason"] = "官网正文暂时无法完整获取，等待管理员核验"
-                now = datetime.now()
+                now = now_local_naive()
                 for item in fresh:
                     session.add(LatestNews(**item, last_seen_at=now, status="pending"))
                 for item in listed:
@@ -513,22 +516,27 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
             run.error = str(exc)[:2000]
             logger.exception("Latest news sync failed")
         finally:
-            run.finished_at = datetime.now()
+            run.finished_at = now_local_naive()
             await session.commit()
             await session.refresh(run)
         return run
 
 
 async def hourly_sync_loop(session_factory) -> None:
-    """启动时立刻同步一次，之后每小时一次；失败不影响后续轮次。"""
+    """启动时立刻同步一次，之后按落库配置的间隔执行；关闭时短暂轮询等待启用。"""
+    from app.services.sync_admin_service import DISABLED_POLL_SECONDS, get_loop_setting
+
     while True:
+        setting = await get_loop_setting(session_factory, "latest_news")
         try:
-            await sync_news(session_factory, trigger="scheduled")
+            if setting["enabled"]:
+                await sync_news(session_factory, trigger="scheduled")
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Scheduled latest news sync failed")
-        await asyncio.sleep(3600)
+        seconds = setting["interval_hours"] * 3600 if setting["enabled"] else DISABLED_POLL_SECONDS
+        await asyncio.sleep(max(seconds, DISABLED_POLL_SECONDS))
 
 
 async def list_news(

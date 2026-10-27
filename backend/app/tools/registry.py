@@ -45,6 +45,7 @@ class ToolRegistry:
             remember_user_preference_tool,
         )
         from app.tools.online_search import online_search_tool
+        from app.tools.reading_activities import list_reading_activities_tool
         from app.tools.reading_promotion import generate_reading_promotion_tool
         from app.tools.space_usage import space_utilization_tool
         from app.tools.special_collection import special_collection_search_tool
@@ -72,6 +73,7 @@ class ToolRegistry:
             collection_insights_tool,
             space_utilization_tool,
             list_activities,
+            list_reading_activities_tool,
         ):
             cls.register(tool)
 

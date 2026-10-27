@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database.models import UserMemoryEntry, UserPreferenceTag
 from app.database.session import async_session
+from app.utils.datetimes import now_local_naive
 from app.utils.sql import escape_like
 
 
@@ -90,7 +91,7 @@ class LibraryMemoryStore(BaseStore):
             entry = result.scalar_one_or_none()
             if entry is not None:
                 entry.value = value
-                entry.updated_at = func.now()
+                entry.updated_at = now_local_naive()
                 await session.commit()
                 return
 
@@ -115,7 +116,7 @@ class LibraryMemoryStore(BaseStore):
                 )
                 entry = result.scalar_one()
                 entry.value = value
-                entry.updated_at = func.now()
+                entry.updated_at = now_local_naive()
                 await session.commit()
 
     async def aget(self, namespace: tuple[str, ...], key: str) -> Item | None:

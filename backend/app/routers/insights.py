@@ -8,7 +8,6 @@
 """
 
 import logging
-from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +21,7 @@ from app.schemas.special_collection import (
 )
 from app.services import collection_insight_service as cis
 from app.utils.auth import require_admin
+from app.utils.datetimes import now_local_iso
 
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ def _report(insights: list[cis.Insight]) -> InsightReportOut:
     for insight in insights:
         counts[insight.kind] = counts.get(insight.kind, 0) + 1
     return InsightReportOut(
-        generated_at=datetime.now(UTC).isoformat(),
+        generated_at=now_local_iso(),
         total=len(insights),
         counts=counts,
         items=[InsightOut(**i.to_dict()) for i in insights],

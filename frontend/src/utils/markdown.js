@@ -71,7 +71,7 @@ const md = new MarkdownIt({
   },
 })
 
-// 模型回答里的外部链接不应把整个 SPA 导航走；引用角标由 MarkdownContent 单独处理。
+// 模型回答里的外部链接不应把整个 SPA 导航走。
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const href = tokens[idx].attrGet('href') || ''
   if (/^https?:\/\//i.test(href)) {
@@ -81,17 +81,94 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return self.renderToken(tokens, idx, options)
 }
 
+/**
+ * 引用角标：`[参考 N]` / `［参考 N］` / `【参考 N】` 渲染成 `#src-N` 上标。
+ *
+ * 在 token 层处理，不碰已渲染的 HTML：对 HTML 做正则会把链接 `title` 属性里的
+ * 方括号也换掉，提前闭合属性并破坏 v-html 结构。链接形态 `[参考 3](URL)` 先由
+ * markdown-it 解析成 link 节点，这里再整体替换，URL 里的括号也不会截断。
+ * 代码块与行内代码没有 text token，因此保持不变。
+ */
+const CITATION_RE = /(?:\[|［|【)\s*参考\s*(\d+)\s*(?:\]|］|】)/g
+
+md.core.ruler.push('citations', (state) => {
+  if (!state.env?.citations) return
+  // null 表示不限制（独立渲染/测试）；数字表示本轮 sources 的条数。
+  // 没有来源（0）或编号越界时必须剥离标记，不能留下指向不存在来源的角标。
+  const limit = state.env?.citationCount
+  const withinLimit = (number) => {
+    if (limit === null || limit === undefined) return true
+    const value = Number(number)
+    return Number.isInteger(value) && value >= 1 && value <= limit
+  }
+  for (const block of state.tokens) {
+    if (block.type !== 'inline' || !block.children) continue
+    const out = []
+    const citation = (number) => {
+      const token = new state.Token('citation', '', 0)
+      token.content = number
+      return token
+    }
+    const trimTrailingSpace = () => {
+      const last = out[out.length - 1]
+      if (last?.type === 'text') last.content = last.content.replace(/\s+$/, '')
+    }
+    const flushText = (text) => {
+      let last = 0
+      for (const match of text.matchAll(CITATION_RE)) {
+        if (match.index > last) {
+          const token = new state.Token('text', '', 0)
+          token.content = text.slice(last, match.index)
+          out.push(token)
+        }
+        if (withinLimit(match[1])) out.push(citation(match[1]))
+        else trimTrailingSpace()
+        last = match.index + match[0].length
+      }
+      if (last < text.length) {
+        const token = new state.Token('text', '', 0)
+        token.content = text.slice(last)
+        out.push(token)
+      }
+    }
+    for (let i = 0; i < block.children.length; i += 1) {
+      const child = block.children[i]
+      if (
+        child.type === 'link_open' &&
+        block.children[i + 1]?.type === 'text' &&
+        block.children[i + 2]?.type === 'link_close'
+      ) {
+        const match = block.children[i + 1].content.trim().match(/^参考\s*(\d+)$/)
+        if (match) {
+          if (withinLimit(match[1])) out.push(citation(match[1]))
+          else trimTrailingSpace()
+          i += 2
+          continue
+        }
+      }
+      if (child.type === 'text') flushText(child.content)
+      else out.push(child)
+    }
+    block.children = out
+  }
+})
+
+md.renderer.rules.citation = (tokens, idx) => {
+  const number = md.utils.escapeHtml(tokens[idx].content)
+  return `<sup class="md-cite"><a href="#src-${number}">${number}</a></sup>`
+}
+
 /** 渲染完整 markdown 文本。 */
-export function renderMarkdown(text) {
+export function renderMarkdown(text, { citations = false, citationCount = null } = {}) {
   if (!text) return ''
-  return md.render(text)
+  return md.render(text, { citations, citationCount })
 }
 
 /**
  * 渲染流式文本，并识别尚未闭合的块。
  * 未闭合的代码围栏（三个反引号）整块缓冲，不提前渲染。
  */
-export function renderStreaming(text) {
+export function renderStreaming(text, { citations = false, citationCount = null } = {}) {
   if (!text) return { html: '', buffer: '' }
 
   const fenceMatches = text.match(/```/g)
@@ -99,8 +176,11 @@ export function renderStreaming(text) {
     const lastFence = text.lastIndexOf('```')
     const safe = text.slice(0, lastFence)
     const buffer = text.slice(lastFence)
-    return { html: safe ? md.render(safe) : '', buffer }
+    return {
+      html: safe ? md.render(safe, { citations, citationCount }) : '',
+      buffer,
+    }
   }
 
-  return { html: md.render(text), buffer: '' }
+  return { html: md.render(text, { citations, citationCount }), buffer: '' }
 }

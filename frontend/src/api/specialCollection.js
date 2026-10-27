@@ -97,7 +97,7 @@ export async function rebuildGraph(collectionType = '') {
  * 为特藏建立向量索引。
  *
  * 导入只写 SQLite 行、`is_vectorized` 保持 False —— 索引不会自动建立。
- * 未分块 + 正文截断到 `BULK_EMBED_MAX_CONTENT`，10,417 条约 25 分钟，
+ * 未分块 + 正文截断到 `BULK_EMBED_MAX_CONTENT`，全量（含归档）约 25 分钟，
  * 所以走长超时；嵌入失败不会删掉已有向量（`replace_entry_vectors` 先算后删）。
  */
 export async function reindexSpecial({ limit = null, force = false } = {}) {

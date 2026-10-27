@@ -19,6 +19,7 @@ import { interestTermLabel } from '../utils/displayLabels'
 const auth = useAuthStore()
 
 const me = ref(null)
+const profileMissing = ref(false)
 const matches = ref([])
 const myCommunities = ref([])
 const embedded = ref(true)
@@ -31,8 +32,24 @@ const graphLoading = ref(false)
 const { loading, error, run } = useAsyncGuard('操作失败')
 
 async function loadMine() {
-  const data = await run(() => api.getMyMatches(8), { latest: true })
+  const data = await run(
+    async () => {
+      try {
+        return await api.getMyMatches(8)
+      } catch (e) {
+        // 404 是「尚未生成画像」的正常空态，不是错误；直接把英文 detail 摆出来
+        // 只会让读者以为系统坏了。
+        if (e?.response?.status === 404) {
+          profileMissing.value = true
+          return null
+        }
+        throw e
+      }
+    },
+    { latest: true },
+  )
   if (data) {
+    profileMissing.value = false
     me.value = data.me
     matches.value = data.matches || []
     myCommunities.value = data.communities || []
@@ -86,7 +103,7 @@ onMounted(async () => {
     <header class="page-head">
       <div>
         <h1><AppIcon name="user" :size="22" /> 学习社群与兴趣图谱</h1>
-        <p class="sub">汇集偏好标签、借阅类目与历史检索，推荐学习伙伴与研读社群</p>
+        <p class="page-subtitle">汇集偏好标签、借阅类目与历史检索，推荐学习伙伴与研读社群</p>
       </div>
       <button v-if="auth.isAdmin" class="btn ghost" :disabled="loading" @click="showRecomputeConfirm = true">
         {{ loading ? '重新计算中…' : '重新计算社群' }}
@@ -95,6 +112,11 @@ onMounted(async () => {
 
     <div v-if="error" class="alert">{{ error }}</div>
     <p v-if="loading" class="muted">正在计算匹配结果…</p>
+
+    <section v-if="profileMissing && !me" class="panel">
+      <h2>我的兴趣画像</h2>
+      <p class="muted small">尚未生成兴趣画像。多借几本书，或与馆员聊聊阅读偏好，系统会自动积累。</p>
+    </section>
 
     <div v-if="!embedded && me" class="alert warn">
       当前无法使用语义匹配，已改用兴趣标签重合度，结果仅供参考。
@@ -168,12 +190,13 @@ onMounted(async () => {
         <article v-for="c in allCommunities" :key="c.theme" class="community-card">
           <h3>{{ c.name }}</h3>
           <p class="muted small">{{ c.member_count }} 位成员</p>
-          <ul class="member-list">
+          <ul v-if="c.members.length" class="member-list">
             <li v-for="m in c.members.slice(0, 6)" :key="m.user_id">
               {{ m.display_name }}
               <span class="muted small">{{ Math.round(m.affinity * 100) }}%</span>
             </li>
           </ul>
+          <p v-else class="muted small">成员名单仅本社群可见</p>
         </article>
       </div>
     </section>
@@ -224,12 +247,6 @@ onMounted(async () => {
   gap: var(--space-2);
   margin: 0 0 var(--space-1);
   font-size: var(--text-xl);
-}
-
-.sub {
-  color: var(--color-text-muted);
-  margin: 0;
-  font-size: var(--text-sm);
 }
 
 .panel h2 {
@@ -341,10 +358,6 @@ onMounted(async () => {
 
   .page-head {
     align-items: stretch;
-  }
-
-  .page-head h1 {
-    font-size: var(--text-lg);
   }
 
   .page-head .btn {

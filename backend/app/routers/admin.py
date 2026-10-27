@@ -321,8 +321,8 @@ async def update_user(
 ):
     """更新用户资料与角色，不存在时 404。需管理员。
 
-    未提交或为 null 的字段保持原值；这里不能改密码，改密码走
-    `POST /admin/users/{id}/reset-password`。
+    未提交字段保持原值；资料字段显式传 null 可以清空。这里不能改密码，
+    改密码走 `POST /admin/users/{id}/reset-password`。
     """
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
@@ -334,7 +334,9 @@ async def update_user(
         ).scalar() or 0
         if admins <= 1:
             raise HTTPException(status_code=400, detail="不能降级最后一个管理员")
-    for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
+    for k, v in body.model_dump(exclude_unset=True).items():
+        if k == "role" and v is None:
+            continue
         setattr(user, k, v)
     await session.commit()
     await session.refresh(user)
@@ -426,14 +428,14 @@ async def return_book(
     record = result.scalar_one_or_none()
     if not record:
         raise HTTPException(status_code=404, detail="Record not found")
-    if record.status != "borrowed":
+    if record.status not in {"borrowed", "overdue"}:
         raise HTTPException(status_code=400, detail="Book is not currently borrowed")
 
-    from datetime import UTC, datetime, timedelta, timezone
+    from app.utils.datetimes import now_local_naive
 
-    now = datetime.now(UTC)
+    now = now_local_naive()
     record.returned_at = now
-    library_today = now.astimezone(timezone(timedelta(hours=8))).date()
+    library_today = now.date()
     if record.due_date and library_today > record.due_date:
         record.status = "returned_late"
     else:

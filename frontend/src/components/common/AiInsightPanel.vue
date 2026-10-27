@@ -22,6 +22,7 @@ const props = defineProps({
 
 const analysis = ref(null)
 const loading = ref(false)
+const cachedLoading = ref(false)
 const error = ref('')
 
 function describe(err) {
@@ -31,6 +32,7 @@ function describe(err) {
 }
 
 async function loadCached() {
+  cachedLoading.value = true
   try {
     analysis.value = props.scope === 'space' ? await api.getSpaceAnalysis() : await api.getReaderAnalysis()
   } catch (err) {
@@ -41,6 +43,8 @@ async function loadCached() {
       return
     }
     error.value = describe(err)
+  } finally {
+    cachedLoading.value = false
   }
 }
 
@@ -64,13 +68,20 @@ onMounted(loadCached)
 
 <template>
   <section class="ai-panel">
-    <header class="ai-head" :class="{ 'ai-head--compact': !loading && !analysis && !error }">
+    <header
+      class="ai-head"
+      :class="{ 'ai-head--compact': !loading && !cachedLoading && !analysis && !error }"
+    >
       <div class="ai-head-copy">
         <h3>
           <AppIcon name="bot" :size="16" />
           数据解读
         </h3>
-        <p v-if="loading" class="ai-empty">
+        <p v-if="cachedLoading" class="ai-empty">
+          <AppIcon name="loader" :size="13" />
+          正在读取已生成的解读…
+        </p>
+        <p v-else-if="loading" class="ai-empty">
           <AppIcon name="loader" :size="13" />
           正在生成解读，请稍候…
         </p>
@@ -79,14 +90,20 @@ onMounted(loadCached)
         </p>
       </div>
       <div class="ai-actions">
-        <button v-if="canGenerate" class="btn" :disabled="loading" @click="generate(!!analysis)">
+        <button
+          v-if="canGenerate"
+          class="btn"
+          type="button"
+          :disabled="loading || cachedLoading"
+          @click="generate(!!analysis)"
+        >
           <AppIcon name="refresh-cw" :size="14" />
           {{ loading ? '生成中…' : analysis ? '重新生成' : '生成解读' }}
         </button>
       </div>
     </header>
 
-    <p v-if="error" class="ai-error">{{ error }}</p>
+    <p v-if="error" class="ai-error" role="alert">{{ error }}</p>
     <p class="ai-disclaimer">解读由大模型生成，数字可能存在误差；请以确定性统计与原始记录为准。</p>
 
     <template v-if="analysis">

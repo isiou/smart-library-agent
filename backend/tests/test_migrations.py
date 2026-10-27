@@ -24,6 +24,8 @@ from sqlalchemy.pool import NullPool
 # 因此只对它们做「删掉再补回来」的真迁移验证。
 RESTORED_COLUMNS = [
     ("chat_messages", "tool_steps"),
+    ("chat_messages", "process_steps"),
+    ("chat_messages", "cards"),
     ("chat_messages", "reasoning"),
     ("chat_messages", "attachment_name"),
     ("chat_messages", "sources"),
@@ -32,6 +34,7 @@ RESTORED_COLUMNS = [
     ("latest_news", "content_html"),
     ("knowledge_entries", "status"),
     ("regulations", "is_vectorized"),
+    ("regulations", "source_url"),
 ]
 
 
@@ -66,6 +69,96 @@ class TestLegacySchemaUpgrade:
                     )
                     names = {item["name"] for item in columns}
                     assert column in names, f"{table}.{column} 没有被迁移补回，存量库会首次写入即失败"
+        finally:
+            await engine.dispose()
+
+
+class TestBeijingTimeMigration:
+    async def test_only_system_timestamps_shift(self, tmp_path):
+        """历史迁移只能加系统 UTC 列的 8 小时，不能动业务本地时间。"""
+        from app.database.models import Base
+        from app.database.session import _run_migrations
+
+        engine = create_async_engine(
+            f"sqlite+aiosqlite:///{(tmp_path / 'time-migration.db').as_posix()}",
+            poolclass=NullPool,
+        )
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+                await conn.execute(
+                    text(
+                        "INSERT INTO users (username, password_hash, created_at) "
+                        "VALUES ('u', 'h', '2026-01-01 00:00:00')"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO activities "
+                        "(title, source, status, start_at, end_at, created_at, refined_at) "
+                        "VALUES ('a', 'manual', 'published', '2026-01-01 09:30:00', "
+                        "'2026-01-01 10:30:00', '2026-01-01 00:00:00', '2026-01-01 01:00:00')"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO latest_news "
+                        "(category, title, source_url, reviewed_at, last_seen_at, created_at, "
+                        "updated_at, status) VALUES "
+                        "('latest', 'n1', 'u1', '2026-01-01 08:00:00', '2026-01-01 08:00:00', "
+                        "'2026-01-01 00:00:00', '2026-01-01 00:00:00', 'published'), "
+                        "('latest', 'n2', 'u2', '2026-01-01 08:00:00', '2026-01-01 08:00:00', "
+                        "'2026-01-01 00:00:00', '2026-01-01 08:00:00', 'published')"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO latest_news_sync_runs (trigger, status, started_at) "
+                        "VALUES ('manual', 'completed', '2026-01-01 08:00:00')"
+                    )
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO sync_runs (task, trigger, status, started_at) "
+                        "VALUES ('x', 'manual', 'completed', '2026-01-01 00:00:00')"
+                    )
+                )
+                await _run_migrations(conn)
+
+                user_created = (await conn.execute(text("SELECT created_at FROM users"))).scalar_one()
+                activity = (
+                    await conn.execute(
+                        text("SELECT start_at, end_at, created_at, refined_at FROM activities")
+                    )
+                ).one()
+                news = (
+                    await conn.execute(
+                        text(
+                            "SELECT created_at, reviewed_at, last_seen_at, updated_at "
+                            "FROM latest_news ORDER BY id"
+                        )
+                    )
+                ).all()
+                latest_run = (
+                    await conn.execute(text("SELECT started_at FROM latest_news_sync_runs"))
+                ).scalar_one()
+                sync_run = (await conn.execute(text("SELECT started_at FROM sync_runs"))).scalar_one()
+                version = (await conn.execute(text("PRAGMA user_version"))).scalar_one()
+
+            assert user_created == "2026-01-01 08:00:00"
+            assert activity.start_at == "2026-01-01 09:30:00"
+            assert activity.end_at == "2026-01-01 10:30:00"
+            assert activity.created_at == "2026-01-01 08:00:00"
+            assert activity.refined_at == "2026-01-01 09:00:00"
+            assert news[0].created_at == "2026-01-01 08:00:00"
+            assert news[0].reviewed_at == "2026-01-01 08:00:00"
+            assert news[0].last_seen_at == "2026-01-01 08:00:00"
+            assert news[0].updated_at == "2026-01-01 08:00:00"
+            # 已经是本地墙钟的 updated_at 不能被再加 8 小时。
+            assert news[1].updated_at == "2026-01-01 08:00:00"
+            assert latest_run == "2026-01-01 08:00:00"
+            assert sync_run == "2026-01-01 08:00:00"
+            assert version == 1
         finally:
             await engine.dispose()
 

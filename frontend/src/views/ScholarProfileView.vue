@@ -148,7 +148,7 @@ function openGraph(name, mode = 'subject') {
       </div>
     </header>
 
-    <p v-if="error" class="sch-error">
+    <p v-if="error" class="sch-error" role="alert">
       {{ error }}
       <button class="sch-error-link" type="button" @click="openItem">在特藏展厅中查看该条目</button>
     </p>
@@ -214,6 +214,7 @@ function openGraph(name, mode = 'subject') {
                 v-model="paperQuery"
                 class="sch-search"
                 type="search"
+                aria-label="在论文题名与期刊中筛选"
                 placeholder="在论文题名与期刊中筛选"
               />
             </header>
@@ -597,16 +598,10 @@ function openGraph(name, mode = 'subject') {
   padding: 8px 10px;
   border: 1px solid var(--dh-line);
   border-radius: 2px;
-  background: #fffdf8;
+  background: var(--dh-field);
   color: var(--dh-ink);
   font: inherit;
   font-size: 12.5px;
-}
-
-@media (prefers-color-scheme: dark) {
-  .sch-search {
-    background: #202124;
-  }
 }
 
 .paper-list {

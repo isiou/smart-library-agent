@@ -252,7 +252,9 @@ def _derived(borrowing: dict, category_mix: list[dict]) -> dict:
         "top3_share": round(sum(c["share"] for c in category_mix[:3]), 4),
         "categories_with_any_borrowing": len(category_mix),
         "peak_vs_trough_ratio": (
-            round(ordered[-1]["count"] / max(min(h["count"] for h in ordered), 1), 2) if ordered else 0
+            round(max(h["count"] for h in ordered) / max(min(h["count"] for h in ordered), 1), 2)
+            if ordered
+            else 0
         ),
         "evening_share": 0.0,  # 小时直方图可用时在下面填真值
         "timeout_rate": round(timeout / total, 4) if total else 0.0,

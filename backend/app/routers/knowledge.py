@@ -168,7 +168,7 @@ async def create_entry(
         logger.warning("Vectorization failed for entry %s: %s", entry.id, e)
         entry.is_vectorized = False
         await session.commit()
-        # `updated_at` 由库里的 `onupdate=func.now()` 维护，提交后 SQLAlchemy 无法
+        # `updated_at` 由库里的 `onupdate` 维护，提交后 SQLAlchemy 无法
         # 预知该值，属性因此过期；序列化前重新加载，否则 pydantic 会在 async
         # greenlet 之外触发懒加载并抛 MissingGreenlet。
         await session.refresh(entry)

@@ -75,3 +75,89 @@ current_sources: contextvars.ContextVar[SourcesCollector | None] = contextvars.C
 def get_sources_collector() -> SourcesCollector | None:
     """返回本次请求的收集器；不是对话请求则为 None。"""
     return current_sources.get()
+
+
+#: 单轮对话最多保留的卡片组与每组条目数，防止工具被反复调用时无限增长。
+_MAX_CARDS = 4
+_MAX_ITEMS_PER_CARD = 12
+
+
+def _card_item_identity(item: dict) -> tuple:
+    """书目身份：优先用编号，缺失时退回来源加题名。"""
+    source = item.get("source") or ""
+    if item.get("book_id") not in (None, ""):
+        return (source, "id", str(item["book_id"]))
+    if item.get("marc_no"):
+        return (source, "marc", str(item["marc_no"]))
+    return (source, "title", item.get("title") or "")
+
+
+def _copy_card_item(item: dict) -> dict:
+    copied = dict(item)
+    holdings = copied.get("holdings")
+    if isinstance(holdings, list):
+        copied["holdings"] = [dict(holding) for holding in holdings]
+    return copied
+
+
+class CardCollector:
+    """收集单次对话请求的结构化结果卡片。
+
+    工具只能向模型返回字符串，书目与馆藏位置等确定性数据需要另一条通道交给前端
+    渲染。卡片字段全部由工具从数据库或 OPAC 读取，模型不参与填写。
+
+    同一 `(kind, mode)` 的多次工具调用合并成一张卡片并按书目身份去重：模型为不同
+    关键词连续调用 `recommend_books` 时，用户不该看到两组重复的书。
+    """
+
+    __slots__ = ("_cards",)
+
+    def __init__(self) -> None:
+        self._cards: list[dict] = []
+
+    def add(self, kind: str, mode: str, items: list[dict]) -> None:
+        if not items:
+            return
+        card = next(
+            (entry for entry in self._cards if entry["kind"] == kind and entry["mode"] == mode),
+            None,
+        )
+        if card is None:
+            if len(self._cards) >= _MAX_CARDS:
+                return
+            card = {"kind": kind, "mode": mode, "items": []}
+            self._cards.append(card)
+        seen = {_card_item_identity(item) for item in card["items"]}
+        for item in items:
+            if len(card["items"]) >= _MAX_ITEMS_PER_CARD:
+                break
+            identity = _card_item_identity(item)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            card["items"].append(item)
+
+    @property
+    def items(self) -> list[dict]:
+        """返回副本，避免调用方无意间改到收集器内部状态。"""
+        return [
+            {
+                "kind": card["kind"],
+                "mode": card["mode"],
+                "items": [_copy_card_item(item) for item in card["items"]],
+            }
+            for card in self._cards
+        ]
+
+    def __len__(self) -> int:
+        return sum(len(card["items"]) for card in self._cards)
+
+
+current_cards: contextvars.ContextVar[CardCollector | None] = contextvars.ContextVar(
+    "current_cards", default=None
+)
+
+
+def get_cards_collector() -> CardCollector | None:
+    """返回本次请求的卡片收集器；不是对话请求则为 None。"""
+    return current_cards.get()

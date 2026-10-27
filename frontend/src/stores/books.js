@@ -33,12 +33,12 @@ export const useBookStore = defineStore('books', () => {
       config.value = await catalogApi.getCatalogConfig()
       source.value = config.value.source === 'online' ? 'online' : 'db'
       configError.value = ''
+      // 只有成功才记住：一次瞬时失败若也置真，整个会话都会错误地走 db 分支。
+      configLoaded.value = true
     } catch (e) {
       // 配置不可用时退回本地接口；页面仍要能检索，错误只影响模式提示。
       source.value = 'db'
       configError.value = extractErrorMessage(e, '读取馆藏数据源失败')
-    } finally {
-      configLoaded.value = true
     }
     return config.value
   }

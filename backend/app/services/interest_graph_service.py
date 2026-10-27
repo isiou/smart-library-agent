@@ -303,7 +303,8 @@ def match_peers(
         return []
     scored: list[tuple[float, InterestProfile]] = []
     for other in others:
-        if other.user_id == me.user_id:
+        if other.user_id == me.user_id or not other.terms:
+            # 空画像的向量来自空文本，余弦仍可能很高；没有兴趣词就不参与撮合。
             continue
         score = similarity(me, other)
         if score > 0:
@@ -442,7 +443,11 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
     # 不能只让每人主动挑 K 个 —— 合并后同一个人可能被别人选中很多次，度数照样失控。
     scores: dict[tuple[int, int], float] = {}
     for i, a in enumerate(profiles):
+        if not a.terms:
+            continue
         for b in profiles[i + 1 :]:
+            if not b.terms:
+                continue
             score = similarity(a, b)
             if score < MIN_PEER_SIMILARITY:
                 continue

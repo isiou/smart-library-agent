@@ -1,6 +1,7 @@
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, watch } from 'vue'
 import { useBorrowingStore } from '../stores/borrowing'
+import { useAuthStore } from '../stores/auth'
 import AiInsightPanel from '../components/common/AiInsightPanel.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import { borrowStatusMeta } from '../utils/displayLabels'
@@ -8,14 +9,24 @@ import { displayBorrowStatus } from '../utils/borrowing'
 import { formatDate } from '../utils/format'
 
 const store = useBorrowingStore()
+const auth = useAuthStore()
 
 /** 展示用状态：后端不翻转 `overdue`，按本地日历日判断，规则见 `utils/borrowing.js`。 */
 function displayStatus(rec) {
   return displayBorrowStatus(rec)
 }
 
+// 另一标签页换号后 auth store 会同步，这里必须丢弃上一位用户的记录再重取。
+watch(
+  () => auth.user?.id || auth.user?.username || '',
+  () => {
+    store.reset()
+    if (auth.isAuthenticated) store.fetchRecords()
+  },
+)
+
 onMounted(() => {
-  store.fetchRecords()
+  if (auth.isAuthenticated) store.fetchRecords()
 })
 </script>
 
@@ -25,7 +36,7 @@ onMounted(() => {
       <div>
         <p class="eyebrow">个人数据</p>
         <h1>借阅记录</h1>
-        <p class="sub">查看借阅中、逾期与已归还记录</p>
+        <p class="page-subtitle">查看借阅中、逾期与已归还记录</p>
       </div>
     </header>
 
@@ -36,9 +47,9 @@ onMounted(() => {
       hint="点击「生成解读」，根据借阅记录生成阅读分析"
     />
 
-    <div v-if="store.loading" class="status-msg">加载中…</div>
+    <div v-if="store.loading" class="status-msg" role="status">加载中…</div>
 
-    <div v-else-if="store.error" class="status-msg error">
+    <div v-else-if="store.error" class="status-msg error" role="alert">
       {{ store.error }}
       <button class="btn btn-sm btn-secondary" @click="store.fetchRecords()">重试</button>
     </div>
@@ -48,24 +59,24 @@ onMounted(() => {
       <p>暂无借阅记录</p>
     </div>
 
-    <div v-else class="records-table">
-      <div class="table-header">
-        <span class="col-book">书名</span>
-        <span class="col-author">作者</span>
-        <span class="col-date col-borrowed">借阅日期</span>
-        <span class="col-date">到期日期</span>
-        <span class="col-date col-returned">归还日期</span>
-        <span class="col-status">状态</span>
+    <div v-else class="records-table" role="table" aria-label="借阅记录">
+      <div class="table-header" role="row">
+        <span class="col-book" role="columnheader">书名</span>
+        <span class="col-author" role="columnheader">作者</span>
+        <span class="col-date col-borrowed" role="columnheader">借阅日期</span>
+        <span class="col-date" role="columnheader">到期日期</span>
+        <span class="col-date col-returned" role="columnheader">归还日期</span>
+        <span class="col-status" role="columnheader">状态</span>
       </div>
-      <div v-for="rec in store.records" :key="rec.id" class="table-row">
-        <span class="col-book">{{ rec.book_title }}</span>
-        <span class="col-author">{{ rec.book_author || '—' }}</span>
-        <span class="col-date col-borrowed">{{ formatDate(rec.borrowed_at) }}</span>
-        <span class="col-date" :class="{ overdue: displayStatus(rec) === 'overdue' }">
+      <div v-for="rec in store.records" :key="rec.id" class="table-row" role="row">
+        <span class="col-book" role="cell">{{ rec.book_title }}</span>
+        <span class="col-author" role="cell">{{ rec.book_author || '—' }}</span>
+        <span class="col-date col-borrowed" role="cell">{{ formatDate(rec.borrowed_at) }}</span>
+        <span class="col-date" role="cell" :class="{ overdue: displayStatus(rec) === 'overdue' }">
           {{ formatDate(rec.due_date) }}
         </span>
-        <span class="col-date col-returned">{{ formatDate(rec.returned_at) }}</span>
-        <span class="col-status">
+        <span class="col-date col-returned" role="cell">{{ formatDate(rec.returned_at) }}</span>
+        <span class="col-status" role="cell">
           <span class="badge" :class="borrowStatusMeta(displayStatus(rec)).badge">
             {{ borrowStatusMeta(displayStatus(rec)).label }}
           </span>
@@ -91,21 +102,6 @@ onMounted(() => {
   justify-content: space-between;
   gap: var(--space-4);
   flex-wrap: wrap;
-}
-.page-head h1 {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
-}
-.eyebrow {
-  margin: 0 0 var(--space-1);
-  color: var(--color-primary-text);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-.sub {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
 }
 
 .borrowing-page > .ai-panel {

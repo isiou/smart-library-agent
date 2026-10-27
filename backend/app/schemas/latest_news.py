@@ -4,6 +4,9 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
+from app.schemas.datetimes import LocalDatetime, LocalDatetimeOptional
+from app.utils.datetimes import normalize_local_naive
+
 
 def _zero_if_none(value):
     """把计数列里的 NULL 当成 0。
@@ -35,11 +38,11 @@ class LatestNewsOut(BaseModel):
     content_html: str | None = None
     source_url: str
     source: str = "library_official"
-    published_at: datetime | None = None
+    published_at: LocalDatetimeOptional = None
     status: str
     review_reason: str | None = None
-    reviewed_at: datetime | None = None
-    updated_at: datetime | None = None
+    reviewed_at: LocalDatetimeOptional = None
+    updated_at: LocalDatetimeOptional = None
 
 
 class LatestNewsSummaryOut(BaseModel):
@@ -51,10 +54,10 @@ class LatestNewsSummaryOut(BaseModel):
     summary: str | None = None
     source_url: str
     source: str = "library_official"
-    published_at: datetime | None = None
+    published_at: LocalDatetimeOptional = None
     status: str
     review_reason: str | None = None
-    reviewed_at: datetime | None = None
+    reviewed_at: LocalDatetimeOptional = None
 
 
 class LatestNewsListOut(BaseModel):
@@ -72,6 +75,11 @@ class LatestNewsUpdate(BaseModel):
     published_at: datetime | None = None
     status: str | None = Field(default=None, pattern="^(published|withdrawn|rejected|pending)$")
     source_url: HttpUrl | None = None
+
+    @field_validator("published_at")
+    @classmethod
+    def to_local_wall_clock(cls, value: datetime | None) -> datetime | None:
+        return normalize_local_naive(value)
 
 
 class LatestNewsSyncOut(BaseModel):
@@ -93,8 +101,8 @@ class LatestNewsSyncOut(BaseModel):
     id: int
     trigger: str
     status: str
-    started_at: datetime
-    finished_at: datetime | None = None
+    started_at: LocalDatetime
+    finished_at: LocalDatetimeOptional = None
     # 五个计数列在库里允许 NULL，见 `_zero_if_none`。
     fetched: int = 0
     added: int = 0

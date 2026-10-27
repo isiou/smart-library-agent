@@ -35,6 +35,14 @@ from app.routers.chat import _tool_step_summary
         # 未登录/未授权不是「没有结果」，是这次调用根本没执行
         ("空间使用分析需要登录后使用。", "本次未能完成"),
         ("阅读推广内容生成需要登录后使用（游客模式下不保存生成结果）。", "本次未能完成"),
+        # 功能未启用同样是「没执行」，不是成功跑完
+        ("官网内容同步未启用，阅读活动档案暂不可用；活动中心的排期活动仍可查询。", "本次未能完成"),
+        # 在线目录失败要说明原因，不能只剩一句「本次未能完成」
+        ("在线目录请求超时，请稍后重试", "在线目录响应超时"),
+        ("在线目录暂时不可用，请稍后重试", "在线目录暂不可用"),
+        ("在线目录拒绝了本次请求", "在线目录拒绝请求"),
+        ("在线目录返回了无法识别的响应", "在线目录响应异常"),
+        ("在线目录检索失败：检索词过长", "在线目录检索失败"),
     ],
 )
 def test_negative_shapes(content: str, expected: str):
@@ -61,7 +69,20 @@ def test_success_is_not_mislabeled(content: str):
     assert _tool_step_summary(content) != "没有找到匹配内容"
 
 
+def test_catalog_hit_is_not_a_failure():
+    """成功检索以“在线目录命中”开头，不能因为前缀相同被误判为不可用。"""
+    content = "在线目录命中 13 条，显示前 2 条：\n- 《数据库系统概论》\n- 《分布式数据库系统概论》"
+    assert _tool_step_summary(content) == "找到 2 条结果"
+
+
 def test_result_count_from_leading_dashes():
     content = "检索结果：\n- 《A》\n- 《B》\n- 《C》\n说明文字 - 《不算》"
 
     assert _tool_step_summary(content) == "找到 3 条结果"
+
+
+def test_result_count_from_markdown_links():
+    """官网新闻与阅读档案的结果是 Markdown 链接，不是书名号。"""
+    content = "共找到 2 条：\n- [通知一](https://library.xujc.com/a/page.htm)\n- [通知二](https://library.xujc.com/b/page.htm)"
+
+    assert _tool_step_summary(content) == "找到 2 条结果"

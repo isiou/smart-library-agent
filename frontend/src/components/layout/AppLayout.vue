@@ -119,13 +119,7 @@ onBeforeUnmount(() => {
 /* 独立展厅：只改外壳宽度与底色，router-view 本身不搬家。 */
 .app-layout--standalone {
   min-height: 100vh;
-  background: #f4efe4;
-}
-
-@media (prefers-color-scheme: dark) {
-  .app-layout--standalone {
-    background: #111214;
-  }
+  background: var(--dh-paper);
 }
 
 .content.content--standalone {

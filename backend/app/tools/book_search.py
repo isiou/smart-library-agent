@@ -1,5 +1,8 @@
 """馆藏检索工具：本地 SQLite 与在线 OPAC 共用同一个工具入口。"""
 
+import asyncio
+import logging
+
 from langchain_core.tools import tool
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
@@ -11,11 +14,17 @@ from app.tools.common import (
     format_location,
     is_online_mode,
     keyword_conditions,
+    publish_books_card,
     status_label,
 )
 
 
-_MAX_RESULTS = 5
+_MAX_RESULTS = 10
+_ONLINE_RETRY_DELAY_SECONDS = 0.2
+
+logger = logging.getLogger(__name__)
+
+_SEARCH_CARD_NOTE = "\n\n（以上检索结果已由界面以卡片呈现，回答中概括结论即可，不要逐条复述书目字段。）"
 
 # 本地库支持的字段。OPAC 的 subject / publisher / series 由在线服务内部使用，
 # 不在对话工具的参数里暴露，避免模型把只在一边存在的字段当成通用能力。
@@ -26,6 +35,48 @@ _LOCAL_FIELD_COLUMNS = {
     "isbn": (Book.isbn,),
     "call_no": (Book.call_no,),
 }
+
+
+def _local_card_items(books: list[Book]) -> list[dict]:
+    return [
+        {
+            "book_id": b.id,
+            "marc_no": b.marc_no or None,
+            "title": b.title,
+            "author": b.author or None,
+            "category": b.category or None,
+            "call_no": b.call_no or None,
+            "year": None,
+            "publisher": b.publisher or None,
+            "status": status_label(b.status),
+            "location": format_location(b.location, b.call_no),
+            "source": "db",
+            "holdings": [],
+            "holdings_total": 0,
+        }
+        for b in books
+    ]
+
+
+def _online_card_items(books: list) -> list[dict]:
+    return [
+        {
+            "book_id": None,
+            "marc_no": item.marc_no or None,
+            "title": item.title,
+            "author": item.author or None,
+            "category": item.category or None,
+            "call_no": item.call_no or None,
+            "year": item.pub_year or None,
+            "publisher": item.publisher or None,
+            "status": item.status or None,
+            "location": None,
+            "source": "opac",
+            "holdings": [],
+            "holdings_total": item.total_holdings or 0,
+        }
+        for item in books
+    ]
 
 
 def _format_local_books(books: list[Book]) -> str:
@@ -53,7 +104,7 @@ def _format_online_books(result) -> str:
             f"| marc_no: {item.marc_no}"
         )
     if result.total > len(result.items):
-        lines.append("如需更多结果，请缩小关键词或改用题名/作者检索。")
+        lines.append("当前只展示候选页，不代表全部馆藏；如需更多结果，请缩小关键词或改用其它书目工具。")
     return "\n".join(lines)
 
 
@@ -62,8 +113,8 @@ async def search_books(query: str, field: str = "any") -> str:
     """用途：检索图书馆书目，支持书名、作者、ISBN、索书号与书目记录号。
     适用：用户要找书、按作者或关键词查书，或提供 ISBN / 索书号 / 记录号。
     不适用：已知具体书名要查详情用 get_book_detail；查架位用 get_book_location；馆外新书用 search_books_online。
-    参数：query 为检索词；field 可选 any / title / author / isbn / call_no / marc_no，默认 any，多个关键词用空格分隔。
-    返回：最多 5 条匹配书目，含标题、作者、ISBN、索书号、架位与状态；在线模式含 marc_no。
+    参数：query 为检索词；field 可选 any / title / author / isbn / call_no / marc_no，默认 any；按主题、年份或方向找书用 any，title 只用于已确认的完整书名；多个关键词用空格分隔。
+    返回：最多 10 条匹配书目，含标题、作者、ISBN、索书号、架位与状态；在线模式含 marc_no。结果超过一页时只是候选页，不代表全部馆藏。
     边界：在线模式实时查询 OPAC，不含本地借阅状态；标题含特殊标点时用空格替代。
     """
     query = (query or "").strip()
@@ -73,17 +124,47 @@ async def search_books(query: str, field: str = "any") -> str:
     normalized_field = normalize_search_field(field)
 
     if is_online_mode():
-        from app.services.catalog_service import CatalogError, CatalogService
+        from app.services.catalog_service import CatalogError, CatalogInputError, CatalogService
+
+        async def online_search():
+            try:
+                return await CatalogService.search_books(
+                    query,
+                    field=normalized_field,
+                    page_size=_MAX_RESULTS,
+                )
+            except CatalogInputError:
+                raise
+            except CatalogError as exc:
+                # OPAC 的瞬时超时和应用层错误都出现过；参数错误不重试。
+                # 一次短延迟重试比把一次偶发失败直接交给模型更可靠。
+                logger.warning(
+                    "search_books retrying after catalog error: query=%r field=%s error=%s",
+                    query,
+                    normalized_field,
+                    exc,
+                )
+                await asyncio.sleep(_ONLINE_RETRY_DELAY_SECONDS)
+                return await CatalogService.search_books(
+                    query,
+                    field=normalized_field,
+                    page_size=_MAX_RESULTS,
+                )
 
         try:
-            result = await CatalogService.search_books(
-                query,
-                field=normalized_field,
-                page_size=_MAX_RESULTS,
-            )
+            result = await online_search()
         except CatalogError as exc:
+            logger.warning(
+                "search_books failed: query=%r field=%s error=%s",
+                query,
+                normalized_field,
+                exc,
+            )
             return str(exc)
-        return _format_online_books(result)
+        text = _format_online_books(result)
+        if result.items and publish_books_card("search", _online_card_items(result.items)):
+            text += _SEARCH_CARD_NOTE
+        return text
 
     if normalized_field == "marc_no":
         conditions = [Book.marc_no == query]
@@ -99,7 +180,10 @@ async def search_books(query: str, field: str = "any") -> str:
 
     if not books:
         return "未找到相关图书"
-    return _format_local_books(books)
+    text = _format_local_books(books)
+    if publish_books_card("search", _local_card_items(books)):
+        text += _SEARCH_CARD_NOTE
+    return text
 
 
 book_search_tool = search_books

@@ -7,9 +7,11 @@
  *
  * 存储键名集中在 `utils/session.js`，本模块不直接拼键名。
  */
-import { clearSession } from '../utils/session'
+import { clearSession, getToken } from '../utils/session'
 
-export async function handleUnauthorized() {
+export async function handleUnauthorized(requestToken) {
+  // 旧请求的 401 不能清掉换号后刚刚建立的新会话。
+  if (requestToken && getToken() && requestToken !== getToken()) return
   clearSession()
 
   try {

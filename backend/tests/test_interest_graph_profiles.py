@@ -78,3 +78,35 @@ async def test_build_profiles_ranks_categories_by_borrow_count():
     assert me.categories[0] == majority[1]
     assert minority[1] in me.categories
     assert me.tags == ["探针标签"]
+
+
+def _profile(uid: int, *, tags: list[str], vector: list[float]) -> igs.InterestProfile:
+    return igs.InterestProfile(
+        user_id=uid,
+        username=f"probe{uid}",
+        full_name=f"读者{uid}",
+        department=None,
+        major=None,
+        grade=None,
+        tags=tags,
+        vector=vector,
+    )
+
+
+def test_match_peers_skips_reader_without_interest_terms():
+    me = _profile(1, tags=["文学"], vector=[1.0, 0.0])
+    empty = _profile(2, tags=[], vector=[1.0, 0.0])
+    peer = _profile(3, tags=["文学"], vector=[1.0, 0.0])
+
+    matches = igs.match_peers(me, [empty, peer], limit=5)
+
+    assert [item["user_id"] for item in matches] == [3]
+
+
+def test_build_graph_has_no_peer_edge_without_terms():
+    me = _profile(1, tags=["文学"], vector=[1.0, 0.0])
+    empty = _profile(2, tags=[], vector=[1.0, 0.0])
+
+    graph = igs.build_graph([me, empty], [])
+
+    assert not [edge for edge in graph["edges"] if edge["kind"] == "peer"]

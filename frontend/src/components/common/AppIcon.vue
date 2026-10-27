@@ -16,7 +16,6 @@ const props = defineProps({
 
 // 少数几个调用点用的是别的名字，指向同一个图形。仅此而已。
 const ALIASES = {
-  check: 'check-circle',
   'trash-2': 'trash2',
   link: 'file-text',
   upload: 'upload-cloud',
@@ -52,6 +51,8 @@ const ICON_BODIES = {
   'map-pin': '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /> <circle cx="12" cy="10" r="3" />',
   plus: '<path d="M5 12h14" /> <path d="M12 5v14" />',
   'refresh-cw': '<path d="M21 12a9 9 0 1 1-2.64-6.36" /> <path d="M21 3v6h-6" />',
+  newspaper:
+    '<path d="M4 5h13v15H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z" /> <path d="M17 8h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /> <path d="M7 9h6" /> <path d="M7 13h6" /> <path d="M7 17h4" />',
   calendar:
     '<rect x="3" y="5" width="18" height="16" rx="2" /> <path d="M3 10h18" /> <path d="M8 3v4" /> <path d="M16 3v4" /> <rect x="7" y="13" width="3" height="3" rx="0.5" /> <rect x="14" y="13" width="3" height="3" rx="0.5" />',
   'zoom-in':

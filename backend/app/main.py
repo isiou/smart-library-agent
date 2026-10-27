@@ -26,9 +26,11 @@ from app.routers import (
     latest_news,
     memory,
     persona,
+    reading,
     regulations,
     space,
     special_collection,
+    sync_admin,
 )
 
 
@@ -73,6 +75,11 @@ async def lifespan(app: FastAPI):
     await init_database()
     await asyncio.to_thread(init_chromadb)
 
+    from app.services.sync_admin_service import mark_interrupted_runs
+
+    async with async_session() as session:
+        await mark_interrupted_runs(session)
+
     from app.services.agent_service import AgentService
     from app.services.llm_factory import provider_label
     from app.services.reranker_service import RerankerService
@@ -88,22 +95,18 @@ async def lifespan(app: FastAPI):
     # 而且它永远不阻塞请求。
     RerankerService.warm_up_async()
 
-    from app.config import CATALOG_HIGHLIGHTS_SYNC_ENABLED, LATEST_NEWS_SYNC_ENABLED
+    from app.config import ONLINE_DATA_ENABLED
 
-    # 最新消息的官网同步默认开启；测试与 CI 用 LATEST_NEWS_SYNC_ENABLED=0 关掉它。
-    # 否则任何用到 `client` fixture 的用例一启动就会真的去抓 library.xujc.com 的
-    # 三个栏目并对新条目调用 LLM 审批（`sync_news(..., trigger="scheduled")`），
-    # 实测让整套测试卡住十几分钟、CPU 只走了 9 秒。
-    if LATEST_NEWS_SYNC_ENABLED:
+    # 三个循环在 online 模式下都启动；是否真正执行由每轮读取的落库配置决定。
+    # 这样管理面板启用一个先前关闭的任务时，不必重启进程。
+    if ONLINE_DATA_ENABLED:
+        from app.services.catalog_highlight_service import sync_loop as catalog_sync_loop
         from app.services.latest_news_service import hourly_sync_loop
+        from app.services.official_content_service import sync_loop as official_sync_loop
 
         track_background_task(hourly_sync_loop(async_session))
-
-    # 热门/推荐快照同样在后台抓取；失败只保留旧快照，不阻塞启动。
-    if CATALOG_HIGHLIGHTS_SYNC_ENABLED:
-        from app.services.catalog_highlight_service import sync_loop
-
-        track_background_task(sync_loop(async_session))
+        track_background_task(catalog_sync_loop(async_session))
+        track_background_task(official_sync_loop(async_session))
 
     yield
 
@@ -143,6 +146,8 @@ app.include_router(space.router)
 app.include_router(analysis.router)
 app.include_router(activities.router)
 app.include_router(latest_news.router)
+app.include_router(reading.router)
+app.include_router(sync_admin.router)
 
 
 @app.get("/")

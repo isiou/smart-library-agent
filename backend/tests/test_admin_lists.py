@@ -33,3 +33,92 @@ def test_cannot_demote_last_admin(client):
     )
     assert resp.status_code == 400
     assert "最后一个管理员" in resp.json()["detail"]
+
+
+def test_admin_can_clear_optional_user_fields(client):
+    admin = _headers(client, "admin")
+    users = client.get("/api/v1/admin/users?size=200", headers=admin).json()["items"]
+    target = next(item for item in users if item["username"] == "student1")
+    original = target.get("department")
+    try:
+        assert (
+            client.put(
+                f"/api/v1/admin/users/{target['id']}",
+                json={"department": "测试院系"},
+                headers=admin,
+            ).status_code
+            == 200
+        )
+        cleared = client.put(
+            f"/api/v1/admin/users/{target['id']}",
+            json={"department": None},
+            headers=admin,
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["department"] is None
+    finally:
+        client.put(
+            f"/api/v1/admin/users/{target['id']}",
+            json={"department": original},
+            headers=admin,
+        )
+
+
+def test_admin_can_clear_regulation_effective_date(client):
+    admin = _headers(client, "admin")
+    created = client.post(
+        "/api/v1/regulations",
+        json={
+            "title": "审计测试规章",
+            "content": "审计测试内容",
+            "category": "service",
+            "effective_date": "2026-01-01",
+        },
+        headers=admin,
+    )
+    assert created.status_code == 201, created.text
+    regulation_id = created.json()["id"]
+    try:
+        updated = client.put(
+            f"/api/v1/regulations/{regulation_id}",
+            json={"effective_date": None},
+            headers=admin,
+        )
+        assert updated.status_code == 200
+        assert updated.json()["effective_date"] is None
+    finally:
+        client.delete(f"/api/v1/regulations/{regulation_id}", headers=admin)
+
+
+async def test_admin_can_return_overdue_record(client, admin):
+    from datetime import date
+
+    from sqlalchemy import delete, select
+
+    from app.database.models import Book, BorrowingRecord, User
+    from app.database.session import async_session
+
+    async with async_session() as session:
+        user = (await session.execute(select(User).limit(1))).scalar_one()
+        book = (await session.execute(select(Book).where(Book.status == "available").limit(1))).scalar_one()
+        record = BorrowingRecord(
+            user_id=user.id,
+            book_id=book.id,
+            due_date=date(2020, 1, 1),
+            status="overdue",
+        )
+        session.add(record)
+        await session.commit()
+        await session.refresh(record)
+        record_id = record.id
+
+    try:
+        response = client.post(f"/api/v1/admin/borrowing/{record_id}/return", headers=admin)
+        assert response.status_code == 200, response.text
+        async with async_session() as session:
+            saved = await session.get(BorrowingRecord, record_id)
+            assert saved.status == "returned_late"
+    finally:
+        async with async_session() as session:
+            await session.execute(delete(BorrowingRecord).where(BorrowingRecord.id == record_id))
+            await session.commit()

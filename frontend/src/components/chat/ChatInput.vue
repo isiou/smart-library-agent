@@ -86,6 +86,10 @@ function onKeydown(e) {
   }
 }
 
+function clearAttachmentError() {
+  attachmentError.value = ''
+}
+
 /** 选文件后立刻上传抽取文本 —— 抽取在服务端做，前端只拿到可预览的纯文本。 */
 async function onFileChange(event) {
   const file = event.target.files?.[0]
@@ -105,24 +109,35 @@ async function onFileChange(event) {
           <AppIcon name="loader" :size="14" />
           正在读取附件…
         </span>
-        <span v-else-if="attachmentError" class="attach-chip error">
-          <AppIcon name="info" :size="14" />
-          {{ attachmentError }}
-        </span>
-        <span v-else class="attach-chip">
-          <AppIcon name="file-text" :size="14" />
-          <span class="attach-name">{{ pendingAttachment.name }}</span>
-          <span class="attach-meta">{{ pendingAttachment.chars }} 字</span>
-          <button
-            class="attach-del"
-            type="button"
-            title="移除附件"
-            aria-label="移除附件"
-            @click="store.clearAttachment()"
-          >
-            <AppIcon name="x" :size="13" />
-          </button>
-        </span>
+        <template v-else>
+          <span v-if="pendingAttachment" class="attach-chip">
+            <AppIcon name="file-text" :size="14" />
+            <span class="attach-name">{{ pendingAttachment.name }}</span>
+            <span class="attach-meta">{{ pendingAttachment.chars }} 字</span>
+            <button
+              class="attach-del"
+              type="button"
+              title="移除附件"
+              aria-label="移除附件"
+              @click="store.clearAttachment()"
+            >
+              <AppIcon name="x" :size="13" />
+            </button>
+          </span>
+          <span v-if="attachmentError" class="attach-chip error">
+            <AppIcon name="info" :size="14" />
+            {{ attachmentError }}
+            <button
+              class="attach-del"
+              type="button"
+              title="清除提示"
+              aria-label="清除附件错误提示"
+              @click="clearAttachmentError"
+            >
+              <AppIcon name="x" :size="13" />
+            </button>
+          </span>
+        </template>
       </div>
 
       <textarea
@@ -130,6 +145,7 @@ async function onFileChange(event) {
         v-model="input"
         class="input-area"
         rows="1"
+        maxlength="8000"
         placeholder="输入问题或检索需求"
         aria-label="输入问题或检索需求"
         :disabled="disabled"
@@ -216,12 +232,14 @@ async function onFileChange(event) {
         </button>
       </div>
     </div>
+    <!-- 语音错误单独成行：输入提示在窄屏会隐藏，而手机正是语音输入的主要场景。 -->
+    <p v-if="asrError" class="voice-error" role="alert">{{ asrError }}</p>
     <p class="composer-hint">
       {{
         isStreaming && !streamingHere
           ? '另一会话正在生成，请先停止或等待完成'
           : 'Enter 发送 · Shift + Enter 换行'
-      }}<span v-if="asrError" class="asr-error"> · {{ asrError }}</span>
+      }}
     </p>
   </div>
 </template>
@@ -365,8 +383,11 @@ async function onFileChange(event) {
   color: var(--color-text-muted);
 }
 
-.asr-error {
-  color: var(--color-error);
+.voice-error {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--color-error-text);
 }
 
 .input-area {

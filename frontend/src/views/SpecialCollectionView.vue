@@ -9,12 +9,23 @@
  *
  * 图谱由 GraphCanvas / AntV G6 渲染；本页面负责资源检索、管理与功能间联动。
  */
-import { computed, defineAsyncComponent, defineComponent, h, nextTick, onMounted, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue'
 import * as api from '../api/specialCollection'
 import { extractErrorMessage } from '../api/client'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { scrollBehavior } from '../utils/motion'
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import ModalShell from '../components/common/ModalShell.vue'
@@ -97,6 +108,7 @@ const graphTypeFilter = ref('')
 
 const semanticQuery = ref('')
 const semanticHits = ref([])
+const semanticEmpty = ref(false)
 const itemsSection = ref(null)
 
 const graph = ref({ nodes: [], edges: [], triple_count: 0 })
@@ -104,7 +116,7 @@ const graphStats = ref(null)
 const graphLoading = ref(false)
 const exhibitionsLoading = ref(false)
 
-// 建立索引可能跑很久（10,417 条约 25 分钟），要给出进行中的反馈
+// 建立索引可能跑很久（全量约 25 分钟），要给出进行中的反馈
 const reindexing = ref(false)
 const notice = ref('')
 const editingItemId = ref(null)
@@ -145,7 +157,8 @@ function emptyResourceForm() {
 
 /** 未索引的条目数 —— 决定要不要提醒管理员去建立索引。 */
 const unindexedCount = computed(() => {
-  if (!graphStats.value) return 0
+  // null 表示索引状态尚未读取；不能当成 0，否则按钮会在状态未知时触发强制全量重建。
+  if (!graphStats.value) return null
   return Math.max((graphStats.value.items || 0) - (graphStats.value.indexed || 0), 0)
 })
 // 详情抽展（修复「无法显示详细档案」：卡片原本不可点击，没有任何详情入口）
@@ -176,6 +189,11 @@ const graphFocus = ref(null)
 const entitySuggestions = ref([])
 let suggestionTimer = null
 let suggestionSeq = 0
+
+onBeforeUnmount(() => {
+  clearTimeout(suggestionTimer)
+  suggestionsCleared()
+})
 
 const exhibitions = ref([])
 const editingExhibitionId = ref(null)
@@ -208,7 +226,11 @@ function colorOf(kind) {
   return TYPE_COLORS[kind] || graphColorOf(kind)
 }
 
-const { loading, error, run } = useAsyncGuard('操作失败')
+const { error, run } = useAsyncGuard('操作失败')
+// 列表失败必须独立留存：图谱统计、展线等请求随后也会调用 `run`，共用一份
+// error 时后发请求会把列表错误清空，页面显示成「暂无特藏资料」。
+const { loading: itemsLoading, error: itemsError, run: runItems } = useAsyncGuard('操作失败')
+const pageError = computed(() => error.value || itemsError.value)
 
 async function loadTypes() {
   const data = await run(() => api.listTypes())
@@ -219,7 +241,7 @@ async function loadTypes() {
 async function loadItems() {
   // 翻页、筛选或刷新后勾选状态不再对应同一批行；不要静默保留。
   selectedIds.value = []
-  const data = await run(
+  const data = await runItems(
     () =>
       api.searchItems({
         q: keyword.value,
@@ -231,8 +253,14 @@ async function loadItems() {
     { latest: true, latestKey: 'items' },
   )
   if (data) {
-    items.value = data.items || []
     total.value = data.total || 0
+    // 删除末页最后一条后页码会越界；夹到最后一页再取一次。
+    const pages = Math.max(1, Math.ceil(total.value / size.value))
+    if (page.value > pages) {
+      page.value = pages
+      return loadItems()
+    }
+    items.value = data.items || []
   }
 }
 
@@ -279,7 +307,7 @@ async function changeSize(value) {
 /** 翻页后回到展柜顶部：否则读者停在页脚，看到的是新一页的末尾。 */
 async function scrollToItems() {
   await nextTick()
-  itemsSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  itemsSection.value?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
 }
 
 function startCreateResource() {
@@ -290,7 +318,10 @@ function startCreateResource() {
 }
 
 async function startEditResource(item) {
-  const fullItem = await run(() => api.getItem(item.id))
+  const fullItem = await run(() => api.getItem(item.id), {
+    latest: true,
+    latestKey: 'resource-edit',
+  })
   if (!fullItem) return
   editingItemId.value = item.id
   resourceForm.value = {
@@ -515,7 +546,7 @@ async function doSetItemStatus(item, status) {
   }
 }
 
-/** 切展区时同步 URL；深链/刷新/前进后退都回到同一个展区。 */
+/** 切展区时同步 URL；深链与刷新都回到同一个展区。 */
 function syncTab(name, { dropItem = false } = {}) {
   tab.value = name
   if (!router || !route) return
@@ -524,6 +555,17 @@ function syncTab(name, { dropItem = false } = {}) {
   const sameTab = route?.query?.tab === name
   const itemDropped = !dropItem || !route?.query?.item
   if (sameTab && itemDropped) return
+  router.replace({ query })
+}
+
+/** 图谱聚焦也进 URL：刷新、分享与浏览器后退才能复原同一个实体/关键词。 */
+function syncGraphScope({ subject = '', keyword = '' } = {}) {
+  if (!router || !route) return
+  const query = { ...(route.query || {}), tab: 'graph' }
+  if (subject) query.subject = subject
+  else delete query.subject
+  if (keyword) query.keyword = keyword
+  else delete query.keyword
   router.replace({ query })
 }
 
@@ -574,12 +616,16 @@ async function runSemantic() {
     latest: true,
     latestKey: 'semantic',
   })
-  if (data) semanticHits.value = data.items || []
+  if (data) {
+    semanticHits.value = data.items || []
+    semanticEmpty.value = semanticHits.value.length === 0
+  }
 }
 
 function clearSemantic() {
   semanticQuery.value = ''
   semanticHits.value = []
+  semanticEmpty.value = false
 }
 
 /** 向量库里的正文以 `[题名]` 开头；结果列表再重复一遍题名只是噪音。 */
@@ -589,7 +635,11 @@ function snippetOf(hit) {
   return title && text.startsWith(`[${title}]`) ? text.slice(title.length + 2).trim() : text
 }
 
+let graphSeq = 0
+let exhibitionsSeq = 0
+
 async function loadGraph() {
+  const ticket = ++graphSeq
   graphLoading.value = true
   const params = { limit: edgeLimit.value }
   if (graphTypeFilter.value) params.collection_type = graphTypeFilter.value
@@ -597,6 +647,7 @@ async function loadGraph() {
   if (keywordFilter.value.trim()) params.keyword = keywordFilter.value.trim()
   else if (subjectFilter.value.trim()) params.subject = subjectFilter.value.trim()
   const data = await run(() => api.getGraph(params), { latest: true, latestKey: 'graph' })
+  if (ticket !== graphSeq) return data
   if (data) {
     graph.value = data
     graphFocus.value = data.focus || null
@@ -618,6 +669,7 @@ async function focusSubject(name) {
   if (!value) return
   subjectFilter.value = value
   keywordFilter.value = ''
+  syncGraphScope({ subject: value })
   const data = await loadGraph()
   if (!data) return
   if (graphFocus.value && !graphFocus.value.matched) {
@@ -633,6 +685,7 @@ async function focusKeyword(keyword) {
   if (!value) return
   keywordFilter.value = value
   subjectFilter.value = ''
+  syncGraphScope({ keyword: value })
   const data = await loadGraph()
   if (data) error.value = ''
 }
@@ -662,8 +715,16 @@ function clearSubject() {
   keywordFilter.value = ''
   graphFocus.value = null
   focusNodeId.value = ''
+  entitySuggestions.value = []
+  suggestionSeq += 1
   error.value = ''
+  syncGraphScope()
   loadGraph()
+}
+
+function suggestionsCleared() {
+  suggestionSeq += 1
+  entitySuggestions.value = []
 }
 
 /** 输入实体名时给出候选。没有它，用户只能凭记忆手打全名与简繁写法。 */
@@ -671,7 +732,7 @@ function suggestEntities() {
   clearTimeout(suggestionTimer)
   const value = subjectFilter.value.trim()
   if (!value) {
-    entitySuggestions.value = []
+    suggestionsCleared()
     return
   }
   const ticket = ++suggestionSeq
@@ -691,11 +752,13 @@ async function loadGraphStats() {
 }
 
 async function loadExhibitions() {
+  const ticket = ++exhibitionsSeq
   exhibitionsLoading.value = true
   const data = await run(() => api.listExhibitions({ includeUnpublished: auth.isAdmin }), {
     latest: true,
     latestKey: 'exhibitions',
   })
+  if (ticket !== exhibitionsSeq) return
   if (Array.isArray(data)) exhibitions.value = data
   exhibitionsLoading.value = false
 }
@@ -773,12 +836,25 @@ async function doRemoveExhibition(exhibition) {
  *
  * 开放数据导入只写 SQLite 行，索引必须显式触发；新条目因此可能暂时无法参与语义检索。
  */
-async function reindexAll() {
+function reindexAll() {
+  // 全部已索引时是一次全量重建（约 25 分钟），必须先确认；只补未索引条目则直接执行。
+  if (unindexedCount.value === 0) {
+    askConfirm(
+      '重建语义索引',
+      '全部资料都已建立索引。重建会逐条重新计算嵌入，耗时较长并占用嵌入服务，继续？',
+      () => doReindex(true),
+    )
+    return
+  }
+  doReindex(false)
+}
+
+async function doReindex(force) {
   reindexing.value = true
   notice.value = ''
   try {
     // 全部条目已索引时按钮语义是“重建”，必须让后端真的重做，而不是只筛未索引行。
-    const result = await api.reindexSpecial({ force: unindexedCount.value === 0 })
+    const result = await api.reindexSpecial({ force })
     const done = result?.indexed ?? 0
     const failed = result?.errors ?? 0
     notice.value = `已建立语义索引 ${done} 条` + (failed ? `，失败 ${failed} 条（可重试）` : '') + '。'
@@ -843,12 +919,11 @@ function openDetail(item) {
 async function openSemanticHit(hit) {
   const id = Number(hit?.item_id)
   if (!Number.isFinite(id) || id <= 0) return
-  try {
-    const detail = await api.getItem(id)
-    openDetail(detail)
-  } catch (e) {
-    error.value = extractErrorMessage(e, '打开档案失败')
-  }
+  const detail = await run(() => api.getItem(id), {
+    latest: true,
+    latestKey: 'semantic-open',
+  })
+  if (detail) openDetail(detail)
 }
 
 /** 抽展内前后翻阅：替换当前历史项，不把每一篇都塞进浏览记录。 */
@@ -884,7 +959,7 @@ function openScholarProfile(item) {
 /** 列表卡片只展示标签型关键词；开放数据导入的 dict 形状交给详情页。 */
 function keywordsOf(item) {
   if (!Array.isArray(item.keywords)) return []
-  return item.keywords.filter((word) => typeof word === 'string' && word.trim()).slice(0, 3)
+  return item.keywords.filter((word) => typeof word === 'string' && word.trim())
 }
 
 function paperCountOf(item) {
@@ -904,13 +979,12 @@ function orgsOf(item) {
     .split(/[、,，]/)
     .map((part) => part.trim())
     .filter(Boolean)
-    .slice(0, 3)
 }
 
 /**
  * 从详情跳到图谱并聚焦该实体。
  *
- * 回归绊线：这里曾在**当前已加载的 300 条边**里找节点，找不到就报
+ * 回归绊线：这里曾在当前已加载的 300 条边里找节点，找不到就报
  * 「图谱中没有找到」。而「厦门大学嘉庚学院」完全可能不在这一批边里 ——
  * 用户点的是「在图谱中聚焦」，得到的却是一句「没有找到」。现在把名字交给
  * 后端重新查询自我网络，跨资料关系由后端保证。
@@ -947,7 +1021,8 @@ async function openDetailByName(nodeId) {
   const name = nodeName(nodeId)
   if (!name) return
   try {
-    const data = await api.searchItems({ q: name, collection_type: 'hongshu', page: 1, size: 20 })
+    // 不限定 collection_type：人物节点可能来自任何特藏类别，先按名称取回再筛。
+    const data = await api.searchItems({ q: name, page: 1, size: 20 })
     const matches = (data.items || []).filter((it) => it.creator === name || it.title === name)
     const hit = matches.find((it) => it.is_scholar)
     if (hit) {
@@ -958,7 +1033,7 @@ async function openDetailByName(nodeId) {
       openDetail(matches[0])
       return
     }
-    notice.value = `「${name}」来自地方文献，暂无独立学人档案，可继续在图谱中查看其关联`
+    notice.value = `「${name}」暂无独立学人档案，可继续在图谱中查看其关联`
   } catch (e) {
     error.value = extractErrorMessage(e, '打开档案失败')
   }
@@ -966,7 +1041,7 @@ async function openDetailByName(nodeId) {
 
 onMounted(async () => {
   // 首屏只要分类字典与第一页资源卡片；图谱统计（约 300 ms）晚一步回填页头，
-  // 不阻塞列表出现。以前它是串行 await 的最后一环，首屏被它硬生生拖住。
+  // 不阻塞列表出现。串行 await 会把它变成首屏最后一环。
   await Promise.all([loadTypes(), loadItems()])
   loadGraphStats()
   const itemId = Number(route?.query?.item)
@@ -1033,30 +1108,60 @@ onMounted(async () => {
           入口必须和它要解决的问题放在一起。
         -->
         <div v-if="auth.isAdmin" class="admin-actions">
-          <span v-if="unindexedCount" class="unindexed">{{ unindexedCount }} 条未建立语义索引</span>
-          <span v-else-if="graphStats" class="indexed-ok">已全部建立语义索引</span>
-          <button class="btn btn-secondary btn-sm" :disabled="reindexing" @click="reindexAll">
+          <span v-if="!graphStats" class="muted small">正在读取索引状态…</span>
+          <span v-else-if="unindexedCount" class="unindexed">{{ unindexedCount }} 条未建立语义索引</span>
+          <span v-else class="indexed-ok">已全部建立语义索引</span>
+          <button class="btn btn-secondary btn-sm" :disabled="reindexing || !graphStats" @click="reindexAll">
             <AppIcon name="refresh-cw" :size="13" />
-            {{ reindexing ? '建立索引中…' : unindexedCount ? '建立语义索引' : '重建语义索引' }}
+            {{
+              reindexing
+                ? '建立索引中…'
+                : !graphStats
+                  ? '索引状态读取中…'
+                  : unindexedCount
+                    ? '建立语义索引'
+                    : '重建语义索引'
+            }}
           </button>
         </div>
       </div>
     </header>
 
-    <div v-if="error" class="alert">{{ error }}</div>
-    <div v-if="notice" class="notice">{{ notice }}</div>
+    <div v-if="pageError" class="alert" role="alert">{{ pageError }}</div>
+    <div v-if="notice" class="notice" role="status">{{ notice }}</div>
 
-    <nav class="tabs dh-tabs">
-      <button :class="{ active: tab === 'items' }" @click="openTab('items')">
+    <nav class="tabs dh-tabs" role="group" aria-label="特藏数字人文展区">
+      <button
+        type="button"
+        :aria-pressed="tab === 'items'"
+        :class="{ active: tab === 'items' }"
+        @click="openTab('items')"
+      >
         <span>特藏展厅</span>
       </button>
-      <button v-if="auth.isAdmin" :class="{ active: tab === 'manage' }" @click="openTab('manage')">
+      <button
+        v-if="auth.isAdmin"
+        type="button"
+        :aria-pressed="tab === 'manage'"
+        :class="{ active: tab === 'manage' }"
+        @click="openTab('manage')"
+      >
         <span>档案管理</span>
       </button>
-      <button :class="{ active: tab === 'graph' }" @click="openTab('graph')">
+      <button
+        type="button"
+        :aria-pressed="tab === 'graph'"
+        :class="{ active: tab === 'graph' }"
+        @click="openTab('graph')"
+      >
         <span>知识图谱</span>
       </button>
-      <button :class="{ active: tab === 'curation' }" @click="openTab('curation')">
+      <button
+        type="button"
+        :aria-pressed="tab === 'curation'"
+        :class="{ active: tab === 'curation' }"
+        @click="openTab('curation')"
+      >
         <span>线上策展</span>
       </button>
     </nav>
@@ -1066,15 +1171,22 @@ onMounted(async () => {
       <div class="dh-section-head">
         <div>
           <h2>特藏展厅</h2>
-          <p class="dh-count">{{ loading && !items.length ? '正在整理藏品…' : `共 ${total} 条藏品` }}</p>
+          <p class="dh-count">
+            {{ itemsLoading && !items.length ? '正在整理藏品…' : `共 ${total} 条藏品` }}
+          </p>
         </div>
         <p class="dh-lead">按类别、题名与责任者等浏览馆藏</p>
       </div>
 
       <div class="dh-search">
         <div class="filters">
-          <input v-model="keyword" placeholder="按题名、责任者或年代检索" @keyup.enter="applyFilters" />
-          <select v-model="itemsTypeFilter" @change="applyFilters">
+          <input
+            v-model="keyword"
+            aria-label="按题名、责任者或年代检索"
+            placeholder="按题名、责任者或年代检索"
+            @keyup.enter="applyFilters"
+          />
+          <select v-model="itemsTypeFilter" aria-label="按类别筛选" @change="applyFilters">
             <option value="">全部类别</option>
             <option v-for="t in types" :key="t.value" :value="t.value">{{ t.label }}</option>
           </select>
@@ -1085,10 +1197,17 @@ onMounted(async () => {
         </div>
 
         <div class="semantic">
-          <input v-model="semanticQuery" placeholder="输入自然语言描述" @keyup.enter="runSemantic" />
+          <input
+            v-model="semanticQuery"
+            aria-label="输入自然语言描述"
+            placeholder="输入自然语言描述"
+            @keyup.enter="runSemantic"
+          />
           <button class="btn ghost" @click="runSemantic">语义检索</button>
         </div>
       </div>
+
+      <p v-if="semanticEmpty" class="muted small">没有匹配的语义结果，换个说法再试。</p>
 
       <div v-if="semanticHits.length" class="semantic-hits" aria-live="polite">
         <div class="semantic-head">
@@ -1114,7 +1233,7 @@ onMounted(async () => {
         </button>
       </div>
 
-      <div v-if="loading && !items.length" class="item-grid" aria-hidden="true">
+      <div v-if="itemsLoading && !items.length" class="item-grid" aria-hidden="true">
         <div v-for="n in 6" :key="n" class="item-card dh-card skeleton">
           <span class="sk sk-badge"></span>
           <span class="sk sk-title"></span>
@@ -1188,7 +1307,12 @@ onMounted(async () => {
 
       <!-- 处理器只写单个方法调用：多语句内联 @click 会被 Prettier 拆行并丢掉分隔符（AGENTS.md §7.3） -->
       <div v-if="total > 8" class="pager">
-        <select :value="size" class="page-size" @change="changeSize($event.target.value)">
+        <select
+          :value="size"
+          class="page-size"
+          aria-label="每页条数"
+          @change="changeSize($event.target.value)"
+        >
           <option :value="12">12 条/页</option>
           <option :value="24">24 条/页</option>
           <option :value="48">48 条/页</option>
@@ -1203,6 +1327,7 @@ onMounted(async () => {
             type="number"
             min="1"
             :max="totalPages"
+            aria-label="跳转到页码"
             @change="jumpToPage($event.target.value)"
           />
           / {{ totalPages }} 页
@@ -1227,8 +1352,13 @@ onMounted(async () => {
       </div>
       <h3>现有资料（{{ total }}）</h3>
       <div class="filters">
-        <input v-model="keyword" placeholder="按题名、责任者或年代检索" @keyup.enter="applyFilters" />
-        <select v-model="itemsTypeFilter" @change="applyFilters">
+        <input
+          v-model="keyword"
+          aria-label="按题名、责任者或年代检索"
+          placeholder="按题名、责任者或年代检索"
+          @keyup.enter="applyFilters"
+        />
+        <select v-model="itemsTypeFilter" aria-label="按类别筛选" @change="applyFilters">
           <option value="">全部类别</option>
           <option v-for="t in types" :key="t.value" :value="t.value">{{ t.label }}</option>
         </select>
@@ -1360,7 +1490,12 @@ onMounted(async () => {
       <!-- 管理列表与展柜共用同一份分页状态；10,417 条只靠「下一页」是走不完的，
            这里同样提供每页大小与跳页（与展柜区一致的控件）。 -->
       <div class="pagination">
-        <select :value="size" class="page-size" @change="changeSize($event.target.value)">
+        <select
+          :value="size"
+          class="page-size"
+          aria-label="每页条数"
+          @change="changeSize($event.target.value)"
+        >
           <option :value="12">12 条/页</option>
           <option :value="24">24 条/页</option>
           <option :value="48">48 条/页</option>
@@ -1375,6 +1510,7 @@ onMounted(async () => {
             type="number"
             min="1"
             :max="totalPages"
+            aria-label="跳转到页码"
             @change="jumpToPage($event.target.value)"
           />
           / {{ totalPages }} 页
@@ -1395,11 +1531,11 @@ onMounted(async () => {
         <p class="dh-lead">展示从资料正文与学人档案中整理出的显式关系</p>
       </div>
       <div class="filters">
-        <select v-model="graphTypeFilter" @change="loadGraph">
+        <select v-model="graphTypeFilter" aria-label="图谱资料类别" @change="loadGraph">
           <option value="">全部类别</option>
           <option v-for="t in types" :key="t.value" :value="t.value">{{ t.label }}</option>
         </select>
-        <select v-model="predicateFilter" @change="loadGraph">
+        <select v-model="predicateFilter" aria-label="按关系类型筛选" @change="loadGraph">
           <option value="">全部关系类型</option>
           <option v-for="p in predicateOptions" :key="p.predicate" :value="p.predicate">
             {{ p.predicate }}（{{ p.count.toLocaleString() }}）
@@ -1409,6 +1545,7 @@ onMounted(async () => {
           v-model="keywordFilter"
           list="graph-keywords"
           type="search"
+          aria-label="按关键词聚焦"
           placeholder="按关键词聚焦"
           @input="onKeywordInput"
           @keyup.enter="loadGraph"
@@ -1420,6 +1557,7 @@ onMounted(async () => {
           v-model="subjectFilter"
           list="graph-entities"
           type="search"
+          aria-label="按实体聚焦"
           placeholder="按实体聚焦"
           @input="onSubjectInput"
           @keyup.enter="loadGraph"
@@ -1429,7 +1567,7 @@ onMounted(async () => {
             {{ entity.count }}
           </option>
         </datalist>
-        <select v-model.number="edgeLimit" @change="loadGraph">
+        <select v-model.number="edgeLimit" aria-label="关系边数上限" @change="loadGraph">
           <option :value="100">100 条边</option>
           <option :value="300">300 条边</option>
           <option :value="600">600 条边</option>
@@ -1506,15 +1644,14 @@ onMounted(async () => {
       <!--
         有数据时的整个分支放在 <template v-else> 里。
 
-        早先这里是「entry 一个 v-if、GraphCanvas 一个 v-else」，中间插进 entry 之后，
-        GraphCanvas 的 v-else 配对到了 entry 上：有数据时 entry 显示、画布被隐藏，
-        没数据时反而画布渲染。条件整个反了，而构建与 SSR 都发现不了。
-        用显式的 <template v-else> 包住整段，后续再往里插东西也不会悄悄偷走配对。
+        回归绊线：`entry` 与 `GraphCanvas` 若各用一条 `v-if` / `v-else`，中间插入元素会
+        偷走 `v-else` 的配对：有数据时 `entry` 显示、画布被隐藏，没数据时反而画布渲染。
+        条件整个反了，而构建与 SSR 都发现不了。整段必须用显式的 `<template v-else>` 包住。
       -->
       <template v-else>
         <!--
-          先给一个起点。原来直接甩一张图出来，读者不知道从哪下手 ——
-          默认子图本就是「关联度最高的若干实体」，列出来点一个就展开。
+          先给一个起点：默认子图是关联度最高的若干实体，列出来点一个就展开；
+          不要直接甩一张图给读者，否则不知道从哪下手。
         -->
         <div v-if="graphStats" class="entry">
           <span class="entry-label">高频实体：</span>
@@ -2267,8 +2404,8 @@ select {
 }
 
 .tag.warn {
-  color: #b45309;
-  border-color: #f59e0b;
+  color: var(--color-warning-text);
+  border-color: var(--color-warning);
 }
 
 .curation-form {
@@ -3091,8 +3228,8 @@ select {
   text-overflow: ellipsis;
 }
 
-/* 简介固定三行高、最多三行：line-clamp 自带省略号（替代原先 JS 截 120 字且
-   不带 …）；定高让不足三行的简介也与标签行对齐 */
+/* 简介固定三行高、最多三行：line-clamp 自带省略号，定高让不足三行的简介
+   也与标签行对齐 */
 .special-view .dh-card .desc {
   display: -webkit-box;
   overflow: hidden;
@@ -3213,7 +3350,7 @@ select {
 }
 
 .dh-card .tag.warn {
-  color: #b45309;
+  color: var(--color-warning-text);
   border-color: #d59a3a;
 }
 

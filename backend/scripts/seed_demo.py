@@ -47,7 +47,7 @@ import random
 import re
 import sqlite3
 import sys
-from datetime import UTC, date, datetime, timedelta
+from datetime import timedelta
 
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -87,6 +87,7 @@ from app.services.graph_alignment import to_simplified
 from app.services.rag_service import RAGService
 from app.services.special_collection_service import SPECIAL_COLLECTION_CHROMA
 from app.utils.auth import get_password_hash
+from app.utils.datetimes import now_local_naive
 from app.utils.sql import escape_like
 
 
@@ -689,7 +690,7 @@ ACTIVITIES = [
 
 
 async def seed_activities(session: AsyncSession, manifest: dict) -> list[int]:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = now_local_naive()
     ids: list[int] = []
     for spec in ACTIVITIES:
         start = (now + timedelta(days=spec["days_from_now"])).replace(
@@ -1304,7 +1305,7 @@ async def seed_users_and_books(
         manifest["demo_user_ids"] = demo_user_ids
         return demo_user_ids
 
-    today = date.today()
+    today = now_local_naive().date()
     total_loans = 0
     total_tags = 0
     total_recs = 0

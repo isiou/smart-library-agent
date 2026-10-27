@@ -23,6 +23,8 @@ client.interceptors.request.use((reqConfig) => {
   const token = getToken()
   if (token) {
     reqConfig.headers.Authorization = `Bearer ${token}`
+    // 迟到的 401 只能清掉它自己那次请求所用的凭据；换号后新登录态不能被它清掉。
+    reqConfig._authToken = token
   }
   // 上传（FormData）必须让浏览器自己设 Content-Type —— 只有它知道 multipart 的
   // boundary。实例默认值是 `application/json`，而 axios 不会替你改掉显式设置的头，
@@ -44,11 +46,14 @@ client.interceptors.response.use(
     if (error.response?.status === 401 && !isLoginAttempt) {
       // 清存储 并且 同步 auth store、拉起登录框。
       // 只做前者会让界面看起来还登录着，而每个请求都在静默失败。
-      await handleUnauthorized()
+      await handleUnauthorized(reqConfig?._authToken)
     } else if (reqConfig) {
       const status = error.response?.status
       // 429 不自动重试：限流要按 Retry-After 退避，固定 1 秒重试只会加重限流。
-      const isNetworkOrServerError = !error.response || status >= 500
+      // 取消与超时也不是网络故障：超时重试三次会把 30s 等待放大到两分钟。
+      const canceled = error.code === 'ERR_CANCELED' || error.name === 'CanceledError'
+      const timedOut = error.code === 'ECONNABORTED' || /timeout/i.test(error.message || '')
+      const isNetworkOrServerError = (!error.response && !canceled && !timedOut) || status >= 500
       const method = reqConfig.method?.toLowerCase()
       // 只重试无副作用的读取。PUT/DELETE 虽然语义幂等，但「请求已成功、响应丢失」
       // 时重试会得到 404，调用方会把已经成功的数据删除当成失败。

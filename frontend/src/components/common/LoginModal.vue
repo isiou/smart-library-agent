@@ -7,7 +7,7 @@
  * 绝不能调 `deleteAllSessions()` —— 那会打端点把该账号的全部云端历史删掉，
  * 每次登录都会清空一次。
  */
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { extractErrorMessage } from '../../api/client'
 import { useAuthStore } from '../../stores/auth'
@@ -29,6 +29,12 @@ const passwordVisible = ref(false)
 const usernameInput = ref(null)
 const error = ref('')
 const loading = ref(false)
+// 登录请求进行中用户按 Esc / 关闭按钮时，请求仍会返回。此时不能再把已经离开
+// 弹窗的用户按 redirect 拽走。
+let active = true
+onBeforeUnmount(() => {
+  active = false
+})
 
 onMounted(() => {
   // BaseModal 默认把焦点交给第一个可聚焦元素（关闭按钮），登录框应当落在用户名上。
@@ -56,6 +62,7 @@ async function handleLogin() {
     // 身份已变化：只丢弃游客的本地状态。这里不能调 deleteAllSessions()，
     // 那会打端点把该账号的全部历史删掉。
     chatStore.clearLocalSessions()
+    if (!active) return
     const redirect = safeInternalPath(route.query?.redirect)
     if (redirect) {
       await router.replace(redirect)

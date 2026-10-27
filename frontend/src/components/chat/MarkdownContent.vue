@@ -7,28 +7,15 @@ const props = defineProps({
   isStreaming: { type: Boolean, default: false },
   // 助手回答开启后，把正文里的 `[参考 N]` 渲染成上标角标，链到下方「参考来源」。
   citations: { type: Boolean, default: false },
+  // 本轮 sources 条数；null 表示不校验（独立渲染），0 表示无来源、必须剥离角标。
+  citationCount: { type: Number, default: null },
 })
 
-/** 把 `[参考 N]`（含全角括号）变成上标角标 `<sup><a href="#src-N">N</a></sup>`。 */
-function linkifyCitations(html) {
-  return (
-    html
-      .replace(
-        /(?:\[|［|【)\s*参考\s*(\d+)\s*(?:\]|］|】)/g,
-        '<sup class="md-cite"><a href="#src-$1">$1</a></sup>',
-      )
-      // 模型偶尔把角标写成 Markdown 链接的文字（`[参考 1](URL)`），渲染后只剩锚文本。
-      // 角标必须回指来源面板；原标题链接由模型另行给出，来源 URL 仍在面板里。
-      .replace(/<a\s[^>]*>参考\s*(\d+)<\/a>/g, '<sup class="md-cite"><a href="#src-$1">$1</a></sup>')
-  )
-}
-
 const rendered = computed(() => {
-  const base = props.isStreaming
-    ? renderStreaming(props.text)
-    : { html: renderMarkdown(props.text), buffer: '' }
-  if (!props.citations) return base
-  return { html: linkifyCitations(base.html), buffer: base.buffer }
+  const options = { citations: props.citations, citationCount: props.citationCount }
+  return props.isStreaming
+    ? renderStreaming(props.text, options)
+    : { html: renderMarkdown(props.text, options), buffer: '' }
 })
 </script>
 

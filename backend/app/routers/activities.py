@@ -34,7 +34,7 @@ from app.services import activity_service as svc
 from app.services import wechat
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, is_admin, require_admin
-from app.utils.datetimes import as_local_aware, as_utc_aware
+from app.utils.datetimes import as_local_aware
 
 
 logger = logging.getLogger(__name__)
@@ -48,12 +48,12 @@ def _activity_out(activity, *, include_admin: bool) -> ActivityOut:
     前端虽然对非管理员隐藏了它们，但直接调 API 的客户端会照样收到。
     """
     out = ActivityOut.model_validate(activity)
-    # 活动时间存的是北京时间墙钟；元数据是 UTC。两种 naive 值不能套同一个时区。
+    # 全系统时间现在都以北京时间为准，活动时间与元数据统一附加 +08:00。
     out.start_at = as_local_aware(out.start_at)
     out.end_at = as_local_aware(out.end_at)
-    out.created_at = as_utc_aware(out.created_at)
-    out.updated_at = as_utc_aware(out.updated_at)
-    out.refined_at = as_utc_aware(out.refined_at)
+    out.created_at = as_local_aware(out.created_at)
+    out.updated_at = as_local_aware(out.updated_at)
+    out.refined_at = as_local_aware(out.refined_at)
     if not include_admin:
         out.refine_notes = None
         out.refine_provider = None

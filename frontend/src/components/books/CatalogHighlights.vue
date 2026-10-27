@@ -1,7 +1,8 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 import { formatDateTime } from '../../utils/format'
+import { safeExternalUrl } from '../../utils/url'
 
 const props = defineProps({
   groups: { type: Array, default: () => [] },
@@ -11,11 +12,58 @@ const props = defineProps({
 })
 const emit = defineEmits(['select', 'search'])
 
+// 推荐区固定展示两行；列数按容器实际宽度计算，卡片数量取列数的两倍，避免末行留空。
+const MAX_COLUMNS = 5
+const ROWS = 2
+const rootRef = ref(null)
+const gridRef = ref(null)
+const columnCount = ref(0)
+let resizeObserver = null
+
 const activeKind = ref('')
 const activeGroup = computed(
   () => props.groups.find((group) => group.kind === activeKind.value) || props.groups[0] || null,
 )
 const isSearchGroup = computed(() => activeGroup.value?.kind === 'search')
+// 后端快照里的链接也要过白名单：数据源的字段不能直接成为 href。
+const moreUrl = computed(() => safeExternalUrl(activeGroup.value?.more_url))
+
+const visibleItems = computed(() => {
+  const items = activeGroup.value?.items || []
+  const columns = columnCount.value
+  if (!items.length || columns < 3) return items
+  const targetColumns = Math.max(1, Math.min(columns, Math.floor(items.length / ROWS)))
+  return items.slice(0, targetColumns * ROWS)
+})
+
+const gridStyle = computed(() => {
+  const items = activeGroup.value?.items || []
+  const columns = columnCount.value
+  if (!items.length || columns < 3) return {}
+  const targetColumns = Math.max(1, Math.min(columns, Math.floor(items.length / ROWS)))
+  return { gridTemplateColumns: `repeat(${targetColumns}, minmax(0, 1fr))` }
+})
+
+function measureColumns() {
+  const root = rootRef.value
+  const grid = gridRef.value
+  if (!root || !grid) return
+  const styles = getComputedStyle(grid)
+  const gap = Number.parseFloat(styles.columnGap) || 0
+  const minWidth = Number.parseFloat(styles.getPropertyValue('--highlight-card-min')) || 268
+  const count = Math.floor((root.clientWidth + gap) / (minWidth + gap))
+  columnCount.value = Math.max(1, Math.min(MAX_COLUMNS, count))
+}
+
+function observeRoot() {
+  const root = rootRef.value
+  if (!root) return
+  measureColumns()
+  if (!resizeObserver) {
+    resizeObserver = new ResizeObserver(measureColumns)
+  }
+  resizeObserver.observe(root)
+}
 
 watch(
   () => props.groups,
@@ -26,6 +74,11 @@ watch(
   },
   { immediate: true },
 )
+
+watch(activeKind, () => nextTick(measureColumns))
+
+onMounted(observeRoot)
+onBeforeUnmount(() => resizeObserver?.disconnect())
 
 function chooseGroup(group) {
   activeKind.value = group.kind
@@ -60,7 +113,13 @@ function itemCtaIcon(item) {
 </script>
 
 <template>
-  <section v-if="loading || groups.length" class="highlights" aria-labelledby="highlights-title">
+  <section
+    v-if="loading || groups.length"
+    ref="rootRef"
+    class="highlights"
+    aria-labelledby="highlights-title"
+    :aria-busy="loading"
+  >
     <div class="highlights-head">
       <div class="highlights-heading">
         <h2 id="highlights-title">热门与推荐</h2>
@@ -72,13 +131,7 @@ function itemCtaIcon(item) {
       </div>
       <div class="highlights-actions">
         <span v-if="syncedAt" class="highlights-sync">更新于 {{ formatDateTime(syncedAt) }}</span>
-        <a
-          v-if="activeGroup?.more_url"
-          class="highlights-more"
-          :href="activeGroup.more_url"
-          target="_blank"
-          rel="noopener"
-        >
+        <a v-if="moreUrl" class="highlights-more" :href="moreUrl" target="_blank" rel="noopener">
           查看更多
           <AppIcon name="external-link" :size="13" />
         </a>
@@ -86,7 +139,16 @@ function itemCtaIcon(item) {
     </div>
     <p v-if="stale" class="highlights-stale">快照可能已过期，数据会在后台继续刷新。</p>
 
-    <p v-if="loading && !groups.length" class="highlights-loading">正在读取热门与推荐…</p>
+    <div v-if="loading && !groups.length" class="highlight-skeleton" aria-hidden="true">
+      <div v-for="index in 3" :key="index" class="skeleton-card">
+        <span class="skeleton-cover"></span>
+        <span class="skeleton-lines">
+          <span></span>
+          <span></span>
+          <span class="short"></span>
+        </span>
+      </div>
+    </div>
     <template v-else-if="activeGroup">
       <div class="highlight-tabs" role="group" aria-label="热门与推荐栏目">
         <button
@@ -107,11 +169,12 @@ function itemCtaIcon(item) {
 
       <p v-if="activeGroup.description" class="highlight-desc">{{ activeGroup.description }}</p>
 
-      <div class="highlight-grid">
+      <div ref="gridRef" :key="activeGroup.kind" class="highlight-grid" :style="gridStyle">
         <article
-          v-for="item in activeGroup.items"
+          v-for="(item, index) in visibleItems"
           :key="`${activeGroup.kind}-${item.rank}`"
           class="highlight-card"
+          :style="{ '--highlight-delay': `${Math.min(index, 8) * 35}ms` }"
           :class="{ 'is-search': isSearchGroup, 'is-article': item.item_type === 'article' }"
           role="button"
           tabindex="0"
@@ -229,29 +292,67 @@ function itemCtaIcon(item) {
   font-size: var(--text-xs);
 }
 
-.highlights-loading {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+.highlight-skeleton {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: var(--space-3);
+}
+
+.skeleton-card {
+  display: flex;
+  gap: var(--space-3);
+  min-height: 132px;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.skeleton-cover {
+  flex: 0 0 60px;
+  height: 86px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    100deg,
+    var(--color-bg-subtle) 30%,
+    var(--color-surface-hover) 50%,
+    var(--color-bg-subtle) 70%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 5px;
+}
+
+.skeleton-lines span {
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+}
+
+.skeleton-lines span:nth-child(2) {
+  width: 72%;
+}
+
+.skeleton-lines span.short {
+  width: 44%;
+  margin-top: auto;
 }
 
 .highlight-tabs {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: var(--space-2);
-  overflow-x: auto;
-  padding-bottom: 4px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border) transparent;
 }
 
 .highlight-tabs::-webkit-scrollbar {
-  height: 6px;
-}
-
-.highlight-tabs::-webkit-scrollbar-thumb {
-  border-radius: var(--radius-full);
-  background: var(--color-border);
+  display: none;
 }
 
 .highlight-tab {
@@ -280,6 +381,7 @@ function itemCtaIcon(item) {
   background: var(--color-primary-light);
   color: var(--color-primary-text);
   font-weight: 600;
+  box-shadow: 0 4px 12px var(--color-primary-ring);
 }
 
 .highlight-tab:focus-visible {
@@ -294,9 +396,11 @@ function itemCtaIcon(item) {
 }
 
 .highlight-grid {
+  --highlight-card-min: 268px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--highlight-card-min), 1fr));
   gap: var(--space-3);
+  animation: highlight-in 0.32s ease both;
 }
 
 .highlight-card {
@@ -310,6 +414,8 @@ function itemCtaIcon(item) {
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   cursor: pointer;
+  animation: card-in 0.36s ease both;
+  animation-delay: var(--highlight-delay, 0ms);
   transition:
     transform var(--transition-fast),
     border-color var(--transition-fast),
@@ -345,6 +451,12 @@ function itemCtaIcon(item) {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform var(--transition-normal);
+}
+
+.highlight-card:hover .highlight-cover img,
+.highlight-card:focus-visible .highlight-cover img {
+  transform: scale(1.05);
 }
 
 .highlight-cover.is-article {
@@ -362,12 +474,17 @@ function itemCtaIcon(item) {
 }
 
 .highlight-rank {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
 .highlight-rank.is-top {
+  background: var(--color-primary-light);
   color: var(--color-primary-text);
   font-weight: 700;
 }
@@ -453,6 +570,54 @@ function itemCtaIcon(item) {
   -webkit-line-clamp: 1;
 }
 
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes highlight-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .highlight-grid,
+  .highlight-card,
+  .skeleton-cover {
+    animation: none;
+  }
+
+  .highlight-cover img {
+    transition: none;
+  }
+
+  .highlight-card:hover .highlight-cover img,
+  .highlight-card:focus-visible .highlight-cover img {
+    transform: none;
+  }
+}
+
 @media (max-width: 767px) {
   .highlights-head {
     align-items: flex-start;
@@ -465,6 +630,11 @@ function itemCtaIcon(item) {
   }
 
   .highlight-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
     mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
   }
 

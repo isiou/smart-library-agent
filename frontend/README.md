@@ -12,7 +12,7 @@
 | 路由     | Vue Router 4（`createWebHistory`）         |
 | HTTP     | Axios（REST）+ 原生 `fetch`（SSE 流）      |
 | 渲染     | markdown-it + highlight.js                 |
-| 图谱     | AntV G6（知识图谱）+ ECharts（分析图表）    |
+| 图谱     | AntV G6（知识图谱）+ ECharts（分析图表）   |
 | 样式     | CSS 自定义属性（`src/style.css`）+ scoped  |
 | 包管理器 | **npm**（`packageManager: npm@12.0.2`）    |
 
@@ -26,7 +26,7 @@ npm ci                # 按 package-lock.json 安装（必须带 --allow-remote=
 npm run dev           # http://127.0.0.1:5173
 npm run build         # 生产构建 → dist/
 npm run preview       # 本地预览构建产物
-npm run verify        # 模板绑定 / 图谱 / SSE / 分页映射 / 组件渲染守卫（10 个脚本）
+npm run verify        # 模板绑定 / 图谱 / SSE / 分页映射 / 组件渲染 / UI 契约守卫（11 个脚本）
 npm run format        # Prettier 格式化
 npm run format:check  # Prettier 检查
 ```
@@ -52,13 +52,14 @@ frontend/
 │   ├── verify_book_search_query.mjs    # 搜索首页 / 浏览 / 翻页 URL 映射
 │   ├── verify_sse.mjs                  # SSE 分帧、CRLF、分块与坏 JSON
 │   ├── verify_async_guard.mjs          # loading 并发与 latest 丢弃
-│   └── verify_borrowing_status.mjs     # 到期日边界（当天不误报逾期）
+│   ├── verify_borrowing_status.mjs     # 到期日边界（当天不误报逾期）
+│   └── verify_ui_contracts.mjs         # 导航/路由/图标与 CSS 变量契约
 └── src/
     ├── main.js                     # Vue 初始化
     ├── App.vue                     # 根组件 → NConfigProvider（Naive 主题适配）→ AppLayout
     ├── config.js                   # API 基础路径 / 超时
     ├── style.css                   # 全局设计系统（CSS 变量 + 工具类）
-    ├── router/index.js             # 19 条路由记录 + 守卫 + document.title
+    ├── router/index.js             # 22 条路由记录 + 守卫 + document.title
     ├── stores/                     # 5 个 Pinia Store
     │   ├── auth.js                 # 认证（token/user/login/logout）
     │   ├── chat.js                 # 会话 / 消息 / SSE 流状态 / 游客会话
@@ -66,7 +67,7 @@ frontend/
     │   ├── borrowing.js            # 借阅记录
     │   ├── knowledge.js            # 知识库 CRUD
 │   └── catalog.js              # 在线 OPAC 配置 / 检索 / 详情
-    ├── api/                        # 18 个 API 模块
+    ├── api/                        # 20 个 API 模块
     │   ├── client.js               # Axios 实例（拦截器 / 401 / extractErrorMessage）
     │   ├── session.js              # 401 处理
     │   └── …                       # 按后端前缀一一对应
@@ -80,26 +81,31 @@ frontend/
     │   ├── graphModel.js           # 图谱纯数据整形（与渲染库无关，必须测）
     │   ├── markdown.js             # markdown-it 实例配置
     │   └── session.js              # localStorage 键名唯一出处
-    ├── views/                      # 16 个页面
+    ├── views/                      # 19 个页面
     │   ├── ChatView.vue                    # /chat（核心：会话历史 + 对话，铺满整块）
     │   ├── BookSearchView.vue              # /books
+    │   ├── BookDetailView.vue              # /books/detail/:id
     │   ├── BorrowingView.vue               # /borrowing
     │   ├── MemoryView.vue                  # /memory（长期记忆：重建 / 清空）
     │   ├── RegulationView.vue              # /regulations
     │   ├── KnowledgeManageView.vue         # /knowledge（admin）
     │   ├── AdminDashboard.vue              # /admin（admin）
+    │   ├── AdminSyncView.vue               # /admin/sync（同步管理）
     │   ├── CommunityView.vue               # /community
     │   ├── SpaceView.vue                   # /space
     │   ├── InsightsView.vue                # /insights（admin）
     │   ├── ActivityCenterView.vue          # /activities
+    │   ├── ReadingActivitiesView.vue       # /reading-activities（官网阅读活动档案）
     │   ├── LatestNewsView.vue              # /latest-news
     │   ├── SpecialCollectionView.vue       # /special
+    │   ├── ExhibitionView.vue              # /special/exhibition/:id
     │   ├── ScholarProfileView.vue          # /special/scholar/:id
     │   └── SourceDetailView.vue            # /sources/:collection/:id
-    └── components/                 # 21 个组件
+    └── components/                 # 25 个组件
         ├── layout/                 # AppLayout / NavBar / SideBar
         ├── chat/                   # MessageList, ChatBubble, ChatInput, MarkdownContent,
         │                           #   ChatProcess（思考+工具的统一过程时间线）,
+        │                           #   BookResultCards（书目卡片与内嵌反馈）,
         │                           #   PersonaLifecycleBar
         ├── common/                 # BaseModal（唯一模态框外壳）, ModalShell（头部/正文/底部）,
         │                           #   PagerBar（共享分页）, AppIcon, ConfirmDialog,
@@ -110,29 +116,32 @@ frontend/
 
 ## 路由 & 权限
 
-`src/router/index.js` 中共 **19 条路由记录**（16 个页面组件 + 3 条重定向）：
+`src/router/index.js` 中共 **22 条路由记录**（19 个页面组件 + 3 条重定向）：
 
-| 路径                       | 页面                  | 认证 | 管理员 | 说明                                           |
-| -------------------------- | --------------------- | ---- | ------ | ---------------------------------------------- |
-| `/login`                   | —（重定向到 /chat）   | —    | —      | 只为直达链接保留                               |
-| `/`                        | —（重定向到 /chat）   | —    | —      | —                                              |
-| `/chat`                    | ChatView              | 可选 | —      | 核心对话页（游客可用）                         |
+| 路径                       | 页面                  | 认证 | 管理员 | 说明                                                                                              |
+| -------------------------- | --------------------- | ---- | ------ | ------------------------------------------------------------------------------------------------- |
+| `/login`                   | —（重定向到 /chat）   | —    | —      | 只为直达链接保留                                                                                  |
+| `/`                        | —（重定向到 /chat）   | —    | —      | —                                                                                                 |
+| `/chat`                    | ChatView              | 可选 | —      | 核心对话页（游客可用）                                                                            |
 | `/books`                   | BookSearchView        | 可选 | —      | 检索首页；`?q=`/`?field=`/`?category=`/`?page=` 进结果层；`BOOK_DATA_SOURCE=online` 时走实时 OPAC |
-| `/regulations`             | RegulationView        | 可选 | —      | 规章查看；管理员可增删改                       |
-| `/special`                 | SpecialCollectionView | 可选 | —      | 全屏独立展厅；`?tab=` 切换展厅/图谱/策展 |
-| `/special/scholar/:id`     | ScholarProfileView    | 可选 | —      | 学人档案（可收藏/分享）                        |
-| `/latest-news`             | LatestNewsView        | 可选 | —      | 官网最新消息                                   |
-| `/sources/:collection/:id` | SourceDetailView      | 可选 | —      | 引用来源详情                                   |
-| `/community`               | CommunityView         | 是   | —      | 兴趣图谱与学习社群                             |
-| `/special/exhibition/:id` | ExhibitionView        | 是   | —      | 线上展览独立页（章节、展项、来源）              |
-| `/space`                   | SpaceView             | 是   | —      | 空间使用分析                                   |
-| `/activities`              | ActivityCenterView    | 是   | —      | 活动中心（管理员可改）                         |
-| `/borrowing`               | BorrowingView         | 是   | —      | 个人借阅记录                                   |
-| `/memory`                  | MemoryView            | 是   | —      | 长期记忆：重建 / 清空                          |
-| `/insights`                | InsightsView          | 是   | 是     | 馆藏分析                                       |
-| `/knowledge`               | KnowledgeManageView   | 是   | 是     | 知识库管理                                     |
-| `/admin`                   | AdminDashboard        | 是   | 是     | 系统统计与管理                                 |
-| `/:pathMatch(.*)*`         | —（重定向到 /chat）   | —    | —      | 未匹配路径                                     |
+| `/books/detail/:id`        | BookDetailView        | 可选 | —      | 对话书目卡片进入的详情；`?source=opac` 或 `db`、`from=chat` 控制数据源与返回兜底 |
+| `/regulations`             | RegulationView        | 可选 | —      | 规章查看；管理员可增删改                                                                          |
+| `/special`                 | SpecialCollectionView | 可选 | —      | 全屏独立展厅；`?tab=` 切换展厅/图谱/策展                                                          |
+| `/special/scholar/:id`     | ScholarProfileView    | 可选 | —      | 学人档案（可收藏/分享）                                                                           |
+| `/latest-news`             | LatestNewsView        | 可选 | —      | 官网最新消息                                                                                      |
+| `/sources/:collection/:id` | SourceDetailView      | 可选 | —      | 引用来源详情                                                                                      |
+| `/community`               | CommunityView         | 是   | —      | 兴趣图谱与学习社群                                                                                |
+| `/special/exhibition/:id`  | ExhibitionView        | 是   | —      | 线上展览独立页（章节、展项、来源）                                                                |
+| `/space`                   | SpaceView             | 是   | —      | 空间使用分析                                                                                      |
+| `/activities`              | ActivityCenterView    | 是   | —      | 活动中心（管理员可改）                                                                            |
+| `/reading-activities`      | ReadingActivitiesView | 可选 | —      | 官网阅读活动档案（专题书架 / 按月档案 / 搜索 / 分页）                                             |
+| `/borrowing`               | BorrowingView         | 是   | —      | 个人借阅记录                                                                                      |
+| `/memory`                  | MemoryView            | 是   | —      | 长期记忆：重建 / 清空                                                                             |
+| `/insights`                | InsightsView          | 是   | 是     | 馆藏分析                                                                                          |
+| `/knowledge`               | KnowledgeManageView   | 是   | 是     | 知识库管理                                                                                        |
+| `/admin`                   | AdminDashboard        | 是   | 是     | 系统统计与管理                                                                                    |
+| `/admin/sync`              | AdminSyncView         | 是   | 是     | 同步任务配置、运行记录与图表                                                                      |
+| `/:pathMatch(.*)*`         | —（重定向到 /chat）   | —    | —      | 未匹配路径                                                                                        |
 
 > 没有独立的登录页面组件：`/login` 只是重定向到 `/chat`。真正的登录 UI 是
 > `components/common/LoginModal.vue`，由 `NavBar.vue` 在查询参数出现 `?login=1` 时弹出
@@ -148,7 +157,7 @@ frontend/
 
 ### 侧边栏可见性
 
-`SideBar.vue` 用 `NAV_GROUPS` 定义 13 个菜单项，分四段，按角色过滤。**分段与顺序都是产品对读者的推荐动线**：
+`SideBar.vue` 用 `NAV_GROUPS` 定义 15 个菜单项，分四段，按角色过滤。**分段与顺序都是产品对读者的推荐动线**：
 
 | 段           | #   | 菜单项       | 角色   |
 | ------------ | --- | ------------ | ------ |
@@ -158,13 +167,15 @@ frontend/
 |              | 4   | 规章制度     | 公开   |
 |              | 5   | 最新消息     | 公开   |
 |              | 6   | 活动中心     | 登录   |
-| **特色服务** | 7   | 特藏数字人文 | 公开   |
-|              | 8   | 空间使用分析 | 登录   |
-|              | 9   | 学习社群     | 登录   |
-| **个人数据** | 10  | 长期记忆     | 登录   |
-| **管理**     | 11  | 知识库       | 管理员 |
-|              | 12  | 馆藏分析     | 管理员 |
-|              | 13  | 管理仪表盘   | 管理员 |
+|              | 7   | 阅读活动     | 公开   |
+| **特色服务** | 8   | 特藏数字人文 | 公开   |
+|              | 9   | 空间使用分析 | 登录   |
+|              | 10  | 学习社群     | 登录   |
+| **个人数据** | 11  | 长期记忆     | 登录   |
+| **管理**     | 12  | 知识库       | 管理员 |
+|              | 13  | 馆藏分析     | 管理员 |
+|              | 14  | 同步管理     | 管理员 |
+|              | 15  | 管理仪表盘   | 管理员 |
 
 排序与分段的四条原则（改顺序前先读一遍）：
 
@@ -173,20 +184,20 @@ frontend/
    「多出来」—— 即**低权限的菜单是高权限菜单的前缀**。
 2. **按「使用频率 × 重要程度」降序，同功能域的项相邻。** 图书检索 → 借阅记录是同一个域
    （找书 → 我借了什么），拆开就断了动线。
-3. **分段标题是导航的一部分，不是装饰。** 13 项平铺的扫读成本明显更高。
+3. **分段标题是导航的一部分，不是装饰。** 15 项平铺的扫读成本明显更高。
    **某段在当前角色下一项都不可见时，连同标题一起不渲染**（`navGroups` 会丢掉空段）——
    否则学生会在「管理」这个空标题下面找不到任何东西。
-4. **图标两两不同。** 13 个条目里有两个同图标，用户就只能靠位置去认 ——
+4. **图标两两不同。** 15 个条目里有两个同图标，用户就只能靠位置去认 ——
    与「置底」要解决的是同一类问题。注意 `AppIcon` 是名称到图形的映射表，
    写错的图标名不会报错，只是什么都不渲染。
 
 按角色过滤后的实际可见项：
 
-| 角色           | 数量 | 可见菜单项                                              |
-| -------------- | ---- | ------------------------------------------------------- |
-| 游客（未登录） | 5    | 智能对话、图书检索、规章查询、最新消息、特藏数字人文    |
-| 学生（已登录） | 10   | 上述 + 借阅记录、活动中心、空间使用、学习社群、长期记忆 |
-| 管理员         | 13   | 全部                                                    |
+| 角色           | 数量 | 可见菜单项                                                     |
+| -------------- | ---- | -------------------------------------------------------------- |
+| 游客（未登录） | 6    | 智能问答、馆藏检索、规章查询、最新消息、阅读活动、特藏数字人文 |
+| 学生（已登录） | 11   | 上述 + 借阅记录、活动中心、空间使用、学习社群、长期记忆        |
+| 管理员         | 15   | 全部                                                           |
 
 ## 认证流程
 
@@ -209,20 +220,22 @@ frontend/
 | `token`       | `{ text }`                                                       | LLM 输出 token                           |
 | `tool_call`   | `{ tool, args, status }`                                         | 工具调用开始                             |
 | `tool_result` | `{ tool, status, summary }`                                      | 工具调用结束（不回传工具原始返回）       |
+| `cards`       | `{ items: [{kind, mode, items: [...]}] }`                        | 书目/馆藏卡片（**在 `done` 之前**）      |
 | `sources`     | `{ items: [{index, title, score, entry_id, source, category}] }` | RAG 命中时（**在 `done` 之前**）         |
 | `reasoning`   | `{ text }`                                                       | 思考内容（开了「深度思考」才有）         |
 | `title`       | `{ session_id, title }`                                          | 首轮的模型标题就绪（**在 `done` 之前**） |
 | `error`       | `{ detail }`                                                     | 错误                                     |
 | `done`        | `{ full_response }`                                              | 流完成（后端已落库）                     |
 
-> **`sources` 与 `title` 的顺序要求**：两者都必须早于 `done`。
-> 前端在 `onDone` 里把引用挂到构建的助手消息上；`title` 帧则在收到时立即写回会话列表，
-> 但保持在 `done` 之前可以保证列表与消息状态同时收口。
+> **`cards`、`sources` 与 `title` 的顺序要求**：三者都必须早于 `done`。
+> 前端在 `onDone` 里把卡片与引用挂到构建的助手消息上；`title` 帧则在收到时立即
+> 写回会话列表，但保持在 `done` 之前可以保证列表与消息状态同时收口。
 > `title` 只在会话的**第一个回合**出现（标题由模型生成，见后端 `chat_title_service`），
 > 之后不再重复发送。
 >
-> **持久化**：引用会写入 `chat_messages.sources`，`GET /chat/sessions/{id}/messages`
-> 会把它们放进每条消息的 `sources` 字段，所以历史消息无需重放 SSE 也能显示引用。
+> **持久化**：卡片与引用分别写入 `chat_messages.cards` / `chat_messages.sources`，
+> `GET /chat/sessions/{id}/messages` 会把它们放进每条消息的对应字段，所以历史消息
+> 无需重放 SSE 也能显示卡片与引用。
 
 ## 对话页布局（`ChatView.vue`）
 
@@ -238,7 +251,7 @@ frontend/
 - **侧栏收起后**页头左侧多出一个「新对话」图标 —— 不必先展开侧栏才能开新对话。
 - 会话按**今天 / 昨天 / 更早**分组；行内只放标题，删除按钮悬停或键盘聚焦才出现。
   分组标签已经说明了时间，行尾再挂一个「今天」是重复信息，还把标题挤窄了。
-- **「提问选项」与「设置项」分开放：
+- \*\*「提问选项」与「设置项」分开放：
   - 输入框里是**每次提问都要权衡**的三个开关：**深度思考**、**联网搜索**（含网页抓取）、**附件**。
   - 页头「设置」浮层里是**设置一次就不再改**的偏好：个性化、上下文，
     另有一条去 `/memory` 的入口。
@@ -247,8 +260,8 @@ frontend/
   （`已完成思考 · 用时 N 秒 · 检索 M 次 · 参考 K 条`），展开才看到步骤：
   - **流式中**：store 把思考与工具调用按**发生顺序**排进 `st.steps`（想 → 查 → 再想 → 再查）；
     页眉进行中是「正在思考…」或「正在检索资料…」，回答开始后自动收起。
-  - **历史回放**：会话内消息带 `toolCalls`，回放成「思考 + 各工具步骤」；刷新后从 API 取回的
-    消息只有思考正文与耗时。
+  - **历史回放**：优先读取消息里的 `process_steps`，保留「思考 → 工具 → 再思考」的真实
+    顺序；没有该字段的旧消息才退回「思考正文 + tool_steps」，此时工具只能排在末尾。
   - 折叠规则一致：进行中自动展开、回答开始后自动收起、用户手动展开过就不再自动干预。
   - **绝不渲染工具的原始返回**（那是给模型的检索上下文，带 `[参考 N] (相关度)` 内部标记）；
     工具步骤只给「图标 + 动作 + 结果计数」，检索到的东西由答案下方「参考来源」承载，正文里的
@@ -369,7 +382,11 @@ ECharts 容器（图表模块仍在组件挂载时才动态导入，不让管理
 ## 注意事项
 
 - SSE 使用原生 `fetch` + `ReadableStream`，而非标准 `EventSource`（需要 POST + JSON body）。
-- 推荐反馈按钮仅在本次回答中出现 `recommend_books` 工具调用结果时显示。
+- 书目卡片读取后端的 `cards` 字段，按 `mode` 显示“候选书目 / 检索结果 / 馆藏位置”；
+  推荐与检索使用两列书架、默认展示 6 本，推荐反馈悬停或键盘聚焦时出现（触屏常显），
+  检索结果与馆藏位置不显示反馈。后端已按正文引用顺序前置推荐候选。
+  标题/元信息区可点击进入 `/books/detail/:id`，反馈按钮不会触发跳转；详情页返回
+  回到原对话。没有 `cards` 的旧消息才退回“正文书名解析 + 底部反馈块”的兼容路径。
 - 上下文开关默认开启（`keepContext = true`），对应后端 `MessageRequest.keep_context` 的默认值。
 - 游客模式自动生成 `guest-<randomHex>` 会话 ID，不持久化到服务端。
 - 生产部署需为静态站点配置 history 回退（`try_files $uri $uri/ /index.html;`），

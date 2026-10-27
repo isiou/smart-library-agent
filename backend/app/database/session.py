@@ -8,17 +8,96 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 from sqlalchemy import event, text
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.config import DATABASE_URL
+from app.config import DATABASE_URL, sqlite_file_path
+from app.utils.datetimes import now_local_naive
 
 
 logger = logging.getLogger(__name__)
+
+# 数据库时间语义版本：
+# 0 = 旧库（系统元数据 UTC / 业务时间混合）
+# 1 = 全库北京时间墙钟
+BEIJING_TIME_USER_VERSION = 1
+
+# 只迁移确定为 UTC 的系统时间列。以下列明确是业务本地时间，不能加 8 小时：
+# activities.start_at/end_at、latest_news_sync_runs.*、latest_news.reviewed_at/
+# last_seen_at、borrowed_at/returned_at、空间数据里的 accessed_at 等。
+_BEIJING_SHIFT_COLUMNS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("users", ("created_at",)),
+    ("books", ("created_at", "updated_at")),
+    ("regulations", ("created_at",)),
+    ("knowledge_entries", ("created_at", "updated_at")),
+    ("chat_sessions", ("created_at", "updated_at")),
+    ("chat_messages", ("created_at",)),
+    ("user_preference_tags", ("created_at", "updated_at")),
+    ("recommendation_records", ("created_at",)),
+    ("user_memory_entries", ("created_at", "updated_at")),
+    ("special_collection_items", ("created_at", "updated_at", "archived_at")),
+    ("knowledge_triples", ("created_at",)),
+    ("knowledge_entity_aliases", ("created_at",)),
+    ("exhibitions", ("created_at", "updated_at")),
+    ("reading_promotions", ("created_at",)),
+    ("community_groups", ("created_at", "updated_at")),
+    ("community_members", ("created_at",)),
+    ("collection_insights", ("created_at",)),
+    ("seat_reservations", ("created_at",)),
+    ("study_room_reservations", ("created_at",)),
+    ("gate_accesses", ("created_at",)),
+    ("gate_visit_counts", ("created_at",)),
+    ("space_insights", ("created_at",)),
+    ("exam_prep_registrations", ("created_at",)),
+    ("activities", ("created_at", "updated_at", "refined_at")),
+    ("latest_news", ("created_at",)),
+    ("sync_settings", ("updated_at",)),
+    ("sync_runs", ("started_at", "finished_at")),
+    ("reading_articles", ("created_at", "updated_at")),
+    ("ai_analyses", ("created_at",)),
+    ("catalog_highlights", ("synced_at",)),
+    ("catalog_highlight_syncs", ("synced_at",)),
+)
+
+
+def _backup_before_beijing_migration() -> Path | None:
+    """在时间语义迁移前复制一份数据库；没有存量数据时跳过。"""
+    path = Path(sqlite_file_path())
+    if not path.exists() or path.stat().st_size == 0:
+        return None
+    try:
+        with sqlite3.connect(path) as source:
+            version = int(source.execute("PRAGMA user_version").fetchone()[0])
+            if version >= BEIJING_TIME_USER_VERSION:
+                return None
+            try:
+                has_rows = source.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+            except sqlite3.Error:
+                has_rows = False
+    except sqlite3.Error:
+        # 首次建库时文件可能还不存在；此时没有数据需要备份。
+        return None
+    if not has_rows:
+        return None
+
+    backup_dir = path.parent / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = now_local_naive().strftime("%Y%m%d-%H%M%S")
+    destination = backup_dir / f"{path.stem}-pre-beijing-{stamp}.db"
+    try:
+        with sqlite3.connect(path) as source, sqlite3.connect(destination) as target:
+            source.backup(target)
+    except sqlite3.Error as exc:
+        raise RuntimeError(f"北京时间迁移前备份失败，已中止：{exc}") from exc
+    logger.warning("北京时间迁移前已备份数据库：%s", destination)
+    return destination
+
 
 DATABASE_DIALECT = make_url(DATABASE_URL).get_backend_name()
 
@@ -96,6 +175,8 @@ async def _run_migrations(conn) -> None:
     regs_cols = await get_column_names("regulations")
     if "is_vectorized" not in regs_cols:
         await conn.execute(text("ALTER TABLE regulations ADD COLUMN is_vectorized BOOLEAN DEFAULT 0"))
+    if "source_url" not in regs_cols:
+        await conn.execute(text("ALTER TABLE regulations ADD COLUMN source_url VARCHAR(1000)"))
     # 规章分类收敛：不单列「开放时间」「会员制度」，存量行归入服务指南。
     # 幂等；前端筛选与新建表单也只保留 borrowing / conduct / service。
     await conn.execute(
@@ -142,6 +223,12 @@ async def _run_migrations(conn) -> None:
     # 结构化工具步骤（历史回放），替代只写不读且塞了模型内部内容的 tools_used。
     if "tool_steps" not in messages_cols:
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN tool_steps JSON"))
+    # 结构化结果卡片（书目与馆藏位置）：刷新后要能重建卡片与内嵌反馈。
+    if "cards" not in messages_cols:
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN cards JSON"))
+    # 思考与工具的交错时间线：只靠 reasoning + tool_steps 无法恢复工具在思考中的位置。
+    if "process_steps" not in messages_cols:
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN process_steps JSON"))
 
     # chat_sessions: `user_id` 是建表之后才加进模型的列（ChatSession.user_id，带 index）。
     # `create_all` 只建缺失的表、绝不给已有表补列，所以早于该变更的存量库会在首次写入
@@ -309,11 +396,52 @@ async def _run_migrations(conn) -> None:
             )
         )
 
+    # 一次性把旧库里的 UTC 系统元数据迁到北京时间墙钟。放在所有补列之后，
+    # 这样旧库新增的时间列也已经存在。业务本地时间列不在迁移表里。
+    version = int((await conn.execute(text("PRAGMA user_version"))).scalar() or 0)
+    if version < BEIJING_TIME_USER_VERSION:
+        for table, columns in _BEIJING_SHIFT_COLUMNS:
+            existing = await get_column_names(table)
+            for column in columns:
+                if column not in existing:
+                    continue
+                await conn.execute(
+                    text(
+                        f'UPDATE "{table}" SET "{column}" = '
+                        f'datetime("{column}", \'+8 hours\') WHERE "{column}" IS NOT NULL'
+                    )
+                )
+
+        latest_columns = await get_column_names("latest_news")
+        if "updated_at" in latest_columns:
+            # updated_at 历史上混有两种写法：默认值是 UTC，管理员编辑是本地墙钟。
+            # 只把「+8 后与 last_seen_at 基本重合」的 UTC 行迁移过去；
+            # 已经是本地时间的行保持不动。
+            if "last_seen_at" in latest_columns:
+                condition = (
+                    "last_seen_at IS NULL OR "
+                    "abs(strftime('%s', datetime(updated_at, '+8 hours')) "
+                    "- strftime('%s', last_seen_at)) <= 7200"
+                )
+            else:
+                condition = "1 = 1"
+            await conn.execute(
+                text(
+                    "UPDATE latest_news "
+                    "SET updated_at = datetime(updated_at, '+8 hours') "
+                    "WHERE updated_at IS NOT NULL AND " + condition
+                )
+            )
+
+        await conn.execute(text(f"PRAGMA user_version = {BEIJING_TIME_USER_VERSION}"))
+        logger.warning("数据库时间语义已迁移为北京时间（UTC+8）")
+
 
 async def init_database() -> None:
-    """建缺失的表，然后给存量表补列与索引。"""
+    """建缺失的表，然后给存量表补列、索引与时间语义迁移。"""
     from app.database.models import Base
 
+    _backup_before_beijing_migration()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await _run_migrations(conn)

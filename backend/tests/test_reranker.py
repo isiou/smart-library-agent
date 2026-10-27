@@ -5,8 +5,10 @@
 一起无限期堵死。现在的约束是加载只在后台工作线程发生，调用方只做有界等待。
 """
 
+import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -22,6 +24,68 @@ def _reset_service(monkeypatch):
     monkeypatch.setattr(RerankerService, "_last_attempt", 0.0)
     monkeypatch.setattr(RerankerService, "_load_error", None)
     monkeypatch.setattr(RerankerService, "_ready", threading.Event())
+
+
+class TestDeviceSelection:
+    @pytest.mark.parametrize(
+        ("configured", "cuda_available", "expected"),
+        [
+            ("auto", True, "cuda"),
+            ("auto", False, "cpu"),
+            ("cuda", True, "cuda"),
+            ("cuda", False, "cpu"),
+            ("cpu", True, "cpu"),
+            ("cpu", False, "cpu"),
+        ],
+    )
+    def test_resolve_reranker_device(self, configured, cuda_available, expected):
+        assert rr.resolve_reranker_device(configured, cuda_available) == expected
+
+    @pytest.mark.parametrize(
+        ("configured", "cuda_available", "expected"),
+        [("auto", True, "cuda"), ("cuda", False, "cpu")],
+    )
+    def test_load_model_passes_resolved_device(self, monkeypatch, configured, cuda_available, expected):
+        seen = []
+
+        class FakeCrossEncoder:
+            def __init__(self, model_name, device=None):
+                seen.append(device)
+
+        monkeypatch.setitem(
+            sys.modules,
+            "sentence_transformers",
+            types.SimpleNamespace(CrossEncoder=FakeCrossEncoder),
+        )
+        monkeypatch.setattr(rr, "RERANKER_DEVICE", configured)
+        monkeypatch.setattr(rr, "_cuda_available", lambda: cuda_available)
+
+        RerankerService._load_model()
+
+        assert seen == [expected]
+        assert isinstance(RerankerService._model, FakeCrossEncoder)
+
+    def test_cuda_load_failure_retries_on_cpu(self, monkeypatch):
+        seen = []
+
+        class FakeCrossEncoder:
+            def __init__(self, model_name, device=None):
+                seen.append(device)
+                if device == "cuda":
+                    raise RuntimeError("CUDA out of memory")
+
+        monkeypatch.setitem(
+            sys.modules,
+            "sentence_transformers",
+            types.SimpleNamespace(CrossEncoder=FakeCrossEncoder),
+        )
+        monkeypatch.setattr(rr, "RERANKER_DEVICE", "auto")
+        monkeypatch.setattr(rr, "_cuda_available", lambda: True)
+
+        RerankerService._load_model()
+
+        assert seen == ["cuda", "cpu"]
+        assert isinstance(RerankerService._model, FakeCrossEncoder)
 
 
 class TestNoHang:

@@ -111,11 +111,9 @@ def check_environment(args: argparse.Namespace) -> bool:
     if L.ollama_running():
         models = L.ollama_models()
         L.ok(f"Ollama 在跑，已有模型 {len(models)} 个")
-        missing = [
-            m
-            for m in ("bge-m3", "bge-reranker-v2-m3")
-            if not any(m in x for x in models)
-        ]
+        # bge-reranker-v2-m3 是 HuggingFace CrossEncoder，不是 Ollama 模型；
+        # 它不会出现在 /api/tags 里，不能并进这一步检查。
+        missing = [m for m in ("bge-m3",) if not any(m in x for x in models)]
         if missing:
             L.warn(f"缺模型：{', '.join(missing)} —— 语义检索会降级")
     else:

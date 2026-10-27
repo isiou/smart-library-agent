@@ -30,13 +30,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.database.models import Book, BorrowingRecord, CollectionInsight
+from app.utils.datetimes import now_local_naive
 from app.utils.sql import severity_rank
 
 
@@ -312,7 +313,7 @@ def build_insights(
                 title=f"建议采购：《{item['title']}》",
                 detail=(
                     f"近 {ACTIVE_DAYS} 天借阅 {item['recent_borrows']} 次，"
-                    f"但馆内仅 {item['copies']} 册（无复本）。"
+                    f"但馆内仅 {item['copies']} 册（复本数不高于 {LOW_COPIES}）。"
                     "建议增加复本，或采购同主题相关书目分流需求。"
                 ),
                 evidence=item,
@@ -385,7 +386,7 @@ async def run_analysis(
     """
     owned = tuple(k for k in (kinds if kinds is not None else OWNED_KINDS) if k in OWNED_KINDS)
 
-    now = datetime.now(UTC)
+    now = now_local_naive()
     window_start = now - timedelta(days=ACTIVE_DAYS)
     idle_cutoff = now - timedelta(days=IDLE_DAYS)
 
@@ -473,7 +474,7 @@ async def overview_metrics(session: AsyncSession) -> dict:
     只做标量聚合，不产出洞察，也不写库。活跃借阅按去重后的书目计数，
     与「借阅次数」分开：前者说明有多少种书在被使用，后者说明使用强度。
     """
-    now = datetime.now(UTC)
+    now = now_local_naive()
     window_start = now - timedelta(days=ACTIVE_DAYS)
 
     total_books = (await session.scalar(select(func.count(Book.id)))) or 0

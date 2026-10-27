@@ -8,7 +8,6 @@
 
 import asyncio
 import logging
-from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import delete, func, or_, select
@@ -47,6 +46,7 @@ from app.services.document_service import DocumentService
 from app.services.graph_alignment import normalize_entity_name
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user, is_admin, require_admin
+from app.utils.datetimes import as_local_iso, now_local_iso, now_local_naive
 from app.utils.sql import escape_like
 
 
@@ -407,8 +407,8 @@ async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> Exhibiti
             }
             for stop, item in stops
         ],
-        created_at=row.created_at.isoformat() if row.created_at else None,
-        updated_at=row.updated_at.isoformat() if row.updated_at else None,
+        created_at=as_local_iso(row.created_at),
+        updated_at=as_local_iso(row.updated_at),
     )
 
 
@@ -453,8 +453,8 @@ async def list_exhibitions(
             status=row.status or "published",
             provider=row.provider,
             stops=row.stops or [],
-            created_at=row.created_at.isoformat() if row.created_at else None,
-            updated_at=row.updated_at.isoformat() if row.updated_at else None,
+            created_at=as_local_iso(row.created_at),
+            updated_at=as_local_iso(row.updated_at),
         )
         for row in rows
     ]
@@ -758,7 +758,7 @@ async def update_item_status(
         if (item.status or "completed") != scs.ARCHIVED_STATUS:
             # 首次归档保存原文快照；已经归档过的条目不覆盖更早的快照。
             item.content_archive = item.content_archive or item.content
-            item.archived_at = datetime.now(UTC).replace(tzinfo=None)
+            item.archived_at = now_local_naive()
             item.archive_reason = (body.reason or "管理员归档").strip()[:200]
         item.status = scs.ARCHIVED_STATUS
     else:
@@ -930,7 +930,7 @@ async def rebuild_graph(
         "errors": failed[:10],
         "triples": total_triples,
         "limit": limit,
-        "generated_at": datetime.now(UTC).isoformat(),
+        "generated_at": now_local_iso(),
     }
 
 
@@ -952,4 +952,4 @@ async def reindex_vectors(
     所以嵌入失败不会把条目从检索中抹掉。
     """
     stats = await scs.reindex_items(session, limit=limit, force=force)
-    return {**stats, "generated_at": datetime.now(UTC).isoformat()}
+    return {**stats, "generated_at": now_local_iso()}

@@ -9,16 +9,18 @@ from sqlalchemy import (
     Column,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
-    func,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
+
+from app.utils.datetimes import now_local_naive
 
 
 class Base(DeclarativeBase):
@@ -44,7 +46,7 @@ class User(Base):
     major = Column(String(100))
     grade = Column(String(20))
     preferences = Column(JSON)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
     sessions = relationship("ChatSession", back_populates="user")
     borrowing_records = relationship("BorrowingRecord", back_populates="user")
@@ -103,8 +105,8 @@ class Book(Base):
             name="ck_book_status",
         ),
     )
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
     location = relationship("Location", back_populates="books")
     borrowing_records = relationship("BorrowingRecord", back_populates="book")
@@ -123,8 +125,10 @@ class Regulation(Base):
     content = Column(Text, nullable=False)
     category = Column(String(50), index=True)
     effective_date = Column(Date)
+    # 官网导入的规则保留原链接；手工录入的历史行为空。
+    source_url = Column(String(1000))
     is_vectorized = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 # 知识库条目
@@ -144,8 +148,8 @@ class KnowledgeEntry(Base):
     is_vectorized = Column(Boolean, default=False)
     status = Column(String(20), default="completed")  # 取值：processing / completed / failed
     vectorization_version = Column(Integer, default=0)  # 0=旧格式(chunk), 1=新格式(单向量)
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
 
 # 对话会话
@@ -159,8 +163,8 @@ class ChatSession(Base):
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id = Column(Integer, ForeignKey("users.id"), index=True)
     title = Column(String(200))
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
     user = relationship("User", back_populates="sessions")
     messages = relationship(
@@ -186,15 +190,22 @@ class ChatMessage(Base):
     # 结构化工具步骤：[{tool, status, summary}]，summary 是服务端算好的一行结果。
     # 不存原始返回——那是给模型的检索上下文，含 `[参考 N] (相关度)` 之类内部标记。
     tool_steps = Column(JSON)
+    # 思考与工具按发生顺序的完整时间线：
+    # [{type:"reasoning", text}, {type:"tool", call:{tool,status,summary}}]。
+    # 只存 tool_steps 会丢失“思考—工具—再思考”的交错位置，刷新后工具会全排到末尾。
+    process_steps = Column(JSON)
     # 结构化 RAG 引用：[{index, title, score, entry_id, source, category}]
     sources = Column(JSON)
+    # 结构化结果卡片：[{kind, mode, items}]。书目与馆藏位置由工具读取数据库/OPAC 后
+    # 发布，模型不参与填写；刷新后据此重建卡片与内嵌反馈。
+    cards = Column(JSON)
     # 这条用户消息携带的附件名。只存名字：附件正文是「随这一次提问注入」的，
     # 会话历史里回放整篇正文既浪费又可能早已过期（进程内暂存有 TTL）。
     attachment_name = Column(String(200))
     # 助手消息的思考内容与耗时（「已思考（用时 N 秒）」）。开着「深度思考」才有。
     reasoning = Column(Text)
     reasoning_seconds = Column(Integer)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
     session = relationship("ChatSession", back_populates="messages")
 
@@ -215,7 +226,7 @@ class BorrowingRecord(Base):
     # 有索引后 0.09 秒。存量库由 `session._run_migrations` 的
     # `CREATE INDEX IF NOT EXISTS` 补上。
     book_id = Column(Integer, ForeignKey("books.id"), nullable=False, index=True)
-    borrowed_at = Column(DateTime, default=func.now())
+    borrowed_at = Column(DateTime, default=now_local_naive)
     returned_at = Column(DateTime, nullable=True)
     due_date = Column(Date, nullable=False)
     status = Column(String(20), default="borrowed")
@@ -249,8 +260,8 @@ class UserPreferenceTag(Base):
     #   - `borrowing` —— 由借阅记录派生（`POST /memory/rebuild`，及演示数据播种）
     #   - `explicit` —— 演示数据里人工指定的偏好（`scripts/seed_demo.py`）
     source = Column(String(30), default="chat")
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
     __table_args__ = (UniqueConstraint("user_id", "tag", name="uq_user_tag"),)
 
@@ -287,7 +298,7 @@ class CatalogHighlight(Base):
     item_type = Column(String(20), nullable=False, default="book")  # book / article / search
     published_at = Column(String(20))
     extra = Column(JSON, default=dict)
-    synced_at = Column(DateTime, default=func.now(), nullable=False)
+    synced_at = Column(DateTime, default=now_local_naive, nullable=False)
 
     __table_args__ = (Index("ix_catalog_highlights_group", "source", "kind", "scope", "rank"),)
 
@@ -303,7 +314,7 @@ class CatalogHighlightSync(Base):
     status = Column(String(20), nullable=False)  # success / error
     item_count = Column(Integer, default=0, nullable=False)
     error = Column(Text)
-    synced_at = Column(DateTime, default=func.now(), nullable=False)
+    synced_at = Column(DateTime, default=now_local_naive, nullable=False)
 
     __table_args__ = (UniqueConstraint("source", "kind", name="uq_catalog_highlight_sync"),)
 
@@ -322,7 +333,7 @@ class RecommendationRecord(Base):
     keywords_used = Column(JSON)
     recommended_books = Column(JSON)
     accepted = Column(Boolean, nullable=True)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
     user = relationship("User", back_populates="recommendation_records")
 
@@ -340,8 +351,8 @@ class UserMemoryEntry(Base):
     namespace = Column(String(200), nullable=False)
     key = Column(String(200), nullable=False)
     value = Column(JSON, nullable=False, default=dict)
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
     __table_args__ = (UniqueConstraint("user_id", "namespace", "key", name="uq_user_memory_ns_key"),)
 
@@ -385,8 +396,8 @@ class SpecialCollectionItem(Base):
     content_archive = Column(Text)
     archived_at = Column(DateTime)
     archive_reason = Column(String(200))
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
     __table_args__ = (
         Index(
@@ -429,7 +440,7 @@ class KnowledgeTriple(Base):
     # 同一列在两个端点里叫两个名字：`GET /graph` 的边上叫 `evidence`，
     # `GET /{id}/triples` 里叫 `source_span`。新增消费方两个都要认。
     source_span = Column(Text)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
     item = relationship("SpecialCollectionItem", back_populates="triples")
 
@@ -452,7 +463,7 @@ class KnowledgeEntityAlias(Base):
     canonical = Column(String(200), nullable=False, index=True)
     kind = Column(String(30))
     note = Column(String(200))
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 class Exhibition(Base):
@@ -484,8 +495,8 @@ class Exhibition(Base):
     status = Column(String(20), default="draft", index=True)
     provider = Column(String(20))
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
     stop_rows = relationship("ExhibitionStop", back_populates="exhibition", cascade="all, delete-orphan")
 
@@ -529,7 +540,7 @@ class ReadingPromotion(Base):
     content = Column(Text, nullable=False)
     provider = Column(String(20))
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 class CommunityGroup(Base):
@@ -542,8 +553,8 @@ class CommunityGroup(Base):
     theme = Column(String(200))
     keywords = Column(JSON)
     member_count = Column(Integer, default=0)
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
     members = relationship("CommunityMember", back_populates="group", cascade="all, delete-orphan")
 
@@ -565,7 +576,7 @@ class CommunityMember(Base):
     # 没有嵌入向量时不是余弦值，而是按词项数的退化估计 `1/len(terms)`，
     # 见 `interest_graph_service`。
     affinity = Column(String(10))
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
     __table_args__ = (UniqueConstraint("group_id", "user_id", name="uq_community_member"),)
 
@@ -587,7 +598,7 @@ class CollectionInsight(Base):
     title = Column(String(300), nullable=False)
     detail = Column(Text)
     evidence = Column(JSON)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 # 空间使用分析的数据表
@@ -624,7 +635,7 @@ class SeatReservation(Base):
     reserved_at = Column(DateTime)
     # 签到与签退在源数据里是同一列，无法拆分，故整体保留。
     checkin_out_at = Column(DateTime)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 class StudyRoomReservation(Base):
@@ -644,7 +655,7 @@ class StudyRoomReservation(Base):
     room = Column(String(60), index=True)  # 图书馆307室
     time_slot = Column(String(30))  # 20:00-22:00
     reserve_date = Column(Date, index=True)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 class GateAccess(Base):
@@ -662,7 +673,7 @@ class GateAccess(Base):
     accessed_at = Column(DateTime, index=True)
     gate = Column(String(20), index=True)  # 1号通道 … 4号通道
     department = Column(String(80), index=True)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 class GateVisitCount(Base):
@@ -679,7 +690,7 @@ class GateVisitCount(Base):
     reader_id = Column(String(40), index=True)
     department = Column(String(80), index=True)
     visit_count = Column(Integer, default=0, index=True)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 class SpaceInsight(Base):
@@ -698,7 +709,7 @@ class SpaceInsight(Base):
     title = Column(String(300), nullable=False)
     detail = Column(Text)
     evidence = Column(JSON)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 class ExamPrepRegistration(Base):
@@ -730,7 +741,7 @@ class ExamPrepRegistration(Base):
     registered_at = Column(DateTime, index=True)
     # 来自 Sheet1 的补充字段，可能为空。
     term_code = Column(String(20), index=True)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
 
 class Activity(Base):
@@ -797,8 +808,8 @@ class Activity(Base):
     field_confidence = Column(JSON)
 
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
 
 class LatestNews(Base):
@@ -820,8 +831,8 @@ class LatestNews(Base):
     review_reason = Column(Text)
     reviewed_at = Column(DateTime)
     last_seen_at = Column(DateTime, index=True)
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
 
 class LatestNewsSyncRun(Base):
@@ -832,7 +843,7 @@ class LatestNewsSyncRun(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     trigger = Column(String(20), nullable=False)  # 取值：scheduled / manual
     status = Column(String(20), nullable=False, default="running")
-    started_at = Column(DateTime, nullable=False, default=func.now())
+    started_at = Column(DateTime, nullable=False, default=now_local_naive)
     finished_at = Column(DateTime)
     fetched = Column(Integer, default=0)
     added = Column(Integer, default=0)
@@ -840,6 +851,59 @@ class LatestNewsSyncRun(Base):
     rejected = Column(Integer, default=0)
     pending = Column(Integer, default=0)
     error = Column(Text)
+
+
+class SyncSetting(Base):
+    """同步任务的管理端覆盖配置；不存在记录时使用环境变量默认值。"""
+
+    __tablename__ = "sync_settings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task = Column(String(40), nullable=False, unique=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    interval_hours = Column(Float, nullable=False)
+    months = Column(Integer)
+    updated_by = Column(String(100))
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
+
+
+class SyncRun(Base):
+    """通用同步运行记录；最新消息仍使用自己的 `latest_news_sync_runs`。"""
+
+    __tablename__ = "sync_runs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task = Column(String(40), nullable=False, index=True)
+    trigger = Column(String(20), nullable=False, default="manual")  # scheduled / manual
+    status = Column(String(20), nullable=False, default="running", index=True)
+    started_at = Column(DateTime, nullable=False, default=now_local_naive, index=True)
+    finished_at = Column(DateTime)
+    summary = Column(JSON, default=dict)
+    error = Column(Text)
+
+    __table_args__ = (Index("ix_sync_runs_task_started", "task", "started_at"),)
+
+
+class ReadingArticle(Base):
+    """官网阅读活动栏目的一篇文章（档案条目，不是排期活动）。
+
+    这里只保存标题、专题、发布日期和原文链接：官网列表页本身就是资讯流，
+    发布日期不等于活动时间，不能把它写进 `Activity.start_at`。
+    """
+
+    __tablename__ = "reading_articles"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_key = Column(String(80), nullable=False, index=True)
+    project_label = Column(String(100), nullable=False)
+    title = Column(String(500), nullable=False)
+    summary = Column(Text)
+    published_at = Column(Date, index=True)
+    source_url = Column(String(1000), nullable=False, unique=True)
+    # 微信公众号等站外链接只保留外链，不抓正文。
+    is_external = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
 
 class AiAnalysis(Base):
@@ -869,6 +933,6 @@ class AiAnalysis(Base):
     provider = Column(String(20))
     # 生成时实际引用到的数字，供前端逐项核对
     cited_numbers = Column(JSON)
-    created_at = Column(DateTime, default=func.now())
+    created_at = Column(DateTime, default=now_local_naive)
 
     __table_args__ = (UniqueConstraint("scope", "subject_key", name="uq_ai_analysis_scope_subject"),)

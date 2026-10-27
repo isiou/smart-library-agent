@@ -28,7 +28,6 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -37,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import AiAnalysis
 from app.prompts.analysis_prompt import SYSTEM_PROMPT
 from app.services.document_service import generate_text
+from app.utils.datetimes import as_local_iso, now_local_iso
 from app.utils.json_extract import extract_json_object
 
 
@@ -63,6 +63,8 @@ class AnalysisResult:
     provider: str = ""
     cached: bool = False
     generated_at: str = ""
+    # 生成失败的结果不落库：强制重生成失败时不能覆盖上一次成功的缓存。
+    failed: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -137,7 +139,8 @@ def verify_citations(result_text: str, facts: Any) -> list[str]:
             value = float(token)
         except ValueError:
             continue
-        if value < 10:
+        # 只忽略小整数（「3 条建议」）；小范围的小数（5.2% 超时率）才是常见编造点。
+        if value < 10 and value.is_integer():
             continue
         suspicious.append(match)
     return suspicious
@@ -171,14 +174,17 @@ def build_analysis(
     result = AnalysisResult(scope=scope, subject_key=subject_key, fingerprint=fp)
     try:
         raw = generate_text(prompt, payload, provider=provider, temperature=0.3)
-    except Exception as exc:
-        logger.warning("AI analysis failed for scope=%s: %s", scope, exc)
-        result.summary = f"AI 解读生成失败：{exc}。{GENERATE_TIMEOUT_HINT}"
+    except Exception:
+        # 原始异常文本会带 provider、URL 等内部信息，不能进入 API 响应或缓存。
+        logger.exception("AI analysis failed for scope=%s", scope)
+        result.summary = f"AI 解读生成失败，请稍后重试。{GENERATE_TIMEOUT_HINT}"
+        result.failed = True
         return result
 
     parsed = _parse_result(raw)
     if not parsed:
         result.summary = "AI 返回的内容无法解析为结构化结果，请重试。"
+        result.failed = True
         return result
 
     result.title = str(parsed.get("title") or "")[:300]
@@ -243,7 +249,7 @@ async def analyze(
             cited_numbers=cached.cited_numbers or [],
             provider=cached.provider or "",
             cached=True,
-            generated_at=cached.created_at.isoformat() if cached.created_at else "",
+            generated_at=as_local_iso(cached.created_at) or "",
         )
 
     result = await asyncio.to_thread(
@@ -255,7 +261,11 @@ async def analyze(
         provider=provider,
     )
     result.cached = False
-    result.generated_at = datetime.now(UTC).isoformat()
+    result.generated_at = now_local_iso()
+
+    if result.failed:
+        # 不写库：缓存里的上一次成功结果（如果有）应继续可读。
+        return result
 
     if cached:
         cached.fingerprint = fp

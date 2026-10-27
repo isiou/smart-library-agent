@@ -198,6 +198,14 @@ const seatSlotOption = computed(() => horizontalBar(seats.value?.by_slot || []))
 const seatStatusOption = computed(() => donut(seats.value?.by_status || []))
 const gateHourOption = computed(() => hourLine(gateHours.value))
 const gateOption = computed(() => horizontalBar(gate.value?.by_gate || []))
+
+/** 「使用集中在少数重度读者」只在人均显著高于中位数时成立，不能无条件写死。 */
+const visitConcentrated = computed(() => {
+  const stats = gate.value?.visit_stats
+  const avg = Number(stats?.avg_visits)
+  const median = Number(stats?.median_visits)
+  return Number.isFinite(avg) && Number.isFinite(median) && median > 0 && avg >= median * 1.5
+})
 const departmentGateOption = computed(() => horizontalBar(gate.value?.by_department || [], { unit: '次' }))
 const departmentVisitOption = computed(() => horizontalBar(departments.value || [], { unit: '人次' }))
 const roomOption = computed(() =>
@@ -212,7 +220,7 @@ onMounted(load)
     <header class="page-head">
       <div>
         <h1><AppIcon name="map-pin" :size="22" /> 空间使用分析</h1>
-        <p class="sub">汇集座位、研讨室与门禁数据，分析空间使用情况</p>
+        <p class="page-subtitle">汇集座位、研讨室与门禁数据，分析空间使用情况</p>
       </div>
       <button v-if="auth.isAdmin" class="btn" :disabled="loading" @click="recompute">
         <AppIcon name="refresh-cw" :size="15" />
@@ -250,8 +258,6 @@ onMounted(load)
         <span class="lbl">空间洞察</span>
       </div>
     </section>
-
-    <p v-if="overview?.note" class="scope-note">{{ overview.note }}</p>
 
     <nav v-if="!booting" class="tabs space-tabs">
       <button
@@ -356,9 +362,9 @@ onMounted(load)
         <table class="tbl">
           <thead>
             <tr>
-              <th>研讨室</th>
-              <th>预约次数</th>
-              <th>平均到组人数</th>
+              <th scope="col">研讨室</th>
+              <th scope="col">预约次数</th>
+              <th scope="col">平均到组人数</th>
             </tr>
           </thead>
           <tbody>
@@ -428,7 +434,9 @@ onMounted(load)
               >到馆 ≥100 次 <b>{{ (gate.visit_stats.heavy_readers || 0).toLocaleString() }}</b> 人</span
             >
           </div>
-          <p class="hint">人均远高于中位数，说明使用集中在少数重度读者，可作为提升低频读者服务的切入点</p>
+          <p v-if="visitConcentrated" class="hint">
+            人均远高于中位数，说明使用集中在少数重度读者，可作为提升低频读者服务的切入点
+          </p>
         </div>
 
         <div class="card">
@@ -468,12 +476,6 @@ onMounted(load)
   margin: 0 0 4px;
 }
 
-.sub {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  margin: 0;
-}
-
 .alert {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error);
@@ -482,15 +484,6 @@ onMounted(load)
   padding: 10px 14px;
   font-size: var(--text-sm);
   margin-bottom: 12px;
-}
-
-.scope-note {
-  margin: -6px 0 18px;
-  padding: 8px 12px;
-  border-left: 2px solid var(--color-border);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 1.7;
 }
 
 .stat-row {
@@ -734,8 +727,8 @@ pre {
   margin: 0;
 }
 
-/* 窄屏适配：本页此前是全站唯一没有断点的页面 —— 平板以下收内边距，
-   页头改为上下排，表格转横向滚动，避免多列数据把视口撑破。 */
+/* 窄屏适配：平板以下收内边距，页头改为上下排，表格转横向滚动，
+   避免多列数据把视口撑破。 */
 @media (max-width: 767px) {
   .space-view {
     padding: 16px 14px 32px;

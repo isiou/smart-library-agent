@@ -11,8 +11,8 @@ ONLINE_BOOK_TOOL_DESCRIPTIONS: dict[str, str] = {
     "search_books": """用途：检索图书馆在线 OPAC 书目。
 适用：用户要找书、按书名/作者/ISBN/索书号检索，或需要在线目录的命中数量。
 不适用：查具体馆藏位置或借阅状态用 get_book_location；已知书目记录号要详情用 get_book_detail。
-参数：query 为检索词，多个关键词用空格分隔；field 可选 any/title/author/isbn/call_no/marc_no，默认 any。
-返回：最多 5 条在线目录结果，含题名、责任者、出版社、出版年、ISBN、索书号与 marc_no；无结果时明确说明。
+参数：query 为检索词，多个关键词用空格分隔；field 可选 any/title/author/isbn/call_no/marc_no，默认 any；按主题/年份找书用 any，title 只用于已确认的完整书名。
+返回：最多 10 条在线目录结果，含题名、责任者、出版社、出版年、ISBN、索书号与 marc_no；单次结果只是候选页，不代表全部馆藏；无结果时明确说明。
 边界：数据来自实时 OPAC，不含本地借阅状态与馆藏位置；检索失败或超时时如实说明，不编造书目。""",
     "get_book_detail": """用途：查询图书馆在线 OPAC 的书目详情与馆藏摘要。
 适用：用户追问某本书的简介、作者、出版社、出版年、ISBN、索书号、分类、馆藏地或复本状态。

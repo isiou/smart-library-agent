@@ -12,6 +12,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getToken, getUser } from '../utils/session'
 import { reportFatalError } from '../utils/appError'
+import { scrollBehavior as motionSafeScroll } from '../utils/motion'
 
 /** 无 `meta.title` 路由的兜底标题，与 index.html 里的 <title> 一致。 */
 const APP_NAME = 'AI 图书馆智能系统'
@@ -57,7 +58,15 @@ const routes = [
     path: '/books',
     name: 'books',
     component: () => import('../views/BookSearchView.vue'),
-    meta: { title: '馆藏检索' },
+    meta: { title: '馆藏检索', fullBleed: true },
+  },
+  {
+    // 对话书目卡片进入的详情页。`source=opac|db` 决定读在线目录还是本地馆藏；
+    // `from=chat` 让新标签页在没有历史时也能回到对话。
+    path: '/books/detail/:id',
+    name: 'book-detail',
+    component: () => import('../views/BookDetailView.vue'),
+    meta: { title: '书目详情' },
   },
   {
     path: '/borrowing',
@@ -78,11 +87,18 @@ const routes = [
     meta: { title: '规章制度' },
   },
   {
+    path: '/admin/sync',
+    name: 'admin-sync',
+    component: () => import('../views/AdminSyncView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: '同步管理' },
+  },
+  {
     path: '/admin',
     name: 'admin',
     component: () => import('../views/AdminDashboard.vue'),
     meta: { requiresAuth: true, requiresAdmin: true, title: '管理仪表盘' },
   },
+
   // Tier 1.2 学习社群 / 兴趣图谱
   {
     path: '/community',
@@ -137,6 +153,12 @@ const routes = [
     component: () => import('../views/ActivityCenterView.vue'),
     meta: { requiresAuth: true, title: '活动中心' },
   },
+  {
+    path: '/reading-activities',
+    name: 'reading-activities',
+    component: () => import('../views/ReadingActivitiesView.vue'),
+    meta: { title: '阅读活动' },
+  },
   // 纯重定向记录（`/`、`/login`、catch-all）不设 meta.title：
   // 它们不会真正渲染页面，标签页标题交给重定向后的目标。
   {
@@ -150,7 +172,7 @@ const router = createRouter({
   routes,
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition
-    if (to.hash) return { el: to.hash, behavior: 'smooth' }
+    if (to.hash) return { el: to.hash, behavior: motionSafeScroll() }
     return { top: 0 }
   },
 })
@@ -172,6 +194,8 @@ router.beforeEach((to, from, next) => {
     } catch {
       // sessionStorage 不可用时退回旧行为（静默弹回）
     }
+    // 从 /chat 本身点管理入口时不会重新挂载 ChatView，需要事件即时提示。
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('admin-denied'))
     return next('/chat')
   }
   next()

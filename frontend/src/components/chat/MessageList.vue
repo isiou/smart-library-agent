@@ -23,6 +23,7 @@ const props = defineProps({
   streamSteps: { type: Array, default: () => [] },
   toolCalls: { type: Array, default: () => [] },
   ragSources: { type: Array, default: null },
+  streamCards: { type: Array, default: null },
   personaInfo: { type: Object, default: null },
 })
 
@@ -84,6 +85,15 @@ function pickSuggestions(key) {
   }
   suggestedQuestions.value = shuffled.slice(0, SUGGESTION_COUNT)
 }
+
+// 每行固定两个，保留胶囊按文字自适应宽度的原始 flex-wrap 观感。
+const suggestionRows = computed(() => {
+  const rows = []
+  for (let i = 0; i < suggestedQuestions.value.length; i += 2) {
+    rows.push(suggestedQuestions.value.slice(i, i + 2))
+  }
+  return rows
+})
 
 watch(
   () => props.personaInfo?.key,
@@ -193,14 +203,11 @@ onUnmounted(() => {
       <h2>{{ personaInfo?.name || '虚拟馆员' }}</h2>
       <p>{{ personaInfo?.greeting || '可以问我关于图书检索、馆藏位置、规章制度与阅读推荐的问题。' }}</p>
       <div class="welcome-hints">
-        <button
-          v-for="question in suggestedQuestions"
-          :key="question"
-          class="hint-chip"
-          @click="$emit('send', question)"
-        >
-          {{ question }}
-        </button>
+        <div v-for="(row, rowIndex) in suggestionRows" :key="rowIndex" class="hint-row">
+          <button v-for="question in row" :key="question" class="hint-chip" @click="$emit('send', question)">
+            {{ question }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -232,6 +239,7 @@ onUnmounted(() => {
         :stream-steps="streamSteps"
         :tool-calls="toolCalls"
         :rag-sources="ragSources"
+        :stream-cards="streamCards"
       />
     </div>
   </div>
@@ -291,8 +299,7 @@ onUnmounted(() => {
 }
 
 /* 三点占位条：与用户气泡、附件卡片同一个软底色 `--color-bg-subtle`。
-   这里原先用 `--color-bg`，于是同一列里出现两种气泡底色 —— 而白底的对话区要靠
-   软底才和纯文本的回答划清界限（见 AGENTS.md §4）。 */
+   对话区是白底，只有软底才和纯文本的回答划清界限（见 AGENTS.md §4）。 */
 .loading-dots {
   display: flex;
   align-items: center;
@@ -371,21 +378,38 @@ onUnmounted(() => {
 
 .welcome-hints {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 8px;
+  max-width: 100%;
+  margin: 4px auto 0;
   font-size: var(--text-sm);
   color: var(--color-text-muted);
 }
 
+.hint-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
 .hint-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
   padding: 8px 14px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
   background: var(--color-surface);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
   cursor: pointer;
   transition: all var(--transition-fast);
 }
@@ -415,6 +439,10 @@ onUnmounted(() => {
   }
 
   .welcome-hints {
+    gap: 6px;
+  }
+
+  .hint-row {
     gap: 6px;
   }
 

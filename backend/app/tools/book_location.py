@@ -11,11 +11,14 @@ from app.tools.common import (
     identifier_conditions,
     is_online_mode,
     keyword_conditions,
+    publish_books_card,
     status_label,
 )
 
 
 _MAX_MATCHES = 3
+
+_LOCATION_CARD_NOTE = "\n\n（以上馆藏位置已由界面以卡片呈现，回答中直接说明结论即可，不要逐条复述复本。）"
 
 
 def _online_holding_lines(title: str, marc_no: str, holdings: list, call_no: str = "") -> list[str]:
@@ -39,18 +42,51 @@ def _online_holding_lines(title: str, marc_no: str, holdings: list, call_no: str
     return lines
 
 
-async def _online_location(marc_no: str, title: str, call_no: str) -> str:
+def _holding_entry(holding) -> dict:
+    return {
+        "location": holding.location or None,
+        "shelf": holding.shelf or None,
+        "status": holding.status or None,
+        "call_no": holding.call_no or None,
+        "barcode": holding.barcode or None,
+    }
+
+
+def _online_card_item(book, holdings: list, call_no: str = "") -> dict:
+    first = next((holding for holding in holdings if holding.location or holding.shelf), None)
+    place = ""
+    if first is not None:
+        place = " ".join(part for part in (first.location, first.shelf) if part)
+    return {
+        "book_id": None,
+        "marc_no": book.marc_no or None,
+        "title": book.title,
+        "author": book.author or None,
+        "category": book.category or None,
+        "call_no": book.call_no or call_no or None,
+        "year": book.pub_year or None,
+        "publisher": book.publisher or None,
+        "status": None,
+        "location": place or None,
+        "source": "opac",
+        "holdings": [_holding_entry(holding) for holding in holdings[:_MAX_MATCHES]],
+        "holdings_total": len(holdings),
+    }
+
+
+async def _online_location(marc_no: str, title: str, call_no: str) -> tuple[str, list[dict]]:
     from app.services.catalog_service import CatalogError, CatalogService
 
     try:
         if marc_no:
             detail = await CatalogService.get_detail(marc_no)
             if detail is not None:
-                return "\n".join(
+                text = "\n".join(
                     _online_holding_lines(detail.title, detail.marc_no, detail.holdings, detail.call_no)
                 )
+                return text, [_online_card_item(detail, detail.holdings, detail.call_no)]
             if not title and not call_no:
-                return f"未找到 marc_no={marc_no} 的在线馆藏"
+                return f"未找到 marc_no={marc_no} 的在线馆藏", []
 
         # 索书号优先于书名；OPAC 的索书号字段区分大小写，必须先转大写。
         if call_no:
@@ -70,7 +106,7 @@ async def _online_location(marc_no: str, title: str, call_no: str) -> str:
 
         if not candidates:
             asked = call_no or title or marc_no
-            return f"未找到「{asked}」的在线馆藏位置"
+            return f"未找到「{asked}」的在线馆藏位置", []
         if not call_no and title:
             # 题名检索会返回相关结果；只保留题名确实匹配的前几条，避免把同主题
             # 的其他书当成用户问的那一本。多个关键词按 AND 判断，与检索语义一致。
@@ -79,18 +115,20 @@ async def _online_location(marc_no: str, title: str, call_no: str) -> str:
                 item for item in candidates if terms and all(term in item.title.lower() for term in terms)
             ]
             if not candidates:
-                return f"未找到《{title}》的在线馆藏位置"
+                return f"未找到《{title}》的在线馆藏位置", []
 
         lines: list[str] = []
+        items: list[dict] = []
         for item in candidates[:_MAX_MATCHES]:
             try:
                 holdings = await CatalogService.get_holdings(item.marc_no)
             except CatalogError:
                 holdings = []
             lines.extend(_online_holding_lines(item.title, item.marc_no, holdings, item.call_no))
-        return "\n".join(lines)
+            items.append(_online_card_item(item, holdings, item.call_no))
+        return "\n".join(lines), items
     except CatalogError as exc:
-        return str(exc)
+        return str(exc), []
 
 
 @tool
@@ -110,7 +148,10 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
         return "请提供 marc_no 或 call_no 或 title 参数"
 
     if is_online_mode():
-        return await _online_location(marc_no, title, call_no)
+        text, items = await _online_location(marc_no, title, call_no)
+        if publish_books_card("location", items):
+            text += _LOCATION_CARD_NOTE
+        return text
 
     async with async_session() as session:
         books = []
@@ -150,7 +191,28 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
         f"位于 {format_location(b.location, b.call_no)}"
         for b in books
     ]
-    return header + "\n".join(lines)
+    items = [
+        {
+            "book_id": b.id,
+            "marc_no": b.marc_no or None,
+            "title": b.title,
+            "author": b.author or None,
+            "category": b.category or None,
+            "call_no": b.call_no or None,
+            "year": None,
+            "publisher": b.publisher or None,
+            "status": status_label(b.status),
+            "location": format_location(b.location, b.call_no),
+            "source": "db",
+            "holdings": [],
+            "holdings_total": 0,
+        }
+        for b in books
+    ]
+    text = header + "\n".join(lines)
+    if publish_books_card("location", items):
+        text += _LOCATION_CARD_NOTE
+    return text
 
 
 book_location_tool = get_book_location

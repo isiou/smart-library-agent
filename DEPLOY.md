@@ -4,6 +4,23 @@
 
 对话模型默认调用 **DeepSeek 在线 API**；向量化（`bge-m3`）与重排（`BAAI/bge-reranker-v2-m3`）固定使用本地模型以控制成本。
 
+## 在线数据模式：off 与 on
+
+`ONLINE_DATA_MODE` 是在线数据能力的总开关，默认 `off`。旧版的 `APP_ENV=local/online` 已重命名为 `ONLINE_DATA_MODE=off/on`，升级时请改配置（未设置时按 `off` 处理）：
+
+| 能力 | `off` | `on` |
+| ---- | ------- | -------- |
+| 图书数据源 | 强制本地 SQLite | 默认实时 OPAC，可用 `BOOK_DATA_SOURCE=db` 改回本地 |
+| OPAC 热门榜 / 官网书单同步 | 关闭 | 由 `CATALOG_HIGHLIGHTS_SYNC_ENABLED` 控制 |
+| 官网最新消息同步 | 关闭 | 由 `LATEST_NEWS_SYNC_ENABLED` 控制 |
+| 官网服务指南 / 规章 / 阅读活动同步 | 关闭 | 由 `OFFICIAL_CONTENT_SYNC_ENABLED` 控制 |
+| 公众号 API 同步 | 强制 `none` | 由 `WECHAT_SYNC_PROVIDER` 控制 |
+| 联网搜索 / 网页抓取 | 强制关闭 | 由 `SEARCH_PROVIDER` / `DEEPSEEK_FETCH_ENABLED` 控制 |
+
+`ONLINE_DATA_MODE` **不控制对话模型**：`LLM_PROVIDER=deepseek` 在 off 下同样会调用外部 API。需要完全离线时另设 `LLM_PROVIDER=ollama` 与 `REFINE_PROVIDER=ollama`。
+
+> 切换 `ONLINE_DATA_MODE` 不会自动清理同一数据库里已经导入的官网内容。off 下官网接口返回未启用、后台任务不运行，但已有行仍在库中；需要干净演示库时重建 `library.db`。
+
 ## 系统架构
 
 ```mermaid
@@ -14,7 +31,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>17 个工具 · 125 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>18 个工具 · 129 个 API]
 
         DB[(SQLite<br>data/library.db)]
         CK[(会话检查点<br>data/checkpoints.db)]
@@ -79,6 +96,45 @@ LLM_PROVIDER=ollama
 REFINE_PROVIDER=ollama
 ```
 
+**启用全部在线数据能力**（生产环境通常使用）：
+
+```dotenv
+ONLINE_DATA_MODE=on
+BOOK_DATA_SOURCE=online
+SEARCH_PROVIDER=bocha
+BOCHA_API_KEY=sk-xxxxxxxxxxxxxxxx
+DEEPSEEK_FETCH_ENABLED=1
+CATALOG_HIGHLIGHTS_SYNC_ENABLED=1
+LATEST_NEWS_SYNC_ENABLED=1
+OFFICIAL_CONTENT_SYNC_ENABLED=1
+```
+
+`ONLINE_DATA_MODE=off` 时以上在线能力会被强制关闭；`BOOK_DATA_SOURCE`、`SEARCH_PROVIDER`、公众号 Provider 与各类同步开关都不再生效（只保持本地/演示数据）。
+
+三类同步任务在应用启动后立即执行一次，之后按各自配置间隔运行；官网内容默认 24 小时。也可以在部署后手动执行：
+
+```bash
+cd backend
+.venv/Scripts/python.exe scripts/sync_official_content.py --months 24
+```
+
+同步会把服务指南写入知识库、读者规章写入规章制度、阅读活动文章写入 `reading_articles`；全部以官网 URL 幂等更新，不覆盖管理员手工编辑的条目。
+
+### 同步管理面板（`/admin/sync`）
+
+管理员登录后（左侧导航「同步管理」位于「管理仪表盘」上方）打开 `http://127.0.0.1:5173/admin/sync`：
+
+- 查看最新消息、热门榜/书单、官网内容与公众号四类同步的状态、上次运行、下次预计、耗时与产出；
+- 修改每个任务的启用开关、间隔与阅读回溯月数；配置写入 `sync_settings`，优先于环境变量；
+- 手动触发同步，任务在后台执行，页面自动轮询运行记录；
+- 图表展示近 14 天运行趋势、最近状态分布与同步内容规模。
+
+面板配置会在下一轮循环或进程重启后生效。要回退到环境变量默认值，删除 `sync_settings` 中对应行即可：
+
+```bash
+sqlite3 backend/data/library.db "DELETE FROM sync_settings WHERE task='official_content';"
+```
+
 ## 2. 安装依赖
 
 ```bash
@@ -124,6 +180,27 @@ cd backend
 > **重排模型（约 2.2 GB）不下载也能用。** 后端启动时会**在后台线程**下载/加载它；在此期间 RAG 检索退化为按向量相似度排序，**不会阻塞请求**。日志中会出现 `Failed to load reranker model ... RAG will use simple score ordering`，下载完成后自动生效。
 
 > **若日志里的缓存路径是 `C:\Users\<你>\.cache\huggingface` 而不是 `backend/data/hf_cache`，说明 `HF_HOME` 没生效** —— 见下方表格与「故障排查」。这不是权限问题，而是环境变量的设置时机问题。
+
+### GPU 重排（可选）
+
+默认从 PyPI 解析到的是 **CPU 版 PyTorch**；即使机器有 NVIDIA 显卡，重排仍会跑在 CPU。
+要启用 GPU 重排，先按本机 Python、驱动选择 PyTorch 官方的 CUDA wheel，再设置
+`RERANKER_DEVICE=auto`（或显式 `cuda`）。以下命令只是本机示例，版本必须与你的环境匹配：
+
+```bash
+cd backend
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+.venv/Scripts/python.exe -m pip install \
+  --index-url https://download.pytorch.org/whl/cu126 \
+  --no-deps "torch==2.12.0+cu126"
+.venv/Scripts/python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```
+
+- **不要**把 CUDA 版本写进 `requirements.txt`：CPU-only 部署仍应使用默认 wheel。
+- 先跑完 `requirements.txt`，再用 `--no-deps` 替换 torch，避免顺带升级其它依赖。
+- 若同时用 Ollama 跑本地对话模型，8GB 显存需要给对话模型和重排模型分配；显存不足时
+  加载会回退 CPU，日志会记录实际设备。
+- `auto` 在 CUDA 可用时用 GPU；显式 `cuda` 但 CUDA 不可用时记录警告并回退 CPU。
 
 ### HuggingFace 下载设置
 
@@ -209,7 +286,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-访问 <http://127.0.0.1:8000/docs>（Swagger，125 个端点，18 个 router）。
+访问 <http://127.0.0.1:8000/docs>（Swagger，129 个端点，20 个 router）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -257,7 +334,7 @@ cd backend
 
 ## 性能调优：RAG 检索延迟
 
-跨编码器重排是检索链路上最慢的一环。实测（CPU）：
+跨编码器重排是 CPU 检索链路上最慢的一环。实测（CPU，i7-12700H，14 线程）：
 
 | 环节                        | 耗时       |
 | --------------------------- | ---------- |
@@ -267,22 +344,40 @@ cd backend
 | 重排 8 个候选               | ~1.4 s     |
 | 重排 4 个候选               | ~0.7 s     |
 
-也就是说，默认配置下每次检索约 **1.4 秒**花在重排上（约 180 ms/候选）。以下两个变量用于权衡：
+也就是说，CPU 默认配置下每次检索约 **1.4 秒**花在重排上（约 180 ms/候选）。以下两个变量用于权衡：
 
 | 变量                        | 默认 | 说明                                                                                   |
 | --------------------------- | ---- | -------------------------------------------------------------------------------------- |
 | `RAG_RERANK_MAX_CANDIDATES` | `8`  | 送入重排器的候选上限（各 collection 先轮流交错取，再截断）。8 → 约 1.4 s，4 → 约 0.7 s |
 | `RAG_RERANK_ENABLED`        | `1`  | 设为 `0` **完全关闭重排**：检索约 0.3 s，仅按向量相似度排序                            |
 
-调低上限只影响排序精度，实测把 20 降到 8 后，Top-5 结果完全一致。
+调低上限只影响排序精度，实测把 20 降到 8 后，Top-5 结果完全一致。本机 CPU
+（Python 3.14，14 线程）实测 8 候选约 0.886 秒；上表是更保守的参考值，不同 CPU 差异较大。
+
+### GPU 重排实测
+
+在 RTX 3070 Ti Laptop（8GB）上安装 `torch 2.12.0+cu126` 并设置
+`RERANKER_DEVICE=auto` 后：
+
+| 环节                  | 耗时     |
+| --------------------- | -------- |
+| 重排 8 个候选         | ~0.10 s  |
+| 重排 20 个候选        | ~0.10 s  |
+| 模型加载              | ~16.6 s  |
+| 加载后显存占用        | ~2.1 GB  |
+
+8 个候选相比本机 CPU 的 0.886 秒约快 **9 倍**；8 到 20 个候选的耗时差异很小，
+说明 GPU 上瓶颈已转移到嵌入、ChromaDB 查询和模型生成。安装方式见上文
+「GPU 重排（可选）」。若模型未就绪或 CUDA 加载失败，日志会记录实际设备并回退 CPU。
 
 ## 环境变量参考
 
-完整清单见 [`backend/.env.example`](backend/.env.example)。
+完整清单见 [`backend/.env.example`](backend/.env.example)。`sync_settings` 中的面板配置优先于这里的默认值。
 
 | 变量                             | 默认值                                             | 说明                                                                                                        |
 | -------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `HOST` / `PORT`                  | `127.0.0.1` / `8000`                               | 监听地址与端口                                                                                              |
+| `ONLINE_DATA_MODE`                        | `off`                                              | `off` 仅本地/演示数据；`on` 启用 OPAC、官网同步与联网搜索等全部在线数据能力                                |
 | `RELOAD`                         | `False`（关闭）                                    | 改成 `True` 开启热重载（仅开发用；`.env.example` 默认关闭）                                                 |
 | `TRUSTED_PROXY_IPS`              | 空                                                 | 可信反向代理 IP/CIDR 白名单；仅配置后才读取其 `X-Forwarded-For`，如 `127.0.0.1,10.0.0.0/8`                  |
 | `SECRET_KEY`                     | 空 → 自动生成                                      | 留空时生成并写入 `data/.secret_key`；**生产必须显式设置**                                                   |
@@ -297,6 +392,7 @@ cd backend
 | `EMBEDDING_TIMEOUT_SECONDS`      | `120`                                              | 单次嵌入调用超时上限。Ollama 挂住时没有上界会让检索整体排队；批量重建需要较宽的上限                       |
 | `OLLAMA_CHAT_MODEL`                     | `qwen3.5:4b`                                       | 仅 `LLM_PROVIDER=ollama` 时的对话模型                                                                       |
 | `RERANKER_MODEL`                 | `BAAI/bge-reranker-v2-m3`                          | 重排模型（始终本地）                                                                                        |
+| `RERANKER_DEVICE`                | `auto`                                             | `auto` / `cpu` / `cuda`；CUDA 不可用或加载失败时回退 CPU                                                   |
 | `RAG_RERANK_ENABLED`             | `1`                                                | `0` 关闭重排                                                                                                |
 | `RAG_RERANK_MAX_CANDIDATES`      | `8`                                                | 重排候选上限                                                                                                |
 | `RAG_TOP_K` / `RAG_RERANK_TOP_K` | `10` / `5`                                         | 各 collection 召回数 / 最终保留数                                                                           |
@@ -304,11 +400,16 @@ cd backend
 | `HF_ENDPOINT`                    | `https://hf-mirror.com`                            | **默认国内镜像**；`off` 切回官方                                                                            |
 | `RERANKER_WAIT_SECONDS`          | `10.0`                                             | 重排未就绪时单次检索最多等待秒数（超时退化为相似度排序）                                                    |
 | `RERANKER_RETRY_COOLDOWN_SECONDS`        | `300.0`                                            | 加载失败后的重试冷却，避免每次请求都重试下载                                                                |
-| `BOOK_DATA_SOURCE`               | `db`                                               | `db` 本地库 / `online` 真实 OPAC                                                                            |
+| `BOOK_DATA_SOURCE`               | `db`                                               | `db` 本地库 / `online` 真实 OPAC；`ONLINE_DATA_MODE=on` 时默认 `online`                                           |
 | `OPAC_BASE_URL`               | `http://catalog.xujc.com`                          | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                                                    |
-| `CATALOG_HIGHLIGHTS_SYNC_ENABLED` | `1` | 后台同步 OPAC 热门榜与官网书单快照 |
+| `LATEST_NEWS_SYNC_ENABLED` | `1` | 最新消息定时同步（仅 on 模式） |
+| `LATEST_NEWS_SYNC_INTERVAL_HOURS` | `1.0` | 最新消息同步间隔（小时） |
+| `CATALOG_HIGHLIGHTS_SYNC_ENABLED` | `1` | 后台同步 OPAC 热门榜与官网书单快照（仅 on 模式） |
 | `CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS` | `6.0` | 热门/推荐快照刷新间隔（小时） |
-| `SEARCH_PROVIDER`                | `bocha`                                            | `bocha` / `baidu` / `searxng` / `deepseek` / `none`                                                         |
+| `OFFICIAL_CONTENT_SYNC_ENABLED` | `1` | 后台同步官网服务指南、读者规章与阅读活动档案（仅 on 模式） |
+| `OFFICIAL_CONTENT_SYNC_INTERVAL_HOURS` | `24.0` | 官网内容同步间隔（小时，最小 1） |
+| `OFFICIAL_CONTENT_MONTHS` | `24` | 阅读活动档案回溯月数（1–120） |
+| `SEARCH_PROVIDER`                | `bocha`                                            | `bocha` / `baidu` / `searxng` / `deepseek` / `none`；off 模式强制 `none`                                      |
 | `BOCHA_API_KEY`                  | 空                                                 | 博查搜索 Key                                                                                                |
 | `BAIDU_API_KEY`                  | 空                                                 | 百度千帆 Key（免费额度 100 次/天）                                                                          |
 | `SEARXNG_BASE_URL`               | `http://localhost:8080`                            | 仅 `SEARCH_PROVIDER=searxng` 时需要（需自建）                                                               |
@@ -316,9 +417,10 @@ cd backend
 | `DEEPSEEK_SEARCH_BASE_URL`       | 空 → 复用 `DEEPSEEK_BASE_URL`                      | 搜索 API 基址（可选）                                                                                       |
 | `DEEPSEEK_SEARCH_NEED_CONTENT`   | `0`                                                | 1 = 搜索直接返回正文                                                                                        |
 | `DEEPSEEK_SEARCH_CONTENT_MAX_CHARS`  | `1200`                                             | `need_content=1` 时每条结果的正文上限                                                                       |
-| `DEEPSEEK_FETCH_ENABLED`         | `1`                                                | 0 = 关闭网页抓取工具                                                                                        |
+| `DEEPSEEK_FETCH_ENABLED`         | `1`                                                | 0 = 关闭网页抓取工具；off 模式强制关闭                                                                      |
 | `DEEPSEEK_FETCH_TIMEOUT_SECONDS`         | `20.0`                                             | Fetch 超时（秒）                                                                                            |
 | `DEEPSEEK_FETCH_MAX_CHARS`       | `6000`                                             | 抓取正文注入模型的上限                                                                                      |
+| `WECHAT_SYNC_PROVIDER`           | `none`                                             | `api` = 公众号 API 同步，需要 `WECHAT_APP_ID` / `WECHAT_APP_SECRET`；off 模式强制 `none`                      |
 | `CORS_ORIGINS`                   | `http://localhost:5173,http://127.0.0.1:5173`      | 前端跨域来源；写 `*` 会自动关闭 allow_credentials                                                                                                |
 | `MAX_UPLOAD_SIZE_MB`             | `50`                                               | 上传大小上限                                                                                                |
 
@@ -429,7 +531,8 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 | 向量化日志出现 `failed to vectorize ... (status code: 503)`         | Ollama 未启动或模型未拉全                                                | 启动 Ollama，`ollama pull bge-m3`，然后重跑 reindex                                                                                              |
 | RAG 检索返回空                                                      | 向量库为空（seed 被跳过）                                                | 见「初始化数据」的陷阱说明，用 reindex 接口重建                                                                                                  |
 | 日志 `Failed to load reranker model`                                | 重排模型未下载或下载中                                                   | 属正常降级；等待后台下载完成，或 `pull_models.py --reranker-only`                                                                                |
-| 每次 RAG 检索花 10 秒以上                                           | 重排是 CPU 上最慢的一环                                                  | 调低 `RAG_RERANK_MAX_CANDIDATES`，或设 `RAG_RERANK_ENABLED=0`                                                                                    |
+| 每次 RAG 检索花 10 秒以上                                           | 重排是 CPU 上最慢的一环                                                  | 调低 `RAG_RERANK_MAX_CANDIDATES`，或设 `RAG_RERANK_ENABLED=0`；有 NVIDIA GPU 时按「GPU 重排」安装 CUDA 版 torch |
+| 机器有 NVIDIA GPU，但日志显示 `on cpu`                              | 默认安装的是 CPU 版 PyTorch，或 `RERANKER_DEVICE=cpu`                     | 按「GPU 重排（可选）」安装匹配的 CUDA wheel，设 `RERANKER_DEVICE=auto`，重启后确认日志为 `on cuda:0`          |
 | 重排报 `WinError 5 拒绝访问`，且日志路径含 `.cache\huggingface`     | `HF_HOME` 设置得太晚 —— `huggingface_hub` 在自身 import 时已固化缓存路径 | 确认 `HF_HOME` 在 `app/config.py` 中设置（而非 `reranker_service.py`）。`HF_HOME=backend/data/hf_cache` 且该目录已含约 2.2 GB 模型时，重启即恢复 |
 | 重排下载报 `Distant resource does not seem to be on huggingface.co` | 已默认走镜像，仍出现说明链路不稳                                         | 确认 `HF_ENDPOINT` 未被设成 `off`；仍失败换其它镜像                                                                                              |
 | 前端 404 / 接口跨域                                                 | Nginx 或 CORS 配置                                                       | 检查反向代理 `/api` 与 `CORS_ORIGINS`                                                                                                            |
@@ -440,7 +543,7 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 961 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 1038 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 

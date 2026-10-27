@@ -1,7 +1,7 @@
 """空间维度 API（大赛四大维度之一：空间）。
 
 数据来自图书馆开放数据的 4 份空间类数据集，全部是历史快照，不是实时数据。
-页面上必须如实说明这一点 —— 它是空间改造决策的依据，不是「现在哪里有空位」。
+这一边界由对话工具与文档说明；页面不再展示长段数据说明。
 
 权限：读取需登录（与特藏一致），重算需管理员。
 """
@@ -41,14 +41,6 @@ from app.utils.auth import get_current_user, is_admin, require_admin
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/space", tags=["space"])
 
-# 数据边界：入馆人次表只覆盖 56,817 名读者里的 40,000 人。
-# 这个说明会跟着 overview 一起返回，避免读者把 40,000 当成全体。
-SCOPE_NOTE = (
-    "空间数据为历史快照（座位预约 2022 年、门禁 2024 年、研讨室 2018 年起），"
-    "不是实时数据。入馆人次表覆盖 40,000 名读者（源数据中其余行是空的），"
-    "读者标识为匿名化占位值，因此所有结论均为分布级，不含个人信息。"
-)
-
 
 def _counts(rows) -> list[CountItem]:
     return [CountItem(label=str(label), count=int(count)) for label, count in rows if label]
@@ -84,7 +76,7 @@ async def space_overview(
 ):
     counts = await svc.overview_counts(session)
     insights = (await session.execute(select(func.count(SpaceInsight.id)))).scalar() or 0
-    return SpaceOverviewOut(**counts, insights=insights, note=SCOPE_NOTE)
+    return SpaceOverviewOut(**counts, insights=insights)
 
 
 @router.get("/thresholds", response_model=SpaceThresholdsOut)

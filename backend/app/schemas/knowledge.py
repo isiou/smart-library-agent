@@ -1,8 +1,8 @@
 """知识库条目与公众号导入的接口模型。"""
 
-from datetime import datetime
-
 from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.datetimes import LocalDatetime
 
 
 # 知识库分类与来源的唯一取值。库里存的就是界面显示的中文，前后端不再做二次映射。
@@ -15,11 +15,13 @@ CATEGORY_ALIASES = {
     "announcement": "图书馆公告",
     "regulation": "规章制度",
 }
-KNOWLEDGE_SOURCES = ("手动录入", "PDF 文档导入", "公众号文章导入")
+KNOWLEDGE_SOURCES = ("手动录入", "PDF 文档导入", "公众号文章导入", "图书馆官网")
 SOURCE_ALIASES = {
     "manual": "手动录入",
     "pdf": "PDF 文档导入",
     "wechat": "公众号文章导入",
+    "library_official": "图书馆官网",
+    "official": "图书馆官网",
 }
 
 
@@ -98,8 +100,8 @@ class KnowledgeEntryResponse(BaseModel):
     # 处理状态：processing（PDF 抽取中）/ completed / failed。前端要靠它区分
     # 「处理中」与「处理失败」，只看 content 是否为空会把失败永远显示成处理中。
     status: str = "completed"
-    created_at: datetime
-    updated_at: datetime
+    created_at: LocalDatetime
+    updated_at: LocalDatetime
 
     model_config = {"from_attributes": True}
 

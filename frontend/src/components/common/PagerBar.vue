@@ -32,6 +32,8 @@ function go(page) {
 }
 
 function goJump() {
+  // 清空输入框时 `Number('')` 是 0，夹到 1 会把用户从当前页莫名带回第一页。
+  if (String(jump.value ?? '').trim() === '') return
   const target = Number(jump.value)
   if (!Number.isFinite(target)) return
   jump.value = props.page

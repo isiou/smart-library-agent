@@ -24,8 +24,6 @@
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import path from 'node:path'
-import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter } from 'vue-router'
 import { createServer } from 'vite'
 
 // 组件里的 auth store 会读 localStorage，而 Node 没有这个 API。
@@ -58,6 +56,10 @@ const server = await createServer({
     ],
   },
 })
+
+// Pinia 必须从 Vite 的 SSR 模块图里加载：直接 `import` 拿到的是 Node 的另一份
+// 实例，与组件里的 store 不是同一个模块，`setActivePinia()` 因而不起作用。
+const { installPinia } = await server.ssrLoadModule('/scripts/stubs/piniaSetup.mjs')
 
 let failed = 0
 
@@ -126,12 +128,27 @@ async function render(label, modulePath, props, expect, setup, forbid = [], coun
 
 async function setupRole(role) {
   return async (app) => {
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    app.use(pinia)
+    installPinia(app)
     const { useAuthStore } = await server.ssrLoadModule('/src/stores/auth.js')
     useAuthStore().user = { role, username: role }
   }
+}
+
+// 书目卡片用 useRouter 做 SPA 跳转，SSR 下也必须装一个内存路由。
+async function setupRouter(app) {
+  const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div/>' } },
+      { path: '/chat', component: { template: '<div/>' } },
+      { path: '/books', component: { template: '<div/>' } },
+      { path: '/books/detail/:id', component: { template: '<div/>' } },
+    ],
+  })
+  router.push('/chat')
+  await router.isReady()
+  app.use(router)
 }
 
 const nodes = [
@@ -188,6 +205,200 @@ await render(
   ['md-cite', 'href="#src-3"'],
   null,
   ['library.xujc.com'],
+)
+
+// 回归绊线：角标替换若发生在已渲染的 HTML 上，链接 title 里的 `[参考 2]` 也会被
+// 换成带引号的 `<sup>`，提前闭合属性并破坏 v-html 结构。角标必须只在 text token 上处理。
+await render(
+  '对话正文：链接属性里的引用文本保持原样',
+  '/src/components/chat/MarkdownContent.vue',
+  { text: '[链接](https://example.com "见 [参考 2]")', citations: true },
+  ['title="见 [参考 2]"', 'href="https://example.com"'],
+  null,
+  ['md-cite'],
+)
+
+// 回归绊线：没有 sources 的回合（书目/架位工具）模型仍可能写 [参考 1]；
+// 没有可指向的来源时必须剥离，不能留下悬空角标。
+await render(
+  '对话正文：没有来源时不渲染角标',
+  '/src/components/chat/MarkdownContent.vue',
+  { text: '馆藏位置在三楼 [参考 1]', citations: true, citationCount: 0 },
+  ['馆藏位置在三楼'],
+  null,
+  ['md-cite', '参考 1'],
+)
+
+// 有来源但编号越界时同样剥离，只保留 sources 中存在的编号。
+await render(
+  '对话正文：越界角标被剥离',
+  '/src/components/chat/MarkdownContent.vue',
+  { text: '事实一 [参考 1]，事实二 [参考 3]', citations: true, citationCount: 2 },
+  ['md-cite', 'href="#src-1"', '事实二'],
+  null,
+  ['href="#src-3"', '参考 3'],
+  [{ probe: 'md-cite', count: 1 }],
+)
+
+// 对话书目卡片：推荐条目的反馈按钮与馆藏复本都在卡片内渲染。
+// 字段来自工具发布的 cards，组件只负责展示，不再从正文解析书名。
+const bookCards = [
+  {
+    kind: 'books',
+    mode: 'recommend',
+    featured_count: 2,
+    items: [
+      {
+        book_id: 1,
+        marc_no: 'M1',
+        title: '三体',
+        author: '刘慈欣',
+        category: 'fiction',
+        call_no: 'I247.5/1',
+        year: null,
+        publisher: null,
+        status: '可借',
+        location: null,
+        source: 'db',
+        holdings: [],
+        holdings_total: 0,
+      },
+    ],
+  },
+  {
+    kind: 'books',
+    mode: 'location',
+    items: [
+      {
+        book_id: 2,
+        marc_no: 'M2',
+        title: '活着',
+        author: '余华',
+        category: 'fiction',
+        call_no: 'I247.5/2',
+        year: null,
+        publisher: null,
+        status: null,
+        location: null,
+        source: 'opac',
+        holdings: [
+          {
+            location: '嘉庚中文书库',
+            shelf: '三楼12架',
+            status: '已借出',
+            call_no: 'I247.5/2',
+            barcode: 'JG001',
+          },
+        ],
+        holdings_total: 3,
+      },
+    ],
+  },
+  {
+    kind: 'books',
+    mode: 'search',
+    items: [
+      {
+        book_id: 3,
+        marc_no: 'M3',
+        title: '检索到的书',
+        author: '检索作者',
+        category: 'technology',
+        call_no: 'TP3/1',
+        year: '2024',
+        publisher: '测试出版社',
+        status: '可借',
+        location: '三楼书库',
+        source: 'db',
+        holdings: [],
+        holdings_total: 0,
+      },
+    ],
+  },
+]
+await render(
+  '对话书目卡片：推荐反馈、检索结果与馆藏复本',
+  '/src/components/chat/BookResultCards.vue',
+  { cards: bookCards },
+  [
+    'book-results',
+    '候选书目',
+    '正文推荐已置顶',
+    '馆藏位置',
+    '检索结果',
+    '三体',
+    '检索到的书',
+    '三楼书库',
+    '1 条',
+    '感兴趣',
+    '不感兴趣',
+    '嘉庚中文书库 三楼12架',
+    '另有 2 条复本',
+    'href="/books/detail/1?source=db',
+    'href="/books/detail/M2?source=opac',
+    'href="/books/detail/3?source=db',
+  ],
+  setupRouter,
+  // 反馈只属于推荐；检索结果与馆藏位置都不渲染反馈按钮。
+  // 推荐条目的反馈不能再按序号常显，否则前几本会与其余候选行为不一致。
+  ['show-feedback'],
+  [{ probe: '不感兴趣', count: 1 }],
+)
+
+await render(
+  '对话书目卡片：没有数据时不占位',
+  '/src/components/chat/BookResultCards.vue',
+  { cards: [] },
+  [],
+  setupRouter,
+  ['book-results'],
+)
+
+// 过程时间线：展开态要渲染工具步骤；折叠动画的钩子不能破坏 SSR。
+await render(
+  '对话过程：展开的工具步骤',
+  '/src/components/chat/ChatProcess.vue',
+  {
+    steps: [
+      {
+        type: 'tool',
+        call: { tool: 'recommend_books', status: 'done', summary: '找到 8 条结果' },
+      },
+    ],
+    active: true,
+  },
+  ['正在检索资料', '筛选推荐图书', '找到 8 条结果'],
+)
+
+// 多轮推荐会合并出十几本，默认只展示前六本；其余折叠，避免长列表压过正文。
+const manyCards = [
+  {
+    kind: 'books',
+    mode: 'recommend',
+    items: Array.from({ length: 9 }, (_, index) => ({
+      book_id: index + 1,
+      marc_no: `M${index + 1}`,
+      title: `候选项${index + 1}`,
+      author: '作者',
+      category: null,
+      call_no: `TP${index + 1}/1`,
+      year: null,
+      publisher: null,
+      status: null,
+      location: null,
+      source: 'db',
+      holdings: [],
+      holdings_total: 0,
+    })),
+  },
+]
+await render(
+  '对话书目卡片：超过六本默认折叠',
+  '/src/components/chat/BookResultCards.vue',
+  { cards: manyCards },
+  ['展开其余 3 本', '候选项6'],
+  setupRouter,
+  ['候选项7'],
 )
 
 // 回归绊线：ModalShell 自己渲染固定头部，若仍让 BaseModal 渲染默认头部，
@@ -288,10 +499,9 @@ await render(
   {},
   ['exhibition-page', '正在载入展览'],
   async (app) => {
-    // 组件为展项抽屉的 `isAdmin` 读取 auth store：SSR 渲染必须装同一份 pinia
-    //（`setActivePinia` 影响不到组件用的那份，见下方特藏页用例的注释）。
-    const pinia = createPinia()
-    setActivePinia(pinia)
+    // 展项抽屉的 `isAdmin` 读取 auth store，必须先装好 Pinia。
+    installPinia(app)
+    const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -307,7 +517,6 @@ await render(
     router.push('/special/exhibition/1')
     await router.isReady()
     app.use(router)
-    app.use(pinia)
   },
 )
 
@@ -328,12 +537,8 @@ await render(
   {},
   ['special-view', 'page-head', '特藏数字人文'],
   async (app) => {
-    // pinia / vue-router 必须用 Node 常规导入的那一份。
-    // `server.ssrLoadModule('pinia')` 会加载另一个模块实例，
-    // `setActivePinia` 影响不到组件用的那份，于是报
-    // `getActivePinia() was called but there was no active Pinia`。
-    const pinia = createPinia()
-    setActivePinia(pinia)
+    installPinia(app)
+    const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -349,7 +554,6 @@ await render(
     router.push('/special')
     await router.isReady()
     app.use(router)
-    app.use(pinia)
   },
 )
 

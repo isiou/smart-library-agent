@@ -27,11 +27,11 @@ import re
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 
 from app.cli.support import sqlite_path
 from app.services.special_collection_service import parse_papers
+from app.utils.datetimes import now_local_iso, now_local_naive
 
 
 BACKUP_PREFIX = "scholar-cleanup"
@@ -279,7 +279,7 @@ def summarize(plans: list[ItemPlan], rules: CleanupRules) -> dict:
 
 
 def _now_iso() -> str:
-    return datetime.now(UTC).isoformat()
+    return now_local_iso()
 
 
 def create_backup(
@@ -296,7 +296,7 @@ def create_backup(
     而备份库可以直接用 SQL 逐列恢复，类型与 NULL 都不会丢。
     """
     backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = now_local_naive().strftime("%Y%m%d-%H%M%S")
     path = backup_dir / f"{BACKUP_PREFIX}-{stamp}.db"
     if path.exists():
         path = backup_dir / f"{BACKUP_PREFIX}-{stamp}-{len(item_ids)}.db"
@@ -443,7 +443,7 @@ def apply_plan(
                     "UPDATE special_collection_items SET "
                     "status = 'archived', "
                     "content_archive = COALESCE(content_archive, content), "
-                    "archive_reason = ?, archived_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
+                    "archive_reason = ?, archived_at = datetime('now', '+8 hours'), updated_at = datetime('now', '+8 hours') "
                     "WHERE id = ?",
                     (reason, plan.item_id),
                 )
@@ -456,7 +456,7 @@ def apply_plan(
                 "content_archive = COALESCE(content_archive, ?)",
                 "description = ?",
                 "is_vectorized = 0",
-                "updated_at = CURRENT_TIMESTAMP",
+                "updated_at = datetime('now', '+8 hours')",
             ]
             if plan.was_archived:
                 assignments.extend(["status = 'completed'", "archive_reason = NULL", "archived_at = NULL"])

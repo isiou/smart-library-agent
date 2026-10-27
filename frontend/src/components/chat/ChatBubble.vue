@@ -3,8 +3,10 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import * as memoryApi from '../../api/memory'
 import MarkdownContent from './MarkdownContent.vue'
 import ChatProcess from './ChatProcess.vue'
+import BookResultCards from './BookResultCards.vue'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel, sourceLabel } from '../../utils/displayLabels'
+import { scrollBehavior } from '../../utils/motion'
 import { safeExternalUrl } from '../../utils/url'
 import { useSpeech } from '../../composables/useSpeech'
 
@@ -14,6 +16,7 @@ const props = defineProps({
   streamText: { type: String, default: '' },
   toolCalls: { type: Array, default: () => [] },
   ragSources: { type: Array, default: null },
+  streamCards: { type: Array, default: null },
   // 流式中的思考时长与过程时间线；历史消息走 `message.reasoning`。
   streamReasoningSeconds: { type: Number, default: null },
   streamSteps: { type: Array, default: () => [] },
@@ -23,6 +26,9 @@ const bubbleRootRef = ref(null)
 
 const isUser = computed(() => props.message.role === 'user')
 const sources = computed(() => props.message.sources || props.ragSources)
+// 新消息带结构化卡片；流式中用 store 的实时卡片，历史消息来自 API 的 `cards`。
+const cards = computed(() => props.message.cards || props.streamCards || [])
+const hasCards = computed(() => cards.value.some((card) => card?.items?.length > 0))
 const internalSources = computed(() => (sources.value || []).filter((s) => s.collection !== 'web'))
 const externalSources = computed(() => (sources.value || []).filter((s) => s.collection === 'web'))
 const historyToolCalls = computed(() =>
@@ -61,19 +67,56 @@ onBeforeUnmount(() => clearTimeout(streamTimer))
 
 const displayContent = computed(() => (props.isStreaming ? renderedStreamText.value : props.message.content))
 
+const BOOK_TOOL_NAMES = new Set([
+  'search_books',
+  'recommend_books',
+  'get_book_detail',
+  'get_book_location',
+  'search_books_online',
+  'get_popular_books',
+])
+const FAILED_SUMMARY_RE = /^(在线目录|本次未能完成)/
+const EMPTY_SUMMARY_RE = /^(没有找到匹配内容|未找到|没有找到|暂时没有|暂未|未发现|目前没有)/
+
+function isFailedBookCall(call) {
+  return (
+    BOOK_TOOL_NAMES.has(call?.tool) &&
+    (call?.status === 'failed' || FAILED_SUMMARY_RE.test(call?.summary || ''))
+  )
+}
+
+function isSuccessfulBookCall(call) {
+  if (!BOOK_TOOL_NAMES.has(call?.tool) || call?.status === 'failed' || call?.status === 'running') {
+    return false
+  }
+  const summary = call?.summary || ''
+  return !FAILED_SUMMARY_RE.test(summary) && !EMPTY_SUMMARY_RE.test(summary)
+}
+
 /**
- * 过程步骤：流式用实时时间线（思考与工具按发生顺序交错）；历史回放没有保存步骤间的
- * 先后顺序，退回「思考正文 + 各工具调用」的形态。两者都归一化成 ChatProcess 认的形状。
+ * 同一轮里失败的书目工具若已被后续成功的书目工具补足，就不再出现在过程时间线里。
+ * 失败的尝试仍保留在数据库和 tool_steps 中供审计，只是不把“失败”和最终结果并排展示。
+ */
+function dropCompensatedBookFailures(steps) {
+  if (!steps.some((step) => step.type === 'tool' && isSuccessfulBookCall(step.call))) return steps
+  return steps.filter((step) => !(step.type === 'tool' && isFailedBookCall(step.call)))
+}
+
+/**
+ * 过程步骤：流式用实时时间线；历史回放优先用落库的 `process_steps`，保留
+ * “思考—工具—再思考”的原始交错位置。旧消息没有该字段时退回聚合形态。
  */
 const processSteps = computed(() => {
   if (isUser.value) return []
-  if (props.isStreaming) return props.streamSteps
+  if (props.isStreaming) return dropCompensatedBookFailures(props.streamSteps)
+  const stored = props.message.process_steps
+  if (Array.isArray(stored) && stored.length) return dropCompensatedBookFailures(stored)
   const out = []
   if (props.message.reasoning) out.push({ type: 'reasoning', text: props.message.reasoning })
-  // 会话内消息带流式构建的 `toolCalls`；刷新后 API 返回的是结构化 `tool_steps`。
+  // 旧消息只有聚合的 reasoning + tool_steps，无法恢复交错位置，只能工具排在末尾。
   const calls = props.message.toolCalls || historyToolCalls.value
   for (const call of calls) out.push({ type: 'tool', call })
-  return out
+  return dropCompensatedBookFailures(out)
 })
 /** 进行中：回答还没开始，或时间线里还有工具在跑。 */
 const processActive = computed(() => {
@@ -86,6 +129,8 @@ const processSeconds = computed(() =>
 )
 
 const recommendedBooks = computed(() => {
+  // 有结构化卡片时反馈在卡片内，正文书名解析只服务没有 `cards` 的旧消息。
+  if (hasCards.value) return []
   if (!allToolCalls.value.some((tc) => tc.tool === 'recommend_books') || !displayContent.value) return []
   const books = []
   const matches = displayContent.value.matchAll(/《([^》]+)》/g)
@@ -97,6 +142,7 @@ const recommendedBooks = computed(() => {
 })
 
 const feedbackGiven = ref({})
+const feedbackError = ref('')
 // 参考来源默认收起，保持回答干净。正文里的 `[参考 N]` 角标被点中时才展开并滚到对应条目
 // （见 onAnswerClick）—— 收起状态下列表没渲染，锚点无处可落，所以必须靠这个交互兜住。
 const expandedSource = ref(null)
@@ -134,11 +180,14 @@ function originLabel(source) {
 }
 
 async function handleFeedback(bookTitle, interested) {
+  feedbackError.value = ''
   feedbackGiven.value[bookTitle] = interested
   try {
     await memoryApi.sendFeedback(bookTitle, interested)
   } catch {
-    /* 反馈失败不影响界面 */
+    // 提交失败时回滚，不能让按钮停在「已反馈」而库里没有记录。
+    delete feedbackGiven.value[bookTitle]
+    feedbackError.value = '反馈未提交，请稍后重试'
   }
 }
 
@@ -166,7 +215,7 @@ function onAnswerClick(event) {
   nextTick(() => {
     // 每条回答都从 src-1 起排，id 会重复；必须在当前气泡内找，不能全文档取首个。
     const target = bubbleRootRef.value?.querySelector(`#${id}`)
-    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    target?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
   })
 }
 </script>
@@ -199,8 +248,18 @@ function onAnswerClick(event) {
 
       <div v-if="displayContent" class="bubble-text" @click="onAnswerClick">
         <template v-if="isUser">{{ displayContent }}</template>
-        <MarkdownContent v-else :text="displayContent" :is-streaming="isStreaming" :citations="true" />
+        <MarkdownContent
+          v-else
+          :text="displayContent"
+          :is-streaming="isStreaming"
+          :citations="true"
+          :citation-count="sources ? sources.length : 0"
+        />
       </div>
+
+      <!-- 书目卡片：字段来自工具发布的结构化结果，推荐反馈内嵌在每条书目里。
+           旧消息没有 `cards` 时退回下方按正文书名解析的反馈块。 -->
+      <BookResultCards v-if="!isUser && hasCards" :cards="cards" :feedback-enabled="!isStreaming" />
 
       <!-- 播报这条回答：浏览器原生 TTS，不支持的浏览器隐藏入口。 -->
       <div v-if="!isUser && !isStreaming && ttsSupported && message.content" class="bubble-actions">
@@ -216,8 +275,8 @@ function onAnswerClick(event) {
         </button>
       </div>
 
-      <!-- 推荐反馈 -->
-      <div v-if="!isUser && !isStreaming && recommendedBooks.length > 0" class="rec-feedback">
+      <!-- 旧消息的推荐反馈：没有结构化卡片时从正文书名解析。 -->
+      <div v-if="!isUser && !isStreaming && !hasCards && recommendedBooks.length > 0" class="rec-feedback">
         <div class="rec-feedback-label">对这些推荐感兴趣吗？</div>
         <div class="rec-feedback-books">
           <div v-for="book in recommendedBooks" :key="book" class="rec-feedback-item">
@@ -225,7 +284,9 @@ function onAnswerClick(event) {
             <div class="rec-feedback-actions">
               <button
                 class="btn-feedback btn-interested"
+                type="button"
                 :class="{ active: feedbackGiven[book] === true }"
+                :aria-pressed="feedbackGiven[book] === true"
                 :disabled="feedbackGiven[book] !== undefined"
                 @click="handleFeedback(book, true)"
               >
@@ -233,7 +294,9 @@ function onAnswerClick(event) {
               </button>
               <button
                 class="btn-feedback btn-not-interested"
+                type="button"
                 :class="{ active: feedbackGiven[book] === false }"
+                :aria-pressed="feedbackGiven[book] === false"
                 :disabled="feedbackGiven[book] !== undefined"
                 @click="handleFeedback(book, false)"
               >
@@ -242,6 +305,7 @@ function onAnswerClick(event) {
             </div>
           </div>
         </div>
+        <p v-if="feedbackError" class="feedback-error" role="alert">{{ feedbackError }}</p>
       </div>
 
       <!-- 引用来源：图书馆资料与网络来源分开，网络项明确标「外链」。 -->
@@ -328,16 +392,16 @@ function onAnswerClick(event) {
   display: flex;
   gap: var(--space-3);
   padding: var(--space-3) 0;
-  animation: fadeSlideIn 0.3s ease;
+  animation: bubbleIn 180ms ease both;
 }
-@keyframes fadeSlideIn {
+/* 流式结束后最终消息会重新挂载；大幅位移动画会让人误以为答案“跳了一下”。
+   只保留轻微淡入，长回答不会产生整块上移的观感。 */
+@keyframes bubbleIn {
   from {
     opacity: 0;
-    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -438,6 +502,12 @@ function onAnswerClick(event) {
   background: var(--color-bg-subtle);
   border: 1px solid transparent;
   border-radius: var(--radius-md);
+}
+
+.feedback-error {
+  margin: 6px 0 0;
+  color: var(--color-error-text);
+  font-size: var(--text-xs);
 }
 
 .rec-feedback-label {
@@ -712,6 +782,12 @@ function onAnswerClick(event) {
   .chat-bubble.user .bubble-body {
     width: fit-content;
     max-width: 82%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-bubble {
+    animation: none;
   }
 }
 </style>

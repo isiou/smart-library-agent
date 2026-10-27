@@ -71,11 +71,14 @@ const fileSize = computed(() => {
 
 function onDrop(e) {
   const f = e.dataTransfer.files[0]
-  if (f?.type === 'application/pdf' || f?.name?.toLowerCase().endsWith('.pdf')) {
+  if (!f) return
+  if (f.type === 'application/pdf' || f.name?.toLowerCase().endsWith('.pdf')) {
     localError.value = ''
     file.value = f
     validateFile()
+    return
   }
+  localError.value = '仅支持 PDF 文件'
 }
 </script>
 
@@ -197,12 +200,6 @@ function onDrop(e) {
   margin-top: 2px;
 }
 
-.panel-top h2 {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  margin: 0 0 2px;
-}
-
 .panel-desc {
   font-size: var(--text-sm);
   color: var(--color-text-muted);
@@ -239,6 +236,12 @@ function onDrop(e) {
   inset: 0;
   opacity: 0;
   cursor: pointer;
+}
+
+/* 覆盖整块拖拽区的 file input 不可见，键盘焦点必须由容器补上。 */
+.drop-zone:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .drop-icon {
@@ -364,7 +367,7 @@ function onDrop(e) {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--color-thumb);
   transition: transform 0.2s;
 }
 

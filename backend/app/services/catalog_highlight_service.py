@@ -11,7 +11,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urljoin
 
@@ -32,6 +32,7 @@ from app.schemas.catalog import (
     CatalogHighlightsResponse,
     CatalogHighlightSyncResult,
 )
+from app.utils.datetimes import as_local_iso, now_local_naive
 
 
 logger = logging.getLogger(__name__)
@@ -448,15 +449,12 @@ async def _fetch(url: str) -> str:
 
 
 def _sync_time() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+    return now_local_naive()
 
 
-def _iso_utc(value: datetime | None) -> str | None:
-    """数据库存 UTC naive；API 带上 Z，前端才能换算成浏览器本地时间。"""
-    if value is None:
-        return None
-    aware = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-    return aware.isoformat().replace("+00:00", "Z")
+def _iso_local(value: datetime | None) -> str | None:
+    """数据库与 API 都使用北京时间；对外附加 +08:00。"""
+    return as_local_iso(value)
 
 
 async def _record_sync(
@@ -652,7 +650,7 @@ async def load_highlights(
                 label=spec.label,
                 description=spec.description,
                 more_url=spec.more_url,
-                synced_at=_iso_utc(synced_at),
+                synced_at=_iso_local(synced_at),
                 items=[_item_schema(row) for row in group_rows],
             )
         )
@@ -661,13 +659,16 @@ async def load_highlights(
         (row.synced_at for row in sync_rows if row.status == "success" and row.synced_at),
         default=None,
     )
-    stale = latest is None or (
-        datetime.now(UTC).replace(tzinfo=None) - latest
-        > timedelta(hours=CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS * 2)
-    )
+    try:
+        from app.services.sync_admin_service import get_task_setting
+
+        interval_hours = (await get_task_setting(session, "catalog_highlights"))["interval_hours"]
+    except Exception:
+        interval_hours = CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS
+    stale = latest is None or (now_local_naive() - latest > timedelta(hours=interval_hours * 2))
     return CatalogHighlightsResponse(
         groups=groups,
-        latest_synced_at=_iso_utc(latest),
+        latest_synced_at=_iso_local(latest),
         stale=stale,
     )
 
@@ -706,18 +707,38 @@ async def load_group_items(
     return (
         spec,
         [_item_schema(row) for row in rows],
-        sync_row.synced_at and _iso_utc(sync_row.synced_at),
+        sync_row.synced_at and _iso_local(sync_row.synced_at),
     )
 
 
 async def sync_loop(session_factory) -> None:
-    """启动时立即同步一次，之后按配置间隔刷新。"""
+    """启动时立即同步一次，之后按落库配置的间隔刷新。"""
+    from app.services.sync_admin_service import (
+        DISABLED_POLL_SECONDS,
+        execute_recorded,
+        get_loop_setting,
+    )
+
     while True:
+        setting = await get_loop_setting(session_factory, "catalog_highlights")
         try:
-            async with session_factory() as session:
-                await sync_all(session)
+            if setting["enabled"]:
+
+                async def _work():
+                    async with session_factory() as session:
+                        results = await sync_all(session)
+                    summary = {
+                        "groups": len(results),
+                        "ok": sum(1 for item in results if item.status == "success"),
+                        "failed": sum(1 for item in results if item.status != "success"),
+                        "items": sum(item.item_count for item in results),
+                    }
+                    return ("success" if summary["failed"] == 0 else "partial"), summary
+
+                await execute_recorded(session_factory, "catalog_highlights", "scheduled", _work)
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Scheduled catalog highlights sync failed")
-        await asyncio.sleep(CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS * 3600)
+        seconds = setting["interval_hours"] * 3600 if setting["enabled"] else DISABLED_POLL_SECONDS
+        await asyncio.sleep(max(seconds, DISABLED_POLL_SECONDS))

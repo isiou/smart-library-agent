@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
-from datetime import datetime
 from pathlib import Path
 
 
@@ -25,6 +24,7 @@ if str(BACKEND) not in sys.path:
 from app.cli.support import connect_sqlite  # noqa: E402
 from app.database.session import init_database  # noqa: E402
 from app.services import scholar_cleanup_service as cleanup  # noqa: E402
+from app.utils.datetimes import now_local_iso, now_local_naive  # noqa: E402
 
 
 DEFAULT_RULES = BACKEND / "resources" / "scholar_cleanup_rules.json"
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = cleanup.summarize(plans, rules)
     summary["mode"] = "apply" if args.apply else "dry-run"
-    summary["generated_at"] = datetime.now().astimezone().isoformat()
+    summary["generated_at"] = now_local_iso()
     print(f"[--] 规则：{args.rules}")
     print_summary(summary, sample=args.sample)
 
@@ -139,8 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     summary["mode"] = "apply"
-    summary["generated_at"] = datetime.now().astimezone().isoformat()
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    summary["generated_at"] = now_local_iso()
+    stamp = now_local_naive().strftime("%Y%m%d-%H%M%S")
     report_path = (
         Path(args.report) if args.report else DEFAULT_BACKUP_DIR / f"scholar-cleanup-{stamp}-report.json"
     )

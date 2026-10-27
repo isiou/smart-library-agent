@@ -453,6 +453,8 @@ class CatalogService:
                 params={"marc_no": key},
                 headers=_REQUEST_HEADERS,
             )
+        if not response.text.strip():
+            raise CatalogUnavailableError("在线目录没有返回馆藏数据")
         return _parse_holdings(response.text)
 
     @staticmethod
@@ -483,6 +485,8 @@ class CatalogService:
 
         if isinstance(page_response, BaseException):
             raise page_response
+        if not page_response.text.strip():
+            raise CatalogUnavailableError("在线目录没有返回书目数据")
         book = _parse_item_page(page_response.text, key)
         if book is None:
             return None

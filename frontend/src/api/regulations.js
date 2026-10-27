@@ -6,6 +6,9 @@
  */
 import client from './client'
 
+// 全量重建逐条算嵌入，远超 30s 默认超时；客户端先断开会让用户误以为失败。
+const LONG_REQUEST = { timeout: 0 }
+
 export async function searchRegulations(params = {}) {
   const { data } = await client.get('/regulations/search', { params })
   return data
@@ -37,6 +40,6 @@ export async function reindexRegulation(id) {
 }
 
 export async function reindexAllRegulations() {
-  const { data } = await client.post('/regulations/reindex-all')
+  const { data } = await client.post('/regulations/reindex-all', null, LONG_REQUEST)
   return data
 }

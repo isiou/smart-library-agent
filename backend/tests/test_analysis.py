@@ -106,6 +106,11 @@ class TestCitationTripwire:
         """ "给出 3 条建议" 不是数据引用。"""
         assert svc.verify_citations("给出 3 条建议，覆盖 2 个方向。", self.FACTS) == []
 
+    def test_small_decimals_are_still_checked(self):
+        """小范围的小数（如 5.2% 超时率）是最常见的编造点，不能按「小于 10」跳过。"""
+        hits = svc.verify_citations("超时率约为 5.2%。", self.FACTS)
+        assert "5.2" in hits
+
     def test_returns_empty_for_text_without_numbers(self):
         assert svc.verify_citations("数据不足，无法判断。", self.FACTS) == []
 
@@ -131,6 +136,19 @@ class TestResultParsing:
     @pytest.mark.parametrize("raw", ["", "不是 JSON", "[]", "{坏掉的"])
     def test_rejects_non_objects(self, raw):
         assert svc._parse_result(raw) is None
+
+
+class TestGenerationFailure:
+    def test_provider_error_is_not_exposed_in_summary(self, monkeypatch):
+        def boom(*args, **kwargs):
+            raise RuntimeError("upstream https://secret.example/v1 failed")
+
+        monkeypatch.setattr(svc, "generate_text", boom)
+        result = svc.build_analysis("unit_test", "", {"value": 1}, instruction="x")
+
+        assert result.failed is True
+        assert "secret.example" not in result.summary
+        assert "生成失败" in result.summary
 
 
 # 缓存行为（LLM 打桩）

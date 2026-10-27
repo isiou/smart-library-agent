@@ -1,8 +1,8 @@
 """特藏数字人文与馆藏管理接口模型（Tier 2.5 / 2.7）。"""
 
-from datetime import datetime
-
 from pydantic import BaseModel, Field
+
+from app.schemas.datetimes import LocalDatetimeOptional
 
 
 # 特藏
@@ -55,7 +55,7 @@ class SpecialCollectionOut(BaseModel):
     # 只有开放数据导入的学人档案才走论文页，这个标记由来源前缀确定。
     is_scholar: bool = False
     status: str = "completed"
-    archived_at: datetime | None = None
+    archived_at: LocalDatetimeOptional = None
     archive_reason: str | None = None
     # 归档条目的清理前原文是否已保存；原文本身不随列表返回。
     has_content_archive: bool = False

@@ -21,6 +21,7 @@ from app.services.memory_store import reset_user_memory
 from app.services.reader_profile_service import rebuild_borrowing_tags
 from app.services.recommendation_feedback_service import record_recommendation_feedback
 from app.utils.auth import get_current_user
+from app.utils.datetimes import as_local_iso
 
 
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
@@ -63,7 +64,7 @@ async def get_profile(
             "keywords": r.keywords_used,
             "books": r.recommended_books,
             "accepted": r.accepted,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "created_at": as_local_iso(r.created_at),
         }
         for r in rec_result.scalars().all()
     ]

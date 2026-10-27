@@ -8,6 +8,7 @@ from app.database.models import Book, BorrowingRecord, User
 from app.database.session import get_session
 from app.schemas.borrowing import BorrowingRecordResponse
 from app.utils.auth import get_current_user
+from app.utils.datetimes import as_local_iso
 
 
 router = APIRouter(prefix="/api/v1/borrowing", tags=["borrowing"])
@@ -40,9 +41,9 @@ async def my_borrowing(
             book_title=row.book_title,
             book_author=row.book_author,
             book_category=row.book_category,
-            borrowed_at=row.borrowed_at.isoformat(),
+            borrowed_at=as_local_iso(row.borrowed_at),
             due_date=row.due_date.isoformat(),
-            returned_at=row.returned_at.isoformat() if row.returned_at else None,
+            returned_at=as_local_iso(row.returned_at),
             status=row.status,
         )
         for row in rows

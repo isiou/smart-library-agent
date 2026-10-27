@@ -150,6 +150,8 @@ class TestPeakHoursRegression:
         peak_hours = {h["hour"] for h in peak.evidence["peak_hours"]}
         assert "18" in peak_hours and "12" in peak_hours
         assert "06" not in peak_hours
+        # 区间必须按小时最小/最大生成，不能按计数排序后取首尾。
+        assert "12:00–19:00" in peak.title
         quiet_hours = {h["hour"] for h in peak.evidence["quiet_hours"]}
         assert "23" in quiet_hours
 
@@ -308,9 +310,8 @@ class TestSpaceApi:
         resp = client.get("/api/v1/space/overview", headers=login_headers(client))
         assert resp.status_code == 200
         body = resp.json()
-        assert set(body) >= {"seats", "rooms", "gate", "readers", "insights", "note"}
-        # 数据边界必须随响应一起回去，避免把历史快照当成实时数据
-        assert "历史快照" in body["note"]
+        assert set(body) >= {"seats", "rooms", "gate", "readers", "insights"}
+        assert "note" not in body
 
     def test_thresholds_are_exposed_for_audit(self, client, login_headers):
         resp = client.get("/api/v1/space/thresholds", headers=login_headers(client))

@@ -8,6 +8,7 @@ import BaseModal from '../components/common/BaseModal.vue'
 import PagerBar from '../components/common/PagerBar.vue'
 import { NEWS_STATUS, categoryLabel } from '../utils/displayLabels'
 import { formatDate, formatDateTime } from '../utils/format'
+import { scrollBehavior } from '../utils/motion'
 import { safeExternalUrl } from '../utils/url'
 
 const auth = useAuthStore()
@@ -37,6 +38,7 @@ const error = ref('')
 const notice = ref('')
 const editingId = ref(null)
 const saving = ref(false)
+const statusSavingId = ref(null)
 const viewing = ref(null)
 const page = ref(1)
 const pageSize = 20
@@ -58,16 +60,31 @@ async function load() {
     if (ticket !== loadSeq) return
     items.value = result.items
     total.value = result.total
-    if (isAdmin.value) {
-      const nextStatus = await newsApi.getLatestNewsStatus()
-      if (ticket === loadSeq) status.value = nextStatus
-    } else {
-      status.value = null
-    }
+    // 同步状态是附加信息，不能阻塞列表收口；慢请求会让整页停在「正在加载」。
+    if (isAdmin.value) loadStatus(ticket)
+    else status.value = null
   } catch (e) {
     if (ticket === loadSeq) error.value = extractErrorMessage(e, '消息加载失败，请稍后重试。')
   } finally {
     if (ticket === loadSeq) loading.value = false
+  }
+}
+
+async function loadStatus(ticket) {
+  try {
+    const nextStatus = await newsApi.getLatestNewsStatus()
+    if (ticket === loadSeq) status.value = nextStatus
+  } catch {
+    if (ticket === loadSeq) status.value = null
+  }
+}
+
+/** 撤下 / 改状态后当前页可能已经空了，回退一页再取。 */
+async function reloadKeepingPage() {
+  await load()
+  if (!items.value.length && page.value > 1) {
+    page.value -= 1
+    await load()
   }
 }
 
@@ -141,7 +158,7 @@ async function saveEdit(item, statusValue) {
     await newsApi.updateLatestNews(item.id, payload)
     editingId.value = null
     notice.value = statusValue === 'published' ? '消息已发布' : '消息已保存。'
-    await load()
+    await reloadKeepingPage()
   } catch (e) {
     error.value = extractErrorMessage(e, '保存失败，请重试。')
   } finally {
@@ -150,19 +167,23 @@ async function saveEdit(item, statusValue) {
 }
 
 async function setStatus(item, nextStatus) {
+  if (statusSavingId.value) return
+  statusSavingId.value = item.id
   try {
     await newsApi.updateLatestNews(item.id, { status: nextStatus })
     notice.value = nextStatus === 'published' ? '消息已发布' : '消息已撤下'
-    await load()
+    await reloadKeepingPage()
   } catch (e) {
     error.value = extractErrorMessage(e, '状态更新失败')
+  } finally {
+    statusSavingId.value = null
   }
 }
 
 function pageChange(next) {
   page.value = next
   load()
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 </script>
 
@@ -172,7 +193,7 @@ function pageChange(next) {
       <div class="head-copy">
         <p class="eyebrow">嘉庚学院图书馆 · 官方资讯</p>
         <h1>最新消息</h1>
-        <p class="heading-copy">汇集图书馆最新资讯、通知公告与讲座信息</p>
+        <p class="page-subtitle">汇集图书馆最新资讯、通知公告与讲座信息</p>
       </div>
       <button v-if="isAdmin" class="btn btn-secondary" type="button" :disabled="syncing" @click="sync">
         <AppIcon name="refresh-cw" :size="15" />
@@ -219,14 +240,13 @@ function pageChange(next) {
     </div>
 
     <section class="list-toolbar">
-      <div class="segmented" role="tablist" aria-label="消息栏目">
+      <div class="segmented" role="group" aria-label="消息栏目">
         <button
           v-for="tab in tabs"
           :key="tab.key"
           type="button"
           :class="{ active: activeCategory === tab.key }"
-          role="tab"
-          :aria-selected="activeCategory === tab.key"
+          :aria-pressed="activeCategory === tab.key"
           @click="activeCategory = tab.key"
         >
           {{ tab.label }}
@@ -297,17 +317,19 @@ function pageChange(next) {
                 v-if="item.status !== 'published'"
                 type="button"
                 class="btn btn-sm"
+                :disabled="statusSavingId === item.id"
                 @click="setStatus(item, 'published')"
               >
-                发布
+                {{ statusSavingId === item.id ? '处理中…' : '发布' }}
               </button>
               <button
                 v-else
                 type="button"
                 class="btn btn-ghost-danger btn-sm"
+                :disabled="statusSavingId === item.id"
                 @click="setStatus(item, 'withdrawn')"
               >
-                撤下
+                {{ statusSavingId === item.id ? '处理中…' : '撤下' }}
               </button>
             </div>
           </footer>
@@ -401,23 +423,9 @@ function pageChange(next) {
   min-width: 0;
 }
 
-.eyebrow {
-  margin: 0 0 var(--space-1);
-  color: var(--color-primary-text);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-
 .news-heading h1 {
   margin: 0 0 var(--space-1);
   font-size: var(--text-xl);
-}
-
-.heading-copy {
-  margin: 0;
-  max-width: 62ch;
-  color: var(--color-text-muted);
-  line-height: 1.7;
 }
 
 .news-list {

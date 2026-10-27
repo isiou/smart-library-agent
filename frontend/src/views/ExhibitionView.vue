@@ -13,6 +13,7 @@ import { useRoute, useRouter } from 'vue-router'
 import * as api from '../api/specialCollection'
 import AppIcon from '../components/common/AppIcon.vue'
 import { extractErrorMessage } from '../api/client'
+import { scrollBehavior } from '../utils/motion'
 import { safeExternalUrl } from '../utils/url'
 import { useAuthStore } from '../stores/auth'
 
@@ -109,6 +110,9 @@ async function load(id) {
     if (ticket !== loadSeq) return
     exhibition.value = detail
     siblings.value = Array.isArray(list) ? list : []
+    // 上一档/下一档展览复用同一组件实例；不重置滚动位置会落在新展览的页脚。
+    activeSection.value = 0
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0 })
   } catch (e) {
     if (ticket === loadSeq) {
       exhibition.value = null
@@ -129,7 +133,7 @@ function backToSpecial() {
 
 function scrollToSection(index) {
   const target = document.getElementById(`exhibition-section-${index}`)
-  target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  target?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
 }
 
 /** 滚动时更新吸顶导航的高亮章：取视口里第一个还没滚过的章节。 */
@@ -208,7 +212,7 @@ function openExhibition(row) {
       <span v-if="exhibition" class="exh-status">{{ statusLabel(exhibition.status) }}</span>
     </header>
 
-    <p v-if="error" class="exh-error">{{ error }}</p>
+    <p v-if="error" class="exh-error" role="alert">{{ error }}</p>
     <p v-else-if="loading" class="exh-loading">正在载入展览…</p>
 
     <template v-else-if="exhibition">

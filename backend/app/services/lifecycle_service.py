@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 
 from app.prompts.context_blocks import (
     LIFECYCLE_CAUTION_PREFIX,
@@ -25,6 +25,7 @@ from app.prompts.context_blocks import (
     LIFECYCLE_IDENTITY_PREFIX,
     LIFECYCLE_TOOLS_PREFIX,
 )
+from app.utils.datetimes import now_local_naive
 
 
 # 阶段标识
@@ -180,7 +181,7 @@ _LABEL_MAP = {
 
 def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | None = None) -> LifecycleStage:
     """把库里存的 `grade`（以及 `role`）映射到生命周期阶段。"""
-    year = (now or datetime.now(UTC)).year
+    year = (now or now_local_naive()).year
 
     if role == "teacher":
         return STAGES[FACULTY]

@@ -26,8 +26,8 @@ watch(
 
 // 页面标题的唯一来源是路由 `meta.title`（见 frontend/README「页面标题」约定）。
 // 组件内曾自维护一张路由名 → 标题的副本：新增或改名路由时必然漂移，
-// 8 个页面因此落到兜底名「图书馆服务系统」。
-const pageTitle = computed(() => route.meta.title || '图书馆服务系统')
+// 8 个页面因此落到兜底标题。
+const pageTitle = computed(() => route.meta.title || 'AI 图书馆智能系统')
 
 function closeLogin() {
   showLogin.value = false

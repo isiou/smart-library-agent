@@ -119,6 +119,8 @@ const legendKinds = computed(() => {
 let resizeObserver = null
 let renderChain = Promise.resolve()
 let renderSeq = 0
+let themeQuery = null
+let onThemeChange = null
 /** 当前通过 selected 状态高亮的元素，数据重绘后要能清掉。 */
 let selectedStateIds = []
 
@@ -257,7 +259,11 @@ function scheduleRender() {
 function clearSelectedStates() {
   const instance = graph.value
   if (!instance || !selectedStateIds.length) return
-  const updates = Object.fromEntries(selectedStateIds.map((id) => [id, []]))
+  // 取消选中只移除 selected；聚焦节点的 focused 状态必须保留，否则全名与
+  // halo 会一起消失，直到下一次重绘才回来。
+  const updates = Object.fromEntries(
+    selectedStateIds.map((id) => [id, id === focusedId.value ? ['focused'] : []]),
+  )
   selectedStateIds = []
   instance.setElementState(updates, false)
 }
@@ -319,12 +325,12 @@ function selectElements(ids) {
   const instance = graph.value
   if (!instance) return
   const updates = {}
-  for (const id of selectedStateIds) updates[id] = []
+  for (const id of selectedStateIds) updates[id] = id === focusedId.value ? ['focused'] : []
   const kept = []
   for (const id of ids) {
     if (!id) continue
     if (instance.hasNode(id) || instance.hasEdge(id)) {
-      updates[id] = ['selected']
+      updates[id] = id === focusedId.value ? ['focused', 'selected'] : ['selected']
       kept.push(id)
     }
   }
@@ -413,9 +419,9 @@ async function initGraph() {
       if (typeof ResizeObserver !== 'undefined') {
         // 回归绊线：冷启动（首次进入图谱 tab）时初始化可能在容器量到尺寸之前
         // 完成，fit 按空视口缩放，内容挤在画布一角 —— 看起来就是「默认聚焦
-        // 效果差」，手动再聚焦一次（容器已有尺寸）才正常。observer 此前只
-        // resize 不补 fit。首次量到真实尺寸后补一次 fit；之后用户可能已手动
-        // 缩放平移，只 resize 不再动视口。
+        // 效果差」，手动再聚焦一次（容器已有尺寸）才正常。ResizeObserver 首次
+        // 量到真实尺寸后必须补一次 `fit`；之后用户可能已手动缩放平移，只 `resize`
+        // 不再动视口。
         let fittedToSize = false
         resizeObserver = new ResizeObserver(() => {
           graph.value?.resize()
@@ -445,11 +451,37 @@ async function waitForContainer(frames = 60) {
 
 watch([subgraph, labelled], scheduleRender)
 
+async function rebuildForTheme() {
+  if (!container.value) return
+  const instance = graph.value
+  graph.value = null
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  instance?.destroy()
+  await initGraph()
+}
+
+function bindThemeWatcher() {
+  if (typeof window === 'undefined' || !window.matchMedia) return
+  themeQuery = window.matchMedia('(prefers-color-scheme: dark)')
+  onThemeChange = () => {
+    renderChain = renderChain.then(rebuildForTheme).catch((e) => {
+      renderError.value = `图谱主题切换失败：${e?.message || e}`
+    })
+  }
+  if (typeof themeQuery.addEventListener === 'function') {
+    themeQuery.addEventListener('change', onThemeChange)
+  } else if (typeof themeQuery.addListener === 'function') {
+    themeQuery.addListener(onThemeChange)
+  }
+}
+
 onMounted(() => {
   // 首次渲染也进同一条链：数据若在初始化途中变化，scheduleRender 不会与它并发跑布局。
   renderChain = renderChain
     .then(waitForContainer)
     .then(initGraph)
+    .then(bindThemeWatcher)
     .catch((e) => {
       renderError.value = `图谱初始化失败：${e?.message || e}`
     })
@@ -458,6 +490,15 @@ onMounted(() => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
+  if (themeQuery && onThemeChange) {
+    if (typeof themeQuery.removeEventListener === 'function') {
+      themeQuery.removeEventListener('change', onThemeChange)
+    } else if (typeof themeQuery.removeListener === 'function') {
+      themeQuery.removeListener(onThemeChange)
+    }
+  }
+  themeQuery = null
+  onThemeChange = null
   graph.value?.destroy()
   graph.value = null
   selectedStateIds = []
@@ -517,11 +558,11 @@ const relationsOfSelected = computed(() => {
 })
 
 // 画布本身是 canvas，无法 Tab 进入节点。键盘列表是同一份数据的可聚焦入口，
-// 上限与图预算一致，避免一次渲染上千个按钮。
-const keyboardNodes = computed(() => subgraph.value.nodes.slice(0, 80))
+// 上限与当前图预算一致，避免一次渲染上千个按钮。
+const keyboardNodes = computed(() => subgraph.value.nodes.slice(0, nodeBudget.value))
 const keyboardEdges = computed(() =>
   // G6 的边 id 是 buildData 里按顺序生成的 `e1`、`e2`…，键盘列表必须用同一套 id。
-  subgraph.value.edges.slice(0, 80).map((edge, index) => ({ ...edge, id: `e${index + 1}` })),
+  subgraph.value.edges.slice(0, nodeBudget.value).map((edge, index) => ({ ...edge, id: `e${index + 1}` })),
 )
 const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge.value))
 </script>
@@ -601,7 +642,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
           :aria-label="`知识图谱，显示 ${subgraph.nodes.length} 个节点、${subgraph.edges.length} 条关系`"
         ></div>
 
-        <!-- 空白时给出原因。原来的实现只留一个空容器，用户只能看到一片白。 -->
+        <!-- 空白时必须给出原因；只留一个空容器，用户只能看到一片白。 -->
         <div v-if="!subgraph.nodes.length" class="canvas-empty">
           <AppIcon name="info" :size="26" />
           <p v-if="focusMissing">

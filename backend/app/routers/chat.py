@@ -10,7 +10,7 @@ import uuid
 import anyio
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import ChatMessage, ChatSession, User
@@ -26,8 +26,14 @@ from app.services import attachment_service, chat_title_service
 from app.services.agent_service import AgentService
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user
-from app.utils.context import SourcesCollector, current_sources, current_user_id
-from app.utils.datetimes import as_utc_iso
+from app.utils.context import (
+    CardCollector,
+    SourcesCollector,
+    current_cards,
+    current_sources,
+    current_user_id,
+)
+from app.utils.datetimes import as_local_iso, now_local_naive
 from app.utils.sse import sse_event
 
 
@@ -40,6 +46,10 @@ _VALID_SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 # 前端生成的游客 id 形如 `guest-<random>`；强制这个前缀可以避免未登录调用方
 # 拿真实会话的 UUID 当自己的会话 id。
 _GUEST_SESSION_ID = re.compile(r"^guest-[A-Za-z0-9_-]{4,58}$")
+# 只匹配真正的目录错误；成功的检索文本以“在线目录命中 N 条”开头，不能误判。
+_CATALOG_FAILURE_RE = re.compile(
+    r"^在线目录(?:暂时不可用|请求超时|拒绝了本次请求|返回了无法识别的响应|检索失败)"
+)
 
 #: 回放给模型的历史消息条数上限。没有它，每一轮都会把整段会话无界重发。
 MAX_HISTORY_MESSAGES = 40
@@ -77,6 +87,63 @@ def _error_detail(exc: Exception) -> tuple[str, str]:
     return f"生成回答时出错，请稍后重试（错误编号 {ref}）", ref
 
 
+_CITED_TITLE_RE = re.compile(r"《([^》]+)》")
+
+# 只用于卡片排序的题名归一化：正文与卡片的冒号、书名号、版次写法经常不一致
+# （`AI助力教学：…` / `AI助力教学:…`、`（第 2 版）` / `.2版`），严格相等会漏配。
+_ORDER_TITLE_DECORATION = str.maketrans(
+    "", "", "《》〈〉「」『』()（）[]【】 \t\u3000：:，,。.、·・；;！!？?—–-_/第版"
+)
+
+
+def _normalize_order_title(value: str) -> str:
+    return (value or "").translate(_ORDER_TITLE_DECORATION).lower()
+
+
+def _title_matches_order(cited_title: str, card_title: str) -> bool:
+    left = _normalize_order_title(cited_title)
+    right = _normalize_order_title(card_title)
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    shorter, longer = (left, right) if len(left) <= len(right) else (right, left)
+    return len(shorter) >= 4 and shorter in longer
+
+
+def _prioritize_cited_books(cards: list[dict], answer: str) -> list[dict]:
+    """按正文引用顺序重排推荐候选；只改顺序，字段仍来自工具。
+
+    模型通常从工具返回的 8 本里挑 3 本写理由。卡片如果仍按入藏日期排序，正文点到的
+    书可能落在列表后部。这里把命中的候选前置，让用户先看到回答里真正推荐的书；
+    未命中的候选保持原顺序。
+    """
+    cited = _CITED_TITLE_RE.findall(answer or "")
+    if not cited:
+        return cards
+    for card in cards:
+        if card.get("mode") != "recommend":
+            continue
+
+        def rank(item: dict) -> int:
+            title = item.get("title") or ""
+            for index, cited_title in enumerate(cited):
+                if _title_matches_order(cited_title, title):
+                    return index
+            return len(cited)
+
+        card["items"] = sorted(card.get("items", []), key=rank)
+        card["featured_count"] = sum(1 for item in card["items"] if rank(item) < len(cited))
+    return cards
+
+
+def _tool_result_status(summary: str) -> str:
+    """工具结果的机器状态；仅用于过程时间线，不改变给模型的文本。"""
+    if summary == "本次未能完成" or summary.startswith("在线目录"):
+        return "failed"
+    return "done"
+
+
 def _tool_step_summary(content: str) -> str:
     """工具结果的一行人类可读摘要，唯一来源在后端。
 
@@ -91,8 +158,21 @@ def _tool_step_summary(content: str) -> str:
     if not text:
         return "已完成"
     head = text.splitlines()[0]
+    # 在线目录的失败原因对用户有用；统一成“本次未能完成”会让过程时间线看不出
+    # 是网络超时、服务拒绝还是查询本身失败。
+    if _CATALOG_FAILURE_RE.match(head):
+        if "检索失败" in head:
+            return "在线目录检索失败"
+        if "超时" in head:
+            return "在线目录响应超时"
+        if "拒绝" in head:
+            return "在线目录拒绝请求"
+        if "无法识别" in head:
+            return "在线目录响应异常"
+        return "在线目录暂不可用"
     if re.match(
-        r"^(?:Error:|[^，。；]{0,24}(?:失败|错误)[：:]|无法(?:记录|保存)|未能完成|.*需要登录后使用)",
+        r"^(?:Error:|[^，。；]{0,24}(?:失败|错误)[：:]|无法(?:记录|保存)|未能完成"
+        r"|.*需要登录后使用|[^，。；]{0,24}(?:未启用|暂不可用|尚未启用))",
         head,
     ):
         return "本次未能完成"
@@ -101,7 +181,8 @@ def _tool_step_summary(content: str) -> str:
         head,
     ):
         return "没有找到匹配内容"
-    count = len(re.findall(r"(?:^|\n)-\s*《", text))
+    # 图书类结果用「- 《书名》」，官网/档案类结果用「- [标题](链接)」；两种都要计数。
+    count = len(re.findall(r"(?:^|\n)-\s*(?:《|\[)", text))
     if count:
         return f"找到 {count} 条结果"
     return "已完成"
@@ -152,8 +233,8 @@ async def create_session(
     return SessionResponse(
         id=chat_session.id,
         title=chat_session.title,
-        created_at=as_utc_iso(chat_session.created_at) or "",
-        updated_at=as_utc_iso(chat_session.updated_at) or "",
+        created_at=as_local_iso(chat_session.created_at) or "",
+        updated_at=as_local_iso(chat_session.updated_at) or "",
     )
 
 
@@ -172,8 +253,8 @@ async def list_sessions(
         SessionResponse(
             id=s.id,
             title=s.title,
-            created_at=as_utc_iso(s.created_at) or "",
-            updated_at=as_utc_iso(s.updated_at) or "",
+            created_at=as_local_iso(s.created_at) or "",
+            updated_at=as_local_iso(s.updated_at) or "",
         )
         for s in sessions
     ]
@@ -323,7 +404,7 @@ async def send_message(
         )
         db.add(user_msg)
 
-        chat_session.updated_at = func.now()
+        chat_session.updated_at = now_local_naive()
 
         await db.commit()
 
@@ -356,6 +437,7 @@ async def send_message(
         reasoning_seconds: int | None = None
         reasoning_started_at: float | None = None
         tool_steps: list[dict] = []
+        process_steps: list[dict] = []
 
         # 末尾只做发帧，副作用收在 `_settle_turn` 里：正常结束、流内出错与客户端
         # 断开三条路径都要走到同一个幂等收口。
@@ -363,6 +445,7 @@ async def send_message(
         loop_completed = False
         title = ""
         sources: list[dict] = []
+        cards: list[dict] = []
         persist_error: str | None = None
 
         async def _settle_turn(*, partial: bool) -> None:
@@ -372,20 +455,28 @@ async def send_message(
             这种情况下一个字都没有产出时不写空消息，但标题仍然要收口 ——
             侧栏里一条永远叫「新对话」的会话比一条没有回答的记录更糟。
             """
-            nonlocal finalized, title, sources, persist_error, reasoning_seconds
+            nonlocal finalized, title, sources, cards, persist_error, reasoning_seconds
             if finalized:
                 return
             finalized = True
 
+            # 断连或异常时可能留下仍在 running 的工具步骤；历史里不能永远转圈。
+            for step in process_steps:
+                call = step.get("call") if step.get("type") == "tool" else None
+                if call and call.get("status") == "running":
+                    call["status"] = "failed"
+                    call["summary"] = "本次未能完成"
+
             sources = sources_collector.items
+            cards = _prioritize_cited_books(cards_collector.items, full_response)
             if title_task is not None:
                 title = await _settle_title(title_task, body.content, chat_session, db)
 
             if is_guest:
                 return
-            # 零产出（模型一个字都没回、也没有工具调用）不落库：正常结束时它会变成
-            # 一条空气泡，提前断开时也没有可保留的内容。
-            if not full_response and not tool_steps:
+            # 零产出（模型一个字都没回、也没有工具调用与卡片）不落库：正常结束时它
+            # 会变成一条空气泡，提前断开时也没有可保留的内容。
+            if not full_response and not tool_steps and not cards:
                 return
             # 断开发生在「思考结束」事件之前时，服务端还没来得及给出权威时长；
             # 用本轮首个思考分片到现在的时间补一个，刷新后仍能显示「已思考（N 秒）」。
@@ -400,7 +491,9 @@ async def send_message(
                         role="assistant",
                         content=content,
                         tool_steps=tool_steps or None,
+                        process_steps=process_steps or None,
                         sources=sources or None,
+                        cards=cards or None,
                         reasoning=full_reasoning or None,
                         reasoning_seconds=reasoning_seconds,
                     )
@@ -413,10 +506,12 @@ async def send_message(
         # 收集检索工具产出的 RAG 引用；ContextVar 持有可变对象之所以能跨 Agent 的
         # 任务边界生效，见 app/utils/context.py。
         sources_collector = SourcesCollector()
+        cards_collector = CardCollector()
 
         uid = current_user.id if current_user else None
         token_user = current_user_id.set(uid)
         token_sources = current_sources.set(sources_collector)
+        token_cards = current_cards.set(cards_collector)
         stream_error: dict | None = None
         try:
             # 元数据帧也在 try 里发：如果在第一个 yield 上就断开，finally 仍然要
@@ -447,16 +542,53 @@ async def send_message(
                     # 思考内容与回答分开走：前端把它渲染成「已思考」折叠块。
                     if reasoning_started_at is None:
                         reasoning_started_at = time.monotonic()
-                    full_reasoning += data.get("text", "")
-                    yield sse_event("reasoning", {"text": data.get("text", "")})
+                    text = data.get("text", "")
+                    full_reasoning += text
+                    if text:
+                        # 连续思考分片并成一段；工具调用会把下一段思考另起一项。
+                        if process_steps and process_steps[-1].get("type") == "reasoning":
+                            process_steps[-1]["text"] += text
+                        else:
+                            process_steps.append({"type": "reasoning", "text": text})
+                    yield sse_event("reasoning", {"text": text})
                 elif etype == "tool_call":
+                    process_steps.append(
+                        {
+                            "type": "tool",
+                            "call": {
+                                "tool": data.get("tool", ""),
+                                "status": "running",
+                                "summary": "",
+                            },
+                        }
+                    )
                     yield sse_event("tool_call", data)
                 elif etype == "tool_result":
                     summary = _tool_step_summary(data.get("content", ""))
+                    status = _tool_result_status(summary)
+                    # 回填最近一个同名、仍在 running 的步骤；没有对应 tool_call
+                    # 的旧事件退化成一条已完成/失败步骤。
+                    for step in reversed(process_steps):
+                        call = step.get("call") if step.get("type") == "tool" else None
+                        if call and call.get("tool") == data.get("tool") and call.get("status") == "running":
+                            call["status"] = status
+                            call["summary"] = summary
+                            break
+                    else:
+                        process_steps.append(
+                            {
+                                "type": "tool",
+                                "call": {
+                                    "tool": data.get("tool", ""),
+                                    "status": status,
+                                    "summary": summary,
+                                },
+                            }
+                        )
                     tool_steps.append(
                         {
                             "tool": data.get("tool", ""),
-                            "status": "done",
+                            "status": status,
                             "summary": summary,
                         }
                     )
@@ -495,6 +627,7 @@ async def send_message(
             finally:
                 current_user_id.reset(token_user)
                 current_sources.reset(token_sources)
+                current_cards.reset(token_cards)
                 if not loop_completed:
                     # 客户端断开或任务被取消时，GeneratorExit / CancelledError 从循环里的
                     # 某个 yield 抛出，末尾的发帧与落库一步都走不到：这条提问会留下一段
@@ -519,8 +652,11 @@ async def send_message(
         if title:
             yield sse_event("title", {"session_id": body.session_id, "title": title})
 
-        # 引用必须先于终止帧到达客户端：客户端在 `done` 里把引用挂到它构建的助手
-        # 消息上。失败路径同样要发，否则「检索成功但回答失败」时引用被丢掉。
+        # 卡片与引用都必须先于终止帧到达客户端：客户端在 `done` 里把它们挂到它构建的
+        # 助手消息上。失败路径同样要发，否则「工具成功但回答失败」时结果被丢掉。
+        if cards:
+            yield sse_event("cards", {"items": cards})
+
         if sources:
             yield sse_event("sources", {"items": sources})
 
@@ -571,7 +707,7 @@ async def get_messages(
     if not chat_session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    # `created_at` 是 SQLite 的 CURRENT_TIMESTAMP，只有秒级精度：同一秒内写入的
+    # `created_at` 由默认值生成，只有秒级精度：同一秒内写入的
     # 用户消息与助手消息必须再按主键定序，否则回放顺序会随机颠倒。
     # 历史窗口查询（上面）用的正是同一条 (created_at, id) 次序。
     result = await db.execute(
@@ -587,11 +723,13 @@ async def get_messages(
             role=m.role,
             content=m.content,
             tool_steps=m.tool_steps,
+            process_steps=m.process_steps,
             sources=m.sources,
+            cards=m.cards,
             attachment_name=m.attachment_name,
             reasoning=m.reasoning,
             reasoning_seconds=m.reasoning_seconds,
-            created_at=as_utc_iso(m.created_at) or "",
+            created_at=as_local_iso(m.created_at) or "",
         )
         for m in messages
     ]
