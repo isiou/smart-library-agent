@@ -266,5 +266,24 @@ npm run format:check
 | Phase 3 | 已完成 | 2026-10-27 | 全量 1073 passed；冷导入 2.098 s；FTS 11 ms / 2 字中位数 179–183 ms；索引约 +137 MB |
 | Phase 4 | 已完成 | 2026-10-27 | 事务/Space/特藏/官方内容定向 195 passed |
 | Phase 5 | 已完成 | 2026-10-27 | 特藏页 3599→2873 行 + 4 composable；build/verify/format 通过 |
-| Phase 6 | 进行中 | | 后端任务注册表与 7 端点任务化由子代理实施中 |
-| Phase 7 | 进行中 | | constraints.txt、安装流程与文档已开始；全量验收待 Phase 6 完成 |
+| Phase 6 | 已完成 | 2026-10-27 | 任务注册表 + 8 个长任务端点（含特藏 reindex）；14 个任务测试；真实 202→running→done 冒烟通过 |
+| Phase 7 | 已完成 | 2026-10-27 | 后端 1087 passed；ruff/check_docs 通过；前端 build/verify/format 通过；7 组提交完成 |
+
+## 12. 实施结果与提交清单
+
+最终本地验收：
+
+- 后端：`1087 passed, 3 skipped`；`ruff check` 与 `ruff format --check` 通过；`check_docs.py` 计数一致（18 工具 / 134 端点 / 35 表 / 20 router / 34 service / 19 schema / 19 视图 / 21 API 模块 / 64 测试模块 / 1,090 测试）。
+- 前端：`npm run build`、`npm run verify`（11 个守卫）、`npm run format:check` 全部通过。
+- 性能：冷导入 2.098 s（不再加载 chromadb / langchain_ollama）；`q=计算机` 约 11 ms；`q=三体`/`q=文学` 中位数约 179–183 ms；FTS 索引约 +137 MB。
+- 任务链路：管理员登录 → `POST /special-collections/reindex?limit=1` 返回 202 → 轮询 `GET /admin/tasks/{id}` 从 running 到 done，结果字段完整。
+- 提交：工作树干净，7 个提交依次为
+  1. `63ef3b3` feat-261027-加固认证与健康检查
+  2. `3e3b024` perf-261027-优化馆藏检索与冷启动
+  3. `d1ff7b7` fix-261027-修复检索越界、错误提示与事务边界
+  4. `e66e413` feat-261027-增加用户资料可见性与后台任务
+  5. `a74a126` style-261027-统一前端标签与可访问性
+  6. `79e3517` update-261027-拆分特藏页与统一分页
+  7. `e49f437` docs-261027-同步认证说明、依赖约束与实施方案
+
+残余风险：TLS、默认管理员口令、令牌吊销与审计/健康检查以外的运维加固仍需部署方决策；`activities/{id}/refine` 与 `sync-wechat` 仍为同步端点，未纳入后台任务。
