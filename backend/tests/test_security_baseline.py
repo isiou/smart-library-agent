@@ -1,0 +1,204 @@
+"""Phase 1 安全基线：部署保护、token_version、审计、健康检查与管理员工具门控。"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+
+import pytest
+
+from app.logging_utils import StripQueryFilter
+from app.utils.deployment import assert_safe_bind, is_loopback_host
+
+
+class TestDeploymentGuard:
+    @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "[::1]"])
+    def test_loopback_hosts_are_safe(self, host):
+        assert is_loopback_host(host) is True
+
+    @pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.10", "example.com"])
+    def test_non_loopback_hosts_are_not_safe(self, host):
+        assert is_loopback_host(host) is False
+        with pytest.raises(RuntimeError, match="non-loopback"):
+            assert_safe_bind(host, False)
+
+    def test_explicit_insecure_opt_in_allows_non_loopback(self):
+        assert_safe_bind("0.0.0.0", True)
+
+
+class TestStripQueryFilter:
+    def test_query_is_removed_from_access_log(self):
+        record = logging.LogRecord(
+            "uvicorn.access",
+            logging.INFO,
+            __file__,
+            1,
+            '%s - "%s %s HTTP/%s" %s',
+            ("127.0.0.1:1", "GET", "/books/search?q=secret", "1.1", 200),
+            None,
+        )
+        assert StripQueryFilter().filter(record) is True
+        assert record.args[2] == "/books/search"
+
+    def test_path_without_query_is_unchanged(self):
+        record = logging.LogRecord(
+            "uvicorn.access",
+            logging.INFO,
+            __file__,
+            1,
+            '%s - "%s %s HTTP/%s" %s',
+            ("127.0.0.1:1", "GET", "/health", "1.1", 200),
+            None,
+        )
+        StripQueryFilter().filter(record)
+        assert record.args[2] == "/health"
+
+
+class TestTokenVersion:
+    def test_password_reset_invalidates_existing_token(self, client, admin):
+        username = f"token-version-{uuid.uuid4().hex[:8]}"
+        created = client.post(
+            "/api/v1/admin/users",
+            json={"username": username, "password": "old-pass-123", "role": "student"},
+            headers=admin,
+        )
+        assert created.status_code == 201, created.text
+        user_id = created.json()["id"]
+
+        login = client.post(
+            "/api/v1/auth/login",
+            data={"username": username, "password": "old-pass-123"},
+        )
+        assert login.status_code == 200, login.text
+        old_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        assert client.get("/api/v1/memory/profile", headers=old_headers).status_code == 200
+
+        reset = client.post(
+            f"/api/v1/admin/users/{user_id}/reset-password",
+            json={"new_password": "new-pass-456"},
+            headers=admin,
+        )
+        assert reset.status_code == 200, reset.text
+        assert client.get("/api/v1/memory/profile", headers=old_headers).status_code == 401
+
+        relogin = client.post(
+            "/api/v1/auth/login",
+            data={"username": username, "password": "new-pass-456"},
+        )
+        assert relogin.status_code == 200, relogin.text
+
+    def test_token_without_version_is_still_valid_for_version_zero(self, client):
+        from app.utils.auth import create_access_token
+
+        token = create_access_token({"sub": "admin"})
+        response = client.get(
+            "/api/v1/memory/profile",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 200, response.text
+
+
+class TestAuditLog:
+    def test_login_failure_is_audited(self, client, caplog):
+        caplog.set_level(logging.INFO, logger="app.audit")
+        response = client.post(
+            "/api/v1/auth/login",
+            data={"username": "no-such-user", "password": "wrong-password"},
+        )
+        assert response.status_code == 401
+        assert any(
+            "audit action=login" in record.getMessage() and "result=failure" in record.getMessage()
+            for record in caplog.records
+        )
+
+
+class TestAdminToolGate:
+    def test_student_cannot_call_collection_insights(self):
+        from app.tools.collection_management import collection_insights
+        from app.utils.context import current_user_id, current_user_role
+
+        token_user = current_user_id.set(1)
+        token_role = current_user_role.set("student")
+        try:
+            message = asyncio.run(collection_insights.ainvoke({}))
+        finally:
+            current_user_role.reset(token_role)
+            current_user_id.reset(token_user)
+        assert "仅管理员可用" in message
+
+    def test_student_cannot_call_space_utilization(self):
+        from app.tools.space_usage import space_utilization
+        from app.utils.context import current_user_id, current_user_role
+
+        token_user = current_user_id.set(1)
+        token_role = current_user_role.set("student")
+        try:
+            message = asyncio.run(space_utilization.ainvoke({}))
+        finally:
+            current_user_role.reset(token_role)
+            current_user_id.reset(token_user)
+        assert "仅管理员可用" in message
+
+
+class TestHealthReady:
+    @staticmethod
+    def _patch_checks(monkeypatch, *, core, external):
+        from app.routers import health
+
+        async def fake_database():
+            return core["database"]
+
+        async def fake_chroma():
+            return core["chroma"]
+
+        async def fake_external():
+            return external
+
+        monkeypatch.setattr(health, "_check_database", fake_database)
+        monkeypatch.setattr(health, "_check_chroma", fake_chroma)
+        monkeypatch.setattr(health, "_check_embedding", lambda: core["embedding"])
+        monkeypatch.setattr(health, "_external_checks", fake_external)
+
+    def test_core_ok_external_failure_is_degraded_200(self, client, monkeypatch):
+        from app.routers import health
+
+        self._patch_checks(
+            monkeypatch,
+            core={
+                "database": health._check("ok", 1),
+                "chroma": health._check("ok", 1),
+                "embedding": health._check("ok", 0),
+            },
+            external={
+                "deepseek": health._check("error", 2, "timeout"),
+                "opac": health._check("disabled", 0),
+            },
+        )
+        response = client.get("/api/v1/health/ready")
+        assert response.status_code == 200
+        assert response.json()["status"] == "degraded"
+
+    def test_core_failure_is_unavailable_503(self, client, monkeypatch):
+        from app.routers import health
+
+        self._patch_checks(
+            monkeypatch,
+            core={
+                "database": health._check("error", 1, "db down"),
+                "chroma": health._check("ok", 1),
+                "embedding": health._check("ok", 0),
+            },
+            external={
+                "deepseek": health._check("disabled", 0),
+                "opac": health._check("disabled", 0),
+            },
+        )
+        response = client.get("/api/v1/health/ready")
+        assert response.status_code == 503
+        assert response.json()["status"] == "unavailable"
+
+    def test_live_is_lightweight(self, client):
+        response = client.get("/api/v1/health/live")
+        assert response.status_code == 200
+        assert response.json()["status"] == "ok"

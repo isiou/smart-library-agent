@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 from collections.abc import AsyncGenerator
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from sqlalchemy import event, text
 from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -171,6 +173,14 @@ async def _run_migrations(conn) -> None:
         await conn.execute(text("ALTER TABLE users ADD COLUMN major VARCHAR(100)"))
     if "grade" not in users_cols:
         await conn.execute(text("ALTER TABLE users ADD COLUMN grade VARCHAR(20)"))
+    if "token_version" not in users_cols:
+        await conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"))
+    if "profile_visibility" not in users_cols:
+        await conn.execute(
+            text("ALTER TABLE users ADD COLUMN profile_visibility VARCHAR(20) NOT NULL DEFAULT 'peers'")
+        )
+    if "show_affiliation" not in users_cols:
+        await conn.execute(text("ALTER TABLE users ADD COLUMN show_affiliation BOOLEAN NOT NULL DEFAULT 0"))
 
     regs_cols = await get_column_names("regulations")
     if "is_vectorized" not in regs_cols:
@@ -249,6 +259,66 @@ async def _run_migrations(conn) -> None:
     if "call_no" not in books_cols:
         await conn.execute(text("ALTER TABLE books ADD COLUMN call_no VARCHAR(64)"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_books_call_no ON books (call_no)"))
+
+    # 馆藏检索：FTS5 trigram 索引 + 就绪标记。FTS5 不可用时只保留标记表，
+    # 搜索服务会自动回退到两段扫描；启动不能因为缺少 FTS5 而失败。
+    await conn.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS search_index_state ("
+            "name TEXT PRIMARY KEY, ready INTEGER NOT NULL DEFAULT 0, updated_at DATETIME)"
+        )
+    )
+    await conn.execute(text("INSERT OR IGNORE INTO search_index_state(name, ready) VALUES ('books_fts', 0)"))
+    try:
+        await conn.execute(
+            text(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5("
+                "title, author, isbn, call_no, marc_no, "
+                "content='books', content_rowid='id', tokenize='trigram')"
+            )
+        )
+        await conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS books_fts_ai AFTER INSERT ON books BEGIN
+                    INSERT INTO books_fts(rowid, title, author, isbn, call_no, marc_no)
+                    VALUES (new.id, new.title, new.author, new.isbn, new.call_no, new.marc_no);
+                END
+                """
+            )
+        )
+        await conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS books_fts_ad AFTER DELETE ON books BEGIN
+                    INSERT INTO books_fts(
+                        books_fts, rowid, title, author, isbn, call_no, marc_no
+                    )
+                    VALUES (
+                        'delete', old.id, old.title, old.author, old.isbn, old.call_no, old.marc_no
+                    );
+                END
+                """
+            )
+        )
+        await conn.execute(
+            text(
+                """
+                CREATE TRIGGER IF NOT EXISTS books_fts_au AFTER UPDATE ON books BEGIN
+                    INSERT INTO books_fts(
+                        books_fts, rowid, title, author, isbn, call_no, marc_no
+                    )
+                    VALUES (
+                        'delete', old.id, old.title, old.author, old.isbn, old.call_no, old.marc_no
+                    );
+                    INSERT INTO books_fts(rowid, title, author, isbn, call_no, marc_no)
+                    VALUES (new.id, new.title, new.author, new.isbn, new.call_no, new.marc_no);
+                END
+                """
+            )
+        )
+    except OperationalError:
+        logger.warning("SQLite FTS5 unavailable; books search will use scan fallback")
 
     # borrowing_records 上 `book_id` 的索引。
     #
@@ -441,7 +511,9 @@ async def init_database() -> None:
     """建缺失的表，然后给存量表补列、索引与时间语义迁移。"""
     from app.database.models import Base
 
-    _backup_before_beijing_migration()
+    # 备份是同步 sqlite3 整库复制，不能在事件循环上执行；它也只发生在
+    # 首次时间语义迁移，之后的启动只做一次轻量版本检查。
+    await asyncio.to_thread(_backup_before_beijing_migration)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await _run_migrations(conn)

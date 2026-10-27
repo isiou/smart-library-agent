@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import User
 from app.database.session import get_session
 from app.utils import rate_limit
+from app.utils.audit import audit
 from app.utils.auth import create_access_token, verify_password
 
 
@@ -53,12 +54,19 @@ async def login(
             scope="login_user",
             identity=f"username:{username_key}",
         )
+        audit(
+            "login",
+            target=form_data.username[:64],
+            result="failure",
+            request=request,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="用户名或密码错误",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    access_token = create_access_token(data={"sub": user.username})
+    access_token = create_access_token(data={"sub": user.username, "ver": user.token_version or 0})
+    audit("login", actor_id=user.id, target=user.username, result="success", request=request)
     return {
         "access_token": access_token,
         "token_type": "bearer",

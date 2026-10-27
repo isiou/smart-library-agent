@@ -46,6 +46,12 @@ class User(Base):
     major = Column(String(100))
     grade = Column(String(20))
     preferences = Column(JSON)
+    # 改密/管理员重置时自增，旧 JWT 立即失效；普通登出不改服务端状态。
+    token_version = Column(Integer, nullable=False, default=0, server_default="0")
+    # 资料可见性：public（登录用户可见）/ peers（仅撮合结果）/ private（仅自己与管理员）。
+    profile_visibility = Column(String(20), nullable=False, default="peers", server_default="peers")
+    # 是否在撮合结果中展示院系/专业；默认隐藏。
+    show_affiliation = Column(Boolean, nullable=False, default=False, server_default="0")
     created_at = Column(DateTime, default=now_local_naive)
 
     sessions = relationship("ChatSession", back_populates="user")

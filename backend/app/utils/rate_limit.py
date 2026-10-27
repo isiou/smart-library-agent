@@ -66,6 +66,11 @@ def reset() -> None:
     _last_sweep = 0.0
 
 
+def client_ip(request: Request) -> str:
+    """返回审计用的客户端地址；与游客限流共用同一套可信代理解析。"""
+    return _guest_ip(request)
+
+
 def identity_for(request: Request, user) -> str:
     """登录用户按账号限流，游客按 IP 限流。
 

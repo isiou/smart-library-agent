@@ -56,13 +56,13 @@ def _credentials_exception() -> HTTPException:
     """401 的统一出口。"""
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
+        detail="登录凭据无效",
         headers={"WWW-Authenticate": "Bearer"},
     )
 
 
-def _decode_username(token: str) -> str:
-    """取出并校验 `sub` 声明；不可用时抛 401。"""
+def _decode_token(token: str) -> dict:
+    """校验 JWT 并返回声明；不可用时抛 401。"""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError as e:
@@ -70,17 +70,32 @@ def _decode_username(token: str) -> str:
     username = payload.get("sub")
     if not isinstance(username, str) or not username:
         raise _credentials_exception()
-    return username
+    return payload
+
+
+async def _load_user_from_token(token: str, session: AsyncSession) -> User:
+    """按 token 取用户，并校验 token_version。
+
+    旧 token 没有 `ver` 时按 0 处理，部署后可平滑过渡；改密/重置让版本自增后，
+    旧 token 立即失效。
+    """
+    payload = _decode_token(token)
+    result = await session.execute(select(User).where(User.username == payload["sub"]))
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise _credentials_exception()
+    try:
+        token_version = int(payload.get("ver", 0))
+    except (TypeError, ValueError):
+        raise _credentials_exception() from None
+    if token_version != int(user.token_version or 0):
+        raise _credentials_exception()
+    return user
 
 
 async def get_current_user(token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_session)):
     """必需登录的用户依赖。"""
-    username = _decode_username(token)
-    result = await session.execute(select(User).where(User.username == username))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise _credentials_exception()
-    return user
+    return await _load_user_from_token(token, session)
 
 
 async def get_optional_user(
@@ -100,12 +115,7 @@ async def get_optional_user(
         if request.headers.get("Authorization", "").strip():
             raise _credentials_exception()
         return None
-    username = _decode_username(token)
-    result = await session.execute(select(User).where(User.username == username))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise _credentials_exception()
-    return user
+    return await _load_user_from_token(token, session)
 
 
 async def require_admin(current_user: User = Depends(get_current_user)):
@@ -113,7 +123,7 @@ async def require_admin(current_user: User = Depends(get_current_user)):
     if current_user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin privileges required",
+            detail="需要管理员权限",
         )
     return current_user
 

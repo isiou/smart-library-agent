@@ -7,9 +7,16 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import CORS_ORIGINS, ensure_directories
+from app.config import (
+    ALLOW_INSECURE_DEPLOYMENT,
+    CORS_ORIGINS,
+    ENABLE_API_DOCS,
+    HOST,
+    ensure_directories,
+)
 from app.database.chroma import close_chromadb, init_chromadb
 from app.database.session import async_session, close_database, init_database
+from app.middleware import RequestIDMiddleware
 from app.routers import (
     activities,
     admin,
@@ -32,6 +39,7 @@ from app.routers import (
     special_collection,
     sync_admin,
 )
+from app.utils.deployment import assert_safe_bind
 
 
 _background_tasks: set[asyncio.Task] = set()
@@ -61,6 +69,46 @@ def _cors_policy(raw: str) -> dict:
     }
 
 
+async def _warm_books_fts() -> None:
+    """启动后后台重建馆藏 FTS 索引；失败时搜索自动回退两段扫描。"""
+    from app.services.book_search_service import rebuild_fts_index
+
+    ready = await asyncio.to_thread(rebuild_fts_index)
+    logger.info("Books FTS ready=%s", ready)
+
+
+async def _warm_runtime() -> None:
+    """在后台预热嵌入模型、对话运行时与 checkpoint。
+
+    这些操作都会触发重量级 import 或模型加载。放在启动完成之后执行，
+    不阻塞健康检查与静态页面；失败只记日志，离线机器仍可正常浏览。
+    """
+    try:
+        from app.services.embedding_service import EmbeddingService
+
+        await asyncio.to_thread(EmbeddingService.warm_up)
+    except Exception:
+        logger.warning("嵌入模型预热未完成；首次检索会承担加载耗时", exc_info=True)
+
+    try:
+
+        def _import_chat_runtime() -> None:
+            # 这两个 import 在首次对话时本来会阻塞事件循环约 1.5 秒，放到线程里预热。
+            import langchain_deepseek  # noqa: F401
+            from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver  # noqa: F401
+
+            from app.services.llm_factory import LLMService
+
+            LLMService.get_instance()
+
+        await asyncio.to_thread(_import_chat_runtime)
+        from app.services.agent_service import AgentService
+
+        await AgentService.initialize()
+    except Exception:
+        logger.warning("对话运行时预热未完成；首条消息仍会按需初始化", exc_info=True)
+
+
 def track_background_task(coro) -> asyncio.Task:
     """登记一个后台协程，进程关闭时会被取消；返回任务便于调用方挂完成回调。"""
     task = asyncio.create_task(coro)
@@ -71,9 +119,20 @@ def track_background_task(coro) -> asyncio.Task:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    assert_safe_bind(HOST, ALLOW_INSECURE_DEPLOYMENT)
+    if not ENABLE_API_DOCS:
+        logger.info("API docs disabled; set ENABLE_API_DOCS=true for local demo")
+    logger.warning("演示安全边界：默认管理员口令仅限本机/内网；当前未启用 TLS")
+
     ensure_directories()
-    await init_database()
-    await asyncio.to_thread(init_chromadb)
+    # 长任务注册表只有内存状态，上一次进程留下的 pending/running 都已经是死的：
+    # 启动时统一标成 interrupted，否则面板永远显示“运行中”，同一 key 的下一次
+    # 触发会一直 409。
+    from app.services.task_service import mark_interrupted as mark_tasks_interrupted
+
+    mark_tasks_interrupted()
+    # 数据库迁移与 Chroma 初始化互不依赖，并行执行以缩短健康检查前的等待。
+    await asyncio.gather(init_database(), asyncio.to_thread(init_chromadb))
 
     from app.services.sync_admin_service import mark_interrupted_runs
 
@@ -87,15 +146,19 @@ async def lifespan(app: FastAPI):
 
     ToolRegistry.initialize_defaults()
 
-    import logging
-
-    logging.getLogger("app.main").info("Chat provider: %s", provider_label())
+    logger.info("Chat provider: %s", provider_label())
 
     # 在后台启动重排模型的下载/加载。就绪之前重排降级为按分数排序，
     # 而且它永远不阻塞请求。
     RerankerService.warm_up_async()
+    # 嵌入模型与对话运行时的 import 会拉起 torch / langchain_deepseek。
+    # 放到后台线程里预热，避免首条检索或首条对话承担冷导入；不阻塞启动。
+    track_background_task(_warm_runtime())
 
-    from app.config import ONLINE_DATA_ENABLED
+    from app.config import BOOK_SEARCH_FTS_ENABLED, ONLINE_DATA_ENABLED
+
+    if BOOK_SEARCH_FTS_ENABLED:
+        track_background_task(_warm_books_fts())
 
     # 三个循环在 online 模式下都启动；是否真正执行由每轮读取的落库配置决定。
     # 这样管理面板启用一个先前关闭的任务时，不必重启进程。
@@ -124,8 +187,16 @@ async def lifespan(app: FastAPI):
     await close_database()
 
 
-app = FastAPI(title="AI Library System", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="AI Library System",
+    version="0.1.0",
+    lifespan=lifespan,
+    docs_url="/docs" if ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_API_DOCS else None,
+)
 
+app.add_middleware(RequestIDMiddleware)
 app.add_middleware(CORSMiddleware, **_cors_policy(CORS_ORIGINS))
 
 app.include_router(health.router)

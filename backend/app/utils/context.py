@@ -7,6 +7,32 @@ import contextvars
 
 current_user_id: contextvars.ContextVar[int | None] = contextvars.ContextVar("current_user_id", default=None)
 
+# 当前请求的角色。None 表示不在对话请求内（脚本/测试直接调用工具），
+# 管理员工具只在角色显式非 admin 时拒绝，保持既有直接调用可用。
+current_user_role: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "current_user_role", default=None
+)
+
+# 请求关联编号：由中间件生成或透传，审计日志与错误编号共用。
+request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
+
+
+def get_request_id() -> str | None:
+    """返回当前请求的关联编号；不在请求上下文时返回 None。"""
+    return request_id.get()
+
+
+# 本轮是否授权联网：None 表示不在对话请求内（工具可被脚本/测试直接调用），
+# False 是显式关闭，工具必须拒绝外发查询。
+web_search_allowed: contextvars.ContextVar[bool | None] = contextvars.ContextVar(
+    "web_search_allowed", default=None
+)
+
+
+def web_search_blocked() -> bool:
+    """本轮对话明确关闭联网时返回 True。"""
+    return web_search_allowed.get() is False
+
 
 class SourcesCollector:
     """收集单次对话请求的 RAG 引用。

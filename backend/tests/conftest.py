@@ -47,6 +47,8 @@ os.environ.setdefault("SEARCH_PROVIDER", "none")
 # 若某个用例误调 fetch_web_page 就会真实调用付费 API。测试进程一律关闭。
 os.environ.setdefault("DEEPSEEK_FETCH_ENABLED", "0")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
+# 生产默认关闭 API 文档；测试仍需要 /openapi.json 校验响应模型。
+os.environ.setdefault("ENABLE_API_DOCS", "true")
 # 文档整理 Provider 默认是 `deepseek`，最新消息的审核路径会用它。
 os.environ.setdefault("REFINE_PROVIDER", "ollama")
 # 测试进程不发起任何官网抓取。
@@ -537,6 +539,26 @@ def login_headers(client, user: str = "admin") -> dict:
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
+def wait_for_task(client, headers: dict, task_id: str, *, timeout: float = 60.0) -> dict:
+    """轮询一个后台任务直到终态，返回任务状态。
+
+    长任务端点返回 202 + `task_id`，结果与失败原因只在
+    `GET /api/v1/admin/tasks/{task_id}` 里。测试不能靠“请求返回时任务已经跑完”
+    —— 那会把用例变成对调度时序的断言。
+    """
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        resp = client.get(f"/api/v1/admin/tasks/{task_id}", headers=headers)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        if body["status"] in {"done", "failed", "interrupted"}:
+            return body
+        time.sleep(0.02)
+    raise AssertionError(f"任务 {task_id} 在 {timeout} 秒内没有结束")
+
+
 def assert_schema_covers(schema, payload, where: str) -> None:
     """`payload` 的每个键都必须在 Pydantic 模型里声明。
 
@@ -562,6 +584,12 @@ def quick_reference_section(prompt: str) -> str:
 def _login_headers_fixture():
     """把 `login_headers` 暴露为 fixture，测试里免去 import conftest。"""
     return login_headers
+
+
+@pytest.fixture(name="wait_for_task")
+def _wait_for_task_fixture():
+    """把 `wait_for_task` 暴露为 fixture。"""
+    return wait_for_task
 
 
 @pytest.fixture(name="assert_schema_covers")
@@ -651,6 +679,14 @@ def client(monkeypatch):
     from app.services.reranker_service import RerankerService
 
     monkeypatch.setattr(RerankerService, "warm_up_async", classmethod(lambda cls: None))
+
+    # 启动预热会真的加载 Ollama 嵌入并编译对话图；测试用桩模型，不需要这些副作用。
+    import app.main as main_module
+
+    async def _no_warm() -> None:
+        return None
+
+    monkeypatch.setattr(main_module, "_warm_runtime", _no_warm)
 
     from fastapi.testclient import TestClient
 

@@ -32,6 +32,8 @@ from app.utils.context import (
     current_cards,
     current_sources,
     current_user_id,
+    current_user_role,
+    web_search_allowed,
 )
 from app.utils.datetimes import as_local_iso, now_local_naive
 from app.utils.sse import sse_event
@@ -76,15 +78,20 @@ def _attachment_owner(user: User | None, session_id: str | None) -> str:
     return f"guest:{session_id}"
 
 
-def _error_detail(exc: Exception) -> tuple[str, str]:
+def _error_detail(
+    exc: Exception,
+    *,
+    action: str = "chat stream failed",
+    message: str = "生成回答时出错，请稍后重试",
+) -> tuple[str, str]:
     """记录内部错误，返回可安全外传的 (客户端说明, 关联编号)。
 
     provider / SQLAlchemy / httpx 的原始异常文本不能外传：这是一个无需认证即可
     访问的端点 —— 上游主机名、文件路径、模型 id 都会随之泄露。
     """
     ref = uuid.uuid4().hex[:12]
-    logger.exception("chat stream failed (ref=%s)", ref)
-    return f"生成回答时出错，请稍后重试（错误编号 {ref}）", ref
+    logger.exception("%s (ref=%s)", action, ref)
+    return f"{message}（错误编号 {ref}）", ref
 
 
 _CITED_TITLE_RE = re.compile(r"《([^》]+)》")
@@ -271,7 +278,7 @@ async def delete_session(
     )
     chat_session = result.scalar_one_or_none()
     if not chat_session:
-        raise HTTPException(status_code=404, detail="Session not found")
+        raise HTTPException(status_code=404, detail="会话不存在")
     await db.delete(chat_session)
     await db.commit()
     # 连会话的 checkpoint 一起删掉，否则线程会残留，之后复用同一 id 的会话
@@ -368,11 +375,11 @@ async def send_message(
     # 游客必须使用前端自带的 `guest-…` 命名空间，而且下面每个 thread id 还会
     # 再按主体加一层命名空间。
     if not _VALID_SESSION_ID.match(body.session_id):
-        raise HTTPException(status_code=400, detail="Invalid session_id")
+        raise HTTPException(status_code=400, detail="会话标识格式无效")
     if is_guest and not _GUEST_SESSION_ID.match(body.session_id):
         raise HTTPException(
             status_code=403,
-            detail="Guest sessions must use a 'guest-' session id",
+            detail="游客会话必须以 guest- 开头",
         )
 
     # 附件在这里解析一次，之后整轮都用这份文本。id 不存在（过期或伪造）时按
@@ -394,7 +401,7 @@ async def send_message(
         )
         chat_session = result.scalar_one_or_none()
         if not chat_session:
-            raise HTTPException(status_code=404, detail="Session not found")
+            raise HTTPException(status_code=404, detail="会话不存在")
 
         user_msg = ChatMessage(
             session_id=body.session_id,
@@ -418,6 +425,9 @@ async def send_message(
         # 既浪费内存也浪费数据库开销。
         history = list(reversed(messages_result.scalars().all()))
         chat_history = [{"role": m.role, "content": m.content} for m in history]
+        # 历史读取会开启一个读事务；对话流可能持续几十秒，不能让它一直占着
+        # SQLite 快照与连接。这里主动结束事务，收尾落库时会自动开启新的短事务。
+        await db.commit()
     else:
         chat_history = [{"role": "user", "content": body.content}]
 
@@ -447,6 +457,9 @@ async def send_message(
         sources: list[dict] = []
         cards: list[dict] = []
         persist_error: str | None = None
+        # 提前发送来源：最终回答流式期间 citationCount 必须已经有值，否则前端会把
+        # `[参考 N]` 当作没有对应来源而剥离，直到 done 才重新出现。
+        sources_sent_count = 0
 
         async def _settle_turn(*, partial: bool) -> None:
             """收口标题并落库这一轮的内容；重复调用只做一次。
@@ -500,8 +513,11 @@ async def send_message(
                 )
                 await db.commit()
             except Exception as exc:
-                logger.exception("Post-stream persistence failed for session %s", body.session_id)
-                persist_error = _error_detail(exc)[0]
+                persist_error = _error_detail(
+                    exc,
+                    action=f"Post-stream persistence failed for session {body.session_id}",
+                    message="回答保存失败，请稍后重试",
+                )[0]
 
         # 收集检索工具产出的 RAG 引用；ContextVar 持有可变对象之所以能跨 Agent 的
         # 任务边界生效，见 app/utils/context.py。
@@ -510,8 +526,10 @@ async def send_message(
 
         uid = current_user.id if current_user else None
         token_user = current_user_id.set(uid)
+        token_role = current_user_role.set(current_user.role if current_user else "guest")
         token_sources = current_sources.set(sources_collector)
         token_cards = current_cards.set(cards_collector)
+        token_web_search = web_search_allowed.set(bool(body.web_search))
         stream_error: dict | None = None
         try:
             # 元数据帧也在 try 里发：如果在第一个 yield 上就断开，finally 仍然要
@@ -538,6 +556,19 @@ async def send_message(
                     text = data.get("text", "")
                     full_response += text
                     yield sse_event("token", {"text": text})
+                elif etype == "token_reset":
+                    keep = data.get("keep_chars")
+                    if isinstance(keep, int):
+                        full_response = full_response[: max(0, keep)]
+                        # 工具轮的前缀已经下发过，必须让前端同步撤回，否则它会留在
+                        # 流式草稿里；若最终回答为空，onDone 还会把它当成正文保存。
+                        yield sse_event("token_reset", {"keep_chars": max(0, keep)})
+                elif etype == "reasoning_done":
+                    seconds = data.get("seconds")
+                    if isinstance(seconds, int):
+                        reasoning_seconds = seconds
+                    # 思考段已经结束；后续若还有新的思考分片，会重新开始计时。
+                    reasoning_started_at = None
                 elif etype == "reasoning":
                     # 思考内容与回答分开走：前端把它渲染成「已思考」折叠块。
                     if reasoning_started_at is None:
@@ -596,13 +627,20 @@ async def send_message(
                     # 前端渲染摘要与「参考来源」，不需要原文。
                     payload = {k: v for k, v in data.items() if k != "content"}
                     payload["summary"] = summary
+                    payload["status"] = status
                     yield sse_event("tool_result", payload)
+                    current_items = sources_collector.items
+                    if len(current_items) != sources_sent_count:
+                        sources_sent_count = len(current_items)
+                        yield sse_event("sources", {"items": list(current_items)})
                 elif etype == "error":
                     stream_error = data
                     break
                 elif etype == "done":
                     # 服务端算出的思考时长（权威值，会落库），随终止帧带回来。
-                    reasoning_seconds = data.get("reasoning_seconds")
+                    value = data.get("reasoning_seconds")
+                    if value is not None:
+                        reasoning_seconds = value
             loop_completed = True
         except Exception as exc:
             detail, ref = _error_detail(exc)
@@ -626,8 +664,10 @@ async def send_message(
                     )
             finally:
                 current_user_id.reset(token_user)
+                current_user_role.reset(token_role)
                 current_sources.reset(token_sources)
                 current_cards.reset(token_cards)
+                web_search_allowed.reset(token_web_search)
                 if not loop_completed:
                     # 客户端断开或任务被取消时，GeneratorExit / CancelledError 从循环里的
                     # 某个 yield 抛出，末尾的发帧与落库一步都走不到：这条提问会留下一段
@@ -705,7 +745,7 @@ async def get_messages(
     )
     chat_session = result.scalar_one_or_none()
     if not chat_session:
-        raise HTTPException(status_code=404, detail="Session not found")
+        raise HTTPException(status_code=404, detail="会话不存在")
 
     # `created_at` 由默认值生成，只有秒级精度：同一秒内写入的
     # 用户消息与助手消息必须再按主键定序，否则回放顺序会随机颠倒。

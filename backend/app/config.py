@@ -78,6 +78,21 @@ _SECRET_KEY_FILE = os.path.join(_DATA_DIR, ".secret_key")
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = _env_num("PORT", int, "8000", minimum=1, maximum=65535)
 RELOAD = os.getenv("RELOAD", "").lower() in ("1", "true", "yes")
+# 默认口令与无 TLS 只允许本机/内网演示。绑定非 loopback 时必须显式放行，
+# 避免把演示配置直接暴露到公网。
+ALLOW_INSECURE_DEPLOYMENT = os.getenv("ALLOW_INSECURE_DEPLOYMENT", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+# 生产默认关闭 API 文档；本地演示可显式打开。
+ENABLE_API_DOCS = os.getenv("ENABLE_API_DOCS", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 # 只信任显式配置的反向代理传来的转发头。逗号分隔，可写 IP 或 CIDR；
 # 留空表示直接使用对端地址 —— 这是安全的默认值，直连部署不要设它。
 TRUSTED_PROXY_IPS = os.getenv("TRUSTED_PROXY_IPS", "").strip()
@@ -133,6 +148,12 @@ EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3")
 # `RERANKER_WAIT_SECONDS`）。取 120 秒是因为批量入库会把一个条目的全部分块放在
 # 一次调用里，太紧会让重建索引失败而不是变慢。
 EMBEDDING_TIMEOUT_SECONDS = _env_num("EMBEDDING_TIMEOUT_SECONDS", int, "120", minimum=1, maximum=600)
+# Ollama 默认在空闲 5 分钟后卸载嵌入模型，下一次语义检索要重新加载 664 MB，
+# 实测首次调用从约 0.07 秒变成约 2 秒。保留 30 分钟覆盖常见的连续检索场景；
+# -1 表示永久保留，0 表示沿用 Ollama 自身的默认值。
+EMBEDDING_KEEP_ALIVE_SECONDS = _env_num(
+    "EMBEDDING_KEEP_ALIVE_SECONDS", int, "1800", minimum=-1, maximum=86400
+)
 
 # 对话模型名。LLM_PROVIDER=ollama 时按 Ollama tag 解释。
 OLLAMA_CHAT_MODEL = os.getenv("OLLAMA_CHAT_MODEL", "qwen3.5:4b")
@@ -155,6 +176,8 @@ DEEPSEEK_THINKING = _env_str("DEEPSEEK_THINKING", "disabled", allowed=("enabled"
 
 DEEPSEEK_MAX_INPUT_CHARS = _env_num("DEEPSEEK_MAX_INPUT_CHARS", int, "100000", minimum=1000)
 OLLAMA_MAX_INPUT_CHARS = _env_num("OLLAMA_MAX_INPUT_CHARS", int, "6000", minimum=500)
+# 历史消息字符预算：只统计历史，不含当前问题、附件、RAG 与系统上下文。
+MAX_HISTORY_CHARS = _env_num("MAX_HISTORY_CHARS", int, "24000", minimum=1000)
 
 # 文档处理（统一流水线）
 
@@ -296,6 +319,13 @@ if not ONLINE_DATA_ENABLED and _configured_book_source != "db":
 BOOK_DATA_SOURCE = _configured_book_source if ONLINE_DATA_ENABLED else "db"
 OPAC_BASE_URL = os.getenv("OPAC_BASE_URL", "http://catalog.xujc.com")
 OPAC_TIMEOUT_SECONDS = _env_num("OPAC_TIMEOUT_SECONDS", float, "15.0", minimum=1.0)
+# 馆藏检索 FTS5 开关：关闭或索引未就绪时自动回退到两段扫描。
+BOOK_SEARCH_FTS_ENABLED = os.getenv("BOOK_SEARCH_FTS_ENABLED", "").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
 
 # 图书馆官网热门/推荐快照。同步抓取 OPAC 热门榜与 library.xujc.com 的七个书单栏目，
 # 启动后立即同步一次，之后按间隔刷新；失败保留上一份快照。
