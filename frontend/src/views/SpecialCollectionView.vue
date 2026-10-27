@@ -8,24 +8,18 @@
  *   3) 虚拟策展（生成展线，可沿动线浏览）
  *
  * 图谱由 GraphCanvas / AntV G6 渲染；本页面负责资源检索、管理与功能间联动。
+ * 数据与操作按展区拆在 `composables/special/`：展厅、图谱、策展与展区深链。
  */
-import {
-  computed,
-  defineAsyncComponent,
-  defineComponent,
-  h,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, onMounted, ref } from 'vue'
 import * as api from '../api/specialCollection'
 import { extractErrorMessage } from '../api/client'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
+import { useSpecialGraph } from '../composables/special/useSpecialGraph'
+import { useSpecialItems } from '../composables/special/useSpecialItems'
+import { useSpecialCuration } from '../composables/special/useSpecialCuration'
+import { useSpecialTabs } from '../composables/special/useSpecialTabs'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
-import { scrollBehavior } from '../utils/motion'
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import ModalShell from '../components/common/ModalShell.vue'
@@ -53,16 +47,12 @@ const GraphCanvas = lazySpecial(() => import('../components/special/GraphCanvas.
 const ItemDetailDrawer = lazySpecial(() => import('../components/special/ItemDetailDrawer.vue'))
 const ExhibitionEditor = lazySpecial(() => import('../components/special/ExhibitionEditor.vue'))
 import { formatDate } from '../utils/format'
-import { TYPE_COLORS as GRAPH_TYPE_COLORS, colorOf as graphColorOf } from '../utils/graphModel'
 
 const auth = useAuthStore()
 // SSR 守卫脚本会在没有 router 的独立上下文里直接挂载本组件；
 // 这里允许 route/router 为空，深链只是增强体验，不能成为渲染的前提。
 const route = useRoute() || null
 const router = useRouter() || null
-
-const TAB_NAMES = ['items', 'manage', 'graph', 'curation']
-const NODE_KINDS = new Set(['person', 'org', 'place', 'work', 'event', 'time', 'keyword', 'concept'])
 
 // 删除 / 重建前的确认统一走 `ConfirmDialog`：`window.confirm` 不可样式化，
 // 与其余页面的确认框体验也不一致。
@@ -78,501 +68,163 @@ function handlePendingConfirm() {
   pending?.action()
 }
 
-/** 只去掉已知的节点类型前缀；论文题名/期刊名里的冒号必须保留。 */
-function nodeName(value) {
-  const text = String(value || '')
-  const separator = text.indexOf(':')
-  if (separator < 0) return text
-  return NODE_KINDS.has(text.slice(0, separator)) ? text.slice(separator + 1) : text
-}
-
-/** 展厅可以深链：/special?tab=graph、?tab=curation，刷新与分享都回到同一展区。 */
-function tabFromQuery() {
-  const value = String(route?.query?.tab || '')
-  if (value === 'manage' && !auth.isAdmin) return 'items'
-  return TAB_NAMES.includes(value) ? value : 'items'
-}
-
-const tab = ref(tabFromQuery())
-
-const types = ref([])
-const items = ref([])
-const total = ref(0)
-const page = ref(1)
-const size = ref(12)
-const keyword = ref('')
-const itemsTypeFilter = ref('')
-// 管理端归档筛选；公开展柜始终只请求 active，不受这里影响。
-const itemsStatusFilter = ref('active')
-const graphTypeFilter = ref('')
-
-const semanticQuery = ref('')
-const semanticHits = ref([])
-const semanticEmpty = ref(false)
-const itemsSection = ref(null)
-
-const graph = ref({ nodes: [], edges: [], triple_count: 0 })
-const graphStats = ref(null)
-const graphLoading = ref(false)
-const exhibitionsLoading = ref(false)
-
-// 建立索引可能跑很久（全量约 25 分钟），要给出进行中的反馈
-const reindexing = ref(false)
-const notice = ref('')
-const editingItemId = ref(null)
-const savingItem = ref(false)
-const extractingItemId = ref(null)
-const resourceForm = ref(emptyResourceForm())
-const resourceDialogOpen = ref(false)
-const resourceError = ref('')
-const selectedIds = ref([])
-const batchBusy = ref(false)
-
-const selectedItems = computed(() => items.value.filter((item) => selectedIds.value.includes(item.id)))
-const selectedActiveCount = computed(
-  () => selectedItems.value.filter((item) => item.status !== 'archived').length,
-)
-const selectedArchivedCount = computed(
-  () => selectedItems.value.filter((item) => item.status === 'archived').length,
-)
-const pageAllSelected = computed(
-  () => items.value.length > 0 && items.value.every((item) => selectedIds.value.includes(item.id)),
-)
-const someSelected = computed(() => selectedIds.value.length > 0 && !pageAllSelected.value)
-
-function emptyResourceForm() {
-  return {
-    title: '',
-    collection_type: 'minnan',
-    creator: '',
-    era: '',
-    language: 'zh',
-    carrier: '',
-    description: '',
-    content: '',
-    source_url: '',
-    keywords: '',
-  }
-}
-
-/** 未索引的条目数 —— 决定要不要提醒管理员去建立索引。 */
-const unindexedCount = computed(() => {
-  // null 表示索引状态尚未读取；不能当成 0，否则按钮会在状态未知时触发强制全量重建。
-  if (!graphStats.value) return null
-  return Math.max((graphStats.value.items || 0) - (graphStats.value.indexed || 0), 0)
-})
-// 详情抽展（修复「无法显示详细档案」：卡片原本不可点击，没有任何详情入口）
-const detailItemId = ref(null)
-// 抽展可以在当前页内前后翻阅：列表顺序就是读者的浏览顺序。
-const detailIndex = computed(() =>
-  items.value.findIndex((item) => Number(item.id) === Number(detailItemId.value)),
-)
-const detailPrev = computed(() => (detailIndex.value > 0 ? items.value[detailIndex.value - 1] : null))
-const detailNext = computed(() =>
-  detailIndex.value >= 0 && detailIndex.value < items.value.length - 1
-    ? items.value[detailIndex.value + 1]
-    : null,
-)
-// 从详情里点「在图谱中聚焦」时把节点 id 传给图谱组件
-const focusNodeId = ref('')
-
-// 图谱有约 40 万条边，单次响应上限 1000。筛选是让图可读的主要手段。
-const predicateFilter = ref('')
-const subjectFilter = ref('')
-const keywordFilter = ref('')
-const edgeLimit = ref(300)
-const predicateOptions = computed(() => graphStats.value?.by_predicate || [])
-const keywordOptions = computed(() => graphStats.value?.top_keywords || [])
-// 后端解析后的聚焦摘要：跨资料条目、关键词与类别。关键词不是实体，
-// 不能靠当前画布里的节点去猜它关联了什么。
-const graphFocus = ref(null)
-const entitySuggestions = ref([])
-let suggestionTimer = null
-let suggestionSeq = 0
-
-onBeforeUnmount(() => {
-  clearTimeout(suggestionTimer)
-  suggestionsCleared()
-})
-
-const exhibitions = ref([])
-const editingExhibitionId = ref(null)
-const curationTheme = ref('')
-const curationDescription = ref('')
-const curationType = ref('')
-const curationRunning = ref(false)
-const EXHIBITION_STATUS = { draft: '草稿', published: '已发布', archived: '已归档' }
-const EXHIBITION_MOTIFS = new Set(['sea', 'architecture', 'sound', 'heritage', 'mangrove'])
-
-// 空态给几个可直接点用的主题示例：分别对应三类馆藏（地方文献 / 学人档案 / 语言文化），
-// 让第一次使用的管理员不必从零想主题。
-const CURATION_EXAMPLES = ['闽南红砖建筑', '红树林与湿地研究', '闽南语文献导读']
-
-function exhibitionMotif(exhibition) {
-  const value = exhibition?.layout?.cover?.motif
-  return EXHIBITION_MOTIFS.has(value) ? value : 'heritage'
-}
-
-// 类型 -> 颜色。类别色与图谱节点色分开：前者用于资源卡片，后者与 GraphCanvas 共用同一份。
-const COLLECTION_TYPE_COLORS = {
-  minnan: '#c0392b',
-  hongshu: '#2e7d32',
-  language: '#1565c0',
-  other: '#6b7280',
-}
-const TYPE_COLORS = { ...COLLECTION_TYPE_COLORS, ...GRAPH_TYPE_COLORS }
-
-function colorOf(kind) {
-  return TYPE_COLORS[kind] || graphColorOf(kind)
-}
-
 const { error, run } = useAsyncGuard('操作失败')
-// 列表失败必须独立留存：图谱统计、展线等请求随后也会调用 `run`，共用一份
-// error 时后发请求会把列表错误清空，页面显示成「暂无特藏资料」。
-const { loading: itemsLoading, error: itemsError, run: runItems } = useAsyncGuard('操作失败')
-const pageError = computed(() => error.value || itemsError.value)
+const notice = ref('')
 
-async function loadTypes() {
-  const data = await run(() => api.listTypes())
-  if (Array.isArray(data)) types.value = data
+const { tab, openTab, syncTab, syncGraphScope, syncItemQuery } = useSpecialTabs({
+  route,
+  router,
+  auth,
+  enterTab,
+  onItemChange: applyItemQuery,
+})
+
+const {
+  types,
+  items,
+  total,
+  page,
+  size,
+  keyword,
+  itemsTypeFilter,
+  itemsStatusFilter,
+  semanticQuery,
+  semanticHits,
+  semanticEmpty,
+  itemsSection,
+  itemsLoading,
+  itemsError,
+  editingItemId,
+  savingItem,
+  extractingItemId,
+  resourceForm,
+  resourceDialogOpen,
+  resourceError,
+  selectedIds,
+  batchBusy,
+  detailItemId,
+  detailPrev,
+  detailNext,
+  pageAllSelected,
+  someSelected,
+  selectedActiveCount,
+  selectedArchivedCount,
+  totalPages,
+  colorOf,
+  keywordsOf,
+  paperCountOf,
+  yearRangeOf,
+  orgsOf,
+  snippetOf,
+  loadTypes,
+  loadItems,
+  applyFilters,
+  resetFilters,
+  goToPage,
+  jumpToPage,
+  changeSize,
+  startCreateResource,
+  startEditResource,
+  closeResourceDialog,
+  saveResource,
+  toggleSelect,
+  toggleSelectAll,
+  clearSelection,
+  confirmBatchArchive,
+  confirmBatchRestore,
+  confirmBatchDelete,
+  extractResource,
+  removeResource,
+  viewResource,
+  archiveResource,
+  restoreResource,
+  runSemantic,
+  clearSemantic,
+  openDetail,
+  openSemanticHit,
+  navigateDetail,
+  closeDetail,
+  openScholarProfile,
+} = useSpecialItems({
+  auth,
+  tab,
+  router,
+  run,
+  error,
+  notice,
+  askConfirm,
+  syncItemQuery,
+  refreshStats,
+})
+
+const {
+  graph,
+  graphStats,
+  graphLoading,
+  graphTypeFilter,
+  reindexing,
+  focusNodeId,
+  predicateFilter,
+  subjectFilter,
+  keywordFilter,
+  edgeLimit,
+  predicateOptions,
+  keywordOptions,
+  graphFocus,
+  entitySuggestions,
+  unindexedCount,
+  nodeName,
+  loadGraph,
+  focusSubject,
+  focusKeyword,
+  onKeywordInput,
+  onSubjectInput,
+  clearSubject,
+  loadGraphStats,
+  clearGraphScopeFilters,
+  reindexAll,
+  rebuildAll,
+} = useSpecialGraph({
+  run,
+  error,
+  notice,
+  askConfirm,
+  syncGraphScope,
+  refreshItems,
+})
+
+const {
+  exhibitions,
+  exhibitionsLoading,
+  editingExhibitionId,
+  curationTheme,
+  curationDescription,
+  curationType,
+  curationRunning,
+  CURATION_EXAMPLES,
+  exhibitionMotif,
+  exhibitionStatusLabel,
+  loadExhibitions,
+  openExhibitionPage,
+  openExhibitionEditor,
+  handleExhibitionSaved,
+  makeExhibition,
+  setExhibitionStatus,
+  removeExhibition,
+} = useSpecialCuration({ auth, router, run, error, notice, askConfirm })
+
+/** 写操作后回填页头统计；列表写入后同样需要刷新展柜。 */
+function refreshStats() {
+  return loadGraphStats()
 }
 
-/** 列表会被翻页与改筛选连续重发，慢响应不能把新页覆盖回旧页。 */
-async function loadItems() {
-  // 翻页、筛选或刷新后勾选状态不再对应同一批行；不要静默保留。
-  selectedIds.value = []
-  const data = await runItems(
-    () =>
-      api.searchItems({
-        q: keyword.value,
-        collection_type: itemsTypeFilter.value,
-        status: tab.value === 'manage' && auth.isAdmin ? itemsStatusFilter.value : 'active',
-        page: page.value,
-        size: size.value,
-      }),
-    { latest: true, latestKey: 'items' },
-  )
-  if (data) {
-    total.value = data.total || 0
-    // 删除末页最后一条后页码会越界；夹到最后一页再取一次。
-    const pages = Math.max(1, Math.ceil(total.value / size.value))
-    if (page.value > pages) {
-      page.value = pages
-      return loadItems()
-    }
-    items.value = data.items || []
-  }
+function refreshItems() {
+  return loadItems()
 }
 
-/** 改筛选条件前先回到第 1 页：否则新结果只有 1 页时，停在第 3 页会什么都看不到。 */
-async function applyFilters() {
-  page.value = 1
-  await loadItems()
-  scrollToItems()
-}
-
-async function resetFilters() {
-  keyword.value = ''
-  itemsTypeFilter.value = ''
-  itemsStatusFilter.value = 'active'
-  page.value = 1
-  await loadItems()
-  scrollToItems()
-}
-
-async function goToPage(delta) {
-  page.value = Math.max(1, page.value + delta)
-  await loadItems()
-  scrollToItems()
-}
-
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
-
-/** 869 页靠点「下一页」是走不完的 —— 必须能直接跳到某一页。 */
-async function jumpToPage(value) {
-  const target = Number(value)
-  if (!Number.isFinite(target) || target <= 0) return
-  page.value = Math.min(Math.round(target), totalPages.value)
-  await loadItems()
-  scrollToItems()
-}
-
-async function changeSize(value) {
-  size.value = Number(value)
-  page.value = 1
-  await loadItems()
-  scrollToItems()
-}
-
-/** 翻页后回到展柜顶部：否则读者停在页脚，看到的是新一页的末尾。 */
-async function scrollToItems() {
-  await nextTick()
-  itemsSection.value?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
-}
-
-function startCreateResource() {
-  editingItemId.value = null
-  resourceForm.value = emptyResourceForm()
-  resourceError.value = ''
-  resourceDialogOpen.value = true
-}
-
-async function startEditResource(item) {
-  const fullItem = await run(() => api.getItem(item.id), {
-    latest: true,
-    latestKey: 'resource-edit',
-  })
-  if (!fullItem) return
-  editingItemId.value = item.id
-  resourceForm.value = {
-    ...emptyResourceForm(),
-    ...fullItem,
-    keywords: Array.isArray(fullItem.keywords)
-      ? fullItem.keywords.join('，')
-      : fullItem.keywords && typeof fullItem.keywords === 'object'
-        ? JSON.stringify(fullItem.keywords)
-        : '',
-  }
-  resourceError.value = ''
-  resourceDialogOpen.value = true
-}
-
-function closeResourceDialog() {
-  if (savingItem.value) return
-  resourceDialogOpen.value = false
-  resourceError.value = ''
-}
-
-async function saveResource() {
-  const form = resourceForm.value
-  if (!form.title.trim()) {
-    resourceError.value = '请填写资料题名'
-    return
-  }
-  savingItem.value = true
-  resourceError.value = ''
-  try {
-    let keywords = form.keywords
-      .split(/[，,、]/)
-      .map((word) => word.trim())
-      .filter(Boolean)
-    if (editingItemId.value && form.keywords.trim().startsWith('{')) {
-      try {
-        keywords = JSON.parse(form.keywords)
-      } catch {
-        resourceError.value = '结构化关键词 JSON 格式无效'
-        return
-      }
-    }
-    const payload = {
-      ...form,
-      title: form.title.trim(),
-      keywords,
-    }
-    if (editingItemId.value) {
-      await api.updateItem(editingItemId.value, payload)
-      notice.value = '资料已更新，题名、责任者或正文变化后请重建关系'
-    } else {
-      await api.createItem(payload)
-      notice.value = '资料已创建。'
-    }
-    resourceDialogOpen.value = false
-    editingItemId.value = null
-    resourceForm.value = emptyResourceForm()
-    await loadItems()
-    await loadGraphStats()
-  } catch (e) {
-    resourceError.value = extractErrorMessage(e, '保存资料失败')
-  } finally {
-    savingItem.value = false
-  }
-}
-
-function toggleSelect(id) {
-  const index = selectedIds.value.indexOf(id)
-  if (index >= 0) selectedIds.value.splice(index, 1)
-  else selectedIds.value.push(id)
-}
-
-function toggleSelectAll() {
-  selectedIds.value = pageAllSelected.value ? [] : items.value.map((item) => item.id)
-}
-
-function clearSelection() {
-  selectedIds.value = []
-}
-
-async function runBatch(itemsToRun, action) {
-  let ok = 0
-  let fail = 0
-  for (let index = 0; index < itemsToRun.length; index += 8) {
-    const chunk = itemsToRun.slice(index, index + 8)
-    const results = await Promise.allSettled(chunk.map((item) => action(item)))
-    for (const result of results) {
-      if (result.status === 'fulfilled') ok += 1
-      else fail += 1
-    }
-  }
-  return { ok, fail }
-}
-
-async function doBatchStatus(status) {
-  const targets = selectedItems.value.filter((item) =>
-    status === 'archived' ? item.status !== 'archived' : item.status === 'archived',
-  )
-  if (!targets.length) return
-  batchBusy.value = true
-  error.value = ''
-  notice.value = ''
-  try {
-    const { ok, fail } = await runBatch(targets, (item) => api.updateItemStatus(item.id, status))
-    clearSelection()
-    await loadItems()
-    await loadGraphStats()
-    notice.value = `${status === 'archived' ? '归档' : '恢复'}完成：成功 ${ok} 条${fail ? `，失败 ${fail} 条` : ''}。`
-    if (fail) error.value = '部分资料更新状态失败，请重试或检查数据。'
-  } finally {
-    batchBusy.value = false
-  }
-}
-
-async function doBatchDelete() {
-  const targets = [...selectedItems.value]
-  if (!targets.length) return
-  batchBusy.value = true
-  error.value = ''
-  notice.value = ''
-  try {
-    const { ok, fail } = await runBatch(targets, (item) => api.deleteItem(item.id))
-    clearSelection()
-    await loadItems()
-    await loadGraphStats()
-    notice.value = `删除完成：成功 ${ok} 条${fail ? `，失败 ${fail} 条` : ''}。`
-    if (fail) error.value = '部分资料删除失败，请重试或检查数据。'
-  } finally {
-    batchBusy.value = false
-  }
-}
-
-function confirmBatchArchive() {
-  const count = selectedActiveCount.value
-  if (!count) return
-  askConfirm(
-    '批量归档',
-    `确定归档所选 ${count} 条正常资料？归档后不参与公开检索、图谱与策展，正文、关系与向量保留，可随时恢复。`,
-    () => doBatchStatus('archived'),
-  )
-}
-
-function confirmBatchRestore() {
-  const count = selectedArchivedCount.value
-  if (!count) return
-  askConfirm('批量恢复', `确定恢复所选 ${count} 条归档资料？恢复后会重新出现在公开检索与图谱中。`, () =>
-    doBatchStatus('completed'),
-  )
-}
-
-function confirmBatchDelete() {
-  const count = selectedItems.value.length
-  if (!count) return
-  askConfirm(
-    '批量删除',
-    `确定永久删除所选 ${count} 条资料？其语义索引与关系数据会一并删除，不可恢复。`,
-    doBatchDelete,
-  )
-}
-
-async function extractResource(item) {
-  extractingItemId.value = item.id
-  error.value = ''
-  try {
-    const result = await api.extractItem(item.id)
-    notice.value = `「${item.title}」已生成 ${result?.triples ?? 0} 条关系`
-    await loadItems()
-    await loadGraphStats()
-  } catch (e) {
-    error.value = extractErrorMessage(e, '关系重建失败')
-  } finally {
-    extractingItemId.value = null
-  }
-}
-
-async function removeResource(item) {
-  askConfirm('删除资料', `确定删除「${item.title}」？该资料的语义索引与关系数据将一并删除`, () =>
-    doRemoveResource(item),
-  )
-}
-
-async function doRemoveResource(item) {
-  error.value = ''
-  try {
-    await api.deleteItem(item.id)
-    notice.value = '资料及其关联数据已删除。'
-    await loadItems()
-    await loadGraphStats()
-  } catch (e) {
-    error.value = extractErrorMessage(e, '删除资料失败')
-  }
-}
-
-function viewResource(item) {
-  detailItemId.value = item.id
-}
-
-function archiveResource(item) {
-  askConfirm(
-    '归档资料',
-    `确定归档「${item.title}」？归档后不会出现在公开检索、图谱与策展中，正文、关系和向量会保留，可随时恢复。`,
-    () => doSetItemStatus(item, 'archived'),
-  )
-}
-
-function restoreResource(item) {
-  askConfirm('恢复资料', `确定恢复「${item.title}」？恢复后会重新出现在公开检索与图谱中。`, () =>
-    doSetItemStatus(item, 'completed'),
-  )
-}
-
-async function doSetItemStatus(item, status) {
-  error.value = ''
-  notice.value = ''
-  try {
-    await api.updateItemStatus(item.id, status)
-    notice.value = status === 'archived' ? '资料已归档。' : '资料已恢复。'
-    await loadItems()
-    await loadGraphStats()
-  } catch (e) {
-    error.value = extractErrorMessage(e, '更新资料状态失败')
-  }
-}
-
-/** 切展区时同步 URL；深链与刷新都回到同一个展区。 */
-function syncTab(name, { dropItem = false } = {}) {
-  tab.value = name
-  if (!router || !route) return
-  const query = { ...(route.query || {}), tab: name }
-  if (dropItem) delete query.item
-  const sameTab = route?.query?.tab === name
-  const itemDropped = !dropItem || !route?.query?.item
-  if (sameTab && itemDropped) return
-  router.replace({ query })
-}
-
-/** 图谱聚焦也进 URL：刷新、分享与浏览器后退才能复原同一个实体/关键词。 */
-function syncGraphScope({ subject = '', keyword = '' } = {}) {
-  if (!router || !route) return
-  const query = { ...(route.query || {}), tab: 'graph' }
-  if (subject) query.subject = subject
-  else delete query.subject
-  if (keyword) query.keyword = keyword
-  else delete query.keyword
-  router.replace({ query })
-}
-
-function openTab(name) {
-  syncTab(name)
+/** 切到某个展区后加载它的数据；管理端的归档筛选不能泄漏到公开展柜。 */
+function enterTab(name) {
   if (name === 'items') {
-    // 管理端的归档筛选不能泄漏到公开展柜。
     itemsStatusFilter.value = 'active'
     loadItems()
   } else if (name === 'manage') {
@@ -581,114 +233,15 @@ function openTab(name) {
   else if (name === 'curation') loadExhibitions()
 }
 
-watch(
-  () => route?.query?.tab,
-  (value) => {
-    const next = String(value || 'items')
-    if (!TAB_NAMES.includes(next)) return
-    if (next === 'manage' && !auth.isAdmin) return
-    if (next === tab.value) return
-    tab.value = next
-    if (next === 'items') {
-      itemsStatusFilter.value = 'active'
-      loadItems()
-    } else if (next === 'manage') {
-      loadItems()
-    } else if (next === 'graph') loadGraph()
-    else if (next === 'curation') loadExhibitions()
-  },
-)
-
-// 浏览器前进/后退与分享链接都只改 URL，抽展必须跟着 URL 开合。
-watch(
-  () => route?.query?.item,
-  (value) => {
-    const target = Number(value)
-    const next = Number.isFinite(target) && target > 0 ? target : null
-    if (next === detailItemId.value) return
-    detailItemId.value = next
-  },
-)
-
-async function runSemantic() {
-  if (!semanticQuery.value.trim()) return
-  const data = await run(() => api.semanticSearch(semanticQuery.value.trim(), 8), {
-    latest: true,
-    latestKey: 'semantic',
-  })
-  if (data) {
-    semanticHits.value = data.items || []
-    semanticEmpty.value = semanticHits.value.length === 0
-  }
+/** 地址栏里的抽展 id 回灌到详情状态。 */
+function applyItemQuery(next) {
+  if (next === detailItemId.value) return
+  detailItemId.value = next
 }
 
-function clearSemantic() {
-  semanticQuery.value = ''
-  semanticHits.value = []
-  semanticEmpty.value = false
-}
-
-/** 向量库里的正文以 `[题名]` 开头；结果列表再重复一遍题名只是噪音。 */
-function snippetOf(hit) {
-  const text = String(hit?.snippet || '').trim()
-  const title = String(hit?.title || '').trim()
-  return title && text.startsWith(`[${title}]`) ? text.slice(title.length + 2).trim() : text
-}
-
-let graphSeq = 0
-let exhibitionsSeq = 0
-
-async function loadGraph() {
-  const ticket = ++graphSeq
-  graphLoading.value = true
-  const params = { limit: edgeLimit.value }
-  if (graphTypeFilter.value) params.collection_type = graphTypeFilter.value
-  if (predicateFilter.value) params.predicate = predicateFilter.value
-  if (keywordFilter.value.trim()) params.keyword = keywordFilter.value.trim()
-  else if (subjectFilter.value.trim()) params.subject = subjectFilter.value.trim()
-  const data = await run(() => api.getGraph(params), { latest: true, latestKey: 'graph' })
-  if (ticket !== graphSeq) return data
-  if (data) {
-    graph.value = data
-    graphFocus.value = data.focus || null
-    // 实体的自我网络用画布的「聚焦」再收一层；关键词模式不能这么做 ——
-    // 关键词只连到各资料主体，收成 1 跳会把实体之间的关系全部藏起来。
-    focusNodeId.value = ''
-    await nextTick()
-    if (data.focus?.type === 'entity' && data.focus.node_id) {
-      focusNodeId.value = data.focus.node_id
-    }
-  }
-  graphLoading.value = false
-  return data
-}
-
-/** 聚焦实体。后端会做简繁/别名解析，并把跨资料摘要一并返回。 */
-async function focusSubject(name) {
-  const value = String(name || '').trim()
-  if (!value) return
-  subjectFilter.value = value
-  keywordFilter.value = ''
-  syncGraphScope({ subject: value })
-  const data = await loadGraph()
-  if (!data) return
-  if (graphFocus.value && !graphFocus.value.matched) {
-    error.value = `没有找到「${value}」的关系或资料，请换一个实体名。`
-  } else {
-    error.value = ''
-  }
-}
-
-/** 聚焦关键词：走独立的关键词星形，不依赖实体是否存在。 */
-async function focusKeyword(keyword) {
-  const value = String(keyword || '').trim()
-  if (!value) return
-  keywordFilter.value = value
-  subjectFilter.value = ''
-  syncGraphScope({ keyword: value })
-  const data = await loadGraph()
-  if (data) error.value = ''
-}
+// 列表失败必须独立留存：图谱统计、展线等请求随后也会调用 `run`，共用一份
+// error 时后发请求会把列表错误清空，页面显示成「暂无特藏资料」。
+const pageError = computed(() => error.value || itemsError.value)
 
 /** 独立展厅没有应用侧栏，必须提供明确的返回入口。 */
 function backToLibrary() {
@@ -700,286 +253,7 @@ function goLogin() {
   if (router) router.push({ name: 'chat', query: { login: '1' } })
 }
 
-function onKeywordInput() {
-  // 关键词与实体是两种互斥的聚焦方式，后端同时收到会返回 422。
-  subjectFilter.value = ''
-}
-
-function onSubjectInput() {
-  keywordFilter.value = ''
-  suggestEntities()
-}
-
-function clearSubject() {
-  subjectFilter.value = ''
-  keywordFilter.value = ''
-  graphFocus.value = null
-  focusNodeId.value = ''
-  entitySuggestions.value = []
-  suggestionSeq += 1
-  error.value = ''
-  syncGraphScope()
-  loadGraph()
-}
-
-function suggestionsCleared() {
-  suggestionSeq += 1
-  entitySuggestions.value = []
-}
-
-/** 输入实体名时给出候选。没有它，用户只能凭记忆手打全名与简繁写法。 */
-function suggestEntities() {
-  clearTimeout(suggestionTimer)
-  const value = subjectFilter.value.trim()
-  if (!value) {
-    suggestionsCleared()
-    return
-  }
-  const ticket = ++suggestionSeq
-  suggestionTimer = setTimeout(async () => {
-    try {
-      const data = await api.getEntitySuggestions(value, 8)
-      if (ticket === suggestionSeq && Array.isArray(data)) entitySuggestions.value = data
-    } catch {
-      // 候选是辅助功能，失败不打断主流程
-    }
-  }, 220)
-}
-
-async function loadGraphStats() {
-  const data = await run(() => api.getGraphStats(), { latest: true, latestKey: 'stats' })
-  if (data) graphStats.value = data
-}
-
-async function loadExhibitions() {
-  const ticket = ++exhibitionsSeq
-  exhibitionsLoading.value = true
-  const data = await run(() => api.listExhibitions({ includeUnpublished: auth.isAdmin }), {
-    latest: true,
-    latestKey: 'exhibitions',
-  })
-  if (ticket !== exhibitionsSeq) return
-  if (Array.isArray(data)) exhibitions.value = data
-  exhibitionsLoading.value = false
-}
-
-/** 从别处跳进图谱看某个实体时，先清掉关系/类别筛选，展示它的全部关系。 */
-function clearGraphScopeFilters() {
-  predicateFilter.value = ''
-  graphTypeFilter.value = ''
-}
-
-function openExhibitionPage(exhibition) {
-  if (exhibition?.id) router.push({ name: 'exhibition', params: { id: exhibition.id } })
-}
-
-function openExhibitionEditor(exhibition) {
-  if (exhibition?.id) editingExhibitionId.value = exhibition.id
-}
-
-async function handleExhibitionSaved() {
-  notice.value = '展览已保存。'
-  await loadExhibitions()
-}
-
-async function makeExhibition() {
-  curationRunning.value = true
-  try {
-    const data = await run(() =>
-      api.createExhibition({
-        theme: curationTheme.value.trim(),
-        description: curationDescription.value.trim(),
-        collection_type: curationType.value || null,
-        stop_count: 6,
-      }),
-    )
-    if (data) {
-      notice.value = '策展草稿已生成，请审核章节、展项与来源后发布。'
-      await loadExhibitions()
-      openExhibitionPage(data)
-    }
-  } finally {
-    curationRunning.value = false
-  }
-}
-
-function exhibitionStatusLabel(value) {
-  return EXHIBITION_STATUS[value] || value || '草稿'
-}
-
-async function setExhibitionStatus(exhibition, status) {
-  if (!exhibition) return
-  const data = await run(() => api.updateExhibitionStatus(exhibition.id, status))
-  if (data) {
-    notice.value = `「${data.title}」已转为${exhibitionStatusLabel(data.status)}。`
-    await loadExhibitions()
-  }
-}
-
-async function removeExhibition(exhibition) {
-  if (!exhibition) return
-  askConfirm('删除展线', `确定删除展线「${exhibition.title}」？此操作不可撤销`, () =>
-    doRemoveExhibition(exhibition),
-  )
-}
-
-async function doRemoveExhibition(exhibition) {
-  const data = await run(() => api.deleteExhibition(exhibition.id))
-  if (data) {
-    notice.value = '展线已删除。'
-    await loadExhibitions()
-  }
-}
-
-/**
- * 建立语义索引。
- *
- * 开放数据导入只写 SQLite 行，索引必须显式触发；新条目因此可能暂时无法参与语义检索。
- */
-function reindexAll() {
-  // 全部已索引时是一次全量重建（约 25 分钟），必须先确认；只补未索引条目则直接执行。
-  if (unindexedCount.value === 0) {
-    askConfirm(
-      '重建语义索引',
-      '全部资料都已建立索引。重建会逐条重新计算嵌入，耗时较长并占用嵌入服务，继续？',
-      () => doReindex(true),
-    )
-    return
-  }
-  doReindex(false)
-}
-
-async function doReindex(force) {
-  reindexing.value = true
-  notice.value = ''
-  try {
-    // 全部条目已索引时按钮语义是“重建”，必须让后端真的重做，而不是只筛未索引行。
-    const result = await api.reindexSpecial({ force })
-    const done = result?.indexed ?? 0
-    const failed = result?.errors ?? 0
-    notice.value = `已建立语义索引 ${done} 条` + (failed ? `，失败 ${failed} 条（可重试）` : '') + '。'
-    await loadItems()
-    await loadGraphStats()
-  } catch (e) {
-    error.value = extractErrorMessage(e, '建立索引失败')
-  } finally {
-    reindexing.value = false
-  }
-}
-
-async function rebuildAll() {
-  const scope = graphTypeFilter.value || '全部活跃资料'
-  askConfirm(
-    '重建关系',
-    `将重建「${scope}」的关系。学人档案按固定规则重建，其余资料将重新生成关系；` +
-      '归档资料不会处理。该操作可能耗时并产生调用费用，继续？',
-    doRebuildAll,
-  )
-}
-
-async function doRebuildAll() {
-  await run(() => api.rebuildGraph(graphTypeFilter.value))
-  await loadGraph()
-  await loadGraphStats()
-}
-
 // 详情与图谱联动
-
-/** 抽展与 URL 同步：链接可分享，刷新与浏览器前进后退都能回到同一条档案。 */
-function syncItemQuery(id, { push = false } = {}) {
-  if (!router || !route) return
-  const current = String(route.query?.item || '')
-  const next = id ? String(id) : ''
-  if (current === next) return
-  const query = { ...(route.query || {}) }
-  if (next) query.item = next
-  else delete query.item
-  if (push) router.push({ query })
-  else router.replace({ query })
-}
-
-/**
- * 打开条目详情。
- *
- * 学人档案走独立页面：它有论文列表、关系、同机构学人三块内容，
- * 挤在抽展的窄栏里读起来很累，而独立页面还能收藏、能分享链接。
- * 其他特藏内容量小，抽展就够了。
- */
-function openDetail(item) {
-  if (!item?.id) return
-  if (item.is_scholar) {
-    router.push({ name: 'scholar-profile', params: { id: item.id } })
-    return
-  }
-  detailItemId.value = Number(item.id)
-  syncItemQuery(item.id, { push: true })
-}
-
-/** 语义检索结果只有 id 与摘要；先取一次详情才能判断是否该进学人档案页。 */
-async function openSemanticHit(hit) {
-  const id = Number(hit?.item_id)
-  if (!Number.isFinite(id) || id <= 0) return
-  const detail = await run(() => api.getItem(id), {
-    latest: true,
-    latestKey: 'semantic-open',
-  })
-  if (detail) openDetail(detail)
-}
-
-/** 抽展内前后翻阅：替换当前历史项，不把每一篇都塞进浏览记录。 */
-function navigateDetail(item) {
-  if (!item?.id) return
-  if (item.is_scholar) {
-    router.push({ name: 'scholar-profile', params: { id: item.id } })
-    return
-  }
-  detailItemId.value = Number(item.id)
-  syncItemQuery(item.id)
-}
-
-function closeDetail() {
-  detailItemId.value = null
-  syncItemQuery(null)
-}
-
-/** 从详情抽展进入学人档案页：先关抽展再跳，离开本页时抽展自然卸载。 */
-function openScholarProfile(item) {
-  if (!item?.id) return
-  detailItemId.value = null
-  router.push({ name: 'scholar-profile', params: { id: item.id } })
-}
-
-/**
- * 学人卡片上显示结构化信息。
- *
- * `description` 本来就是结构化的（`共 184 篇论文；发表年份 2011–2020；主要单位：…`），
- * 直接截断显示会把最有用的两个数字埋在一段话里。这里只做展示解析，
- * 真值以档案页为准。
- */
-/** 列表卡片只展示标签型关键词；开放数据导入的 dict 形状交给详情页。 */
-function keywordsOf(item) {
-  if (!Array.isArray(item.keywords)) return []
-  return item.keywords.filter((word) => typeof word === 'string' && word.trim())
-}
-
-function paperCountOf(item) {
-  const matched = /共\s*(\d+)\s*篇/.exec(item.description || '')
-  return matched ? Number(matched[1]) : null
-}
-
-function yearRangeOf(item) {
-  const matched = /发表年份\s*([\d–\-—~]+)/.exec(item.description || '')
-  return matched ? matched[1] : ''
-}
-
-function orgsOf(item) {
-  const matched = /主要单位[：:]\s*([^；]+)/.exec(item.description || '')
-  if (!matched) return []
-  return matched[1]
-    .split(/[、,，]/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-}
 
 /**
  * 从详情跳到图谱并聚焦该实体。
@@ -2333,12 +1607,12 @@ select {
 
 .indexed-ok {
   font-size: var(--text-xs);
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 
 .unindexed {
   font-size: var(--text-xs);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
   align-self: center;
 }
 
@@ -2690,7 +1964,7 @@ select {
   border-radius: var(--radius-md);
   background: var(--color-error-bg);
   border: 1px solid var(--color-error);
-  color: var(--color-error);
+  color: var(--color-error-text);
   margin-bottom: var(--space-4);
 }
 
