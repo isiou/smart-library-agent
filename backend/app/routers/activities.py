@@ -15,8 +15,10 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database.models import User
 from app.database.session import async_session, get_session
 from app.schemas.activity import (
     ActivityCreate,
@@ -30,8 +32,9 @@ from app.schemas.activity import (
     SyncRequest,
     WechatStatusOut,
 )
+from app.schemas.tasks import TaskAcceptedOut
 from app.services import activity_service as svc
-from app.services import wechat
+from app.services import task_service, wechat
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, is_admin, require_admin
 from app.utils.datetimes import as_local_aware
@@ -166,28 +169,64 @@ async def delete_activity(
     return {"deleted": activity_id}
 
 
-@router.post("/import-urls", response_model=ImportUrlsOut)
+async def _run_activity_import_task(
+    task_id: str,
+    urls: list[str],
+    kind: str,
+    refine: bool,
+    refine_provider: str,
+    user_id: int | None,
+) -> dict:
+    """批量粘贴导入的后台执行：抓正文、入草稿，再按需排队 AI 整理。"""
+    async with async_session() as session:
+        # 请求 session 在响应发出后就关闭了，后台任务必须重新取用户行，
+        # 不能把请求里那个 ORM 对象带进来（属性一旦过期就 DetachedInstanceError）。
+        user = await session.get(User, user_id) if user_id else None
+        result = await svc.import_from_urls(session, urls, user=user, kind=kind)
+        task_service.update_progress(task_id, 80)
+        ids = [item["id"] for item in result["imported"]]
+        if ids and refine:
+            # AI 整理本身仍是独立后台任务（一条 8–20 秒），导入不等它。
+            await svc.schedule_refinement(ids, provider=refine_provider)
+        return result
+
+
+@router.post("/import-urls", response_model=TaskAcceptedOut, status_code=202)
 async def import_urls(
     request: Request,
     body: ImportUrlsRequest,
-    session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
     """批量粘贴公众号链接导入。
 
     不需要任何凭据 —— 这是默认的同步路径。已导入过的链接会被跳过，
-    所以重复粘贴同一批不会产生重复活动。抽不到时间/地点的会在 `needs_review` 里列出。
+    所以重复粘贴同一批不会产生重复活动。抽不到时间/地点的会在任务的
+    `needs_review` 里列出。
+
+    一批最多 20 条链接，每条都要抓正文，改由后台任务执行并立即返回 202。
     """
     if not body.urls:
         raise HTTPException(status_code=422, detail="请至少提供一个链接")
     if body.refine:
         rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
-    result = await svc.import_from_urls(session, body.urls, user=current_user, kind=body.kind)
-    # 导入是快的（只抓正文）；AI 整理慢，放后台跑，请求立刻返回。
-    ids = [item["id"] for item in result["imported"]]
-    if ids and body.refine:
-        await svc.schedule_refinement(ids, provider=body.refine_provider)
-    return ImportUrlsOut(**result)
+    # 先取出主键：请求 session 在响应后关闭，后台任务里不能再碰请求的 ORM 对象。
+    user_id = current_user.id
+    try:
+        record = task_service.start_task(
+            "导入活动链接",
+            task_service.KEY_ACTIVITY_IMPORT,
+            lambda task_id: _run_activity_import_task(
+                task_id,
+                list(body.urls),
+                body.kind,
+                body.refine,
+                body.refine_provider,
+                user_id,
+            ),
+        )
+    except task_service.TaskBusyError as exc:
+        return JSONResponse(status_code=409, content=exc.payload())
+    return task_service.accepted(record)
 
 
 @router.post("/sync-wechat", response_model=ImportUrlsOut)
@@ -217,23 +256,39 @@ async def sync_wechat(
     return ImportUrlsOut(**result)
 
 
-@router.post("/refine-batch", response_model=RefineOut)
+async def _run_activity_refine_task(task_id: str, ids: list[int], limit: int, provider: str) -> dict:
+    """批量 AI 整理；每条独立 session，一条失败不影响其余。"""
+
+    def progress(done: int, total: int, _activity_id: int) -> None:
+        task_service.update_progress(task_id, int(done * 100 / total) if total else 100)
+
+    if ids:
+        return await svc.refine_many(async_session, ids, provider=provider, progress=progress)
+    return await svc.refine_pending(async_session, limit=limit, provider=provider, progress=progress)
+
+
+@router.post("/refine-batch", response_model=TaskAcceptedOut, status_code=202)
 async def refine_batch(
     request: Request,
     body: RefineRequest,
-    session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
     """批量 AI 整理。不传 ids 时整理所有待整理的（pending / failed）。
 
     这是显式 POST：会真实调用 LLM，按条数计费，不能随页面加载自动触发。
+    一张活动 8–20 秒，批量整理往往是几分钟，所以改为后台任务并返回 202；
+    成功/失败条数与“哪些字段追溯不到出处”都在任务结果里。
     """
     rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
-    if body.ids:
-        result = await svc.refine_many(async_session, body.ids, provider=body.provider)
-    else:
-        result = await svc.refine_pending(async_session, limit=body.limit, provider=body.provider)
-    return RefineOut(**result)
+    try:
+        record = task_service.start_task(
+            "批量整理活动",
+            task_service.KEY_ACTIVITY_REFINE,
+            lambda task_id: _run_activity_refine_task(task_id, list(body.ids), body.limit, body.provider),
+        )
+    except task_service.TaskBusyError as exc:
+        return JSONResponse(status_code=409, content=exc.payload())
+    return task_service.accepted(record)
 
 
 @router.post("/{activity_id}/refine", response_model=RefineOut)

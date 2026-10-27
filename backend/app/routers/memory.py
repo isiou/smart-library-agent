@@ -15,11 +15,15 @@ from app.database.models import (
 from app.database.session import get_session
 from app.schemas.memory import (
     ProfileResponse,
+    ProfileVisibility,
+    ProfileVisibilityUpdate,
     RecommendationFeedbackRequest,
 )
+from app.services import interest_graph_service as igs
 from app.services.memory_store import reset_user_memory
 from app.services.reader_profile_service import rebuild_borrowing_tags
 from app.services.recommendation_feedback_service import record_recommendation_feedback
+from app.utils.audit import audit
 from app.utils.auth import get_current_user
 from app.utils.datetimes import as_local_iso
 
@@ -87,6 +91,34 @@ async def get_profile(
         borrowing_categories=borrowing_categories,
         recent_recommendations=recent_recommendations,
         memory_count=memory_count,
+        visibility=ProfileVisibility(
+            profile_visibility=current_user.profile_visibility or "peers",
+            show_affiliation=bool(current_user.show_affiliation),
+        ),
+    )
+
+
+@router.patch("/profile/visibility", response_model=ProfileVisibility)
+async def update_profile_visibility(
+    body: ProfileVisibilityUpdate,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """更新当前用户的资料可见性；不需要管理员。"""
+    current_user.profile_visibility = body.profile_visibility
+    current_user.show_affiliation = body.show_affiliation
+    await session.commit()
+    # 社群快照按 TTL 缓存；不失效会让设置最长 5 分钟后才生效。
+    igs.reset_cache()
+    audit(
+        "profile_visibility_update",
+        actor_id=current_user.id,
+        target=current_user.id,
+        detail=f"{body.profile_visibility}/affiliation={body.show_affiliation}",
+    )
+    return ProfileVisibility(
+        profile_visibility=current_user.profile_visibility,
+        show_affiliation=bool(current_user.show_affiliation),
     )
 
 
@@ -99,7 +131,7 @@ async def recommendation_feedback(
     """记录用户对推荐图书的反馈（感兴趣/不感兴趣）。"""
     title_clean = (body.book_title or "").strip()
     if not title_clean:
-        raise HTTPException(status_code=400, detail="book_title is required")
+        raise HTTPException(status_code=400, detail="请提供书名")
 
     matched_existing = await record_recommendation_feedback(
         session,

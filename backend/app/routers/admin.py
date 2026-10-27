@@ -8,7 +8,8 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +22,7 @@ from app.database.models import (
     Regulation,
     User,
 )
-from app.database.session import get_session
+from app.database.session import async_session, get_session
 from app.schemas.admin import (
     BookAdminListResponse,
     BookAdminResponse,
@@ -39,10 +40,13 @@ from app.schemas.admin import (
     UserCreate,
     UserUpdate,
 )
-from app.schemas.catalog import CatalogHighlightSyncResult
+from app.schemas.tasks import BackgroundTaskOut, TaskAcceptedOut
 from app.services import index_admin_service as index_admin
+from app.services import task_service
 from app.services.catalog_highlight_service import sync_all
+from app.utils.audit import audit
 from app.utils.auth import get_password_hash, require_admin
+from app.utils.pagination import page_window
 from app.utils.sql import escape_like
 
 
@@ -147,16 +151,51 @@ async def clean_orphan_vectors(
 # 热门与推荐快照
 
 
-@router.post(
-    "/catalog/highlights/refresh",
-    response_model=list[CatalogHighlightSyncResult],
-)
-async def refresh_catalog_highlights(
-    session: AsyncSession = Depends(get_session),
+async def _run_catalog_highlights_refresh(task_id: str) -> list[dict]:
+    """重新抓取热门榜与官网书单；单组失败保留旧快照，不影响其它组。"""
+    async with async_session() as session:
+        results = await sync_all(session)
+        task_service.update_progress(task_id, 90)
+        return [row.model_dump(mode="json") for row in results]
+
+
+@router.post("/catalog/highlights/refresh", response_model=TaskAcceptedOut, status_code=202)
+async def refresh_catalog_highlights(_admin=Depends(require_admin)):
+    """立即重新抓取 OPAC 热门榜与图书馆官网书单；单组失败会保留旧快照。
+
+    抓取要访问十几个外部页面，几秒到几十秒不等，改为后台任务并返回 202；
+    每组的 success / error 结果在任务结果里（`result` 是组结果数组）。
+    """
+    try:
+        record = task_service.start_task(
+            "刷新热门与书单",
+            task_service.KEY_CATALOG_HIGHLIGHTS,
+            _run_catalog_highlights_refresh,
+        )
+    except task_service.TaskBusyError as exc:
+        return JSONResponse(status_code=409, content=exc.payload())
+    return task_service.accepted(record)
+
+
+# 长任务状态
+
+
+@router.get("/tasks", response_model=list[BackgroundTaskOut])
+async def list_background_tasks(
+    active: bool = Query(default=False, description="只返回 pending / running 的任务"),
     _admin=Depends(require_admin),
 ):
-    """立即重新抓取 OPAC 热门榜与图书馆官网书单；单组失败会保留旧快照。"""
-    return await sync_all(session)
+    """最近的进程内长任务（最新在前，最多 100 条）。"""
+    return task_service.list_tasks(active_only=active)
+
+
+@router.get("/tasks/{task_id}", response_model=BackgroundTaskOut)
+async def get_background_task(task_id: str, _admin=Depends(require_admin)):
+    """轮询一个长任务的状态；结果与失败原因都在这里，而不是 202 响应体里。"""
+    task = task_service.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在或已过期")
+    return task
 
 
 # 图书管理
@@ -171,6 +210,7 @@ async def list_books(
     _admin=Depends(require_admin),
 ):
     """图书分页列表（按 id 倒序，最新在前）。需管理员；只读。"""
+    offset, limit = page_window(page, size)
     query = select(Book)
     count_query = select(func.count(Book.id))
     if q.strip():
@@ -185,7 +225,7 @@ async def list_books(
         query = query.where(condition)
         count_query = count_query.where(condition)
     total = (await session.execute(count_query)).scalar() or 0
-    result = await session.execute(query.order_by(Book.id.desc()).offset((page - 1) * size).limit(size))
+    result = await session.execute(query.order_by(Book.id.desc()).offset(offset).limit(limit))
     return BookAdminListResponse(items=list(result.scalars().all()), total=total, page=page, size=size)
 
 
@@ -218,7 +258,7 @@ async def update_book(
     result = await session.execute(select(Book).where(Book.id == book_id))
     book = result.scalar_one_or_none()
     if not book:
-        raise HTTPException(status_code=404, detail="Book not found")
+        raise HTTPException(status_code=404, detail="图书不存在")
     # exclude_none：显式传 JSON null 若被照写下去，会触发 NOT NULL 的
     # IntegrityError（500）或响应校验错误。把 null 当作「保持原值」，
     # 与 regulations.py / knowledge.py 的 `if body.x is not None` 写法一致。
@@ -242,7 +282,7 @@ async def delete_book(
     result = await session.execute(select(Book).where(Book.id == book_id))
     book = result.scalar_one_or_none()
     if not book:
-        raise HTTPException(status_code=404, detail="Book not found")
+        raise HTTPException(status_code=404, detail="图书不存在")
 
     # 这里主动拒绝，而不是让外键失败变成 500。
     borrowed = (
@@ -272,16 +312,16 @@ async def list_users(
     _admin=Depends(require_admin),
 ):
     """用户分页列表（按 id 倒序，新建用户在前）。需管理员；只读，不返回密码哈希。"""
+    offset, limit = page_window(page, size)
     total = (await session.execute(select(func.count(User.id)))).scalar() or 0
-    result = await session.execute(
-        select(User).order_by(User.id.desc()).offset((page - 1) * size).limit(size)
-    )
+    result = await session.execute(select(User).order_by(User.id.desc()).offset(offset).limit(limit))
     return UserAdminListResponse(items=list(result.scalars().all()), total=total, page=page, size=size)
 
 
 @router.post("/users", response_model=UserAdminResponse, status_code=201)
 async def create_user(
     body: UserCreate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
@@ -290,7 +330,7 @@ async def create_user(
         await session.execute(select(User).where(User.username == body.username))
     ).scalar_one_or_none()
     if existing:
-        raise HTTPException(status_code=409, detail="Username already exists")
+        raise HTTPException(status_code=409, detail="用户名已存在")
 
     user = User(
         username=body.username,
@@ -307,8 +347,9 @@ async def create_user(
     except IntegrityError as exc:
         # 并发创建时抢输了（上面的预检做不到原子）。按预期报 409，而不是 500。
         await session.rollback()
-        raise HTTPException(status_code=409, detail="Username already exists") from exc
+        raise HTTPException(status_code=409, detail="用户名已存在") from exc
     await session.refresh(user)
+    audit("admin_user_create", actor_id=_admin.id, target=user.id, request=request)
     return user
 
 
@@ -316,6 +357,7 @@ async def create_user(
 async def update_user(
     user_id: int,
     body: UserUpdate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
@@ -327,7 +369,7 @@ async def update_user(
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail="用户不存在")
     if user.role == "admin" and body.role is not None and body.role != "admin":
         admins = (
             await session.execute(select(func.count(User.id)).where(User.role == "admin"))
@@ -340,6 +382,7 @@ async def update_user(
         setattr(user, k, v)
     await session.commit()
     await session.refresh(user)
+    audit("admin_user_update", actor_id=_admin.id, target=user.id, request=request)
     return user
 
 
@@ -347,20 +390,29 @@ async def update_user(
 async def reset_user_password(
     user_id: int,
     body: ResetPasswordRequest,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
     """重置指定用户的登录密码，不存在时 404。需管理员。
 
-    副作用：覆盖 `password_hash`，该用户原密码立即失效（不校验原密码，也不
-    使已签发的 token 失效）。
+    副作用：覆盖 `password_hash` 并自增 `token_version`，该用户原密码与
+    已签发的 token 同时失效。
     """
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail="用户不存在")
     user.password_hash = await asyncio.to_thread(get_password_hash, body.new_password)
+    user.token_version = int(user.token_version or 0) + 1
     await session.commit()
+    audit(
+        "admin_password_reset",
+        actor_id=_admin.id,
+        target=user.id,
+        request=request,
+        detail=f"token_version={user.token_version}",
+    )
     return {"status": "password_reset"}
 
 
@@ -375,6 +427,7 @@ async def list_borrowing(
     _admin=Depends(require_admin),
 ):
     """借阅记录分页列表（按借出时间倒序），带书名与借阅人姓名。需管理员；只读。"""
+    offset, limit = page_window(page, size)
     total = (await session.execute(select(func.count(BorrowingRecord.id)))).scalar() or 0
     result = await session.execute(
         select(
@@ -389,8 +442,8 @@ async def list_borrowing(
         .join(Book, BorrowingRecord.book_id == Book.id)
         .join(User, BorrowingRecord.user_id == User.id)
         .order_by(BorrowingRecord.borrowed_at.desc())
-        .offset((page - 1) * size)
-        .limit(size)
+        .offset(offset)
+        .limit(limit)
     )
     rows = result.all()
     return BorrowingAdminListResponse(
@@ -427,9 +480,9 @@ async def return_book(
     result = await session.execute(select(BorrowingRecord).where(BorrowingRecord.id == record_id))
     record = result.scalar_one_or_none()
     if not record:
-        raise HTTPException(status_code=404, detail="Record not found")
+        raise HTTPException(status_code=404, detail="借阅记录不存在")
     if record.status not in {"borrowed", "overdue"}:
-        raise HTTPException(status_code=400, detail="Book is not currently borrowed")
+        raise HTTPException(status_code=400, detail="该图书当前不在借出状态")
 
     from app.utils.datetimes import now_local_naive
 

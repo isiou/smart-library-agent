@@ -130,7 +130,7 @@ class TestHighlightParsers:
 
 
 class TestHighlightSyncAndAPI:
-    def test_sync_and_public_api(self, client, monkeypatch):
+    def test_sync_and_public_api(self, client, monkeypatch, wait_for_task):
         import app.services.catalog_highlight_service as service
 
         async def fake_fetch(url: str) -> str:
@@ -152,9 +152,12 @@ class TestHighlightSyncAndAPI:
         monkeypatch.setattr(service, "_fetch", fake_fetch)
         login = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
         admin = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        # 刷新改为后台任务：202 只表示已受理，结果要按 task_id 取。
         refreshed = client.post("/api/v1/admin/catalog/highlights/refresh", headers=admin)
-        assert refreshed.status_code == 200, refreshed.text
-        results = refreshed.json()
+        assert refreshed.status_code == 202, refreshed.text
+        task = wait_for_task(client, admin, refreshed.json()["task_id"])
+        assert task["status"] == "done", task
+        results = task["result"]
         assert any(row["kind"] == "borrow" and row["status"] == "success" for row in results)
 
         response = client.get("/api/v1/catalog/highlights", params={"limit": 2})
@@ -171,8 +174,10 @@ class TestHighlightSyncAndAPI:
 
         monkeypatch.setattr(service, "_fetch", failing_fetch)
         failed = client.post("/api/v1/admin/catalog/highlights/refresh", headers=admin)
-        assert failed.status_code == 200, failed.text
-        assert all(row["status"] == "error" for row in failed.json())
+        assert failed.status_code == 202, failed.text
+        failed_task = wait_for_task(client, admin, failed.json()["task_id"])
+        assert failed_task["status"] == "done", failed_task
+        assert all(row["status"] == "error" for row in failed_task["result"])
 
         still_there = client.get("/api/v1/catalog/highlights", params={"limit": 2})
         assert still_there.status_code == 200

@@ -4,7 +4,7 @@
 借阅历史（可推出主题类目）与历史推荐关键词。本服务用现有的 `bge-m3` 嵌入把它们
 变成每人的兴趣向量 —— 不新增模型、不新增向量库、不新增依赖。
 
-数据访问是 async；`bge-m3` 嵌入本身是同步 API，已在 `asyncio.to_thread` 上执行。
+数据访问是 async；`bge-m3` 嵌入本身是同步 API，必须经 `run_rag` 的专用线程池执行。
 `build_graph` 是 O(读者数²) 的纯 Python 余弦计算，调用方必须同样下放到线程，
 不能压在事件循环上。
 
@@ -32,6 +32,7 @@ from app.database.models import (
     UserPreferenceTag,
 )
 from app.services.embedding_service import EmbeddingService
+from app.utils.executors import run_rag
 
 
 logger = logging.getLogger(__name__)
@@ -53,11 +54,18 @@ MIN_PEER_SIMILARITY = 0.6
 MAX_TERMS_PER_USER = 12
 # 兴趣画像与社群是派生数据，构建一次要嵌入全部读者（实测约 0.8 秒）。
 # 页面每次打开都会请求两次，没有快照缓存时等于把同一份嵌入算两遍。
-# 5 分钟内复用同一份快照；显式「重新聚类」与测试会强制失效。
+# 5 分钟内复用同一份快照；过期后先返回旧快照并在后台刷新，避免每 5 分钟
+# 让第一个打开页面的读者承担一次完整重算。
 SNAPSHOT_TTL_SECONDS = 300
+# 后台刷新失败后的冷却时间，避免 Ollama 挂住时每个请求都再排一次刷新。
+SNAPSHOT_RETRY_SECONDS = 30.0
 
 _snapshot_cache: dict | None = None
 _graph_cache: dict | None = None
+_snapshot_generation = 0
+_snapshot_refreshing = False
+_snapshot_refresh_failed_at = 0.0
+_refresh_task: asyncio.Task | None = None
 
 
 @dataclass
@@ -72,6 +80,8 @@ class InterestProfile:
     categories: list[str] = field(default_factory=list)
     keywords: list[str] = field(default_factory=list)
     vector: list[float] | None = None
+    profile_visibility: str = "peers"
+    show_affiliation: bool = False
 
     @property
     def display_name(self) -> str:
@@ -130,21 +140,36 @@ class Community:
     keywords: list[str]
     members: list[tuple[int, float]]  # (user_id, affinity)
 
-    def to_dict(self, profiles: dict[int, InterestProfile]) -> dict:
+    def to_dict(
+        self,
+        profiles: dict[int, InterestProfile],
+        *,
+        visible_ids: set[int] | None = None,
+        viewer_id: int | None = None,
+        include_affiliation: bool = True,
+    ) -> dict:
+        members = []
+        for uid, aff in self.members:
+            if visible_ids is not None and uid not in visible_ids:
+                continue
+            profile = profiles.get(uid)
+            show_affiliation = (
+                include_affiliation or uid == viewer_id or bool(profile and profile.show_affiliation)
+            )
+            members.append(
+                {
+                    "user_id": uid,
+                    "display_name": profile.display_name if profile else str(uid),
+                    "department": profile.department if profile and show_affiliation else None,
+                    "affinity": round(aff, 3),
+                }
+            )
         return {
             "name": self.name,
             "theme": self.theme,
             "keywords": self.keywords,
-            "member_count": len(self.members),
-            "members": [
-                {
-                    "user_id": uid,
-                    "display_name": (profiles[uid].display_name if uid in profiles else str(uid)),
-                    "department": profiles[uid].department if uid in profiles else None,
-                    "affinity": round(aff, 3),
-                }
-                for uid, aff in self.members
-            ],
+            "member_count": len(members),
+            "members": members,
         }
 
 
@@ -188,7 +213,16 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
     """
     user_rows = (
         await session.execute(
-            select(User.id, User.username, User.full_name, User.department, User.major, User.grade)
+            select(
+                User.id,
+                User.username,
+                User.full_name,
+                User.department,
+                User.major,
+                User.grade,
+                User.profile_visibility,
+                User.show_affiliation,
+            )
         )
     ).all()
     if not user_rows:
@@ -227,7 +261,16 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
                     keywords.setdefault(user_id, []).append(item.strip())
 
     profiles: list[InterestProfile] = []
-    for user_id, username, full_name, department, major, grade in user_rows:
+    for (
+        user_id,
+        username,
+        full_name,
+        department,
+        major,
+        grade,
+        profile_visibility,
+        show_affiliation,
+    ) in user_rows:
         user_tags = sorted(tags.get(user_id, []), key=lambda kv: kv[1], reverse=True)
         user_cats = [c for c, _ in categories.get(user_id, Counter()).most_common(6)]
         # 关键词去重，并保持首次出现的顺序。
@@ -249,6 +292,8 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
                 tags=[t for t, _ in user_tags[:8]],
                 categories=user_cats,
                 keywords=user_kw[:8],
+                profile_visibility=profile_visibility or "peers",
+                show_affiliation=bool(show_affiliation),
             )
         )
 
@@ -262,7 +307,7 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
             def _embed() -> list[list[float]]:
                 return embedder.embed_batch([t if t else "空" for t in texts])
 
-            vectors = await asyncio.to_thread(_embed)
+            vectors = await run_rag(_embed)
             for profile, vector in zip(profiles, vectors, strict=False):
                 profile.vector = vector
         except Exception as exc:  # 嵌入后端不可用：降级为兴趣词重合度
@@ -293,11 +338,13 @@ def match_peers(
     others: list[InterestProfile],
     *,
     limit: int = 5,
+    include_private: bool = False,
 ) -> list[dict]:
     """学习伙伴撮合：返回与 `me` 最相似的读者，并给出理由。
 
     没有兴趣证据的读者不参与撮合：空画像的嵌入向量来自空文本，和其它读者的
     余弦相似度仍可能很高，直接用会给出「无共同标签却 74% 相似」的假推荐。
+    `private` 用户默认不参与他人撮合；管理员可用 `include_private=True` 审查全量。
     """
     if not me.terms:
         return []
@@ -305,6 +352,8 @@ def match_peers(
     for other in others:
         if other.user_id == me.user_id or not other.terms:
             # 空画像的向量来自空文本，余弦仍可能很高；没有兴趣词就不参与撮合。
+            continue
+        if other.profile_visibility == "private" and not include_private:
             continue
         score = similarity(me, other)
         if score > 0:
@@ -314,12 +363,13 @@ def match_peers(
     out: list[dict] = []
     for score, other in scored[:limit]:
         shared = [t for t in other.terms if t in set(me.terms)]
+        show_affiliation = include_private or other.show_affiliation
         out.append(
             {
                 "user_id": other.user_id,
                 "display_name": other.display_name,
-                "department": other.department,
-                "major": other.major,
+                "department": other.department if show_affiliation else None,
+                "major": other.major if show_affiliation else None,
                 "similarity": round(score, 3),
                 "shared_interests": shared[:6],
             }
@@ -484,9 +534,66 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
 
 def reset_cache() -> None:
     """清空画像快照与图谱缓存。显式重新聚类和测试隔离使用。"""
-    global _snapshot_cache, _graph_cache
+    global _snapshot_cache, _graph_cache, _snapshot_generation
+    global _snapshot_refreshing, _snapshot_refresh_failed_at, _refresh_task
+    _snapshot_generation += 1
+    if _refresh_task is not None and not _refresh_task.done():
+        _refresh_task.cancel()
+    _refresh_task = None
+    _snapshot_refreshing = False
+    _snapshot_refresh_failed_at = 0.0
     _snapshot_cache = None
     _graph_cache = None
+
+
+async def _refresh_snapshot(version: int) -> None:
+    """后台重建快照；版本变了就丢弃结果，避免覆盖刚完成的强制重算。"""
+    global _snapshot_cache, _snapshot_refreshing, _snapshot_refresh_failed_at
+    try:
+        # 不能复用请求的 session：请求结束后它会被关闭。
+        from app.database.session import async_session
+
+        async with async_session() as session:
+            profiles = await build_profiles(session)
+            communities = build_communities(profiles)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        _snapshot_refresh_failed_at = time.monotonic()
+        logger.warning("Interest snapshot refresh failed; keeping stale snapshot: %s", exc)
+    else:
+        if version == _snapshot_generation:
+            _snapshot_cache = {
+                "loaded_at": time.monotonic(),
+                "profiles": profiles,
+                "communities": communities,
+            }
+            _snapshot_refresh_failed_at = 0.0
+    finally:
+        _snapshot_refreshing = False
+
+
+def _clear_refresh_task(task: asyncio.Task) -> None:
+    global _refresh_task
+    if _refresh_task is task:
+        _refresh_task = None
+
+
+def _schedule_snapshot_refresh() -> None:
+    """过期后启动一次后台刷新；不阻塞当前请求。"""
+    global _snapshot_refreshing, _refresh_task
+    if _snapshot_refreshing:
+        return
+    if time.monotonic() - _snapshot_refresh_failed_at < SNAPSHOT_RETRY_SECONDS:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _snapshot_refreshing = True
+    task = loop.create_task(_refresh_snapshot(_snapshot_generation))
+    _refresh_task = task
+    task.add_done_callback(_clear_refresh_task)
 
 
 async def load_snapshot(
@@ -494,16 +601,29 @@ async def load_snapshot(
 ) -> tuple[list[InterestProfile], list[Community]]:
     """带 TTL 的画像与社群快照。
 
-    无锁：冷缓存下两个并发请求最多各算一次，结果一致；加锁会让原语绑定到
-    首个使用它的事件循环，而测试与脚本会在不同 loop 里调用，反而引入 RuntimeError。
+    缓存已过期时先返回旧快照并触发后台刷新；没有缓存或显式 force 时才在
+    当前请求里同步构建。无锁：冷缓存下两个并发请求最多各算一次，结果一致；
+    加锁会让原语绑定到首个使用它的事件循环，而测试与脚本会在不同 loop 里
+    调用，反而引入 RuntimeError。
     """
-    global _snapshot_cache
-    if (
-        not force
-        and _snapshot_cache is not None
-        and time.monotonic() - _snapshot_cache["loaded_at"] < SNAPSHOT_TTL_SECONDS
-    ):
+    global _snapshot_cache, _snapshot_generation
+
+    now = time.monotonic()
+    if not force and _snapshot_cache is not None:
+        age = now - _snapshot_cache["loaded_at"]
+        if age < SNAPSHOT_TTL_SECONDS:
+            return _snapshot_cache["profiles"], _snapshot_cache["communities"]
+        _schedule_snapshot_refresh()
         return _snapshot_cache["profiles"], _snapshot_cache["communities"]
+
+    if force:
+        # 让正在进行的后台刷新结果失效，避免它稍后覆盖这次强制重算。
+        _snapshot_generation += 1
+        if _refresh_task is not None and not _refresh_task.done():
+            _refresh_task.cancel()
+    else:
+        _snapshot_generation += 1
+
     profiles = await build_profiles(session)
     communities = build_communities(profiles)
     _snapshot_cache = {

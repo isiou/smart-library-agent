@@ -267,10 +267,13 @@ class TestReindexEndpoint:
         )
         assert resp.status_code == 403
 
-    def test_admin_gets_stats(self, client, login_headers, graph_corpus):
-        resp = client.post("/api/v1/special-collections/reindex?limit=1", headers=login_headers(client))
-        assert resp.status_code == 200
-        body = resp.json()
+    def test_admin_gets_stats(self, client, login_headers, graph_corpus, wait_for_task):
+        headers = login_headers(client)
+        resp = client.post("/api/v1/special-collections/reindex?limit=1", headers=headers)
+        assert resp.status_code == 202
+        task = wait_for_task(client, headers, resp.json()["task_id"])
+        assert task["status"] == "done", task
+        body = task["result"]
         assert set(body) >= {"total", "indexed", "skipped", "errors", "vectors"}
         assert body["total"] <= 1
         # 三个分项必须闭合，否则管理员按这个数字判断"还差多少条未索引"就是错的

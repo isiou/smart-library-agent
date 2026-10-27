@@ -276,7 +276,9 @@ class TestWechatDegradation:
 
 
 class TestWechatUrlImport:
-    def test_duplicate_urls_are_fetched_and_inserted_once(self, client, admin, cleanup, monkeypatch):
+    def test_duplicate_urls_are_fetched_and_inserted_once(
+        self, client, admin, cleanup, monkeypatch, wait_for_task
+    ):
         """同一次请求里的重复 URL 只抓一次、只入库一条。
 
         这个用例必须自己先按 URL 清场，不依赖 `cleanup` fixture 的事后删除：
@@ -323,8 +325,10 @@ class TestWechatUrlImport:
             json={"urls": [url, url], "refine": False},
             headers=admin,
         )
-        assert response.status_code == 200, response.text
-        body = response.json()
+        assert response.status_code == 202, response.text
+        task = wait_for_task(client, admin, response.json()["task_id"])
+        assert task["status"] == "done", task
+        body = task["result"]
 
         # 清理登记放在断言之前：断言失败时也要把插进去的行删掉，
         # 否则这次的残留会让下一次运行继续失败。
@@ -335,15 +339,17 @@ class TestWechatUrlImport:
         assert len(body["imported"]) == 1
         assert body["total"] == 1
 
-    def test_import_urls_survives_a_bad_link(self, client, admin):
+    def test_import_urls_survives_a_bad_link(self, client, admin, wait_for_task):
         """坏链接要被记进 failed，而不是让整个请求 500。"""
         resp = client.post(
             "/api/v1/activities/import-urls",
             json={"urls": ["https://example.com/definitely-not-wechat"]},
             headers=admin,
         )
-        assert resp.status_code == 200
-        body = resp.json()
+        assert resp.status_code == 202, resp.text
+        task = wait_for_task(client, admin, resp.json()["task_id"])
+        assert task["status"] == "done", task
+        body = task["result"]
         assert body["imported"] == []
         assert len(body["failed"]) == 1
         assert body["failed"][0]["url"]

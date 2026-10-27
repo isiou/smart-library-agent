@@ -107,19 +107,25 @@ def fake_curation(monkeypatch, graph_corpus):
     return item_id
 
 
+def _create_exhibition(client, headers, wait_for_task, **payload) -> dict:
+    """策展生成是后台任务：POST 返回 202，展线详情在任务结果里。"""
+    response = client.post("/api/v1/special-collections/exhibitions", json=payload, headers=headers)
+    assert response.status_code == 202, response.text
+    task = wait_for_task(client, headers, response.json()["task_id"])
+    assert task["status"] == "done", task
+    return task["result"]
+
+
 class TestCurationCrud:
-    def test_admin_creates_a_draft(self, client, login_headers, fake_curation):
-        resp = client.post(
-            "/api/v1/special-collections/exhibitions",
-            json={
-                "theme": "红树林修复",
-                "description": "从卢昌义教授讲到嘉庚学院的海洋生态",
-                "stop_count": 3,
-            },
-            headers=login_headers(client, "admin"),
+    def test_admin_creates_a_draft(self, client, login_headers, fake_curation, wait_for_task):
+        body = _create_exhibition(
+            client,
+            login_headers(client, "admin"),
+            wait_for_task,
+            theme="红树林修复",
+            description="从卢昌义教授讲到嘉庚学院的海洋生态",
+            stop_count=3,
         )
-        assert resp.status_code == 200
-        body = resp.json()
         assert body["status"] == "draft"
         assert body["subtitle"] == "从一株红树读到一片海岸"
         assert body["period"] == "2011–2025"
@@ -127,13 +133,13 @@ class TestCurationCrud:
         assert body["sections"] and body["tags"] and body["graph_nodes"]
         assert body["layout"]["style"] == "时间线"
 
-    def test_draft_is_hidden_from_public_until_published(self, client, login_headers, fake_curation):
+    def test_draft_is_hidden_from_public_until_published(
+        self, client, login_headers, fake_curation, wait_for_task
+    ):
         admin_headers = login_headers(client, "admin")
-        created = client.post(
-            "/api/v1/special-collections/exhibitions",
-            json={"theme": "红树林修复", "description": "面向新生"},
-            headers=admin_headers,
-        ).json()
+        created = _create_exhibition(
+            client, admin_headers, wait_for_task, theme="红树林修复", description="面向新生"
+        )
         public_list = client.get("/api/v1/special-collections/exhibitions").json()
         assert all(row["id"] != created["id"] for row in public_list)
         assert client.get(f"/api/v1/special-collections/exhibitions/{created['id']}").status_code == 404
@@ -149,13 +155,11 @@ class TestCurationCrud:
         assert any(row["id"] == created["id"] for row in public_list)
         assert client.get(f"/api/v1/special-collections/exhibitions/{created['id']}").status_code == 200
 
-    def test_update_and_delete(self, client, login_headers, fake_curation):
+    def test_update_and_delete(self, client, login_headers, fake_curation, wait_for_task):
         admin_headers = login_headers(client, "admin")
-        created = client.post(
-            "/api/v1/special-collections/exhibitions",
-            json={"theme": "红树林修复", "description": "更新测试"},
-            headers=admin_headers,
-        ).json()
+        created = _create_exhibition(
+            client, admin_headers, wait_for_task, theme="红树林修复", description="更新测试"
+        )
         updated = client.put(
             f"/api/v1/special-collections/exhibitions/{created['id']}",
             json={"title": "更新后的展线", "tags": ["新标签"]},
@@ -172,13 +176,11 @@ class TestCurationCrud:
         assert deleted.status_code == 200
         assert client.get(f"/api/v1/special-collections/exhibitions/{created['id']}").status_code == 404
 
-    def test_published_line_cannot_be_emptied_by_put(self, client, login_headers, fake_curation):
+    def test_published_line_cannot_be_emptied_by_put(
+        self, client, login_headers, fake_curation, wait_for_task
+    ):
         admin_headers = login_headers(client, "admin")
-        created = client.post(
-            "/api/v1/special-collections/exhibitions",
-            json={"theme": "红树林修复"},
-            headers=admin_headers,
-        ).json()
+        created = _create_exhibition(client, admin_headers, wait_for_task, theme="红树林修复")
         published = client.patch(
             f"/api/v1/special-collections/exhibitions/{created['id']}/status",
             json={"status": "published"},
@@ -198,7 +200,7 @@ class TestCurationCrud:
             headers=admin_headers,
         )
 
-    def test_guest_and_non_admin_are_rejected(self, client, login_headers, fake_curation):
+    def test_guest_and_non_admin_are_rejected(self, client, login_headers, fake_curation, wait_for_task):
         assert (
             client.post(
                 "/api/v1/special-collections/exhibitions",
@@ -216,11 +218,7 @@ class TestCurationCrud:
             == 403
         )
         # 已存在展线的管理操作也必须拒绝，不能只守 POST。
-        created = client.post(
-            "/api/v1/special-collections/exhibitions",
-            json={"theme": "权限测试"},
-            headers=login_headers(client, "admin"),
-        ).json()
+        created = _create_exhibition(client, login_headers(client, "admin"), wait_for_task, theme="权限测试")
         assert (
             client.put(
                 f"/api/v1/special-collections/exhibitions/{created['id']}",
