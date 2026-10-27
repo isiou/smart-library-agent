@@ -77,10 +77,15 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 | 开放数据文件路径     | `app/lib_data.py` 的 `DATASETS`                                             | 目录一改名就有一半代码读不到数据，而且不报错                                                             |
 | 图书数据源分发       | `app/tools/common.py`（`BOOK_DATA_SOURCE`）                                 | `db` 模式下忽略编号参数、退回模糊匹配                                                                    |
 | 结构化书目卡片       | `app/utils/context.py` 的 `CardCollector`（推荐/检索/架位工具经 `publish_books_card()` 发布） | 卡片到不了 SSE 与数据库，刷新后只剩文字；让模型填写卡片字段会显示未经核对的馆藏数据 |
-| 向量库访问           | `RAGService`：多集合检索走 `retrieve_multi()`，单集合走 `query_collection()`（距离→相似度换算也在里面）。ChromaDB 是同步 API，必须经 `asyncio.to_thread` | 阻塞事件循环；直接访问 collection 会把 L2 距离当余弦，界面上显示负数“相似度” |
+| 向量库访问           | `RAGService`：多集合检索走 `retrieve_multi()`，单集合走 `query_collection()`（距离→相似度换算也在里面）。ChromaDB 是同步 API，读路径必须经 `run_rag` | 阻塞事件循环；直接访问 collection 会把 L2 距离当余弦，界面上显示负数“相似度” |
 | 管理员判断           | 要求登录且必须是管理员走依赖 `require_admin`；“同一端点对管理员多给些数据”走 `app/utils/auth.py::is_admin()` | 各端点自行实现 `getattr(user, "role", "")`，改角色模型时只有一半跟着改 |
 | 同步配置与运行记录   | `app/services/sync_admin_service.py`（数据库覆盖环境变量、运行记录、触发与仪表盘聚合）                                                       | 各循环各写一份开关与间隔，面板改了不生效；手动触发与定时任务各记一套状态                     |
 | 前端异步加载包装     | `frontend/src/composables/useAsyncGuard.js`（`run(fn, { latest })`）                                                                                       | 各页各写一份 `guard()`；只有并发取不同数据时能省 `latest`，否则慢响应会覆盖新结果 |
+| 令牌失效             | `User.token_version` + `app/utils/auth.py::_load_user_from_token()`                                                             | 改密/管理员重置后旧 JWT 仍可用；JWT 缺少 `ver` 时按 0 处理以兼容存量 token |
+| 资料可见性           | `User.profile_visibility` / `show_affiliation` + `interest_graph_service.match_peers()` / `Community.to_dict()` | private 用户出现在他人撮合或社群，院系/专业默认泄露 |
+| 馆藏关键词检索       | `app/services/book_search_service.py::search_page()`                                                      | 回退到 title 索引逐行回表（45 万册约 1.5 秒）；2 字中文查询走错路径 |
+| 长任务               | `app/services/task_service.py::start_task()`                                                              | 同一任务重复触发、进程重启永远 running、前端无法查询状态 |
+| 分页                 | `app/utils/pagination.py::page_window()`                                                                  | 各端点 offset 口径漂移 |
 
 **`sqlite_file_path()` 读的是 import 时固化的 `DATABASE_URL`。** 不要在调用期重新读
 环境变量去“复核”它 —— 两者不一致时，自检会去核对另一个库然后照样报达标。
@@ -117,6 +122,15 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   环境探测、API 调用、SQLite 连接。**不要在每个脚本里各写一份。**
   `app.config` 在 support 里是**惰性导入**的 —— `start.py` 要在还没有虚拟环境时就能跑，
   模块级导入会在第一步就 `ModuleNotFoundError`。
+- **馆藏检索是两条路径**：`book_search_service.search_page()` 对 ≥3 字查询走 FTS5
+  trigram，对 <3 字（如「三体」）走 `NOT INDEXED` 单次窗口查询。前者约 11 ms，
+  后者中位数约 180 ms；两条路径都必须保持跨 5 字段 OR 与 `ORDER BY title`。
+  FTS 未就绪或查询失败时自动回退，不能让搜索报错。
+- **长耗时操作走任务注册表**：`task_service.start_task()` 同一 key 单飞（重复触发 409），
+  不同 key 可并行；状态落 `data/background_tasks.json`，进程重启把 running/pending
+  标为 interrupted。新增长任务时不要再在请求线程里同步跑。
+- **后台会话独立**：任务内使用新的 `async_session()`，不复用请求 session；结果必须
+  可 JSON 序列化。前端通过 `useBackgroundTask` 轮询，不在按钮回调里等待最终结果。
 
 ### 在线数据总开关（`ONLINE_DATA_MODE`）
 
@@ -172,6 +186,16 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   “同一端点对管理员多给一些数据”的判断统一走 `is_admin()`（见 §1）。
   `require_admin` 检查 `user.role == "admin"`；`ALLOWED_ROLES` 还包含
   `teacher`（教师是生命周期阶段之一，必须可分配）。
+- **令牌版本**：JWT 带 `ver`；`_load_user_from_token()` 校验 `User.token_version`，
+  改密/管理员重置时自增，旧 token 立即 401。普通登出只清前端，不自增。
+  存量 token 没有 `ver` 时按 0 处理。
+- **演示安全边界**：默认口令、无 TLS 仅限本机/内网；非 loopback 绑定必须
+  `ALLOW_INSECURE_DEPLOYMENT=true`。API 文档由 `ENABLE_API_DOCS` 控制，默认关闭。
+- **审计与健康检查**：登录、管理员重置密码/用户增删改等写操作走 `app/utils/audit.py`；
+  不记正文、密码、token 或 query string。`/health`、`/health/live` 是轻量存活，
+  `/health/ready` 逐项检查 DB/Chroma/嵌入与外部依赖；核心失败 503，外部失败 degraded。
+- **管理员工具**：`collection_insights` / `space_utilization` 在角色显式为非 admin 时
+  返回固定提示；role 为 None（脚本/测试直接调用）保持可用。
 - **GET 不写库。** 一次全量重算属于破坏性操作，必须由显式 POST 或按钮触发。
   需要“立刻拿到新数字”时，GET 上的 `refresh=true` 只做**不落库**的重算；
   真正写库走 `POST /space/refresh`、`POST /insights/collection/refresh`。
@@ -259,6 +283,12 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 - **对话页是两栏**（`ChatView.vue`）：左侧会话历史 240px（可收起，窄屏变覆盖式抽屉），
   右侧对话区。历史**常驻**而不是抽屉 —— 切换会话是这一页最高频的动作之一。
   侧栏收起后页头会多出一个“新对话”图标，不必展开侧栏也能开新对话。
+- **长会话右侧有对话目录**（`MessageList.vue`）：只列用户提问，当前消息随滚动高亮，
+  点击跳转到对应消息；目标不在当前 50 条渲染窗口时先扩大 `visibleCount` 再滚动。
+  默认只显示横线标记，悬停/聚焦后向左展开为目录卡；目录内部滚动条与消息列表滚动条都隐藏，只保留滚轮/触控滚动；1100px 以下整条目录隐藏。锚点用 `data-message-anchor`（用户消息的
+  `id` 或 `clientId`），不要在助手气泡上也打锚点，否则高亮会落在错误的提问上。
+  滚动到底部时必须强制高亮最后一条用户提问 —— 长回答会把最后那条提问推到视口上方，
+  只按“已滚过阈值”判断会错误地停在倒数第二条（回归绊线）。
 - **侧边导航的顺序与分段属于产品动线，需满足以下约束。** `SideBar.vue` 的 `NAV_GROUPS`
   分四段（基础服务 / 特色服务 / 个人数据 / 管理），三条硬约束：
   1. **管理项一律置底** —— 管理项插在中间时，管理员登录会把读者侧各项的次序顶开，
@@ -294,11 +324,17 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   仅依赖边框与背景区分，在连续回答中会显得突兀。统一使用 `--color-bg-subtle` 软底。
 - **书目卡片只渲染后端 `cards` 字段，不在前端解析正文。** 后端在收口时按正文
   `《…》` 引用顺序把推荐候选前置（只改顺序，字段仍来自工具）；`BookResultCards.vue`
-  按 `mode` 显示“候选书目 / 检索结果 / 馆藏位置”，推荐与检索用两列书架、默认展示
-  6 本，其余按需展开；状态复用全局 `.badge` 样式。推荐反馈按钮内嵌在每条书目里
-  （桌面端悬停/键盘聚焦出现，触屏常显），流式未结束时禁用；检索结果与馆藏位置
-  不显示反馈。旧消息没有 `cards` 才退回 `ChatBubble.vue` 的正文书名解析；新增卡片
-  来源时必须同时落库、发帧并在历史回放暴露。
+  按 `mode` 显示“候选书目 / 检索结果 / 馆藏位置”，推荐与检索用横向书架、一屏
+  2 本，支持左右拖动/滑动浏览，标题右侧另保留左右箭头点击翻页；馆藏位置保留单列。卡片内部固定书名两行、
+  作者、出版社、横线、索书号各行，保证横向卡片的字段与横线对齐；状态复用全局
+  `.badge` 样式。推荐反馈固定在每条书目底部的操作行（桌面与触屏一致），流式未结束时禁用；
+  检索结果与馆藏位置不显示反馈。旧消息没有 `cards` 才退回 `ChatBubble.vue` 的正文书名解析；
+  新增卡片来源时必须同时落库、发帧并在历史回放暴露。
+- **在线书目卡片的馆藏状态按需查询。** OPAC 检索列表不返回复本；`BookResultCards.vue`
+  对可见的 `source=opac` 条目按 `marc_no` 请求 `/api/v1/catalog/books/{marc_no}/holdings`，
+  显示“馆藏 N / 无馆藏 / 馆藏未知”。横向书架只预取首屏两张，其余在滚动到附近时再查；
+  不要为了卡片在 `search_books`/`recommend_books` 工具里逐条抓取馆藏：那会把一次检索
+  变成 N 次外部请求，并拖慢整轮对话。
 - **书目卡片条目是内部详情链接。** 标题/元信息区用真实 `<a>` 指向
   `/books/detail/:id?source=opac|db&from=chat`；普通左键走 `router.push`，
   Ctrl/Cmd/中键保留新标签页。反馈按钮在链接外，不能包进链接。详情页的返回走
@@ -356,6 +392,15 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 ---
 
 ## 5. 功能与数据来源
+
+### 读者资料可见性
+
+- `User.profile_visibility` 取 `public / peers / private`，默认 `peers`；
+  `show_affiliation` 默认 false。`peers` 只出现在撮合结果，`public` 才进入读者列表，
+  `private` 仅自己与管理员可见。院系/专业只有在用户显式开启后才返回。
+- 修改入口是 `PATCH /api/v1/memory/profile/visibility`；提交后调用
+  `interest_graph_service.reset_cache()`，否则 5 分钟快照会让设置延迟生效。
+- 非管理员的社群成员列表与人数也按可见性过滤；管理员视图保留全量用于管理。
 
 ### Tier 1
 
@@ -507,6 +552,8 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   否则面板会永远显示运行中并挡住下一次触发。
 - **面板只允许编辑三个定时任务**：最新消息、热门榜/书单、官网内容。
   公众号 Provider 与凭据仍由环境变量控制，面板只展示状态与触发，不存储密钥；
+  未启用时接入渠道卡片只显示“请联系后端管理员启用”，不把 `WECHAT_*` 变量名
+  暴露到管理界面（技术配置说明留在部署文档）。
   面板触发只拉取草稿（每次最多 10 篇）且不做 AI 整理，完整参数仍在活动中心。
 - **同步管理是独立页面 `/admin/sync`**，侧栏管理段排在“管理仪表盘”上方，图标 `refresh-cw`。
   图表复用 `SpaceChart`（ECharts 按需加载），运行记录必须支持按任务筛选，
@@ -695,6 +742,10 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   整个集合变成不可读。未分块 + 正文截断后约 8 条/秒。
   **按钮文案是“重建”时必须传 `force: true`**：后端默认只处理未索引条目；失败统计字段是
   `errors`，不是 `failed`。未传 force 时任务会执行空索引流程，并被页面的“已建立索引 0 条”掩盖。
+  **特藏手工重建默认只处理活跃条目**（`reindex_items(include_archived=False)`）：
+  归档向量继续保留供回滚，占全部 10,497 条中的 10,287 条；把它们一起重嵌会让一次
+  按钮操作从几十秒变成约 25 分钟。只有“重建全部”先清空集合时才传
+  `include_archived=True` 把归档向量补回。
 - **后端具备能力不代表用户可达。** 新增端点时必须确认前端存在调用点；若某状态始终不变，
   应先检查是否存在调用方。
 
@@ -952,6 +1003,14 @@ cd backend
 
 ### 7.2 模型与下载
 
+- **`chromadb` 与 `langchain_ollama` 必须惰性导入。** `app/database/chroma.py` 与
+  `app/services/embedding_service.py` 在首次调用时才 import；`import app.main` 的
+  干净进程应在约 2.1 秒量级，且 `sys.modules` 中不含 `chromadb` / `langchain_ollama`。
+  `tests/test_import_light.py` 锁住这一点。
+- **`app/utils/chunker.py` 必须惰性导入 `langchain_text_splitters`。**
+  该包的顶层 `__init__` 会导入 `sentence_transformers`，后者再拉起 torch；
+  `import app.main` 实测因此多付约 5 秒，而切分只在索引/PDF 导入时发生。
+  回归检查：干净进程 `import app.main` 应在约 2.1 秒量级，而不是 7 秒以上。
 - **`HF_HOME` 必须在 `app/config.py` 里设置，不能更晚。**
   `huggingface_hub` 在**自身 import 时**读取 `HF_HOME` 并固化为
   `constants.HF_HUB_CACHE`，之后再设环境变量**完全无效**。若设置在
@@ -986,6 +1045,18 @@ cd backend
   实测 8 候选约 0.10 秒、20 候选约 0.10 秒，加载后显存约 2.1GB。不要把 CPU 数值
   当成 GPU 数值，也不要承诺固定加速比；以日志里的实际设备和本机实测为准。
   文档中曾出现“约 1.6 秒/候选”，该数值误差约一个数量级。
+- **嵌入模型必须预热并设置 Ollama `keep_alive`。** `EmbeddingService` 读取
+  `EMBEDDING_KEEP_ALIVE_SECONDS`（默认 1800，-1 永久，0 用 Ollama 默认），启动后
+  在后台线程做一次空嵌入。Ollama 空闲 5 分钟卸载 bge-m3 后，下一次语义检索实测
+  从约 0.07 秒变成约 2 秒；`/special-collections/semantic` 与对话 RAG 都受影响。
+  预热失败只记日志，不能让离线部署启动失败。
+- **RAG 必须走 `app/utils/executors.py::run_rag` 的专用有界线程池。** 默认执行器
+  同时承载 PDF 解析与 bcrypt；一次挂起的 Ollama 嵌入（超时 120 秒）会占住线程，
+  把登录与上传一起拖住。`search_knowledge_base`、特藏检索、语义检索与策展候选
+  统一走 `run_rag`，不要退回 `asyncio.to_thread`（索引重建的写入路径除外）。
+- **查询嵌入允许一次短重试。** Ollama 重启时的 502 是瞬时错误；`RAGService._embed_query`
+  重试一次（200ms 间隔），知识库工具再把最终失败转成可读提示，避免一次 502 让整轮
+  对话变成错误。
 - **DeepSeek 思考模式**默认关闭。DeepSeek 默认开启思考，而带 `tools` 的请求要求每轮
   都回传 `reasoning_content`，否则返回 **HTTP 400**；思考开启时 `temperature` 被忽略。
   **已验证**（2026-10）：`ChatDeepSeek` 自己实现了这个契约，对话页的“深度思考”开关
@@ -1004,13 +1075,23 @@ cd backend
   “深度思考”开着却什么都不显示。**两个方向都不报错。**
   与回答文本不同，思考**不进缓冲区、立即下发**：它本来就要实时看到，而且中间工具轮次的
   思考同样属于这一次回答的思考过程（回答文本只保留最终轮次）。
+- **最终回答必须真正流式。** 每个 model run 单独维护缓冲：首个正文分片后短暂
+  门控（约 150ms）再下发；出现 `tool_call_chunks` / `invalid_tool_calls` 时把该
+  run 标记为工具轮并丢弃正文。放行后才发现工具调用时，发 `token_reset` 让路由与
+  前端截断已显示前缀；最终 `full_response` 只由没有工具调用的 run 贡献。
+  **不得退回“整段回答缓存到 on_chat_model_end 再下发”** —— 那会把首字延迟变成
+  整段生成时间，断连时也会丢掉已生成内容。`tests/test_chat_streaming.py` 锁住
+  首 token 早于 end、工具轮前缀撤回、end-only 回答与路由转发。
+- **思考时长按每个 model run 的思考段分别计时。** 不能从本轮首个思考分片一直算到
+  最终模型结束：那会把工具执行与最终回答生成时间一起算进去。`reasoning_done`
+  事件在思考段结束（首个回答 token 或工具信号）时给出累计秒数；断连时的兜底也
+  使用它。`tests/test_chat_streaming.py` 覆盖“思考 0.6 秒、回答生成 1.2 秒”的用例。
 - **思考过程与交错顺序都要落库。** `chat_messages.reasoning` + `reasoning_seconds` +
   `process_steps`（同样走 `_run_migrations`）。`process_steps` 是
   `[{type:"reasoning", text}, {type:"tool", call:{tool, status, summary}}]`，按 SSE
   到达顺序生成。只存聚合后的 `reasoning` 与 `tool_steps` 会丢失工具在思考中的位置，
-  刷新后所有工具都会排到末尾。`reasoning_seconds` 由**服务端**计时（首个思考分片 →
-  首个回答 token）并随 `done` 帧回传 —— 前端按帧计时会受网络抖动影响，而刷新后显示
-  的是落库的值。
+  刷新后所有工具都会排到末尾。`reasoning_seconds` 由**服务端**按思考段累计，
+  随 `done` 帧回传 —— 前端按帧计时会受网络抖动影响，而刷新后显示的是落库的值。
 - **思考与工具统一成一条“过程”时间线（`ChatProcess.vue`），默认收起。** 流式与历史回放
   共用同一组件，`steps` 由 `ChatBubble` 归一化成 `[{type:'reasoning',text}]` /
   `[{type:'tool',call}]`：
@@ -1104,9 +1185,15 @@ cd backend
   拆成多行并丢失分隔符，产生非法 JS。**处理器中只写单个方法调用。**
 - **RAG 引用（`sources` 事件）**：`search_knowledge_base` 把引用元数据发布到
   `app/utils/context.py` 里请求级的 `SourcesCollector` —— 工具只能向模型返回字符串，
-  没有别的通道把结构化引用交回 HTTP 处理器。chat 路由在流结束、`done` **之前**
-  发出 SSE `sources` 帧，因为前端在 `onDone` 里把引用附加到它构建的助手消息上。
-  **失败路径也必须发 `sources`**，否则“检索成功但回答失败”时引用被丢弃。
+  没有别的通道把结构化引用交回 HTTP 处理器。chat 路由在每次 `tool_result` 后、来源
+  数量变化时提前发一次 `sources`，收尾再发最终一次，确保流式回答期间
+  `citationCount` 已经有值；只在结束时发会让前端在整个流式期间剥掉 `[参考 N]`，
+  回答结束后角标才突然出现。**失败路径也必须发 `sources`**，否则“检索成功但回答
+  失败”时引用被丢弃。
+- **工具轮前缀撤回帧（`token_reset`）**：路由与前端必须处理 `token_reset` 的
+  `keep_chars`，把已显示的工具轮正文截断；最终 `done.full_response` 也只包含
+  最终轮文本。`onDone` 用 `full_response` 覆盖流式草稿，但只靠它不足以在流式过程中
+  清除前缀，必须实时转发并截断。
 - **角标只在 `sources` 中存在对应编号时渲染。** `MarkdownContent` 接收 `citationCount`，
   `ChatBubble` 传当前消息的 `sources.length`（无来源为 0）。没有来源的回合（书目/架位
   工具）必须剥离 `[参考 N]`；编号越界同样剥离。否则正文会留下指向不存在来源的角标。

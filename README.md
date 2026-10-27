@@ -4,6 +4,8 @@
 
 对话默认接入 **DeepSeek 在线 API**，可切换为本地 Ollama 离线运行；向量化与重排固定使用本地模型，以控制成本。
 
+> **演示安全边界**：默认管理员 `admin / 123456`、无 TLS、令牌存于浏览器本地，仅适用于本机或隔离内网演示。绑定非 loopback 地址时必须显式设置 `ALLOW_INSECURE_DEPLOYMENT=true`，否则后端拒绝启动。公网部署前必须改密、禁用种子管理员并补 TLS。历史泄露的 Bocha / DeepSeek Key 已于 2026-10-27 轮换并吊销。API 文档默认关闭，需要时设 `ENABLE_API_DOCS=true`。
+
 ---
 
 ## 技术栈
@@ -62,8 +64,8 @@ cd backend
 # 1. 后端依赖（虚拟环境位于 backend/.venv，不在项目根目录）
 cd backend
 python -m venv .venv                                              # 如尚未创建
-.venv/Scripts/python.exe -m pip install -r requirements.txt      # Windows
-# .venv/bin/pip install -r requirements.txt                      # Linux/macOS
+.venv/Scripts/python.exe -m pip install -r requirements.txt -c constraints.txt  # Windows
+# .venv/bin/pip install -r requirements.txt -c constraints.txt                  # Linux/macOS
 
 # 2. 配置对话 Provider：在 backend/.env 写入 DEEPSEEK_API_KEY=sk-xxxxxxxx
 #    Key 申请：https://platform.deepseek.com/
@@ -120,7 +122,7 @@ npm ci && npm run dev
   - **附件**：支持 `PDF` / `DOCX` / 纯文本，服务端抽取正文后就此提问，仅对当次消息有效。
 - **思考过程可见**：思考与工具调用按发生顺序交错显示为一条时间线；回答开始后自动收起，可手动展开回看。思考内容与耗时随消息落库，刷新后仍可见。
 - **引用溯源**：RAG 命中时推送 `sources` 帧；回答下方展示“参考 N 条来源”（题名、所属集合、分类、来源），随消息落库，刷新后仍可见。联网搜索/抓取的网页也进入参考来源，单独归入「网络来源」组并标注「外链」。
-- **结构化书目卡片**：推荐、书目检索与馆藏位置查询由工具发布结构化结果，回答下方渲染书目卡片（作者、分类、索书号、架位与复本状态）；推荐条目内嵌“感兴趣 / 不感兴趣”反馈。卡片字段不经过模型生成，正文只保留概括。在线荐书按入藏日期排序并排除期刊/报纸。
+- **结构化书目卡片**：推荐、书目检索与馆藏位置查询由工具发布结构化结果，回答下方渲染书目卡片（作者、分类、索书号、架位与复本状态）；推荐条目内嵌“感兴趣 / 不感兴趣”反馈。卡片字段不经过模型生成，正文只保留概括。在线卡片对可见条目按需查询复本并显示馆藏数量 / 无馆藏。在线荐书按入藏日期排序并排除期刊/报纸。
 - **会话标题由模型生成**：首轮结束时概括出不超过 16 字的标题，与回答并发执行，不抬高首字延迟；模型不可用时退回首句截断，标题永不为空。
 - **长期记忆**：跨会话持久化读者画像、偏好标签（带权重）与借阅历史，记忆工具在工具内部直接落库。`/memory` 页面提供三个操作：
   - 按借阅记录重新生成偏好标签，只替换由借阅派生的那一类，不影响对话中表达的偏好与推荐反馈；
@@ -302,7 +304,7 @@ npm ci && npm run dev
 
 ## API 端点
 
-共 129 个端点，分布在 20 个路由模块中。
+共 134 个端点，分布在 20 个路由模块中。
 
 | 前缀                          | 端点数  | 认证                         | Admin        |
 | ----------------------------- | ------- | ---------------------------- | ------------ |
@@ -447,8 +449,8 @@ cd backend
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1038 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
+.venv/Scripts/python.exe -m pytest -q                    # 1090 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -482,14 +484,14 @@ ai-library-ollama/
 │   │   ├── lib_data.py          # lib-data/ 目录布局的唯一来源
 │   │   ├── database/            # session / models / chroma
 │   │   ├── routers/             # 20 个路由模块
-│   │   ├── services/            # 32 个服务模块
+│   │   ├── services/            # 34 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
 │   │   ├── tools/               # 17 个 LangChain @tool（+ common / registry）
-│   │   ├── schemas/             # 18 个 Pydantic v2 模块
+│   │   ├── schemas/             # 19 个 Pydantic v2 模块
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 58 个离线 pytest 模块
+│   ├── tests/                   # 64 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/
@@ -498,7 +500,7 @@ ai-library-ollama/
 │       ├── views/               # 19 个页面
 │       ├── components/          # layout / chat / common / knowledge / special
 │       ├── stores/              # 5 个 Pinia Store
-│       ├── api/                 # 20 个 API 模块
+│       ├── api/                 # 21 个 API 模块
 │       ├── composables/         # useSpeech（Web Speech API）
 │       └── router/              # 路由与守卫
 ├── lib-data/                    # 图书馆开放数据（gitignored，约 107 MB）

@@ -67,14 +67,16 @@ frontend/
     │   ├── borrowing.js            # 借阅记录
     │   ├── knowledge.js            # 知识库 CRUD
 │   └── catalog.js              # 在线 OPAC 配置 / 检索 / 详情
-    ├── api/                        # 20 个 API 模块
+    ├── api/                        # 21 个 API 模块
     │   ├── client.js               # Axios 实例（拦截器 / 401 / extractErrorMessage）
     │   ├── session.js              # 401 处理
     │   └── …                       # 按后端前缀一一对应
     ├── composables/
     │   ├── useAsyncGuard.js        # loading/error/run，取代逐视图复制的 guard()
+    │   ├── useBackgroundTask.js    # 长任务提交、轮询、409 接续与卸载清理
     │   ├── useNaiveTheme.js        # style.css 令牌 → Naive UI 主题（亮暗跟随系统）
-    │   └── useSpeech.js            # Web Speech API（语音输入/播报，特性检测）
+    │   ├── useSpeech.js            # Web Speech API（语音输入/播报，特性检测）
+    │   └── special/                 # 特藏页按展区拆分的 items/graph/curation/tabs
     ├── utils/
     │   ├── displayLabels.js        # 分类 / 来源 / 特藏类型 / 借阅状态的唯一标签表
     │   ├── format.js               # 日期 / 数字 / 条形宽度
@@ -131,7 +133,7 @@ frontend/
 | `/latest-news`             | LatestNewsView        | 可选 | —      | 官网最新消息                                                                                      |
 | `/sources/:collection/:id` | SourceDetailView      | 可选 | —      | 引用来源详情                                                                                      |
 | `/community`               | CommunityView         | 是   | —      | 兴趣图谱与学习社群                                                                                |
-| `/special/exhibition/:id`  | ExhibitionView        | 是   | —      | 线上展览独立页（章节、展项、来源）                                                                |
+| `/special/exhibition/:id`  | ExhibitionView        | 可选 | —      | 线上展览独立页（章节、展项、来源）                                                                |
 | `/space`                   | SpaceView             | 是   | —      | 空间使用分析                                                                                      |
 | `/activities`              | ActivityCenterView    | 是   | —      | 活动中心（管理员可改）                                                                            |
 | `/reading-activities`      | ReadingActivitiesView | 可选 | —      | 官网阅读活动档案（专题书架 / 按月档案 / 搜索 / 分页）                                             |
@@ -248,6 +250,10 @@ frontend/
 - **历史常驻而不是抽屉**（≥1024px）。抽屉一打开就盖住对话，而「切换会话」
   是这一页最高频的动作之一。窄屏下它自动变成覆盖式抽屉 + 遮罩，默认收起，
   `Esc` 关闭。
+- **长会话右侧有对话目录**（`MessageList.vue`）：只列用户提问，点击跳到对应消息，
+  滚动时高亮当前提问；目标不在当前渲染批次时先展开更早消息再跳转。
+  默认只显示横线标记，悬停/聚焦后展开；目录内部滚动条与消息列表滚动条都隐藏，只保留滚轮/触控滚动；1100px 以下整条目录隐藏。
+  滚动到底部时强制高亮最后一条用户提问，长回答不会把高亮留在倒数第二条。
 - **侧栏收起后**页头左侧多出一个「新对话」图标 —— 不必先展开侧栏才能开新对话。
 - 会话按**今天 / 昨天 / 更早**分组；行内只放标题，删除按钮悬停或键盘聚焦才出现。
   分组标签已经说明了时间，行尾再挂一个「今天」是重复信息，还把标题挤窄了。
@@ -326,6 +332,8 @@ frontend/
 
 - 展示四块：读者画像（院系 / 专业 / 年级）、偏好标签（带权重条与来源）、
   借阅分类、最近推荐。
+- 阅读画像卡片里有**资料可见性**：`public`（登录读者可见）/ `peers`（仅撮合结果）/
+  `private`（仅自己与管理员）；院系与专业默认隐藏，可单独开启。修改后立即清空社群快照。
 - **「按借阅记录重新生成」只替换 `source == "borrowing"` 的标签。**
   `chat`（对话记忆工具）与 `feedback`（推荐反馈）是用户直接表达的信号，
   一次重算不该把它们抹掉 —— 否则用户点一下会连自己聊出来的偏好一起丢。
@@ -353,6 +361,7 @@ frontend/
 | ------------------ | ------------------------------------------------------------------------ |
 | 展示错误信息       | `extractErrorMessage(err, fallback)`（`api/client.js`，会展开 422 数组） |
 | 异步加载状态       | `useAsyncGuard(fallback)` → `{ loading, error, run }`                    |
+| 后台长任务轮询     | `useBackgroundTask()` → `{ task, running, error, start, poll }`          |
 | 日期 / 数字 / 条宽 | `utils/format.js`                                                        |
 | 分类/来源/状态标签 | `utils/displayLabels.js`（唯一标签表）                                   |
 | token / user 读写  | `utils/session.js`                                                       |
@@ -383,8 +392,9 @@ ECharts 容器（图表模块仍在组件挂载时才动态导入，不让管理
 
 - SSE 使用原生 `fetch` + `ReadableStream`，而非标准 `EventSource`（需要 POST + JSON body）。
 - 书目卡片读取后端的 `cards` 字段，按 `mode` 显示“候选书目 / 检索结果 / 馆藏位置”；
-  推荐与检索使用两列书架、默认展示 6 本，推荐反馈悬停或键盘聚焦时出现（触屏常显），
-  检索结果与馆藏位置不显示反馈。后端已按正文引用顺序前置推荐候选。
+  推荐与检索使用横向书架、一屏 2 本，支持左右拖动/滑动，标题右侧箭头也可点击翻页，反馈固定在卡片底部操作行
+  （桌面与触屏一致），检索结果与馆藏位置不显示反馈。在线卡片对可见条目按需查询馆藏，
+  显示馆藏 N / 无馆藏 / 馆藏未知。后端已按正文引用顺序前置推荐候选。
   标题/元信息区可点击进入 `/books/detail/:id`，反馈按钮不会触发跳转；详情页返回
   回到原对话。没有 `cards` 的旧消息才退回“正文书名解析 + 底部反馈块”的兼容路径。
 - 上下文开关默认开启（`keepContext = true`），对应后端 `MessageRequest.keep_context` 的默认值。

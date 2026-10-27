@@ -26,11 +26,11 @@
 cd backend
 
 python -m venv .venv                                        # 首次创建
-.venv/Scripts/python.exe -m pip install -r requirements.txt    # Windows
-.venv/bin/pip install -r requirements.txt                      # Linux/macOS
+.venv/Scripts/python.exe -m pip install -r requirements.txt -c constraints.txt  # Windows
+.venv/bin/pip install -r requirements.txt -c constraints.txt                    # Linux/macOS
 
 # 需要跑测试 / lint 时追加开发依赖
-.venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
 
 cp .env.example .env        # 编辑并至少填写 DEEPSEEK_API_KEY
 
@@ -63,6 +63,7 @@ backend/
 │   ├── generate_demo_data.py    # 虚拟读者生成函数（被 seed_demo 调用，非 CLI）
 │   └── check_docs.py            # 文档计数一致性检查
 ├── requirements.txt             # 直接依赖清单（UTF-8，带下界）
+├── constraints.txt             # 已验证的运行时版本约束（含 chromadb 1.5.9）
 ├── requirements-dev.txt         # ruff + pytest
 ├── pyproject.toml               # 项目元信息 + ruff / pytest 配置
 ├── .env.example                 # 环境变量示范
@@ -74,7 +75,7 @@ backend/
     │   ├── models.py            # 29 个 SQLAlchemy ORM 模型（35 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
-    ├── routers/                 # 20 个模块，129 个端点
+    ├── routers/                 # 20 个模块，134 个端点
     │   ├── health.py            # 1
     │   ├── auth.py              # 1
     │   ├── chat.py              # 7（会话 CRUD + SSE 消息流）
@@ -95,7 +96,7 @@ backend/
     │   ├── reading.py           # 1（官网阅读活动档案）
     │   ├── sync_admin.py        # 3（同步管理：配置 / 仪表盘 / 触发）
     │   └── admin.py             # 17（统计 + 图书/用户/借阅/索引管理）
-    ├── services/                # 32 个服务
+    ├── services/                # 34 个服务
     │   ├── llm_factory.py       # 按 LLM_PROVIDER 构建对话模型 + LLMService 单例
     │   ├── agent_service.py     # AgentService：按人格编译 agent 图 + 流式事件 + 读者画像
     │   ├── embedding_service.py # OllamaEmbeddings 单例
@@ -159,7 +160,7 @@ backend/
     │   ├── space_usage.py       # space_utilization
     │   ├── activity.py          # list_activities
     │   └── latest_news.py       # search_latest_news
-    ├── schemas/                 # 18 个 Pydantic v2 模块
+    ├── schemas/                 # 19 个 Pydantic v2 模块
     ├── lib_data.py              # lib-data/ 目录布局的唯一来源
     ├── cli/support.py           # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
     └── utils/
@@ -230,13 +231,15 @@ backend/
 
 ## API 端点
 
-共 **129 个端点，分布在 20 个 router** 中。
+共 **134 个端点，分布在 20 个 router** 中。
 
-### Health（1）
+### Health（3）
 
-| 方法 | 路径             | 认证 | 说明     |
-| ---- | ---------------- | ---- | -------- |
-| GET  | `/api/v1/health` | 否   | 健康检查 |
+| 方法 | 路径                  | 认证 | 说明                                                               |
+| ---- | --------------------- | ---- | ------------------------------------------------------------------ |
+| GET  | `/api/v1/health`      | 否   | 轻量存活检查（兼容旧探活）                                         |
+| GET  | `/api/v1/health/live` | 否   | 进程存活，不触依赖                                                 |
+| GET  | `/api/v1/health/ready`| 否   | 逐项检查 DB/Chroma/嵌入；外部依赖失败标 degraded，核心失败返回 503 |
 
 ### Auth（1）
 
@@ -328,11 +331,12 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 > `GET /api/v1/knowledge` **需要认证**（`get_current_user`），不是游客可访问。
 
-### Memory（5）
+### Memory（6）
 
 | 方法   | 路径                                     | 认证 | 说明                                          |
 | ------ | ---------------------------------------- | ---- | --------------------------------------------- |
-| GET    | `/api/v1/memory/profile`                 | 是   | 用户完整画像                                  |
+| GET    | `/api/v1/memory/profile`                 | 是   | 用户完整画像（含资料可见性）                  |
+| PATCH  | `/api/v1/memory/profile/visibility`      | 是   | 更新本人资料可见性与院系/专业展示开关         |
 | DELETE | `/api/v1/memory/recommendations`         | 是   | 清除本人推荐记录                              |
 | POST   | `/api/v1/memory/recommendation/feedback` | 是   | 推荐反馈                                      |
 | POST   | `/api/v1/memory/rebuild`                 | 是   | 按借阅重建偏好标签（只替换 `borrowing` 来源） |
@@ -352,8 +356,8 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | GET  | `/api/v1/community/me`          | 是   | —     | 学习伙伴撮合 + 我的社群                  |
 | GET  | `/api/v1/community/communities` | 是   | —     | 全部兴趣社群                             |
 | GET  | `/api/v1/community/graph`       | 是   | 是    | 兴趣图谱（含全员院系与标签，故限管理员） |
-| POST | `/api/v1/community/recompute`   | 是   | 是    | 重新聚类并落库                           |
-| GET  | `/api/v1/community/readers`     | 是   | 是    | 全部读者兴趣画像                         |
+| POST | `/api/v1/community/recompute`   | 是   | 是    | 后台重新聚类并落库（202 + task_id）      |
+| GET  | `/api/v1/community/readers`     | 是   | —     | 读者画像（非管理员只看 public 资料）     |
 
 > 兴趣画像与社群结果走 5 分钟进程内快照（`SNAPSHOT_TTL_SECONDS`），`/me`、`/communities`、
 > `/readers` 与 `/graph` 共用同一份；`POST /community/recompute` 强制刷新并落库。
@@ -366,16 +370,16 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | 方法   | 路径                                                  | 认证 | Admin | 说明                                            |
 | ------ | ----------------------------------------------------- | ---- | ----- | ----------------------------------------------- |
 | GET    | `/api/v1/special-collections/types`                   | 否   | —     | 特藏类别字典                                    |
-| GET    | `/api/v1/special-collections/search`                  | 是   | —     | 结构化检索（题名/责任者/年代）                  |
-| GET    | `/api/v1/special-collections/semantic`                | 是   | —     | 语义检索（特藏集合内）                          |
-| GET    | `/api/v1/special-collections/graph`                   | 是   | —     | 图谱邻接数据（`subject` / `keyword` 聚焦）      |
-| GET    | `/api/v1/special-collections/graph/entities`          | 是   | —     | 实体候选（聚焦输入框提示）                      |
+| GET    | `/api/v1/special-collections/search`                  | 可选 | —     | 结构化检索（题名/责任者/年代）                  |
+| GET    | `/api/v1/special-collections/semantic`                | 可选 | —     | 语义检索（特藏集合内）                          |
+| GET    | `/api/v1/special-collections/graph`                   | 可选 | —     | 图谱邻接数据（`subject` / `keyword` 聚焦）      |
+| GET    | `/api/v1/special-collections/graph/entities`          | 可选 | —     | 实体候选（聚焦输入框提示）                      |
 | GET    | `/api/v1/special-collections/graph/aliases`           | 是   | 是    | 实体别名列表                                    |
 | POST   | `/api/v1/special-collections/graph/aliases`           | 是   | 是    | 登记实体别名                                    |
 | DELETE | `/api/v1/special-collections/graph/aliases/{id}`      | 是   | 是    | 删除实体别名                                    |
-| GET    | `/api/v1/special-collections/graph/stats`             | 是   | —     | 图谱统计（含关键词分布与归档数）                |
-| GET    | `/api/v1/special-collections/exhibitions`             | 是   | —     | 展线列表（公开端只返回已发布）                  |
-| GET    | `/api/v1/special-collections/exhibitions/{id}`        | 是   | —     | 展线详情（按章节与动线返回）                    |
+| GET    | `/api/v1/special-collections/graph/stats`             | 可选 | —     | 图谱统计（含关键词分布与归档数）                |
+| GET    | `/api/v1/special-collections/exhibitions`             | 可选 | —     | 展线列表（公开端只返回已发布）                  |
+| GET    | `/api/v1/special-collections/exhibitions/{id}`        | 可选 | —     | 展线详情（按章节与动线返回）                    |
 | POST   | `/api/v1/special-collections/exhibitions`             | 是   | 是    | 生成策展草稿（策展主题 + 说明）                 |
 | PUT    | `/api/v1/special-collections/exhibitions/{id}`        | 是   | 是    | 更新策展元数据与展项                            |
 | PATCH  | `/api/v1/special-collections/exhibitions/{id}/status` | 是   | 是    | 发布 / 转草稿 / 归档                            |
@@ -385,12 +389,12 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | PUT    | `/api/v1/special-collections/{id}`                    | 是   | 是    | 更新特藏                                        |
 | PATCH  | `/api/v1/special-collections/{id}/status`             | 是   | 是    | 归档 / 恢复特藏（保留正文、关系与向量）         |
 | DELETE | `/api/v1/special-collections/{id}`                    | 是   | 是    | 删除特藏（向量先删）                            |
-| GET    | `/api/v1/special-collections/{id}`                    | 是   | —     | 特藏详情                                        |
-| GET    | `/api/v1/special-collections/{id}/triples`            | 是   | —     | 该特藏的三元组                                  |
-| GET    | `/api/v1/special-collections/{id}/profile`            | 是   | —     | 学人档案（红树学者：论文与合作关系）            |
-| POST   | `/api/v1/special-collections/{id}/extract`            | 是   | 是    | 重新抽取该特藏的关系                            |
-| POST   | `/api/v1/special-collections/reindex`                 | 是   | 是    | **批量建立特藏向量索引**                        |
-| POST   | `/api/v1/special-collections/graph/rebuild`           | 是   | 是    | 批量重建图谱                                    |
+| GET    | `/api/v1/special-collections/{id}`                    | 可选 | —     | 特藏详情                                        |
+| GET    | `/api/v1/special-collections/{id}/triples`            | 可选 | —     | 该特藏的三元组                                  |
+| GET    | `/api/v1/special-collections/{id}/profile`            | 可选 | —     | 学人档案（红树学者：论文与合作关系）            |
+| POST   | `/api/v1/special-collections/{id}/extract`            | 是   | 是    | 后台重抽该特藏关系（202 + task_id）             |
+| POST   | `/api/v1/special-collections/reindex`                 | 是   | 是    | 后台批量建立特藏向量索引（202 + task_id）       |
+| POST   | `/api/v1/special-collections/graph/rebuild`           | 是   | 是    | 后台批量重建图谱（202 + task_id）               |
 
 ### Insights（5）
 
@@ -431,12 +435,12 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | POST   | `/api/v1/activities`                      | 是   | 是    | 新建活动                              |
 | PUT    | `/api/v1/activities/{activity_id}`        | 是   | 是    | 更新活动                              |
 | DELETE | `/api/v1/activities/{activity_id}`        | 是   | 是    | 删除活动                              |
-| POST   | `/api/v1/activities/import-urls`          | 是   | 是    | 批量粘贴公众号链接导入（默认入草稿）  |
+| POST   | `/api/v1/activities/import-urls`          | 是   | 是    | 后台批量导入（默认入草稿，202 + task_id） |
 | POST   | `/api/v1/activities/sync-wechat`          | 是   | 是    | 公众号 API 同步（未配置凭据返回 503） |
-| POST   | `/api/v1/activities/refine-batch`         | 是   | 是    | 批量 AI 整理（导入后于后台异步执行）  |
+| POST   | `/api/v1/activities/refine-batch`         | 是   | 是    | 后台批量 AI 整理（202 + task_id）     |
 | POST   | `/api/v1/activities/{activity_id}/refine` | 是   | 是    | 单条 AI 整理                          |
 
-> 抓取内容默认入草稿，**绝不泄露给学生**：列表默认只返回已发布，单条读取对非管理员返回 404（不是 403，避免泄露资源存在），`include_unpublished` 与 `status` 对非管理员都不生效（统一强制为已发布）。管理员可用 `status` 按 published / pending / withdrawn / rejected 筛选。
+> 抓取内容默认入草稿，**绝不泄露给学生**：列表默认只返回已发布，单条读取对非管理员返回 404（不是 403，避免泄露资源存在），`include_unpublished` 与 `status` 对非管理员都不生效（统一强制为已发布）。活动状态为 published / draft / cancelled，列表不提供 `status` 查询参数；最新消息的审核状态筛选见上一节。
 
 ### Latest News（5）
 
@@ -472,7 +476,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 > 生成走 `POST` 而不是 `GET`：一次调用 3–10 秒且真实计费，不能随页面加载自动触发。
 > `reader` 的 `user_id` 一律取自 token，**接口不接受该参数** —— 否则任何人都能读别人的画像。
 
-### Admin（17）
+### Admin（19）
 
 | 方法   | 路径                                           | 说明                                   |
 | ------ | ---------------------------------------------- | -------------------------------------- |
@@ -493,6 +497,8 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | GET    | `/api/v1/admin/borrowing`                      | 借阅记录列表                           |
 | POST   | `/api/v1/admin/borrowing/{record_id}/return`   | 归还登记（同时释放 `Book.status`）     |
 | POST   | `/api/v1/admin/catalog/highlights/refresh`     | 立即刷新热门榜与官网书单快照           |
+| GET    | `/api/v1/admin/tasks`                          | 最近长任务列表（`active=1` 只看运行中） |
+| GET    | `/api/v1/admin/tasks/{task_id}`                | 轮询长任务状态、结果与失败原因         |
 
 Admin 路由的全部端点都需要 `require_admin`（`user.role == "admin"`）。
 
@@ -543,7 +549,9 @@ chat model (llm_factory) + ToolRegistry.get_all()
    `collection="web"` 加入，`source_url` 用于前端直接打开外链；同一 URL 由收集器去重；
    **`add()` 返回的全局编号必须写回工具返回给模型的文本**（`[参考 N]`），
    否则模型在正文里无号可标，来源面板有内容而答案里没有角标；
-3. 路由在流结束、`done` 之前发出 SSE `sources` 帧（前端在 `onDone` 里读取 `st.sources`，顺序反了就会丢引用）；
+3. 路由在每次 `tool_result` 后、来源数量变化时提前发一次 SSE `sources` 帧，收尾再发最终一次；
+   这样最终回答流式期间 `citationCount` 已经有值，`[参考 N]` 能即时渲染成角标；
+   只等收尾发会让前端在整个流式期间把角标剥掉，回答结束后才突然出现；
 4. 引用同时写入 `chat_messages.sources`（JSON 列），`MessageResponse.sources` 让历史消息无需重放 SSE 也能展示。
    前端把馆内资料与网络来源分组展示，网络项带虚线边框、「外链」徽章，并在新标签页打开。
 
@@ -563,14 +571,33 @@ chat model (llm_factory) + ToolRegistry.get_all()
 4. 收口时按正文 `《…》` 引用顺序把推荐候选前置；只改顺序，字段仍来自工具。
    卡片带可选的 `featured_count`，表示命中了多少本正文引用，供前端决定提示文案；
 5. 前端 `BookResultCards.vue` 按 `mode` 渲染“候选书目 / 检索结果 / 馆藏位置”，
-   推荐与检索两列、默认 6 本，推荐条目内嵌反馈（桌面悬停出现），检索结果与馆藏
+   推荐与检索用横向书架、一屏 2 本，支持左右拖动/滑动，标题右侧箭头也可点击翻页；卡片内固定书名两行、
+   作者行、出版社行、横线、索书号行，保证字段对齐；馆藏位置保留单列。推荐反馈固定在
+   卡片底部操作行（桌面与触屏一致），检索结果与馆藏
    位置不显示反馈；没有 `cards` 的旧消息退回正文书名解析。
+6. 在线检索列表不返回复本；对可见的 `source=opac` 条目，前端按 `marc_no`
+   请求 `/api/v1/catalog/books/{marc_no}/holdings`，显示“馆藏 N / 无馆藏 / 馆藏未知”。
+   横向书架只预取首屏两张，其余滚动到附近再查；不要为了卡片在检索/推荐工具里逐条
+   抓取馆藏，那会把一次检索变成 N 次外部请求。
 
 在线荐书使用 `sort_field="cata_date"` 并排除期刊/报纸。OPAC 的“相关度”对宽泛中文词
 排序很差（“计算机”首页是 2001 年的图书馆学报告与期刊），不能用于荐书；`search_books`
 仍按用户检索意图使用相关度。
 
 卡片只覆盖书目类工具。FAQ、规章与纯文本回答保持 Markdown，不把全部工具结果卡片化。
+
+### 最终回答流式与思考计时
+
+最终回答不再整段缓存到 `on_chat_model_end`。`AgentService.run_stream()` 为每个
+model run 维护独立状态：正文分片先经过约 150ms 门控，确认没有工具信号后立即下发；
+出现 `tool_call_chunks` / `invalid_tool_calls` 时把该 run 标记为工具轮并丢弃正文。
+若正文已经显示后才暴露工具调用，服务端发 `token_reset`，路由与前端按 `keep_chars`
+截断；最终 `full_response` 只由没有工具调用的 run 贡献。这样首字延迟是 provider
+首 token 时间，而不是整段生成时间；断连时已下发的 token 也能按半截回答保存。
+
+思考时长在每个 run 内分别计时：从该 run 首个思考分片到首个回答 token（或工具信号），
+`reasoning_done` 事件回传累计秒数；`done` 再给最终值。不能从本轮首个思考一直算到
+最终模型结束，否则工具执行与回答生成都会被误算进“已思考 N 秒”。
 
 ### 对话模型工厂（`app/services/llm_factory.py`）
 
@@ -891,7 +918,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1038 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 1090 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```
@@ -899,7 +926,7 @@ cd backend
 仓库没有 CI：提交前跑 `python start.py --check`，它按 AGENTS.md §9 的清单依次执行
 后端 lint / 格式 / pytest / 文档计数与前端格式 / 守卫 / 构建，任何一步失败即退出非零。
 
-`requirements.txt` 是**直接依赖清单**（带下界、UTF-8），不使用 `pip freeze` 输出。
+`requirements.txt` 是**直接依赖清单**（带下界、UTF-8），不使用 `pip freeze` 输出。`constraints.txt` 锁定当前已验证的运行时版本（尤其是 chromadb 1.5.9 与 langgraph/langchain 组合）；安装时必须同时使用 `-c constraints.txt`。
 开发工具在 `requirements-dev.txt`（`ruff`、`pytest`、`pytest-asyncio`）；格式化统一用 `ruff format`。
 
 端到端验收：数据侧跑 `scripts/verify_demo_seed.py`（填充 / 幂等 / 重置全循环），

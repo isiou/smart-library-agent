@@ -48,3 +48,6 @@ torchinductor_*/
 
 # environment
 .env
+
+# pip 安装临时元数据目录（Windows 上会出现在 backend/ 根目录）
+pip-metadata-*/

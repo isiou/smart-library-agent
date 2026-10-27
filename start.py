@@ -151,14 +151,16 @@ def ensure_backend_deps() -> bool:
         L.ok("虚拟环境已存在")
 
     requirements = BACKEND / "requirements.txt"
+    constraints = BACKEND / "constraints.txt"
     if not requirements.exists():
         L.fail(f"找不到 {requirements}")
         return False
 
     # 用一个标记文件跳过重复安装 —— `pip install` 每次都要解析全部依赖，
-    # 在演示现场等它一分钟毫无意义。依赖变了（requirements 更新）就重装。
+    # 在演示现场等它一分钟毫无意义。依赖或约束变了就重装。
     stamp = marker(BACKEND)
-    fingerprint = f"{requirements.stat().st_mtime_ns}"
+    constraint_mtime = constraints.stat().st_mtime_ns if constraints.exists() else 0
+    fingerprint = f"{requirements.stat().st_mtime_ns}:{constraint_mtime}"
     if (
         not recreated
         and stamp.exists()
@@ -169,7 +171,10 @@ def ensure_backend_deps() -> bool:
         )
         return True
 
-    result = L.run_script([venv, "-m", "pip", "install", "-q", "-r", str(requirements)])
+    command = [venv, "-m", "pip", "install", "-q", "-r", str(requirements)]
+    if constraints.exists():
+        command.extend(["-c", str(constraints)])
+    result = L.run_script(command)
     if not result.ok:
         L.fail("pip install 失败")
         return False

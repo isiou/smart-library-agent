@@ -4,6 +4,21 @@
 
 对话模型默认调用 **DeepSeek 在线 API**；向量化（`bge-m3`）与重排（`BAAI/bge-reranker-v2-m3`）固定使用本地模型以控制成本。
 
+> **演示安全边界**：默认管理员 `admin / 123456`、无 TLS，仅适用于本机或隔离内网演示。绑定非 loopback 地址必须显式设置 `ALLOW_INSECURE_DEPLOYMENT=true`，否则启动失败。公网部署前必须改密、禁用种子管理员并配置 TLS。API 文档默认关闭；需要时设 `ENABLE_API_DOCS=true`。
+
+## 安全基线
+
+- **管理员口令**：演示种子固定为 `admin / 123456`，不做首登强制改密；这是刻意的演示取舍，不是生产默认。
+- **令牌版本**：`users.token_version` 在管理员重置密码时自增，旧 JWT 立即失效；普通登出只清前端。
+- **审计日志**：登录成功/失败、管理员重置密码、用户增删改写入 `app.audit` 结构化日志；不记录正文、密码、令牌或完整查询串。
+- **请求关联**：响应头 `X-Request-ID` 与审计日志 `request_id` 对应；access log 不记录 query string。
+- **健康检查**：`/health` 与 `/health/live` 是轻量存活检查；`/health/ready` 检查 DB、Chroma、嵌入模型，并把 DeepSeek/OPAC 状态作为 `degraded` 信息返回。核心依赖失败返回 503。
+- **API 文档**：`ENABLE_API_DOCS=false` 时 `/docs`、`/redoc`、`/openapi.json` 均不注册。
+
+## 历史密钥轮换
+
+2026-10-27 已轮换并吊销历史提交中出现过的 Bocha 与 DeepSeek API Key。仓库不保存密钥值；部署方应在对应控制台确认旧 Key 已失效，并按 `backend/.env.example` 重新配置。若怀疑再次泄露，立即在供应商控制台吊销，而不是只替换本地 `.env`。
+
 ## 在线数据模式：off 与 on
 
 `ONLINE_DATA_MODE` 是在线数据能力的总开关，默认 `off`。旧版的 `APP_ENV=local/online` 已重命名为 `ONLINE_DATA_MODE=off/on`，升级时请改配置（未设置时按 `off` 处理）：
@@ -31,7 +46,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>18 个工具 · 129 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>18 个工具 · 134 个 API]
 
         DB[(SQLite<br>data/library.db)]
         CK[(会话检查点<br>data/checkpoints.db)]
@@ -142,16 +157,17 @@ cd backend
 python -m venv .venv
 
 # Linux / macOS
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt -c constraints.txt
 
 # Windows
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt -c constraints.txt
 
 # 需要跑测试与 lint 时
-.venv/bin/pip install -r requirements-dev.txt -r requirements.txt
+.venv/bin/pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
 ```
 
 > 虚拟环境位于 **`backend/.venv`**，不是项目根目录。
+> `constraints.txt` 锁定当前已验证的运行时版本（尤其是 chromadb 1.5.9 与 langgraph/langchain 组合）。升级依赖时先改 constraints 并跑全量测试；不要只放宽 requirements 的下限。
 
 ## 3. 安装 Ollama 并拉取模型
 
@@ -189,7 +205,7 @@ cd backend
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pip install -r requirements.txt
+.venv/Scripts/python.exe -m pip install -r requirements.txt -c constraints.txt
 .venv/Scripts/python.exe -m pip install \
   --index-url https://download.pytorch.org/whl/cu126 \
   --no-deps "torch==2.12.0+cu126"
@@ -286,7 +302,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-访问 <http://127.0.0.1:8000/docs>（Swagger，129 个端点，20 个 router）。
+访问 <http://127.0.0.1:8000/docs>（Swagger，134 个端点，20 个 router）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -370,6 +386,39 @@ cd backend
 说明 GPU 上瓶颈已转移到嵌入、ChromaDB 查询和模型生成。安装方式见上文
 「GPU 重排（可选）」。若模型未就绪或 CUDA 加载失败，日志会记录实际设备并回退 CPU。
 
+## 馆藏检索与 FTS 索引
+
+启动迁移会创建 `books_fts` 与同步触发器；首次启动在后台回填 45 万册馆藏，实测约
+12 秒、数据库增加约 137 MB（476 → 613 MB）。回填期间与 FTS 不可用时，搜索自动
+回退到 `NOT INDEXED` 两段查询，不会报错。
+
+| 查询 | 路径 | 实测中位数 |
+| ---- | ---- | ---------- |
+| `计算机`（≥3 字） | FTS5 trigram | 约 11 ms |
+| `三体` / `文学`（2 字） | `NOT INDEXED` 单次窗口查询 | 约 180 ms |
+
+- 回滚：设 `BOOK_SEARCH_FTS_ENABLED=false` 立即回到扫描路径；彻底回滚可删除
+  `books_fts` 虚表、三个触发器和 `search_index_state` 行。
+- 2 字中文查询不能依赖 trigram（少于 3 字符不生效），不要删除扫描兜底。
+- 新增书目或修改 `title/author/isbn/call_no/marc_no` 时触发器会同步索引；批量
+  直接写库后若发现 FTS 与库不一致，重启应用即可触发一次 `rebuild`。
+
+## 长任务与任务状态
+
+图谱重建、特藏关系重抽、AI 策展、特藏语义索引重建、活动链接导入、活动批量整理、
+社群重算与热门快照刷新都返回 **202 Accepted**：
+
+```json
+{"task_id": "...", "status": "pending", "location": "/api/v1/admin/tasks/<id>"}
+```
+
+- 管理员用 `GET /api/v1/admin/tasks/{task_id}` 轮询；`GET /api/v1/admin/tasks?active=1`
+  查看运行中任务。状态为 `pending / running / done / failed / interrupted`。
+- 同一任务 key 运行中重复触发返回 **409**，响应体带当前 `task_id`；不同 key 可并行。
+- 任务状态快照在 `data/background_tasks.json`，保留最近 100 条；进程重启会把
+  `pending/running` 标为 `interrupted`，不会自动重放。
+- 任务内的业务写入使用独立数据库会话；结果在任务 `result` 中，错误在 `error` 中。
+
 ## 环境变量参考
 
 完整清单见 [`backend/.env.example`](backend/.env.example)。`sync_settings` 中的面板配置优先于这里的默认值。
@@ -377,6 +426,10 @@ cd backend
 | 变量                             | 默认值                                             | 说明                                                                                                        |
 | -------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `HOST` / `PORT`                  | `127.0.0.1` / `8000`                               | 监听地址与端口                                                                                              |
+| `ALLOW_INSECURE_DEPLOYMENT`      | `false`                                            | 非 loopback 绑定必须显式设为 `true`；默认拒绝，避免把演示口令/无 TLS 暴露到公网                            |
+| `ENABLE_API_DOCS`                | `false`                                            | 是否开放 `/docs`、`/redoc` 与 `/openapi.json`；生产保持关闭                                                  |
+| `MAX_HISTORY_CHARS`              | `24000`                                            | 对话历史字符预算；只统计历史，不含当前问题、附件与 RAG 上下文                                               |
+| `BOOK_SEARCH_FTS_ENABLED`        | `true`                                             | 馆藏 FTS5 检索；关闭或索引未就绪时自动回退两段扫描                                                          |
 | `ONLINE_DATA_MODE`                        | `off`                                              | `off` 仅本地/演示数据；`on` 启用 OPAC、官网同步与联网搜索等全部在线数据能力                                |
 | `RELOAD`                         | `False`（关闭）                                    | 改成 `True` 开启热重载（仅开发用；`.env.example` 默认关闭）                                                 |
 | `TRUSTED_PROXY_IPS`              | 空                                                 | 可信反向代理 IP/CIDR 白名单；仅配置后才读取其 `X-Forwarded-For`，如 `127.0.0.1,10.0.0.0/8`                  |
@@ -390,6 +443,7 @@ cd backend
 | `OLLAMA_BASE_URL`                | `http://127.0.0.1:11434`                           | Ollama 地址（嵌入始终用它；刻意用 127.0.0.1 而非 localhost —— Windows 上 localhost 先解析 `::1`）           |
 | `EMBEDDING_MODEL`                | `bge-m3`                                           | 本地嵌入模型                                                                                                |
 | `EMBEDDING_TIMEOUT_SECONDS`      | `120`                                              | 单次嵌入调用超时上限。Ollama 挂住时没有上界会让检索整体排队；批量重建需要较宽的上限                       |
+| `EMBEDDING_KEEP_ALIVE_SECONDS`   | `1800`                                             | Ollama 空闲多久后卸载嵌入模型；`-1` 永久保留，`0` 使用 Ollama 默认值。保留模型可避免首次检索重新加载约 2 秒 |
 | `OLLAMA_CHAT_MODEL`                     | `qwen3.5:4b`                                       | 仅 `LLM_PROVIDER=ollama` 时的对话模型                                                                       |
 | `RERANKER_MODEL`                 | `BAAI/bge-reranker-v2-m3`                          | 重排模型（始终本地）                                                                                        |
 | `RERANKER_DEVICE`                | `auto`                                             | `auto` / `cpu` / `cuda`；CUDA 不可用或加载失败时回退 CPU                                                   |
@@ -543,7 +597,7 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1038 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 1090 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 
