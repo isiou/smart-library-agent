@@ -6,6 +6,8 @@ import * as booksApi from '../api/books'
 import * as catalogApi from '../api/catalog'
 import { extractErrorMessage } from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
+import { bookStatusMeta, holdingStatusBadge } from '../utils/displayLabels'
+import { shelfText as formatShelfText } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,36 +34,6 @@ const availabilityBadge = computed(() => {
   return value.available_holdings ? 'badge-success' : 'badge-warning'
 })
 
-const localStatusLabel = computed(() => {
-  const labels = { available: '可借', borrowed: '已借出', reserved: '已预约' }
-  return labels[book.value?.status] || '状态未知'
-})
-
-function localStatusBadge(status) {
-  if (status === 'available') return 'badge-success'
-  if (status === 'borrowed') return 'badge-error'
-  return 'badge-warning'
-}
-
-function holdingBadge(status) {
-  if (!status) return 'badge-warning'
-  if (status.includes('可借')) return 'badge-success'
-  if (status.includes('借')) return 'badge-error'
-  return 'badge-warning'
-}
-
-const shelfText = computed(() => {
-  const value = book.value
-  if (!value) return ''
-  if (value.shelf_address) return value.shelf_address
-  if (value.location) {
-    const parts = [`${value.location.floor}F ${value.location.section}区 ${value.location.shelf}架`]
-    if (value.location.description) parts.push(value.location.description)
-    return parts.join(' · ')
-  }
-  return value.call_no ? `按索书号 ${value.call_no} 排架` : ''
-})
-
 const detailFields = computed(() => {
   const value = book.value
   if (!value) return []
@@ -77,7 +49,7 @@ const detailFields = computed(() => {
     { label: '丛编', value: isOnline.value ? value.series : '' },
     { label: '载体形态', value: isOnline.value ? value.physical : '' },
     { label: '主题', value: isOnline.value ? value.subjects : '' },
-    { label: '架位', value: isOnline.value ? '' : shelfText.value },
+    { label: '架位', value: isOnline.value ? '' : formatShelfText(book.value) },
   ]
   return fields.filter((field) => field.value)
 })
@@ -110,7 +82,7 @@ function goBack() {
 </script>
 
 <template>
-  <main class="book-detail-page">
+  <div class="book-detail-page">
     <button class="back-btn" type="button" @click="goBack">
       <AppIcon name="arrow-left" :size="14" />
       <span>返回</span>
@@ -128,8 +100,8 @@ function goBack() {
     <template v-else-if="book">
       <div class="detail-badges">
         <span v-if="isOnline" class="badge" :class="availabilityBadge">{{ availability }}</span>
-        <span v-else class="badge" :class="localStatusBadge(book.status)">
-          {{ localStatusLabel }}
+        <span v-else class="badge" :class="bookStatusMeta(book.status).badge">
+          {{ bookStatusMeta(book.status).label }}
         </span>
       </div>
 
@@ -155,7 +127,7 @@ function goBack() {
                 {{ holding.location || '馆藏地未知' }}
                 <template v-if="holding.shelf"> · {{ holding.shelf }}</template>
               </span>
-              <span class="badge" :class="holdingBadge(holding.status)">
+              <span class="badge" :class="holdingStatusBadge(holding.status)">
                 {{ holding.status || '状态未知' }}
               </span>
             </div>
@@ -172,7 +144,7 @@ function goBack() {
         <button class="btn btn-secondary" type="button" @click="goBack">返回对话</button>
       </div>
     </template>
-  </main>
+  </div>
 </template>
 
 <style scoped>

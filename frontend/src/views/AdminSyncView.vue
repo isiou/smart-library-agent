@@ -288,13 +288,29 @@ function taskStatus(task) {
 }
 
 function wechatStatus() {
-  if (!wechat.value?.configured) return { label: '未配置', badge: 'badge badge-warning' }
-  const run = wechat.value.last_run
+  const item = wechat.value
+  if (!item || item.provider === 'none' || !item.configured) {
+    return { label: '未启用', badge: 'badge badge-warning' }
+  }
+  const run = item.last_run
   if (!run) return { label: '已配置', badge: 'badge badge-success' }
   return {
     label: STATUS_LABELS[run.status] || run.status,
     badge: STATUS_BADGES[run.status] || 'badge',
   }
+}
+
+/** 接入渠道卡片只给可执行结论，不把 .env 变量名暴露给管理员界面。 */
+function wechatHint() {
+  const item = wechat.value
+  if (!item) return ''
+  if (!data.value?.online_data_enabled) {
+    return '当前为离线模式；如需公众号同步，请联系后端管理员启用'
+  }
+  if (item.provider === 'none' || !item.configured) {
+    return '公众号活动同步未启用，请联系后端管理员启用'
+  }
+  return item.hint || ''
 }
 
 function triggerBusy(task) {
@@ -449,9 +465,7 @@ onBeforeUnmount(() => {
 
     <div v-if="data && !data.online_data_enabled" class="mode-banner" role="status">
       <AppIcon name="alert-circle" :size="16" />
-      <span>
-        在线数据模式已关闭（ONLINE_DATA_MODE=off），同步任务不会运行。修改后端 .env 并重启后生效。
-      </span>
+      <span>在线数据模式未启用，同步任务不会运行。请联系后端管理员启用后重启服务。</span>
     </div>
 
     <p v-if="formError" class="notice-banner error" role="alert">
@@ -461,25 +475,27 @@ onBeforeUnmount(() => {
       </span>
     </p>
 
-    <div v-if="notice" class="sync-toast success" role="status">
-      <span class="toast-text">
-        <AppIcon name="check-circle" :size="16" />
-        <span>{{ notice }}</span>
-      </span>
-      <button class="toast-close" type="button" aria-label="关闭提示" @click="dismissNotice">
-        <AppIcon name="x" :size="16" />
-      </button>
-    </div>
-    <div v-if="error" class="sync-toast error" role="alert">
-      <span class="toast-text">
-        <AppIcon name="info" :size="16" />
-        <span>{{ error }}</span>
-      </span>
-      <div class="toast-actions">
-        <button class="btn btn-secondary btn-sm" type="button" @click="load()">重试</button>
-        <button class="toast-close" type="button" aria-label="关闭提示" @click="error = ''">
+    <div v-if="notice || error" class="sync-toast-stack">
+      <div v-if="notice" class="sync-toast success" role="status">
+        <span class="toast-text">
+          <AppIcon name="check-circle" :size="16" />
+          <span>{{ notice }}</span>
+        </span>
+        <button class="toast-close" type="button" aria-label="关闭提示" @click="dismissNotice">
           <AppIcon name="x" :size="16" />
         </button>
+      </div>
+      <div v-if="error" class="sync-toast error" role="alert">
+        <span class="toast-text">
+          <AppIcon name="info" :size="16" />
+          <span>{{ error }}</span>
+        </span>
+        <div class="toast-actions">
+          <button class="btn btn-secondary btn-sm" type="button" @click="load()">重试</button>
+          <button class="toast-close" type="button" aria-label="关闭提示" @click="error = ''">
+            <AppIcon name="x" :size="16" />
+          </button>
+        </div>
       </div>
     </div>
 
@@ -624,7 +640,7 @@ onBeforeUnmount(() => {
         <div class="section-head integration-head">
           <div>
             <h2>接入渠道</h2>
-            <p>凭据由环境变量控制</p>
+            <p>由后端管理员统一配置</p>
           </div>
         </div>
 
@@ -639,7 +655,7 @@ onBeforeUnmount(() => {
               </div>
               <span :class="wechatStatus().badge" class="task-badge">{{ wechatStatus().label }}</span>
             </header>
-            <p v-if="wechat.hint" class="task-hint">{{ wechat.hint }}</p>
+            <p v-if="wechatHint()" class="task-hint">{{ wechatHint() }}</p>
           </div>
           <div class="integration-side">
             <dl class="task-meta integration-meta">
@@ -854,15 +870,23 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.sync-toast {
+.sync-toast-stack {
   position: fixed;
   right: var(--space-6);
   bottom: var(--space-6);
   z-index: var(--z-toast);
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: flex-end;
   gap: var(--space-3);
   max-width: min(460px, calc(100vw - 32px));
+}
+
+.sync-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
   padding: 12px 12px 12px 14px;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
@@ -1149,7 +1173,7 @@ onBeforeUnmount(() => {
 }
 
 .summary-chip.warning {
-  border-color: var(--color-warning);
+  border-color: var(--color-warning-text);
   background: var(--color-warning-bg);
   color: var(--color-warning-text);
 }

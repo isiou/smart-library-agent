@@ -6,11 +6,13 @@
  * 反馈仍走 `POST /memory/recommendation/feedback`（按书名匹配最近的推荐记录）。
  * 后端会按正文引用顺序把推荐候选前置，卡片只负责展示，不从正文解析书目字段。
  */
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as memoryApi from '../../api/memory'
+import { getCatalogHoldings } from '../../api/catalog'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel } from '../../utils/displayLabels'
+import { scrollBehavior } from '../../utils/motion'
 
 const router = useRouter()
 
@@ -31,10 +33,11 @@ const MODE_META = {
 const feedbackGiven = ref({})
 const feedbackPending = ref({})
 const feedbackError = ref('')
-// 后端已把正文提到的书排到最前；首屏展示 6 本（两列三行），其余按需展开，
-// 避免候选书架再次变成一条很长的清单。
+// 推荐与检索改成横向书架：一屏 2 本、左右拖动/滑动浏览，避免多行卡片把对话
+// 拉得很长。馆藏位置需要看复本，仍保留单列与展开。
+const LOCATION_VISIBLE_LIMIT = 6
+const CAROUSEL_PREFETCH = 2
 const expandedGroups = ref({})
-const VISIBLE_LIMIT = 6
 
 const groups = computed(() =>
   (props.cards || []).filter((card) => card?.kind === 'books' && card.items?.length > 0),
@@ -45,11 +48,13 @@ function modeMeta(mode) {
 }
 
 function visibleItems(card) {
-  return expandedGroups.value[card.mode] ? card.items : card.items.slice(0, VISIBLE_LIMIT)
+  if (card.mode !== 'location') return card.items
+  return expandedGroups.value[card.mode] ? card.items : card.items.slice(0, LOCATION_VISIBLE_LIMIT)
 }
 
 function hiddenCount(card) {
-  return Math.max(0, card.items.length - VISIBLE_LIMIT)
+  if (card.mode !== 'location') return 0
+  return Math.max(0, card.items.length - LOCATION_VISIBLE_LIMIT)
 }
 
 function itemKey(card, item) {
@@ -61,6 +66,227 @@ function metaText(item) {
     .filter(Boolean)
     .join(' · ')
 }
+
+/** 推荐/检索卡片的作者行；出版社单独占一行，避免被长作者名挤掉。 */
+function bylineText(item) {
+  return [item.author, item.year, item.category ? categoryLabel(item.category) : '']
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/** “按索书号 X 排架”只是架位回退说明，不再与索书号并排重复。 */
+function displayLocation(item) {
+  const location = (item.location || '').trim()
+  if (!location) return ''
+  const callNo = (item.call_no || '').trim()
+  if (callNo && location.includes(callNo) && location.includes('按索书号')) return ''
+  return location
+}
+
+// 在线书目检索接口只返回书目字段，不返回复本；卡片按需查询馆藏，
+// 让“是否有馆藏”在列表里可见，同时不把 N 次 OPAC 请求塞进对话工具。
+const onlineHoldings = ref({})
+
+function holdingBadge(item) {
+  if (item?.source !== 'opac' || !item.marc_no) return null
+  const state = onlineHoldings.value[item.marc_no]
+  if (!state || state.loading) {
+    return { label: '馆藏…', tone: 'badge-info', title: '正在查询在线馆藏' }
+  }
+  if (state.error) {
+    return { label: '馆藏未知', tone: 'badge-info', title: '在线馆藏查询失败，可在书目详情中重试' }
+  }
+  if (state.total > 0) {
+    return {
+      label: `馆藏 ${state.total}`,
+      tone: state.available > 0 ? 'badge-success' : 'badge-info',
+      title: `在线馆藏共 ${state.total} 册，可借 ${state.available} 册`,
+    }
+  }
+  return { label: '无馆藏', tone: 'badge-error', title: '在线目录暂无复本记录' }
+}
+
+function loadOnlineHolding(item) {
+  if (item?.source !== 'opac' || !item.marc_no) return
+  const key = item.marc_no
+  const current = onlineHoldings.value[key]
+  if (current && (current.loading || current.loaded)) return
+  onlineHoldings.value[key] = { loading: true }
+  getCatalogHoldings(key)
+    .then((holdings) => {
+      const rows = Array.isArray(holdings) ? holdings : []
+      onlineHoldings.value[key] = {
+        loading: false,
+        loaded: true,
+        total: rows.length,
+        available: rows.filter((row) => /可借/.test(row.status || '')).length,
+      }
+    })
+    .catch(() => {
+      onlineHoldings.value[key] = { loading: false, loaded: true, error: true }
+    })
+}
+
+function loadHoldingsForCard(card) {
+  if (card.mode === 'location') return
+  // 横向书架只先查首屏两张；其余在滚动到附近时再查。
+  for (const item of card.items.slice(0, CAROUSEL_PREFETCH)) loadOnlineHolding(item)
+}
+
+function loadVisibleOnlineHoldings() {
+  for (const card of groups.value) loadHoldingsForCard(card)
+}
+
+// 历史回放里每条消息都是独立组件；只看当前可见的卡片组，避免打开长会话
+// 时为每条消息各发 2 条 OPAC 请求。
+const rootRef = ref(null)
+let groupObserver = null
+
+function observeGroups() {
+  if (!groupObserver || !rootRef.value) return
+  for (const element of rootRef.value.querySelectorAll('.book-group')) {
+    groupObserver.observe(element)
+  }
+}
+
+function setupGroupObserver() {
+  if (typeof IntersectionObserver === 'undefined') {
+    loadVisibleOnlineHoldings()
+    return
+  }
+  groupObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const card = groups.value.find((item) => item.mode === entry.target.dataset.mode)
+        if (card) loadHoldingsForCard(card)
+        groupObserver?.unobserve(entry.target)
+      }
+    },
+    { rootMargin: '120px' },
+  )
+  observeGroups()
+}
+
+function loadOnlineHoldingsAround(event, card) {
+  if (card.mode === 'location') return
+  const list = event.currentTarget
+  const items = card.items || []
+  if (!items.length) return
+  const first = list.querySelector('.book-item')
+  const itemWidth = (first?.getBoundingClientRect().width || list.clientWidth / 2) + 6
+  const start = Math.max(0, Math.floor(list.scrollLeft / itemWidth) - 1)
+  const end = Math.min(items.length, Math.ceil((list.scrollLeft + list.clientWidth) / itemWidth) + 1)
+  for (const item of items.slice(start, end)) loadOnlineHolding(item)
+}
+
+// 桌面用鼠标拖动横向书架；触屏保留浏览器原生的横向滑动。
+const DRAG_THRESHOLD = 4
+const dragState = ref({
+  active: false,
+  mode: null,
+  startX: 0,
+  startScroll: 0,
+  moved: false,
+  suppressClick: false,
+  pointerId: null,
+  captured: false,
+})
+
+function onCarouselPointerDown(event, card) {
+  dragState.value.suppressClick = false
+  if (card.mode === 'location' || event.pointerType !== 'mouse' || event.button !== 0) return
+  if (event.target?.closest?.('button, input, textarea, select')) return
+  const list = event.currentTarget
+  dragState.value = {
+    active: true,
+    mode: card.mode,
+    startX: event.clientX,
+    startScroll: list.scrollLeft,
+    moved: false,
+    suppressClick: false,
+    pointerId: event.pointerId,
+    captured: false,
+  }
+}
+
+function onCarouselPointerMove(event, card) {
+  const state = dragState.value
+  if (!state.active || state.mode !== card.mode) return
+  const delta = event.clientX - state.startX
+  if (!state.moved && Math.abs(delta) < DRAG_THRESHOLD) return
+  if (!state.moved) {
+    state.moved = true
+    // 只有确认是拖动后才捕获指针。按下即捕获会把普通点击的 click 目标
+    // 重定向到滚动容器，书目链接就再也收不到点击了。
+    try {
+      event.currentTarget.setPointerCapture?.(state.pointerId)
+      state.captured = true
+    } catch {
+      /* 指针已释放时忽略 */
+    }
+  }
+  event.preventDefault()
+  event.currentTarget.scrollLeft = state.startScroll - delta
+}
+
+function finishCarouselDrag(event, card) {
+  const state = dragState.value
+  if (!state.active || state.mode !== card.mode) return
+  if (state.captured) {
+    try {
+      event.currentTarget.releasePointerCapture?.(state.pointerId)
+    } catch {
+      /* 指针已释放时忽略 */
+    }
+  }
+  state.active = false
+  state.mode = null
+  state.captured = false
+  state.suppressClick = state.moved
+}
+
+function leaveCarousel(event, card) {
+  // 捕获指针后离开边界仍要继续拖动；只有尚未开始拖动时清理按下状态。
+  if (dragState.value.captured) return
+  finishCarouselDrag(event, card)
+}
+
+function onCarouselClick(event) {
+  if (!dragState.value.suppressClick) return
+  dragState.value.suppressClick = false
+  // 拖动结束时浏览器仍会补发一次 click；不能让它打开书目详情。
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function scrollBooks(event, direction) {
+  const list = event.currentTarget.closest('.book-group')?.querySelector('.book-track--carousel')
+  if (!list) return
+  list.scrollBy({
+    left: direction * Math.max(160, list.clientWidth / 2),
+    behavior: scrollBehavior(),
+  })
+}
+
+const visibleOnlineSignature = computed(() =>
+  groups.value
+    .filter((card) => card.mode !== 'location')
+    .flatMap((card) =>
+      card.items.filter((item) => item.source === 'opac' && item.marc_no).map((item) => item.marc_no),
+    )
+    .join('|'),
+)
+
+onMounted(() => {
+  setupGroupObserver()
+  nextTick(observeGroups)
+})
+watch(visibleOnlineSignature, () => {
+  if (groupObserver) nextTick(observeGroups)
+  else loadVisibleOnlineHoldings()
+})
+onBeforeUnmount(() => groupObserver?.disconnect())
 
 function holdingPlace(holding) {
   return [holding.location, holding.shelf].filter(Boolean).join(' ')
@@ -115,104 +341,186 @@ async function submitFeedback(card, item, interested) {
 </script>
 
 <template>
-  <section v-if="groups.length" class="book-results" aria-label="书目结果">
-    <section v-for="card in groups" :key="card.mode" class="book-group" :class="`book-group--${card.mode}`">
+  <section v-if="groups.length" ref="rootRef" class="book-results" aria-label="书目结果">
+    <section
+      v-for="card in groups"
+      :key="card.mode"
+      class="book-group"
+      :class="`book-group--${card.mode}`"
+      :data-mode="card.mode"
+    >
       <header class="book-group-head">
         <AppIcon :name="modeMeta(card.mode).icon" :size="14" />
         <span class="book-group-label">{{ modeMeta(card.mode).label }}</span>
         <span class="book-group-count">{{ card.items.length }} {{ modeMeta(card.mode).unit }}</span>
+        <span v-if="card.mode !== 'location' && card.items.length > 2" class="book-drag-hint">
+          左右拖动
+        </span>
+        <div v-if="card.mode !== 'location' && card.items.length > 2" class="book-carousel-nav">
+          <button
+            type="button"
+            class="book-scroll-btn"
+            aria-label="向前浏览书目"
+            @click="scrollBooks($event, -1)"
+          >
+            <AppIcon name="arrow-left" :size="13" />
+          </button>
+          <button
+            type="button"
+            class="book-scroll-btn"
+            aria-label="向后浏览书目"
+            @click="scrollBooks($event, 1)"
+          >
+            <AppIcon name="arrow-right" :size="13" />
+          </button>
+        </div>
       </header>
       <p v-if="card.mode === 'recommend'" class="book-group-hint">
         {{ card.featured_count ? '正文推荐已置顶 · 其余按入藏日期' : '按入藏日期排序' }}
       </p>
 
-      <TransitionGroup name="book-item" tag="ul" class="book-list">
-        <li
-          v-for="(item, index) in visibleItems(card)"
-          :key="`${itemKey(card, item)}:${index}`"
-          class="book-item"
-          :class="{
-            'has-feedback': feedbackGiven[itemKey(card, item)] !== undefined,
-          }"
+      <div
+        class="book-track"
+        :class="{
+          'book-track--carousel': card.mode !== 'location',
+          'is-dragging': dragState.active && dragState.mode === card.mode,
+        }"
+        :tabindex="card.mode === 'location' ? undefined : 0"
+        @scroll="loadOnlineHoldingsAround($event, card)"
+        @pointerdown="onCarouselPointerDown($event, card)"
+        @pointermove="onCarouselPointerMove($event, card)"
+        @pointerup="finishCarouselDrag($event, card)"
+        @pointercancel="finishCarouselDrag($event, card)"
+        @pointerleave="leaveCarousel($event, card)"
+        @click.capture="onCarouselClick"
+      >
+        <TransitionGroup
+          name="book-item"
+          tag="ul"
+          class="book-list"
+          :class="{ 'book-list--carousel': card.mode !== 'location' }"
         >
-          <a
-            class="book-main"
-            :class="{ 'book-link': detailHref(item) }"
-            :href="detailHref(item) || undefined"
-            :aria-label="detailLabel(item)"
-            @click="onBookClick($event, item)"
+          <li
+            v-for="(item, index) in visibleItems(card)"
+            :key="`${itemKey(card, item)}:${index}`"
+            class="book-item"
+            :class="{
+              'has-feedback': feedbackGiven[itemKey(card, item)] !== undefined,
+            }"
           >
-            <div class="book-head">
-              <span class="book-title" :title="item.title">《{{ item.title }}》</span>
-              <span v-if="item.status" class="badge" :class="statusBadge(item.status)">{{
-                item.status
-              }}</span>
-            </div>
-
-            <p v-if="metaText(item)" class="book-meta" :title="metaText(item)">{{ metaText(item) }}</p>
-
-            <div v-if="card.mode === 'location'" class="book-holdings">
-              <template v-if="item.holdings && item.holdings.length">
-                <div
-                  v-for="(holding, holdingIndex) in item.holdings"
-                  :key="`${holdingPlace(holding)}:${holding.barcode || holdingIndex}`"
-                  class="holding-row"
+            <a
+              class="book-main"
+              :class="{ 'book-link': detailHref(item) }"
+              :href="detailHref(item) || undefined"
+              draggable="false"
+              :aria-label="detailLabel(item)"
+              @click="onBookClick($event, item)"
+            >
+              <div class="book-head">
+                <span class="book-title" :title="item.title">《{{ item.title }}》</span>
+                <span v-if="item.status" class="badge" :class="statusBadge(item.status)">{{
+                  item.status
+                }}</span>
+                <span
+                  v-if="card.mode !== 'location' && holdingBadge(item)"
+                  class="badge"
+                  :class="holdingBadge(item).tone"
+                  :title="holdingBadge(item).title"
+                  >{{ holdingBadge(item).label }}</span
                 >
-                  <span class="holding-place">{{ holdingPlace(holding) || '馆藏地未知' }}</span>
-                  <span v-if="holding.status" class="badge" :class="statusBadge(holding.status)">{{
-                    holding.status
-                  }}</span>
-                  <span v-if="holding.call_no" class="holding-call">索书号 {{ holding.call_no }}</span>
-                  <span v-if="holding.barcode" class="holding-code">条码 {{ holding.barcode }}</span>
-                </div>
-                <p v-if="item.holdings_total > item.holdings.length" class="holding-more">
-                  另有 {{ item.holdings_total - item.holdings.length }} 条复本，可在书目详情中查看
+              </div>
+
+              <template v-if="card.mode === 'location'">
+                <p v-if="metaText(item)" class="book-meta" :title="metaText(item)">
+                  {{ metaText(item) }}
                 </p>
               </template>
-              <div v-else class="holding-row">
-                <span class="holding-place">{{ item.location || '暂无复本记录' }}</span>
-                <span v-if="item.call_no" class="holding-call">索书号 {{ item.call_no }}</span>
+              <template v-else>
+                <p class="book-meta" :title="bylineText(item) || undefined">
+                  {{ bylineText(item) || '作者信息未录入' }}
+                </p>
+                <p class="book-publisher" :title="item.publisher || undefined">
+                  <span class="book-field-label">出版社</span>
+                  <span class="book-publisher-value">{{ item.publisher || '—' }}</span>
+                </p>
+              </template>
+
+              <div v-if="card.mode === 'location'" class="book-holdings">
+                <template v-if="item.holdings && item.holdings.length">
+                  <div
+                    v-for="(holding, holdingIndex) in item.holdings"
+                    :key="`${holdingPlace(holding)}:${holding.barcode || holdingIndex}`"
+                    class="holding-row"
+                  >
+                    <span class="holding-place">{{ holdingPlace(holding) || '馆藏地未知' }}</span>
+                    <span v-if="holding.status" class="badge" :class="statusBadge(holding.status)">{{
+                      holding.status
+                    }}</span>
+                    <span v-if="holding.call_no" class="holding-call">索书号 {{ holding.call_no }}</span>
+                    <span v-if="holding.barcode" class="holding-code">条码 {{ holding.barcode }}</span>
+                  </div>
+                  <p v-if="item.holdings_total > item.holdings.length" class="holding-more">
+                    另有 {{ item.holdings_total - item.holdings.length }} 条复本，可在书目详情中查看
+                  </p>
+                </template>
+                <div v-else class="holding-row">
+                  <span class="holding-place">{{ item.location || '暂无复本记录' }}</span>
+                  <span v-if="item.call_no" class="holding-call">索书号 {{ item.call_no }}</span>
+                </div>
+              </div>
+            </a>
+
+            <div v-if="card.mode !== 'location'" class="book-bottom">
+              <a
+                class="book-facts"
+                :href="detailHref(item) || undefined"
+                :aria-label="detailLabel(item)"
+                draggable="false"
+                @click="onBookClick($event, item)"
+              >
+                <span class="book-field-label">索书号</span>
+                <span class="book-fact--call" :title="item.call_no || undefined">{{
+                  item.call_no || '—'
+                }}</span>
+                <span v-if="displayLocation(item)" class="book-location" :title="displayLocation(item)">
+                  {{ displayLocation(item) }}
+                </span>
+              </a>
+
+              <div v-if="card.mode === 'recommend'" class="book-feedback">
+                <button
+                  type="button"
+                  class="feedback-btn"
+                  :class="{ active: feedbackGiven[itemKey(card, item)] === true }"
+                  :aria-pressed="feedbackGiven[itemKey(card, item)] === true"
+                  :disabled="
+                    !feedbackEnabled ||
+                    feedbackGiven[itemKey(card, item)] !== undefined ||
+                    feedbackPending[itemKey(card, item)]
+                  "
+                  @click="submitFeedback(card, item, true)"
+                >
+                  感兴趣
+                </button>
+                <button
+                  type="button"
+                  class="feedback-btn feedback-btn-no"
+                  :class="{ active: feedbackGiven[itemKey(card, item)] === false }"
+                  :aria-pressed="feedbackGiven[itemKey(card, item)] === false"
+                  :disabled="
+                    !feedbackEnabled ||
+                    feedbackGiven[itemKey(card, item)] !== undefined ||
+                    feedbackPending[itemKey(card, item)]
+                  "
+                  @click="submitFeedback(card, item, false)"
+                >
+                  不感兴趣
+                </button>
               </div>
             </div>
-
-            <div v-else-if="item.call_no || item.location" class="book-facts">
-              <span v-if="item.call_no" class="book-fact book-fact--call">索书号 {{ item.call_no }}</span>
-              <span v-if="item.location" class="book-fact">{{ item.location }}</span>
-            </div>
-          </a>
-
-          <div v-if="card.mode === 'recommend'" class="book-feedback">
-            <button
-              type="button"
-              class="feedback-btn"
-              :class="{ active: feedbackGiven[itemKey(card, item)] === true }"
-              :aria-pressed="feedbackGiven[itemKey(card, item)] === true"
-              :disabled="
-                !feedbackEnabled ||
-                feedbackGiven[itemKey(card, item)] !== undefined ||
-                feedbackPending[itemKey(card, item)]
-              "
-              @click="submitFeedback(card, item, true)"
-            >
-              感兴趣
-            </button>
-            <button
-              type="button"
-              class="feedback-btn feedback-btn-no"
-              :class="{ active: feedbackGiven[itemKey(card, item)] === false }"
-              :aria-pressed="feedbackGiven[itemKey(card, item)] === false"
-              :disabled="
-                !feedbackEnabled ||
-                feedbackGiven[itemKey(card, item)] !== undefined ||
-                feedbackPending[itemKey(card, item)]
-              "
-              @click="submitFeedback(card, item, false)"
-            >
-              不感兴趣
-            </button>
-          </div>
-        </li>
-      </TransitionGroup>
+          </li>
+        </TransitionGroup>
+      </div>
 
       <button
         v-if="hiddenCount(card) > 0"
@@ -271,11 +579,11 @@ async function submitFeedback(card, item, interested) {
   line-height: 1.4;
 }
 
-/* 推荐与检索是多条书目，用两列书架缩短纵向长度；馆藏位置通常只有一两条，
-   保留单列以完整展示复本。 */
+/* 馆藏位置默认单列，完整展示复本；推荐/检索由 .book-list--carousel
+   覆盖成一行横向书架。 */
 .book-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 0;
   padding: 8px 0 0;
@@ -285,6 +593,87 @@ async function submitFeedback(card, item, interested) {
 .book-group--location .book-list {
   grid-template-columns: 1fr;
   gap: 0;
+}
+
+/* 推荐与检索是一行横向书架：一屏两张，触屏原生滑动、桌面鼠标拖动。
+   滚动容器放在外层，内层 ul 只负责 flex 轨道。 */
+.book-track {
+  min-width: 0;
+}
+
+.book-track--carousel {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  cursor: grab;
+  -webkit-overflow-scrolling: touch;
+}
+
+.book-track--carousel.is-dragging {
+  cursor: grabbing;
+  scroll-snap-type: none;
+  scroll-behavior: auto;
+  user-select: none;
+}
+
+.book-list--carousel {
+  display: flex;
+  grid-template-columns: none;
+  gap: 6px;
+}
+
+.book-list--carousel > .book-item {
+  flex: 0 0 calc(50% - 3px);
+  scroll-snap-align: start;
+}
+
+.book-track--carousel:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.book-track--carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.book-drag-hint {
+  margin-left: 6px;
+  color: var(--color-text-muted);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+.book-carousel-nav {
+  display: flex;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.book-scroll-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.book-scroll-btn:hover {
+  border-color: var(--color-primary-text);
+  color: var(--color-primary-text);
 }
 
 .book-item {
@@ -352,6 +741,25 @@ async function submitFeedback(card, item, interested) {
   -webkit-line-clamp: 2;
 }
 
+/* 推荐与检索的卡片内部固定成同一套行高：书名两行、作者一行、出版社一行、
+   横线、索书号一行。这样横向卡片的横线与字段起点能对齐。 */
+.book-group--recommend .book-head,
+.book-group--search .book-head {
+  min-height: 3em;
+}
+
+.book-group--recommend .book-item,
+.book-group--search .book-item {
+  min-height: 142px;
+}
+
+.book-group--recommend .book-meta,
+.book-group--search .book-meta,
+.book-group--recommend .book-publisher,
+.book-group--search .book-publisher {
+  min-height: 1.5em;
+}
+
 .book-head .badge {
   flex: 0 0 auto;
   margin-top: 1px;
@@ -365,6 +773,31 @@ async function submitFeedback(card, item, interested) {
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.book-publisher {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.book-publisher-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.book-field-label {
+  flex: 0 0 3em;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .book-holdings {
@@ -399,42 +832,68 @@ async function submitFeedback(card, item, interested) {
   font-size: 11px;
 }
 
+/* 索书号与反馈共用卡片底部一行，空间不足时才让反馈换到下一行。 */
+.book-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 1.8em;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-light);
+}
+
 .book-facts {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 0;
-}
-
-.book-fact {
-  display: inline-flex;
+  flex: 1 1 auto;
   align-items: center;
-  max-width: 100%;
-  padding: 1px 7px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.book-fact--call {
+  gap: 6px;
+  min-width: 110px;
+  min-height: 24px;
   overflow: hidden;
-  font-family: var(--font-mono);
-  letter-spacing: 0.01em;
-  text-overflow: ellipsis;
+  color: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  text-decoration: none;
   white-space: nowrap;
 }
 
-/* 反馈放在卡片底部。桌面端在悬停或键盘聚焦时以浮层出现，不预留一行高度；
-   触屏没有 hover，按钮保持常显。所有推荐条目行为一致，已反馈的条目继续显示。 */
+.book-facts:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.book-fact--call {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+}
+
+.book-location {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+/* 反馈固定在卡片底部操作行；与索书号同一行时靠右，宽度不足时自动换行。 */
 .book-feedback {
   display: flex;
+  flex: 0 0 auto;
   justify-content: flex-end;
   gap: 6px;
-  margin-top: auto;
-  padding-top: 6px;
-  border-top: 1px solid var(--color-border-light);
+  min-height: 24px;
+  margin-left: auto;
+  padding: 0;
+  border-top: 0;
 }
 
 .feedback-btn {
@@ -464,47 +923,14 @@ async function submitFeedback(card, item, interested) {
 }
 
 .feedback-btn-no.active {
-  border-color: var(--color-error);
+  border-color: var(--color-error-text);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .feedback-btn:disabled {
   opacity: 0.55;
   cursor: default;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  /* 缺少索书号时卡片会更矮；留出底部空间，浮层不会压住标题或元信息。 */
-  .book-group--recommend .book-item {
-    min-height: 84px;
-  }
-
-  .book-feedback {
-    position: absolute;
-    right: 8px;
-    bottom: 6px;
-    z-index: 1;
-    padding: 2px 0 0 10px;
-    border-top: 0;
-    border-radius: var(--radius-full);
-    background: var(--color-surface);
-    box-shadow: -10px 0 10px var(--color-surface);
-    opacity: 0;
-    transform: translateY(2px);
-    pointer-events: none;
-    transition:
-      opacity var(--transition-fast),
-      transform var(--transition-fast);
-  }
-
-  .book-item:hover .book-feedback,
-  .book-item:focus-within .book-feedback,
-  .book-item.has-feedback .book-feedback {
-    opacity: 1;
-    transform: none;
-    pointer-events: auto;
-  }
 }
 
 .book-more {
@@ -550,10 +976,18 @@ async function submitFeedback(card, item, interested) {
   transform: translateY(4px);
 }
 
-@container (max-width: 640px) {
+@container (max-width: 360px) {
   .book-list {
     grid-template-columns: 1fr;
     gap: 6px;
+  }
+
+  .book-list--carousel > .book-item {
+    flex-basis: 100%;
+  }
+
+  .book-drag-hint {
+    display: none;
   }
 
   .book-group {

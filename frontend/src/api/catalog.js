@@ -22,6 +22,12 @@ export async function getCatalogBook(marcNo) {
   return data
 }
 
+/** 在线馆藏复本；用于对话书目卡片展示“是否有馆藏”。 */
+export async function getCatalogHoldings(marcNo) {
+  const { data } = await client.get(`/catalog/books/${encodeURIComponent(marcNo)}/holdings`)
+  return data
+}
+
 /** 热门榜与馆员推荐快照；db / online 两种图书数据源下都可读取。 */
 export async function getHighlights(params = {}) {
   const { data } = await client.get('/catalog/highlights', { params })

@@ -17,6 +17,7 @@ import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import ModalShell from '../components/common/ModalShell.vue'
 import PagerBar from '../components/common/PagerBar.vue'
+import { useBackgroundTask } from '../composables/useBackgroundTask'
 import { useAuthStore } from '../stores/auth'
 import { activityStatusLabel, refineStatusLabel, sourceLabel } from '../utils/displayLabels'
 import { formatDate, formatDateTime } from '../utils/format'
@@ -105,6 +106,8 @@ const syncForm = reactive({ account: '', limit: 10 })
 
 // 自动整理
 const refining = ref(false)
+const refineTask = useBackgroundTask()
+const importTask = useBackgroundTask()
 
 // 删除确认（`ConfirmDialog` 而不是 `window.confirm`：后者不可样式化，且体验与其余确认框不一致）
 const pendingRemove = ref(null)
@@ -165,11 +168,15 @@ async function refinePending() {
   refining.value = true
   error.value = ''
   try {
-    const res = await api.refineActivities({})
-    notice.value = `自动整理：完成 ${res.done} 条，失败 ${res.failed} 条，跳过 ${res.skipped} 条`
-    await load()
-  } catch (err) {
-    error.value = extractErrorMessage(err, '批量整理失败')
+    await refineTask.start(() => api.refineActivities({}), {
+      onDone: async (res) => {
+        notice.value = `自动整理：完成 ${res?.done ?? 0} 条，失败 ${res?.failed ?? 0} 条，跳过 ${res?.skipped ?? 0} 条`
+        await load()
+      },
+      onError: (err) => {
+        error.value = extractErrorMessage(err, '批量整理失败')
+      },
+    })
   } finally {
     refining.value = false
   }
@@ -411,10 +418,15 @@ async function runImport() {
   syncError.value = ''
   syncResult.value = null
   try {
-    syncResult.value = await api.importActivityUrls(urls)
-    await load()
-  } catch (err) {
-    syncError.value = extractErrorMessage(err, '导入失败')
+    await importTask.start(() => api.importActivityUrls(urls), {
+      onDone: async (result) => {
+        syncResult.value = result
+        await load()
+      },
+      onError: (err) => {
+        syncError.value = extractErrorMessage(err, '导入失败')
+      },
+    })
   } finally {
     syncing.value = false
   }
@@ -1107,12 +1119,12 @@ onMounted(() => {
 
 .ac-badge.s-draft {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 
 .ac-badge.s-cancelled {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .ac-badge.r-pending {
@@ -1126,13 +1138,13 @@ onMounted(() => {
 
 .ac-badge.r-done {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 
 .ac-badge.r-failed,
 .ac-badge.warn-badge {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 
 .meta {
@@ -1245,18 +1257,18 @@ onMounted(() => {
 }
 
 .conf-high {
-  color: var(--color-success);
-  border-color: var(--color-success);
+  color: var(--color-success-text);
+  border-color: var(--color-success-text);
 }
 
 .conf-medium {
-  color: var(--color-warning);
-  border-color: var(--color-warning);
+  color: var(--color-warning-text);
+  border-color: var(--color-warning-text);
 }
 
 .conf-low {
-  color: var(--color-error);
-  border-color: var(--color-error);
+  color: var(--color-error-text);
+  border-color: var(--color-error-text);
 }
 
 .ai-notes {
@@ -1354,7 +1366,7 @@ onMounted(() => {
 }
 
 .error {
-  color: var(--color-error);
+  color: var(--color-error-text);
   font-size: var(--text-sm);
 }
 
@@ -1370,7 +1382,7 @@ onMounted(() => {
 }
 
 .result .warn {
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 
 @media (max-width: 767px) {

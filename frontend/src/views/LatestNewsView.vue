@@ -479,7 +479,7 @@ function pageChange(next) {
 }
 
 .category-notice {
-  color: var(--color-warning);
+  color: var(--color-warning-text);
   background: var(--color-warning-bg);
 }
 
@@ -494,17 +494,17 @@ function pageChange(next) {
 }
 
 .status-published {
-  color: var(--color-success);
+  color: var(--color-success-text);
   background: var(--color-success-bg);
 }
 
 .status-pending {
-  color: var(--color-warning);
+  color: var(--color-warning-text);
   background: var(--color-warning-bg);
 }
 
 .status-rejected {
-  color: var(--color-error);
+  color: var(--color-error-text);
   background: var(--color-error-bg);
 }
 

@@ -20,7 +20,7 @@ import AppIcon from '../components/common/AppIcon.vue'
 import * as memoryApi from '../api/memory'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
 import { useAuthStore } from '../stores/auth'
-import { categoryLabel } from '../utils/displayLabels'
+import { categoryLabel, sourceLabel } from '../utils/displayLabels'
 import { barPercent, formatDate } from '../utils/format'
 
 const auth = useAuthStore()
@@ -31,14 +31,10 @@ const actionNote = ref('')
 const busy = ref(false)
 const showResetConfirm = ref(false)
 const showClearRecommendationsConfirm = ref(false)
-
-/** 偏好标签的来源说明。后端 `user_preference_tags.source` 的取值与写入方一一对应。 */
-const SOURCE_LABEL = {
-  chat: '对话记忆',
-  feedback: '推荐反馈',
-  borrowing: '借阅派生',
-  explicit: '演示指定',
-}
+const visibility = ref({ profile_visibility: 'peers', show_affiliation: false })
+const visibilitySaving = ref(false)
+const visibilityError = ref('')
+const visibilityNote = ref('')
 
 const tags = computed(() =>
   [...(profile.value?.tags || [])].sort((a, b) => (b.weight || 0) - (a.weight || 0)),
@@ -100,7 +96,28 @@ const recommendations = computed(() => {
 
 async function load() {
   const data = await run(() => memoryApi.getProfile())
-  if (data) profile.value = data
+  if (data) {
+    profile.value = data
+    visibility.value = {
+      profile_visibility: data.visibility?.profile_visibility || 'peers',
+      show_affiliation: Boolean(data.visibility?.show_affiliation),
+    }
+  }
+}
+
+async function saveVisibility() {
+  visibilitySaving.value = true
+  visibilityError.value = ''
+  visibilityNote.value = ''
+  try {
+    const data = await memoryApi.updateProfileVisibility(visibility.value)
+    visibility.value = { ...data }
+    visibilityNote.value = '资料可见性已更新'
+  } catch (e) {
+    visibilityError.value = extractErrorMessage(e, '保存可见性失败')
+  } finally {
+    visibilitySaving.value = false
+  }
 }
 
 async function rebuild() {
@@ -196,7 +213,7 @@ onMounted(() => {
       </button>
     </header>
 
-    <p v-if="profile && !canRebuild" class="rebuild-hint">暂无借阅记录，暂不能按借阅重新生成画像。</p>
+    <p v-if="profile && !canRebuild" class="rebuild-hint">暂无借阅记录无法重新生成画像</p>
 
     <div v-if="actionNote" class="banner note" role="status">
       <AppIcon name="check-circle" :size="15" />
@@ -229,7 +246,7 @@ onMounted(() => {
         </div>
         <div class="stat">
           <span class="stat-value">{{ recommendations.length }}</span>
-          <span class="stat-label">推荐记录</span>
+          <span class="stat-label">推荐书目</span>
         </div>
       </section>
 
@@ -261,7 +278,7 @@ onMounted(() => {
                 <span class="tag-bar-fill" :style="{ width: barPercent(t.weight, maxWeight) }"></span>
               </span>
               <span class="tag-source" :data-source="t.source">
-                {{ SOURCE_LABEL[t.source] || t.source }}
+                {{ sourceLabel(t.source) }}
               </span>
             </div>
           </div>
@@ -330,6 +347,37 @@ onMounted(() => {
                 <dd>{{ value }}</dd>
               </div>
             </dl>
+
+            <div class="visibility-block">
+              <label class="visibility-label" for="profile-visibility">资料可见性</label>
+              <select
+                id="profile-visibility"
+                v-model="visibility.profile_visibility"
+                class="form-select"
+                :disabled="visibilitySaving"
+              >
+                <option value="public">公开：登录读者可见</option>
+                <option value="peers">仅撮合：只出现在学习伙伴结果</option>
+                <option value="private">私密：仅自己与管理员可见</option>
+              </select>
+              <label class="visibility-check">
+                <input v-model="visibility.show_affiliation" type="checkbox" :disabled="visibilitySaving" />
+                <span>在撮合结果中显示院系与专业</span>
+              </label>
+              <p class="muted small">公开会进入读者列表；仅撮合不会进入列表；院系与专业默认隐藏</p>
+              <p v-if="visibilityError" class="visibility-error" role="alert">
+                {{ visibilityError }}
+              </p>
+              <p v-if="visibilityNote" class="visibility-note" role="status">{{ visibilityNote }}</p>
+              <button
+                class="btn btn-secondary btn-sm"
+                type="button"
+                :disabled="visibilitySaving"
+                @click="saveVisibility"
+              >
+                {{ visibilitySaving ? '保存中…' : '保存可见性' }}
+              </button>
+            </div>
           </section>
 
           <section class="card">
@@ -454,7 +502,7 @@ onMounted(() => {
 
 .error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .loading-state {
@@ -697,7 +745,7 @@ onMounted(() => {
 
 .ghost-action.danger:hover:not(:disabled) {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .ghost-action:disabled {
@@ -802,6 +850,45 @@ onMounted(() => {
   margin: 0;
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+}
+
+.visibility-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-light);
+}
+
+.visibility-label {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.visibility-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.visibility-check input {
+  accent-color: var(--color-primary);
+}
+
+.visibility-error {
+  margin: 0;
+  color: var(--color-error-text);
+  font-size: var(--text-xs);
+}
+
+.visibility-note {
+  margin: 0;
+  color: var(--color-success-text);
+  font-size: var(--text-xs);
 }
 
 /* 借阅分类 */

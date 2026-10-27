@@ -461,12 +461,12 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   color: var(--dh-ink-soft);
 }
 .idd-badge.ok {
-  color: var(--color-success);
-  border-color: var(--color-success);
+  color: var(--color-success-text);
+  border-color: var(--color-success-text);
 }
 .idd-badge.warn {
-  color: var(--color-warning);
-  border-color: var(--color-warning);
+  color: var(--color-warning-text);
+  border-color: var(--color-warning-text);
 }
 .archive-note {
   margin: var(--space-2) 0 var(--space-4);
@@ -728,7 +728,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   }
 }
 .error {
-  color: var(--color-error);
+  color: var(--color-error-text);
   padding: var(--space-4);
   font-size: var(--text-sm);
 }

@@ -479,7 +479,7 @@ onMounted(load)
 .alert {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error);
-  color: var(--color-error);
+  color: var(--color-error-text);
   border-radius: var(--radius-md);
   padding: 10px 14px;
   font-size: var(--text-sm);
@@ -561,17 +561,17 @@ onMounted(load)
 
 .sev.high {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .sev.medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 
 .sev.info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--color-info-text);
 }
 
 .detail {

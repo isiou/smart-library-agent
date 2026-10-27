@@ -310,7 +310,7 @@ function onBodyAfterLeave(el) {
 
 .process-step.failed .process-dot.tool {
   background: var(--color-error-bg);
-  color: var(--color-error-text);
+  color: var(--color-error);
 }
 
 @media (prefers-reduced-motion: reduce) {

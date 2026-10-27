@@ -151,7 +151,7 @@ onMounted(() => {
 }
 
 .col-date.overdue {
-  color: var(--color-error);
+  color: var(--color-error-text);
   font-weight: 500;
 }
 

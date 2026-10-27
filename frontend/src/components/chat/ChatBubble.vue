@@ -5,7 +5,7 @@ import MarkdownContent from './MarkdownContent.vue'
 import ChatProcess from './ChatProcess.vue'
 import BookResultCards from './BookResultCards.vue'
 import AppIcon from '../common/AppIcon.vue'
-import { categoryLabel, sourceLabel } from '../../utils/displayLabels'
+import { categoryLabel, collectionLabel, sourceLabel } from '../../utils/displayLabels'
 import { scrollBehavior } from '../../utils/motion'
 import { safeExternalUrl } from '../../utils/url'
 import { useSpeech } from '../../composables/useSpeech'
@@ -147,13 +147,7 @@ const feedbackError = ref('')
 // （见 onAnswerClick）—— 收起状态下列表没渲染，锚点无处可落，所以必须靠这个交互兜住。
 const expandedSource = ref(null)
 
-const COLLECTION_LABELS = {
-  knowledge_entries: '知识库',
-  regulations: '规章制度',
-  special_collections: '特藏资料',
-  latest_news: '图书馆最新消息',
-  web: '网络来源',
-}
+const INTERNAL_SOURCE_COLLECTIONS = new Set(['knowledge_entries', 'regulations', 'special_collections'])
 
 function externalUrl(source) {
   return safeExternalUrl(source?.source_url)
@@ -166,7 +160,7 @@ function sourceLink(source) {
   }
   const id = Number(source.entry_id)
   if (!Number.isSafeInteger(id) || id < 1) return ''
-  if (!COLLECTION_LABELS[source.collection]) return ''
+  if (!INTERNAL_SOURCE_COLLECTIONS.has(source.collection)) return ''
   return `/sources/${source.collection}/${id}`
 }
 
@@ -339,7 +333,7 @@ function onAnswerClick(event) {
                 <span class="source-index">{{ src.index || i + 1 }}</span>
                 <span class="source-title">{{ src.title || '查看来源资料' }}</span>
                 <span class="source-meta">
-                  <span class="source-type">{{ COLLECTION_LABELS[src.collection] || '参考资料' }}</span>
+                  <span class="source-type">{{ collectionLabel(src.collection) }}</span>
                   <span v-if="src.category" class="source-cat">{{ categoryLabel(src.category) }}</span>
                   <span v-if="originLabel(src)" class="source-src">{{ originLabel(src) }}</span>
                 </span>
@@ -564,8 +558,8 @@ function onAnswerClick(event) {
 }
 .btn-not-interested.active {
   background: var(--color-error-bg);
-  color: var(--color-error);
-  border-color: var(--color-error);
+  color: var(--color-error-text);
+  border-color: var(--color-error-text);
 }
 .btn-feedback:disabled {
   opacity: 0.5;

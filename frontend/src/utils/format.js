@@ -37,8 +37,16 @@ function toDate(value) {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-function pad2(value) {
-  return String(value).padStart(2, '0')
+/** 书架位置：优先用后端算好的 `shelf_address`，其次拼 Location，最后回退索书号。 */
+export function shelfText(book) {
+  if (!book) return ''
+  if (book.shelf_address) return book.shelf_address
+  if (book.location) {
+    const parts = [`${book.location.floor}F ${book.location.section}区 ${book.location.shelf}架`]
+    if (book.location.description) parts.push(book.location.description)
+    return parts.join(' · ')
+  }
+  return book.call_no ? `按索书号 ${book.call_no} 排架` : ''
 }
 
 const BEIJING_TIME_ZONE = 'Asia/Shanghai'

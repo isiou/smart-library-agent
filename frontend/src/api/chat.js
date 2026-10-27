@@ -54,6 +54,8 @@ export async function uploadAttachment(file, sessionId) {
 
 const HANDLERS = {
   token: 'onToken',
+  // 工具轮如果先下发了正文再暴露工具调用，后端会让前端撤回这段前缀。
+  token_reset: 'onTokenReset',
   done: 'onDone',
   error: 'onError',
   metadata: 'onMetadata',
@@ -74,6 +76,7 @@ export function sendMessage(
   keepContext = false,
   {
     onToken,
+    onTokenReset,
     onDone,
     onError,
     onMetadata,
@@ -93,6 +96,7 @@ export function sendMessage(
 ) {
   const handlers = {
     onToken,
+    onTokenReset,
     onDone,
     onError,
     onMetadata,

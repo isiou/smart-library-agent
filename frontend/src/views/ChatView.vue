@@ -672,7 +672,7 @@ async function handleClearAllConfirm() {
 
 .row-del:hover {
   background: var(--color-error-bg);
-  color: var(--color-error-text);
+  color: var(--color-error);
 }
 
 /* 触屏没有 hover，删除入口必须常显，否则用户根本不知道会话可以删。 */
@@ -693,7 +693,7 @@ async function handleClearAllConfirm() {
 
 .side-status.error {
   flex-wrap: wrap;
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .side-retry {
@@ -771,7 +771,7 @@ async function handleClearAllConfirm() {
 
 .side-link.danger:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 /* 窄屏：历史栏变成覆盖式抽屉 */
@@ -1028,7 +1028,7 @@ async function handleClearAllConfirm() {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
   font-size: var(--text-sm);
 }
 

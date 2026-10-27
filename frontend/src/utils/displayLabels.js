@@ -35,8 +35,10 @@ const CATEGORY_LABELS = {
 }
 
 const SOURCE_LABELS = {
-  chat: '对话记录',
+  chat: '对话记忆',
   feedback: '推荐反馈',
+  borrowing: '借阅派生',
+  explicit: '演示指定',
   manual: '手动录入',
   library_official: '图书馆官网',
   pdf: 'PDF 文档导入',
@@ -62,6 +64,23 @@ export const BORROW_STATUS = {
   returned: { label: '已归还', badge: 'badge-success' },
   returned_late: { label: '逾期归还', badge: 'badge-warning' },
   overdue: { label: '已逾期', badge: 'badge-error' },
+}
+
+/**
+ * 馆藏可用状态。与借阅记录状态是两套枚举，`borrowed` 在这里表示「已借出」，
+ * 不能复用 `BORROW_STATUS` 的「借阅中」文案。
+ */
+export const BOOK_STATUS = {
+  available: { label: '可借', badge: 'badge-success' },
+  borrowed: { label: '已借出', badge: 'badge-error' },
+  reserved: { label: '已预约', badge: 'badge-warning' },
+}
+
+/** 展览状态；列表、详情与策展管理共用。 */
+export const EXHIBITION_STATUS = {
+  draft: '草稿',
+  published: '已发布',
+  archived: '已归档',
 }
 
 /**
@@ -125,6 +144,42 @@ export function sourceLabel(value) {
 export function borrowStatusMeta(status) {
   const key = String(status || '').trim()
   return BORROW_STATUS[key] || { label: key, badge: '' }
+}
+
+/** 馆藏可用状态的文案与徽章类名；未知状态显示「状态未知」。 */
+export function bookStatusMeta(status) {
+  const key = String(status || '').trim()
+  return BOOK_STATUS[key] || { label: '状态未知', badge: 'badge-warning' }
+}
+
+/** 在线复本状态来自 OPAC 文本，只做展示分级，不改写原文。 */
+export function holdingStatusBadge(status) {
+  const value = String(status || '')
+  if (!value) return 'badge-warning'
+  // 先判否定式：「不可借」也包含子串「可借」。
+  if (/(不可|不外借|已借|借出|闭架)/.test(value)) return 'badge-error'
+  if (value.includes('可借')) return 'badge-success'
+  return 'badge-warning'
+}
+
+const COLLECTION_LABELS = {
+  knowledge_entries: '知识库',
+  regulations: '规章制度',
+  special_collections: '特藏资料',
+  latest_news: '图书馆最新消息',
+  web: '网络来源',
+}
+
+/** 引用来源的集合标签；chat 来源面板与来源详情页共用。 */
+export function collectionLabel(value) {
+  const key = String(value || '').trim()
+  return COLLECTION_LABELS[key] || '参考资料'
+}
+
+/** 展览状态文案；未知取值原样返回。 */
+export function exhibitionStatusLabel(status) {
+  const key = String(status || '').trim()
+  return EXHIBITION_STATUS[key] || key
 }
 
 /** 活动状态文案；未知取值原样返回。 */

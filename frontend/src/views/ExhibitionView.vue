@@ -13,6 +13,7 @@ import { useRoute, useRouter } from 'vue-router'
 import * as api from '../api/specialCollection'
 import AppIcon from '../components/common/AppIcon.vue'
 import { extractErrorMessage } from '../api/client'
+import { exhibitionStatusLabel } from '../utils/displayLabels'
 import { scrollBehavior } from '../utils/motion'
 import { safeExternalUrl } from '../utils/url'
 import { useAuthStore } from '../stores/auth'
@@ -36,7 +37,6 @@ let loadSeq = 0
 let scrollFrame = 0
 
 const MOTIFS = new Set(['sea', 'architecture', 'sound', 'heritage', 'mangrove'])
-const STATUS_LABEL = { draft: '草稿', published: '已发布', archived: '已归档' }
 const SOURCE_KIND_LABEL = {
   official: '官网',
   library: '图书馆',
@@ -97,7 +97,7 @@ const position = computed(() => {
 })
 
 function statusLabel(status) {
-  return STATUS_LABEL[status] || status || '已发布'
+  return exhibitionStatusLabel(status) || '已发布'
 }
 
 async function load(id) {
@@ -232,7 +232,7 @@ function openExhibition(row) {
         </div>
       </section>
 
-      <main class="exh-body">
+      <div class="exh-body">
         <section v-if="exhibition.narrative" class="exh-lede">
           <h2>策展说明</h2>
           <p>{{ exhibition.narrative }}</p>
@@ -351,7 +351,7 @@ function openExhibition(row) {
             </ul>
           </div>
         </section>
-      </main>
+      </div>
 
       <footer class="exh-footer">
         <div class="exh-pager">

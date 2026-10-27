@@ -1015,7 +1015,7 @@ blockquote {
 .render-error {
   margin-top: var(--space-3);
   font-size: 12px;
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 /* .muted / .small 已提到 style.css（六个文件里的同一份） */

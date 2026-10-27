@@ -370,7 +370,8 @@ await render(
   ['正在检索资料', '筛选推荐图书', '找到 8 条结果'],
 )
 
-// 多轮推荐会合并出十几本，默认只展示前六本；其余折叠，避免长列表压过正文。
+// 多轮推荐会合并出十几本；推荐/检索改成横向书架，全部条目都在轨道里，
+// 通过左右滑动/箭头浏览，不再纵向展开。
 const manyCards = [
   {
     kind: 'books',
@@ -393,12 +394,46 @@ const manyCards = [
   },
 ]
 await render(
-  '对话书目卡片：超过六本默认折叠',
+  '对话书目卡片：横向书架展示全部候选',
   '/src/components/chat/BookResultCards.vue',
   { cards: manyCards },
-  ['展开其余 3 本', '候选项6'],
+  ['左右拖动', '候选项9', 'book-carousel-nav', 'aria-label="向后浏览书目"'],
   setupRouter,
-  ['候选项7'],
+  ['展开其余'],
+)
+
+// 在线检索列表不返回复本，卡片先显示查询占位；onMounted 再按 marc_no 查馆藏
+// （SSR 不执行 onMounted，因此这里验证占位与模板绑定）。
+await render(
+  '对话书目卡片：在线馆藏查询占位',
+  '/src/components/chat/BookResultCards.vue',
+  {
+    cards: [
+      {
+        kind: 'books',
+        mode: 'search',
+        items: [
+          {
+            book_id: null,
+            marc_no: '0004661997',
+            title: '在线馆藏测试书',
+            author: '在线作者',
+            category: null,
+            call_no: 'TP18/1',
+            year: '2025',
+            publisher: '在线出版社',
+            status: null,
+            location: null,
+            source: 'opac',
+            holdings: [],
+            holdings_total: 0,
+          },
+        ],
+      },
+    ],
+  },
+  ['在线馆藏测试书', '馆藏…', '在线出版社', 'TP18/1'],
+  setupRouter,
 )
 
 // 回归绊线：ModalShell 自己渲染固定头部，若仍让 BaseModal 渲染默认头部，

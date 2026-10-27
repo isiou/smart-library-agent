@@ -9,7 +9,9 @@
  */
 import { onMounted, ref } from 'vue'
 import * as api from '../api/community'
+import { extractErrorMessage } from '../api/client'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
+import { useBackgroundTask } from '../composables/useBackgroundTask'
 import { useAuthStore } from '../stores/auth'
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
@@ -30,6 +32,7 @@ const showGraph = ref(false)
 const graphLoading = ref(false)
 
 const { loading, error, run } = useAsyncGuard('操作失败')
+const recomputeTask = useBackgroundTask()
 
 async function loadMine() {
   const data = await run(
@@ -74,14 +77,19 @@ async function loadGraph() {
   graphLoading.value = false
 }
 
-/** 重新计算社群的 POST 不带 `latest`：它失败时错误必须显示，即使后面又发起了刷新。 */
+/** 重新计算社群是长任务：提交后轮询，完成后刷新社群、撮合与图谱。 */
 async function recompute() {
-  await run(() => api.recomputeCommunities())
-  // 重新计算社群失败时保留错误提示；后面的刷新会清空 error，不能继续往下走。
-  if (error.value) return
-  await loadAll()
-  await loadMine()
-  if (showGraph.value) await loadGraph()
+  error.value = ''
+  await recomputeTask.start(() => api.recomputeCommunities(), {
+    onDone: async () => {
+      await loadAll()
+      await loadMine()
+      if (showGraph.value) await loadGraph()
+    },
+    onError: (err) => {
+      error.value = extractErrorMessage(err, '重新计算社群失败')
+    },
+  })
 }
 
 // 重算是全量读者嵌入的昂贵操作（可能数十秒），先确认再触发，期间按钮禁用防连点。
@@ -341,14 +349,14 @@ onMounted(async () => {
   border-radius: var(--radius-md);
   background: var(--color-error-bg);
   border: 1px solid var(--color-error);
-  color: var(--color-error);
+  color: var(--color-error-text);
   margin-bottom: var(--space-4);
 }
 
 .alert.warn {
   background: var(--color-warning-bg);
-  border-color: var(--color-warning);
-  color: var(--color-warning);
+  border-color: var(--color-warning-text);
+  color: var(--color-warning-text);
 }
 
 @media (max-width: 767px) {

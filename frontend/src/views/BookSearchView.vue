@@ -10,6 +10,8 @@ import BaseModal from '../components/common/BaseModal.vue'
 import PagerBar from '../components/common/PagerBar.vue'
 import CatalogHighlights from '../components/books/CatalogHighlights.vue'
 import { readSearchQuery, hasSearchQuery, buildSearchQuery } from '../utils/bookSearchQuery'
+import { bookStatusMeta, holdingStatusBadge } from '../utils/displayLabels'
+import { shelfText } from '../utils/format'
 import { isImeEnter } from '../utils/keyboard'
 import { scrollBehavior } from '../utils/motion'
 import { safeExternalUrl } from '../utils/url'
@@ -85,34 +87,6 @@ function closeBookDetail() {
   detailBook.value = null
   detailLoading.value = false
   detailError.value = ''
-}
-
-/** 详情抽屉里的架位行：与卡片同一优先级（`shelf_address` 优先，见 store 注释）。 */
-function detailShelf(book) {
-  if (book.shelf_address) return book.shelf_address
-  if (book.location) {
-    const parts = [`${book.location.floor}F ${book.location.section}区 ${book.location.shelf}架`]
-    if (book.location.description) parts.push(book.location.description)
-    return parts.join(' · ')
-  }
-  return ''
-}
-
-function statusLabel(status) {
-  const labels = { available: '可借', borrowed: '已借出', reserved: '已预约' }
-  return labels[status] || '状态未知'
-}
-
-function statusBadge(status) {
-  return status === 'available' ? 'badge-success' : status === 'borrowed' ? 'badge-error' : 'badge-warning'
-}
-
-/** 在线复本状态来自 OPAC 文本，只做展示分级，不改写原文。 */
-function holdingBadge(status) {
-  if (!status) return 'badge-warning'
-  if (status.includes('可借')) return 'badge-success'
-  if (status.includes('借')) return 'badge-error'
-  return 'badge-warning'
 }
 
 /**
@@ -561,8 +535,8 @@ function countOf(c) {
             <div class="card-top">
               <h3>{{ book.title }}</h3>
               <span v-if="isOnline && book.doc_type" class="badge badge-info">{{ book.doc_type }}</span>
-              <span v-else-if="!isOnline" class="badge" :class="statusBadge(book.status)">
-                {{ statusLabel(book.status) }}
+              <span v-else-if="!isOnline" class="badge" :class="bookStatusMeta(book.status).badge">
+                {{ bookStatusMeta(book.status).label }}
               </span>
             </div>
             <div class="book-meta">
@@ -635,8 +609,8 @@ function countOf(c) {
       <div class="detail-head">
         <!-- 抽屉头部已经渲染题名，正文不再重复一遍。 -->
         <span v-if="isOnline" class="badge badge-info">{{ detailAvailability }}</span>
-        <span v-else class="badge" :class="statusBadge(detailBook.status)">
-          {{ statusLabel(detailBook.status) }}
+        <span v-else class="badge" :class="bookStatusMeta(detailBook.status).badge">
+          {{ bookStatusMeta(detailBook.status).label }}
         </span>
       </div>
 
@@ -685,9 +659,9 @@ function countOf(c) {
           ><dt>主题</dt>
           <dd>{{ detailBook.subjects }}</dd></template
         >
-        <template v-if="(!isOnline || !detailBook.holdings?.length) && detailShelf(detailBook)"
+        <template v-if="(!isOnline || !detailBook.holdings?.length) && shelfText(detailBook)"
           ><dt>架位</dt>
-          <dd>{{ detailShelf(detailBook) }}</dd></template
+          <dd>{{ shelfText(detailBook) }}</dd></template
         >
       </dl>
 
@@ -700,7 +674,7 @@ function countOf(c) {
                 {{ holding.location || '馆藏地未知' }}
                 <template v-if="holding.shelf"> · {{ holding.shelf }}</template>
               </span>
-              <span class="badge" :class="holdingBadge(holding.status)">
+              <span class="badge" :class="holdingStatusBadge(holding.status)">
                 {{ holding.status || '状态未知' }}
               </span>
             </div>
@@ -1253,7 +1227,7 @@ function countOf(c) {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .detail-head {

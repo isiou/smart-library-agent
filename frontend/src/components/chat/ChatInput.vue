@@ -14,6 +14,7 @@ import { storeToRefs } from 'pinia'
 import AppIcon from '../common/AppIcon.vue'
 import { useChatStore } from '../../stores/chat'
 import { useSpeech } from '../../composables/useSpeech'
+import { isImeEnter } from '../../utils/keyboard'
 
 const props = defineProps({
   disabled: { type: Boolean, default: false },
@@ -78,9 +79,8 @@ function clear() {
 defineExpose({ clear })
 
 function onKeydown(e) {
-  // 输入法组合期间的 Enter 是「确认候选」而不是「发送」：`isComposing` 覆盖多数浏览器，
-  // `keyCode === 229` 兜底 Safari 等不设该标记的场景。漏掉会让中文选字回车直接发出半截内容。
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+  // 输入法组合期间的 Enter 是「确认候选」而不是「发送」。
+  if (e.key === 'Enter' && !e.shiftKey && !isImeEnter(e)) {
     e.preventDefault()
     handleSend()
   }
@@ -234,13 +234,6 @@ async function onFileChange(event) {
     </div>
     <!-- 语音错误单独成行：输入提示在窄屏会隐藏，而手机正是语音输入的主要场景。 -->
     <p v-if="asrError" class="voice-error" role="alert">{{ asrError }}</p>
-    <p class="composer-hint">
-      {{
-        isStreaming && !streamingHere
-          ? '另一会话正在生成，请先停止或等待完成'
-          : 'Enter 发送 · Shift + Enter 换行'
-      }}
-    </p>
   </div>
 </template>
 
@@ -310,7 +303,7 @@ async function onFileChange(event) {
 
 .attach-chip.error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 
 .attach-name {

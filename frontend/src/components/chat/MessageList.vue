@@ -9,6 +9,7 @@
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import ChatBubble from './ChatBubble.vue'
 import AppIcon from '../common/AppIcon.vue'
+import { scrollBehavior } from '../../utils/motion'
 
 defineEmits(['send'])
 
@@ -39,6 +40,112 @@ watch(
     visibleCount.value = RENDER_BATCH
   },
 )
+
+// 右侧对话目录：只列用户提问，作为长会话的快速跳转锚点。
+const outlineListRef = ref(null)
+const activeAnchor = ref('')
+const outlineOpen = ref(false)
+
+function onOutlineFocusOut(event) {
+  if (!event.currentTarget.contains(event.relatedTarget)) outlineOpen.value = false
+}
+
+function messageAnchor(message) {
+  if (!message) return ''
+  if (message.id !== null && message.id !== undefined) return `id-${message.id}`
+  if (message.clientId) return `client-${message.clientId}`
+  return ''
+}
+
+function outlineLabel(message) {
+  const text = String(message?.content || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (text) return text.length > 42 ? `${text.slice(0, 42)}…` : text
+  return message?.attachment_name ? `附件：${message.attachment_name}` : '（空提问）'
+}
+
+const outlineItems = computed(() =>
+  props.messages
+    .filter((message) => message.role === 'user')
+    .map((message) => ({ anchor: messageAnchor(message), label: outlineLabel(message) }))
+    .filter((item) => item.anchor),
+)
+
+let outlineRaf = null
+function scheduleActiveOutline() {
+  if (outlineRaf !== null) return
+  outlineRaf = requestAnimationFrame(() => {
+    outlineRaf = null
+    updateActiveOutline()
+  })
+}
+
+function updateActiveOutline() {
+  const list = listRef.value
+  if (!list) return
+  const nodes = [...list.querySelectorAll('[data-message-anchor]')]
+  if (!nodes.length) {
+    activeAnchor.value = ''
+    return
+  }
+  // 停在底部时，最后一条用户提问可能已经在视口上方很远（回答很长）；图片、
+  // 表格等异步布局也可能让滚动条离底部差几十像素。此时仍应高亮最后一条提问，
+  // 而不是倒数第二条。阈值比 followStream 的 80px 略宽，覆盖布局抖动。
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight <= 120
+  if (atBottom) {
+    activeAnchor.value = nodes[nodes.length - 1].dataset.messageAnchor || ''
+    return
+  }
+  const threshold = list.getBoundingClientRect().top + 72
+  let current = nodes[0].dataset.messageAnchor || ''
+  for (const node of nodes) {
+    if (node.getBoundingClientRect().top <= threshold) {
+      current = node.dataset.messageAnchor || current
+    } else {
+      break
+    }
+  }
+  activeAnchor.value = current
+}
+
+function scrollActiveOutlineIntoView() {
+  const container = outlineListRef.value
+  const active = container?.querySelector('.outline-item.active')
+  if (!container || !active) return
+  const box = container.getBoundingClientRect()
+  const item = active.getBoundingClientRect()
+  if (item.top < box.top) container.scrollTop -= box.top - item.top
+  else if (item.bottom > box.bottom) container.scrollTop += item.bottom - box.bottom
+}
+
+function jumpToMessage(anchor) {
+  const index = props.messages.findIndex((message) => messageAnchor(message) === anchor)
+  if (index < 0) return
+  const required = props.messages.length - index
+  if (required > visibleCount.value) {
+    visibleCount.value = Math.min(props.messages.length, Math.ceil(required / RENDER_BATCH) * RENDER_BATCH)
+  }
+  activeAnchor.value = anchor
+  // 跳转后不要被后续流式 token 再次拽回底部。
+  followStream.value = false
+  nextTick(() => {
+    const target = listRef.value?.querySelector(`[data-message-anchor="${anchor}"]`)
+    if (!target) return
+    target.scrollIntoView({ behavior: scrollBehavior(), block: 'start', inline: 'nearest' })
+  })
+}
+
+watch(activeAnchor, async () => {
+  await nextTick()
+  scrollActiveOutlineIntoView()
+})
+
+watch(outlineOpen, async (open) => {
+  if (!open) return
+  await nextTick()
+  scrollActiveOutlineIntoView()
+})
 
 const suggestedQuestions = ref([])
 const SUGGESTION_COUNT = 4
@@ -120,11 +227,13 @@ function onScroll() {
   if (!el) return
   const dist = el.scrollHeight - el.scrollTop - el.clientHeight
   followStream.value = dist < 80
+  scheduleActiveOutline()
 }
 
 let rafId = null
 function scrollToBottom(force = false) {
   cancelAnimationFrame(rafId)
+  if (force) followStream.value = true
   rafId = requestAnimationFrame(() => {
     rafId = null
     const el = listRef.value
@@ -132,6 +241,7 @@ function scrollToBottom(force = false) {
     if (force || followStream.value) {
       el.scrollTop = el.scrollHeight
     }
+    scheduleActiveOutline()
   })
 }
 
@@ -149,8 +259,13 @@ watch(
 // 切换会话时消息数可能恰好相同，不能只靠长度判断：直接按会话 id 强制回到底部。
 watch(
   () => props.sessionId,
-  () => nextTick(() => scrollToBottom(true)),
+  () => {
+    activeAnchor.value = ''
+    nextTick(() => scrollToBottom(true))
+  },
 )
+
+watch(visibleCount, () => nextTick(scheduleActiveOutline))
 
 // 流式回答只在开始/结束时播报，不把每个 token 都送进读屏。
 const liveAnnouncement = ref('')
@@ -182,74 +297,138 @@ onMounted(() => {
 
 onUnmounted(() => {
   cancelAnimationFrame(rafId)
+  if (outlineRaf !== null) cancelAnimationFrame(outlineRaf)
 })
 </script>
 
 <template>
-  <div class="message-list" ref="listRef" :aria-busy="isStreaming" @scroll="onScroll">
-    <p class="sr-only" aria-live="polite">{{ liveAnnouncement }}</p>
-    <div v-if="historyLoading" class="loading-row">
-      <div class="loading-avatar">
-        <AppIcon name="loader" :size="18" />
+  <div class="message-shell">
+    <div class="message-list" ref="listRef" :aria-busy="isStreaming" @scroll="onScroll">
+      <p class="sr-only" aria-live="polite">{{ liveAnnouncement }}</p>
+      <div v-if="historyLoading" class="loading-row">
+        <div class="loading-avatar">
+          <AppIcon name="loader" :size="18" />
+        </div>
+        <span class="muted small">正在读取会话…</span>
       </div>
-      <span class="muted small">正在读取会话…</span>
-    </div>
 
-    <div v-if="messages.length === 0 && !isStreaming && !historyLoading" class="welcome">
-      <div class="welcome-orb">
-        <AppIcon :name="personaInfo?.avatar || 'bot'" :size="34" class="welcome-icon" />
-      </div>
-      <span class="welcome-eyebrow">{{ personaInfo?.tagline || '图书馆服务' }}</span>
-      <h2>{{ personaInfo?.name || '虚拟馆员' }}</h2>
-      <p>{{ personaInfo?.greeting || '可以问我关于图书检索、馆藏位置、规章制度与阅读推荐的问题。' }}</p>
-      <div class="welcome-hints">
-        <div v-for="(row, rowIndex) in suggestionRows" :key="rowIndex" class="hint-row">
-          <button v-for="question in row" :key="question" class="hint-chip" @click="$emit('send', question)">
-            {{ question }}
-          </button>
+      <div v-if="messages.length === 0 && !isStreaming && !historyLoading" class="welcome">
+        <div class="welcome-orb">
+          <AppIcon :name="personaInfo?.avatar || 'bot'" :size="34" class="welcome-icon" />
+        </div>
+        <span class="welcome-eyebrow">{{ personaInfo?.tagline || '图书馆服务' }}</span>
+        <h2>{{ personaInfo?.name || '虚拟馆员' }}</h2>
+        <p>{{ personaInfo?.greeting || '可以问我关于图书检索、馆藏位置、规章制度与阅读推荐的问题。' }}</p>
+        <div class="welcome-hints">
+          <div v-for="(row, rowIndex) in suggestionRows" :key="rowIndex" class="hint-row">
+            <button
+              v-for="question in row"
+              :key="question"
+              class="hint-chip"
+              @click="$emit('send', question)"
+            >
+              {{ question }}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
 
-    <button
-      v-if="visibleMessages.length < messages.length"
-      type="button"
-      class="load-earlier"
-      @click="visibleCount += RENDER_BATCH"
-    >
-      显示更早的 {{ messages.length - visibleMessages.length }} 条
-    </button>
+      <button
+        v-if="visibleMessages.length < messages.length"
+        type="button"
+        class="load-earlier"
+        @click="visibleCount += RENDER_BATCH"
+      >
+        显示更早的 {{ messages.length - visibleMessages.length }} 条
+      </button>
 
-    <ChatBubble v-for="(msg, idx) in visibleMessages" :key="msg.id || msg.clientId || idx" :message="msg" />
-
-    <!-- 已开始流式，但还什么都没收到 -->
-    <div v-if="showLoading()" class="loading-row">
-      <div class="loading-avatar">
-        <AppIcon name="bot" :size="18" />
-      </div>
-      <div class="loading-dots"><span></span><span></span><span></span></div>
-    </div>
-
-    <div v-if="isStreaming && !showLoading()">
       <ChatBubble
-        :message="{ role: 'assistant', content: '' }"
-        :is-streaming="true"
-        :stream-text="streamText"
-        :stream-reasoning-seconds="streamReasoningSeconds"
-        :stream-steps="streamSteps"
-        :tool-calls="toolCalls"
-        :rag-sources="ragSources"
-        :stream-cards="streamCards"
+        v-for="(msg, idx) in visibleMessages"
+        :key="msg.id || msg.clientId || idx"
+        :message="msg"
+        :data-message-anchor="msg.role === 'user' ? messageAnchor(msg) : undefined"
       />
+
+      <!-- 已开始流式，但还什么都没收到 -->
+      <div v-if="showLoading()" class="loading-row">
+        <div class="loading-avatar">
+          <AppIcon name="bot" :size="18" />
+        </div>
+        <div class="loading-dots"><span></span><span></span><span></span></div>
+      </div>
+
+      <div v-if="isStreaming && !showLoading()">
+        <ChatBubble
+          :message="{ role: 'assistant', content: '' }"
+          :is-streaming="true"
+          :stream-text="streamText"
+          :stream-reasoning-seconds="streamReasoningSeconds"
+          :stream-steps="streamSteps"
+          :tool-calls="toolCalls"
+          :rag-sources="ragSources"
+          :stream-cards="streamCards"
+        />
+      </div>
+    </div>
+
+    <div
+      v-if="outlineItems.length > 1"
+      class="outline-dock"
+      :class="{ 'is-open': outlineOpen }"
+      @mouseenter="outlineOpen = true"
+      @mouseleave="outlineOpen = false"
+      @focusin="outlineOpen = true"
+      @focusout="onOutlineFocusOut"
+    >
+      <nav class="outline-rail" aria-hidden="true" @click="outlineOpen = true">
+        <span
+          v-for="item in outlineItems"
+          :key="item.anchor"
+          class="rail-mark"
+          :class="{ active: item.anchor === activeAnchor }"
+        ></span>
+      </nav>
+
+      <nav class="outline-panel" aria-label="对话目录">
+        <div ref="outlineListRef" class="outline-items">
+          <button
+            v-for="item in outlineItems"
+            :key="item.anchor"
+            type="button"
+            class="outline-item"
+            :class="{ active: item.anchor === activeAnchor }"
+            :aria-current="item.anchor === activeAnchor ? 'true' : undefined"
+            :title="item.label"
+            @click="jumpToMessage(item.anchor)"
+          >
+            <span class="outline-text">{{ item.label }}</span>
+            <span class="outline-mark" aria-hidden="true"></span>
+          </button>
+        </div>
+      </nav>
     </div>
   </div>
 </template>
 
 <style scoped>
+.message-shell {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 .message-list {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: var(--space-4) var(--space-5) var(--space-5);
+  scrollbar-width: none;
+}
+
+.message-list::-webkit-scrollbar {
+  display: none;
 }
 
 /* 会话列居中，宽度取 --chat-column（与输入区共用同一条列宽）。
@@ -258,6 +437,158 @@ onUnmounted(() => {
   width: 100%;
   max-width: var(--chat-column);
   margin-inline: auto;
+}
+
+.message-list :deep([data-message-anchor]) {
+  scroll-margin-top: 16px;
+}
+
+/* 右侧对话目录：默认只留一条横线标记轨，悬停/聚焦后向左展开为目录卡。
+   dock 占一条窄栏，避免与消息列表的滚动条重叠。 */
+.outline-dock {
+  position: relative;
+  flex: 0 0 36px;
+  min-height: 0;
+}
+
+/* 收起时只保留横线标记轨；展开卡片是独立图层，靠透明度与轻微右移渐变，
+   不再做宽度动画，避免内容被硬拉开。 */
+.outline-rail {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 34px;
+  max-height: calc(100% - 40px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.outline-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.rail-mark {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-border);
+  transition:
+    width var(--transition-fast) ease,
+    background-color var(--transition-fast) ease;
+}
+
+.rail-mark.active {
+  width: 16px;
+  background: var(--color-primary);
+}
+
+.outline-panel {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: 216px;
+  max-height: calc(100% - 40px);
+  padding: 8px;
+  overflow: hidden;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(8px, -50%);
+  transition:
+    opacity 240ms ease,
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.outline-dock.is-open .outline-panel {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(0, -50%);
+}
+
+.outline-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.outline-items::-webkit-scrollbar {
+  display: none;
+}
+
+.outline-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.outline-item:hover {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+}
+
+.outline-item.active {
+  color: var(--color-primary-text);
+  font-weight: 600;
+}
+
+.outline-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-mark {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-border);
+}
+
+.outline-item.active .outline-mark {
+  width: 16px;
+  background: var(--color-primary);
+}
+
+@media (max-width: 1099px) {
+  .outline-dock {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .outline-panel,
+  .rail-mark {
+    transition: none;
+  }
 }
 
 .welcome-orb {
@@ -454,6 +785,7 @@ onUnmounted(() => {
 
 .load-earlier {
   align-self: center;
+  width: fit-content;
   margin: 0 auto var(--space-3);
   padding: 4px 12px;
   border: 1px solid var(--color-border);

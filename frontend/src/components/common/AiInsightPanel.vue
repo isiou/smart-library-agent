@@ -224,7 +224,7 @@ onMounted(loadCached)
 }
 
 .ai-error {
-  color: var(--color-error);
+  color: var(--color-error-text);
   font-size: 12.5px;
   margin: 6px 0;
 }

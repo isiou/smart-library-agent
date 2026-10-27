@@ -68,6 +68,7 @@
   --color-error: #dc2626;
   --color-error-bg: #fef2f2;
   --color-error-text: #b91c1c;
+  --color-info-text: #1e40af;
   --color-danger-strong: #b91c1c;
   --color-danger-strong-hover: #991b1b;
   --color-info: #2563eb;
@@ -196,6 +197,7 @@
     --color-warning-text: #fbbf24;
     --color-error: #f87171;
     --color-error-text: #f87171;
+    --color-info-text: #93c5fd;
     --color-danger-strong: #b91c1c;
     --color-danger-strong-hover: #991b1b;
     --color-info: #93c5fd;
@@ -844,7 +846,7 @@ a:focus-visible,
 
 .badge-info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--color-info-text);
 }
 
 /* 工具类：状态徽章的形状变体 */

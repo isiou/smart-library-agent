@@ -55,7 +55,7 @@ p {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--color-error-text);
   font-size: var(--text-sm);
   margin: calc(-1 * var(--space-3)) 0 var(--space-4);
 }

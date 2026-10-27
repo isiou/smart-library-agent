@@ -97,13 +97,14 @@ export async function rebuildGraph(collectionType = '') {
  * 为特藏建立向量索引。
  *
  * 导入只写 SQLite 行、`is_vectorized` 保持 False —— 索引不会自动建立。
- * 未分块 + 正文截断到 `BULK_EMBED_MAX_CONTENT`，全量（含归档）约 25 分钟，
- * 所以走长超时；嵌入失败不会删掉已有向量（`replace_entry_vectors` 先算后删）。
+ * 默认只重建公开可见的活跃条目，归档向量保持原样；显式 include_archived
+ * 才处理归档。嵌入失败不会删掉已有向量（`replace_entry_vectors` 先算后删）。
  */
-export async function reindexSpecial({ limit = null, force = false } = {}) {
+export async function reindexSpecial({ limit = null, force = false, includeArchived = false } = {}) {
   const params = {}
   if (limit) params.limit = limit
   if (force) params.force = true
+  if (includeArchived) params.include_archived = true
   const { data } = await client.post('/special-collections/reindex', null, {
     ...LONG_REQUEST,
     params,

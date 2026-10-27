@@ -7,7 +7,7 @@ import * as specialApi from '../api/specialCollection'
 import * as latestNewsApi from '../api/latestNews'
 import MarkdownContent from '../components/chat/MarkdownContent.vue'
 import AppIcon from '../components/common/AppIcon.vue'
-import { categoryLabel, sourceLabel } from '../utils/displayLabels'
+import { categoryLabel, collectionLabel, sourceLabel } from '../utils/displayLabels'
 import { formatDate } from '../utils/format'
 import { safeExternalUrl } from '../utils/url'
 
@@ -17,13 +17,6 @@ const entry = ref(null)
 const loading = ref(true)
 const error = ref('')
 const sourceUrl = computed(() => safeExternalUrl(entry.value?.source_url || ''))
-
-const COLLECTION_LABELS = {
-  knowledge_entries: '图书馆知识库',
-  regulations: '图书馆规章制度',
-  special_collections: '图书馆特藏',
-  latest_news: '图书馆最新消息',
-}
 
 let loadSeq = 0
 
@@ -60,7 +53,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
 </script>
 
 <template>
-  <main class="source-page">
+  <div class="source-page">
     <header class="source-page-header">
       <button type="button" class="back-button" @click="goBack">
         <AppIcon name="arrow-left" :size="17" />
@@ -76,7 +69,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
         <span>{{ error }}</span>
       </div>
       <template v-else-if="entry">
-        <div class="source-kicker">{{ COLLECTION_LABELS[route.params.collection] }}</div>
+        <div class="source-kicker">{{ collectionLabel(route.params.collection) }}</div>
         <h1>{{ entry.title || '未命名来源' }}</h1>
         <div class="source-metadata">
           <span v-if="entry.category">{{ categoryLabel(entry.category) }}</span>
@@ -97,7 +90,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
         </a>
       </template>
     </section>
-  </main>
+  </div>
 </template>
 
 <style scoped>
@@ -196,7 +189,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   color: var(--color-text-muted);
 }
 .source-error {
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 .original-link {
   display: inline-flex;

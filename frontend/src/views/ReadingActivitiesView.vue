@@ -10,7 +10,7 @@ import * as api from '../api/reading'
 import AppIcon from '../components/common/AppIcon.vue'
 import PagerBar from '../components/common/PagerBar.vue'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
-import { formatDate, formatNumber } from '../utils/format'
+import { formatNumber } from '../utils/format'
 import { isImeEnter } from '../utils/keyboard'
 import { scrollBehavior } from '../utils/motion'
 import { safeExternalUrl } from '../utils/url'
@@ -193,8 +193,8 @@ onMounted(load)
 
     <div v-if="!enabled" class="empty-state">
       <AppIcon name="book-open" :size="38" />
-      <p>当前环境未启用官网内容同步</p>
-      <span class="muted small">在 ONLINE_DATA_MODE=on 时会显示图书馆官网的阅读活动档案。</span>
+      <p>阅读活动暂未开放</p>
+      <span class="muted small">请稍后再试</span>
     </div>
 
     <div v-else class="reading-body">
@@ -844,7 +844,7 @@ onMounted(load)
   padding: 1px 8px;
   border-radius: var(--radius-full);
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--color-info-text);
   font-size: var(--text-xs);
   font-weight: 500;
 }

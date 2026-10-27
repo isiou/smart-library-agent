@@ -478,19 +478,25 @@ export const useChatStore = defineStore('chat', () => {
           }
           st.buffer += data.text
         },
+        onTokenReset: (data) => {
+          // 工具轮的前缀已经显示过；按后端给出的保留长度撤回，避免它进入最终正文。
+          const keep = Number(data?.keep_chars)
+          if (Number.isFinite(keep) && keep >= 0) st.buffer = st.buffer.slice(0, keep)
+        },
         onToolResult: (data) => {
           // 匹配该工具名下最近的、仍在 running 的调用。摘要由后端算好随帧下发（单一来源），
           // 前端不存原始 content —— 那是给模型的检索上下文，含内部标记。
           const matches = st.toolCalls.filter((t) => t.tool === data.tool && t.status === 'running')
           const last = matches.length > 0 ? matches[matches.length - 1] : null
+          const status = data.status || 'done'
           if (last) {
-            last.status = 'done'
+            last.status = status
             last.summary = data.summary || ''
           } else {
             st.toolCalls.push({
               tool: data.tool,
               args: '',
-              status: 'done',
+              status,
               summary: data.summary || '',
               callIndex: -1,
             })

@@ -311,7 +311,7 @@ onMounted(async () => {
 }
 
 .error {
-  color: var(--color-error);
+  color: var(--color-error-text);
   font-size: var(--text-xs);
 }
 </style>
