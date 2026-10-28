@@ -3,6 +3,7 @@
 from pydantic import BaseModel
 
 from app.schemas.datetimes import LocalDatetimeOptional
+from app.schemas.pagination import PageOut
 
 
 class LocationResponse(BaseModel):
@@ -36,9 +37,8 @@ class BookResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class BookSearchResult(BaseModel):
-    items: list[BookResponse]
-    total: int
+class BookSearchResult(PageOut[BookResponse]):
+    """书目集合分页；`items/total/page/size` 与统一分页模型一致。"""
 
 
 class BookCategoryStat(BaseModel):

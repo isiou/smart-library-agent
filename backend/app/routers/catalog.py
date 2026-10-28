@@ -79,16 +79,16 @@ async def get_catalog_highlights(
     return await load_highlights(session, limit=limit, kind=kind, source=source)
 
 
-@router.get("/search", response_model=CatalogSearchResult)
-async def search_catalog(
+async def _search_catalog_response(
+    *,
     request: Request,
-    q: str = Query(default="", max_length=200, description="检索词"),
-    field: str = Query(default="any", description="any/title/author/isbn/call_no"),
-    page: int = Query(default=1, ge=1),
-    size: int = Query(default=20, ge=1, le=50),
-    sort: str = Query(default="relevance"),
-    order: str = Query(default="desc"),
-    category: str = Query(default=""),
+    q: str,
+    field: str,
+    page: int,
+    size: int,
+    sort: str,
+    order: str,
+    category: str,
 ):
     _ensure_online()
     rate_limit.check(request, None, limit=rate_limit.READ_LIMIT, scope="catalog_read")
@@ -107,6 +107,54 @@ async def search_catalog(
         )
     except CatalogError as exc:
         raise _catalog_http_error(exc) from exc
+
+
+@router.get("", response_model=CatalogSearchResult)
+async def browse_catalog(
+    request: Request,
+    q: str = Query(default="", max_length=200, description="检索词"),
+    field: str = Query(default="any", description="any/title/author/isbn/call_no"),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=50),
+    sort: str = Query(default="relevance"),
+    order: str = Query(default="desc"),
+    category: str = Query(default=""),
+):
+    """在线 OPAC 集合查询（REST 风格）；`/search` 是历史兼容别名。"""
+    return await _search_catalog_response(
+        request=request,
+        q=q,
+        field=field,
+        page=page,
+        size=size,
+        sort=sort,
+        order=order,
+        category=category,
+    )
+
+
+@router.get("/search", response_model=CatalogSearchResult)
+async def search_catalog(
+    request: Request,
+    q: str = Query(default="", max_length=200, description="检索词"),
+    field: str = Query(default="any", description="any/title/author/isbn/call_no"),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=50),
+    sort: str = Query(default="relevance"),
+    order: str = Query(default="desc"),
+    category: str = Query(default=""),
+):
+    """在线 OPAC 检索的兼容别名；新调用方请使用 `GET /api/v1/catalog`。"""
+    return await _search_catalog_response(
+        request=request,
+        q=q,
+        field=field,
+        page=page,
+        size=size,
+        sort=sort,
+        order=order,
+        category=category,
+    )
 
 
 @router.get("/books/{marc_no}", response_model=CatalogBook)

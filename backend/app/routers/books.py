@@ -58,17 +58,17 @@ def _to_response(book: Book) -> BookResponse:
     )
 
 
-@router.get("/search", response_model=BookSearchResult)
-async def search_books(
+async def _search_books_response(
+    *,
     request: Request,
-    q: str = Query(default="", description="Search query (title / author / ISBN / call number)"),
-    author: str = Query(default=""),
-    category: str = Query(default=""),
-    page: int = Query(default=1, ge=1),
-    size: int = Query(default=20, ge=1, le=100),
-    session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_optional_user),
-):
+    q: str,
+    author: str,
+    category: str,
+    page: int,
+    size: int,
+    session: AsyncSession,
+    current_user,
+) -> BookSearchResult:
     rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="books_read")
     keyword = (q or "").strip()
     if keyword:
@@ -80,7 +80,12 @@ async def search_books(
             offset=(page - 1) * size,
             limit=size,
         )
-        return BookSearchResult(items=[_to_response(b) for b in books], total=total)
+        return BookSearchResult(
+            items=[_to_response(b) for b in books],
+            total=total,
+            page=page,
+            size=size,
+        )
 
     offset, limit = page_window(page, size)
     query = select(Book).options(joinedload(Book.location))
@@ -100,7 +105,63 @@ async def search_books(
     result = await session.execute(query)
     books = result.unique().scalars().all()
 
-    return BookSearchResult(items=[_to_response(b) for b in books], total=total)
+    return BookSearchResult(
+        items=[_to_response(b) for b in books],
+        total=total,
+        page=page,
+        size=size,
+    )
+
+
+@router.get("", response_model=BookSearchResult)
+async def browse_books(
+    request: Request,
+    q: str = Query(default="", description="Search query (title / author / ISBN / call number)"),
+    author: str = Query(default=""),
+    category: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=100),
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_optional_user),
+):
+    """馆藏书目集合查询（REST 风格）：过滤与分页都通过查询参数表达。
+
+    `/search` 是历史兼容别名，行为与这里一致。
+    """
+    return await _search_books_response(
+        request=request,
+        q=q,
+        author=author,
+        category=category,
+        page=page,
+        size=size,
+        session=session,
+        current_user=current_user,
+    )
+
+
+@router.get("/search", response_model=BookSearchResult)
+async def search_books(
+    request: Request,
+    q: str = Query(default="", description="Search query (title / author / ISBN / call number)"),
+    author: str = Query(default=""),
+    category: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=100),
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_optional_user),
+):
+    """馆藏检索的兼容别名；新调用方请使用 `GET /api/v1/books`。"""
+    return await _search_books_response(
+        request=request,
+        q=q,
+        author=author,
+        category=category,
+        page=page,
+        size=size,
+        session=session,
+        current_user=current_user,
+    )
 
 
 @router.get("/categories", response_model=list[BookCategoryStat])

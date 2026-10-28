@@ -5,6 +5,7 @@ from datetime import date
 from pydantic import BaseModel
 
 from app.schemas.datetimes import LocalDatetime
+from app.schemas.pagination import PageOut
 
 
 class RegulationResponse(BaseModel):
@@ -34,6 +35,5 @@ class RegulationUpdate(BaseModel):
     effective_date: date | None = None
 
 
-class RegulationSearchResult(BaseModel):
-    items: list[RegulationResponse]
-    total: int
+class RegulationSearchResult(PageOut[RegulationResponse]):
+    """规章集合分页；`items/total/page/size` 与统一分页模型一致。"""

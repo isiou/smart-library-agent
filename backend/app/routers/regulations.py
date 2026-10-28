@@ -27,16 +27,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/regulations", tags=["regulations"])
 
 
-@router.get("/search", response_model=RegulationSearchResult)
-async def search_regulations(
+async def _search_regulations_response(
+    *,
     request: Request,
-    q: str = Query(default=""),
-    category: str = Query(default=""),
-    page: int = Query(default=1, ge=1),
-    size: int = Query(default=20, ge=1, le=100),
-    session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_optional_user),
-):
+    q: str,
+    category: str,
+    page: int,
+    size: int,
+    session: AsyncSession,
+    current_user,
+) -> RegulationSearchResult:
     rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="regulations_read")
     offset, limit = page_window(page, size)
     query = select(Regulation)
@@ -63,6 +63,52 @@ async def search_regulations(
     return RegulationSearchResult(
         items=[RegulationResponse.model_validate(r) for r in regulations],
         total=total,
+        page=page,
+        size=size,
+    )
+
+
+@router.get("", response_model=RegulationSearchResult)
+async def browse_regulations(
+    request: Request,
+    q: str = Query(default=""),
+    category: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=100),
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_optional_user),
+):
+    """规章集合查询（REST 风格）；`/search` 是历史兼容别名。"""
+    return await _search_regulations_response(
+        request=request,
+        q=q,
+        category=category,
+        page=page,
+        size=size,
+        session=session,
+        current_user=current_user,
+    )
+
+
+@router.get("/search", response_model=RegulationSearchResult)
+async def search_regulations(
+    request: Request,
+    q: str = Query(default=""),
+    category: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=100),
+    session: AsyncSession = Depends(get_session),
+    current_user=Depends(get_optional_user),
+):
+    """规章检索的兼容别名；新调用方请使用 `GET /api/v1/regulations`。"""
+    return await _search_regulations_response(
+        request=request,
+        q=q,
+        category=category,
+        page=page,
+        size=size,
+        session=session,
+        current_user=current_user,
     )
 
 
