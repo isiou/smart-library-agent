@@ -54,6 +54,7 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 | `DESIGN.md`            | 大赛设计方案：愿景、问题洞察、解决方案、可行性分析                             |
 | `DEPLOY.md`            | **唯一**部署文档（安装 / env / Ollama / 数据 / Nginx / systemd / 备份 / 排障） |
 | `backend/README.md`    | 后端内部：结构、数据模型、端点、服务、工具、测试                               |
+| `API_STYLE.md`         | HTTP 接口风格：资源/RPC 边界、方法/状态码、分页、错误、异步任务与新端点模板   |
 | `frontend/README.md`   | 前端内部：结构、路由、SSE、认证                                                |
 | `OPAC_API.md`          | 真实 OPAC 接口、字段语义、异常行为与在线适配边界                               |
 | `backend/.env.example` | **唯一**环境变量参考                                                           |

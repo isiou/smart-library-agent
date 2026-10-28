@@ -75,7 +75,7 @@ backend/
     │   ├── models.py            # 29 个 SQLAlchemy ORM 模型（35 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
-    ├── routers/                 # 20 个模块，134 个端点
+    ├── routers/                 # 20 个模块，137 个端点
     │   ├── health.py            # 1
     │   ├── auth.py              # 1
     │   ├── chat.py              # 7（会话 CRUD + SSE 消息流）
@@ -160,7 +160,7 @@ backend/
     │   ├── space_usage.py       # space_utilization
     │   ├── activity.py          # list_activities
     │   └── latest_news.py       # search_latest_news
-    ├── schemas/                 # 19 个 Pydantic v2 模块
+    ├── schemas/                 # 20 个 Pydantic v2 模块
     ├── lib_data.py              # lib-data/ 目录布局的唯一来源
     ├── cli/support.py           # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
     └── utils/
@@ -231,7 +231,8 @@ backend/
 
 ## API 端点
 
-共 **134 个端点，分布在 20 个 router** 中。
+共 **137 个端点，分布在 20 个 router** 中。接口风格、分页与异步任务约定见根目录
+[`API_STYLE.md`](../API_STYLE.md)。
 
 ### Health（3）
 
@@ -267,25 +268,27 @@ backend/
 标题生成见 `app/services/chat_title_service.py`。
 LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<id>:<sid>`）。
 
-### Books（5）
+### Books（6）
 
 | 方法 | 路径                               | 认证         | 说明                                             |
 | ---- | ---------------------------------- | ------------ | ------------------------------------------------ |
-| GET  | `/api/v1/books/search`             | 可选（游客） | 搜索图书（书名/作者/ISBN/**索书号**/**记录号**） |
+| GET  | `/api/v1/books`                    | 可选（游客） | 书目集合查询（REST 风格；分页/过滤为查询参数）   |
+| GET  | `/api/v1/books/search`             | 可选（游客） | 检索兼容别名（书名/作者/ISBN/**索书号**/**记录号**） |
 | GET  | `/api/v1/books/categories`         | 可选（游客） | 分类统计（搜索首页快捷入口用）                   |
 | GET  | `/api/v1/books/stats`              | 可选（游客） | 全馆册数与已分类册数（馆藏总数唯一口径）         |
 | GET  | `/api/v1/books/{book_id}`          | 可选（游客） | 图书详情（含 `call_no` 与 `shelf_address`）      |
 | GET  | `/api/v1/books/{book_id}/location` | 可选（游客） | 图书位置（无独立架位记录时回退为索书号排架）     |
 
-### Catalog（5）
+### Catalog（6）
 
 `BOOK_DATA_SOURCE=online` 时前端改用这组端点；`db` 模式下检索/详情/馆藏返回 409，
 `config` 仍可读取，用于前端判断当前模式。
 
 | 方法 | 路径                                       | 认证         | 说明                                             |
 | ---- | ------------------------------------------ | ------------ | ------------------------------------------------ |
+| GET  | `/api/v1/catalog`                          | 可选（游客） | OPAC 集合查询（REST 风格；分页/过滤为查询参数）  |
 | GET  | `/api/v1/catalog/config`                   | 可选（游客） | 数据源、检索字段、能力开关与提示                 |
-| GET  | `/api/v1/catalog/search`                   | 可选（游客） | 实时 OPAC 检索（关键词/字段/分页）               |
+| GET  | `/api/v1/catalog/search`                   | 可选（游客） | 实时 OPAC 检索兼容别名                           |
 | GET  | `/api/v1/catalog/books/{marc_no}`          | 可选（游客） | OPAC 书目详情 + 馆藏摘要                         |
 | GET  | `/api/v1/catalog/books/{marc_no}/holdings` | 可选（游客） | 复本馆藏地、架位与状态                           |
 | GET  | `/api/v1/catalog/highlights`               | 可选（游客） | OPAC 热门榜与官网书单快照（`limit` 每组上限 20） |
@@ -296,11 +299,12 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | ---- | ---------------------- | ---- | ------------ |
 | GET  | `/api/v1/borrowing/my` | 是   | 我的借阅记录 |
 
-### Regulations（7）
+### Regulations（8）
 
 | 方法   | 路径                                          | 认证         | Admin | 说明         |
 | ------ | --------------------------------------------- | ------------ | ----- | ------------ |
-| GET    | `/api/v1/regulations/search`                  | 可选（游客） | —     | 搜索规章     |
+| GET    | `/api/v1/regulations`                         | 可选（游客） | —     | 规章集合查询（REST 风格） |
+| GET    | `/api/v1/regulations/search`                  | 可选（游客） | —     | 搜索规章兼容别名 |
 | GET    | `/api/v1/regulations/{regulation_id}`         | 可选（游客） | —     | 规章详情     |
 | POST   | `/api/v1/regulations`                         | 是           | 是    | 创建规章     |
 | PUT    | `/api/v1/regulations/{regulation_id}`         | 是           | 是    | 更新规章     |
@@ -918,7 +922,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1090 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 1093 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```

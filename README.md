@@ -304,33 +304,36 @@ npm ci && npm run dev
 
 ## API 端点
 
-共 134 个端点，分布在 20 个路由模块中。
+共 137 个端点，分布在 20 个路由模块中。
 
 | 前缀                          | 端点数  | 认证                         | Admin        |
 | ----------------------------- | ------- | ---------------------------- | ------------ |
 | `/api/v1/health`              | 1       | 否                           | —            |
+| `/api/v1/health`              | 3       | 否                           | —            |
 | `/api/v1/auth`                | 1       | 否                           | —            |
 | `/api/v1/chat`                | 7       | 会话需登录，消息可选（游客） | —            |
-| `/api/v1/books`               | 5       | 可选（游客）                 | —            |
-| `/api/v1/catalog`             | 5       | 可选（游客）                 | —            |
-| `/api/v1/regulations`         | 7       | GET 可选，CUD 需登录         | CUD 需       |
+| `/api/v1/books`               | 6       | 可选（游客）                 | —            |
+| `/api/v1/catalog`             | 6       | 可选（游客）                 | —            |
+| `/api/v1/regulations`         | 8       | GET 可选，CUD 需登录         | CUD 需       |
 | `/api/v1/borrowing`           | 1       | 是                           | —            |
 | `/api/v1/knowledge`           | 11      | 是                           | 写需         |
-| `/api/v1/memory`              | 5       | 是                           | —            |
+| `/api/v1/memory`              | 6       | 是                           | —            |
 | `/api/v1/persona`             | 2       | 部分公开                     | —            |
 | `/api/v1/community`           | 5       | 是                           | 图谱与重算需 |
 | `/api/v1/special-collections` | 26      | 读可选（游客）               | 写需         |
 | `/api/v1/space`               | 8       | 是                           | 重算需       |
 | `/api/v1/insights`            | 5       | 是                           | 是           |
 | `/api/v1/analysis`            | 4       | 是                           | 空间解读需   |
-| `/api/v1/admin`               | 17      | 是                           | 是           |
+| `/api/v1/admin`               | 19      | 是                           | 是           |
 | `/api/v1/admin/sync`          | 3       | 是                           | 是           |
 | `/api/v1/activities`          | 10      | 读需登录                     | 写需         |
 | `/api/v1/latest-news`         | 5       | 可选（游客）                 | 同步与编辑需 |
 | `/api/v1/reading-activities`  | 1       | 可选（游客）                 | —            |
-| **合计**                      | **129** |                              |              |
+| **合计**                      | **137** |                              |              |
 
-Swagger 文档：`http://127.0.0.1:8000/docs`。逐端点清单见 [backend/README.md](backend/README.md)。
+Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_DOCS=true`，重启后访问
+`http://127.0.0.1:8000/docs`；逐端点清单见 [backend/README.md](backend/README.md)，风格约定见
+[API_STYLE.md](API_STYLE.md)。
 
 ---
 
@@ -450,7 +453,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1090 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 1093 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -487,11 +490,11 @@ ai-library-ollama/
 │   │   ├── services/            # 34 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
 │   │   ├── tools/               # 17 个 LangChain @tool（+ common / registry）
-│   │   ├── schemas/             # 19 个 Pydantic v2 模块
+│   │   ├── schemas/             # 20 个 Pydantic v2 模块
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 64 个离线 pytest 模块
+│   ├── tests/                   # 65 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/
@@ -506,6 +509,7 @@ ai-library-ollama/
 ├── lib-data/                    # 图书馆开放数据（gitignored，约 107 MB）
 ├── start.py                     # 一键启动：环境 → 依赖 → 数据 → 前后端
 ├── AGENTS.md                    # 开发约束与已知陷阱（唯一事实源）
+├── API_STYLE.md                 # HTTP 接口风格：资源/RPC、分页、错误、端点模板
 ├── DEPLOY.md                    # 部署文档
 ├── DESIGN.md                    # 设计方案
 └── README.md
