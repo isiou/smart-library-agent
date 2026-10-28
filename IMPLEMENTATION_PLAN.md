@@ -287,3 +287,17 @@ npm run format:check
   7. `e49f437` docs-261027-同步认证说明、依赖约束与实施方案
 
 残余风险：TLS、默认管理员口令、令牌吊销与审计/健康检查以外的运维加固仍需部署方决策；`activities/{id}/refine` 与 `sync-wechat` 仍为同步端点，未纳入后台任务。
+
+## 13. API 风格治理（2026-10-27 追加）
+
+结论：当前 API 是“资源型 CRUD + 命令型 RPC”的务实混合；不进行全量 REST 迁移，
+只做增量治理。
+
+- 新增 `API_STYLE.md`：资源/RPC 边界、方法与状态码、分页、错误、异步任务、新端点模板与检查清单。
+- 新增集合查询别名：`GET /api/v1/books`、`GET /api/v1/regulations`、`GET /api/v1/catalog`；
+  `/search` 路径保留为兼容别名。
+- 新增 `PageOut[T]` 统一分页模型；书目与规章搜索结果增加 `page` / `size` 字段。
+- 新增 `tests/test_api_style.py` 验证别名一致性与分页字段。
+- 文档计数同步为 137 端点 / 20 schema / 65 测试模块 / 1,093 测试。
+- 提交：`54f098a`（feat-261027-增加资源集合查询别名与分页模型）、
+  `4b1612f`（docs-261027-制定API风格与端点清单）。
