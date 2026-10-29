@@ -45,7 +45,10 @@ const maxWeight = computed(() => Math.max(1, ...tags.value.map((t) => t.weight |
 /** 没有任何可清除的标签或记忆条目时，不展示危险操作面板。推荐记录有自己的清除入口。 */
 const hasMemory = computed(() => tags.value.length > 0 || (profile.value?.memory_count || 0) > 0)
 
-const canRebuild = computed(() => (profile.value?.borrowing_categories?.length || 0) > 0)
+// 后端按 Book.category 分组时未过滤 NULL；空分类既不能渲染成胶囊，
+// 也不能让“重新生成”按钮误判为有借阅记录。
+const borrowingCategories = computed(() => (profile.value?.borrowing_categories || []).filter(Boolean))
+const canRebuild = computed(() => borrowingCategories.value.length > 0)
 
 /** 姓名已经在身份卡里展示，这里只列账号资料；缺失项不占位。 */
 const identity = computed(() => {
@@ -94,14 +97,20 @@ const recommendations = computed(() => {
   return items
 })
 
+function currentOwner() {
+  return auth.user?.id || auth.user?.username || ''
+}
+
 async function load() {
-  const data = await run(() => memoryApi.getProfile())
-  if (data) {
-    profile.value = data
-    visibility.value = {
-      profile_visibility: data.visibility?.profile_visibility || 'peers',
-      show_affiliation: Boolean(data.visibility?.show_affiliation),
-    }
+  const owner = currentOwner()
+  const data = await run(() => memoryApi.getProfile(), { latest: true, latestKey: 'profile' })
+  // 换号后旧账号的请求仍可能晚到；owner 不一致时直接丢弃，不能把上一位
+  // 用户的偏好、推荐记录与院系信息写进当前页面。
+  if (!data || owner !== currentOwner()) return
+  profile.value = data
+  visibility.value = {
+    profile_visibility: data.visibility?.profile_visibility || 'peers',
+    show_affiliation: Boolean(data.visibility?.show_affiliation),
   }
 }
 
@@ -241,7 +250,7 @@ onMounted(() => {
           <span class="stat-label">偏好标签</span>
         </div>
         <div class="stat">
-          <span class="stat-value">{{ profile.borrowing_categories?.length || 0 }}</span>
+          <span class="stat-value">{{ borrowingCategories.length }}</span>
           <span class="stat-label">借阅分类</span>
         </div>
         <div class="stat">
@@ -389,9 +398,9 @@ onMounted(() => {
                 <h2>借阅分类</h2>
               </div>
             </header>
-            <p v-if="!profile.borrowing_categories?.length" class="muted small">暂无可派生的分类偏好</p>
+            <p v-if="!borrowingCategories.length" class="muted small">暂无可派生的分类偏好</p>
             <div v-else class="chips">
-              <span v-for="c in profile.borrowing_categories" :key="c" class="category-chip">
+              <span v-for="c in borrowingCategories" :key="c" class="category-chip">
                 {{ categoryLabel(c) }}
               </span>
             </div>

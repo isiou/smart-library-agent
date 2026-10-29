@@ -10,6 +10,7 @@ from sqlalchemy.orm import joinedload
 from app.database.models import Book
 from app.database.session import async_session
 from app.services.catalog_fields import normalize_search_field
+from app.tools.arguments import clean_text
 from app.tools.common import (
     format_location,
     is_online_mode,
@@ -110,16 +111,16 @@ def _format_online_books(result) -> str:
 
 @tool
 async def search_books(query: str, field: str = "any") -> str:
-    """用途：检索图书馆书目，支持书名、作者、ISBN、索书号与书目记录号。
-    适用：用户要找书、按作者或关键词查书，或提供 ISBN / 索书号 / 记录号。
-    不适用：已知具体书名要查详情用 get_book_detail；查架位用 get_book_location；馆外新书用 search_books_online。
-    参数：query 为检索词；field 可选 any / title / author / isbn / call_no / marc_no，默认 any；按主题、年份或方向找书用 any，title 只用于已确认的完整书名；多个关键词用空格分隔。
-    返回：最多 10 条匹配书目，含标题、作者、ISBN、索书号、架位与状态；在线模式含 marc_no。结果超过一页时只是候选页，不代表全部馆藏。
-    边界：在线模式实时查询 OPAC，不含本地借阅状态；标题含特殊标点时用空格替代。
     """
-    query = (query or "").strip()
+    工具作用：检索馆藏书目，支持按书名、作者、ISBN、索书号与书目记录号查找图书。
+    使用条件：读者要找书、按作者或关键词查书，或提供 ISBN、索书号、书目记录号时调用。已知具体书名要查详情时改用 `get_book_detail`；查架位或借阅状态时改用 `get_book_location`；查馆外新书时改用 `search_books_online`。
+    参数与可选：`query` 为必填检索词，多个关键词用空格分隔；`field` 为可选字段，取 `any`、`title`、`author`、`isbn`、`call_no` 或 `marc_no`，默认 `any`。按主题、年份或方向找书时使用 `any`，只有已确认完整书名时才使用 `title`。
+    返回值：返回最多 10 条匹配书目，包含题名、作者、ISBN、索书号、架位与借阅状态；在线模式下另含书目记录号。单次结果只是候选页，不代表全部馆藏。
+    失败与边界：在线模式实时查询 OPAC，不含本地借阅状态；检索失败或超时时如实说明，不编造书目。书名含特殊标点时，转成空格分隔的纯文字再检索。
+    """
+    query = clean_text(query)
     if not query:
-        return "请提供检索词"
+        return "参数错误：请提供检索词。"
 
     normalized_field = normalize_search_field(field)
 
@@ -172,14 +173,18 @@ async def search_books(query: str, field: str = "any") -> str:
         columns = _LOCAL_FIELD_COLUMNS.get(normalized_field, _LOCAL_FIELD_COLUMNS["any"])
         conditions = keyword_conditions(columns, query)
     if not conditions:
-        return "请提供检索词"
+        return "参数错误：请提供检索词。"
 
-    async with async_session() as session:
-        stmt = select(Book).options(joinedload(Book.location)).where(*conditions).limit(_MAX_RESULTS)
-        books = list((await session.execute(stmt)).unique().scalars().all())
+    try:
+        async with async_session() as session:
+            stmt = select(Book).options(joinedload(Book.location)).where(*conditions).limit(_MAX_RESULTS)
+            books = list((await session.execute(stmt)).unique().scalars().all())
+    except Exception:
+        logger.exception("search_books local lookup failed: query=%r", query)
+        return "馆藏检索暂时不可用，请稍后重试。"
 
     if not books:
-        return "未找到相关图书"
+        return "未找到相关图书。可以更换关键词，或改用作者、ISBN、索书号检索。"
     text = _format_local_books(books)
     if publish_books_card("search", _local_card_items(books)):
         text += _SEARCH_CARD_NOTE

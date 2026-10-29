@@ -1,4 +1,6 @@
-"""网页抓取工具与 DeepSeek Fetch 的测试 —— 用 `httpx.MockTransport` 全程离线。"""
+"""
+网页抓取工具与 DeepSeek Fetch，全程用 `httpx.MockTransport` 离线运行
+"""
 
 import json
 
@@ -13,7 +15,9 @@ from app.services.search.deepseek import FetchedPage, fetch_page, validate_fetch
 
 @pytest.fixture(autouse=True)
 def _stable_fetch_config(monkeypatch):
-    """每个用例都不受开发者本机 `backend/.env` 的影响。"""
+    """
+    每个用例都不受开发者本机 `backend/.env` 的影响
+    """
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_API_KEY", "k")
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com")
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_FETCH_ENABLED", True)

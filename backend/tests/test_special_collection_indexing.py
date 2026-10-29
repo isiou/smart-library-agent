@@ -1,9 +1,7 @@
-"""特藏索引粒度：学人 → 单向量 + 截断；其余类型 → 分块 + 不截断。
-
-这条规则锁两件事：单条编辑不该把学人重切成分块（回归绊线：分块批量 upsert 会写坏向量库），
-以及批量重建对非学人长文一律不截断，否则尾部不可检索。用假 `RAGService` 捕获传参，不触碰
-ChromaDB 与嵌入后端，因此离线可跑、结果确定。
 """
+特藏索引粒度：学人走单向量加截断，其余类型走分块加不截断
+"""
+# 回归绊线：分块批量 upsert 会写坏向量库
 
 from __future__ import annotations
 
@@ -13,7 +11,9 @@ import app.services.special_collection_service as scs
 
 
 class _RecordingRAG:
-    """记录传给 `replace_entry_vectors` 的参数，返回 1 表示写了一个向量。"""
+    """
+    记录传给 `replace_entry_vectors` 的参数，返回 1 表示写了一个向量
+    """
 
     def __init__(self) -> None:
         self.calls: list[dict] = []
@@ -24,7 +24,7 @@ class _RecordingRAG:
 
 
 def _item(collection_type: str, content: str) -> SimpleNamespace:
-    # build_item_text / index_item 只读这几个属性，用 SimpleNamespace 造个轻量替身即可。
+    # build_item_text / index_item 只读这几个属性，用 SimpleNamespace 造个轻量替身即可
     return SimpleNamespace(
         id=1,
         title="题名",

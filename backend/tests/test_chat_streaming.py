@@ -1,7 +1,5 @@
-"""最终回答流式行为的回归测试。
-
-锁住四件事：最终轮在模型结束前就开始下发；工具轮的过程正文不会进入答案；
-思考时长只累计思考片段；路由收到 token_reset 时同步截断并下发来源。
+"""
+最终回答流式行为的回归测试
 """
 
 from __future__ import annotations
@@ -16,7 +14,9 @@ from app.services.agent_service import AgentService
 
 
 class _Chunk:
-    """最小流式分片：只暴露回答、思考与工具调用三个信号。"""
+    """
+    最小流式分片：只暴露回答、思考与工具调用三个信号
+    """
 
     def __init__(self, content: str = "", reasoning: str | None = None, tool: bool = False):
         self.content = content
@@ -56,7 +56,9 @@ async def _collect(events: list[tuple[float, dict]], state: dict) -> tuple[list[
 
 
 async def test_final_answer_starts_before_model_end(monkeypatch):
-    """首 token 必须在 end 事件之前出现，而不是等整段回答完成才喷出。"""
+    """
+    首 token 必须在 end 事件之前出现，不能等整段回答完成才下发
+    """
     state = {}
     _install_agent(
         monkeypatch,
@@ -74,14 +76,16 @@ async def test_final_answer_starts_before_model_end(monkeypatch):
     tokens = [e for e in emitted if e["type"] == "token"]
     assert tokens, "最终回答没有任何 token"
     assert "ended_at" in state
-    # 第一个 token 是在 end 之前产出的；end 的具体时间由假 Agent 记录。
+    # 第一个 token 是在 end 之前产出的；end 的具体时间由假 Agent 记录
     assert state["first_token_at"] < state["ended_at"], "token 仍然被缓冲到模型结束"
     assert any(e["type"] == "done" for e in emitted)
     assert "".join(e["data"]["text"] for e in tokens) == "第一段完成"
 
 
 async def test_tool_round_text_is_retracted_before_final_answer(monkeypatch):
-    """工具轮先流出的过程文字必须通过 token_reset 撤回，不能进入最终答案。"""
+    """
+    工具轮先流出的过程文字必须通过 token_reset 撤回，不能进入最终答案
+    """
     state = {}
     _install_agent(
         monkeypatch,
@@ -155,7 +159,9 @@ async def test_tool_round_text_is_retracted_before_final_answer(monkeypatch):
 
 
 async def test_reasoning_seconds_excludes_answer_generation(monkeypatch):
-    """思考时长只算思考段，不把最终回答生成时间算进去。"""
+    """
+    思考时长只算思考段，不把最终回答生成时间算进去
+    """
     state = {}
     _install_agent(
         monkeypatch,
@@ -177,12 +183,14 @@ async def test_reasoning_seconds_excludes_answer_generation(monkeypatch):
 
     emitted, _ = await _collect([], state)
     done = next(e for e in emitted if e["type"] == "done")
-    # 思考约 0.6 秒，回答生成约 1.2 秒；旧实现会报 2 秒，新实现约 1 秒。
+    # 思考约 0.6 秒，回答生成约 1.2 秒；旧实现会报 2 秒，新实现约 1 秒
     assert done["data"]["reasoning_seconds"] == 1
 
 
 async def test_end_only_answer_is_still_emitted(monkeypatch):
-    """有些 provider 不给流分片，只在 end 给完整文本；不能静默丢掉。"""
+    """
+    有些 provider 不给流分片，只在 end 给完整文本；不能静默丢掉
+    """
     state = {}
     _install_agent(
         monkeypatch,
@@ -205,7 +213,9 @@ async def test_end_only_answer_is_still_emitted(monkeypatch):
 
 
 def test_route_forwards_token_reset_and_sources_before_tokens(client, monkeypatch):
-    """路由要提前发 sources，并把 token_reset 转发给前端；最终 full_response 不含前缀。"""
+    """
+    路由要提前发 sources，并把 token_reset 转发给前端；最终 full_response 不含前缀
+    """
     from app.routers import chat as chat_router
     from app.utils.context import get_sources_collector
 

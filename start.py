@@ -34,6 +34,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from backend.app.cli import support as L
 
 
 ROOT = Path(__file__).resolve().parent
@@ -41,8 +42,6 @@ BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 
 sys.path.insert(0, str(BACKEND))
-
-from app.cli import support as L  # noqa: E402,N812
 
 
 FRONTEND_DEFAULT_PORT = 5173

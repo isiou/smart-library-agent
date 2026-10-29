@@ -1,4 +1,6 @@
-"""馆藏总数口径与管理端图书检索。"""
+"""
+馆藏总数口径与管理端图书检索
+"""
 
 from __future__ import annotations
 

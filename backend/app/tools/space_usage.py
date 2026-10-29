@@ -16,6 +16,7 @@ from langchain_core.tools import tool
 
 from app.database.session import async_session
 from app.services import space_service as svc
+from app.tools.arguments import clean_text
 from app.utils.context import current_user_id, current_user_role
 
 
@@ -36,13 +37,13 @@ _KIND_LABELS = {
 
 
 @tool
-async def space_utilization(kind: str = "") -> str:
-    """用途：分析历史空间数据中的入馆高峰、座位分布、时段需求与研讨室利用。
-    适用：空间使用规律、区域失衡、研讨室利用率、备考空间规划。
-    不适用：实时空位查询（数据是历史快照）；个人到馆记录不提供。
-    参数：kind 可选 peak_hours、area_imbalance、slot_demand、timeout_rate、room_utilization、gate_flow 或 exam_prep。
-    返回：分布级结论与可复核阈值，需区分结论与建议动作。
-    边界：需管理员；读取最近一次空间分析快照，不因一句对话触发全量重算；输出楼层 / 区域 / 时段级分布，绝不输出针对个人的结论。
+async def get_space_utilization(kind: str = "") -> str:
+    """
+    工具作用：读取历史空间数据中的入馆高峰、座位分布、时段需求与研讨室利用结论。
+    使用条件：读者或馆员询问空间使用规律、区域失衡、研讨室利用率或备考空间规划时调用。实时空位查询与个人到馆记录不在本工具范围。
+    参数与可选：`kind` 可取 `peak_hours`、`area_imbalance`、`slot_demand`、`timeout_rate`、`room_utilization`、`gate_flow` 或 `exam_prep`，留空返回全部结论。
+    返回值：返回分布级结论与可复核阈值；回答时必须区分“数据支持的结论”与“建议动作”。
+    失败与边界：需要管理员权限；读取最近一次空间分析快照，不因一句对话触发全量重算；只输出楼层、区域、时段或院系级分布，绝不输出针对个人的结论。
     """
     uid = current_user_id.get()
     if uid is None:
@@ -51,7 +52,9 @@ async def space_utilization(kind: str = "") -> str:
     if role is not None and role != "admin":
         return "空间使用分析仅管理员可用。"
 
-    want = (kind or "").strip().lower()
+    want = clean_text(kind).lower()
+    if want and want not in _KIND_LABELS:
+        return "kind 参数无效：可选 " + "、".join(f"`{key}`" for key in _KIND_LABELS) + "。"
 
     try:
         async with async_session() as session:
@@ -66,10 +69,7 @@ async def space_utilization(kind: str = "") -> str:
         return "空间分析暂时不可用，请稍后重试。"
 
     if not counts.get("gate") and not counts.get("seats"):
-        return (
-            "空间数据尚未导入。请先运行：\n"
-            "  .venv/Scripts/python.exe scripts/import_lib_data.py --dataset space"
-        )
+        return "空间数据尚未导入。请联系管理员完成空间数据导入后再查询。"
 
     if want:
         drafts = [d for d in drafts if d.kind == want]
@@ -96,4 +96,4 @@ async def space_utilization(kind: str = "") -> str:
     return "\n".join(lines)
 
 
-space_utilization_tool = space_utilization
+get_space_utilization_tool = get_space_utilization

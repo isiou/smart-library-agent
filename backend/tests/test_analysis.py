@@ -1,8 +1,5 @@
-"""AI 解读层与阅读画像的测试。
-
-不调用真实 LLM。 `analysis_service.build_analysis` 在需要生成时被替换为桩函数，
-所以这些测试离线可跑、不花钱。要验证真实生成效果请手动跑
-`POST /api/v1/analysis/{scope}`。
+"""
+AI 解读层与阅读画像的离线测试，生成路径以桩函数替代
 """
 
 from __future__ import annotations
@@ -35,10 +32,11 @@ class TestFingerprint:
 
 
 class TestReaderFactsCacheKey:
-    """回归绊线：事实里曾经包含 `datetime.now()`，导致指纹每次都变、缓存永不命中。
-
-    后果是每次打开画像都在花钱调 LLM —— 一次 12–25 秒、真实计费。
     """
+    事实指纹必须稳定，否则画像缓存永不命中
+    """
+
+    # 回归绊线：事实里曾包含 `datetime.now()`，导致指纹每次都变，每次打开画像都在真实计费地调用 LLM（一次 12–25 秒）
 
     async def test_fingerprint_is_stable_across_calls(self):
         from sqlalchemy import select
@@ -70,8 +68,7 @@ class TestReaderFactsCacheKey:
             if user is None:
                 pytest.skip("student1 不存在")
             blob = json.dumps(await rps.build_reader_facts(session, user), default=str)
-        # 2026-10-03T12:34:56 之类的 ISO 时间戳只应出现在 span 字段里，
-        # 不能出现在顶层（那会破坏缓存）。
+        # 2026-10-03T12:34:56 之类的 ISO 时间戳只应出现在 span 字段里，不能出现在顶层（那会破坏缓存）
         assert "generated_from" not in blob
 
 
@@ -91,7 +88,9 @@ class TestCitationTripwire:
         assert svc.verify_citations("全天 19,380 次，共 120 条。", self.FACTS) == []
 
     def test_accepts_percentage_rendering_of_a_rate(self):
-        """小数存的是 0.9592，模型写 95.92% —— 这是格式差异，不是编造。"""
+        """
+        小数存的是 0.9592，模型写 95.92% —— 这是格式差异，不是编造
+        """
         assert svc.verify_citations("按时归还率 95.92%。", self.FACTS) == []
 
     def test_accepts_rounded_percentage(self):
@@ -103,11 +102,15 @@ class TestCitationTripwire:
         assert "88,000" in hits
 
     def test_ignores_small_integers_in_prose(self):
-        """ "给出 3 条建议" 不是数据引用。"""
+        """
+        叙述里的“给出 3 条建议”不是数据引用
+        """
         assert svc.verify_citations("给出 3 条建议，覆盖 2 个方向。", self.FACTS) == []
 
     def test_small_decimals_are_still_checked(self):
-        """小范围的小数（如 5.2% 超时率）是最常见的编造点，不能按「小于 10」跳过。"""
+        """
+        小范围的小数（如 5.2% 超时率）是最常见的编造点，不能按“小于 10”跳过
+        """
         hits = svc.verify_citations("超时率约为 5.2%。", self.FACTS)
         assert "5.2" in hits
 
@@ -240,10 +243,8 @@ class TestAnalysisCaching:
 
 class TestReaderFacts:
     async def test_never_includes_space_data(self):
-        """开放数据的读者标识是匿名占位值，JOIN 命中 0 条 —— 画像绝不能假装有。
-
-        检查的是字段结构而不是序列化文本：`scope_note` 本来就会写
-        「不包含任何到馆、座位或研讨室数据」这句声明，按文本匹配会自我矛盾。
+        """
+        开放数据的读者标识是匿名占位值，画像不得假装有到馆数据，检查字段结构而不是序列化文本
         """
         from sqlalchemy import select
 
@@ -274,7 +275,7 @@ class TestReaderFacts:
         for forbidden in ("seat", "gate", "room", "座位", "研讨室", "到馆"):
             assert forbidden not in joined, f"画像事实里出现了空间数据字段：{forbidden}"
 
-        # 边界声明必须随事实一起返回，供前端展示。
+        # 边界声明必须随事实一起返回，供前端展示
         assert "不包含任何到馆、座位或研讨室数据" in facts["scope_note"]
 
     async def test_marks_insufficient_samples(self):
@@ -294,7 +295,9 @@ class TestReaderFacts:
         assert facts["sufficient"] == (total >= rps.MIN_BORROWINGS_FOR_PROFILE)
 
     async def test_derived_values_are_precomputed(self):
-        """预计算派生值是为了让回填校验保持信号 —— 否则模型自己算的百分比全成「可疑」。"""
+        """
+        预计算派生值是为了让回填校验保持信号 —— 否则模型自己算的百分比全成“可疑”
+        """
         from sqlalchemy import select
 
         from app.database.models import User
@@ -318,9 +321,8 @@ class TestReaderFacts:
 
 
 class TestBorrowingTags:
-    """「根据借阅数据重新生成」的推导规则。
-
-    只测纯函数：真正写库的部分要连数据库，属于 `verify_demo_seed.py` 那种集成验证。
+    """
+    根据借阅数据重新生成偏好标签的纯函数推导规则
     """
 
     def test_ranks_by_borrow_count(self):
@@ -341,7 +343,9 @@ class TestBorrowingTags:
         assert len(rps.tags_from_category_counts(counts)) == rps.BORROWING_TAG_LIMIT
 
     def test_ties_break_deterministically(self):
-        """同一份借阅记录每次重建必须得到同一结果，否则标签会自己跳来跳去。"""
+        """
+        同一份借阅记录每次重建必须得到同一结果
+        """
         first = rps.tags_from_category_counts({"B": 2, "A": 2, "C": 1})
         second = rps.tags_from_category_counts({"C": 1, "B": 2, "A": 2})
         assert [t["tag"] for t in first] == [t["tag"] for t in second] == ["A", "B", "C"]
@@ -351,7 +355,9 @@ class TestBorrowingTags:
 
     @pytest.mark.parametrize("counts", [{}, {"": 5}, {"": 5, "A": 0}])
     def test_no_usable_categories(self, counts):
-        """没有类目（或只有空类目）时不产出标签，由调用方如实报告。"""
+        """
+        没有类目（或只有空类目）时不产出标签，由调用方如实报告
+        """
         assert all(t["tag"] for t in rps.tags_from_category_counts(counts))
 
 
@@ -366,13 +372,17 @@ class TestAnalysisApi:
         assert client.post("/api/v1/analysis/space").status_code == 401
 
     def test_student_cannot_read_space_analysis(self, client):
-        """空间解读面向管理员（空间改造决策）。"""
+        """
+        空间解读面向管理员（空间改造决策）
+        """
         assert (
             client.get("/api/v1/analysis/space", headers=self._headers(client, "student1")).status_code == 403
         )
 
     def test_reader_endpoint_only_serves_self(self, client):
-        """画像端点不接受 user_id 参数 —— 否则任何人都能读别人。"""
+        """
+        画像端点不接受 user_id 参数 —— 否则任何人都能读别人
+        """
         headers = self._headers(client, "student1")
         resp = client.get("/api/v1/analysis/reader", headers=headers)
         assert resp.status_code in (200, 404)
@@ -381,7 +391,9 @@ class TestAnalysisApi:
         assert other.status_code in (200, 404)
 
     def test_generation_requires_post_not_get(self, client):
-        """生成会调用 LLM（3–10 秒且花钱），必须是显式 POST。"""
+        """
+        生成会调用 LLM（3–10 秒且花钱），必须是显式 POST
+        """
         paths = {
             (getattr(r, "path", ""), tuple(sorted(getattr(r, "methods", []) or [])))
             for r in __import__("app.main", fromlist=["app"]).app.routes

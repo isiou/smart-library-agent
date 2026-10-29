@@ -1,4 +1,4 @@
-// useAsyncGuard 的并发守卫：loading 不能在还有请求在途时提前结束。
+// useAsyncGuard 并发守卫，loading 不能在还有请求在途时提前结束
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 
@@ -6,7 +6,7 @@ const server = await createServer({
   server: { middlewareMode: true },
   appType: 'custom',
   logLevel: 'error',
-  // 只需要 SSR 加载一个纯 composable；不要让依赖预扫描在 close 后继续跑。
+  // 只需要 SSR 加载一个纯 composable，不要让依赖预扫描在 close 后继续跑
   optimizeDeps: { noDiscovery: true },
 })
 
@@ -23,7 +23,7 @@ try {
     return { promise, resolve, reject }
   }
 
-  // 两个非 latest 请求并发：先完成一个，loading 必须仍为 true。
+  // 两个非 latest 请求并发，先完成一个时 loading 必须仍为 true
   const guard = useAsyncGuard('失败')
   const a = deferred()
   const b = deferred()
@@ -36,7 +36,7 @@ try {
   assert.equal(await pb, 'b')
   assert.equal(guard.loading.value, false)
 
-  // latest：旧请求的结果必须丢弃，新请求完成后才复位。
+  // latest 模式下旧请求的结果必须丢弃，新请求完成后才复位
   const latest = useAsyncGuard('失败')
   const l1 = deferred()
   const l2 = deferred()
@@ -49,7 +49,7 @@ try {
   assert.equal(await p2, 'new')
   assert.equal(latest.loading.value, false)
 
-  // latest 反向完成：新请求先回、旧请求最后回，loading 仍然必须复位。
+  // latest 反向完成，新请求先回而旧请求最后回时 loading 仍必须复位
   const reverse = useAsyncGuard('失败')
   const oldRequest = deferred()
   const newRequest = deferred()
@@ -62,7 +62,7 @@ try {
   assert.equal(await oldPromise, undefined, '旧 latest 结果必须丢弃')
   assert.equal(reverse.loading.value, false, '旧 latest 最后完成时 loading 必须复位')
 
-  // 不同 latestKey 互不淘汰：列表和图谱可以同时刷新。
+  // 不同 latestKey 互不淘汰，列表和图谱可以同时刷新
   const keyed = useAsyncGuard('失败')
   const listRequest = deferred()
   const graphRequest = deferred()
@@ -73,7 +73,7 @@ try {
   assert.equal(await listPromise, 'list')
   assert.equal(await graphPromise, 'graph')
 
-  // 失败路径必须复位 loading 并给出文案。
+  // 失败路径必须复位 loading 并给出文案
   const failed = useAsyncGuard('兜底')
   await failed.run(async () => {
     throw new Error('boom')

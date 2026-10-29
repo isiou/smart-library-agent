@@ -1,19 +1,19 @@
 <script setup>
 /**
- * 官网阅读活动档案。
+ * 活动中心内的阅读活动档案视图。
  *
  * 这里展示官网“阅读活动”各专题的文章目录，而不是排期活动：发布日期不是活动时间，
  * 所以不提供“即将开始/进行中”筛选，活动报名与时间以原文为准。
  */
 import { computed, nextTick, onMounted, ref } from 'vue'
-import * as api from '../api/reading'
-import AppIcon from '../components/common/AppIcon.vue'
-import PagerBar from '../components/common/PagerBar.vue'
-import { useAsyncGuard } from '../composables/useAsyncGuard'
-import { formatNumber } from '../utils/format'
-import { isImeEnter } from '../utils/keyboard'
-import { scrollBehavior } from '../utils/motion'
-import { safeExternalUrl } from '../utils/url'
+import * as api from '../../api/reading'
+import AppIcon from '../common/AppIcon.vue'
+import PagerBar from '../common/PagerBar.vue'
+import { useAsyncGuard } from '../../composables/useAsyncGuard'
+import { formatNumber } from '../../utils/format'
+import { isImeEnter } from '../../utils/keyboard'
+import { scrollBehavior } from '../../utils/motion'
+import { safeExternalUrl } from '../../utils/url'
 
 const PAGE_SIZE = 20
 const enabled = ref(true)
@@ -156,33 +156,12 @@ function goPage(next) {
 }
 
 onMounted(load)
+
+defineExpose({ reload: load })
 </script>
 
 <template>
-  <div class="reading-page">
-    <header class="reading-head">
-      <div class="head-copy">
-        <p class="eyebrow">阅读推广 · 官网档案</p>
-        <h1>阅读活动</h1>
-        <p class="page-subtitle">浏览“在‘嘉’读书”等专题的往期文章</p>
-        <p v-if="projects.length" class="head-stats">
-          <span
-            ><strong>{{ projects.length }}</strong> 个专题</span
-          >
-          <span class="head-stat-divider" aria-hidden="true"></span>
-          <span
-            ><strong>{{ formatNumber(allCount) }}</strong> 篇文章</span
-          >
-        </p>
-      </div>
-      <div class="head-actions">
-        <router-link class="btn btn-secondary" to="/activities">
-          <AppIcon name="calendar" :size="14" />
-          活动中心
-        </router-link>
-      </div>
-    </header>
-
+  <div class="reading-panel">
     <div v-if="error" class="notice-banner error" role="alert">
       <span class="banner-text">
         <AppIcon name="info" :size="15" />
@@ -380,61 +359,11 @@ onMounted(load)
 </template>
 
 <style scoped>
-.reading-page {
+.reading-panel {
   width: 100%;
-  max-width: var(--content-max);
-  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-}
-
-.reading-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
-.head-copy {
-  min-width: 0;
-  max-width: 760px;
-}
-
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.reading-head h1 {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
-}
-
-.head-stats {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-2) 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.head-stats strong {
-  color: var(--color-text);
-  font-size: var(--text-lg);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.head-stat-divider {
-  width: 1px;
-  height: 12px;
-  background: var(--color-border);
 }
 
 .reading-body {
@@ -915,23 +844,6 @@ onMounted(load)
 }
 
 @media (max-width: 767px) {
-  .reading-head {
-    align-items: flex-start;
-  }
-
-  .head-copy {
-    width: 100%;
-    max-width: none;
-  }
-
-  .head-actions {
-    width: 100%;
-  }
-
-  .head-actions .btn {
-    flex: 1;
-  }
-
   .archive {
     padding: var(--space-4);
   }
@@ -995,10 +907,6 @@ onMounted(load)
 
   .archive-toolbar .btn {
     flex: 1 1 auto;
-  }
-
-  .head-stats {
-    gap: 6px;
   }
 }
 

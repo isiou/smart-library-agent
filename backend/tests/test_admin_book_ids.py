@@ -1,13 +1,14 @@
-"""管理端书目编号：表单到搜索这一整条链路。
-
-回归绊线：`BookCreate` / `BookUpdate` 缺 `marc_no` / `call_no` 时，管理后台新建的书
-永远无法按索书号命中 —— 而索书号是 45 万册导入馆藏唯一支持的精确查找，
-等于开放数据导入的书目在 UI 里彻底够不着。
 """
+管理端书目编号从表单到搜索的整条链路
+"""
+# 回归绊线：`BookCreate` / `BookUpdate` 缺 `marc_no` / `call_no` 时，管理后台新建的书永远无法按索书号命中，而索书号是 45 万册导入馆藏唯一支持的精确查找
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
+from sqlalchemy import delete
 
 
 @pytest.fixture
@@ -35,7 +36,9 @@ class TestAdminBookIdentifiers:
             client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
 
     def test_new_book_is_findable_by_call_no(self, client, admin_headers):
-        """这正是补齐 schema 要打通的链路。"""
+        """
+        新建的书必须能按索书号检索到
+        """
         body = {
             "title": "索书号检索验证书",
             "status": "available",
@@ -62,8 +65,8 @@ class TestAdminBookIdentifiers:
             client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
 
     def test_blank_marc_no_does_not_collide(self, client, admin_headers):
-        """`marc_no` 有唯一索引。未填写的表单会提交 ""，而 SQLite 把空串当真实值 ——
-        两本空编号的书会撞索引，两本 NULL 则不会。validator 必须把空串转成 None。
+        """
+        空字符串编号必须转成 NULL，否则两本未编号的书会撞唯一索引
         """
         ids = []
         try:
@@ -104,7 +107,9 @@ class TestAdminBookIdentifiers:
             client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
 
     def test_update_with_null_keeps_existing_identifiers(self, client, admin_headers):
-        """清空字段提交 null 不应把已有编号抹掉（`exclude_none=True` 的语义）。"""
+        """
+        清空字段提交 null 不应把已有编号抹掉（`exclude_none=True` 的语义）
+        """
         created = client.post(
             "/api/v1/admin/books",
             json={
@@ -127,8 +132,48 @@ class TestAdminBookIdentifiers:
             client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
 
 
+def test_update_can_clear_book_location(client, admin_headers):
+    """编辑表单清空馆藏位置时，显式 null 必须真正落库。"""
+    from app.database.models import Location
+    from app.database.session import async_session
+
+    async def create_location() -> int:
+        async with async_session() as session:
+            location = Location(floor=9, section="测试区", shelf="T-01")
+            session.add(location)
+            await session.flush()
+            location_id = location.id
+            await session.commit()
+            return location_id
+
+    async def delete_location(location_id: int) -> None:
+        async with async_session() as session:
+            await session.execute(delete(Location).where(Location.id == location_id))
+            await session.commit()
+
+    location_id = asyncio.run(create_location())
+    created = client.post(
+        "/api/v1/admin/books",
+        json={"title": "位置清空测试", "location_id": location_id, "status": "available"},
+        headers=admin_headers,
+    ).json()
+    try:
+        response = client.put(
+            f"/api/v1/admin/books/{created['id']}",
+            json={"location_id": None},
+            headers=admin_headers,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["location_id"] is None
+    finally:
+        client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
+        asyncio.run(delete_location(location_id))
+
+
 class TestSeedBookIdentifiers:
-    """种子书原本没有编号，演示时全显示 N/A。"""
+    """
+    种子书必须带编号，否则演示时全显示 N/A
+    """
 
     def test_assignment_is_deterministic_and_unique(self):
         from seed_data import assign_book_identifiers

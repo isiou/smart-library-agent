@@ -40,6 +40,7 @@ const formSaving = ref(false)
 
 // 重建索引与删除确认状态
 const reindexing = ref(false)
+const reindexingId = ref(null)
 const showDeleteConfirm = ref(false)
 const deletingReg = ref(null)
 const deleting = ref(false)
@@ -204,14 +205,18 @@ async function handleReindexAll() {
 }
 
 async function handleReindexOne(reg) {
+  if (reindexingId.value) return
   clearNotice()
   error.value = null
+  reindexingId.value = reg.id
   try {
     await reindexRegulation(reg.id)
     reg.is_vectorized = true
     showNotice('success', `「${reg.title}」索引重建成功`)
   } catch (e) {
     showNotice('error', `「${reg.title}」索引重建失败：${extractErrorMessage(e, '重建索引失败')}`)
+  } finally {
+    reindexingId.value = null
   }
 }
 </script>
@@ -297,8 +302,13 @@ async function handleReindexOne(reg) {
               查看全文
             </button>
             <div v-if="authStore.isAdmin" class="card-actions">
-              <button v-if="!reg.is_vectorized" class="act-btn" @click.stop="handleReindexOne(reg)">
-                索引
+              <button
+                v-if="!reg.is_vectorized"
+                class="act-btn"
+                :disabled="!!reindexingId"
+                @click.stop="handleReindexOne(reg)"
+              >
+                {{ reindexingId === reg.id ? '索引中…' : '索引' }}
               </button>
               <button class="act-btn" @click.stop="openEditForm(reg)">编辑</button>
               <button class="act-btn act-del" @click.stop="handleDeleteClick(reg)">删除</button>

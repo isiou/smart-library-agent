@@ -1,4 +1,6 @@
-"""环境变量契约：config 读取项、私有 env 与示例文件保持一致，示例不藏密钥。"""
+"""
+环境变量契约：config 读取项、私有 env 与示例文件保持一致，示例不藏密钥
+"""
 
 from __future__ import annotations
 
@@ -75,7 +77,7 @@ class TestEnvContract:
     def test_every_config_read_is_documented(self):
         documented = set(_read_keys(EXAMPLE_ENV)[0]) | _example_optional_keys()
         assert _config_keys() <= documented
-        # HF_TOKEN 由 huggingface_hub 自己读取，不是 config.py 的配置项。
+        # HF_TOKEN 由 huggingface_hub 自己读取，不是 config.py 的配置项
         assert _example_optional_keys() - _config_keys() == {"HF_TOKEN"}
 
     def test_example_secrets_are_empty(self):

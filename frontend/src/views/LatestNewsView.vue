@@ -38,7 +38,7 @@ const error = ref('')
 const notice = ref('')
 const editingId = ref(null)
 const saving = ref(false)
-const statusSavingId = ref(null)
+const statusSavingIds = ref([])
 const viewing = ref(null)
 const page = ref(1)
 const pageSize = 20
@@ -167,8 +167,9 @@ async function saveEdit(item, statusValue) {
 }
 
 async function setStatus(item, nextStatus) {
-  if (statusSavingId.value) return
-  statusSavingId.value = item.id
+  if (statusSavingIds.value.includes(item.id)) return
+  statusSavingIds.value = [...statusSavingIds.value, item.id]
+  error.value = ''
   try {
     await newsApi.updateLatestNews(item.id, { status: nextStatus })
     notice.value = nextStatus === 'published' ? '消息已发布' : '消息已撤下'
@@ -176,7 +177,7 @@ async function setStatus(item, nextStatus) {
   } catch (e) {
     error.value = extractErrorMessage(e, '状态更新失败')
   } finally {
-    statusSavingId.value = null
+    statusSavingIds.value = statusSavingIds.value.filter((id) => id !== item.id)
   }
 }
 
@@ -317,19 +318,19 @@ function pageChange(next) {
                 v-if="item.status !== 'published'"
                 type="button"
                 class="btn btn-sm"
-                :disabled="statusSavingId === item.id"
+                :disabled="statusSavingIds.includes(item.id)"
                 @click="setStatus(item, 'published')"
               >
-                {{ statusSavingId === item.id ? '处理中…' : '发布' }}
+                {{ statusSavingIds.includes(item.id) ? '处理中…' : '发布' }}
               </button>
               <button
                 v-else
                 type="button"
                 class="btn btn-ghost-danger btn-sm"
-                :disabled="statusSavingId === item.id"
+                :disabled="statusSavingIds.includes(item.id)"
                 @click="setStatus(item, 'withdrawn')"
               >
-                {{ statusSavingId === item.id ? '处理中…' : '撤下' }}
+                {{ statusSavingIds.includes(item.id) ? '处理中…' : '撤下' }}
               </button>
             </div>
           </footer>

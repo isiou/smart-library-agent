@@ -259,10 +259,11 @@ async def update_book(
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="图书不存在")
-    # exclude_none：显式传 JSON null 若被照写下去，会触发 NOT NULL 的
-    # IntegrityError（500）或响应校验错误。把 null 当作「保持原值」，
-    # 与 regulations.py / knowledge.py 的 `if body.x is not None` 写法一致。
-    for k, v in body.model_dump(exclude_unset=True, exclude_none=True).items():
+    # 显式 JSON null 默认表示「保持原值」，避免把 NOT NULL 字段写成 null。
+    # `location_id` 是唯一可清空的关联字段：编辑表单清空位置时需要真正置空。
+    for k, v in body.model_dump(exclude_unset=True).items():
+        if v is None and k != "location_id":
+            continue
         setattr(book, k, v)
     await session.commit()
     await session.refresh(book)

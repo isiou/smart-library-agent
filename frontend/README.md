@@ -65,14 +65,15 @@ frontend/
     │   ├── chat.js                 # 会话 / 消息 / SSE 流状态 / 游客会话
     │   ├── books.js                # 图书搜索 + 架位（在线时走 /catalog）
     │   ├── borrowing.js            # 借阅记录
-    │   ├── knowledge.js            # 知识库 CRUD
-│   └── catalog.js              # 在线 OPAC 配置 / 检索 / 详情
+    │   └── knowledge.js            # 知识库 CRUD
     ├── api/                        # 21 个 API 模块
     │   ├── client.js               # Axios 实例（拦截器 / 401 / extractErrorMessage）
     │   ├── session.js              # 401 处理
+    │   ├── catalog.js              # 在线 OPAC 配置 / 检索 / 详情
     │   └── …                       # 按后端前缀一一对应
     ├── composables/
     │   ├── useAsyncGuard.js        # loading/error/run，取代逐视图复制的 guard()
+    │   ├── useAutoScroll.js        # 过程时间线与消息列自动跟随底部
     │   ├── useBackgroundTask.js    # 长任务提交、轮询、409 接续与卸载清理
     │   ├── useNaiveTheme.js        # style.css 令牌 → Naive UI 主题（亮暗跟随系统）
     │   ├── useSpeech.js            # Web Speech API（语音输入/播报，特性检测）
@@ -82,8 +83,9 @@ frontend/
     │   ├── format.js               # 日期 / 数字 / 条形宽度
     │   ├── graphModel.js           # 图谱纯数据整形（与渲染库无关，必须测）
     │   ├── markdown.js             # markdown-it 实例配置
-    │   └── session.js              # localStorage 键名唯一出处
-    ├── views/                      # 19 个页面
+    │   ├── session.js              # localStorage 键名唯一出处
+    │   └── …                       # sse / toolMeta / graphLayout / bookSearchQuery 等纯函数
+    ├── views/                      # 18 个页面
     │   ├── ChatView.vue                    # /chat（核心：会话历史 + 对话，铺满整块）
     │   ├── BookSearchView.vue              # /books
     │   ├── BookDetailView.vue              # /books/detail/:id
@@ -96,14 +98,13 @@ frontend/
     │   ├── CommunityView.vue               # /community
     │   ├── SpaceView.vue                   # /space
     │   ├── InsightsView.vue                # /insights（admin）
-    │   ├── ActivityCenterView.vue          # /activities
-    │   ├── ReadingActivitiesView.vue       # /reading-activities（官网阅读活动档案）
+    │   ├── ActivityCenterView.vue          # /activities（排期活动 / 阅读活动档案）
     │   ├── LatestNewsView.vue              # /latest-news
     │   ├── SpecialCollectionView.vue       # /special
     │   ├── ExhibitionView.vue              # /special/exhibition/:id
     │   ├── ScholarProfileView.vue          # /special/scholar/:id
     │   └── SourceDetailView.vue            # /sources/:collection/:id
-    └── components/                 # 25 个组件
+    └── components/                 # 27 个组件
         ├── layout/                 # AppLayout / NavBar / SideBar
         ├── chat/                   # MessageList, ChatBubble, ChatInput, MarkdownContent,
         │                           #   ChatProcess（思考+工具的统一过程时间线）,
@@ -112,13 +113,17 @@ frontend/
         ├── common/                 # BaseModal（唯一模态框外壳）, ModalShell（头部/正文/底部）,
         │                           #   PagerBar（共享分页）, AppIcon, ConfirmDialog,
         │                           #   AdminFormModal, LoginModal, AiInsightPanel
+        ├── activities/             # ReadingActivitiesPanel（活动中心阅读档案）
+        ├── books/                  # CatalogHighlights（热门榜与馆员推荐）
+        ├── community/              # InterestGraphPanel（管理员兴趣分析）
         ├── knowledge/              # PdfUploadDialog, WechatImportDialog
+        ├── space/                  # SpaceChart（空间与同步管理图表）
         └── special/                # GraphCanvas（AntV G6）, ItemDetailDrawer
 ```
 
 ## 路由 & 权限
 
-`src/router/index.js` 中共 **22 条路由记录**（19 个页面组件 + 3 条重定向）：
+`src/router/index.js` 中共 **22 条路由记录**（18 个页面组件 + 4 条重定向）：
 
 | 路径                       | 页面                  | 认证 | 管理员 | 说明                                                                                              |
 | -------------------------- | --------------------- | ---- | ------ | ------------------------------------------------------------------------------------------------- |
@@ -135,8 +140,8 @@ frontend/
 | `/community`               | CommunityView         | 是   | —      | 兴趣图谱与学习社群                                                                                |
 | `/special/exhibition/:id`  | ExhibitionView        | 可选 | —      | 线上展览独立页（章节、展项、来源）                                                                |
 | `/space`                   | SpaceView             | 是   | —      | 空间使用分析                                                                                      |
-| `/activities`              | ActivityCenterView    | 是   | —      | 活动中心（管理员可改）                                                                            |
-| `/reading-activities`      | ReadingActivitiesView | 可选 | —      | 官网阅读活动档案（专题书架 / 按月档案 / 搜索 / 分页）                                             |
+| `/activities`              | ActivityCenterView    | 可选 | —      | 活动中心：排期活动（登录） / 阅读活动档案（公开）；管理员可录入、同步与整理                       |
+| `/reading-activities`      | —（重定向到活动中心） | —    | —      | 兼容旧链接，转到 `/activities?tab=reading`                                                        |
 | `/borrowing`               | BorrowingView         | 是   | —      | 个人借阅记录                                                                                      |
 | `/memory`                  | MemoryView            | 是   | —      | 长期记忆：重建 / 清空                                                                             |
 | `/insights`                | InsightsView          | 是   | 是     | 馆藏分析                                                                                          |
@@ -159,7 +164,7 @@ frontend/
 
 ### 侧边栏可见性
 
-`SideBar.vue` 用 `NAV_GROUPS` 定义 15 个菜单项，分四段，按角色过滤。**分段与顺序都是产品对读者的推荐动线**：
+`SideBar.vue` 用 `NAV_GROUPS` 定义 14 个菜单项，分四段，按角色过滤。**分段与顺序都是产品对读者的推荐动线**：
 
 | 段           | #   | 菜单项       | 角色   |
 | ------------ | --- | ------------ | ------ |
@@ -168,16 +173,15 @@ frontend/
 |              | 3   | 借阅记录     | 登录   |
 |              | 4   | 规章制度     | 公开   |
 |              | 5   | 最新消息     | 公开   |
-|              | 6   | 活动中心     | 登录   |
-|              | 7   | 阅读活动     | 公开   |
-| **特色服务** | 8   | 特藏数字人文 | 公开   |
-|              | 9   | 空间使用分析 | 登录   |
-|              | 10  | 学习社群     | 登录   |
-| **个人数据** | 11  | 长期记忆     | 登录   |
-| **管理**     | 12  | 知识库       | 管理员 |
-|              | 13  | 馆藏分析     | 管理员 |
-|              | 14  | 同步管理     | 管理员 |
-|              | 15  | 管理仪表盘   | 管理员 |
+|              | 6   | 活动中心     | 公开   |
+| **特色服务** | 7   | 特藏数字人文 | 公开   |
+|              | 8   | 空间使用分析 | 登录   |
+|              | 9   | 学习社群     | 登录   |
+| **个人数据** | 10  | 长期记忆     | 登录   |
+| **管理**     | 11  | 知识库       | 管理员 |
+|              | 12  | 馆藏分析     | 管理员 |
+|              | 13  | 同步管理     | 管理员 |
+|              | 14  | 管理仪表盘   | 管理员 |
 
 排序与分段的四条原则（改顺序前先读一遍）：
 
@@ -186,10 +190,10 @@ frontend/
    「多出来」—— 即**低权限的菜单是高权限菜单的前缀**。
 2. **按「使用频率 × 重要程度」降序，同功能域的项相邻。** 图书检索 → 借阅记录是同一个域
    （找书 → 我借了什么），拆开就断了动线。
-3. **分段标题是导航的一部分，不是装饰。** 15 项平铺的扫读成本明显更高。
+3. **分段标题是导航的一部分，不是装饰。** 14 项平铺的扫读成本明显更高。
    **某段在当前角色下一项都不可见时，连同标题一起不渲染**（`navGroups` 会丢掉空段）——
    否则学生会在「管理」这个空标题下面找不到任何东西。
-4. **图标两两不同。** 15 个条目里有两个同图标，用户就只能靠位置去认 ——
+4. **图标两两不同。** 14 个条目里有两个同图标，用户就只能靠位置去认 ——
    与「置底」要解决的是同一类问题。注意 `AppIcon` 是名称到图形的映射表，
    写错的图标名不会报错，只是什么都不渲染。
 
@@ -197,9 +201,9 @@ frontend/
 
 | 角色           | 数量 | 可见菜单项                                                     |
 | -------------- | ---- | -------------------------------------------------------------- |
-| 游客（未登录） | 6    | 智能问答、馆藏检索、规章查询、最新消息、阅读活动、特藏数字人文 |
-| 学生（已登录） | 11   | 上述 + 借阅记录、活动中心、空间使用、学习社群、长期记忆        |
-| 管理员         | 15   | 全部                                                           |
+| 游客（未登录） | 6    | 智能问答、馆藏检索、规章查询、最新消息、活动中心、特藏数字人文 |
+| 学生（已登录） | 10   | 上述 + 借阅记录、空间使用、学习社群、长期记忆                  |
+| 管理员         | 14   | 全部                                                           |
 
 ## 认证流程
 

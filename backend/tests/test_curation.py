@@ -1,10 +1,5 @@
-"""AI 虚拟策展：输出契约、CRUD 与权限。
-
-策展是唯一会把大模型输出直接变成「对外展线」的功能，所以测试盯着三件事：
-
-1. 模型输出里的章节 / 标签 / 图谱节点 / 版式都被解析并校验；
-2. 编造的藏品 id 会被丢弃；
-3. 草稿默认不公开，发布 / 更新 / 删除都需要管理员。
+"""
+AI 虚拟策展的输出契约、CRUD 与权限
 """
 
 from __future__ import annotations
@@ -99,7 +94,9 @@ class TestParseCuration:
 
 @pytest.fixture
 def fake_curation(monkeypatch, graph_corpus):
-    """不调用大模型，但走完整的候选检索、解析、落库路径。"""
+    """
+    不调用大模型，但走完整的候选检索、解析、落库路径
+    """
     item_id = graph_corpus["item_ids"][0]
     output = json.dumps(_curation_payload(item_id), ensure_ascii=False)
     monkeypatch.setattr(scs, "generate_text", lambda *args, **kwargs: output)
@@ -108,7 +105,9 @@ def fake_curation(monkeypatch, graph_corpus):
 
 
 def _create_exhibition(client, headers, wait_for_task, **payload) -> dict:
-    """策展生成是后台任务：POST 返回 202，展线详情在任务结果里。"""
+    """
+    策展生成是后台任务：POST 返回 202，展线详情在任务结果里
+    """
     response = client.post("/api/v1/special-collections/exhibitions", json=payload, headers=headers)
     assert response.status_code == 202, response.text
     task = wait_for_task(client, headers, response.json()["task_id"])
@@ -217,7 +216,7 @@ class TestCurationCrud:
             ).status_code
             == 403
         )
-        # 已存在展线的管理操作也必须拒绝，不能只守 POST。
+        # 已存在展线的管理操作也必须拒绝，不能只守 POST
         created = _create_exhibition(client, login_headers(client, "admin"), wait_for_task, theme="权限测试")
         assert (
             client.put(
@@ -244,7 +243,9 @@ class TestCurationCrud:
         )
 
     def test_publishing_an_empty_line_is_rejected(self, client, login_headers):
-        """直接构造一条空展线，发布必须 422。"""
+        """
+        直接构造一条空展线，发布必须 422
+        """
         from app.cli.support import connect_sqlite
 
         connection = connect_sqlite()

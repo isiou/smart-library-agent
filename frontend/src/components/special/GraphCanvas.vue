@@ -26,8 +26,10 @@ import {
   labelBudget,
   labelOf,
   pickLabelled,
+  relationsForNode,
   selectSubgraph,
   shortLabel,
+  showEdgeLabels,
 } from '../../utils/graphModel.js'
 import {
   GRAPH_CANVAS,
@@ -45,6 +47,8 @@ const props = defineProps({
   focusNodeId: { type: String, default: '' },
   /** 不参与 1 跳聚焦、但必须保留在预算内并显示标签的节点（关键词锚点）。 */
   pinNodeId: { type: String, default: '' },
+  /** 后端已按关系边上限截断，界面必须说明当前不是全部关系。 */
+  truncated: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['select-node', 'focus-entity', 'focus-keyword', 'reset-focus'])
@@ -56,6 +60,8 @@ const selectedNodeId = ref('')
 const selectedEdge = ref(null)
 const nodeBudget = ref(DEFAULT_BUDGET)
 const renderError = ref('')
+/** 实体聚焦与关键词聚焦都是「有范围的视图」，都需要画布内的返回入口。 */
+const hasFocusScope = computed(() => Boolean(focusedId.value || props.pinNodeId))
 
 // 数据整形
 
@@ -75,9 +81,16 @@ watch([() => props.nodes, () => props.edges], ([nodes]) => {
 })
 
 watch(
-  () => props.focusNodeId,
-  (value) => {
-    focusedId.value = value || ''
+  () => [props.focusNodeId, props.pinNodeId],
+  ([focusId, pinId]) => {
+    focusedId.value = focusId || ''
+    // 聚焦后画布上的名字可能很小；把锚点选中，右侧面板直接列出它的全部关系，
+    // 读者不必靠画布猜每条线是什么。
+    const anchor = focusId || pinId
+    if (anchor) {
+      selectedNodeId.value = anchor
+      selectedEdge.value = null
+    }
   },
   { immediate: true },
 )
@@ -90,16 +103,21 @@ const subgraph = computed(() =>
   }),
 )
 
+const focusMode = computed(() => Boolean(focusedId.value || props.pinNodeId))
+
 const labelled = computed(() =>
   pickLabelled(subgraph.value.nodes, subgraph.value.edges, {
     degrees: subgraph.value.degrees,
     focusedId: focusedId.value,
     pinId: props.pinNodeId,
     // 聚焦视图与 12 个节点以内的小图全标；大图才收敛，避免标签叠成一团。
-    maxLabels: labelBudget(subgraph.value.nodes.length, {
-      focusMode: Boolean(focusedId.value || props.pinNodeId),
-    }),
+    maxLabels: labelBudget(subgraph.value.nodes.length, { focusMode: focusMode.value }),
   }),
+)
+
+/** 聚焦自我网络与小图直接标出关系名；大图只在悬停/选中时显示。 */
+const edgeLabelsVisible = computed(() =>
+  showEdgeLabels(subgraph.value.edges.length, { focusMode: focusMode.value }),
 )
 
 /** 外部要求聚焦的实体根本不在这份数据里 —— 界面要说明原因，不能给一片空白。 */
@@ -121,6 +139,7 @@ let renderChain = Promise.resolve()
 let renderSeq = 0
 let themeQuery = null
 let onThemeChange = null
+let disposed = false
 /** 当前通过 selected 状态高亮的元素，数据重绘后要能清掉。 */
 let selectedStateIds = []
 
@@ -178,6 +197,8 @@ function buildData() {
       target: edge.target,
       data: {
         label: edge.label || '关联',
+        // 画布上的边标签只留短名；完整谓词在侧栏与悬停/选中时显示。
+        shortLabel: shortLabel(edge.label || '关联', 8),
         evidence: edge.source_span || edge.evidence || '',
         evidences: edge.evidences || [],
         count: edge.count || 1,
@@ -185,6 +206,8 @@ function buildData() {
         itemId: edge.item_id ?? null,
         sourceLabel: fullLabel.get(edge.source) || labelOf(edge.source),
         targetLabel: fullLabel.get(edge.target) || labelOf(edge.target),
+        showLabel: edgeLabelsVisible.value,
+        emphasis: focusMode.value,
       },
     })),
   }
@@ -225,15 +248,16 @@ async function renderOnce() {
   const seq = ++renderSeq
   renderError.value = ''
   try {
+    // 旧 id 在 setData 后就不存在了；先清记录，避免布局/渲染窗口内
+    // 鼠标事件仍拿旧 id 去查 G6 状态并抛错。
+    hoverStateIds = []
+    selectedStateIds = []
     instance.setData(buildData())
     instance.setLayout(layoutOptions())
     await instance.render()
     if (seq !== renderSeq) return
     await fitCapped()
-    // 重绘后旧元素已被替换，悬停状态随旧元素一起丢弃，直接清空记录。
-    hoverStateIds = []
     // 数据重绘会重建元素，旧的 selected 状态随之消失；当前选中的节点若还在，重新标出。
-    selectedStateIds = []
     if (selectedNodeId.value && instance.hasNode(selectedNodeId.value)) {
       selectElements([selectedNodeId.value])
     }
@@ -261,16 +285,21 @@ function clearSelectedStates() {
   if (!instance || !selectedStateIds.length) return
   // 取消选中只移除 selected；聚焦节点的 focused 状态必须保留，否则全名与
   // halo 会一起消失，直到下一次重绘才回来。
-  const updates = Object.fromEntries(
-    selectedStateIds.map((id) => [id, id === focusedId.value ? ['focused'] : []]),
-  )
+  const updates = {}
+  for (const id of selectedStateIds) {
+    if (elementExists(instance, id)) updates[id] = id === focusedId.value ? ['focused'] : []
+  }
   selectedStateIds = []
-  instance.setElementState(updates, false)
+  if (Object.keys(updates).length) instance.setElementState(updates, false)
+}
+
+function elementExists(instance, id) {
+  return instance.hasNode(id) || instance.hasEdge(id)
 }
 
 /** 去掉 hover 施加的 active，保留 focused / selected。 */
 function statesWithoutHover(instance, id) {
-  return instance.getElementState(id).filter((state) => state !== 'active')
+  return elementExists(instance, id) ? instance.getElementState(id).filter((state) => state !== 'active') : []
 }
 
 let hoverStateIds = []
@@ -298,7 +327,9 @@ function applyHover({ nodeId = '', edgeId = '' } = {}) {
 
   const updates = {}
   // 先清掉上一次的 active，再把新的 active 加上；其余元素完全不动。
-  for (const id of hoverStateIds) updates[id] = statesWithoutHover(instance, id)
+  for (const id of hoverStateIds) {
+    if (elementExists(instance, id)) updates[id] = statesWithoutHover(instance, id)
+  }
   for (const id of activeNodes) {
     updates[id] = [...statesWithoutHover(instance, id), 'active']
   }
@@ -314,8 +345,7 @@ function clearHoverStates() {
   if (!instance || !hoverStateIds.length) return
   const updates = {}
   for (const id of hoverStateIds) {
-    const next = statesWithoutHover(instance, id)
-    if (next.length || instance.getElementState(id).length) updates[id] = next
+    if (elementExists(instance, id)) updates[id] = statesWithoutHover(instance, id)
   }
   hoverStateIds = []
   if (Object.keys(updates).length) instance.setElementState(updates, false)
@@ -325,7 +355,9 @@ function selectElements(ids) {
   const instance = graph.value
   if (!instance) return
   const updates = {}
-  for (const id of selectedStateIds) updates[id] = id === focusedId.value ? ['focused'] : []
+  for (const id of selectedStateIds) {
+    if (elementExists(instance, id)) updates[id] = id === focusedId.value ? ['focused'] : []
+  }
   const kept = []
   for (const id of ids) {
     if (!id) continue
@@ -397,7 +429,7 @@ function bindEvents(instance) {
 }
 
 async function initGraph() {
-  if (!container.value) return
+  if (disposed || !container.value) return
   theme = readTheme(container.value)
   try {
     if (!graph.value) {
@@ -452,7 +484,7 @@ async function waitForContainer(frames = 60) {
 watch([subgraph, labelled], scheduleRender)
 
 async function rebuildForTheme() {
-  if (!container.value) return
+  if (disposed || !container.value) return
   const instance = graph.value
   graph.value = null
   resizeObserver?.disconnect()
@@ -462,7 +494,7 @@ async function rebuildForTheme() {
 }
 
 function bindThemeWatcher() {
-  if (typeof window === 'undefined' || !window.matchMedia) return
+  if (disposed || typeof window === 'undefined' || !window.matchMedia) return
   themeQuery = window.matchMedia('(prefers-color-scheme: dark)')
   onThemeChange = () => {
     renderChain = renderChain.then(rebuildForTheme).catch((e) => {
@@ -488,6 +520,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   resizeObserver?.disconnect()
   resizeObserver = null
   if (themeQuery && onThemeChange) {
@@ -550,12 +583,7 @@ const selectedNode = computed(() => {
   }
 })
 
-const relationsOfSelected = computed(() => {
-  if (!selectedNodeId.value) return []
-  return props.edges.filter(
-    (edge) => edge.source === selectedNodeId.value || edge.target === selectedNodeId.value,
-  )
-})
+const relationsOfSelected = computed(() => relationsForNode(props.edges, selectedNodeId.value))
 
 // 画布本身是 canvas，无法 Tab 进入节点。键盘列表是同一份数据的可聚焦入口，
 // 上限与当前图预算一致，避免一次渲染上千个按钮。
@@ -571,18 +599,27 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   <div class="graph-shell">
     <div class="graph-toolbar">
       <div class="crumbs">
-        <template v-if="focusedId">
-          <button class="btn btn-secondary btn-sm" @click="requestReset">
-            <AppIcon name="arrow-left" :size="13" /> 返回全图
-          </button>
-          <span class="focused-name">
-            聚焦：<strong>{{ labelOf(focusedId) }}</strong>
-            <span class="muted">（{{ Math.max(subgraph.nodes.length - 1, 0) }} 个邻居）</span>
+        <span v-if="focusedId" class="focused-name">
+          聚焦：<strong>{{ labelOf(focusedId) }}</strong>
+          <span class="muted">
+            （{{ Math.max(subgraph.nodes.length - 1, 0) }} 个邻居<template v-if="subgraph.truncated">
+              ，已按关联度取前 {{ nodeBudget }} 个</template
+            ><template v-if="truncated">；关系已达边数上限</template>）
           </span>
-        </template>
+        </span>
+        <span v-else-if="pinNodeId" class="focused-name">
+          关键词：<strong>#{{ labelOf(pinNodeId) }}</strong>
+          <span class="muted">
+            （{{ subgraph.nodes.length }} 个节点 / {{ subgraph.edges.length }} 条关系<template
+              v-if="subgraph.truncated"
+              >，已按关联度取前 {{ nodeBudget }} 个</template
+            ><template v-if="truncated">；关系已达边数上限</template>）
+          </span>
+        </span>
         <span v-else class="muted small">
           显示 {{ subgraph.nodes.length }} 个节点 / {{ subgraph.edges.length }} 条关系
           <template v-if="subgraph.truncated">—— 已按关联度取前 {{ nodeBudget }} 个</template>
+          <template v-if="truncated">；关系已达边数上限</template>
         </span>
       </div>
 
@@ -642,6 +679,17 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
           :aria-label="`知识图谱，显示 ${subgraph.nodes.length} 个节点、${subgraph.edges.length} 条关系`"
         ></div>
 
+        <!-- 返回入口必须贴在画布上：聚焦摘要会把上方工具栏推出视口，
+             只看画布的读者因此找不到回全图的按钮。 -->
+        <button
+          v-if="hasFocusScope && subgraph.nodes.length"
+          class="canvas-back"
+          type="button"
+          @click="requestReset"
+        >
+          <AppIcon name="arrow-left" :size="13" /> 返回全图
+        </button>
+
         <!-- 空白时必须给出原因；只留一个空容器，用户只能看到一片白。 -->
         <div v-if="!subgraph.nodes.length" class="canvas-empty">
           <AppIcon name="info" :size="26" />
@@ -650,7 +698,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
           </p>
           <p v-else-if="nodes.length">当前筛选下没有可画的节点，请放宽筛选条件</p>
           <p v-else>暂无关系数据</p>
-          <button v-if="focusedId" class="btn btn-secondary btn-sm" @click="requestReset">
+          <button v-if="hasFocusScope" class="btn btn-secondary btn-sm" @click="requestReset">
             <AppIcon name="arrow-left" :size="13" /> 返回全图
           </button>
         </div>
@@ -679,7 +727,9 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
           <h4><AppIcon name="target" :size="14" /> 关系详情</h4>
           <p class="rel">
             <b>{{ selectedEdge.source }}</b>
+            <span class="rel-arrow" aria-hidden="true">→</span>
             <em>{{ selectedEdge.label }}</em>
+            <span class="rel-arrow" aria-hidden="true">→</span>
             <b>{{ selectedEdge.target }}</b>
           </p>
           <p v-if="selectedEdge.count > 1" class="muted small">
@@ -702,6 +752,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
           <p class="muted small">
             {{ TYPE_LABELS[selectedNode.kind] || selectedNode.kind }} · {{ selectedNode.degree }} 条关系
           </p>
+          <p class="muted small">箭头：→ 该实体为起点 · ← 该实体为终点</p>
           <p v-if="selectedNode.aliases.length" class="muted small">
             别名：{{ selectedNode.aliases.join('、') }}
           </p>
@@ -713,9 +764,10 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
             <AppIcon name="info" :size="13" /> 查看人物档案
           </button>
           <ul class="rels">
-            <li v-for="(edge, i) in relationsOfSelected.slice(0, 40)" :key="i">
+            <li v-for="(edge, i) in relationsOfSelected.slice(0, 40)" :key="i" :title="edge.fullLabel">
+              <span class="rel-dir" aria-hidden="true">{{ edge.outbound ? '→' : '←' }}</span>
               <b>{{ edge.label }}</b>
-              {{ edge.source === selectedNodeId ? labelOf(edge.target) : labelOf(edge.source) }}
+              {{ edge.otherLabel }}
             </li>
           </ul>
           <p v-if="relationsOfSelected.length > 40" class="muted small">
@@ -808,6 +860,34 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   /* 力导向布局天然是近似圆形的，而画布是宽的 —— 高度给足可以少浪费横向空间。 */
   height: 760px;
   touch-action: none;
+}
+
+.canvas-back {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--dh-line);
+  border-radius: var(--dh-radius);
+  background: var(--dh-surface);
+  color: var(--dh-ink);
+  font-size: 12px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+
+.canvas-back:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+}
+
+.canvas-back:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .canvas-empty {
@@ -973,7 +1053,19 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
 .rel em {
   font-style: normal;
   color: var(--color-primary-text);
-  margin: 0 6px;
+  margin: 0 2px;
+}
+
+.rel-arrow {
+  margin: 0 4px;
+  color: var(--color-text-muted);
+}
+
+.rel-dir {
+  display: inline-block;
+  width: 12px;
+  color: var(--color-text-muted);
+  font-family: ui-monospace, monospace;
 }
 
 blockquote {

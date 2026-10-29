@@ -1,12 +1,7 @@
-"""`build_profiles` 的读取路径。
-
-类目计数下推到 SQL 之后，这条路径没有别的守卫：画像的 `categories` 顺序就是借阅
-频次的顺序，社群聚类与伙伴撮合都建立在它上面。分组写错不会报错，只会让「读得最多
-的类目」不再是第一位 —— 图谱看着正常，结论却是错的。
-
-用一位专门的探针读者：演示数据里原有的借阅次数未知，直接拿真实读者断言会因为
-既有借阅而偶然通过或偶然失败。探针读者与其借阅、标签在 `finally` 里按主键删除。
 """
+`build_profiles` 的类目计数读取路径与借阅频次顺序
+"""
+# 回归绊线：分组写错不会报错，只会让读得最多的类目不再是第一位，图谱看着正常而结论是错的
 
 from __future__ import annotations
 
@@ -20,7 +15,9 @@ from app.services import interest_graph_service as igs
 
 
 async def _pick_two_categories():
-    """取两个不同类目的书目 id，供探针借阅使用。"""
+    """
+    取两个不同类目的书目 id，供探针借阅使用
+    """
     async with async_session() as session:
         rows = (
             await session.execute(

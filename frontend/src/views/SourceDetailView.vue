@@ -67,6 +67,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
       <div v-else-if="error" class="source-state source-error">
         <AppIcon name="info" :size="20" />
         <span>{{ error }}</span>
+        <button class="btn btn-secondary btn-sm" type="button" @click="loadSource">重试</button>
       </div>
       <template v-else-if="entry">
         <div class="source-kicker">{{ collectionLabel(route.params.collection) }}</div>

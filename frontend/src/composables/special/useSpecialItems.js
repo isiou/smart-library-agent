@@ -215,7 +215,10 @@ export function useSpecialItems({
   /** 翻页后回到展柜顶部：否则读者停在页脚，看到的是新一页的末尾。 */
   async function scrollToItems() {
     await nextTick()
-    itemsSection.value?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
+    // “特藏展厅”与“档案管理”复用同一套分页；管理区没有 itemsSection ref，
+    // 用当前可见的 panel 兜底，翻页后同样回到列表顶部。
+    const target = itemsSection.value || document.querySelector('.special-view .panel.dh-panel')
+    target?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
   }
 
   function startCreateResource() {

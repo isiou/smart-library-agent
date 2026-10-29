@@ -1,31 +1,17 @@
-/**
- * 检查管理操作入口是否放在「问题出现的地方」。
- *
- * 为什么需要它
- *
- * 回归绊线：「建立向量索引」曾放在知识图谱 tab 的筛选栏里，而「未索引」标签在
- * 特藏资源 tab 的卡片上。后端端点、API 函数、按钮全都在，构建与测试也全过，
- * 但用户找不到它 —— 问题出现在一个地方，解决它的入口在另一个地方。
- *
- * 「后端有能力但前端没有入口」有两种形态：
- *   1) 没有入口
- *   2) 入口在用户不会去看的地方
- *
- * 这个检查固定的是：页面级的管理操作必须在页头、对所有 tab 可见。
- *
- * 用法：node scripts/verify_admin_entry_placement.mjs
- */
+// 检查管理操作入口是否放在“问题出现的地方”，页面级管理操作必须在页头且对所有 tab 可见
+// 回归绊线：建立向量索引曾放在知识图谱 tab 的筛选栏，而未索引标签在特藏资源 tab 的卡片上，端点与按钮都在但用户找不到
+// 回归绊线：后端有能力而前端没有入口有两种形态，一是没有入口，二是入口在用户不会去看的地方
+// 用法：node scripts/verify_admin_entry_placement.mjs
 
 import fs from 'node:fs'
 
 const FILE = 'src/views/SpecialCollectionView.vue'
 
-// 页面级管理操作：它们不属于任何一个 tab，必须在页头
+// 页面级管理操作不属于任何一个 tab，必须在页头
 const PAGE_LEVEL_ACTIONS = [{ binding: '@click="reindexAll"', label: '建立向量索引' }]
 
 const src = fs.readFileSync(FILE, 'utf-8')
-// 先清掉注释再找入口：被注释掉的代码不该算「入口存在」。HTML 注释替换成等量空格，
-// 保留换行，错误行号仍指向原文件。
+// 先清掉注释再找入口，被注释掉的代码不算入口，HTML 注释替换成等量空格以保留行号
 const lines = src
   .replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ' '))
   .replace(/^\s*\/\/.*$/gm, '')
@@ -40,7 +26,7 @@ function lineOf(needle, from = 1) {
   return null
 }
 
-/** 找到每个 `<section v-if="tab === 'x'">` 的行号区间。 */
+// 找到每个 `<section v-if="tab === 'x'">` 的行号区间
 function tabSections() {
   const out = []
   lines.forEach((line, index) => {
@@ -90,8 +76,7 @@ for (const action of PAGE_LEVEL_ACTIONS) {
     continue
   }
 
-  // 重复也要报：只取第一处的话，「页头有一份 + 另一个 tab 还剩一份」照样通过 ——
-  // 同一个操作两个按钮，改的时候很容易只改一处。
+  // 重复也要报，只取第一处会让页头一份加另一个 tab 一份的定义照样通过，改时容易只改一处
   if (occurrences.length > 1) {
     problems.push(`${action.label}：入口出现 ${occurrences.length} 次（第 ${occurrences.join('/')} 行）`)
     console.log(`  FAIL ${action.label}：入口重复，出现在第 ${occurrences.join('、')} 行`)

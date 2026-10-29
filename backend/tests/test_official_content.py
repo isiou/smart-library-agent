@@ -1,4 +1,6 @@
-"""官网内容接入的解析、环境开关与 API 守卫。"""
+"""
+官网内容接入的解析、环境开关与 API 守卫
+"""
 
 from __future__ import annotations
 

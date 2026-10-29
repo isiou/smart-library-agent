@@ -80,6 +80,9 @@ function handleLogout() {
 
 <style scoped>
 .navbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-menu);
   height: var(--navbar-height);
   display: flex;
   align-items: center;

@@ -51,6 +51,7 @@ const emit = defineEmits(['close'])
   display: flex;
   flex-direction: column;
   max-height: 85vh;
+  max-height: 85dvh;
   min-height: 0;
 }
 

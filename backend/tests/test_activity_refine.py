@@ -1,11 +1,5 @@
-"""AI 整理层的测试。
-
-不调用真实 LLM：`DocumentService.refine_activity` 在需要时被替换为桩函数。
-
-覆盖三件最容易出错的事：
-1) 依据回填校验 —— AI 编一个日期并顺手编一句依据，必须被抓住；
-2) 每个通过校验的字段都真的写回 —— 依据校验和写库是两步，只过第一步等于没抽到；
-3) 原文永不丢失 —— AI 改写会出错，`content_raw` 是唯一的复核依据。
+"""
+AI 整理层的依据校验、字段写回与原文保留，不调用真实 LLM
 """
 
 from __future__ import annotations
@@ -46,7 +40,9 @@ GOOD_REPLY = {
 
 class TestEvidenceVerification:
     def test_real_evidence_passes_even_across_hard_line_breaks(self):
-        """公众号正文常把一句硬折成多行，而 AI 引用依据时会写成连续一行。"""
+        """
+        公众号正文常把一句硬折成多行，而 AI 引用依据时会写成连续一行
+        """
         parsed = {
             "location": "图书馆三楼报告厅",
             "location_evidence": "地点：图书馆三楼报告厅",  # 原文里中间有个换行
@@ -61,16 +57,22 @@ class TestEvidenceVerification:
         assert svc.verify_evidence(parsed, RAW_ARTICLE)["start_at"] is False
 
     def test_value_without_evidence_is_unverified(self):
-        """「没给依据」和「依据是假的」对学生是同一件事 —— 都不该直接展示。"""
+        """
+        “没给依据”和“依据是假的”对学生是同一件事 —— 都不该直接展示
+        """
         parsed = {"start_at": "2025-03-15 19:00", "start_at_evidence": ""}
         assert svc.verify_evidence(parsed, RAW_ARTICLE)["start_at"] is False
 
     def test_empty_field_needs_no_evidence(self):
-        """字段本来就没抽到，无所谓验不验证。"""
+        """
+        字段没有抽到时视为无需验证
+        """
         assert svc.verify_evidence({"end_at": "", "end_at_evidence": ""}, RAW_ARTICLE)["end_at"] is True
 
     def test_wrong_organizer_is_caught(self):
-        """AI 把主办方写成了另一家 —— 依据在原文里找不到。"""
+        """
+        AI 把主办方写成了另一家 —— 依据在原文里找不到
+        """
         parsed = {
             "organizer": "历史学院",
             "organizer_evidence": "主办单位：历史学院",
@@ -95,7 +97,9 @@ class TestResponseParsing:
 
     @pytest.mark.parametrize("raw", ["", "不是 JSON", "[]", '{"content":'])
     def test_rejects_junk(self, raw):
-        """返回 None（而不是 {}），让调用方能区分「答坏了」与「字段是空的」。"""
+        """
+        返回 None（而不是 {}），让调用方能区分“答坏了”与“字段是空的”
+        """
         assert _parse_activity_response(raw) is None
 
 
@@ -103,7 +107,9 @@ class TestResponseParsing:
 
 
 class _FakeActivity:
-    """最小替身，让 `apply_refinement` 不必连数据库也能被测。"""
+    """
+    最小替身，让 `apply_refinement` 不必连数据库也能被测
+    """
 
     def __init__(self, **kw):
         self.id = 1
@@ -130,9 +136,10 @@ class _FakeActivity:
 
 class TestApplyRefinement:
     def test_writes_back_every_extracted_field(self):
-        """回归绊线：`location` / `organizer` 曾经通过了依据校验却从未写库 ——
-        而这两个字段正是 AI 抽取的主要目标。
         """
+        依据校验通过的字段必须真的写回数据库
+        """
+        # 回归绊线：`location` / `organizer` 曾经通过了依据校验却从未写库，而这两个字段正是 AI 抽取的主要目标
         activity = _FakeActivity()
         svc.apply_refinement(activity, GOOD_REPLY, provider="test")
 
@@ -145,7 +152,9 @@ class TestApplyRefinement:
         assert "图书馆三楼报告厅" in activity.content
 
     def test_saves_the_raw_text_once(self):
-        """原文只存一次，后续整理不再覆盖它。"""
+        """
+        原文只存一次，后续整理不再覆盖它
+        """
         activity = _FakeActivity()
         svc.apply_refinement(activity, GOOD_REPLY)
         assert activity.content_raw == RAW_ARTICLE
@@ -156,7 +165,9 @@ class TestApplyRefinement:
         assert activity.content == "完全不同的正文"
 
     def test_unverified_fields_demote_to_draft(self):
-        """追溯不到出处的字段不能未经核对就展示给学生。"""
+        """
+        追溯不到出处的字段不能未经核对就展示给学生
+        """
         activity = _FakeActivity(status="published")
         bad = {
             **GOOD_REPLY,
@@ -173,7 +184,9 @@ class TestApplyRefinement:
         assert activity.status == "published"
 
     def test_unverified_value_is_kept_not_cleared(self):
-        """不清空 —— 清掉会丢掉可能正确的信息；降级交给人工判断就够了。"""
+        """
+        依据不通过时不清空字段，降级为草稿交由人工判断，清空会丢掉可能正确的信息
+        """
         activity = _FakeActivity()
         bad = {**GOOD_REPLY, "location": "某处", "location_evidence": "原文没有这句"}
         svc.apply_refinement(activity, bad)
@@ -181,7 +194,9 @@ class TestApplyRefinement:
         assert activity.field_verified["location"] is False
 
     def test_invalid_kind_is_corrected(self):
-        """模型偶尔自创一个 kind，必须落回合法取值。"""
+        """
+        模型偶尔自创一个 kind，必须落回合法取值
+        """
         activity = _FakeActivity()
         svc.apply_refinement(activity, {**GOOD_REPLY, "kind": "野餐"})
         assert activity.kind in svc.KINDS
@@ -213,7 +228,9 @@ class TestDatetimeParsing:
 
     @pytest.mark.parametrize("raw", ["", "下周三", "待定", None, "2025年3月15日"])
     def test_rejects_anything_else(self, raw):
-        """宁可留空也不要猜 —— 一个猜出来的日期会以「确定」的样子展示。"""
+        """
+        宁可留空也不要猜 —— 一个猜出来的日期会以“确定”的样子展示
+        """
         assert svc._parse_ai_datetime(raw) is None
 
 
@@ -230,7 +247,9 @@ class TestRefineApi:
         assert client.post("/api/v1/activities/refine-batch", json={}).status_code == 401
 
     def test_student_cannot_refine(self, client):
-        """整理会真实计费，学生不能触发。"""
+        """
+        整理会真实计费，学生不能触发
+        """
         headers = self._headers(client, "student1")
         assert client.post("/api/v1/activities/1/refine", headers=headers).status_code == 403
         assert client.post("/api/v1/activities/refine-batch", json={}, headers=headers).status_code == 403
@@ -240,7 +259,9 @@ class TestRefineApi:
         assert client.post("/api/v1/activities/99999999/refine", headers=headers).status_code == 404
 
     def test_refinement_is_a_post_not_a_get(self, client):
-        """整理要调 LLM，必须是显式 POST —— 不能随页面加载自动触发。"""
+        """
+        整理要调 LLM，必须是显式 POST —— 不能随页面加载自动触发
+        """
         from app.main import app
 
         methods: dict[str, set[str]] = {}

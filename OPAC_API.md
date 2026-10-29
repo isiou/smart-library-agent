@@ -891,7 +891,7 @@ q=人工智能&sType=02&pageSize=10&page=1
 | `get_book_detail` | 支持 `title` 或 `marc_no`，解析 item.php 的书目字段与 ajax_item.php 的复本 |
 | `get_book_location` | 优先 marc_no，其次 call_no（自动转大写），最后 title；返回各复本位置与状态 |
 | `recommend_books` | 按偏好并发检索 OPAC，去重后最多 8 本；空偏好时按入藏日期取候选 |
-| `get_popular_books` | 读取热门榜与官网书单快照；`kind` 支持 borrow/score/favorite/view/search/curated |
+| `get_book_highlights` | 读取热门榜与官网书单快照；`kind` 支持 borrow/score/favorite/view/search/curated |
 
 工具描述会明确说明在线模式不含本地借阅状态、不能执行预约/委托/借阅操作；
 游客模式不保存推荐记录，登录用户的推荐记录仍会写入 `RecommendationRecord`。

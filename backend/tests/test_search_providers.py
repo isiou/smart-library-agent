@@ -1,6 +1,5 @@
-"""搜索 Provider 的测试：响应映射与配置门控。
-
-全程走 `httpx.MockTransport`，不碰真实网络。
+"""
+搜索 Provider 的响应映射与配置门控，全程走 `httpx.MockTransport`
 """
 
 import json
@@ -450,10 +449,10 @@ class TestToolIntegration:
 
     @pytest.mark.asyncio
     async def test_tool_numbers_results_with_global_indices(self, monkeypatch):
-        """编号要接着本轮已有来源往下排，不能用结果自带的 1、2。
-
-        局部编号与来源面板的全局编号错位时，角标会指向另一条来源，而且不报错。
         """
+        编号要接着本轮已有来源往下排，不能用结果自带的 1、2
+        """
+        # 回归绊线：局部编号与来源面板的全局编号错位时，角标会指向另一条来源，而且不报错
 
         class FakeProvider:
             name = "fake"

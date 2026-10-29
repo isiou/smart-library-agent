@@ -1,8 +1,5 @@
-"""思考与工具的交错时间线必须随消息落库。
-
-只保存 `reasoning` 聚合正文和 `tool_steps` 列表时，刷新后的过程时间线会把所有
-工具统一排到最后，用户看不到“思考—工具—再思考”的真实顺序。路由在收口时把
-`process_steps`（按 SSE 到达顺序）一起写入，历史回放据此恢复位置。
+"""
+思考与工具的交错时间线按 SSE 到达顺序落库，历史回放据此恢复位置
 """
 
 from __future__ import annotations
@@ -13,7 +10,7 @@ async def test_process_steps_preserve_interleaving(client, student, monkeypatch)
     from app.services import chat_title_service
 
     async def fake_run_stream(messages, **kwargs):
-        # 签名用 **kwargs：路由以后新增参数时，不能因 TypeError 被吞成失败帧。
+        # 签名用 **kwargs：路由以后新增参数时，不能因 TypeError 被吞成失败帧
         yield {"type": "reasoning", "data": {"text": "先判断方向。"}}
         yield {"type": "tool_call", "data": {"tool": "search_books", "args": "人工智能"}}
         yield {
@@ -64,7 +61,7 @@ async def test_process_steps_preserve_interleaving(client, student, monkeypatch)
                 "call": {"tool": "get_book_location", "status": "done", "summary": "已完成"},
             },
         ]
-        # 旧的扁平列表保持兼容；它不再决定过程时间线的位置。
+        # 旧的扁平列表保持兼容；它不再决定过程时间线的位置
         assert [step["tool"] for step in message["tool_steps"]] == [
             "search_books",
             "get_book_location",

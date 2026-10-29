@@ -401,8 +401,8 @@ async function submitFeedback(card, item, interested) {
           :class="{ 'book-list--carousel': card.mode !== 'location' }"
         >
           <li
-            v-for="(item, index) in visibleItems(card)"
-            :key="`${itemKey(card, item)}:${index}`"
+            v-for="item in visibleItems(card)"
+            :key="itemKey(card, item)"
             class="book-item"
             :class="{
               'has-feedback': feedbackGiven[itemKey(card, item)] !== undefined,
@@ -582,6 +582,7 @@ async function submitFeedback(card, item, interested) {
 /* 馆藏位置默认单列，完整展示复本；推荐/检索由 .book-list--carousel
    覆盖成一行横向书架。 */
 .book-list {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
@@ -974,6 +975,12 @@ async function submitFeedback(card, item, interested) {
 .book-item-leave-to {
   opacity: 0;
   transform: translateY(4px);
+}
+
+/* leave 期间脱离文档流，否则收起时列表会先撑住再一次性跳动。 */
+.book-item-leave-active {
+  position: absolute;
+  pointer-events: none;
 }
 
 @container (max-width: 360px) {

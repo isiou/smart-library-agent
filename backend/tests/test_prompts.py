@@ -1,8 +1,5 @@
-"""提示词结构守卫：源码格式、必需段落、工具契约与字面标记。
-
-提示词是模型载荷，不是普通注释。它们出错的方式几乎都是静默的：段落丢了、JSON 契约
-少了字段、工具描述缺了参数、字面标记被改了 —— 构建和 lint 都不会报，只有线上表现
-变差。这里把可以机械检查的部分钉住；语气与效果由 A/B 与人工复核负责。
+"""
+提示词结构守卫：源码格式、必需段落、工具契约与字面标记
 """
 
 from __future__ import annotations
@@ -15,7 +12,7 @@ import re
 PROMPTS_DIR = pathlib.Path(__file__).resolve().parent.parent / "app" / "prompts"
 TOOLS_DIR = pathlib.Path(__file__).resolve().parent.parent / "app" / "tools"
 
-# 这些常量必须是模块级三引号字符串（或 f-string）：禁止括号内逐行拼接。
+# 这些常量必须是模块级三引号字符串（或 f-string）：禁止括号内逐行拼接
 TRIPLE_QUOTED = {
     "chat_prompt.py": ("CHAT_SYSTEM_PROMPT", "TOOL_GUIDANCE"),
     "document_prompt.py": ("ACTIVITY_REFINE_PROMPT", "JSON_ENTRIES_PROMPT"),
@@ -35,18 +32,18 @@ class TestSourceStyle:
         for filename, names in TRIPLE_QUOTED.items():
             source = _source(filename)
             for name in names:
-                pattern = rf'^{re.escape(name)}\s*=\s*f?"""'
-                assert re.search(pattern, source, re.M), f"{filename}:{name} 不是三引号字符串"
+                pattern = rf'^{re.escape(name)}\s*=\s*f?"""\n'
+                assert re.search(pattern, source, re.M), f"{filename}:{name} 不是独立三引号块"
 
     def test_refine_prompt_values_use_triple_quotes(self):
         source = _source("document_prompt.py")
         for key in ("default", "faq", "regulatory"):
-            assert re.search(rf'"{key}":\s*"""', source), f"REFINE_PROMPTS[{key!r}] 不是三引号"
+            assert re.search(rf'"{key}":\s*"""\n', source), f"REFINE_PROMPTS[{key!r}] 不是独立三引号块"
 
     def test_promotion_prompt_values_use_triple_quotes(self):
         source = _source("promotion_prompt.py")
         for key in ("review", "recommendation", "activity"):
-            assert re.search(rf'"{key}":\s*"""', source)
+            assert re.search(rf'"{key}":\s*"""\n', source)
 
 
 class TestChatContract:
@@ -72,15 +69,18 @@ class TestChatContract:
     def test_cross_tool_rules_are_kept(self):
         from app.prompts.chat_prompt import TOOL_GUIDANCE
 
-        assert "近期活动与消息的合并检索" in TOOL_GUIDANCE
+        assert "近期活动与消息的三路检索" in TOOL_GUIDANCE
+        assert "get_current_datetime" in TOOL_GUIDANCE
+        assert "list_reading_activities" in TOOL_GUIDANCE
+        assert "两组" in TOOL_GUIDANCE and "5–8 条" in TOOL_GUIDANCE
         assert "marc_no" in TOOL_GUIDANCE and "call_no" in TOOL_GUIDANCE
 
     def test_system_prompt_token_budget(self):
         from app.prompts.chat_prompt import CHAT_SYSTEM_PROMPT, TOOL_GUIDANCE
 
-        # 每轮固定注入的两块；超出预算说明单工具细节又回流到了系统提示。
-        assert len(CHAT_SYSTEM_PROMPT) <= 1200
-        assert len(TOOL_GUIDANCE) <= 3000
+        # 每轮固定注入的两块；超出预算说明单工具细节又回流到了系统提示
+        assert len(CHAT_SYSTEM_PROMPT) <= 1450
+        assert len(TOOL_GUIDANCE) <= 3500
 
 
 class TestTaskContracts:
@@ -138,8 +138,9 @@ class TestTaskContracts:
 class TestToolDescriptions:
     def test_every_tool_has_contract_sections(self):
         checked = 0
+        sections = ("工具作用：", "使用条件：", "参数与可选：", "返回值：", "失败与边界：")
         for path in sorted(TOOLS_DIR.glob("*.py")):
-            if path.name in ("__init__.py", "registry.py", "common.py"):
+            if path.name in ("__init__.py", "registry.py", "common.py", "arguments.py"):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in tree.body:
@@ -147,13 +148,44 @@ class TestToolDescriptions:
                     continue
                 if not any(isinstance(d, ast.Name) and d.id == "tool" for d in node.decorator_list):
                     continue
-                doc = ast.get_docstring(node) or ""
-                assert "用途：" in doc, f"{path.name}:{node.name} 缺少用途"
-                assert "参数：" in doc, f"{path.name}:{node.name} 缺少参数"
-                assert "边界：" in doc or "返回：" in doc, f"{path.name}:{node.name} 缺少边界或返回"
+                doc = ast.get_docstring(node, clean=False) or ""
+                assert doc.startswith("\n"), f"{path.name}:{node.name} 的三引号未独占一行"
+                for section in sections:
+                    assert section in doc, f"{path.name}:{node.name} 缺少 {section}"
                 assert "**" not in doc and "``" not in doc, f"{path.name}:{node.name} 含 Markdown 装饰"
                 checked += 1
-        assert checked == 18, f"工具数量变了：{checked}（同步 registry / 速查表 / toolMeta）"
+        assert checked == 28, f"工具数量变了：{checked}（同步 registry / 速查表 / toolMeta）"
+
+
+class TestToolArguments:
+    def test_clean_text_trims_and_truncates(self):
+        from app.tools.arguments import clean_text
+
+        assert clean_text(None) == ""
+        assert clean_text("  abc  ", max_chars=2) == "ab"
+
+    def test_clamp_int_uses_default_for_invalid_values(self):
+        from app.tools.arguments import clamp_int
+
+        assert clamp_int("bad", default=5, minimum=1, maximum=10) == 5
+        assert clamp_int(None, default=5, minimum=1, maximum=10) == 5
+
+    def test_clamp_int_clamps_to_range(self):
+        from app.tools.arguments import clamp_int
+
+        assert clamp_int(99, default=5, minimum=1, maximum=10) == 10
+        assert clamp_int(0, default=5, minimum=1, maximum=10) == 1
+
+    def test_tool_guard_returns_fixed_message_on_unhandled_error(self):
+        import asyncio
+
+        from app.tools.arguments import tool_guard
+
+        async def broken() -> str:
+            raise RuntimeError("boom")
+
+        guarded = tool_guard("暂时不可用。")(broken)
+        assert asyncio.run(guarded()) == "暂时不可用。"
 
 
 class TestMarkersAndPersona:

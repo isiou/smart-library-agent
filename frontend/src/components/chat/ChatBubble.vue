@@ -73,6 +73,8 @@ const BOOK_TOOL_NAMES = new Set([
   'get_book_detail',
   'get_book_location',
   'search_books_online',
+  'get_book_highlights',
+  // 历史消息仍可能记录旧工具名，保留兼容
   'get_popular_books',
 ])
 const FAILED_SUMMARY_RE = /^(在线目录|本次未能完成)/

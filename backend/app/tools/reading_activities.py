@@ -14,7 +14,9 @@ from sqlalchemy import func, or_, select
 from app import config
 from app.database.models import ReadingArticle
 from app.database.session import async_session
+from app.tools.arguments import clamp_int, clean_text
 from app.utils.context import get_sources_collector
+from app.utils.datetimes import now_local_naive
 from app.utils.sql import escape_like
 
 
@@ -59,20 +61,20 @@ async def _load_projects(session) -> list[tuple[str, str, int]]:
 
 
 @tool
-async def list_reading_activities(project: str = "", query: str = "", limit: int = 8) -> str:
-    """用途：按专题检索图书馆官网的阅读活动档案文章。
-    适用：用户询问读书节、阅读推广专题、讲座回顾、比赛或往期阅读活动文章。
-    不适用：活动中心的排期活动与报名用 list_activities；官网新闻/通知用 search_latest_news。
-    参数：project 为专题名称或 key，留空返回专题列表与最近文章；query 为标题/摘要关键词；limit 最多 20。
-    返回：专题列表，或匹配文章的标题、专题、发布日期、摘要与原文链接。
-    边界：文章发布日期不是活动开始时间；活动时间、地点与报名以原文为准，不得编造成排期活动。
+async def list_reading_activities(project: str = "", keyword: str = "", limit: int = 8) -> str:
+    """
+    工具作用：按专题或关键词检索图书馆官网的阅读活动档案文章。
+    使用条件：读者询问读书节、阅读推广专题、讲座回顾、比赛或往期阅读活动文章时调用；本工具对应活动中心的「阅读活动档案」视图。读者笼统询问近期活动时，先取 `get_current_datetime`，再与 `list_activities`、`search_latest_news` 在同一轮并用；本工具返回的是文章档案，不是排期活动，`published_at` 不是活动开始时间，超过 30 天的文章不得称为“最近活动”。
+    参数与可选：`project` 为可选专题名称或专题 key，留空时返回专题列表与最近文章；`keyword` 为可选标题或摘要关键词；`limit` 为返回条数，范围 1–20，默认 8。
+    返回值：返回专题列表，或匹配文章的标题、专题、发布日期、摘要与原文链接。
+    失败与边界：文章发布日期不是活动开始时间；活动时间、地点与报名以原文为准，不得编造成排期活动；同步未启用或查询失败时如实说明。
     """
     if not config.ONLINE_DATA_ENABLED:
         return "官网内容同步未启用，阅读活动档案暂不可用；活动中心的排期活动仍可查询。"
 
-    limit = max(1, min(int(limit or _DEFAULT_ROWS), _MAX_ROWS))
-    keyword = (query or "").strip()[:100]
-    normalized_project = (project or "").strip()
+    limit = clamp_int(limit, default=_DEFAULT_ROWS, minimum=1, maximum=_MAX_ROWS)
+    keyword = clean_text(keyword, max_chars=100)
+    normalized_project = clean_text(project, max_chars=80)
 
     try:
         async with async_session() as session:
@@ -131,7 +133,7 @@ async def list_reading_activities(project: str = "", query: str = "", limit: int
         collector = get_sources_collector()
         refs = collector.add(source_items) if collector is not None else []
 
-        lines: list[str] = []
+        lines: list[str] = [f"当前日期：{now_local_naive():%Y-%m-%d}"]
         if selected is None and not keyword:
             lines.append(
                 f"共 {sum(count for _key, _label, count in project_rows)} 篇阅读活动文章，"

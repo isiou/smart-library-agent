@@ -1,9 +1,7 @@
-"""重排模型加载安全性的测试。
-
-回归绊线：第一次 RAG 查询曾经在主线程里就地加载模型，并持有一个无上限的
-`Event.wait()`，于是一次冷启动、缓慢或坏掉的 HuggingFace 下载会把所有并发检索
-一起无限期堵死。现在的约束是加载只在后台工作线程发生，调用方只做有界等待。
 """
+重排模型加载安全性的测试
+"""
+# 回归绊线：第一次 RAG 查询曾在主线程里就地加载模型并持有无上限的 `Event.wait()`，一次坏掉的 HuggingFace 下载会把所有并发检索无限期堵死
 
 import sys
 import threading
@@ -18,7 +16,9 @@ from app.services.reranker_service import RerankerService
 
 @pytest.fixture(autouse=True)
 def _reset_service(monkeypatch):
-    """复位类级单例状态，避免用例之间互相串。"""
+    """
+    复位类级单例状态，避免用例之间互相串
+    """
     monkeypatch.setattr(RerankerService, "_model", None)
     monkeypatch.setattr(RerankerService, "_loading", False)
     monkeypatch.setattr(RerankerService, "_last_attempt", 0.0)
@@ -90,10 +90,12 @@ class TestDeviceSelection:
 
 class TestNoHang:
     def test_rerank_returns_when_model_unavailable(self, monkeypatch):
-        """模型不可用时必须立刻返回，而不是等一个卡住的下载。"""
-        # 真的加载一律不发生。
+        """
+        模型不可用时必须立刻返回，而不是等一个卡住的下载
+        """
+        # 真的加载一律不发生
         monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: None))
-        # 让加载看起来永远在进行中。
+        # 让加载看起来永远在进行中
         monkeypatch.setattr(RerankerService, "_loading", True)
         monkeypatch.setattr(RerankerService, "_last_attempt", time.monotonic())
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.2)
@@ -104,7 +106,7 @@ class TestNoHang:
 
         assert elapsed < 3.0, f"rerank blocked for {elapsed:.1f}s"
         assert len(result) == 2
-        # 兜底排序：按合成的递减分数。
+        # 兜底排序：按合成的递减分数
         assert [score for _, score, _ in result] == [1.0, 0.9]
 
     def test_fallback_preserves_original_indices(self, monkeypatch):
@@ -126,7 +128,9 @@ class TestNoHang:
         assert len(result) == 2
 
     def test_load_only_ever_happens_on_a_worker_thread(self, monkeypatch):
-        """请求路径自己绝不能去下载模型。"""
+        """
+        请求路径自己绝不能去下载模型
+        """
         seen = {}
 
         def fake_load():
@@ -136,7 +140,7 @@ class TestNoHang:
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.2)
 
         RerankerService.rerank_with_indices("q", ["a"], 1)
-        # 给刚起的工作线程一点时间。
+        # 给刚起的工作线程一点时间
         for _ in range(50):
             if "thread" in seen:
                 break
@@ -148,7 +152,9 @@ class TestNoHang:
 
 class TestCooldown:
     def test_failed_load_is_not_retried_on_every_request(self, monkeypatch):
-        """坏掉的下载不能每次检索都重试一遍。"""
+        """
+        坏掉的下载不能每次检索都重试一遍
+        """
         starts = []
 
         def fake_load():
@@ -161,7 +167,7 @@ class TestCooldown:
         for _ in range(5):
             RerankerService.rerank_with_indices("q", ["a"], 1)
 
-        # 第一次调用发起加载，其余被冷却期挡住。
+        # 第一次调用发起加载，其余被冷却期挡住
         assert len(starts) <= 1, f"load retried {len(starts)} times"
 
     def test_cooldown_expiry_allows_a_retry(self, monkeypatch):
@@ -185,7 +191,9 @@ class TestReadiness:
         assert RerankerService.is_ready() is True
 
     def test_warm_up_async_does_not_block(self, monkeypatch):
-        """启动不能等一个几 GB 的下载。"""
+        """
+        启动不能等一个几 GB 的下载
+        """
         release = threading.Event()
 
         def slow_load():
@@ -203,25 +211,23 @@ class TestReadiness:
     def test_rerank_uses_model_when_available(self, monkeypatch):
         class FakeModel:
             def predict(self, pairs):
-                # 分数相对输入顺序取反，用来确认结果真的被重排过。
+                # 分数相对输入顺序取反，用来确认结果真的被重排过
                 return [float(i) for i in range(len(pairs))]
 
         monkeypatch.setattr(RerankerService, "_model", FakeModel())
         result = RerankerService.rerank_with_indices("q", ["low", "high"], 2)
 
-        # 高分在前，且原始下标跟着文档一起走。
+        # 高分在前，且原始下标跟着文档一起走
         assert result[0][0] == "high"
         assert result[0][2] == 1
 
 
 class TestHfEnvironment:
     def test_cache_home_is_set_before_huggingface_import(self):
-        """模型缓存必须落在一个可写目录里。
-
-        回归绊线：全局 `~/.cache/huggingface` 在某些 Windows 环境不可写
-        （下载时抛 `WinError 5: Access is denied`），重排因此静默降级为
-        只按向量分数排序。现在的约束是 `HF_HOME` 默认落在 `data/` 里。
         """
+        模型缓存必须落在一个可写目录里
+        """
+        # 回归绊线：全局 `~/.cache/huggingface` 在某些 Windows 环境不可写（`WinError 5: Access is denied`），重排因此静默降级为按向量分数排序
         import os
 
         from app.config import HF_HOME
@@ -230,18 +236,17 @@ class TestHfEnvironment:
         assert "hf_cache" in HF_HOME
 
     def test_endpoint_defaults_to_the_domestic_mirror(self):
-        """默认走国内镜像。
-
-        国内直连 huggingface.co 常在 TLS 握手或传输中途断掉
-        （`SSL: UNEXPECTED_EOF_WHILE_READING`），第一次部署时表现为重排模型下不来、
-        RAG 静默降级。镜像挡掉的正是握手阶段那几次失败。
+        """
+        默认走国内镜像，因为直连 huggingface.co 常在握手或传输中途断开
         """
         from app.config import HF_ENDPOINT
 
         assert HF_ENDPOINT == "https://hf-mirror.com"
 
     def test_endpoint_is_exported_before_huggingface_reads_it(self):
-        """与 HF_HOME 同一个陷阱：`huggingface_hub` 在自身 import 时读一次就固化。"""
+        """
+        与 HF_HOME 同一个陷阱：`huggingface_hub` 在自身 import 时读一次就固化
+        """
         import os
 
         from app.config import HF_ENDPOINT
@@ -250,16 +255,17 @@ class TestHfEnvironment:
 
     @pytest.mark.parametrize("raw", ["off", "OFF", "none", "false", "0", "no", " off "])
     def test_off_switch_disables_the_mirror(self, raw):
-        """`HF_ENDPOINT=off` 表示走官方站点。"""
+        """
+        `HF_ENDPOINT=off` 表示走官方站点
+        """
         from app.config import resolve_hf_endpoint
 
         assert resolve_hf_endpoint(raw) == ""
 
     @pytest.mark.parametrize("raw", [None, ""])
     def test_blank_means_unset_not_official(self, raw):
-        """留空视为未设置（→ 默认镜像），只有显式 `off` 才是关掉。
-
-        否则 `HF_ENDPOINT=` 这个空值会有两种互相矛盾的解释。
+        """
+        留空视为未设置（走默认镜像），只有显式 `off` 才是关掉
         """
         from app.config import resolve_hf_endpoint
 
@@ -271,9 +277,8 @@ class TestHfEnvironment:
         assert resolve_hf_endpoint("https://mirror.example.com") == "https://mirror.example.com"
 
     def test_off_does_not_leave_a_bogus_endpoint_in_the_environment(self, monkeypatch):
-        """`off` 必须从环境里删掉，不能留着 —— 否则客户端会把 "off" 当端点请求。
-
-        这条走真实代码路径（重新执行 config 的那段导出逻辑），不是把逻辑抄一遍。
+        """
+        `off` 必须从环境里删掉，否则客户端会把 off 当端点请求
         """
         import os
 

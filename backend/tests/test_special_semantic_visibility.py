@@ -1,17 +1,14 @@
-"""语义检索的 ID 类型与归档/索引可见性。
-
-回归绊线：
-- Chroma 返回的 `entry_id` 是字符串，而 SQLite 主键是整型；直接 `in` 比较会
-  让 `/semantic` 永远返回空。
-- 归档与内容已变更但尚未重建索引的条目，其旧向量仍留在 Chroma；路由与 Agent
-  工具都必须回到 SQLite 过滤，不能只信向量库。
 """
+语义检索的 ID 类型与归档、索引可见性
+"""
+# 回归绊线：Chroma 返回的 `entry_id` 是字符串而 SQLite 主键是整型，直接 `in` 比较会让 `/semantic` 永远返回空
+# 回归绊线：归档与内容已变更但尚未重建索引的条目旧向量仍留在 Chroma，路由与 Agent 工具都必须回到 SQLite 过滤
 
 from __future__ import annotations
 
 from app.cli.support import connect_sqlite
 from app.services import special_collection_service as scs
-from app.tools.special_collection import special_collection_search
+from app.tools.special_collection import search_special_collections
 
 
 def _insert_item(connection, *, title: str, status: str, vectorized: int) -> int:
@@ -88,7 +85,7 @@ class TestSemanticVisibility:
                 },
             ]
             monkeypatch.setattr(scs, "retrieve_special", lambda *args, **kwargs: hits)
-            output = await special_collection_search.ainvoke({"query": "测试", "top_k": 5})
+            output = await search_special_collections.ainvoke({"query": "测试", "top_k": 5})
             assert "图谱语料：嘉庚沿革" in output
             assert "归档工具条目" not in output
         finally:
@@ -98,11 +95,11 @@ class TestSemanticVisibility:
 
 
 class TestSeedVectorStatus:
-    """播种未改动的 demo 条目时，不能把已建立的索引状态重置掉。
-
-    回归绊线：`seed_demo.py` 曾在每次更新时都写入 `is_vectorized=False`，
-    于是页头长期显示「81 条未建立语义索引」，而 Chroma 里的向量其实还在。
     """
+    播种未改动的 demo 条目时不能重置已建立的索引状态
+    """
+
+    # 回归绊线：`seed_demo.py` 曾在每次更新时都写入 `is_vectorized=False`，页头长期显示“81 条未建立语义索引”，而 Chroma 里的向量其实还在
 
     def test_unchanged_row_keeps_index_status(self):
         from types import SimpleNamespace

@@ -75,6 +75,40 @@ export function shortLabel(text, max = 14) {
   return value.length > max ? `${value.slice(0, max)}…` : value
 }
 
+/**
+ * 选中节点的关系列表，保留方向。
+ *
+ * `outbound` 表示选中节点是主语。只给谓词与另一端时，「厦门市 位于 福建省」
+ * 与「海沧区 位于 厦门市」会读成同一句话，入边会被误读成出边。
+ */
+export function relationsForNode(edges, nodeId) {
+  if (!nodeId) return []
+  return edges
+    .filter((edge) => edge.source === nodeId || edge.target === nodeId)
+    .map((edge) => {
+      const outbound = edge.source === nodeId
+      const otherId = outbound ? edge.target : edge.source
+      return {
+        ...edge,
+        outbound,
+        otherId,
+        otherLabel: labelOf(otherId),
+        fullLabel: `${labelOf(edge.source)} ${edge.label || '关联'} ${labelOf(edge.target)}`,
+      }
+    })
+}
+
+/**
+ * 画布上是否给每条边显示关系名。
+ *
+ * 聚焦视图与 12 个节点以内的小图，边上的关系名才是读者要的信息；
+ * 大图几十上百条边全部标注会糊成一片，只在悬停/选中时显示。
+ */
+export function showEdgeLabels(edgeCount, { focusMode = false } = {}) {
+  const limit = focusMode ? 36 : 24
+  return Number(edgeCount) > 0 && Number(edgeCount) <= limit
+}
+
 /** 每个节点出现的次数（作为边的任一端都算）。 */
 export function buildDegrees(edges) {
   const degrees = {}
@@ -111,7 +145,15 @@ export function selectSubgraph(nodes, edges, options = {}) {
       if (edge.source === focusedId) keep.add(edge.target)
       if (edge.target === focusedId) keep.add(edge.source)
     }
-    visible = nodes.filter((node) => keep.has(node.id))
+    // 聚焦也要遵守预算：度数极高的年份/机构实体可能有数百个邻居，
+    // 全部塞进同心圆会重叠成实心圆盘；保留焦点与关键词锚点，再按关联度补足。
+    const candidates = ordered.filter((node) => keep.has(node.id))
+    const required = new Set([focusedId, pinId].filter(Boolean))
+    const requiredNodes = candidates.filter((node) => required.has(node.id))
+    const rest = candidates
+      .filter((node) => !required.has(node.id))
+      .slice(0, Math.max(0, budget - requiredNodes.length))
+    visible = [...requiredNodes, ...rest]
   } else if (nodes.length <= budget) {
     visible = nodes
   } else {
@@ -165,7 +207,7 @@ export function selectSubgraph(nodes, edges, options = {}) {
     nodes: visible,
     edges: visibleEdges,
     degrees,
-    truncated: !focusedId && nodes.length > visible.length,
+    truncated: nodes.length > visible.length,
     /** 聚焦目标根本不在数据里 —— 界面要如实说明，而不是给一片空白。 */
     focusMissing: Boolean(focusedId) && !keep.has(focusedId),
   }

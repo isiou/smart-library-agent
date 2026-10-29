@@ -54,7 +54,16 @@ function kindText(key, field) {
 }
 
 async function fetchCore() {
-  const [reportData, thresholdData] = await Promise.all([api.getCollectionReport(), api.getThresholds()])
+  // 阈值只是解释报告的辅助数据；它挂了不能让主报告一起失败，
+  // 否则管理员会看到“分析失败”并误触发一次昂贵的全量重算。
+  const [reportResult, thresholdResult] = await Promise.allSettled([
+    api.getCollectionReport(),
+    api.getThresholds(),
+  ])
+  if (reportResult.status === 'rejected') throw reportResult.reason
+  const reportData = reportResult.value
+  const thresholdData = thresholdResult.status === 'fulfilled' ? thresholdResult.value : null
+
   let overviewData = null
   overviewUnavailable.value = false
   try {

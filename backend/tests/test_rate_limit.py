@@ -1,7 +1,5 @@
-"""对话限流的测试。
-
-为什么这个功能必须存在：`POST /chat/messages` 对游客开放（有意的产品设计），
-而每条消息都会真实调用 DeepSeek 并计费。没有限流时任何匿名调用者都能把额度烧光。
+"""
+对话限流，防止公开的对话端点被匿名调用烧光额度
 """
 
 from __future__ import annotations
@@ -40,7 +38,9 @@ class TestWindowBehaviour:
         assert exc.value.status_code == 429
 
     def test_429_carries_retry_after(self):
-        """客户端要知道等多久，而不是收到一个笼统的错误。"""
+        """
+        客户端要知道等多久，而不是收到一个笼统的错误
+        """
         req = _Req()
         for _ in range(rl.GUEST_LIMIT[1]):
             rl.check(req, None)
@@ -58,7 +58,9 @@ class TestWindowBehaviour:
         assert rl.USER_LIMIT[1] > rl.GUEST_LIMIT[1]
 
     def test_account_and_ip_buckets_are_separate(self):
-        """同一台机器上，登录用户不应被游客额度牵连。"""
+        """
+        同一台机器上，登录用户不应被游客额度牵连
+        """
         req = _Req()
         for _ in range(rl.GUEST_LIMIT[1]):
             rl.check(req, None)
@@ -81,7 +83,9 @@ class TestWindowBehaviour:
         rl.check(req, _User(2))  # 换个账号即可
 
     def test_window_expiry_frees_the_quota(self, monkeypatch):
-        """窗口滑过之后额度必须恢复，否则限流会变成永久封禁。"""
+        """
+        窗口滑过之后额度必须恢复，否则限流会变成永久封禁
+        """
         req = _Req()
         for _ in range(rl.GUEST_LIMIT[1]):
             rl.check(req, None)
@@ -96,7 +100,9 @@ class TestWindowBehaviour:
 
 class TestIdentity:
     def test_guests_are_keyed_by_ip_not_session(self):
-        """游客的 session_id 由客户端自带、可随手更换，拿它限流等于没限流。"""
+        """
+        游客的 `session_id` 由客户端生成且可任意替换，不能用来限流
+        """
         assert rl.identity_for(_Req("1.2.3.4"), None) == "ip:1.2.3.4"
 
     def test_users_are_keyed_by_account(self):
@@ -145,7 +151,9 @@ class TestUsageReporting:
 
 class TestSweep:
     def test_sweep_drops_expired_buckets(self, monkeypatch):
-        """长期运行的进程不能因为键无限增长而泄漏内存。"""
+        """
+        长期运行的进程不能因为键无限增长而泄漏内存
+        """
         req = _Req()
         rl.check(req, None)
         assert rl._hits
@@ -160,7 +168,9 @@ class TestSweep:
 
 class TestChatEndpoint:
     def test_endpoint_is_wired_to_the_limiter(self, client):
-        """限流必须真的挂在端点上 —— 单元测试通过但没接线是最容易犯的错。"""
+        """
+        限流必须真的挂在端点上 —— 单元测试通过但没接线是最容易犯的错
+        """
         import inspect
 
         from app.routers import chat
@@ -169,14 +179,14 @@ class TestChatEndpoint:
         assert "rate_limit.check(" in source
 
     def test_guest_can_still_chat_within_quota(self, client):
-        """限额之内不能误伤正常使用。这里只验证请求没被 429 拦下 ——
-        真正的 LLM 调用在本套件里是离线的，会以其他方式失败。"""
+        """
+        限额之内的正常请求不能被 429 拦下
+        """
         resp = client.post(
             "/api/v1/chat/messages",
-            # 字段名必须是 `content`（`schemas/chat.py::MessageRequest`）。
-            # 回归绊线：写成 `message` 时请求必然 422，而 `assert != 429` 恒真 ——
-            # 一条无论限流器是否接线都会通过的断言。下面的 `!= 422` 守住这条：
-            # 只断言「没被限流」而不确认「请求真的通过了校验」，等于什么都没测。
+            # 字段名必须是 `content`（`schemas/chat.py::MessageRequest`）
+            # 回归绊线：写成 `message` 时请求必然 422，而 `assert != 429` 恒真，一条无论限流器是否接线都会通过的断言
+            # 下面 `!= 422` 守住这条，只断言没被限流而不确认请求真的通过校验等于什么都没测
             json={
                 "session_id": "guest-ratelimit-test",
                 "content": "你好",

@@ -1,34 +1,15 @@
-/**
- * 用 SSR 真正执行组件，抓出「构建能过、运行时才炸」的错误。
- *
- * 为什么需要它
- *
- * 模板里引用一个脚本中不存在的标识符时：构建照样通过，Vue 只在运行时往控制台
- * 打一行警告，页面上那块直接变空白。
- * 回归绊线：`GraphCanvas` 把 `layoutStats` 改名成 `overlapsRemaining` 时模板漏改一处，
- * 整个图谱区域渲染成空，而 `npm run build` 与后端静态检查都是绿的。
- *
- * 它同时解释了另外两个看似无关的症状：子组件渲染抛错会中断父组件的 patch，
- * 于是「切到图谱 tab 没反应」「详情抽展的关闭按钮没反应」都一起出现了。
- * 一个渲染错误可以让三个不相干的功能同时看起来坏掉。
- *
- * Teleport 的内容不在主 HTML 里
- *
- * 弹窗外壳统一走 `BaseModal`，它 Teleport 到 body。`renderToString(app)` 的返回值
- * 里只剩一对锚点注释 —— 弹窗内部一个字符都看不到，检查会退化成「只验证没有抛错」。
- * 所以要把 SSR 上下文的 `teleports` 拼回去；只传 app 不传上下文是静默失效的写法。
- *
- * 用法：node scripts/verify_components_render.mjs
- */
+// 用 SSR 真正执行组件，抓出构建能过而运行时才炸的错误
+// 回归绊线：模板引用不存在的标识符时构建照样通过，Vue 只在运行时警告并把那块渲染成空白，GraphCanvas 把 layoutStats 改名成 overlapsRemaining 时模板漏改一处即整块图谱空白
+// 回归绊线：子组件渲染抛错会中断父组件 patch，一个渲染错误能让图谱 tab 与详情抽展关闭按钮同时看起来坏掉
+// Teleport 内容不在主 HTML 里，弹窗外壳 BaseModal 会 Teleport 到 body，必须把 SSR 上下文的 teleports 拼回去，只传 app 是静默失效的写法
+// 用法：node scripts/verify_components_render.mjs
 
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import path from 'node:path'
 import { createServer } from 'vite'
 
-// 组件里的 auth store 会读 localStorage，而 Node 没有这个 API。
-// 给一个最小实现即可 —— 这里要验证的是模板能不能渲染出画布，
-// 不是登录态本身。
+// 组件里的 auth store 会读 localStorage，Node 没有这个 API，给最小实现即可，这里验证模板能否渲染出画布而不是登录态
 if (typeof globalThis.localStorage === 'undefined') {
   const store = new Map()
   globalThis.localStorage = {
@@ -47,18 +28,14 @@ const server = await createServer({
   logLevel: 'error',
   resolve: {
     alias: [
-      // 把真实的 API 模块换成打桩实现，这样页面能拿到「有数据」的分支。
-      // 不打桩的话真实请求在 Node 里必然失败，走到的是空状态分支 ——
-      // 而那个分支恰恰掩盖了要测的 bug。
-      // 必须匹配整个说明符。只匹配尾部的话 Vite 会保留相对前缀，
-      // 解析出 `../../api/D:/...` 这种畸形路径。
+      // 把真实的 API 模块换成打桩实现，这样页面能拿到有数据的分支，真实请求在 Node 里必然失败并走进空状态分支而掩盖要测的 bug
+      // 必须匹配整个说明符，只匹配尾部时 Vite 会保留相对前缀并解析出 `../../api/D:/...` 这种畸形路径
       { find: /^.*\/api\/specialCollection$/, replacement: STUB },
     ],
   },
 })
 
-// Pinia 必须从 Vite 的 SSR 模块图里加载：直接 `import` 拿到的是 Node 的另一份
-// 实例，与组件里的 store 不是同一个模块，`setActivePinia()` 因而不起作用。
+// Pinia 必须从 Vite 的 SSR 模块图加载，直接 import 拿到的是另一份实例，与组件里的 store 不是同一模块，setActivePinia() 因而不起作用
 const { installPinia } = await server.ssrLoadModule('/scripts/stubs/piniaSetup.mjs')
 
 let failed = 0
@@ -77,10 +54,8 @@ async function render(label, modulePath, props, expect, setup, forbid = [], coun
     const app = createSSRApp(mod.default, props)
     // 依赖 vue-router 的页面需要真实路由实例，否则 useRoute() 取不到东西
     if (setup) await setup(app)
-    // Teleport 的内容不在主 HTML 里。 弹窗外壳（`BaseModal`）统一 Teleport 到
-    // body，于是 `renderToString()` 的返回值里只剩一对锚点注释 —— 打开态的头部与
-    // 关闭按钮一个都看不到，检查会静默退化成「只验证没有抛错」。
-    // 第二参数是 SSR 上下文，Teleport 的内容按目标选择器收在 `teleports` 里。
+    // Teleport 内容不在主 HTML 里，`renderToString()` 只剩一对锚点注释，打开态的头部与关闭按钮都看不到
+    // 第二参数是 SSR 上下文，Teleport 内容按目标选择器收在 `teleports` 里
     const ssrContext = {}
     const main = await renderToString(app, ssrContext)
     const teleported = Object.values(ssrContext.teleports || {}).filter((s) => typeof s === 'string')
@@ -104,7 +79,7 @@ async function render(label, modulePath, props, expect, setup, forbid = [], coun
     return
   }
 
-  // Vue 把渲染错误记在 errors 里；没抛出但也没渲染出内容同样算失败
+  // Vue 把渲染错误记在 errors 里，没抛出但也没渲染出内容同样算失败
   const vueErrors = errors.filter((e) => /Unhandled error|Cannot read|is not a function|undefined/.test(e))
   const missing = expect.filter((probe) => !html.includes(probe))
   const present = forbid.filter((probe) => html.includes(probe))
@@ -134,7 +109,7 @@ async function setupRole(role) {
   }
 }
 
-// 书目卡片用 useRouter 做 SPA 跳转，SSR 下也必须装一个内存路由。
+// 书目卡片用 useRouter 做 SPA 跳转，SSR 下也必须装一个内存路由
 async function setupRouter(app) {
   const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')
   const router = createRouter({
@@ -185,10 +160,23 @@ await render(
   '图谱：外部聚焦',
   '/src/components/special/GraphCanvas.vue',
   { nodes, edges, focusNodeId: 'person:甲' },
-  ['graph-shell', 'class="canvas"'],
+  // 返回入口必须贴在画布上，不能只放在会被聚焦摘要顶出视口的工具栏里
+  ['graph-shell', 'class="canvas"', 'canvas-back', '返回全图'],
 )
 
-// 对话正文的引用角标：`[参考 N]` 必须变成回指来源面板的上标。
+await render(
+  '图谱：关键词聚焦',
+  '/src/components/special/GraphCanvas.vue',
+  {
+    nodes: [...nodes, { id: 'keyword:嘉庚', kind: 'keyword', degree: 1 }],
+    edges: [...edges, { source: 'keyword:嘉庚', target: 'person:甲', label: '关联资料' }],
+    pinNodeId: 'keyword:嘉庚',
+  },
+  // 关键词视图同样要有画布内返回入口，且页眉说明当前是关键词聚焦
+  ['canvas-back', '关键词：', '#嘉庚'],
+)
+
+// 对话正文的引用角标，`[参考 N]` 必须变成回指来源面板的上标
 await render(
   '对话正文：引用角标',
   '/src/components/chat/MarkdownContent.vue',
@@ -196,8 +184,7 @@ await render(
   ['md-cite', 'href="#src-1"', 'href="#src-2"'],
 )
 
-// 回归绊线：模型把角标写成 Markdown 链接文字（`[参考 3](URL)`）时，
-// markdown-it 会把它渲染成普通锚文本，正文里就看不到角标了。
+// 回归绊线：模型把角标写成 Markdown 链接文字 `[参考 3](URL)` 时 markdown-it 会渲染成普通锚文本，正文里就看不到角标
 await render(
   '对话正文：链接化的角标',
   '/src/components/chat/MarkdownContent.vue',
@@ -207,8 +194,7 @@ await render(
   ['library.xujc.com'],
 )
 
-// 回归绊线：角标替换若发生在已渲染的 HTML 上，链接 title 里的 `[参考 2]` 也会被
-// 换成带引号的 `<sup>`，提前闭合属性并破坏 v-html 结构。角标必须只在 text token 上处理。
+// 回归绊线：角标替换若发生在已渲染的 HTML 上，链接 title 里的 `[参考 2]` 也会被换成带引号的 `<sup>` 并提前闭合属性，角标必须只在 text token 上处理
 await render(
   '对话正文：链接属性里的引用文本保持原样',
   '/src/components/chat/MarkdownContent.vue',
@@ -218,8 +204,7 @@ await render(
   ['md-cite'],
 )
 
-// 回归绊线：没有 sources 的回合（书目/架位工具）模型仍可能写 [参考 1]；
-// 没有可指向的来源时必须剥离，不能留下悬空角标。
+// 回归绊线：没有 sources 的回合模型仍可能写 `[参考 1]`，没有可指向的来源时必须剥离，不能留下悬空角标
 await render(
   '对话正文：没有来源时不渲染角标',
   '/src/components/chat/MarkdownContent.vue',
@@ -229,7 +214,7 @@ await render(
   ['md-cite', '参考 1'],
 )
 
-// 有来源但编号越界时同样剥离，只保留 sources 中存在的编号。
+// 有来源但编号越界时同样剥离，只保留 sources 中存在的编号
 await render(
   '对话正文：越界角标被剥离',
   '/src/components/chat/MarkdownContent.vue',
@@ -240,8 +225,7 @@ await render(
   [{ probe: 'md-cite', count: 1 }],
 )
 
-// 对话书目卡片：推荐条目的反馈按钮与馆藏复本都在卡片内渲染。
-// 字段来自工具发布的 cards，组件只负责展示，不再从正文解析书名。
+// 对话书目卡片在卡片内渲染推荐反馈与馆藏复本，字段来自工具发布的 cards，组件只负责展示而不从正文解析书名
 const bookCards = [
   {
     kind: 'books',
@@ -339,8 +323,7 @@ await render(
     'href="/books/detail/3?source=db',
   ],
   setupRouter,
-  // 反馈只属于推荐；检索结果与馆藏位置都不渲染反馈按钮。
-  // 推荐条目的反馈不能再按序号常显，否则前几本会与其余候选行为不一致。
+  // 反馈只属于推荐，检索结果与馆藏位置都不渲染反馈按钮，且不能按序号常显，否则前几本会与其余候选行为不一致
   ['show-feedback'],
   [{ probe: '不感兴趣', count: 1 }],
 )
@@ -354,7 +337,7 @@ await render(
   ['book-results'],
 )
 
-// 过程时间线：展开态要渲染工具步骤；折叠动画的钩子不能破坏 SSR。
+// 过程时间线展开态要渲染工具步骤，折叠动画的钩子不能破坏 SSR
 await render(
   '对话过程：展开的工具步骤',
   '/src/components/chat/ChatProcess.vue',
@@ -370,8 +353,7 @@ await render(
   ['正在检索资料', '筛选推荐图书', '找到 8 条结果'],
 )
 
-// 多轮推荐会合并出十几本；推荐/检索改成横向书架，全部条目都在轨道里，
-// 通过左右滑动/箭头浏览，不再纵向展开。
+// 多轮推荐会合并出十几本，推荐与检索走横向书架，全部条目都在轨道里并可左右滑动或箭头浏览
 const manyCards = [
   {
     kind: 'books',
@@ -402,8 +384,7 @@ await render(
   ['展开其余'],
 )
 
-// 在线检索列表不返回复本，卡片先显示查询占位；onMounted 再按 marc_no 查馆藏
-// （SSR 不执行 onMounted，因此这里验证占位与模板绑定）。
+// 在线检索列表不返回复本，卡片先显示查询占位再由 onMounted 按 marc_no 查馆藏，SSR 不执行 onMounted 所以这里验证占位与模板绑定
 await render(
   '对话书目卡片：在线馆藏查询占位',
   '/src/components/chat/BookResultCards.vue',
@@ -436,8 +417,7 @@ await render(
   setupRouter,
 )
 
-// 回归绊线：ModalShell 自己渲染固定头部，若仍让 BaseModal 渲染默认头部，
-// 标题与关闭按钮会各出现两次（管理端编辑图书 / 用户、活动详情都出现过）。
+// 回归绊线：ModalShell 自己渲染固定头部时若仍让 BaseModal 渲染默认头部，标题与关闭按钮会各出现两次
 await render(
   '弹窗外壳：标题与关闭按钮只出现一次',
   '/src/components/common/ModalShell.vue',
@@ -446,14 +426,13 @@ await render(
   null,
   [],
   [
-    // 标题还会出现在面板的 aria-label 上，这里只数元素正文。
+    // 标题还会出现在面板的 aria-label 上，这里只数元素正文
     { probe: '>弹窗标题回归测试<', count: 1 },
     { probe: 'aria-label="关闭"', count: 1 },
   ],
 )
 
-// 兴趣分析面板：SSR 不执行 onMounted，因此 ECharts 不会被导入；
-// 这里验证图表容器、指标与关系图外壳都能渲染，避免模板绑定再次静默失效。
+// 兴趣分析面板的 SSR 不执行 onMounted 因而不导入 ECharts，这里验证图表容器、指标与关系图外壳都能渲染，避免模板绑定静默失效
 const interestGraph = {
   nodes: [
     { id: 'u1', kind: 'reader', label: '读者甲', department: '信息学院', community: '科幻', size: 2 },
@@ -488,10 +467,8 @@ await render(
 
 await render('详情抽展：关闭态', '/src/components/special/ItemDetailDrawer.vue', { itemId: null }, [])
 
-// 打开态会去请求端点 —— Node 里取不到，走的是错误分支，
-// 但头部与关闭按钮在所有分支之外，所以必须渲染出来。
-// 遮罩类名取自弹窗外壳 `BaseModal`（`modal-overlay`）：抽展自己那层壳已删掉，
-// 只剩 `#header` 插槽里的头部与关闭按钮。
+// 打开态会请求端点但 Node 里取不到并走错误分支，头部与关闭按钮在所有分支之外所以必须渲染出来
+// 遮罩类名取自弹窗外壳 `BaseModal` 的 `modal-overlay`，抽展只剩 `#header` 插槽里的头部与关闭按钮
 await render(
   '详情抽展：打开态（接口不可用也应有头部与关闭按钮）',
   '/src/components/special/ItemDetailDrawer.vue',
@@ -500,9 +477,7 @@ await render(
 )
 
 console.log('='.repeat(66))
-// 档案页依赖 vue-router 的 useRoute/useRouter，装一个内存路由。
-// 端点数据在 Node 里取不到，走的是错误分支 —— 但页面骨架必须渲染出来，
-// 这正是「模板引用了不存在的变量就整块空白」那类 bug 的检测点。
+// 档案页依赖 vue-router 的 useRoute/useRouter，装一个内存路由，端点数据取不到会走错误分支但页面骨架必须渲染出来
 await render(
   '学人档案页',
   '/src/views/ScholarProfileView.vue',
@@ -534,7 +509,7 @@ await render(
   {},
   ['exhibition-page', '正在载入展览'],
   async (app) => {
-    // 展项抽屉的 `isAdmin` 读取 auth store，必须先装好 Pinia。
+    // 展项抽屉的 `isAdmin` 读取 auth store，必须先装好 Pinia
     installPinia(app)
     const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')
     const router = createRouter({
@@ -555,17 +530,10 @@ await render(
   },
 )
 
-// 特藏页 —— 验证它的模板能渲染、不抛错。
-//
-// 注意这里验不到什么。数据是在 `onMounted` 里加载的，而 SSR 不执行
-// `onMounted`，所以走的必然是「暂无关系数据」那条分支；「有数据时画布是否出现」
-// 在 SSR 里做不到，所以不要在这里断言 `class="canvas"` —— 那只会让检查恒久失败，
-// 而不是真的在验证什么。
-//
-// 「有数据」分支的 v-else 配对要用 `<template v-else>` 包住整块，被插入的元素
-// （如 `<GraphCanvas>`）才不会偷走配对。这类配对错误不要指望静态检查：
-// 「两条相邻的 v-if 链，v-else 想闭哪一条」在结构上无法区分，只在人的意图里，
-// 据此写的检查会在真实代码里报出一堆误报 —— 报一堆误报的检查比没有检查更糟。
+// 特藏页只验证模板能渲染且不抛错，数据在 onMounted 里加载而 SSR 不执行它，所以必然走“暂无关系数据”分支
+// 不要在这里断言 `class="canvas"`，SSR 拿不到有数据分支，那只会让检查恒久失败而不是真的在验证什么
+// 有数据分支的 v-else 配对要用 `<template v-else>` 包住整块，被插入的元素如 `<GraphCanvas>` 才不会偷走配对
+// 相邻两条 v-if 链中 v-else 想闭哪一条在结构上无法区分，据此写的检查只会报一堆误报，误报的检查比没有更糟
 await render(
   '特藏页（模板可渲染）',
   '/src/views/SpecialCollectionView.vue',
@@ -592,8 +560,7 @@ await render(
   },
 )
 
-// 空间使用页的 AI 解读卡只属于管理员：学生端不应渲染 `ai-panel`。
-// 这里同时覆盖「学生不显示」与「管理员显示」，避免把两组角色都测成同一个分支。
+// 空间使用页的 AI 解读卡只属于管理员，学生端不应渲染 `ai-panel`，这里同时覆盖学生不显示与管理员显示，避免两组角色测成同一分支
 await render(
   '空间使用：学生不显示 AI 解读卡',
   '/src/views/SpaceView.vue',

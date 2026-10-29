@@ -6,6 +6,7 @@ from sqlalchemy.orm import joinedload
 
 from app.database.models import Book
 from app.database.session import async_session
+from app.tools.arguments import clean_text, tool_guard
 from app.tools.common import (
     format_location,
     is_online_mode,
@@ -112,18 +113,19 @@ async def _online_suggestions(book) -> list[str]:
 
 
 @tool
-async def get_book_detail(title: str = "", marc_no: str = "") -> str:
-    """用途：查询图书详情，并给出有限的同作者或同类馆藏线索。
-    适用：用户追问某本书的简介、作者、出版社、馆藏信息或相似读物。
-    不适用：只问位置或借阅状态用 get_book_location；按主题找书用 search_books 或 recommend_books。
-    参数：title 为图书名称，支持模糊匹配；marc_no 为书目记录号，优先使用；两者至少提供一项。
-    返回：书目详情、馆藏复本与少量同作者/同类线索。
-    边界：在线模式实时查询 OPAC，简介缺失时如实说明，不补充外部资料。
+@tool_guard("图书详情查询暂时不可用，请稍后重试。")
+async def get_book_detail(marc_no: str = "", title: str = "") -> str:
     """
-    title = (title or "").strip()
-    marc_no = (marc_no or "").strip()
+    工具作用：查询单本图书的详情，并给出有限的同作者或同类馆藏线索。
+    使用条件：读者追问某本书的简介、作者、出版社、馆藏信息或相似读物时调用。只问位置或借阅状态时改用 `get_book_location`；按主题找书时改用 `search_books` 或 `recommend_books`。
+    参数与可选：`marc_no` 为书目记录号，优先使用；`title` 为书名，支持模糊匹配。两者至少提供一项。
+    返回值：返回书目详情、馆藏复本，以及少量同作者或同类图书线索。
+    失败与边界：在线模式实时查询 OPAC，简介缺失时如实说明，不补充外部资料；不执行预约、委托或借阅操作。
+    """
+    title = clean_text(title)
+    marc_no = clean_text(marc_no)
     if not title and not marc_no:
-        return "请提供书名或 marc_no"
+        return "参数错误：请提供书名或书目记录号。"
 
     if is_online_mode():
         from app.services.catalog_service import CatalogError, CatalogService
@@ -139,7 +141,7 @@ async def get_book_detail(title: str = "", marc_no: str = "") -> str:
 
         if book is None:
             asked = marc_no or title
-            return f"未找到「{asked}」的在线书目详情"
+            return f"未找到“{asked}”的在线书目详情。请核对书名或书目记录号。"
 
         parts = [_format_online_detail(book)]
         parts.extend(await _online_suggestions(book))
@@ -155,14 +157,14 @@ async def get_book_detail(title: str = "", marc_no: str = "") -> str:
         if book is None and title:
             conditions = keyword_conditions((Book.title,), title)
             if not conditions:
-                return "请提供书名或 marc_no"
+                return "参数错误：请提供书名或书目记录号。"
             result = await session.execute(
                 select(Book).options(joinedload(Book.location)).where(*conditions).limit(1)
             )
             book = result.unique().scalars().first()
         if not book:
             asked = marc_no or title
-            return f"未找到《{asked}》的详细信息"
+            return f"未找到《{asked}》的详细信息。请核对书名或书目记录号。"
 
         parts = [_format_local_detail(book)]
 

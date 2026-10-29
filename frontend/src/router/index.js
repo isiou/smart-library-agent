@@ -13,6 +13,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { getToken, getUser } from '../utils/session'
 import { reportFatalError } from '../utils/appError'
 import { scrollBehavior as motionSafeScroll } from '../utils/motion'
+import { isQueryOnlyChange } from '../utils/navigation'
 
 /** 无 `meta.title` 路由的兜底标题，与 index.html 里的 <title> 一致。 */
 const APP_NAME = 'AI 图书馆智能系统'
@@ -146,18 +147,17 @@ const routes = [
     component: () => import('../views/SpaceView.vue'),
     meta: { requiresAuth: true, title: '空间使用分析' },
   },
-  // 活动中心（学生可读、管理员可改，所以不加 requiresAdmin）
+  // 活动中心（阅读档案公开；排期活动与报名在页面内要求登录）
   {
     path: '/activities',
     name: 'activities',
     component: () => import('../views/ActivityCenterView.vue'),
-    meta: { requiresAuth: true, title: '活动中心' },
+    meta: { title: '活动中心' },
   },
   {
+    // 阅读活动档案已并入活动中心；保留旧地址，避免历史链接落到 catch-all。
     path: '/reading-activities',
-    name: 'reading-activities',
-    component: () => import('../views/ReadingActivitiesView.vue'),
-    meta: { title: '阅读活动' },
+    redirect: (to) => ({ name: 'activities', query: { ...to.query, tab: 'reading' } }),
   },
   // 纯重定向记录（`/`、`/login`、catch-all）不设 meta.title：
   // 它们不会真正渲染页面，标签页标题交给重定向后的目标。
@@ -173,6 +173,9 @@ const router = createRouter({
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition
     if (to.hash) return { el: to.hash, behavior: motionSafeScroll() }
+    // 查询串承载图谱聚焦、筛选与分页等页面状态；同页只改查询时保持视口，
+    // 否则一次节点点击就会把读者从图谱甩回页首。需要回顶的动作自行 scrollTo。
+    if (isQueryOnlyChange(to, from)) return false
     return { top: 0 }
   },
 })

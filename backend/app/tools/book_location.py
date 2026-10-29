@@ -6,6 +6,7 @@ from sqlalchemy.orm import joinedload
 
 from app.database.models import Book
 from app.database.session import async_session
+from app.tools.arguments import clean_text, tool_guard
 from app.tools.common import (
     format_location,
     identifier_conditions,
@@ -132,20 +133,20 @@ async def _online_location(marc_no: str, title: str, call_no: str) -> tuple[str,
 
 
 @tool
-async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "") -> str:
-    """用途：查询图书的馆藏位置与借阅状态。
-    适用：用户询问某本书在哪里、是否在架，或已给出索书号 / 书目记录号。
-    不适用：查书目详情或推荐用 get_book_detail 或 recommend_books。
-    参数：call_no 为索书号；marc_no 为书目记录号；title 为书名（空格分隔多个关键词）。至少提供一项。
-    匹配顺序：优先 marc_no 或 call_no，缺少编号时才用 title；两者不可混用。
-    返回：各复本的位置（无独立架位时给出「按索书号排架」）与借阅状态。
-    边界：在线模式返回 OPAC 实时复本状态；不执行预约、委托或借阅操作。
+@tool_guard("馆藏位置查询暂时不可用，请稍后重试。")
+async def get_book_location(marc_no: str = "", call_no: str = "", title: str = "") -> str:
     """
-    marc_no = (marc_no or "").strip()
-    title = (title or "").strip()
-    call_no = (call_no or "").strip()
+    工具作用：查询图书各复本的馆藏位置与借阅状态。
+    使用条件：读者询问某本书在哪里、是否在架，或已给出索书号、书目记录号时调用。查书目详情或推荐时改用 `get_book_detail` 或 `recommend_books`。
+    参数与可选：`marc_no` 为书目记录号，优先使用；`call_no` 为索书号，次之；`title` 为书名，最后使用，多个关键词用空格分隔。三者至少提供一项。
+    返回值：返回各复本的位置与借阅状态。没有独立架位时，返回“按索书号排架”。
+    失败与边界：在线模式返回 OPAC 实时复本状态；不执行预约、委托或借阅操作，不承诺本地可借数量。
+    """
+    marc_no = clean_text(marc_no)
+    title = clean_text(title)
+    call_no = clean_text(call_no)
     if not marc_no and not title and not call_no:
-        return "请提供 marc_no 或 call_no 或 title 参数"
+        return "参数错误：请提供书目记录号、索书号或书名。"
 
     if is_online_mode():
         text, items = await _online_location(marc_no, title, call_no)
@@ -180,7 +181,7 @@ async def get_book_location(marc_no: str = "", title: str = "", call_no: str = "
         asked = "、".join(x for x in (marc_no and "marc_no", call_no and "call_no") if x)
         if asked and not title:
             return f"未找到 {asked} 对应的馆藏。请核对编号，或改用书名查询。"
-        return f"未找到「{title or asked}」的位置信息"
+        return f"未找到“{title or asked}”的位置信息。请核对书名或编号。"
 
     header = ""
     if fell_back:

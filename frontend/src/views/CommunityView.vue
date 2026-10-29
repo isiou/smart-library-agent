@@ -97,6 +97,7 @@ const showRecomputeConfirm = ref(false)
 
 async function handleRecomputeConfirm() {
   showRecomputeConfirm.value = false
+  if (recomputeTask.running.value) return
   await recompute()
 }
 
@@ -113,8 +114,13 @@ onMounted(async () => {
         <h1><AppIcon name="user" :size="22" /> 学习社群与兴趣图谱</h1>
         <p class="page-subtitle">汇集偏好标签、借阅类目与历史检索，推荐学习伙伴与研读社群</p>
       </div>
-      <button v-if="auth.isAdmin" class="btn ghost" :disabled="loading" @click="showRecomputeConfirm = true">
-        {{ loading ? '重新计算中…' : '重新计算社群' }}
+      <button
+        v-if="auth.isAdmin"
+        class="btn ghost"
+        :disabled="recomputeTask.running.value"
+        @click="showRecomputeConfirm = true"
+      >
+        {{ recomputeTask.running.value ? '重新计算中…' : '重新计算社群' }}
       </button>
     </header>
 

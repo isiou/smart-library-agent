@@ -27,12 +27,12 @@ const authStore = useAuthStore()
  *    管理项只是在末尾「多出来」。
  * 2) 按「使用频率 × 重要程度」降序，同功能域的项相邻。
  *    图书检索 → 借阅记录是同一个域（找书 → 我借了什么），拆开就断了动线。
- * 3) 分段标题是导航的一部分，不是装饰。 15 项平铺的扫读成本明显高于
+ * 3) 分段标题是导航的一部分，不是装饰。 14 项平铺的扫读成本明显高于
  *    「基础 / 特色 / 个人 / 管理」四段。某段在当前角色下一项都不可见时，
  *    连同它的标题一起不渲染（见 `navGroups`）—— 否则学生会在「管理」
  *    这个空标题下面找不到任何东西。
  *
- * 图标必须两两不同：15 个条目里有两个同图标就会让人靠位置而不是图标去认（另注意
+ * 图标必须两两不同：14 个条目里有两个同图标就会让人靠位置而不是图标去认（另注意
  * `AppIcon` 是名称到图形的映射表，写错的图标名不会报错，只是什么都不渲染）。
  */
 const NAV_GROUPS = [
@@ -50,19 +50,12 @@ const NAV_GROUPS = [
       },
       { path: '/regulations', name: 'regulations', label: '规章制度', icon: 'clipboard-list' },
       { path: '/latest-news', name: 'latest-news', label: '最新消息', icon: 'info' },
-      // 活动中心同样面向所有登录读者：学生只读，管理员在页面内直接编辑
+      // 活动中心对游客开放阅读档案；排期活动与报名在页面内要求登录
       {
         path: '/activities',
         name: 'activities',
         label: '活动中心',
         icon: 'calendar',
-        authRequired: true,
-      },
-      {
-        path: '/reading-activities',
-        name: 'reading-activities',
-        label: '阅读活动',
-        icon: 'newspaper',
       },
     ],
   },

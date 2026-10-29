@@ -1,4 +1,6 @@
-"""同步管理端：配置落库、仪表盘结构与离线/权限守卫。"""
+"""
+同步管理端：配置落库、仪表盘结构与离线/权限守卫
+"""
 
 from __future__ import annotations
 
@@ -11,7 +13,9 @@ from app.config import sqlite_file_path
 
 @pytest.fixture
 def clean_sync_rows():
-    """配置与运行记录是会话级测试库里的持久状态，用例前后都要清掉。"""
+    """
+    配置与运行记录是会话级测试库里的持久状态，用例前后都要清掉
+    """
 
     def _clean() -> None:
         con = sqlite3.connect(sqlite_file_path())

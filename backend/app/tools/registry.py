@@ -31,24 +31,36 @@ class ToolRegistry:
     @classmethod
     def initialize_defaults(cls) -> None:
         """注册默认工具集；按工具名建键，重复调用无副作用。"""
-        from app.tools.activity import list_activities
+        from app.tools.activity import get_activity_detail_tool, list_activities
         from app.tools.book_detail import book_detail_tool
-        from app.tools.book_highlights import get_popular_books_tool
+        from app.tools.book_highlights import get_book_highlights_tool
         from app.tools.book_location import book_location_tool
         from app.tools.book_recommend import book_recommend_tool
         from app.tools.book_search import book_search_tool
-        from app.tools.collection_management import collection_insights_tool
+        from app.tools.collection_management import get_collection_insights_tool
         from app.tools.knowledge_search import search_knowledge_base
-        from app.tools.latest_news import search_latest_news
+        from app.tools.latest_news import get_latest_news_detail_tool, search_latest_news
         from app.tools.memory_tools import (
             log_recommendation_feedback_tool,
             remember_user_preference_tool,
         )
         from app.tools.online_search import online_search_tool
+        from app.tools.reader_tools import (
+            find_reading_peers_tool,
+            get_my_borrowing_tool,
+            get_my_reading_profile_tool,
+            list_reading_communities_tool,
+        )
         from app.tools.reading_activities import list_reading_activities_tool
         from app.tools.reading_promotion import generate_reading_promotion_tool
-        from app.tools.space_usage import space_utilization_tool
-        from app.tools.special_collection import special_collection_search_tool
+        from app.tools.space_usage import get_space_utilization_tool
+        from app.tools.special_collection import (
+            get_scholar_profile_tool,
+            get_special_collection_detail_tool,
+            get_special_exhibition_detail_tool,
+            list_special_exhibitions_tool,
+            search_special_collections_tool,
+        )
         from app.tools.utility_tools import get_current_datetime_tool
         from app.tools.web_fetch import fetch_web_page_tool
 
@@ -61,7 +73,7 @@ class ToolRegistry:
         for tool in (
             get_current_datetime_tool,
             *book_tools,
-            get_popular_books_tool,
+            get_book_highlights_tool,
             search_knowledge_base,
             search_latest_news,
             online_search_tool,
@@ -69,11 +81,22 @@ class ToolRegistry:
             remember_user_preference_tool,
             log_recommendation_feedback_tool,
             generate_reading_promotion_tool,
-            special_collection_search_tool,
-            collection_insights_tool,
-            space_utilization_tool,
+            search_special_collections_tool,
+            get_special_collection_detail_tool,
+            get_scholar_profile_tool,
+            list_special_exhibitions_tool,
+            get_special_exhibition_detail_tool,
+            get_collection_insights_tool,
+            get_space_utilization_tool,
             list_activities,
+            get_activity_detail_tool,
             list_reading_activities_tool,
+            search_latest_news,
+            get_latest_news_detail_tool,
+            get_my_borrowing_tool,
+            get_my_reading_profile_tool,
+            find_reading_peers_tool,
+            list_reading_communities_tool,
         ):
             cls.register(tool)
 

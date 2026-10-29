@@ -47,6 +47,7 @@ const GraphCanvas = lazySpecial(() => import('../components/special/GraphCanvas.
 const ItemDetailDrawer = lazySpecial(() => import('../components/special/ItemDetailDrawer.vue'))
 const ExhibitionEditor = lazySpecial(() => import('../components/special/ExhibitionEditor.vue'))
 import { formatDate } from '../utils/format'
+import { scrollBehavior } from '../utils/motion'
 
 const auth = useAuthStore()
 // SSR 守卫脚本会在没有 router 的独立上下文里直接挂载本组件；
@@ -250,7 +251,22 @@ function backToLibrary() {
 
 /** 游客的登录入口：沿用 `/chat?login=1` 拉起登录框的既有路径。 */
 function goLogin() {
-  if (router) router.push({ name: 'chat', query: { login: '1' } })
+  if (router) {
+    router.push({ name: 'chat', query: { login: '1', redirect: route.fullPath } })
+  }
+}
+
+/**
+ * 切展区是页面级动作，回到页首；图谱聚焦只改查询串，必须保持视口
+ * （见 `router/index.js` 的 `scrollBehavior`）。
+ */
+function scrollToPageTop() {
+  if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: scrollBehavior() })
+}
+
+function switchTab(name) {
+  openTab(name)
+  scrollToPageTop()
 }
 
 // 详情与图谱联动
@@ -265,7 +281,9 @@ function goLogin() {
  */
 async function focusInGraph(nameOrId) {
   detailItemId.value = null
+  const changedTab = tab.value !== 'graph'
   syncTab('graph', { dropItem: true })
+  if (changedTab) scrollToPageTop()
   clearGraphScopeFilters()
   await focusSubject(nodeName(nameOrId))
 }
@@ -273,7 +291,9 @@ async function focusInGraph(nameOrId) {
 /** 从条目详情的关键词跳到图谱；必须先关抽展，它盖住了整个页面。 */
 async function focusKeywordFromDetail(keyword) {
   detailItemId.value = null
+  const changedTab = tab.value !== 'graph'
   syncTab('graph', { dropItem: true })
+  if (changedTab) scrollToPageTop()
   clearGraphScopeFilters()
   await focusKeyword(keyword)
 }
@@ -290,13 +310,29 @@ async function focusKeywordFromGraph(keyword) {
   await focusKeyword(keyword)
 }
 
+/** 手输实体/关键词后回车：走与 chip 相同的聚焦路径，保证 URL 可分享、可回退。 */
+async function focusFromGraphInputs() {
+  const subject = subjectFilter.value.trim()
+  if (subject) {
+    await focusSubject(subject)
+    return
+  }
+  const keyword = keywordFilter.value.trim()
+  if (keyword) {
+    await focusKeyword(keyword)
+    return
+  }
+  await loadGraph()
+}
+
 /** 图谱里点「查看完整档案」：学人进独立档案页，其他条目回到详情抽展。 */
 async function openDetailByName(nodeId) {
   const name = nodeName(nodeId)
   if (!name) return
   try {
     // 不限定 collection_type：人物节点可能来自任何特藏类别，先按名称取回再筛。
-    const data = await api.searchItems({ q: name, page: 1, size: 20 })
+    // 高频人名（如陈嘉庚）的精确档案可能排在 20 条之后，取满一页再匹配。
+    const data = await api.searchItems({ q: name, page: 1, size: 100 })
     const matches = (data.items || []).filter((it) => it.creator === name || it.title === name)
     const hit = matches.find((it) => it.is_scholar)
     if (hit) {
@@ -347,9 +383,9 @@ onMounted(async () => {
         <p class="hero-subtitle">文化特藏室 · 数字人文数据库</p>
         <p class="sub">收录闽南地方文献、红树学人档案与语言文化资料</p>
         <div class="hero-actions">
-          <button class="hero-btn primary" type="button" @click="openTab('items')">浏览特藏</button>
-          <button class="hero-btn" type="button" @click="openTab('graph')">知识图谱</button>
-          <button class="hero-btn" type="button" @click="openTab('curation')">线上策展</button>
+          <button class="hero-btn primary" type="button" @click="switchTab('items')">浏览特藏</button>
+          <button class="hero-btn" type="button" @click="switchTab('graph')">知识图谱</button>
+          <button class="hero-btn" type="button" @click="switchTab('curation')">线上策展</button>
           <button class="hero-btn" type="button" @click="backToLibrary">返回图书馆</button>
           <!-- 独立展厅不套应用侧栏，游客看完特藏没有登录入口；登录框在 /chat 上由
                `?login=1` 拉起，这里沿用同一条路径而不是再造一个登录界面。 -->
@@ -409,7 +445,7 @@ onMounted(async () => {
         type="button"
         :aria-pressed="tab === 'items'"
         :class="{ active: tab === 'items' }"
-        @click="openTab('items')"
+        @click="switchTab('items')"
       >
         <span>特藏展厅</span>
       </button>
@@ -418,7 +454,7 @@ onMounted(async () => {
         type="button"
         :aria-pressed="tab === 'manage'"
         :class="{ active: tab === 'manage' }"
-        @click="openTab('manage')"
+        @click="switchTab('manage')"
       >
         <span>档案管理</span>
       </button>
@@ -426,7 +462,7 @@ onMounted(async () => {
         type="button"
         :aria-pressed="tab === 'graph'"
         :class="{ active: tab === 'graph' }"
-        @click="openTab('graph')"
+        @click="switchTab('graph')"
       >
         <span>知识图谱</span>
       </button>
@@ -434,7 +470,7 @@ onMounted(async () => {
         type="button"
         :aria-pressed="tab === 'curation'"
         :class="{ active: tab === 'curation' }"
-        @click="openTab('curation')"
+        @click="switchTab('curation')"
       >
         <span>线上策展</span>
       </button>
@@ -822,7 +858,7 @@ onMounted(async () => {
           aria-label="按关键词聚焦"
           placeholder="按关键词聚焦"
           @input="onKeywordInput"
-          @keyup.enter="loadGraph"
+          @keyup.enter="focusFromGraphInputs"
         />
         <datalist id="graph-keywords">
           <option v-for="kw in keywordOptions" :key="kw.name" :value="kw.name">{{ kw.count }}</option>
@@ -834,7 +870,7 @@ onMounted(async () => {
           aria-label="按实体聚焦"
           placeholder="按实体聚焦"
           @input="onSubjectInput"
-          @keyup.enter="loadGraph"
+          @keyup.enter="focusFromGraphInputs"
         />
         <datalist id="graph-entities">
           <option v-for="entity in entitySuggestions" :key="entity.name" :value="entity.name">
@@ -856,7 +892,7 @@ onMounted(async () => {
         在哪些资料里出现、关联了哪些关键词与类别」—— 这是跨资料关联的落点，
         不是画布上的装饰。
       -->
-      <div v-if="graphFocus" class="graph-focus">
+      <div v-if="graphFocus" :key="graphFocus.node_id || graphFocus.resolved" class="graph-focus">
         <div class="focus-head">
           <span class="focus-kind">{{ graphFocus.type === 'keyword' ? '关键词' : '实体' }}</span>
           <strong>{{
@@ -866,7 +902,10 @@ onMounted(async () => {
             已解析为最接近的实体：{{ graphFocus.requested }}
           </span>
           <span class="muted small">
-            {{ graphFocus.item_count }} 条资料 · {{ graphFocus.triple_count }} 条关系
+            {{ graphFocus.item_count }} 条资料 ·
+            {{ graphFocus.edge_count ?? graphFocus.triple_count }} 条关系<template v-if="graphFocus.truncated"
+              >（已达上限）</template
+            >
           </span>
           <button class="btn btn-secondary btn-sm" @click="clearSubject">取消聚焦</button>
         </div>
@@ -880,9 +919,10 @@ onMounted(async () => {
             v-for="kw in graphFocus.keywords.slice(0, 12)"
             :key="kw.name"
             class="entry-chip"
+            :title="`命中资料中有 ${kw.count} 篇包含该关键词`"
             @click="focusKeyword(kw.name)"
           >
-            {{ kw.name }}<em>{{ kw.count }}</em>
+            {{ kw.name }}<em>{{ kw.count }} 篇</em>
           </button>
         </div>
         <div v-if="graphFocus.categories.length" class="focus-row">
@@ -934,9 +974,10 @@ onMounted(async () => {
             :key="subject.name"
             class="entry-chip"
             :class="{ active: subjectFilter === subject.name }"
+            :title="`${subject.count} 条关系`"
             @click="focusSubject(subject.name)"
           >
-            {{ subject.name }}<em>{{ subject.count }}</em>
+            {{ subject.name }}<em>{{ subject.count }} 条</em>
           </button>
           <button v-if="subjectFilter" class="btn btn-secondary btn-sm" @click="clearSubject">
             取消聚焦
@@ -950,9 +991,10 @@ onMounted(async () => {
             :key="kw.name"
             class="entry-chip"
             :class="{ active: keywordFilter === kw.name }"
+            :title="`${kw.count} 篇资料使用该关键词；对应已有实体时显示该实体的完整关系`"
             @click="focusKeyword(kw.name)"
           >
-            #{{ kw.name }}<em>{{ kw.count }}</em>
+            #{{ kw.name }}<em>{{ kw.count }} 篇</em>
           </button>
         </div>
 
@@ -966,6 +1008,7 @@ onMounted(async () => {
             :edges="graph.edges"
             :focus-node-id="focusNodeId"
             :pin-node-id="graphFocus?.type === 'keyword' ? graphFocus.node_id : ''"
+            :truncated="graph.truncated"
             @select-node="openDetailByName"
             @focus-entity="focusEntityFromGraph"
             @focus-keyword="focusKeywordFromGraph"
@@ -1464,9 +1507,11 @@ select {
   margin-right: 2px;
 }
 
-/* 重新查询时旧画布滞留的降透明 + 角标反馈；pointer-events 防止点到过期节点 */
+/* 重新查询时旧画布滞留的降透明 + 角标反馈；pointer-events 防止点到过期节点。
+   透明度过渡让聚焦切换是淡入淡出，而不是旧图突然消失、新图突然出现。 */
 .graph-wrap {
   position: relative;
+  transition: opacity 0.18s ease;
 }
 
 .graph-wrap.refreshing {
@@ -1474,10 +1519,27 @@ select {
   pointer-events: none;
 }
 
+/* 聚焦摘要在原地淡入；页面视口不动，反馈来自内容本身。 */
+.graph-focus {
+  animation: dh-focus-in 0.18s ease-out;
+}
+
+@keyframes dh-focus-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .graph-loading-tag {
   position: absolute;
   top: 10px;
-  left: 10px;
+  right: 10px;
   z-index: 5;
   padding: 4px 12px;
   border-radius: var(--dh-radius);

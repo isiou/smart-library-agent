@@ -1,9 +1,5 @@
-"""Tier 1 扩展功能的离线测试。
-
-覆盖：全生命周期阶段推导（T1.3）、虚拟馆员人格（T1.4）、兴趣图谱与社群匹配（T1.2）、
-阅读推广的提示词与解析（T1.1，不调用真实 LLM）。
-
-这些都是纯函数测试：不触网、不调模型、不写库，因此可以随测试套件离线运行。
+"""
+Tier 1 扩展功能的纯函数离线测试，不触网、不调模型、不写库
 """
 
 from collections import Counter
@@ -72,7 +68,9 @@ class TestLifecycleInference:
         assert infer_stage(grade, "student", now=self.NOW).key == expected
 
     def test_role_wins_over_grade(self):
-        """教师即使填了年级也应按身份判定。"""
+        """
+        教师即使填了年级也应按身份判定
+        """
         assert infer_stage("2024", "teacher", now=self.NOW).key == FACULTY
         assert infer_stage(None, "teacher", now=self.NOW).key == FACULTY
 
@@ -81,7 +79,9 @@ class TestLifecycleInference:
         assert infer_stage(grade, "student", now=self.NOW).key == UNKNOWN
 
     def test_implausible_year_falls_back(self):
-        """1980 不是入学年份，不应被当成入学 46 年。"""
+        """
+        1980 不是入学年份，不应被当成入学 46 年
+        """
         assert infer_stage("1980", "student", now=self.NOW).key == UNKNOWN
         assert infer_stage("2099", "student", now=self.NOW).key == UNKNOWN
 
@@ -121,7 +121,9 @@ class TestLifecycleInference:
 
 class TestPersona:
     def test_default_is_stable(self):
-        """默认人格必须存在，否则 agent 构建会退回未知 key。"""
+        """
+        默认人格必须存在，否则 agent 构建会退回未知 key
+        """
         assert DEFAULT_PERSONA in PERSONAS
 
     def test_unknown_key_falls_back_to_default(self):
@@ -133,7 +135,9 @@ class TestPersona:
         assert get_persona("XIAOJIA").key == "xiaojia"
 
     def test_personas_are_complete(self):
-        """每个馆员都必须有形象、场景与多模态声明——赛题明确要求这三项。"""
+        """
+        每个馆员都必须有形象、场景与多模态声明——赛题明确要求这三项
+        """
         for persona in PERSONAS.values():
             assert persona.name
             assert persona.scenarios, f"{persona.key} missing service scenarios"
@@ -142,7 +146,9 @@ class TestPersona:
             assert persona.greeting
 
     def test_block_keeps_fact_rules_subordinate(self):
-        """人格只应影响语气，不能放松事实性要求。"""
+        """
+        人格只应影响语气，不能放松事实性要求
+        """
         block = build_persona_block(get_persona("jiashu"))
         assert "不改变任何事实性要求" in block
         assert "必须来自工具结果" in block
@@ -178,7 +184,9 @@ class TestSimilarity:
         assert igs.cosine([1.0, 0.0], [-1.0, 0.0]) == pytest.approx(-1.0)
 
     def test_cosine_degenerate_inputs(self):
-        """零向量与长度不一致必须返回 0.0，不能抛异常或返回 NaN。"""
+        """
+        零向量与长度不一致必须返回 0.0，不能抛异常或返回 NaN
+        """
         assert igs.cosine([], [1.0]) == 0.0
         assert igs.cosine([0.0, 0.0], [1.0, 1.0]) == 0.0
         assert igs.cosine([1.0], [1.0, 2.0]) == 0.0
@@ -191,7 +199,7 @@ class TestSimilarity:
     def test_similarity_uses_vectors_when_present(self):
         a = _profile(1, vector=[1.0, 0.0], tags=["科幻"])
         b = _profile(2, vector=[1.0, 0.0], tags=["完全不同的词"])
-        # 向量优先：向量完全相同就是 1.0，哪怕没有一个共同标签。
+        # 向量优先：向量完全相同就是 1.0，哪怕没有一个共同标签
         assert igs.similarity(a, b) == pytest.approx(1.0)
 
     def test_similarity_falls_back_without_vectors(self):
@@ -220,7 +228,9 @@ class TestPeerMatching:
         assert igs.match_peers(me, [me, other]) == []
 
     def test_profile_without_interests_gets_no_matches(self):
-        """空画像的向量来自空文本，不能据此给出高相似度推荐。"""
+        """
+        空画像的向量来自空文本，不能据此给出高相似度推荐
+        """
         me = _profile(1, tags=[], vector=[1.0, 0.0])
         other = _profile(2, tags=["科幻"], vector=[1.0, 0.0])
         assert igs.match_peers(me, [other]) == []
@@ -228,7 +238,9 @@ class TestPeerMatching:
 
 class TestCommunities:
     def test_singleton_theme_is_not_a_community(self):
-        """只有一个读者的兴趣不构成社群。"""
+        """
+        只有一个读者的兴趣不构成社群
+        """
         profiles = [_profile(1, tags=["冷门主题"]), _profile(2, tags=["另一个"])]
         assert igs.build_communities(profiles) == []
 
@@ -272,7 +284,7 @@ class TestGraph:
         kinds = {n["kind"] for n in graph["nodes"]}
         assert kinds == {"reader", "theme"}
         assert any(e["kind"] == "interest" for e in graph["edges"])
-        # 向量完全相同（余弦 1.0）必须产出一条同好边。
+        # 向量完全相同（余弦 1.0）必须产出一条同好边
         assert any(e["kind"] == "peer" for e in graph["edges"])
         assert graph["communities"]
 
@@ -287,11 +299,10 @@ class TestGraph:
         assert readers[0]["community"] == "科幻"
 
     def test_interest_edges_only_reference_rendered_themes(self):
-        """主题节点只画前 N 个，兴趣边也必须只指向这些节点。
-
-        回归绊线：旧实现给全部主题都加边，而节点只保留前 24 个，
-        其余边全都指向不存在的节点，前端静默丢弃 —— 图看着正常，实际少了关系。
         """
+        主题节点只保留前 N 个时，兴趣边也必须只指向这些节点
+        """
+        # 回归绊线：旧实现给全部主题都加边，而节点只保留前 24 个，其余边指向不存在的节点被前端静默丢弃
         total = igs.MAX_THEME_NODES + 6
         profiles = [_profile(i, tags=[f"主题{i}"]) for i in range(1, total + 1)]
         graph = igs.build_graph(profiles, [])
@@ -302,7 +313,9 @@ class TestGraph:
         assert all(e["target"] in theme_ids for e in interest)
 
     def test_peer_edges_respect_degree_cap(self):
-        """同好边必须限流：读者两两相似时不能退化成完全图。"""
+        """
+        同好边必须限流：读者两两相似时不能退化成完全图
+        """
         profiles = [_profile(i, tags=["共同兴趣"], vector=[1.0, 0.0]) for i in range(1, 9)]
         graph = igs.build_graph(profiles, [])
         peer = [e for e in graph["edges"] if e["kind"] == "peer"]
@@ -393,7 +406,9 @@ class TestPromotionPrompts:
         assert set(KINDS) == set(PROMPTS), "every kind needs a prompt"
 
     def test_prompts_forbid_fabrication(self):
-        """提示词必须明确禁止编造书目信息——这是区别于"直接问大模型"的地方。"""
+        """
+        阅读推广提示词必须明确禁止编造书目信息
+        """
         from app.prompts.promotion_prompt import SYSTEM
 
         assert "不要编造" in SYSTEM or "不得编造" in SYSTEM
@@ -430,7 +445,9 @@ class TestPromotionPrompts:
 
 class TestPromotionToolResponse:
     def test_returns_generated_content_to_the_model(self):
-        """没有阅读推广历史页面，正文必须由工具返回，否则用户看不到。"""
+        """
+        没有阅读推广历史页面，正文必须由工具返回，否则用户看不到
+        """
         from app.services.promotion_service import PromotionResult
         from app.tools.reading_promotion import format_promotion_result
 
@@ -447,7 +464,7 @@ class TestPromotionToolResponse:
         assert "编号 7" in output
 
 
-# 微信非文章内容检测（附带修复）
+# 微信非文章内容检测
 
 
 class TestNonArticleDetection:
@@ -478,7 +495,9 @@ class TestNonArticleDetection:
         assert DocumentService.looks_like_non_article(article) is None
 
     def test_marker_far_into_text_is_ignored(self):
-        """特征词只在前 2000 字内判定，避免正文里偶然提到"环境异常"被误杀。"""
+        """
+        特征词只在前 2000 字内判定，避免正文偶然提到环境异常被误杀
+        """
         from app.services.document_service import DocumentService
 
         article = "正常的图书馆公告正文。" * 200 + "环境异常"

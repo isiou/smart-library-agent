@@ -1,4 +1,6 @@
-"""反馈书名匹配的测试，以及工具注册表与提示词、前端的防漂移守卫。"""
+"""
+反馈书名匹配，以及工具注册表、提示词与前端的防漂移守卫
+"""
 
 import re
 from pathlib import Path
@@ -55,10 +57,8 @@ class TestNormalizeRecommendedBooks:
 
 class TestToolRegistry:
     def test_registers_the_expected_tool_set(self):
-        """守住注册表、提示词、前端三份清单的一致性。
-
-        工具新增/删除/改名时，系统提示词的工具清单与前端 `toolMeta.js` 的
-        `TOOL_META` 必须一起改；这个集合一变，此处即失败。
+        """
+        注册表、提示词与前端三份工具清单必须保持一致
         """
         from app.tools.registry import ToolRegistry
 
@@ -71,7 +71,7 @@ class TestToolRegistry:
             "get_book_detail",
             "get_book_location",
             "recommend_books",
-            "get_popular_books",
+            "get_book_highlights",
             "search_knowledge_base",
             "search_books_online",
             "fetch_web_page",
@@ -80,25 +80,36 @@ class TestToolRegistry:
             # Tier 1.1 阅读推广智能体
             "generate_reading_promotion",
             # Tier 2.5 特藏数字人文
-            "special_collection_search",
+            "search_special_collections",
             # Tier 2.7 馆藏管理智能体
-            "collection_insights",
+            "get_collection_insights",
             # 空间维度（大赛四大维度之一）
-            "space_utilization",
+            "get_space_utilization",
             # 活动中心
             "list_activities",
             # 阅读活动档案
             "list_reading_activities",
             # 官网最新消息
             "search_latest_news",
+            "get_latest_news_detail",
+            # 读者账户、画像与学习社群
+            "get_my_borrowing",
+            "get_my_reading_profile",
+            "find_reading_peers",
+            "list_reading_communities",
+            # 活动与特藏详情
+            "get_activity_detail",
+            "get_special_collection_detail",
+            "get_scholar_profile",
+            "list_special_exhibitions",
+            "get_special_exhibition_detail",
         }
 
     def test_frontend_tool_meta_covers_every_tool(self):
-        """`TOOL_META` 的 key 必须与注册表完全一致。
-
-        原先这里只断言了后端集合，前端漏配一个工具时测试仍全绿，过程时间线
-        会静默退化成「查询相关资料」。
         """
+        `TOOL_META` 的键必须与注册表完全一致
+        """
+        # 回归绊线：原先只断言后端集合，前端漏配一个工具时测试仍全部通过，过程时间线会静默退化成“查询相关资料”
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()
@@ -109,7 +120,9 @@ class TestToolRegistry:
         assert keys == names
 
     def test_every_registered_tool_is_documented_in_the_prompt(self):
-        """模型从没被告知存在的工具，就永远不会被调用。"""
+        """
+        模型从没被告知存在的工具，就永远不会被调用
+        """
         from app.prompts.chat_prompt import TOOL_GUIDANCE
         from app.tools.registry import ToolRegistry
 
@@ -118,7 +131,9 @@ class TestToolRegistry:
         assert not undocumented, f"tools missing from TOOL_GUIDANCE: {undocumented}"
 
     def test_every_registered_tool_appears_in_the_quick_reference(self, quick_reference_section):
-        """模型按「场景 → 工具速查」表选工具，只写进正文别处不算数。"""
+        """
+        模型按“场景 → 工具速查”表选工具，只写进正文别处不算数
+        """
         from app.prompts.chat_prompt import TOOL_GUIDANCE
         from app.tools.registry import ToolRegistry
 
@@ -127,13 +142,19 @@ class TestToolRegistry:
         missing = [t.name for t in ToolRegistry.get_all() if t.name not in section]
         assert not missing, f"tools missing from the quick-reference table: {missing}"
 
-    def test_broad_activity_queries_use_both_sources(self, quick_reference_section):
-        """“最近有什么活动”要同时覆盖活动中心与官网消息，不能被单工具路由吞掉。"""
+    def test_broad_activity_queries_use_all_sources_and_current_time(self, quick_reference_section):
+        """
+        “最近有什么活动”要同时覆盖活动中心、官网消息与阅读活动档案，并先取当前时间
+        """
         from app.prompts.chat_prompt import TOOL_GUIDANCE
 
         section = quick_reference_section(TOOL_GUIDANCE)
-        assert "list_activities + search_latest_news" in section
-        assert "近期活动与消息的合并检索" in TOOL_GUIDANCE
+        assert "`get_current_datetime`" in section
+        assert "`list_activities`" in section
+        assert "`search_latest_news`" in section
+        assert "`list_reading_activities`" in section
+        assert "三路检索" in TOOL_GUIDANCE
+        assert "两组" in TOOL_GUIDANCE
 
     def test_initialize_defaults_is_idempotent(self):
         from app.tools.registry import ToolRegistry
@@ -151,7 +172,9 @@ class TestToolRegistry:
             assert tool.description.strip(), f"{tool.name} has no description"
 
     def test_merged_rag_tool_accepts_scope(self):
-        """`query_regulations` 已被并入 `search_knowledge_base`，靠 `scope` 参数区分范围。"""
+        """
+        `query_regulations` 已被并入 `search_knowledge_base`，靠 `scope` 参数区分范围
+        """
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()

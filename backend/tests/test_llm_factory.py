@@ -1,7 +1,5 @@
-"""对话模型工厂的测试：Provider 选择与配置错误。
-
-不调用任何 API —— 只断言最终构建出哪个客户端类，以及缺密钥时大声失败，
-而不是静默退回到本地模型。
+"""
+对话模型工厂的 Provider 选择与配置错误，缺密钥时必须大声失败
 """
 
 import pytest
@@ -11,7 +9,9 @@ import app.services.llm_factory as factory
 
 @pytest.fixture(autouse=True)
 def _reset_singleton(monkeypatch):
-    """把模块级的 `LLMService` 单例复位，避免状态串到下一个用例。"""
+    """
+    把模块级的 `LLMService` 单例复位，避免状态串到下一个用例
+    """
     monkeypatch.setattr(factory.LLMService, "_instance", None)
 
 
@@ -36,7 +36,7 @@ class TestDeepSeekConfig:
             factory.build_chat_model()
         message = str(exc.value)
         assert "DEEPSEEK_API_KEY" in message
-        # 报错里要告诉用户怎么继续离线工作。
+        # 报错里要告诉用户怎么继续离线工作
         assert "LLM_PROVIDER=ollama" in message
 
     def test_thinking_flag_is_sent_via_extra_body(self, monkeypatch):

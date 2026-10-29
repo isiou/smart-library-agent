@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import * as api from '../../api/specialCollection'
 import { extractErrorMessage } from '../../api/client'
 import AppIcon from '../common/AppIcon.vue'
+import ConfirmDialog from '../common/ConfirmDialog.vue'
 import ModalShell from '../common/ModalShell.vue'
 import { safeExternalUrl } from '../../utils/url'
 
@@ -45,6 +46,8 @@ const form = reactive({
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
+const initialSnapshot = ref('')
+const showDiscardConfirm = ref(false)
 const stopQuery = ref('')
 const stopResults = ref([])
 const stopSearching = ref(false)
@@ -84,6 +87,28 @@ function normalizeSources(sources) {
   }))
 }
 
+const hasUnsavedChanges = computed(
+  () => Boolean(initialSnapshot.value) && JSON.stringify(form) !== initialSnapshot.value,
+)
+
+function snapshotForm() {
+  return JSON.stringify(form)
+}
+
+function requestClose() {
+  if (saving.value) return
+  if (hasUnsavedChanges.value) {
+    showDiscardConfirm.value = true
+    return
+  }
+  emit('close')
+}
+
+function discardAndClose() {
+  showDiscardConfirm.value = false
+  emit('close')
+}
+
 function fillForm(data) {
   form.title = data.title || ''
   form.subtitle = data.subtitle || ''
@@ -96,6 +121,7 @@ function fillForm(data) {
   form.sections = normalizeSections(data.sections)
   form.stops = normalizeStops(data.stops)
   form.sources = normalizeSources(data.sources)
+  initialSnapshot.value = snapshotForm()
 }
 
 async function load() {
@@ -265,6 +291,7 @@ async function save() {
         kind: source.kind,
       })),
     })
+    initialSnapshot.value = snapshotForm()
     emit('saved')
     emit('close')
   } catch (e) {
@@ -282,7 +309,7 @@ async function save() {
     title="编辑展览"
     max-width="980px"
     panel-class="dh-modal"
-    @close="emit('close')"
+    @close="requestClose"
   >
     <p v-if="loading" class="muted">正在载入展览…</p>
     <div v-else class="editor">
@@ -456,12 +483,20 @@ async function save() {
     </div>
 
     <template #footer>
-      <button class="btn btn-secondary" type="button" :disabled="saving" @click="emit('close')">取消</button>
+      <button class="btn btn-secondary" type="button" :disabled="saving" @click="requestClose">取消</button>
       <button class="btn btn-primary" type="button" :disabled="saving || loading" @click="save">
         {{ saving ? '保存中…' : '保存修改' }}
       </button>
     </template>
   </ModalShell>
+
+  <ConfirmDialog
+    :show="showDiscardConfirm"
+    title="放弃未保存修改"
+    message="章节、展项或叙事还有未保存的修改，关闭后这些内容会丢失。确定放弃吗？"
+    @confirm="discardAndClose"
+    @cancel="showDiscardConfirm = false"
+  />
 </template>
 
 <style scoped>

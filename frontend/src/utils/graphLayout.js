@@ -25,13 +25,18 @@ export function nodeSizeOf(degree) {
   return 26 + Math.sqrt(degree || 0) * 4
 }
 
+/** 常驻节点标签的最大宽度。长机构名会换行，不会横向铺满整个圆环。 */
+export const LABEL_MAX_WIDTH = 110
+
 /**
  * 环形排布（圆环 / 同心圆外环）上相邻「带标签节点」所需的最小弦长。
- * 标签画在节点正下方、最宽 190px（`labelMaxWidth`）：弦长不足时，相邻节点的
+ * 标签画在节点正下方、最宽 `LABEL_MAX_WIDTH`：弦长不足时，相邻节点的
  * 标签与节点会互相压住 —— 这正是关键词聚焦视图里「地名压节点」的来源。
+ * 140px 是标签宽度加上底衬与间距后的保守值；旧的 280px 把 18 个邻居的
+ * 圆环撑到半径 760px，fit 后标签只剩约 6px。长标签会换行，而不是把圆环撑大。
  */
 export function minRingChord(nodeCount) {
-  return 280 / (2 * Math.sin(Math.PI / Math.max(nodeCount, 3)))
+  return 140 / (2 * Math.sin(Math.PI / Math.max(nodeCount, 3)))
 }
 
 /** 常驻标签字号；G6 的 canvas 会随视口缩放，fit 后实际约 11–12px。 */
@@ -97,7 +102,9 @@ export function pickGraphLayout(nodeCount, hasFocus, options = {}) {
       const largestLevel = Math.max(...levels.map((level) => level.length))
       const minRing = minRingChord(largestLevel)
       if (natural > 0) {
-        scale = Math.min(6, Math.max(1, target / natural, minRing / natural))
+        // 上限不能太高：concentric 用 layout nodeSize 反推环半径，乘 6 会把
+        // 18 个邻居撑到半径 800px，fit 后标签只剩 6px。2.6 倍足以拉开弦长。
+        scale = Math.min(2.6, Math.max(1, target / natural, minRing / natural))
       }
     }
     return {
@@ -193,7 +200,7 @@ export function createNodeOptions(theme) {
         labelBackgroundOpacity: 0.9,
         labelBackgroundPadding: [2, 4, 2, 4],
         labelBackgroundRadius: 2,
-        labelMaxWidth: 190,
+        labelMaxWidth: LABEL_MAX_WIDTH,
         labelWordWrap: true,
         labelLineHeight: 14,
       }
@@ -230,20 +237,46 @@ export function createNodeOptions(theme) {
   }
 }
 
-/** 边样式。箭头表示三元组方向；平行边由 `process-parallel-edges` 分开。 */
+/**
+ * 边样式。箭头表示三元组方向；平行边由 `process-parallel-edges` 分开。
+ *
+ * 聚焦自我网络与小图会在边中点显示关系名 —— 只有箭头和灰线时，读者看不出
+ * 「这 17 个节点分别和中心是什么关系」。大图不给常驻边标签，悬停/选中时才出现。
+ */
 export function createEdgeOptions(theme) {
   return {
     type: 'quadratic',
-    style: {
-      stroke: theme.muted,
-      lineWidth: 1.1,
-      opacity: 0.34,
-      endArrow: true,
-      endArrowSize: 6,
-      endArrowFill: theme.muted,
-      endArrowStroke: theme.muted,
-      increasedLineWidthForHitTesting: 12,
-      cursor: 'pointer',
+    style: (datum) => {
+      const data = datum?.data || {}
+      const emphasized = Boolean(data.emphasis)
+      const labelled = Boolean(data.showLabel)
+      return {
+        stroke: theme.muted,
+        lineWidth: emphasized ? 1.7 : labelled ? 1.4 : 1.1,
+        // 有边标签的图需要连线和文字都更实；大图仍保持轻，避免遮住节点。
+        opacity: emphasized ? 0.62 : labelled ? 0.5 : 0.34,
+        endArrow: true,
+        endArrowSize: emphasized ? 7 : 6,
+        endArrowFill: theme.muted,
+        endArrowStroke: theme.muted,
+        increasedLineWidthForHitTesting: 12,
+        cursor: 'pointer',
+        labelText: labelled ? data.shortLabel || data.label : '',
+        labelFill: theme.muted,
+        labelFontSize: 12,
+        labelFontFamily: "'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+        labelBackground: true,
+        labelBackgroundFill: theme.surface,
+        labelBackgroundOpacity: 0.92,
+        labelBackgroundPadding: [1, 4, 1, 4],
+        labelBackgroundRadius: 2,
+        // 聚焦自我网络的边从中心放射，标签放到 0.78 处，弦长更大、离开中心拥挤区；
+        // 其它图居中。G6 的边标签位置支持字符串或 0–1 的比例。
+        labelPlacement: emphasized ? 0.78 : 'center',
+        // 径向边的标签若跟着连线旋转，中文要歪头读；统一保持水平。
+        labelAutoRotate: false,
+        labelMaxWidth: 120,
+      }
     },
     state: {
       active: {
@@ -252,6 +285,9 @@ export function createEdgeOptions(theme) {
         opacity: 1,
         endArrowFill: theme.accent,
         endArrowStroke: theme.accent,
+        labelText: (datum) => datum.data?.label || '',
+        labelFill: theme.accent,
+        labelFontWeight: 600,
       },
       selected: {
         stroke: theme.accent,
@@ -259,6 +295,9 @@ export function createEdgeOptions(theme) {
         opacity: 1,
         endArrowFill: theme.accent,
         endArrowStroke: theme.accent,
+        labelText: (datum) => datum.data?.label || '',
+        labelFill: theme.accent,
+        labelFontWeight: 600,
       },
     },
   }

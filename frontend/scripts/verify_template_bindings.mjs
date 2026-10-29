@@ -1,16 +1,6 @@
-/**
- * 模板绑定检查（编译期）。
- *
- * Vue 的 `<script setup>` 模板引用不存在的绑定（例如 `SOURCE_LABEL` / `dayOf` / `fmt`）时，
- * `vite build` 仍然通过；只有运行时渲染到那一行才在控制台报
- * “Property ... was accessed during render but is not defined”。如果这个分支需要端点数据，
- * SSR 守卫也走不到 —— 回归绊线：活动中心的 `SOURCE_LABEL` / `dayOf` / `fmt` 三处漏改
- * 就是这么溜过去的。
- *
- * 这里用 `@vue/compiler-sfc`（由 `vue` 依赖提供，与 vue 同版本）把每个 SFC 的模板按
- * 真实 setup 绑定编译一遍：编译结果里剩下的 `_ctx.X` 就是“模板引用了 setup 里不存在
- * 的东西”。`$slots`、`$emit` 等 Vue 实例 API 以 `$` 开头，显式放行。
- */
+// 模板绑定编译期检查，用 `@vue/compiler-sfc` 把每个 SFC 模板按真实 setup 绑定编译一遍，剩下的 `_ctx.X` 就是模板引用了 setup 里不存在的东西
+// 回归绊线：模板引用不存在的绑定如 `SOURCE_LABEL` / `dayOf` / `fmt` 时 `vite build` 仍然通过，只有运行时渲染到那一行才报警告，需要端点数据的分支连 SSR 守卫也走不到
+// `$slots`、`$emit` 等 Vue 实例 API 以 `$` 开头，显式放行
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -58,8 +48,7 @@ for (const filename of files) {
   const refs = [...new Set(template.code.match(/_ctx\.[A-Za-z_$][\w$]*/g) || [])].filter(
     (ref) => !ref.startsWith('_ctx.$'),
   )
-  // 模板里使用了未 import 的组件时，编译器生成 `_resolveComponent("X")`，
-  // 而 `_ctx` 检查抓不到它 —— 构建与 SSR 都可能继续通过，运行时才白屏。
+  // 模板使用未 import 的组件时编译器生成 `_resolveComponent("X")`，`_ctx` 检查抓不到它，构建与 SSR 都可能继续通过而运行时才白屏
   const builtInComponents = new Set([
     'RouterLink',
     'RouterView',

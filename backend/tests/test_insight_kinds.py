@@ -1,15 +1,5 @@
-"""馆藏分析的 `kind` 必须传到服务层，并且真的收窄聚合查询。
-
-两条各自独立的失效方式：
-
-  1) 路由只在返回列表上过滤，服务层仍算全部类别 —— 调用方以为按类别刷新了，
-     实际别的类别被顺带重算甚至覆盖。
-  2) 服务层收了 `kinds` 但只用来筛构建与删除，聚合查询照旧全跑 ——
-     docstring 声称「不会重算」而代码在重算，45 万册馆藏上每次都付全表代价。
-
-GET 上的 `refresh=true` 传非本服务负责的 `kind` 要得到 422，而不是一份少了
-那一类的报告；不带 `refresh` 时读快照，`category_gap` 与 `borrowed_hot` 是
-开放数据导入写入的真实行，按它们过滤读取是合法用法。
+"""
+馆藏分析的 `kind` 必须一路传到服务层并真的收窄聚合查询，不能只在返回列表上过滤
 """
 
 from __future__ import annotations
@@ -21,7 +11,9 @@ from app.services import collection_insight_service as cis
 
 @pytest.fixture
 def probe_calls(monkeypatch):
-    """把三个聚合函数换成记账桩，返回被调用过的名字列表。"""
+    """
+    把三个聚合函数换成记账桩，返回被调用过的名字列表
+    """
     calls: list[str] = []
 
     async def fake_idle(session, cutoff):
@@ -61,7 +53,9 @@ async def test_run_analysis_full_pass_queries_all_three(probe_calls):
 
 
 async def test_run_analysis_ignores_kinds_it_does_not_own(probe_calls):
-    """`category_gap` 不属于本服务：传进来等价于没有可算的类别，一条查询都不发。"""
+    """
+    `category_gap` 不属于本服务：传进来等价于没有可算的类别，一条查询都不发
+    """
     from app.database.session import async_session
 
     async with async_session() as session:
@@ -96,7 +90,9 @@ def test_get_refresh_rejects_kind_not_owned(client, admin):
 
 
 def test_get_snapshot_still_reads_imported_kinds(client, admin, monkeypatch):
-    """读快照时 `kind` 不做归属校验：`category_gap` 的行是导入方写的真实结论。"""
+    """
+    读快照时 `kind` 不做归属校验：`category_gap` 的行是导入方写的真实结论
+    """
 
     async def fake_load_persisted(session):
         return []
@@ -109,10 +105,12 @@ def test_get_snapshot_still_reads_imported_kinds(client, admin, monkeypatch):
 
 
 def test_collection_tool_forwards_kind_to_service(monkeypatch):
-    """对话里的一次工具调用同样要下传 `kind`，否则一句「看看采购建议」就付三份全表代价。"""
+    """
+    对话里的一次工具调用同样要下传 `kind`，否则一句“看看采购建议”就付三份全表代价
+    """
     import asyncio
 
-    from app.tools.collection_management import collection_insights
+    from app.tools.collection_management import get_collection_insights
     from app.utils.context import current_user_id
 
     captured: dict = {}
@@ -126,7 +124,7 @@ def test_collection_tool_forwards_kind_to_service(monkeypatch):
 
     token = current_user_id.set(1)
     try:
-        asyncio.run(collection_insights.ainvoke({"kind": "purchase"}))
+        asyncio.run(get_collection_insights.ainvoke({"kind": "purchase"}))
     finally:
         current_user_id.reset(token)
 
@@ -151,7 +149,9 @@ def test_overview_returns_holding_and_circulation_counts(client, admin):
 
 
 def test_kind_definitions_cover_owned_and_open_kinds():
-    """类别元数据只能有一份：归属与展示信息都由 KIND_DEFINITIONS 派生。"""
+    """
+    类别元数据只能有一份：归属与展示信息都由 KIND_DEFINITIONS 派生
+    """
     assert set(cis.OWNED_KINDS) == {"purchase", "idle", "duplicate"}
     assert {kind.key for kind in cis.KIND_DEFINITIONS if kind.source == "open"} == {
         "category_gap",

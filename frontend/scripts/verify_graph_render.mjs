@@ -1,17 +1,7 @@
-/**
- * 图谱布局质量的回归检查（AntV G6 / @antv/layout）。
- *
- * 为什么要有它
- *
- * 布局参数错了的时候，没有任何东西会报错：页面照常渲染，只是节点叠成一团、
- * 标签一个都看不见。这里直接用 G6 使用的同一份布局配置跑无头布局，
- * 测量重叠、包围盒与按 fit 上限换算后的标签/节点像素。
- *
- * 参数从 `src/utils/graphLayout.js` 与 `graphModel.js` 导入，不在这里复制 ——
- * 复制的话，改了组件而忘了改检查，检查会继续通过，那是在测副本。
- *
- * 用法：node scripts/verify_graph_render.mjs
- */
+// 图谱布局质量的回归检查，用 G6 使用的同一份布局配置跑无头布局，测量重叠、包围盒与按 fit 上限换算后的标签与节点像素
+// 布局参数错了没有任何东西会报错，页面照常渲染只是节点叠成一团、标签一个都看不见
+// 参数从 `src/utils/graphLayout.js` 与 `graphModel.js` 导入而不在此复制，复制后改了组件忘了改检查会继续通过，那是在测副本
+// 用法：node scripts/verify_graph_render.mjs
 
 import { CircularLayout, ConcentricLayout, D3ForceLayout, RadialLayout } from '@antv/layout'
 
@@ -19,6 +9,7 @@ import { labelBudget, labelOf, pickLabelled, selectSubgraph } from '../src/utils
 import {
   GRAPH_CANVAS,
   LABEL_FONT_SIZE,
+  LABEL_MAX_WIDTH,
   MAX_FIT_ZOOM,
   nodeSizeOf,
   pickGraphLayout,
@@ -31,7 +22,7 @@ const LAYOUTS = {
   radial: RadialLayout,
 }
 
-/** 验收区间。超出即视为退化。 */
+// 验收区间，超出即视为退化
 const ACCEPT = {
   maxOverlaps: 0,
   maxLabelCollisions: 0,
@@ -51,7 +42,7 @@ function ok(message) {
   console.log(`  OK   ${message}`)
 }
 
-/** 形态模仿真实数据：少数枢纽 + 大量长尾（幂律）。 */
+// 形态模仿真实数据的幂律分布，少数枢纽加大量长尾
 function syntheticGraph(tails = 25, hubs = 5) {
   const nodes = []
   const edges = []
@@ -68,7 +59,7 @@ function syntheticGraph(tails = 25, hubs = 5) {
   return { nodes, edges }
 }
 
-/** 跑一次真实布局并测量显示质量。 */
+// 跑一次真实布局并测量显示质量
 async function run(label, graph, budget = 30, focusedId = '') {
   const sub = selectSubgraph(graph.nodes, graph.edges, { budget, focusedId })
   const nodes = sub.nodes.map((node) => ({
@@ -87,7 +78,7 @@ async function run(label, graph, budget = 30, focusedId = '') {
     focusedId,
     width: GRAPH_CANVAS.width,
     height: GRAPH_CANVAS.height,
-    // 聚焦视图的尺寸自适应需要节点尺寸与度数（与组件侧同一份推导）
+    // 聚焦视图的尺寸自适应需要节点尺寸与度数，与组件侧同一份推导
     focusNodes: nodes,
   })
   const LayoutClass = LAYOUTS[options.type]
@@ -108,10 +99,8 @@ async function run(label, graph, budget = 30, focusedId = '') {
     }
   }
 
-  // 标签碰撞检查（标签压节点、标签压标签）。
-  // 只检查圆环与同心圆：这两种排布的标签密集（聚焦/小图几乎全标），
-  // 重叠正是读者看到的问题；d3-force 大图的标签按额度收敛，另行靠
-  // `verify_graph_styles` 的标签数量约束把关。
+  // 标签碰撞检查覆盖标签压节点与标签压标签，只查圆环与同心圆，这两种排布标签密集且重叠正是读者看到的问题
+  // d3-force 大图的标签按额度收敛，改由 verify_graph_styles 的标签数量约束把关
   let labelCollisions = null
   if (options.type === 'circular' || options.type === 'concentric') {
     const labelled = pickLabelled(sub.nodes, sub.edges, {
@@ -121,15 +110,14 @@ async function run(label, graph, budget = 30, focusedId = '') {
       maxLabels: labelBudget(sub.nodes.length, { focusMode: Boolean(focusedId) }),
     })
     const sizeOfId = (id) => nodeSizeOf(sub.degrees[id] || 0)
-    // 与 G6 渲染一致：标签在节点正下方（labelPlacement bottom），宽受
-    // labelMaxWidth 限制，按字符数估算宽度并留出底衬内边距。
+    // 与 G6 渲染一致，标签在节点正下方，labelPlacement 为 bottom，宽度受 LABEL_MAX_WIDTH 限制，按字符数估算并留出底衬内边距
     const boxes = []
     for (const node of sub.nodes) {
       if (!labelled.has(node.id) && node.id !== focusedId) continue
       const point = positions.get(node.id)
       if (!point) continue
       const text = labelOf(node.id)
-      const w = Math.min(190, text.length * LABEL_FONT_SIZE) + 8
+      const w = Math.min(LABEL_MAX_WIDTH, text.length * LABEL_FONT_SIZE) + 8
       const h = LABEL_FONT_SIZE + 6
       boxes.push({
         id: node.id,
@@ -229,10 +217,23 @@ async function main() {
   const small = syntheticGraph(25, 5)
   const large = syntheticGraph(140, 12)
 
+  const chineseNeighbors = {
+    nodes: [
+      { id: 'org:厦门大学嘉庚学院' },
+      ...Array.from({ length: 17 }, (_, i) => ({
+        id: `org:${['厦门大学漳州校区', '厦门大学思明校区', '漳州招商局经济技术开发区', '厦门嘉庚教育发展有限公司', '福建漳州招商局经济技术开发区', '嘉庚精神', '陈嘉庚', '卢昌义', '黄瑞霖'][i % 9]}${i}`,
+      })),
+    ],
+    edges: Array.from({ length: 17 }, (_, i) => ({
+      source: `org:${['厦门大学漳州校区', '厦门大学思明校区', '漳州招商局经济技术开发区', '厦门嘉庚教育发展有限公司', '福建漳州招商局经济技术开发区', '嘉庚精神', '陈嘉庚', '卢昌义', '黄瑞霖'][i % 9]}${i}`,
+      target: 'org:厦门大学嘉庚学院',
+    })),
+  }
   const results = [
     await run('默认子图（30 节点）', small),
     await run('较大子图（100 节点）', large, 100),
     await run('聚焦单个枢纽', small, 30, 'person:hub-0'),
+    await run('聚焦：18 个中文邻居', chineseNeighbors, 30, 'org:厦门大学嘉庚学院'),
     await run('节点很少（4 个）', syntheticGraph(3, 1), 30),
   ]
 

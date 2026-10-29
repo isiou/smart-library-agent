@@ -1,11 +1,7 @@
-"""AI 解读端点也要限流，而且必须与对话分桶。
-
-`POST /analysis/reader` 与 `POST /analysis/space` 每次都可能真的调用模型并按成功请求
-计费。此前只有 `/chat/messages` 有限流，于是任何登录账号都能把生成按钮当成脚本目标：
-一次 3–10 秒、一次一发地烧额度，而限流器对此一无所知。
-
-分桶的理由不是洁癖：共用一个桶会让「聊得多的人点不动生成按钮」这种耦合凭空出现。
 """
+AI 解读端点必须限流，且与对话、管理端分别分桶
+"""
+# 回归绊线：此前只有 `/chat/messages` 有限流，任何登录账号都能把生成按钮当成脚本目标，一次 3–10 秒地真实计费
 
 from __future__ import annotations
 
@@ -26,7 +22,9 @@ def _reset_buckets():
 
 
 class _Req:
-    """够用的 Request 替身：限流只读 `client` 与 `headers`。"""
+    """
+    限流测试用的 Request 替身，只暴露 `client` 与 `headers`
+    """
 
     def __init__(self):
         self.client = types.SimpleNamespace(host="203.0.113.9")
@@ -93,7 +91,9 @@ def test_analysis_endpoint_is_rate_limited(client, student, monkeypatch):
 
 
 def test_admin_ai_bucket_is_independent_and_enforced():
-    """管理端付费操作有独立配额桶，且与对话/分析互不挤占。"""
+    """
+    管理端付费操作有独立配额桶，且与对话/分析互不挤占
+    """
     req = _Req()
 
     for _ in range(rate_limit.ADMIN_AI_LIMIT[1]):

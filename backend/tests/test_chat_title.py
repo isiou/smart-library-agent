@@ -1,14 +1,5 @@
-"""会话标题生成。
-
-守两件事：
-
-1) 模型输出必须整理成可直接入库的标题。 模型经常带上书名号、引号、
-   `标题：` 前缀或结尾句号；这些直接入库会让侧栏里出现《《…》》或「标题：…」。
-2) 失败必须有退路。 标题是装饰性信息，模型不可用时退回「首句前 50 字」，
-   侧栏里绝不会出现一条没有标题的会话。
-
-`generate_session_title` 只在这里验证「空输入直接返回空、不调用模型」——
-真实调用模型属于集成验证，不该混进离线单元测试。
+"""
+会话标题的输出清理与失败退路，空输入不调用模型
 """
 
 from __future__ import annotations
@@ -35,7 +26,9 @@ class TestCleanTitle:
 
     @pytest.mark.parametrize("raw", ["", "   ", "\n", "标题：", "《》"])
     def test_empty_after_cleaning(self, raw):
-        """清理后没有可用内容时返回空串，由调用方决定退路。"""
+        """
+        清理后没有可用内容时返回空串，由调用方决定退路
+        """
         assert title_service.clean_title(raw) == ""
 
     def test_truncates_to_the_limit(self):
@@ -62,14 +55,18 @@ class TestFallbackTitle:
 
 class TestGenerateSessionTitle:
     async def test_empty_message_does_not_call_the_model(self):
-        """空输入直接返回空串 —— 不能为一条空消息去付一次模型调用。"""
+        """
+        空输入直接返回空串，不为空消息调用模型
+        """
         assert await title_service.generate_session_title("   ") == ""
         assert await title_service.generate_session_title("") == ""
 
 
 class TestSessionTimestamps:
     def test_session_times_are_beijing_aware(self, client, login_headers):
-        """SSE 之外的时间也要带 +08:00；前端固定按北京时间分组。"""
+        """
+        SSE 之外的时间也要带 +08:00；前端固定按北京时间分组
+        """
         headers = login_headers(client, "admin")
         resp = client.post("/api/v1/chat/sessions", json={"title": "时区测试"}, headers=headers)
         assert resp.status_code == 201, resp.text

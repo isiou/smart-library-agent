@@ -20,6 +20,7 @@ import BaseModal from '../components/common/BaseModal.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import { KNOWLEDGE_CATEGORIES, KNOWLEDGE_CATEGORY_OPTIONS, KNOWLEDGE_SOURCES } from '../utils/knowledgeMeta'
 import { formatDate, formatNumber } from '../utils/format'
+import { isImeEnter } from '../utils/keyboard'
 import { safeExternalUrl } from '../utils/url'
 
 const store = useKnowledgeStore()
@@ -226,6 +227,12 @@ function onFilterChange() {
   page.value = 1
   clearSelection()
   loadEntries()
+}
+
+function onSearchEnter(event) {
+  // 中文输入法选字时的 Enter 只上屏，不触发搜索。
+  if (isImeEnter(event)) return
+  onFilterChange()
 }
 
 /** Naive 分页条回调：换页 / 改每页条数都回第一页语义由调用方定，这里保持选中清空。 */
@@ -552,7 +559,7 @@ function entryFailed(entry) {
           type="search"
           aria-label="搜索标题或内容"
           placeholder="搜索标题或内容"
-          @keydown.enter="onFilterChange"
+          @keydown.enter="onSearchEnter"
         />
       </label>
       <select v-model="categoryFilter" class="toolbar-select" aria-label="分类筛选" @change="onFilterChange">

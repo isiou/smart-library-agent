@@ -1,4 +1,6 @@
-"""冷导入守卫：app.main 不应在模块导入阶段加载 chromadb 或 langchain_ollama。"""
+"""
+冷导入守卫：app.main 不应在模块导入阶段加载 chromadb 或 langchain_ollama
+"""
 
 from __future__ import annotations
 

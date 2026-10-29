@@ -43,6 +43,7 @@ const runFilter = ref('')
 const runLimit = ref(RUN_PAGE_SIZE)
 let pollTimer = null
 let noticeTimer = null
+let loadSeq = 0
 
 const runs = computed(() => data.value?.runs || [])
 const filteredRuns = computed(() =>
@@ -146,22 +147,25 @@ function dismissNotice() {
 }
 
 async function load({ quiet = false } = {}) {
+  const ticket = ++loadSeq
   if (!quiet) loading.value = true
   error.value = ''
   try {
     const fresh = await api.getSyncDashboard()
+    if (ticket !== loadSeq) return
     data.value = fresh
     // 首次加载失败后，轮询也可能先拿到数据；此时表单仍为空，必须补建。
     // 已有未保存修改时，刷新只更新状态，不覆盖用户输入。
     if (Object.keys(form.value).length === 0 || (!quiet && !dirty.value)) resetForm()
   } catch (e) {
-    error.value = extractErrorMessage(e, '无法读取同步状态')
+    if (ticket === loadSeq) error.value = extractErrorMessage(e, '无法读取同步状态')
   } finally {
-    if (!quiet) loading.value = false
+    if (ticket === loadSeq && !quiet) loading.value = false
   }
 }
 
 async function saveSettings() {
+  if (saving.value) return
   if (formError.value) {
     error.value = formError.value
     return
@@ -170,6 +174,9 @@ async function saveSettings() {
     error.value = '配置尚未加载完成，请稍后重试'
     return
   }
+  // 保存开始后，任何更早发出的 GET 都不能再回写表单。
+  loadSeq += 1
+  loading.value = false
   saving.value = true
   error.value = ''
   notice.value = ''
@@ -415,16 +422,24 @@ const contentOption = computed(() => {
   }
 })
 
+function warnBeforeUnload(event) {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
 onMounted(() => {
   load()
   pollTimer = window.setInterval(() => {
     if (!document.hidden) load({ quiet: true })
   }, POLL_MS)
+  window.addEventListener('beforeunload', warnBeforeUnload)
 })
 
 onBeforeUnmount(() => {
   if (pollTimer) window.clearInterval(pollTimer)
   if (noticeTimer) window.clearTimeout(noticeTimer)
+  window.removeEventListener('beforeunload', warnBeforeUnload)
   pollTimer = null
   noticeTimer = null
 })
@@ -446,7 +461,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="head-actions">
         <span v-if="dirty" class="unsaved-text">有未保存修改</span>
-        <button class="btn btn-secondary" type="button" :disabled="loading" @click="load()">
+        <button class="btn btn-secondary" type="button" :disabled="loading || saving" @click="load()">
           <AppIcon name="refresh-cw" :size="14" :class="{ spinning: loading }" />
           刷新
         </button>

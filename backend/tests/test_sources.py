@@ -1,9 +1,7 @@
-"""RAG 参考来源收集的守卫。
-
-`TestPropagation` 是核心：整个功能依赖「agent 任务内部对收集器的修改，能被创建它的
-HTTP 处理器看到」。`current_user_id` 依赖同一机制的反向传播，所以这里回归时不会报错，
-只会让引用列表静默变空。
 """
+RAG 参考来源收集的守卫
+"""
+# 回归绊线：agent 任务内部对收集器的修改必须能让创建它的 HTTP 处理器看到，否则不会报错，只是引用列表静默变空
 
 import asyncio
 
@@ -18,13 +16,17 @@ from app.utils.context import (
 
 class TestSourcesCollector:
     def test_renumbers_sequentially(self):
-        """引用编号由收集器统一重排，不沿用检索结果自带的下标。"""
+        """
+        引用编号由收集器统一重排，不沿用检索结果自带的下标
+        """
         collector = SourcesCollector()
         collector.add([{"index": 5, "title": "a"}, {"index": 9, "title": "b"}])
         assert [item["index"] for item in collector.items] == [1, 2]
 
     def test_deduplicates_across_calls(self):
-        """同一条目跨多次调用只出现一次，否则用户看到重复来源。"""
+        """
+        同一条目跨多次调用只出现一次，否则用户看到重复来源
+        """
         collector = SourcesCollector()
         source = {"entry_id": 1, "title": "t", "source": "pdf", "category": "c"}
         collector.add([source])
@@ -32,32 +34,42 @@ class TestSourcesCollector:
         assert len(collector) == 1
 
     def test_accepts_same_entry_from_different_collections(self):
-        """去重键包含 collection，同名条目来自不同库时各算一条。"""
+        """
+        去重键包含 collection，同名条目来自不同库时各算一条
+        """
         collector = SourcesCollector()
         collector.add([{"entry_id": 1, "title": "t", "source": "pdf", "category": "a"}])
         collector.add([{"entry_id": 1, "title": "t", "source": "pdf", "category": "b"}])
         assert len(collector) == 2
 
     def test_items_returns_a_copy(self):
-        "`items` 返回副本：调用方改它不能污染收集器内部状态。"
+        """
+        `items` 返回副本：调用方改它不能污染收集器内部状态
+        """
         collector = SourcesCollector()
         collector.add([{"entry_id": 1, "title": "t"}])
         collector.items[0]["title"] = "mutated"
         assert collector.items[0]["title"] == "t"
 
     def test_empty_collector(self):
-        """没有检索时为空列表，而不是 None。"""
+        """
+        没有检索时为空列表，而不是 None
+        """
         assert SourcesCollector().items == []
 
     def test_carries_title_through(self):
-        """题名必须原样带到引用项里，前端来源列表显示的就是它。"""
+        """
+        题名必须原样带到引用项里，前端来源列表显示的就是它
+        """
         collector = SourcesCollector()
         collector.add([{"entry_id": 1, "title": "借阅规则", "score": 0.9}])
         assert collector.items[0]["title"] == "借阅规则"
 
 
 class TestPropagation:
-    """收集器既要被子任务读到，也要能被它改。"""
+    """
+    收集器既要被子任务读到，也要能被它改
+    """
 
     @pytest.mark.asyncio
     async def test_child_task_can_append_and_parent_sees_it(self):
@@ -66,30 +78,29 @@ class TestPropagation:
         try:
 
             async def simulated_agent_task():
-                # 与 search_knowledge_base 的做法一致：在 agent 自己的任务里取到
-                # 收集器，然后直接改它。
+                # 与 `search_knowledge_base` 的做法一致：在 agent 自己的任务里取到收集器，然后直接改它
                 found = get_sources_collector()
                 assert found is collector
                 found.add([{"entry_id": 7, "title": "馆藏规则", "score": 0.88}])
 
             await asyncio.create_task(simulated_agent_task())
 
-            # 写发生在子任务里，父上下文仍然看得到。
+            # 写发生在子任务里，父上下文仍然看得到
             assert [item["title"] for item in collector.items] == ["馆藏规则"]
         finally:
             current_sources.reset(token)
 
     @pytest.mark.asyncio
     async def test_no_collector_outside_a_request(self):
-        """请求之外取不到收集器，工具走的是「没有收集器」那条分支。"""
+        """
+        请求之外取不到收集器，工具走的是“没有收集器”那条分支
+        """
         assert get_sources_collector() is None
 
     @pytest.mark.asyncio
     async def test_thread_worker_can_see_the_collector(self):
-        """ChromaDB 的活在 worker 线程里跑，而它能继承这个 contextvar。
-
-        工具的 `add()` 仍然要回到事件循环上执行：在 worker 线程里做的修改只会落到
-        该线程自己的上下文副本，永远到不了 HTTP 处理器。
+        """
+        在 worker 线程里执行的 ChromaDB 调用能继承这个 contextvar，但工具的 `add()` 仍要回到事件循环上执行
         """
         import threading
 
@@ -107,7 +118,7 @@ class TestPropagation:
             assert observed["collector"] is collector
             assert observed["is_worker"] is True
 
-            # 在事件循环上做的修改能回到父上下文，工具就是这么写的。
+            # 在事件循环上做的修改能回到父上下文，工具就是这么写的
             collector.add([{"entry_id": 1, "title": "t"}])
             assert len(collector) == 1
         finally:
@@ -117,7 +128,9 @@ class TestPropagation:
 class TestToolPublishesSources:
     @pytest.mark.asyncio
     async def test_tool_adds_sources_to_active_collector(self, monkeypatch):
-        """工具返回给模型的仍是纯文本，引用元数据同时进收集器。"""
+        """
+        工具返回给模型的仍是纯文本，引用元数据同时进收集器
+        """
         from app.services import rag_service
         from app.tools import knowledge_search
 
@@ -153,7 +166,9 @@ class TestToolPublishesSources:
 
     @pytest.mark.asyncio
     async def test_tool_works_without_a_collector(self, monkeypatch):
-        """没有收集器时（测试内直接调用工具，或其它调用方）不得崩。"""
+        """
+        没有收集器时（测试内直接调用工具，或其它调用方）不得崩
+        """
         from app.services import rag_service
         from app.tools import knowledge_search
 
@@ -168,7 +183,9 @@ class TestToolPublishesSources:
 
     @pytest.mark.asyncio
     async def test_invalid_scope_reports_error(self):
-        """`scope` 取值非法时明确报错，而不是静默返回空结果。"""
+        """
+        `scope` 取值非法时明确报错，而不是静默返回空结果
+        """
         from app.tools import knowledge_search
 
         output = await knowledge_search.search_knowledge_base.ainvoke({"query": "q", "scope": "bogus"})
@@ -176,7 +193,9 @@ class TestToolPublishesSources:
 
     @pytest.mark.asyncio
     async def test_empty_result_does_not_add_sources(self, monkeypatch):
-        """检索为空时不能往收集器里塞东西，否则引用列表与回答不符。"""
+        """
+        检索为空时不能往收集器里塞东西，否则引用列表与回答不符
+        """
         from app.services import rag_service
         from app.tools import knowledge_search
 
@@ -197,9 +216,8 @@ class TestToolPublishesSources:
 
 
 class TestSpecialCollectionCitationNumbering:
-    """特藏工具也要把全局编号写回给模型的文本。
-
-    编号只存在于来源面板与正文角标之间：工具不回写，模型就无号可标。
+    """
+    特藏工具也要把全局编号写回给模型的文本
     """
 
     @pytest.mark.asyncio
@@ -226,7 +244,7 @@ class TestSpecialCollectionCitationNumbering:
         collector.add([{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}])
         token = current_sources.set(collector)
         try:
-            output = await special_collection.special_collection_search.ainvoke({"query": "闽南"})
+            output = await special_collection.search_special_collections.ainvoke({"query": "闽南"})
         finally:
             current_sources.reset(token)
 
@@ -235,17 +253,14 @@ class TestSpecialCollectionCitationNumbering:
 
 
 class TestRagServiceSourceMapping:
-    """ChromaDB 的 metadata 到引用载荷的映射。
-
-    这一环决定存进向量库的元数据能不能变成前端渲染的东西，所以要钉住。
-    `title` 早就由 `embed_one_entry` 写进向量 metadata，暴露它不需要重建索引。
+    """
+    ChromaDB 的 metadata 到引用载荷的映射
     """
 
     @staticmethod
     def _patch(monkeypatch, per_collection, *, rerank=True):
-        """用假 ChromaDB 按 collection 返回预定结果。
-
-        重排桩保持收到的顺序，于是断言看得见候选是怎么拼出来的（交错、截断）。
+        """
+        用假 ChromaDB 按 collection 返回预定结果，重排桩保持收到的顺序
         """
         from app.database import chroma
         from app.services import rag_service
@@ -282,7 +297,9 @@ class TestRagServiceSourceMapping:
         )
 
     def test_title_is_surfaced_from_metadata(self, monkeypatch):
-        """向量 metadata 里的题名要出现在引用项上。"""
+        """
+        向量 metadata 里的题名要出现在引用项上
+        """
         from app.services.rag_service import RAGService
 
         self._patch(
@@ -314,7 +331,9 @@ class TestRagServiceSourceMapping:
         assert result["context"].startswith("[参考 1]")
 
     def test_missing_title_falls_back_to_empty(self, monkeypatch):
-        """早于题名入库的旧分块不能让前端崩。"""
+        """
+        早于题名入库的旧分块不能让前端崩
+        """
         from app.services.rag_service import RAGService
 
         self._patch(
@@ -332,9 +351,8 @@ class TestRagServiceSourceMapping:
         assert source["entry_id"] == 3
 
     def test_collections_are_interleaved(self, monkeypatch):
-        """候选按 collection 轮流取，上限才不会饿死第二个库。
-
-        直接拼接会让全部规章排在前面，一旦截断，知识条目一条都不剩。
+        """
+        候选按 collection 轮流取，上限才不会饿死第二个库
         """
         from app.services.rag_service import RAGService
 
@@ -352,7 +370,7 @@ class TestRagServiceSourceMapping:
             },
         )
 
-        # 抬高上限，让完整的交错顺序可见。
+        # 抬高上限，让完整的交错顺序可见
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_MAX_CANDIDATES", 99)
         result = RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
         titles = [s["title"] for s in result["sources"]]
@@ -381,11 +399,13 @@ class TestRagServiceSourceMapping:
         result = RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
         titles = [s["title"] for s in result["sources"]]
 
-        # 只有 4 个候选进入重排，且两个 collection 都还在。
+        # 只有 4 个候选进入重排，且两个 collection 都还在
         assert titles == ["R1", "K1", "R2", "K2"], titles
 
     def test_rerank_can_be_disabled(self, monkeypatch):
-        """关掉重排时保持向量检索顺序，并且完全不碰模型。"""
+        """
+        关掉重排时保持向量检索顺序，并且完全不碰模型
+        """
         from app.services.rag_service import RAGService
 
         self._patch(
@@ -404,11 +424,13 @@ class TestRagServiceSourceMapping:
 
         assert called == [], "reranker must not be invoked when disabled"
         assert [s["title"] for s in result["sources"]] == ["D1", "D2"]
-        # 关闭重排时给出递减的占位相关度，前端仍能看到百分比。
+        # 关闭重排时给出递减的占位相关度，前端仍能看到百分比
         assert [s["score"] for s in result["sources"]] == [1.0, 0.9]
 
     def test_empty_collection_returns_no_sources(self, monkeypatch):
-        """向量库为空时返回空 context 与空引用，而不是报错。"""
+        """
+        向量库为空时返回空 context 与空引用，而不是报错
+        """
         from app.services.rag_service import RAGService
 
         self._patch(monkeypatch, {})
@@ -416,7 +438,9 @@ class TestRagServiceSourceMapping:
         assert result == {"context": "", "sources": []}
 
     def test_failing_collection_is_skipped(self, monkeypatch):
-        """一个坏掉的 collection 不能把整次检索带崩。"""
+        """
+        一个坏掉的 collection 不能把整次检索带崩
+        """
         from app.database import chroma
         from app.services import rag_service
         from app.services.embedding_service import EmbeddingService
@@ -455,7 +479,9 @@ class TestRagServiceSourceMapping:
 
 class TestSseContract:
     def test_sources_event_payload_shape(self):
-        """前端读的是 `data.items`，这个形状要稳住。"""
+        """
+        前端读的是 `data.items`，这个形状要稳住
+        """
         from app.utils.sse import sse_event
 
         collector = SourcesCollector()
@@ -467,22 +493,16 @@ class TestSseContract:
 
 
 class TestRouterIntegration:
-    """打真实的 `POST /chat/messages` SSE 端点。
-
-    只有 agent 是桩（测试里没有大模型），其余全是真的：路由装收集器的那段接线、
-    SSE 成帧，以及前端依赖的先后顺序。
+    """
+    打真实的 `POST /chat/messages` SSE 端点，只有 agent 是桩
     """
 
     @staticmethod
     def _stub_agent(monkeypatch, published_sources):
-        # 回归绊线：桩函数签名必须是 `**kwargs`。路由会持续新增参数
-        # （`use_reader_profile` 就是这么加进来的），固定签名的桩每加一个参数就抛
-        # `TypeError`，而它被路由的 `except Exception` 吞成失败帧 —— 下面三条用例会
-        # 一直在断言失败分支却照样通过，「`sources` 早于 `done`」这条前端引用面板
-        # 赖以工作的约定就没人守了。
+        # 回归绊线：桩函数签名必须是 `**kwargs`，路由会持续新增参数（`use_reader_profile` 就是这么加进来的），固定签名的桩每加一个参数就抛 `TypeError`，而它被路由的 `except Exception` 吞成失败帧
+        # 下面三条用例因此会一直在断言失败分支却照样通过，“`sources` 早于 `done`”这条前端引用面板赖以工作的约定就没人守了
         async def fake_run_stream(messages, **kwargs):
-            # 与 search_knowledge_base 的做法一致：在 agent 执行期间取到收集器，
-            # 把引用发布进去。
+            # 与 `search_knowledge_base` 的做法一致：在 agent 执行期间取到收集器，把引用发布进去
             collector = get_sources_collector()
             assert collector is not None, "router must install a collector"
             collector.add(published_sources)
@@ -567,12 +587,14 @@ class TestRouterIntegration:
         )
         events = [name for name, _ in self._frames(response.text)]
 
-        # 空列表会渲染成「参考 0 条来源」，所以没有检索时根本不该发这一帧。
+        # 空列表会渲染成“参考 0 条来源”，所以没有检索时根本不该发这一帧
         assert "sources" not in events, f"unexpected empty sources frame; got {events}"
         assert "done" in events
 
     def test_collector_does_not_leak_between_requests(self, client, monkeypatch):
-        """收集器不能跨请求存活，否则上一个用户的引用会挂到下一个人的回答上。"""
+        """
+        收集器不能跨请求存活，否则上一个用户的引用会挂到下一个人的回答上
+        """
         sid = "guest-leak-check-0001"
         self._stub_agent(monkeypatch, [{"index": 1, "entry_id": 1, "title": "A", "score": 0.5}])
         client.post("/api/v1/chat/messages", json={"session_id": sid, "content": "q1"})
@@ -590,10 +612,8 @@ class TestRouterIntegration:
 
 
 class TestSessionIdHardening:
-    """游客不能自己指定任意会话线程。
-
-    会话 id 会变成 LangGraph 的 checkpoint `thread_id`，不做校验时，未登录的调用方
-    就能指向别人的对话状态。
+    """
+    游客不能自己指定任意会话线程
     """
 
     @pytest.mark.parametrize(
@@ -612,7 +632,9 @@ class TestSessionIdHardening:
         assert response.status_code in (400, 422), f"{sid!r} -> {response.status_code}"
 
     def test_guest_cannot_use_a_non_guest_session_id(self, client):
-        """形状像真 UUID 的 id（也就是别人的会话）必须被拒。"""
+        """
+        形状像真 UUID 的 id（也就是别人的会话）必须被拒
+        """
         response = client.post(
             "/api/v1/chat/messages",
             json={
@@ -631,16 +653,13 @@ class TestSessionIdHardening:
 
         assert _checkpoint_thread_id("guest-abc12345", None) == "guest:guest-abc12345"
         assert _checkpoint_thread_id("abc12345-xyz", FakeUser()) == "user:7:abc12345-xyz"
-        # 两个命名空间在同一个裸 id 上也不可能相撞。
+        # 两个命名空间在同一个裸 id 上也不可能相撞
         assert _checkpoint_thread_id("x", None) != _checkpoint_thread_id("x", FakeUser())
 
 
 class TestGlobalCitationNumbering:
-    """一轮里多次检索的编号必须连续，且工具要把局部编号改写成全局编号。
-
-    每次 `search_knowledge_base` 的上下文都从 `[参考 1]` 开始，而前端按收集器
-    分配的全局编号渲染角标。不改写时，第二次检索的 `[参考 1]` 会指向第一次的
-    来源 —— 模型照着写下的角标因此是错的，而且不会报错。
+    """
+    一轮里多次检索的编号必须连续，工具要把局部编号改写成全局编号
     """
 
     def test_collector_returns_global_indices_and_reuses_deduped_entries(self):
@@ -708,7 +727,9 @@ class TestGlobalCitationNumbering:
         assert [item["index"] for item in collector.items] == [1, 2]
 
     def test_tool_renumbers_overlapping_local_indices_in_one_pass(self, monkeypatch):
-        """局部编号撞上已有全局编号时，不能发生级联改写。"""
+        """
+        局部编号撞上已有全局编号时，不能发生级联改写
+        """
         from app.services.rag_service import RAGService
         from app.tools.knowledge_search import search_knowledge_base
         from app.utils import context as ctx

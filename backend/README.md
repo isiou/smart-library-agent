@@ -72,7 +72,7 @@ backend/
     ├── main.py                  # FastAPI app + lifespan + 20 个 router 注册
     ├── config.py                # 全部配置常量（加载 backend/.env）
     ├── database/
-    │   ├── models.py            # 29 个 SQLAlchemy ORM 模型（35 张表）
+    │   ├── models.py            # 35 个 SQLAlchemy ORM 模型（35 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
     ├── routers/                 # 20 个模块，137 个端点
@@ -139,8 +139,9 @@ backend/
     │   ├── special_prompt.py    # 特藏三元组抽取与 AI 策展
     │   ├── news_prompt.py       # 最新消息审核
     │   └── title_prompt.py      # 会话标题
-    ├── tools/                   # 18 个 LangChain @tool（+ common/registry）
-    │   ├── registry.py          # ToolRegistry（注册 18 个工具）
+    ├── tools/                   # 28 个 LangChain @tool（+ common/registry/arguments）
+    │   ├── registry.py          # ToolRegistry（注册 28 个工具）
+    │   ├── arguments.py         # 工具入参清理与限界
     │   ├── common.py            # 图书工具的公共分发、编号匹配与架位格式化
     │   ├── utility_tools.py     # get_current_datetime
     │   ├── book_search.py       # search_books（含索书号/记录号）
@@ -148,18 +149,19 @@ backend/
     │   ├── book_location.py     # get_book_location（编号优先，书名回退）
     │   ├── book_recommend.py    # recommend_books（含类别别名映射）
     │   ├── book_descriptions.py # online 模式下四个图书工具的描述
-    │   ├── book_highlights.py  # get_popular_books
+    │   ├── book_highlights.py  # get_book_highlights（含 new_books）
+    │   ├── reader_tools.py      # 读者借阅、阅读画像、学习伙伴与社群
     │   ├── knowledge_search.py  # search_knowledge_base（query + scope）
     │   ├── memory_tools.py      # remember_user_preference / log_recommendation_feedback
     │   ├── online_search.py     # search_books_online
     │   ├── reading_activities.py# list_reading_activities
     │   ├── web_fetch.py         # fetch_web_page
     │   ├── reading_promotion.py # generate_reading_promotion
-    │   ├── special_collection.py  # special_collection_search
-    │   ├── collection_management.py  # collection_insights
-    │   ├── space_usage.py       # space_utilization
-    │   ├── activity.py          # list_activities
-    │   └── latest_news.py       # search_latest_news
+    │   ├── special_collection.py  # 特藏检索、详情、学人档案与展览
+    │   ├── collection_management.py  # get_collection_insights
+    │   ├── space_usage.py       # get_space_utilization
+    │   ├── activity.py          # list_activities / get_activity_detail
+    │   └── latest_news.py       # search_latest_news / get_latest_news_detail
     ├── schemas/                 # 20 个 Pydantic v2 模块
     ├── lib_data.py              # lib-data/ 目录布局的唯一来源
     ├── cli/support.py           # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
@@ -467,6 +469,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 > `ONLINE_DATA_MODE=off` 时返回 `enabled=false` 与空列表；on 模式下按专题与关键词查询 `reading_articles`。
 > 这里返回的是文章档案，`published_at` 只是文章发布日期，不代表活动开始时间；活动时间与报名以原文为准。
 > 列表只返回标题、摘要、专题、日期与外链，正文留在官网。
+> 前端已并入活动中心的「阅读活动档案」视图（`/activities?tab=reading`，旧地址 `/reading-activities` 重定向），本 API 不变。
 
 ### Analysis（4）
 
@@ -548,7 +551,7 @@ chat model (llm_factory) + ToolRegistry.get_all()
 工具只能向模型返回字符串，没有别的通道把结构化引用交回 HTTP 处理器。因此：
 
 1. 路由在 `POST /chat/messages` 中创建一个请求级 `SourcesCollector`，放入 `app/utils/context.py` 的 ContextVar；
-2. `search_knowledge_base` / `special_collection_search` / `search_latest_news` 检索后调用
+2. `search_knowledge_base` / `search_special_collections` / `search_latest_news` 检索后调用
    `collector.add(...)`；`search_books_online` / `fetch_web_page` 也会把网络结果以
    `collection="web"` 加入，`source_url` 用于前端直接打开外链；同一 URL 由收集器去重；
    **`add()` 返回的全局编号必须写回工具返回给模型的文本**（`[参考 N]`），
@@ -668,10 +671,14 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 - **关系融合**：`load_graph(fuse=True)` 把同一 `(源, 谓词, 目标)` 的多条边合并为一条，
   带回 `item_ids` / `evidences` / `count`。全球疾病负担类论文的
   `论文—刊载于→LANCET` 会重复数百次，不融合时画布上是一叠完全重合的边。
+  自环（`subject == object`，如把论文题名误填成期刊名）不进入图谱，统计与实体候选
+  同样排除；`focus.edge_count` 才是画布上的关系数，`focus.triple_count` 是原始行数。
 - **跨资料聚焦**：`GET /graph?subject=陈嘉庚` 返回 `focus`，包含命中的所有资料、
-  关键词、类别与别名；`GET /graph?keyword=…` 返回关键词节点及其命中的资料主体，
-  即使没有任何三元组也会返回关键词节点（不会显示「无关键词」）。关键词与图中实体
-  同名时复用该实体节点，不再并排画出 `#同名` 的第二个节点。
+  关键词、类别与别名；`GET /graph?keyword=…` 对非实体关键词返回关键词节点及其命中的
+  资料主体，即使没有任何三元组也会返回关键词节点（不会显示「无关键词」）。
+  关键词与活跃实体同名时改按实体自我网络返回（`focus.type=entity`），前端把筛选与
+  URL 切到 `subject`，不再保留只含命中资料三元组的子图；否则同一个词点开会得到
+  规模完全不同的两张图。
 - **虚拟策展**：`generate_exhibition()` 先按「显式 item_ids → 中文/英文主题词匹配 →
   语义检索 → 补齐」挑选候选，再把策展主题与说明一起交给模型；输出包含章节、标签、
   关联图谱节点与版式说明。只允许引用候选清单内的 `item_id`，虚构条目会被丢弃；
@@ -743,28 +750,38 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 重算只替换自己拥有的类型，否则会把真实缺口覆盖成基于 7 条种子借阅的无意义结果
 （曾产生过 48512× 这种算术正确但毫无意义的倍率）。
 
-## 工具列表（17 个）
+## 工具列表（28 个）
 
-| #   | 名称                          | 说明                                                           | 类型           |
-| --- | ----------------------------- | -------------------------------------------------------------- | -------------- |
-| 1   | `get_current_datetime`        | 当前日期时间（北京时间）                                       | sync           |
-| 2   | `search_books`                | 图书检索（书名/作者/ISBN/**索书号**/**记录号**）               | async          |
-| 3   | `get_book_detail`             | 图书详情（含同类推荐）                                         | async          |
-| 4   | `get_book_location`           | 图书物理位置（编号优先，书名回退并说明）                       | async          |
-| 5   | `recommend_books`             | 馆藏推荐（类别/关键词）                                        | async          |
-| 6   | `search_knowledge_base`       | RAG 检索；`query` + `scope`（`all`/`regulations`/`knowledge`） | sync（线程池） |
-| 7   | `search_books_online`         | 联网搜索（可插拔 Provider）                                    | async          |
-| 8   | `fetch_web_page`              | 读取网页 Markdown 正文（DeepSeek Fetch）                       | async          |
-| 9   | `remember_user_preference`    | 记录偏好到长期记忆（工具内落库）                               | async          |
-| 10  | `log_recommendation_feedback` | 记录推荐反馈（工具内落库）                                     | async          |
-| 11  | `generate_reading_promotion`  | 生成书评 / 荐书文案 / 读书会策划（**基于真实馆藏接地**）       | async          |
-| 12  | `special_collection_search`   | 特藏检索（只搜特藏，与通用知识库分开）                         | async          |
-| 13  | `collection_insights`         | 馆藏分析（采购建议 / 盘点结论）                                | async          |
-| 14  | `space_utilization`           | 空间使用（高峰/区域/时段/研讨室）                              | async          |
-| 15  | `list_activities`             | 查询已发布的图书馆活动                                         | async          |
-| 16  | `search_latest_news`          | 检索已审核发布的官网资讯、通知与讲座                           | async          |
-| 17  | `get_popular_books`           | 热门榜与馆员推荐书单（读取同步快照）                           | async          |
-| 18  | `list_reading_activities`     | 按专题检索官网阅读活动档案                                     | async          |
+| #   | 名称                              | 说明                                                             | 类型             |
+| --- | ------------------------------- | -------------------------------------------------------------- | -------------- |
+| 1   | `get_current_datetime`          | 当前日期时间（北京时间）                                                   | sync           |
+| 2   | `search_books`                  | 图书检索（书名/作者/ISBN/**索书号**/**记录号**）                               | async          |
+| 3   | `get_book_detail`               | 图书详情（含同类推荐）                                                    | async          |
+| 4   | `get_book_location`             | 图书物理位置（编号优先，书名回退并说明）                                           | async          |
+| 5   | `recommend_books`               | 馆藏推荐（类别/关键词）                                                   | async          |
+| 6   | `search_knowledge_base`         | RAG 检索；`query` + `scope`（`all`/`regulations`/`knowledge`）      | sync（线程池）      |
+| 7   | `search_books_online`           | 联网搜索（可插拔 Provider）                                             | async          |
+| 8   | `fetch_web_page`                | 读取网页 Markdown 正文（DeepSeek Fetch）                               | async          |
+| 9   | `remember_user_preference`      | 记录偏好到长期记忆（工具内落库）                                               | async          |
+| 10  | `log_recommendation_feedback`   | 记录推荐反馈（工具内落库）                                                  | async          |
+| 11  | `generate_reading_promotion`    | 生成书评 / 荐书文案 / 读书会策划（**基于真实馆藏接地**）                              | async          |
+| 12  | `search_special_collections`    | 特藏检索（只搜特藏，与通用知识库分开）                                            | async          |
+| 13  | `get_collection_insights`       | 馆藏分析（采购建议 / 盘点结论）                                              | async          |
+| 14  | `get_space_utilization`         | 空间使用（高峰/区域/时段/研讨室）                                             | async          |
+| 15  | `list_activities`               | 查询已发布的图书馆活动                                                    | async          |
+| 16  | `search_latest_news`            | 检索已审核发布的官网资讯、通知与讲座                                             | async          |
+| 17  | `get_book_highlights`           | 热门榜、馆员推荐与新书快报（读取同步快照）                                          | async          |
+| 18  | `list_reading_activities`       | 按专题检索官网阅读活动档案                                                  | async          |
+| 19  | `get_my_borrowing`              | 当前读者的借阅记录、应还日期与状态                                              | async          |
+| 20  | `get_my_reading_profile`        | 当前读者的确定性阅读画像                                                   | async          |
+| 21  | `find_reading_peers`            | 兴趣相近的学习伙伴撮合                                                    | async          |
+| 22  | `list_reading_communities`      | 阅读兴趣社群与可见成员                                                    | async          |
+| 23  | `get_activity_detail`           | 已发布活动的详情与报名信息                                                  | async          |
+| 24  | `get_latest_news_detail`        | 已发布官网消息全文                                                      | async          |
+| 25  | `get_special_collection_detail` | 未归档特藏的著录与正文                                                    | async          |
+| 26  | `get_scholar_profile`           | 红树学人的论文、机构与同机构学者                                               | async          |
+| 27  | `list_special_exhibitions`      | 已发布的特藏数字展览                                                     | async          |
+| 28  | `get_special_exhibition_detail` | 已发布特藏展览的叙事、章节与展项                                               | async          |
 
 - `BOOK_DATA_SOURCE=online` 时，前四个图书工具改为实时查询 OPAC；工具名不变，
   模型看到的描述由 `book_descriptions.py` 动态替换。在线模式不返回本地借阅状态，
@@ -775,6 +792,15 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
   `src/utils/toolMeta.js` 的 `TOOL_META`。
   `tests/test_feedback_and_registry.py` 会断言工具集合以防漂移，**并断言每个已注册工具都出现在 `TOOL_GUIDANCE`
   的速查表中**（模型没被告知的工具永远不会被调用）。
+
+#### 提示词与工具描述规范
+
+- 长提示词统一按“角色、任务、输入与信任边界、规则、输出契约、失败行为”组织；任务提示可以增加示例，但不得省略失败行为。
+- `@tool` docstring 固定为五段：`工具作用`、`使用条件`、`参数与可选`、`返回值`、`失败与边界`。
+  工具名一律动词开头，参数名与返回字段必须与实现一致。
+- 工具入参统一经 `app/tools/arguments.py` 的 `clean_text()` 与 `clamp_int()` 清理与限界；错误文本不得包含异常类型、SQL、路径或配置项。
+- 工具重命名保留历史消息兼容：`get_popular_books` → `get_book_highlights`、`special_collection_search` → `search_special_collections`、`collection_insights` → `get_collection_insights`、`space_utilization` → `get_space_utilization`。
+  前端 `src/utils/toolMeta.js` 的 `LEGACY_TOOL_ALIASES` 负责旧消息的展示映射。
 
 ### 联网搜索与网页抓取
 
@@ -922,7 +948,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1093 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 1115 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```

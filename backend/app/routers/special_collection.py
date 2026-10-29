@@ -228,7 +228,10 @@ async def graph(
         description="只看某一类关系（发表 / 刊载于 / 任职于 / 发表日期 …）",
     ),
     subject: str | None = Query(default=None, description="以某个实体为中心的自我网络（匹配起点或终点）"),
-    keyword: str | None = Query(default=None, description="以某个关键词为中心，返回命中资料及其主体实体"),
+    keyword: str | None = Query(
+        default=None,
+        description="以某个关键词为中心，返回命中资料及其主体实体；关键词同时是实体时改按实体自我网络返回",
+    ),
     limit: int = Query(default=300, ge=1, le=1000),
     fuse: bool = Query(default=True, description="合并同一 (源, 谓词, 目标) 的重复关系"),
     session: AsyncSession = Depends(get_session),
@@ -389,13 +392,7 @@ async def graph_stats(
 
 def _public_source_url(value) -> str | None:
     """把演示数据里的 Wikidata 标记还原成可访问的网络来源。"""
-    text = str(value or "").strip()
-    if text.startswith("demo:wikidata:"):
-        qid = text.rsplit(":", 1)[-1]
-        return f"https://www.wikidata.org/wiki/{qid}" if qid else None
-    if text.startswith(("http://", "https://")):
-        return text
-    return None
+    return scs.public_source_url(value)
 
 
 async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> ExhibitionOut:

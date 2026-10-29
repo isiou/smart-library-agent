@@ -12,6 +12,7 @@ from langchain_core.tools import tool
 
 from app.database.session import async_session
 from app.services import collection_insight_service as cis
+from app.tools.arguments import clean_text
 from app.utils.context import current_user_id, current_user_role
 
 
@@ -21,13 +22,13 @@ _KIND_LABELS = {kind.key: kind.label for kind in cis.KIND_DEFINITIONS if kind.so
 
 
 @tool
-async def collection_insights(kind: str = "") -> str:
-    """用途：依据馆藏与借阅数据分析采购建议、闲置复本与编目重复。
-    适用：馆藏运营、采购决策、馆藏结构性问题。
-    不适用：读者问某类书在哪用 search_books；分类缺口与热门题名由开放数据导入，不在本工具范围。
-    参数：kind 可选 purchase、idle 或 duplicate，留空返回三类。
-    返回：结论与依据，需区分「数据支持的结论」与「建议动作」。
-    边界：需管理员；读取最近一次馆藏分析快照，不因一句对话触发全量重算；只基于馆藏与借阅记录，不含馆内阅览、破损与丢失。
+async def get_collection_insights(kind: str = "") -> str:
+    """
+    工具作用：读取馆藏分析结论，包括采购建议、闲置复本与编目重复。
+    使用条件：读者或馆员询问馆藏运营、采购决策或馆藏结构性问题时调用。查某类书的位置改用 `search_books`；分类缺口与热门题名由开放数据导入，不在本工具范围。
+    参数与可选：`kind` 可取 `purchase`、`idle` 或 `duplicate`，留空返回全部三类。
+    返回值：返回结论与依据；回答时必须区分“数据支持的结论”与“建议动作”。
+    失败与边界：需要管理员权限；读取最近一次馆藏分析快照，不因一句对话触发全量重算；只基于馆藏与借阅记录，不含馆内阅览、破损与丢失。
     """
     uid = current_user_id.get()
     if uid is None:
@@ -36,10 +37,10 @@ async def collection_insights(kind: str = "") -> str:
     if role is not None and role != "admin":
         return "馆藏分析仅管理员可用。"
 
-    want = (kind or "").strip().lower()
+    want = clean_text(kind).lower()
     if want and want not in _KIND_LABELS:
         return (
-            "kind 参数无效，可选 purchase、idle 或 duplicate；"
+            "kind 参数无效：可选 `purchase`、`idle` 或 `duplicate`。"
             "分类缺口与热门题名由开放数据导入生成，请查看「馆藏分析」页面。"
         )
 
@@ -73,4 +74,4 @@ async def collection_insights(kind: str = "") -> str:
     return "\n".join(lines)
 
 
-collection_insights_tool = collection_insights
+get_collection_insights_tool = get_collection_insights

@@ -75,6 +75,14 @@ export function useSpecialGraph({ run, error, notice, askConfirm, syncGraphScope
     if (data) {
       graph.value = data
       graphFocus.value = data.focus || null
+      // 后端会把与实体同名的关键词改按实体返回；筛选状态与 URL 必须一起切换，
+      // 否则输入框仍显示关键词、刷新后又走回旧路径。
+      if (data.focus?.type === 'entity' && keywordFilter.value) {
+        const resolved = String(data.focus.resolved || keywordFilter.value).trim()
+        subjectFilter.value = resolved
+        keywordFilter.value = ''
+        syncGraphScope({ subject: resolved })
+      }
       // 实体的自我网络用画布的「聚焦」再收一层；关键词模式不能这么做 ——
       // 关键词只连到各资料主体，收成 1 跳会把实体之间的关系全部藏起来。
       focusNodeId.value = ''

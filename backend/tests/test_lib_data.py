@@ -1,15 +1,7 @@
-"""图书馆开放数据导入的解析测试。
-
-重点覆盖两个实测踩出来的解析陷阱，以及幂等键的规范化——这些是导入正确性的
-关键，出错会静默产生错误的图谱（而不是报错）：
-
-  1) 作者单位里，机构名在方括号之后，方括号里是作者名。
-     第一版脚本按括号内提取，「高频机构」出来全是 `Lin, Boqiang` 这类人名。
-  2) 「论文分类」列是文献类型（Article/Review/…），不是学科分类。
-     导入代码不应把它当成学科写进图谱。
-
-测试全部是纯函数，不碰网络、不碰数据库。
 """
+图书馆开放数据导入的解析与幂等键
+"""
+# 回归绊线：作者单位里机构名在方括号之后、方括号内是作者名；“论文分类”列是文献类型而不是学科分类
 
 import pytest
 
@@ -41,7 +33,9 @@ _REAL_AFFILIATION = (
 
 class TestParseAffiliations:
     def test_extracts_institutions_not_author_names(self):
-        """核心回归：结果必须是机构，不能是方括号里的人名。"""
+        """
+        机构提取结果必须是机构名，不能是方括号里的作者名
+        """
         result = parse_affiliations(_REAL_AFFILIATION)
         assert result == ["Xiamen Univ", "Aarhus Univ"]
 
@@ -53,16 +47,20 @@ class TestParseAffiliations:
             assert "Yang" not in name
 
     def test_reduces_to_leading_organisation(self):
-        """「Xiamen Univ, State Key Lab..., Xiamen 361005, China」只取首段。"""
+        """
+        “Xiamen Univ, State Key Lab..., Xiamen 361005, China”只取首段
+        """
         result = parse_affiliations("[A, B] Xiamen Univ, State Key Lab, Xiamen 361005, China")
         assert result == ["Xiamen Univ"]
 
     def test_single_parenthesised_affiliation_without_brackets(self):
-        """部分记录没有方括号，整段就是机构（如样例第 2 行）。"""
+        """
+        部分记录没有方括号，整段就是机构（如样例第 2 行）
+        """
         result = parse_affiliations(
             "(1) State Key Laboratory of Marine Environmental Science, Xiamen University"
         )
-        # 无方括号 -> 无匹配；调用方会得到空列表而不是垃圾数据。
+        # 无方括号 -> 无匹配；调用方会得到空列表而不是垃圾数据
         assert result == []
 
     def test_deduplicates_repeated_institutions(self):
@@ -80,7 +78,9 @@ class TestParseAffiliations:
 
 class TestParseAuthors:
     def test_splits_on_semicolon_only(self):
-        """姓名内部有逗号（'Guo, W. D.'），因此只能用分号切分。"""
+        """
+        姓名内部有逗号（'Guo, W. D.'），因此只能用分号切分
+        """
         assert parse_authors("Guo, W. D.; Yang, L. Y.; Hong, H. S.") == [
             "Guo, W. D",
             "Yang, L. Y",
@@ -162,7 +162,9 @@ class TestTriplesUseRealRelations:
         assert predicates == {"任职于", "发表", "刊载于", "发表日期"}
 
     def test_document_type_is_not_a_graph_relation(self):
-        """「论文分类」不得作为学科关系进入图谱。"""
+        """
+        “论文分类”不得作为学科关系进入图谱
+        """
         triples = build_triples(self._scholar())
         for triple in triples:
             assert triple["predicate"] != "属于"
@@ -170,12 +172,16 @@ class TestTriplesUseRealRelations:
             assert "学科" not in triple["predicate"]
 
     def test_every_triple_carries_source_span(self):
-        """每条边都必须能溯源到原始字段值。"""
+        """
+        每条边都必须能溯源到原始字段值
+        """
         for triple in build_triples(self._scholar()):
             assert triple["source_span"], f"{triple['predicate']} 缺少溯源信息"
 
     def test_relations_are_high_confidence_by_construction(self):
-        """关系直接来自结构化列，不是模型抽取，因此不应该是 low/medium。"""
+        """
+        关系直接来自结构化列，不是模型抽取，因此不应该是 low/medium
+        """
         for triple in build_triples(self._scholar()):
             assert triple["confidence"] == "high"
 
@@ -238,7 +244,9 @@ class TestGroupByScholar:
         assert "Onetime, B" not in names
 
     def test_merges_name_variants(self):
-        """同一人的大小写/标点变体必须合并成一位学人。"""
+        """
+        同一人的大小写/标点变体必须合并成一位学人
+        """
         papers = [_paper(f"P{i}", ["Lin, Boqiang"]) for i in range(3)]
         papers += [_paper(f"Q{i}", ["LIN, BOQIANG"]) for i in range(3)]
         scholars = group_by_scholar(papers, min_papers=5)
@@ -273,7 +281,7 @@ class TestRendering:
     def test_content_lists_papers(self):
         content = build_content(self._scholar())
         assert "T1" in content and "T3" in content
-        assert content.count("\n") == 2  # 3 lines
+        assert content.count("\n") == 2  # 3 行
 
     def test_content_is_capped_and_says_so(self):
         scholar = Scholar(display_name="X", papers=[_paper(f"P{i}", ["X"]) for i in range(300)])

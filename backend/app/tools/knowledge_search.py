@@ -17,6 +17,7 @@ from app.services.rag_service import (
     REGULATIONS_COLLECTION,
     RAGService,
 )
+from app.tools.arguments import clean_text
 from app.utils.context import get_sources_collector
 from app.utils.executors import run_rag
 
@@ -39,17 +40,20 @@ _EMPTY_MESSAGES = {
 
 @tool
 async def search_knowledge_base(query: str, scope: str = "all") -> str:
-    """用途：检索图书馆规章制度与服务知识库，为回答提供可追溯依据。
-    适用：借阅规则、开放时间、办事流程、服务指南与常见问题。
-    不适用：特藏与地方文献用 special_collection_search；活动用 list_activities；官网资讯用 search_latest_news。
-    参数：query 为完整的自然语言问题；scope 取 all（默认，规章与知识库联合检索）、regulations 或 knowledge。
-    返回：按相关度排序的资料正文，每条带 [参考 N] 序号；无结果时明确说明。
-    边界：除非用户明确只要某一类信息，使用 scope="all" 检索一次，不要为覆盖两类而重复调用。
     """
-    resolved_scope = (scope or "all").strip().lower()
+    工具作用：检索图书馆规章制度与服务知识库，为回答提供可追溯依据。
+    使用条件：读者询问借阅规则、开放时间、办事流程、服务指南或常见问题时调用。特藏与地方文献改用 `search_special_collections`；活动改用 `list_activities`；官网资讯改用 `search_latest_news`。
+    参数与可选：`query` 为完整的自然语言问题；`scope` 可取 `all`、`regulations` 或 `knowledge`，默认 `all`，表示规章与知识库联合检索。除非读者明确只要某一类信息，否则使用 `all` 检索一次。
+    返回值：返回按相关度排序的资料正文，每条带 `[参考 N]` 编号；没有结果时明确说明。
+    失败与边界：检索服务不可用时如实说明，不编造条文；不要为覆盖两类资料而重复调用同一问题。
+    """
+    query = clean_text(query, max_chars=300)
+    if not query:
+        return "参数错误：请提供要检索的问题或关键词。"
+    resolved_scope = clean_text(scope).lower() or "all"
     collections = _SCOPES.get(resolved_scope)
     if collections is None:
-        return f"scope 参数无效（{scope!r}），应为 all、regulations 或 knowledge 之一"
+        return "scope 参数无效：应为 `all`、`regulations` 或 `knowledge` 之一。"
 
     # RAGService 是同步的（ChromaDB 与 sentence-transformers），必须下放线程。
     try:

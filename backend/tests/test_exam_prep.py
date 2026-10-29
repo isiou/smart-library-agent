@@ -1,15 +1,8 @@
-"""备考联盟数据集测试。
-
-关键约束：该 xlsx 有两张表，但 Sheet1 是「预约登记」的严格子集 ——
-实测 Sheet1 的 7,649 个学号全部出现在预约登记里，没有一条例外。
-两张表都导会让 17,670 变成 26,505，凭空多出 8,835 条重复记录。
-
-`TestExamStatsDelta` 不依赖 lib-data：它往库里插一小份已知构成的探针数据，
-断言聚合的增量。
-
-回归绊线：这里不接受 `students <= registrations` 一类的断言 —— 那种不等式由数据
-结构本身保证，聚合写错也照样通过。
 """
+备考联盟数据集只导入预约登记一张表
+"""
+# 回归绊线：该 xlsx 有两张表，Sheet1 是预约登记的严格子集，两张都导会让 17,670 变成 26,505，凭空多出 8,835 条重复记录
+# 回归绊线：不接受 `students <= registrations` 一类的不等式断言，那种断言由数据结构本身保证，聚合写错也照样通过
 
 from __future__ import annotations
 
@@ -21,8 +14,7 @@ from app.lib_data import lib_data_path
 from app.services import space_service as svc
 
 
-#: 数据集位置只从 `app.lib_data` 取。回归绊线：这里自己 rglob 匹配中文文件名时，
-#: 目录改成 ASCII 后会全部匹配不到、静默变成 skip。
+#: 数据集位置只从 `app.lib_data` 取，回归绊线：这里自己 rglob 匹配中文文件名时，目录改成 ASCII 后会全部匹配不到、静默变成 skip
 EXAM_PREP = lib_data_path("exam_prep")
 requires_exam_prep = pytest.mark.skipif(
     not EXAM_PREP.exists(), reason="lib-data 不可用（备考联盟数据集未就位）"
@@ -30,7 +22,9 @@ requires_exam_prep = pytest.mark.skipif(
 
 
 async def _has_exam() -> bool:
-    """备考数据是否已经导入 —— 作为跳过条件，而不是拿断言结果当跳过条件。"""
+    """
+    备考数据是否已经导入 —— 作为跳过条件，而不是拿断言结果当跳过条件
+    """
     from app.database.session import async_session
 
     async with async_session() as session:
@@ -41,7 +35,7 @@ async def _has_exam() -> bool:
 class TestExamPrepHonesty:
     def test_only_the_superset_is_imported(self):
         rows = list(svc.iter_exam_rows(EXAM_PREP))
-        # 「预约登记」的数据行数，不含 Sheet1 的 8,835 条
+        # “预约登记”的数据行数，不含 Sheet1 的 8,835 条
         assert len(rows) == 17670, f"导入了 {len(rows)} 条，疑似把 Sheet1 也算进来了"
 
     def test_sheet1_is_a_subset_not_a_second_dataset(self):
@@ -53,7 +47,9 @@ class TestExamPrepHonesty:
         assert sheet1_ids <= superset, "Sheet1 有学号不在预约登记里 —— 前提不成立，需重新评估"
 
     def test_term_codes_are_enrichment_only(self):
-        """学期代码只用来补字段，不能增加记录数。"""
+        """
+        学期代码只用来补字段，不能增加记录数
+        """
         assert len(svc.load_exam_term_codes(EXAM_PREP)) == 8835
 
 
@@ -96,7 +92,7 @@ class TestExamPrepStats:
             pytest.skip("备考联盟尚未导入")
         assert "exam_prep" in kinds
         insight = next(d for d in drafts if d.kind == "exam_prep")
-        # 建议必须落在「时段制 vs 学期制」这个真实缺口上，而不是套话
+        # 建议必须落在“时段制 vs 学期制”这个真实缺口上，而不是套话
         assert "学期" in insight.detail
 
 
@@ -106,18 +102,18 @@ class TestExamPrepApi:
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
     def test_overview_reports_the_count(self, client):
-        """schema 漏了字段时 Pydantic 会静默丢弃 —— 这个断言锁住它。"""
+        """
+        `schema` 漏了字段时 Pydantic 会静默丢弃，这个断言锁住它
+        """
         resp = client.get("/api/v1/space/overview", headers=self._token(client))
         assert resp.status_code == 200
         assert "exam" in resp.json(), "概览里没有 exam 字段（schema 可能又漏声明了）"
 
     async def test_insights_include_exam_prep(self, client):
-        """有备考数据时必须产出 exam_prep 洞察。
-
-        跳过条件取自前置事实（备考数据是否入库），不是取自断言目标本身。
-        回归绊线：`if "exam_prep" not in kinds: skip` 后面再 `assert "exam_prep" in kinds`，
-        断言被自己的否定式守住，只能跳过或通过、永远不会失败，等于没有守卫。
         """
+        有备考数据时必须产出 exam_prep 洞察
+        """
+        # 回归绊线：`if "exam_prep" not in kinds: skip` 后面再 `assert "exam_prep" in kinds`，断言被自己的否定式守住，只能跳过或通过、永远不会失败
         if not await _has_exam():
             pytest.skip("备考联盟尚未导入")
         resp = client.get("/api/v1/space/insights", headers=self._token(client))
@@ -127,10 +123,8 @@ class TestExamPrepApi:
 
 
 class TestExamStatsDelta:
-    """聚合逻辑本身用已知构成的探针数据来验，不依赖开放数据是否就位。
-
-    探针学号用不可能与匿名化真实数据相撞的字符串；插进去、算一次、按主键删掉。
-    断言的是增量，所以测试库里原有若干行也不影响结论。
+    """
+    聚合逻辑用已知构成的探针数据验证，不依赖开放数据是否就位
     """
 
     PROBE_A = "zz-probe-exam-A"
@@ -179,8 +173,7 @@ class TestExamStatsDelta:
                 )
                 await session.commit()
 
-        # 表原本为空时 `_exam_stats` 只返回 {"registrations": 0}（短路），
-        # 所以基线一律按 0 取。
+        # 表原本为空时 `_exam_stats` 只返回 `{"registrations": 0}`（短路），所以基线一律按 0 取
         def value(stats, key):
             return stats.get(key, 0)
 
@@ -197,7 +190,9 @@ class TestExamStatsDelta:
 
 class TestExamStatsEmpty:
     async def test_zero_rows_short_circuits(self):
-        """库里没有备考数据时返回 `{"registrations": 0}`，后续字段不该被假装有。"""
+        """
+        库里没有备考数据时返回 `{"registrations": 0}`，后续字段不该被假装有
+        """
         from sqlalchemy import delete, func, select
 
         from app.database.models import ExamPrepRegistration

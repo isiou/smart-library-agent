@@ -4,6 +4,7 @@ from langchain_core.tools import tool
 
 from app.database.session import async_session
 from app.services.catalog_highlight_service import load_group_items
+from app.tools.arguments import clamp_int, tool_guard
 
 
 _CURATED_KINDS = (
@@ -50,7 +51,11 @@ _KIND_ALIASES = {
     "scan_read": "scan_read",
     "码上看书": "scan_read",
     "new_books": "new_books",
+    "new": "new_books",
+    "new_arrivals": "new_books",
+    "新书": "new_books",
     "新书快报": "new_books",
+    "新到图书": "new_books",
 }
 
 _VALID_KINDS = (
@@ -92,18 +97,19 @@ def _format_item(index: int, item, *, with_group: bool = False, group_label: str
 
 
 @tool
-async def get_popular_books(kind: str = "borrow", limit: int = 5) -> str:
-    """用途：查询图书馆热门榜单与馆员推荐书单。
-    适用：用户问最近热门、借阅榜、收藏榜、评分榜、热门检索词，或馆员推荐/专题书单。
-    不适用：用户要按自己的专业与借阅历史做个性化推荐时用 recommend_books；查具体馆藏位置用 get_book_location。
-    参数：kind 可选 borrow / score / favorite / view / search / curated，也可传具体书单名；limit 为 1–10，默认 5。
-    返回：按榜单或书单列出的题名、作者、索书号、指标（如有）与 marc_no；文章类条目给出日期。
-    边界：读取最近一次同步快照，可能滞后于 OPAC；热门不等于个性化推荐，不承诺本地可借状态。
+@tool_guard("热门榜单暂时不可用，请稍后重试。")
+async def get_book_highlights(kind: str = "borrow", limit: int = 5) -> str:
+    """
+    工具作用：查询图书馆热门榜单、馆员推荐与专题书单。
+    使用条件：读者询问最近热门、借阅榜、收藏榜、评分榜、热门检索词，或馆员推荐与专题书单时调用。按读者专业或借阅历史做个性化推荐时改用 `recommend_books`；查具体馆藏位置时改用 `get_book_location`。
+    参数与可选：`kind` 可取 `borrow`、`score`、`favorite`、`view`、`search`、`curated` 或 `new_books`，也可以传具体书单名，默认 `borrow`；`limit` 为返回条数，范围 1–10，默认 5。新书到馆使用 `new_books`。
+    返回值：返回榜单或书单中的题名、作者、索书号、指标与书目记录号；文章类条目给出发布日期。
+    失败与边界：读取最近一次同步快照，可能滞后于 OPAC；热门不等于个性化推荐，不承诺本地可借状态。参数无效时说明可选值，不返回空内容。
     """
     normalized = _normalize_kind(kind)
     if not normalized:
-        return f"kind 参数无效，可选 {_VALID_KINDS}"
-    limit = max(1, min(int(limit or 5), 10))
+        return f"参数错误：`kind` 可选 {_VALID_KINDS}。"
+    limit = clamp_int(limit, default=5, minimum=1, maximum=10)
 
     async with async_session() as session:
         if normalized == "curated":
@@ -127,19 +133,19 @@ async def get_popular_books(kind: str = "borrow", limit: int = 5) -> str:
                 if index >= limit:
                     break
             if index == 0:
-                return "馆员推荐数据尚未同步，请稍后重试或使用 recommend_books。"
+                return "馆员推荐数据尚未同步。可以稍后重试，或改用 `recommend_books`。"
             lines.append(f"快照时间：{_format_time(latest)}")
             return "\n".join(lines)
 
         spec, items, synced_at = await load_group_items(session, kind=normalized, limit=limit)
 
     if not spec.source:
-        return f"kind 参数无效，可选 {_VALID_KINDS}"
+        return f"参数错误：`kind` 可选 {_VALID_KINDS}。"
     if not items:
-        return f"{spec.label}数据尚未同步，请稍后重试或使用 recommend_books。"
+        return f"{spec.label}数据尚未同步。可以稍后重试，或改用 `recommend_books`。"
     lines = [f"{spec.label}（{spec.description}，快照 {_format_time(synced_at)}）："]
     lines.extend(_format_item(index, item) for index, item in enumerate(items, 1))
     return "\n".join(lines)
 
 
-get_popular_books_tool = get_popular_books
+get_book_highlights_tool = get_book_highlights

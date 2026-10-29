@@ -1,4 +1,6 @@
-"""API 风格治理：集合查询别名与统一分页字段。"""
+"""
+API 风格治理：集合查询别名与统一分页字段
+"""
 
 from __future__ import annotations
 

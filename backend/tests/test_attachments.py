@@ -1,12 +1,5 @@
-"""对话附件：抽取与暂存。
-
-守两件事：
-
-1) 不支持的格式必须明确报错。 把二进制当文本喂给模型，只会得到一段乱码加一个
-   看似正常的回答 —— 那比直接报错难查得多。
-2) 抽取结果要能直接注入上下文。 换行归一、压掉连续空行、按上限截断。
-
-暂存部分只测纯生命周期（put / get / clear），它不碰数据库。
+"""
+对话附件的抽取与暂存，覆盖不支持格式的显式报错与上下文注入
 """
 
 from __future__ import annotations
@@ -35,7 +28,9 @@ class TestExtractText:
         assert text == "第一行\n\n第二行"
 
     def test_gbk_is_decoded(self):
-        """中文用户导出的 csv 大多是 GBK，按 utf-8 硬解会整篇乱码。"""
+        """
+        中文用户导出的 `csv` 大多是 GBK，按 utf-8 硬解会整篇乱码
+        """
         raw = "书名,作者\n红楼梦,曹雪芹".encode("gb18030")
         assert "红楼梦" in svc.extract_text("书目.csv", raw)
 
@@ -83,7 +78,9 @@ class TestStore:
         assert svc.get(None, owner="user:1") is None
 
     def test_name_is_stripped_of_paths(self):
-        """名字来自客户端，不能让它带着路径回显到界面上。"""
+        """
+        名字来自客户端，不能让它带着路径回显到界面上
+        """
         assert svc.put("/etc/passwd", "x", owner="user:1")["name"] == "passwd"
 
     def test_store_is_bounded(self):
@@ -97,7 +94,9 @@ class TestStore:
         assert svc._STORE == {}
 
     def test_owner_mismatch_returns_none(self):
-        """换号后不能读到上一位用户的附件。"""
+        """
+        换号后不能读到上一位用户的附件
+        """
         saved = svc.put("私有.txt", "机密", owner="user:1")
         assert svc.get(saved["id"], owner="user:2") is None
         assert svc.get(saved["id"], owner="guest:guest-abcd1234") is None
@@ -105,11 +104,11 @@ class TestStore:
 
 
 class TestAttachmentNameContract:
-    """附件名要落库并回放，否则刷新后「这条消息带过哪个文件」就消失了。
-
-    这一条锁的是跨层契约（模型列 → 响应字段），任何一层漏了都会让附件卡片
-    在刷新后静默不见 —— 那种缺失不会有异常，只会让人觉得「我明明传了」。
     """
+    附件名要落库并回放，否则刷新后附件卡片静默消失
+    """
+
+    # 回归绊线：这条跨层契约（模型列 → 响应字段）任何一层漏掉都不会抛异常，只会让人觉得“我明明传了”
 
     def test_model_declares_the_column(self):
         from app.database.models import ChatMessage
@@ -122,7 +121,9 @@ class TestAttachmentNameContract:
         assert "attachment_name" in MessageResponse.model_fields
 
     def test_migration_covers_the_column(self):
-        """列加了但没进 `_run_migrations`，存量数据库会一直缺这一列。"""
+        """
+        列加了但没进 `_run_migrations`，存量数据库会一直缺这一列
+        """
         from app.database import session as session_module
 
         source = pathlib.Path(session_module.__file__).read_text(encoding="utf-8")
@@ -130,7 +131,9 @@ class TestAttachmentNameContract:
 
 
 class TestUploadEndpointOwnership:
-    """游客上传必须绑定会话；没有会话的匿名上传直接拒绝。"""
+    """
+    游客上传必须绑定会话；没有会话的匿名上传直接拒绝
+    """
 
     def test_guest_upload_without_session_is_rejected(self, client):
         response = client.post(

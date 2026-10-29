@@ -1,15 +1,7 @@
-"""存量库迁移守卫：给已有表补列必须走 `_run_migrations`。
-
-`Base.metadata.create_all` 只创建缺失的表，表已存在时它什么都不做 —— 即使模型里
-多了新列。因此「模型有列、`_run_migrations` 没补」是存量库首次写入即失败的根因。
-
-两层守卫：
-
-  - `TestLegacySchemaUpgrade` 在一份一次性临时库上建好全部表，把迁移负责补的列
-    真的删掉，再跑一次 `_run_migrations` 并检查列回来了。这条会随迁移代码一起失败，
-    而不是随字符串改写一起失败。
-  - 下面的源码断言作为兜底，覆盖那些带索引/外键、无法安全 DROP COLUMN 的列。
 """
+存量库迁移守卫：给已有表补列必须走 `_run_migrations`
+"""
+# 回归绊线：`Base.metadata.create_all` 只创建缺失的表，表已存在时什么都不做，“模型有列、`_run_migrations` 没补”是存量库首次写入即失败的根因
 
 from __future__ import annotations
 
@@ -20,8 +12,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 
-# 无索引、无外键、无 CHECK 约束的列：SQLite 的 DROP COLUMN 对这几种都会拒绝，
-# 因此只对它们做「删掉再补回来」的真迁移验证。
+# 无索引、无外键、无 CHECK 约束的列：SQLite 的 DROP COLUMN 对这几种都会拒绝，因此只对它们做删掉再补回来的真迁移验证
 RESTORED_COLUMNS = [
     ("chat_messages", "tool_steps"),
     ("chat_messages", "process_steps"),
@@ -75,7 +66,9 @@ class TestLegacySchemaUpgrade:
 
 class TestBeijingTimeMigration:
     async def test_only_system_timestamps_shift(self, tmp_path):
-        """历史迁移只能加系统 UTC 列的 8 小时，不能动业务本地时间。"""
+        """
+        历史迁移只能加系统 UTC 列的 8 小时，不能动业务本地时间
+        """
         from app.database.models import Base
         from app.database.session import _run_migrations
 
@@ -154,7 +147,7 @@ class TestBeijingTimeMigration:
             assert news[0].reviewed_at == "2026-01-01 08:00:00"
             assert news[0].last_seen_at == "2026-01-01 08:00:00"
             assert news[0].updated_at == "2026-01-01 08:00:00"
-            # 已经是本地墙钟的 updated_at 不能被再加 8 小时。
+            # 已经是本地墙钟的 updated_at 不能被再加 8 小时
             assert news[1].updated_at == "2026-01-01 08:00:00"
             assert latest_run == "2026-01-01 08:00:00"
             assert sync_run == "2026-01-01 08:00:00"
@@ -165,7 +158,9 @@ class TestBeijingTimeMigration:
 
 class TestActivityRefineRunningReset:
     async def test_legacy_activity_refine_status_is_added_before_reset(self, tmp_path):
-        """存量库缺 refine_status 时，迁移必须先补列再重置 running。"""
+        """
+        存量库缺 refine_status 时，迁移必须先补列再重置 running
+        """
         from app.database.models import Base
         from app.database.session import _run_migrations
 
@@ -199,11 +194,8 @@ class TestActivityRefineRunningReset:
 
 
 class TestSpecialCollectionSourceUrlIndex:
-    """导入幂等键只在带标记的行上唯一，管理端来源链接允许重复。
-
-    全局唯一会让「同一天然页对应多个条目」这类合法的管理操作变成 IntegrityError
-    （500）；而完全没有唯一约束时，重复导入会造出两份学者档案。
-    所以这里锁住部分唯一索引的两个方向。
+    """
+    导入幂等键只在带标记的行上唯一，管理端来源链接允许重复
     """
 
     async def test_marker_urls_conflict_but_admin_urls_do_not(self, tmp_path):
@@ -242,7 +234,9 @@ class TestSpecialCollectionSourceUrlIndex:
 
 
 class TestChatSessionUserIdMigration:
-    """`chat_sessions.user_id` 由建表之后的提交加入模型，存量库必须能补上这一列。"""
+    """
+    `chat_sessions.user_id` 由建表之后的提交加入模型，存量库必须能补上这一列
+    """
 
     def test_model_declares_the_column(self):
         from app.database.models import ChatSession
@@ -250,21 +244,24 @@ class TestChatSessionUserIdMigration:
         assert "user_id" in ChatSession.__table__.columns
 
     def test_migration_covers_the_column(self):
-        """列加了但没进 `_run_migrations`，早于该提交的库会在首次写入会话时报缺列。"""
+        """
+        列加了但没进 `_run_migrations`，早于该提交的库会在首次写入会话时报缺列
+        """
         assert "chat_sessions ADD COLUMN user_id" in _session_source()
 
     def test_migration_covers_the_index(self):
-        """模型上这一列是索引列，`create_all` 同样不会给已有表补索引。"""
+        """
+        模型上这一列是索引列，`create_all` 同样不会给已有表补索引
+        """
         assert "ix_chat_sessions_user_id" in _session_source()
 
 
 class TestChatMessageToolStepsContract:
-    """助手消息的工具步骤按结构化的 `tool_steps` 落库并回放。
-
-    `tool_steps` 存 `[{tool, status, summary}]`（summary 由服务端算好），替代只写不读、
-    且把模型原始检索内容（含 `[参考 N] (相关度)` 内部标记）塞进库的旧 `tools_used`。
-    三层缺一层（模型列 / 迁移 / 响应字段），刷新后的「过程」时间线就会静默丢失。
     """
+    助手消息的工具步骤按结构化的 `tool_steps` 落库并回放
+    """
+
+    # 回归绊线：三层缺一层（模型列、迁移、响应字段），刷新后的过程时间线就会静默丢失
 
     def test_model_declares_tool_steps(self):
         from app.database.models import ChatMessage

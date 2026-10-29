@@ -1,4 +1,4 @@
-// SSE 帧解析守卫：分帧、CRLF、多行 data、坏 JSON。
+// SSE 帧解析守卫，覆盖分帧、CRLF、多行 data 与坏 JSON
 import assert from 'node:assert/strict'
 
 import { drainFrames, parseFrame } from '../src/utils/sse.js'

@@ -10,23 +10,80 @@
  * 管理员就没有入口去核对它们，草稿会永远堆积。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import * as api from '../api/activities'
+import * as syncApi from '../api/sync'
 import { extractErrorMessage } from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import ModalShell from '../components/common/ModalShell.vue'
 import PagerBar from '../components/common/PagerBar.vue'
+import ReadingActivitiesPanel from '../components/activities/ReadingActivitiesPanel.vue'
 import { useBackgroundTask } from '../composables/useBackgroundTask'
 import { useAuthStore } from '../stores/auth'
 import { activityStatusLabel, refineStatusLabel, sourceLabel } from '../utils/displayLabels'
 import { formatDate, formatDateTime } from '../utils/format'
 import { isImeEnter } from '../utils/keyboard'
+import { scrollBehavior } from '../utils/motion'
 import { safeExternalUrl } from '../utils/url'
 
 const PAGE_SIZE = 20
+const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const isAdmin = computed(() => auth.user?.role === 'admin')
+const TABS = [
+  { key: 'activities', label: '排期活动' },
+  { key: 'reading', label: '阅读活动档案' },
+]
+// 阅读档案原本是公开页；合并后仍对游客可见，排期活动继续要求登录。
+const initialTab =
+  route.query.tab === 'activities'
+    ? 'activities'
+    : route.query.tab === 'reading'
+      ? 'reading'
+      : auth.isAuthenticated
+        ? 'activities'
+        : 'reading'
+const activeTab = ref(initialTab)
+const readingPanelRef = ref(null)
+const officialSyncing = ref(false)
+// 页面横幅里的「重试」要回到失败的那个动作，而不是一律重拉列表。
+const errorAction = ref(null)
+
+function clearError() {
+  error.value = ''
+  errorAction.value = null
+}
+
+function switchTab(tab) {
+  if (!TABS.some((item) => item.key === tab) || activeTab.value === tab) return
+  activeTab.value = tab
+  detail.value = null
+  showEditor.value = false
+  clearError()
+  const query = { ...route.query }
+  if (tab === 'reading') query.tab = 'reading'
+  else delete query.tab
+  router.replace({ name: 'activities', query })
+  // 切视图是页面级动作，回到页首；查询串本身的变化不触发滚动。
+  window.scrollTo({ top: 0, behavior: scrollBehavior() })
+  if (tab === 'activities') load()
+}
+
+watch(
+  () => route.query.tab,
+  (value) => {
+    if (route.name !== 'activities') return
+    const next = value === 'reading' ? 'reading' : 'activities'
+    if (next === activeTab.value) return
+    activeTab.value = next
+    detail.value = null
+    clearError()
+    if (next === 'activities') load()
+  },
+)
 
 const items = ref([])
 const stats = ref({})
@@ -166,7 +223,7 @@ async function refineOne(item) {
 
 async function refinePending() {
   refining.value = true
-  error.value = ''
+  clearError()
   try {
     await refineTask.start(() => api.refineActivities({}), {
       onDone: async (res) => {
@@ -175,6 +232,7 @@ async function refinePending() {
       },
       onError: (err) => {
         error.value = extractErrorMessage(err, '批量整理失败')
+        errorAction.value = refinePending
       },
     })
   } finally {
@@ -209,9 +267,10 @@ function whenLabel(item) {
 }
 
 async function load() {
+  if (!auth.isAuthenticated) return
   const ticket = ++loadSeq
   loading.value = true
-  error.value = ''
+  clearError()
   try {
     const data = await api.listActivities({
       when: filters.when,
@@ -226,7 +285,10 @@ async function load() {
     total.value = data.total
     stats.value = data.stats || {}
   } catch (err) {
-    if (ticket === loadSeq) error.value = extractErrorMessage(err, '加载活动失败')
+    if (ticket === loadSeq) {
+      error.value = extractErrorMessage(err, '加载活动失败')
+      errorAction.value = load
+    }
   } finally {
     if (ticket === loadSeq) loading.value = false
   }
@@ -446,6 +508,41 @@ async function runWechatSync() {
   }
 }
 
+async function syncOfficialContent() {
+  if (!isAdmin.value || officialSyncing.value) return
+  officialSyncing.value = true
+  clearError()
+  notice.value = ''
+  try {
+    await syncApi.triggerSync('official_content')
+    notice.value = '已提交官网内容同步，稍后点击“刷新档案”查看新的阅读活动。'
+  } catch (err) {
+    error.value = extractErrorMessage(err, '提交官网内容同步失败')
+    errorAction.value = syncOfficialContent
+  } finally {
+    officialSyncing.value = false
+  }
+}
+
+function reloadReadingPanel() {
+  readingPanelRef.value?.reload?.()
+}
+
+function retryCurrent() {
+  const action = errorAction.value
+  clearError()
+  if (action) {
+    action()
+    return
+  }
+  if (activeTab.value === 'activities') load()
+  else reloadReadingPanel()
+}
+
+function goLogin() {
+  router.push({ name: 'chat', query: { login: '1', redirect: route.fullPath } })
+}
+
 /**
  * 关闭编辑器的唯一入口（Esc / X 都经由 `ModalShell` 的 `close` 事件走到这里）。
  * 有未保存修改时先弹确认 —— 误按一次 Esc 丢掉整页表单是最糟的结果；
@@ -476,14 +573,20 @@ watch(
     items.value = []
     total.value = 0
     stats.value = {}
-    if (!auth.isAuthenticated) return
+    notice.value = ''
+    clearError()
+    if (!auth.isAuthenticated) {
+      // 游客没有排期活动可看，自动落到公开的阅读档案。
+      activeTab.value = 'reading'
+      return
+    }
     page.value = 1
-    load()
+    if (activeTab.value === 'activities') load()
   },
 )
 
 onMounted(() => {
-  load()
+  if (auth.isAuthenticated && activeTab.value === 'activities') load()
 })
 </script>
 
@@ -491,17 +594,14 @@ onMounted(() => {
   <div class="activity-page">
     <header class="activity-head">
       <div class="head-copy">
-        <p class="eyebrow">读者活动 · 讲座与展览</p>
+        <p class="eyebrow">读者活动 · 排期与档案</p>
         <h1>活动中心</h1>
-        <p class="page-subtitle">汇集讲座、展览、读书会与培训信息</p>
+        <p class="page-subtitle">讲座、展览、读书会与阅读活动档案</p>
       </div>
       <div class="head-actions">
-        <router-link class="btn btn-secondary" to="/reading-activities">
-          <AppIcon name="book-open" :size="14" /> 阅读活动档案
-        </router-link>
-        <template v-if="isAdmin">
+        <template v-if="isAdmin && activeTab === 'activities'">
           <button class="btn btn-secondary" type="button" @click="openSync">
-            <AppIcon name="external-link" :size="14" /> 同步公众号
+            <AppIcon name="external-link" :size="14" /> 自动同步 / 导入
           </button>
           <button
             class="btn btn-secondary"
@@ -514,11 +614,44 @@ onMounted(() => {
             {{ refining ? '整理中…' : '整理待处理活动' }}
           </button>
           <button class="btn" type="button" @click="openEditor(null)">
-            <AppIcon name="plus" :size="14" /> 新增活动
+            <AppIcon name="plus" :size="14" /> 手动录入
           </button>
+        </template>
+        <template v-else-if="isAdmin">
+          <button
+            class="btn btn-secondary"
+            type="button"
+            :disabled="officialSyncing"
+            @click="syncOfficialContent"
+          >
+            <AppIcon name="refresh-cw" :size="14" />
+            {{ officialSyncing ? '提交中…' : '同步官网档案' }}
+          </button>
+          <button class="btn btn-secondary" type="button" @click="reloadReadingPanel">
+            <AppIcon name="book-open" :size="14" /> 刷新档案
+          </button>
+          <router-link class="btn btn-ghost" to="/admin/sync">同步管理</router-link>
         </template>
       </div>
     </header>
+
+    <nav class="activity-tabs segmented" role="tablist" aria-label="活动中心视图">
+      <button
+        v-for="tab in TABS"
+        :key="tab.key"
+        type="button"
+        role="tab"
+        :class="{ active: activeTab === tab.key }"
+        :aria-selected="activeTab === tab.key"
+        @click="switchTab(tab.key)"
+      >
+        {{ tab.label }}
+      </button>
+    </nav>
+
+    <p v-if="activeTab === 'reading'" class="muted small activity-tab-note">
+      阅读活动档案由官网同步生成；排期活动可在「排期活动」视图手动录入或从公众号同步。
+    </p>
 
     <div
       v-if="notice"
@@ -541,111 +674,122 @@ onMounted(() => {
         <AppIcon name="info" :size="15" />
         <span>{{ error }}</span>
       </span>
-      <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="retryCurrent">重试</button>
     </div>
 
-    <div v-if="summaryStats.length" class="overview">
-      <section class="stat-strip" aria-label="活动概览">
-        <div v-for="s in summaryStats" :key="s.label" class="item">
-          <span class="value" :class="{ warning: s.warning }">{{ s.value }}</span>
-          <span class="label">{{ s.label }}</span>
-        </div>
-      </section>
-      <p v-if="isAdmin && stats.by_source?.length" class="source-line">
-        <span>来源</span>
-        <span v-for="s in stats.by_source" :key="s.source" class="source-chip">
-          {{ sourceLabel(s.source) || s.source }} {{ s.count }}
-        </span>
-      </p>
-    </div>
+    <ReadingActivitiesPanel v-if="activeTab === 'reading'" ref="readingPanelRef" />
 
-    <div class="list-toolbar">
-      <div class="segmented" role="group" aria-label="活动时间">
-        <button
-          v-for="t in WHEN_TABS"
-          :key="t.value"
-          type="button"
-          :class="{ active: filters.when === t.value }"
-          :aria-pressed="filters.when === t.value"
-          @click="switchWhen(t.value)"
-        >
-          {{ t.label }}
-        </button>
-      </div>
-      <select v-model="filters.kind" class="toolbar-select" aria-label="活动类型" @change="resetAndLoad">
-        <option value="">全部类型</option>
-        <option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option>
-      </select>
-      <label class="search-field">
-        <AppIcon name="search" :size="15" />
-        <input
-          v-model="filters.q"
-          type="search"
-          placeholder="搜索标题或简介"
-          aria-label="搜索标题或简介"
-          @keydown.enter="onSearchEnter"
-        />
-      </label>
-      <button class="btn btn-sm" type="button" @click="resetAndLoad">搜索</button>
-    </div>
-
-    <div v-if="loading" class="status">
-      <AppIcon name="loader" :size="16" />
-      加载中…
-    </div>
-
-    <div v-else-if="!items.length" class="empty">
-      <span class="empty-icon">
-        <AppIcon name="calendar" :size="22" />
-      </span>
-      <p class="empty-title">暂无活动</p>
-      <p v-if="isAdmin" class="empty-hint">可新增活动，或从公众号文章导入</p>
-    </div>
-
-    <ul v-else class="list">
-      <li
-        v-for="item in items"
-        :key="item.id"
-        class="ac-card"
-        role="button"
-        tabindex="0"
-        @click="openDetail(item)"
-        @keydown.enter.prevent="openDetail(item)"
-        @keydown.space.prevent="openDetail(item)"
-      >
-        <div class="date">
-          <span class="month">{{ monthOf(item.start_at) }}</span>
-          <span class="day">{{ dayOf(item.start_at).slice(8) || '—' }}</span>
-        </div>
-        <div class="body">
-          <div class="card-head">
-            <h3>{{ item.title }}</h3>
-            <span class="ac-badge kind">{{ item.kind }}</span>
-            <span v-if="isAdmin" class="ac-badge" :class="`s-${item.status}`">{{
-              activityStatusLabel(item.status)
-            }}</span>
-            <span v-if="isAdmin && item.refine_status" class="ac-badge" :class="`r-${item.refine_status}`">
-              {{ refineStatusLabel(item.refine_status) }}
-            </span>
-            <span v-if="isAdmin && unverifiedFields(item).length" class="ac-badge warn-badge">
-              <AppIcon name="info" :size="11" /> {{ unverifiedFields(item).join('、') }}待核对
-            </span>
+    <template v-else-if="auth.isAuthenticated">
+      <div v-if="summaryStats.length" class="overview">
+        <section class="stat-strip" aria-label="活动概览">
+          <div v-for="s in summaryStats" :key="s.label" class="item">
+            <span class="value" :class="{ warning: s.warning }">{{ s.value }}</span>
+            <span class="label">{{ s.label }}</span>
           </div>
-          <p class="meta">
-            <span> <AppIcon name="clock" :size="12" /> {{ fmt(item.start_at) }} </span>
-            <span v-if="item.location"> <AppIcon name="map-pin" :size="12" /> {{ item.location }} </span>
-            <span v-if="item.organizer">{{ item.organizer }}</span>
-            <span class="when">{{ whenLabel(item) }}</span>
-          </p>
-          <p v-if="item.summary" class="summary">{{ item.summary }}</p>
-        </div>
-        <span class="go" aria-hidden="true">
-          <AppIcon name="arrow-left" :size="16" />
-        </span>
-      </li>
-    </ul>
+        </section>
+        <p v-if="isAdmin && stats.by_source?.length" class="source-line">
+          <span>来源</span>
+          <span v-for="s in stats.by_source" :key="s.source" class="source-chip">
+            {{ sourceLabel(s.source) || s.source }} {{ s.count }}
+          </span>
+        </p>
+      </div>
 
-    <PagerBar :page="page" :page-size="PAGE_SIZE" :total="total" @change="changePage" />
+      <div class="list-toolbar">
+        <div class="segmented" role="group" aria-label="活动时间">
+          <button
+            v-for="t in WHEN_TABS"
+            :key="t.value"
+            type="button"
+            :class="{ active: filters.when === t.value }"
+            :aria-pressed="filters.when === t.value"
+            @click="switchWhen(t.value)"
+          >
+            {{ t.label }}
+          </button>
+        </div>
+        <select v-model="filters.kind" class="toolbar-select" aria-label="活动类型" @change="resetAndLoad">
+          <option value="">全部类型</option>
+          <option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option>
+        </select>
+        <label class="search-field">
+          <AppIcon name="search" :size="15" />
+          <input
+            v-model="filters.q"
+            type="search"
+            placeholder="搜索标题或简介"
+            aria-label="搜索标题或简介"
+            @keydown.enter="onSearchEnter"
+          />
+        </label>
+        <button class="btn btn-sm" type="button" @click="resetAndLoad">搜索</button>
+      </div>
+
+      <div v-if="loading" class="status">
+        <AppIcon name="loader" :size="16" />
+        加载中…
+      </div>
+
+      <div v-else-if="!items.length" class="empty">
+        <span class="empty-icon">
+          <AppIcon name="calendar" :size="22" />
+        </span>
+        <p class="empty-title">暂无活动</p>
+        <p v-if="isAdmin" class="empty-hint">可新增活动，或从公众号文章导入</p>
+      </div>
+
+      <ul v-else class="list">
+        <li
+          v-for="item in items"
+          :key="item.id"
+          class="ac-card"
+          role="button"
+          tabindex="0"
+          @click="openDetail(item)"
+          @keydown.enter.prevent="openDetail(item)"
+          @keydown.space.prevent="openDetail(item)"
+        >
+          <div class="date">
+            <span class="month">{{ monthOf(item.start_at) }}</span>
+            <span class="day">{{ dayOf(item.start_at).slice(8) || '—' }}</span>
+          </div>
+          <div class="body">
+            <div class="card-head">
+              <h3>{{ item.title }}</h3>
+              <span class="ac-badge kind">{{ item.kind }}</span>
+              <span v-if="isAdmin" class="ac-badge" :class="`s-${item.status}`">{{
+                activityStatusLabel(item.status)
+              }}</span>
+              <span v-if="isAdmin && item.refine_status" class="ac-badge" :class="`r-${item.refine_status}`">
+                {{ refineStatusLabel(item.refine_status) }}
+              </span>
+              <span v-if="isAdmin && unverifiedFields(item).length" class="ac-badge warn-badge">
+                <AppIcon name="info" :size="11" /> {{ unverifiedFields(item).join('、') }}待核对
+              </span>
+            </div>
+            <p class="meta">
+              <span> <AppIcon name="clock" :size="12" /> {{ fmt(item.start_at) }} </span>
+              <span v-if="item.location"> <AppIcon name="map-pin" :size="12" /> {{ item.location }} </span>
+              <span v-if="item.organizer">{{ item.organizer }}</span>
+              <span class="when">{{ whenLabel(item) }}</span>
+            </p>
+            <p v-if="item.summary" class="summary">{{ item.summary }}</p>
+          </div>
+          <span class="go" aria-hidden="true">
+            <AppIcon name="arrow-left" :size="16" />
+          </span>
+        </li>
+      </ul>
+
+      <PagerBar :page="page" :page-size="PAGE_SIZE" :total="total" @change="changePage" />
+    </template>
+
+    <div v-else class="empty-state activity-login">
+      <AppIcon name="calendar" :size="38" />
+      <p>登录后查看活动中心的排期活动与报名</p>
+      <span class="muted small">阅读活动档案对游客开放，可切换到上方标签查看。</span>
+      <button class="btn btn-primary" type="button" @click="goLogin">登录查看</button>
+    </div>
 
     <!-- 详情 -->
     <ModalShell v-if="detail" :show="true" :title="detail.title" @close="closeDetail">
@@ -929,6 +1073,14 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+}
+
+.activity-tabs {
+  align-self: flex-start;
+}
+
+.activity-tab-note {
+  margin: calc(var(--space-2) * -1) 0 0;
 }
 
 /* 页头 */

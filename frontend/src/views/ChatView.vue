@@ -128,16 +128,18 @@ function showAdminDenied() {
 onMounted(async () => {
   showAdminDenied()
   window.addEventListener('admin-denied', showAdminDenied)
-  try {
-    await store.loadSessions()
-  } catch {
-    // 拉取失败不阻塞对话，下次交互时会再拉一次
-  }
+  // 监听必须在第一个 await 之前注册：会话列表请求很慢时用户可能已经切走，
+  // onBeforeUnmount 会先执行；之后再加监听会永久留在 document 上。
   document.addEventListener('mousedown', onDocumentMousedown)
   document.addEventListener('keydown', onDocumentKeydown)
   if (typeof window.matchMedia === 'function') {
     desktopMedia = window.matchMedia('(min-width: 1024px)')
     desktopMedia.addEventListener('change', syncSideOpen)
+  }
+  try {
+    await store.loadSessions()
+  } catch {
+    // 拉取失败不阻塞对话，下次交互时会再拉一次
   }
 })
 
@@ -324,7 +326,7 @@ async function handleClearAllConfirm() {
               type="button"
               class="row-del"
               title="删除会话"
-              aria-label="删除会话"
+              :aria-label="`删除会话：${s.title || '新对话'}`"
               @click="confirmDelete(s)"
             >
               <AppIcon name="trash2" :size="14" />
@@ -484,7 +486,7 @@ async function handleClearAllConfirm() {
 
       <ChatInput
         ref="chatInputRef"
-        :disabled="isStreaming || historyLoading"
+        :disabled="isStreaming || historyLoading || store.sendLock"
         :streaming-here="isStreaming && streamingSessionId === currentSessionId"
         @send="handleSend"
       />
@@ -652,6 +654,7 @@ async function handleClearAllConfirm() {
 
 /* 删除按钮悬停或键盘聚焦才出现 —— 常驻一排垃圾桶是纯噪音 */
 .row-del {
+  position: relative;
   display: none;
   align-items: center;
   justify-content: center;
@@ -668,6 +671,14 @@ async function handleClearAllConfirm() {
 .session-row:hover .row-del,
 .session-row:focus-within .row-del {
   display: inline-flex;
+}
+
+.row-del::before {
+  /* 视觉保持 22px，实际命中区扩到 38px，触屏不容易误触相邻会话。 */
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: var(--radius-sm);
 }
 
 .row-del:hover {

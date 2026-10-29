@@ -1,6 +1,6 @@
 <script setup>
 /** 书目详情页：从对话书目卡片进入，展示 OPAC 或本地馆藏详情。 */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as booksApi from '../api/books'
 import * as catalogApi from '../api/catalog'
@@ -17,7 +17,7 @@ const loading = ref(true)
 const error = ref('')
 let requestSeq = 0
 
-const isOnline = computed(() => route.query.source !== 'db')
+const isOnline = computed(() => route.query.source === 'opac')
 
 const availability = computed(() => {
   const value = book.value
@@ -73,6 +73,11 @@ async function load() {
 }
 
 onMounted(load)
+
+watch(
+  () => [route.params.id, route.query.source],
+  () => load(),
+)
 
 /** 同一标签页内返回上一页（即原对话）；新标签页没有历史时回到对话页。 */
 function goBack() {

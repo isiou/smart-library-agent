@@ -124,7 +124,11 @@ function applyQuery() {
 }
 
 function runSearch() {
-  const q = query.value.trim()
+  // 结果层的一切请求都必须用 URL 里已经生效的条件；输入框里的草稿只在
+  // 用户点击“检索”后才通过 pushQuery 生效。直接读 query.value 会让翻页/重试
+  // 把未提交的新词带进第 2 页，或静默丢掉已生效的分类。
+  const active = readSearchQuery(route.query)
+  const q = active.q.trim()
   if (isOnline.value && !q) {
     // OPAC 没有“浏览全部”接口；空检索词不能发请求，也不能把上一次结果留在页面上。
     store.$patch({ results: [], total: 0, error: null })
@@ -134,9 +138,9 @@ function runSearch() {
   searchNotice.value = ''
   store.search({
     q,
-    field: field.value,
-    category: isOnline.value ? '' : category.value,
-    page: page.value,
+    field: active.field,
+    category: isOnline.value ? '' : active.category,
+    page: active.page,
     size: pageSize.value,
   })
 }
@@ -262,6 +266,8 @@ watch(pageSize, () => {
 /** 统一在查询串里表达搜索条件；空条件退化成「浏览全部」。 */
 function pushQuery(next) {
   router.push({ query: buildSearchQuery(next) })
+  // 检索条件变化是页面级动作，回到结果顶部；浏览器前进后退仍按保存位置恢复。
+  window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
 function handleSearch() {
@@ -313,15 +319,27 @@ function browseAll() {
 
 function goPage(p) {
   if (p < 1 || p > totalPages.value || p === page.value) return
-  if (isOnline.value && !query.value.trim()) {
+  const active = readSearchQuery(route.query)
+  if (isOnline.value && !active.q.trim()) {
     searchNotice.value = '请先输入关键词'
+    return
+  }
+  // 输入框可能已有未提交的草稿；此时先按草稿重新检索到第 1 页，
+  // 不要把它和新页码拼成一个“新词第 2 页”的 URL。
+  const draft = {
+    q: query.value.trim(),
+    field: field.value,
+    category: isOnline.value ? '' : category.value,
+  }
+  if (draft.q !== active.q || draft.field !== active.field || draft.category !== active.category) {
+    handleSearch()
     return
   }
   // 浏览全部时第 1 页没有 q/category；不传 browse 会让 URL 变空、退回搜索首页。
   pushQuery({
-    q: query.value,
-    field: field.value,
-    category: isOnline.value ? '' : category.value,
+    q: active.q,
+    field: active.field,
+    category: active.category,
     page: p,
     browse: true,
   })
@@ -330,6 +348,7 @@ function goPage(p) {
 
 function backToLanding() {
   router.push({ query: {} })
+  window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
 function categoryLabel(c) {
@@ -346,12 +365,13 @@ watch([() => store.loading, () => store.total], ([loading, total]) => {
   if (loading || !searched.value || store.error) return
   const maxPage = Math.max(1, Math.ceil(total / pageSize.value))
   if (page.value <= maxPage) return
+  const active = readSearchQuery(route.query)
   page.value = maxPage
   router.replace({
     query: buildSearchQuery({
-      q: query.value,
-      field: field.value,
-      category: isOnline.value ? '' : category.value,
+      q: active.q,
+      field: active.field,
+      category: isOnline.value ? '' : active.category,
       page: maxPage,
       browse: true,
     }),

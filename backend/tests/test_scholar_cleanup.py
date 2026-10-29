@@ -1,10 +1,5 @@
-"""红树学人档案清理的规则、备份与回滚。
-
-清理是破坏性操作，测试重点不是「能删掉多少」，而是三件事：
-
-1. 规则命中与保留阈值可预测；
-2. 写库前一定有备份；
-3. 回滚能把正文、状态与三元组一起恢复，且不会误删归档条目的三元组。
+"""
+红树学人档案清理的规则、备份与回滚
 """
 
 from __future__ import annotations
@@ -64,7 +59,9 @@ class TestLoadRules:
         assert rules.include
 
     def test_empty_include_patterns_is_rejected(self, tmp_path):
-        """没有主题规则就无从判断「无关论文」，必须拒绝而不是全部保留/删除。"""
+        """
+        没有主题规则就无从判断“无关论文”，必须拒绝而不是全部保留/删除
+        """
         path = tmp_path / "rules.json"
         path.write_text(json.dumps({"include_patterns": []}), encoding="utf-8")
         with pytest.raises(ValueError):
@@ -114,7 +111,9 @@ class TestPlanItem:
         assert any(reason.startswith("excluded:") for reason in plan.reasons)
 
     def test_archive_content_is_the_source_for_repeated_runs(self):
-        """第二次清理必须从 content_archive 重新评估，不能在上次裁短的结果上再裁。"""
+        """
+        第二次清理必须从 content_archive 重新评估，不能在上次裁短的结果上再裁
+        """
         archived = "Mangrove A | Wetlands | 2019\nMangrove B | Wetlands | 2020\nUnrelated | X | 2021"
         item = _item(content="Mangrove A", content_archive=archived)
         plan = cleanup.plan_item(item, _rules())
@@ -151,7 +150,9 @@ class TestPlanItem:
 
 
 class TestBackupAndRollback:
-    """真实 SQLite 上的 apply → rollback：正文、状态、三元组逐项恢复。"""
+    """
+    真实 SQLite 上的 apply → rollback：正文、状态、三元组逐项恢复
+    """
 
     def _database(self, tmp_path):
         path = tmp_path / "library.db"
@@ -226,7 +227,7 @@ class TestBackupAndRollback:
                 "SELECT status FROM special_collection_items WHERE id = 2"
             ).fetchone()[0]
             assert archived_status == "archived"
-            # 归档不删三元组：图谱按 status 排除它们，回滚才有完整依据。
+            # 归档不删三元组：图谱按 status 排除它们，回滚才有完整依据
             assert (
                 connection.execute("SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 2").fetchone()[0]
                 == 1

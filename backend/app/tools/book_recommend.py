@@ -13,6 +13,7 @@ from sqlalchemy import func, or_, select
 
 from app.database.models import Book, RecommendationRecord
 from app.database.session import async_session
+from app.tools.arguments import clean_text, tool_guard
 from app.tools.common import is_online_mode, like_pattern, publish_books_card, status_label
 from app.utils.context import current_user_id
 
@@ -365,14 +366,17 @@ def _online_entries(books: list) -> list[dict]:
 
 
 @tool
+@tool_guard("图书推荐暂时不可用，请稍后重试。")
 async def recommend_books(preferences: str = "") -> str:
-    """用途：根据主题或阅读偏好推荐书目。
-    适用：用户主动请求荐书，或希望按兴趣、主题、学习目标筛选图书。
-    不适用：只查某一本已知书名用 search_books 或 get_book_detail。
-    参数：preferences 为简短关键词或偏好描述；多个方向用逗号、顿号或「和」分隔（如「科幻、计算机」）。
-    返回：最多 8 本候选，含标题、作者、分类与推荐理由所需信息。
-    边界：在线模式从 OPAC 实时检索，按入藏日期排序并排除期刊/报纸；空偏好时给出近期入藏候选；不得声称读取未提供的个人信息。
     """
+    工具作用：根据主题或阅读偏好推荐馆藏图书。
+    使用条件：读者主动请求荐书，或希望按兴趣、主题、学习目标筛选图书时调用。只查某一本已知书名时改用 `search_books` 或 `get_book_detail`。
+    参数与可选：`preferences` 为可选偏好描述，使用简短关键词；多个方向用逗号、顿号或“和”分隔，例如“科幻、计算机”。留空时返回近期入藏候选。
+    返回值：返回最多 8 本候选，包含题名、作者、分类与推荐理由所需的信息。
+    失败与边界：在线模式从 OPAC 实时检索，按入藏日期排序并排除期刊与报纸；不得声称读取未提供的个人信息，不承诺本地可借状态。
+    """
+    preferences = clean_text(preferences, max_chars=200)
+
     if is_online_mode():
         from app.services.catalog_service import CatalogError
 
@@ -382,8 +386,8 @@ async def recommend_books(preferences: str = "") -> str:
             return str(exc)
         if not books:
             if mode == "empty_pref":
-                return "在线目录暂时没有可取回的推荐数据"
-            return "没有找到匹配的在线书目"
+                return "在线目录暂时没有可取回的推荐数据。请稍后重试。"
+            return "没有找到匹配的在线书目。可以更换关键词再试。"
         await _persist_recommendation_record(preferences, _online_entries(books))
         text = "在线目录候选（按入藏日期排序）：\n" + _format_online_books(books)
         if publish_books_card("recommend", _online_card_items(books)):
@@ -393,10 +397,10 @@ async def recommend_books(preferences: str = "") -> str:
     books, mode = await _collect_recommend_books(preferences)
     if not books:
         if mode == "empty_pref":
-            return "暂时没有图书推荐数据"
+            return "暂时没有图书推荐数据。请稍后重试。"
         if mode == "multi":
-            return "没有找到匹配的图书"
-        return "暂时没有找到匹配的图书推荐"
+            return "没有找到匹配的图书。可以更换关键词再试。"
+        return "暂时没有找到匹配的图书推荐。可以更换关键词再试。"
 
     await _persist_recommendation_record(preferences, _local_entries(books))
     text = _format_books(books)

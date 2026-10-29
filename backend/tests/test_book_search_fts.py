@@ -1,4 +1,6 @@
-"""馆藏检索：FTS5、2 字兜底与历史预算。"""
+"""
+馆藏检索：FTS5、2 字兜底与历史预算
+"""
 
 from __future__ import annotations
 

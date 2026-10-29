@@ -68,7 +68,10 @@ export function useSpecialTabs({ route, router, auth, enterTab, onItemChange }) 
   watch(
     () => route?.query?.tab,
     (value) => {
-      const next = String(value || 'items')
+      // 离开 /special 时 query 会被清空；不能把“没有 tab”当成切回 items，
+      // 否则组件已卸载但还会多打一次列表请求。
+      if (!value) return
+      const next = String(value)
       if (!TAB_NAMES.includes(next)) return
       if (next === 'manage' && !auth.isAdmin) return
       if (next === tab.value) return

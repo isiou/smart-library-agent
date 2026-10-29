@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onErrorCaptured, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import NavBar from './NavBar.vue'
 import SideBar from './SideBar.vue'
@@ -7,7 +7,23 @@ import SideBar from './SideBar.vue'
 const route = useRoute()
 const sidebarOpen = ref(false)
 const isMobile = ref(false)
+const viewError = ref('')
 let mediaQuery = null
+
+// 页面级错误只替换内容区，保留侧栏、导航与正在进行的流；
+// 真正的整站资源加载失败由 router.onError 处理。
+onErrorCaptured((error, instance, info) => {
+  console.error('Page render error:', error, info)
+  viewError.value = '页面渲染失败，请刷新或切换到其他页面。'
+  return false
+})
+
+watch(
+  () => route.fullPath,
+  () => {
+    viewError.value = ''
+  },
+)
 
 function toggleSidebar() {
   sidebarOpen.value = !sidebarOpen.value
@@ -30,6 +46,12 @@ function onKeydown(event) {
 watch(() => route.path, closeSidebar)
 
 // 抽屉打开后把焦点送进导航；关闭时还给汉堡按钮，否则焦点会留在 inert 区域。
+// 移动端抽屉打开时锁住背景滚动；关闭或组件卸载时恢复。
+// 只锁 body overflow，不动页面结构，避免和会话列表滚动位置互相影响。
+watch([sidebarOpen, isMobile], ([open, mobile]) => {
+  document.body.style.overflow = open && mobile ? 'hidden' : ''
+})
+
 watch(sidebarOpen, async (open) => {
   if (!isMobile.value) return
   await nextTick()
@@ -70,6 +92,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   mediaQuery?.removeEventListener('change', syncViewport)
   document.removeEventListener('keydown', onKeydown)
+  document.body.style.overflow = ''
 })
 </script>
 
@@ -104,7 +127,11 @@ onBeforeUnmount(() => {
           'content--standalone': route.meta.standalone,
         }"
       >
-        <router-view />
+        <div v-if="viewError" class="status-msg error" role="alert">
+          <p>{{ viewError }}</p>
+          <button class="btn btn-secondary btn-sm" type="button" @click="viewError = ''">重试</button>
+        </div>
+        <router-view v-else />
       </main>
     </div>
   </div>
@@ -180,6 +207,7 @@ onBeforeUnmount(() => {
     inset: 0;
     background: var(--overlay-bg);
     z-index: var(--z-sidebar-overlay);
+    overscroll-behavior: contain;
     animation: fadeIn var(--transition-fast) ease;
   }
 }

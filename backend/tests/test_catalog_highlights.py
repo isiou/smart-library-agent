@@ -1,4 +1,6 @@
-"""热门榜与官网书单的解析、同步、公开端点与工具。"""
+"""
+热门榜与官网书单的解析、同步、公开端点与工具
+"""
 
 from __future__ import annotations
 
@@ -145,14 +147,14 @@ class TestHighlightSyncAndAPI:
             if "top100_adv.php" in url:
                 return SEARCH_HTML
             if url.rstrip("/") == "https://library.xujc.com":
-                # 其余官网栏目没有卡片，允许同步失败并保留空组。
+                # 其余官网栏目没有卡片，允许同步失败并保留空组
                 return LIBRARY_HOME
             raise service.CatalogHighlightError("unexpected URL")
 
         monkeypatch.setattr(service, "_fetch", fake_fetch)
         login = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
         admin = {"Authorization": f"Bearer {login.json()['access_token']}"}
-        # 刷新改为后台任务：202 只表示已受理，结果要按 task_id 取。
+        # 刷新改为后台任务：202 只表示已受理，结果要按 task_id 取
         refreshed = client.post("/api/v1/admin/catalog/highlights/refresh", headers=admin)
         assert refreshed.status_code == 202, refreshed.text
         task = wait_for_task(client, admin, refreshed.json()["task_id"])
@@ -210,7 +212,7 @@ class TestPopularBooksTool:
             return spec, [item], "2026-01-01T00:00:00"
 
         monkeypatch.setattr(book_highlights, "load_group_items", fake_load_group_items)
-        result = await book_highlights.get_popular_books.ainvoke({"kind": "borrow", "limit": 5})
+        result = await book_highlights.get_book_highlights.ainvoke({"kind": "borrow", "limit": 5})
         assert "热门借阅" in result
         assert "测试热门书" in result
         assert "借阅册次 9" in result

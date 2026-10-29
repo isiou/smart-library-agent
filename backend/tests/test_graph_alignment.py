@@ -1,9 +1,7 @@
-"""实体对齐的纯函数。
-
-这些规则决定「同一个实体是不是一个节点」。名字归一化错一次，图谱就会裂成
-两块，而构建、接口与前端都不会报错 —— 它们只会展示一张看起来正常、
-实际上互相断开的图。
 """
+实体对齐的纯函数
+"""
+# 回归绊线：名字归一化错一次图谱就会裂成两块，而构建、接口与前端都不报错
 
 from __future__ import annotations
 
@@ -33,8 +31,9 @@ class TestNormalizeEntityName:
         assert normalize_entity_name(None) == ""
 
     def test_names_with_parentheses_are_not_stripped(self):
-        """`Liu, Jingchun (1)` 是源数据里真实存在的另一个作者字符串，
-        去掉括注会把它和 `Liu, Jingchun` 合并成一个人。"""
+        """
+        括注不能剥掉，源数据里 `Liu, Jingchun (1)` 是另一个人
+        """
         assert normalize_entity_name("Liu, Jingchun (1)") == "Liu, Jingchun (1)"
 
 
@@ -92,7 +91,9 @@ class TestEntityResolver:
 
 class TestReversibleVariants:
     def test_high_frequency_names_use_expected_traditional_forms(self):
-        """台/钟 是多对一反向映射，不能落成 檯/鐘。"""
+        """
+        台/钟 是多对一反向映射，不能落成 檯/鐘
+        """
         variants = name_variants("台湾")
         assert "臺灣" in variants
         variants = name_variants("钟南山")

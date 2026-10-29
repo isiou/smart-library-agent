@@ -319,6 +319,7 @@ a:focus-visible,
   width: 100%;
   max-width: 560px;
   max-height: 85vh;
+  max-height: 85dvh;
   overflow-y: auto;
   box-shadow: var(--shadow-overlay);
   animation: slideUp var(--transition-normal) ease;
@@ -501,6 +502,10 @@ a:focus-visible,
 /* ---- 工具类：按钮 ---- */
 /* .btn 默认是实心主色按钮；裸 class="btn" 必须实心，透明变体用 .btn.ghost。
    作用域样式管不到子组件内部，不要在视图里另复制一份实心样式。 */
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -670,6 +675,7 @@ a:focus-visible,
   flex: 1;
   min-width: 180px;
   padding: 0 12px;
+  border: 1px solid var(--color-border-input);
   color: var(--color-text-muted);
 }
 
@@ -983,14 +989,27 @@ a:focus-visible,
   line-height: 1.6;
 }
 
+/* iOS 对小于 16px 的表单控件会在聚焦时自动缩放页面，移动端统一抬到 16px。 */
+@media (max-width: 767px) {
+  .form-input,
+  .form-select,
+  .form-textarea,
+  .search-field input,
+  .pager-jump input {
+    font-size: 16px;
+  }
+}
+
 /* ---- 动画 ---- */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
 }

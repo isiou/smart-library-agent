@@ -1,22 +1,12 @@
-"""知识图谱筛选、统计与批量重建索引的测试。
-
-图谱有约 40 万条边，而单次响应上限 1000 —— 筛选是让图可读的主要手段，
-不是可选装饰。这些测试锁住四件事：
-
-1) 筛选真的下推到 SQL，且返回的边数与库里的行数一致；
-2) 统计端点暴露了筛选项。回归绊线：`GraphStatsOut` 缺 `by_predicate` 声明时，
-   Pydantic 会把它静默丢弃，下拉框永远是空的而端点仍返回 200；
-3) 一个实体只能有一个节点，否则图谱会静默断成几簇；
-4) 批量重建索引能补齐导入数据缺失的向量 —— 这条路径必须存在，
-   否则导入的学人档案根本进不了语义检索。
-
-断言的行来自 `graph_corpus` fixture，不依赖开放数据导入。
 """
+知识图谱的筛选、统计与批量重建索引，断言的行来自 `graph_corpus`
+"""
+# 回归绊线：`GraphStatsOut` 缺 `by_predicate` 声明时 Pydantic 会静默丢弃，下拉框永远是空的而端点仍返回 200
 
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 
 from app.database.models import KnowledgeEntityAlias, KnowledgeTriple, SpecialCollectionItem
 from app.database.session import async_session
@@ -24,7 +14,9 @@ from app.services import special_collection_service as scs
 
 
 class TestGraphFilters:
-    """`load_graph` 的筛选必须走 SQL，不能在 Python 里过滤 40 万行。"""
+    """
+    `load_graph` 的筛选必须走 SQL，不能在 Python 里过滤 40 万行
+    """
 
     async def test_predicate_filter_narrows_results(self, graph_corpus):
         async with async_session() as session:
@@ -38,12 +30,14 @@ class TestGraphFilters:
         assert filtered["edges"], "按关系类型筛选后不应为空"
         for edge in filtered["edges"]:
             assert edge["label"] == "任职于"
-        # 边数必须与库里的行数吻合（受 limit 限制），只断言"非空"会漏掉多筛/少筛
+        # 边数必须与库里的行数吻合（受 limit 限制），只断言非空会漏掉多筛或少筛
         assert len(filtered["edges"]) == min(expected, 50)
         assert len(filtered["edges"]) <= len(all_edges["edges"])
 
     async def test_subject_filter_returns_ego_network(self, graph_corpus):
-        """以某实体为中心时，它应出现在每条边的某一端，且边数等于库里的行数。"""
+        """
+        以某实体为中心时，它应出现在每条边的某一端，且边数等于库里的行数
+        """
         async with async_session() as session:
             stats = await scs.graph_stats(session)
             target = stats["top_subjects"][0]["name"]
@@ -57,7 +51,7 @@ class TestGraphFilters:
             ).scalar() or 0
         assert net["edges"], f"{target} 的自我网络不应为空"
         for edge in net["edges"]:
-            # 节点 id 带类型前缀（`person:Lin, Boqiang`），比较时只取名字那一段。
+            # 节点 id 带类型前缀（`person:Lin, Boqiang`），比较时只取名字那一段
             endpoints = {
                 edge["source"].split(":", 1)[-1],
                 edge["target"].split(":", 1)[-1],
@@ -66,8 +60,7 @@ class TestGraphFilters:
         assert len(net["edges"]) == min(expected, 60)
 
     async def test_limit_is_respected(self, graph_corpus):
-        # fixture 只有 9 条边；用 5/10 才能真正证明 limit 被应用，
-        # 而不是「10 和 40 都大于 9，所以看起来都通过」。
+        # fixture 只有 9 条边，用 5/10 才能真正证明 limit 被应用，而不是 10 和 40 都大于 9 所以看起来都通过
         async with async_session() as session:
             small = await scs.load_graph(session, limit=5)
             large = await scs.load_graph(session, limit=10)
@@ -88,13 +81,65 @@ class TestGraphFilters:
         assert result["edges"] == []
         assert result["nodes"] == []
 
+    async def test_self_loop_is_neither_drawn_nor_counted(self, graph_corpus):
+        """自环是抽取噪声，图谱与页头统计都不能包含它"""
+        async with async_session() as session:
+            item = SpecialCollectionItem(
+                title="自环测试条目",
+                collection_type="minnan",
+                source_url="test:graph:self-loop",
+            )
+            session.add(item)
+            await session.flush()
+            session.add(
+                KnowledgeTriple(
+                    item_id=item.id,
+                    subject="自环测试实体",
+                    predicate="刊载于",
+                    object="自环测试实体",
+                    subject_type="work",
+                    object_type="work",
+                    confidence="high",
+                    source_span="自环测试依据",
+                )
+            )
+            await session.commit()
+            try:
+                result = await scs.load_graph(session, subject="自环测试实体", limit=10)
+                stats = await scs.graph_stats(session)
+                expected = (
+                    await session.execute(
+                        select(func.count(KnowledgeTriple.id))
+                        .join(SpecialCollectionItem, SpecialCollectionItem.id == KnowledgeTriple.item_id)
+                        .where(
+                            or_(
+                                SpecialCollectionItem.status.is_(None),
+                                SpecialCollectionItem.status != "archived",
+                            ),
+                            KnowledgeTriple.subject != KnowledgeTriple.object,
+                        )
+                    )
+                ).scalar() or 0
+            finally:
+                await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id))
+                await session.execute(
+                    delete(SpecialCollectionItem).where(SpecialCollectionItem.id == item.id)
+                )
+                await session.commit()
+        assert result["edges"] == []
+        assert result["triple_count"] == 0
+        assert stats["triples"] == expected
+        assert sum(row["count"] for row in stats["by_predicate"]) == stats["triples"], (
+            "关系类型分布与总数必须同时排除自环"
+        )
+
 
 class TestGraphStatsExposesFilterOptions:
-    """统计端点必须给出关系类型分布，否则前端筛选下拉框是空的。
-
-    回归绊线：service 返回了 `by_predicate`，但 `GraphStatsOut` 没有这个字段，
-    Pydantic 静默丢弃，前端拿到的永远是空列表。
     """
+    统计端点必须给出关系类型分布，否则前端筛选下拉框是空的
+    """
+
+    # 回归绊线：service 返回了 `by_predicate`，但 `GraphStatsOut` 没有这个字段，Pydantic 静默丢弃
 
     async def test_stats_include_predicate_breakdown(self, graph_corpus):
         async with async_session() as session:
@@ -109,17 +154,21 @@ class TestGraphStatsExposesFilterOptions:
         assert len(stats["by_predicate"]) == distinct, "分布少了一类关系，下拉框会缺选项"
 
     async def test_stats_schema_round_trips_the_service_output(self, graph_corpus, assert_schema_covers):
-        """锁住 schema —— 服务层产出的每个键都必须声明，漏了会被 Pydantic 悄悄丢掉。"""
+        """
+        服务层产出的每个键都必须在 schema 里声明，漏了会被 Pydantic 静默丢弃
+        """
         from app.schemas.special_collection import GraphStatsOut
 
         async with async_session() as session:
             stats = await scs.graph_stats(session)
         assert_schema_covers(GraphStatsOut, stats, "graph_stats")
-        # 未声明的键会被丢弃，因此"原样往返"同时覆盖了字段缺失与丢弃
+        # 未声明的键会被丢弃，因此原样往返同时覆盖了字段缺失与丢弃
         assert GraphStatsOut(**stats).model_dump() == stats
 
     async def test_top_subjects_are_people(self, graph_corpus):
-        """`subject` 也装论文题名，不过滤会让人名榜被巨型论文淹没。"""
+        """
+        `subject` 也装论文题名，不过滤会让人名榜被巨型论文淹没
+        """
         async with async_session() as session:
             stats = await scs.graph_stats(session)
             people = (
@@ -140,7 +189,9 @@ class TestGraphStatsExposesFilterOptions:
 
 
 class TestGraphApiFilters:
-    """HTTP 层的参数校验与认证。"""
+    """
+    HTTP 层的参数校验与认证
+    """
 
     def test_graph_is_browsable_by_guests_but_rejects_bad_credentials(self, client):
         assert client.get("/api/v1/special-collections/graph").status_code == 200
@@ -170,7 +221,9 @@ class TestGraphApiFilters:
             assert edge["label"] == "任职于"
 
     def test_stats_endpoint_returns_predicates(self, client, login_headers, graph_corpus):
-        """HTTP 层不得丢掉 `by_predicate` —— 必须与服务层逐项一致。"""
+        """
+        HTTP 层不得丢掉 `by_predicate` —— 必须与服务层逐项一致
+        """
         import asyncio
 
         headers = login_headers(client)
@@ -187,13 +240,13 @@ class TestGraphApiFilters:
 
 
 class TestBulkReindexExists:
-    """导入的学人档案必须能被批量重建索引 —— 缺了它，语义检索一条都搜不到。"""
+    """
+    导入的学人档案必须能被批量重建索引 —— 缺了它，语义检索一条都搜不到
+    """
 
     async def test_bulk_reindex_delegates_granularity_to_item_type(self, graph_corpus, monkeypatch):
-        """批量路径不覆盖 `chunked`，粒度交给 `index_item` 按 `collection_type` 决定。
-
-        分块学人会击穿向量库（见 `test_special_collection_indexing`），但非学人长文需要尾部
-        也可检索 —— 所以学人走单向量 + 截断，其余走分块 + 不截断。
+        """
+        批量路径不传 `chunked`，学人走单向量加截断，其余走分块加不截断
         """
         seen: dict = {}
 
@@ -207,7 +260,7 @@ class TestBulkReindexExists:
             stats = await scs.reindex_items(session, limit=1, force=True)
 
         assert seen["chunked_arg"] is None, "批量路径应让 index_item 按类型决定粒度，而不是强制 chunked"
-        # 统计口径也要对得上，否则管理员看到的「已索引 N 条」是假的
+        # 统计口径也要对得上，否则管理员看到的“已索引 N 条”是假的
         assert stats == {
             "total": 1,
             "indexed": 1,
@@ -232,7 +285,9 @@ class TestBulkReindexExists:
         assert "论" * 200 not in capped
 
     def test_build_item_text_keeps_metadata_prefix(self):
-        """元数据前置是有意的：查询「红树学人 手稿」要能命中目录字段。"""
+        """
+        元数据前置是有意的：查询“红树学人 手稿”要能命中目录字段
+        """
         from app.database.models import SpecialCollectionItem
 
         item = SpecialCollectionItem(
@@ -245,10 +300,8 @@ class TestBulkReindexExists:
 
 
 class TestReindexEndpoint:
-    """`POST /special-collections/reindex` 补上了「导入后无法建索引」的缺口。
-
-    导入只写 SQLite 行并把 is_vectorized 置为 False；在此之前没有任何批量入口，
-    导入的学人档案对语义检索完全不可见（知识库与规章都有 reindex-all）。
+    """
+    批量重建索引端点让导入的学人档案进入语义检索
     """
 
     def test_endpoint_is_registered(self, client):
@@ -276,7 +329,7 @@ class TestReindexEndpoint:
         body = task["result"]
         assert set(body) >= {"total", "indexed", "skipped", "errors", "vectors"}
         assert body["total"] <= 1
-        # 三个分项必须闭合，否则管理员按这个数字判断"还差多少条未索引"就是错的
+        # 三个分项必须闭合，否则管理员按这个数字判断还差多少条未索引就是错的
         assert body["total"] == body["indexed"] + body["skipped"] + body["errors"]
 
     def test_limit_is_bounded(self, client, login_headers):
@@ -288,12 +341,10 @@ class TestReindexEndpoint:
         )
 
     def test_failed_embed_does_not_delete_existing_vectors(self, monkeypatch, fake_collection):
-        """`replace_entry_vectors` 先算嵌入再删旧向量 —— 嵌入失败不能把条目从检索里抹掉。
-
-        回归绊线：这个用例一度只断言源码里出现 `replace_entry_vectors` 字样，
-        任何注释都能满足，等于没有守卫。现在真的让它失败一次：顺序只要被改成
-        「先删后嵌」，`deleted` 就不为空。
         """
+        `replace_entry_vectors` 先算嵌入再删旧向量，嵌入失败不能把条目从检索里抹掉
+        """
+        # 回归绊线：这个用例一度只断言源码里出现 `replace_entry_vectors` 字样，任何注释都能满足，顺序改成先删后嵌也照样通过
         from app.database import chroma
         from app.services import rag_service
         from app.services.embedding_service import EmbeddingService
@@ -320,11 +371,11 @@ class TestReindexEndpoint:
 
 
 class TestPredicateNormalisation:
-    """LLM 抽取会产生近义谓词，让图谱筛选出现重复选项。
-
-    实测修正前有 12 类谓词，其中 8 类其实是同一批关系的不同写法
-    （发表于 / 发表论文于 / 发表期刊为 / 发表年份 …）。
     """
+    近义谓词必须归一，否则图谱筛选出现重复选项
+    """
+
+    # 回归绊线：修正前有 12 类谓词，其中 8 类其实是同一批关系的不同写法（发表于、发表论文于、发表期刊为、发表年份）
 
     @pytest.mark.parametrize(
         ("raw", "expected"),
@@ -349,7 +400,9 @@ class TestPredicateNormalisation:
 
     @pytest.mark.parametrize("canonical", ["发表", "发表日期", "刊载于", "任职于", "著有", "收录于"])
     def test_canonical_forms_are_untouched(self, canonical):
-        """确定性生成的三元组已经是规范写法，归一化不得改写它们。"""
+        """
+        确定性生成的三元组已经是规范写法，归一化不得改写它们
+        """
         assert scs.normalize_predicate(canonical) == canonical
 
     def test_unknown_predicates_pass_through(self):
@@ -360,7 +413,9 @@ class TestPredicateNormalisation:
         assert scs.normalize_predicate("   ") == ""
 
     def test_parser_applies_normalisation(self):
-        """归一化必须在解析时生效，否则新抽取的数据又会写出近义谓词。"""
+        """
+        归一化必须在解析时生效，否则新抽取的数据又会写出近义谓词
+        """
         raw = (
             '[{"subject":"甲","predicate":"发表于","object":"某刊",'
             '"subject_type":"person","object_type":"work","evidence":"原文"}]'
@@ -370,7 +425,9 @@ class TestPredicateNormalisation:
         assert triples[0].predicate == "发表"
 
     async def test_existing_data_is_normalised(self, graph_corpus):
-        """库里不应再残留近义谓词，否则筛选下拉框会出现重复选项。"""
+        """
+        库里不应再残留近义谓词，否则筛选下拉框会出现重复选项
+        """
         async with async_session() as session:
             rows = (await session.execute(select(KnowledgeTriple.predicate).distinct())).scalars().all()
         assert rows, "没有任何三元组，这条检查会永远通过"
@@ -379,16 +436,11 @@ class TestPredicateNormalisation:
 
 
 class TestEntityIdentity:
-    """同一个实体只能有一个节点。
-
-    节点 id 是 `{kind}:{name}`，而同一个名字在不同三元组里可能带着不同类型 ——
-    「厦门大学嘉庚学院」作为主语时是 `org`，作为「图书馆 所属机构为 …」的宾语时是
-    `concept`。于是同一实体裂成两个节点，图谱被静默切成两簇，看起来毫无关系。
-    用户看到的现象是「信息怎么这么离散」。
-
-    名字本身就是这个图谱的身份：三元组里存的是字符串，没有实体表。
-    所以这些用例盯着「一个名字 = 一个节点」。
     """
+    同一个实体只能有一个节点，节点 id 是 `{kind}:{name}`
+    """
+
+    # 回归绊线：同一名字在不同三元组里带着不同类型时会裂成两个节点，图谱被静默切成两簇
 
     async def test_no_duplicate_labels_in_ego_network(self, graph_corpus):
         async with async_session() as session:
@@ -398,7 +450,9 @@ class TestEntityIdentity:
         assert not duplicates, f"同一实体裂成了多个节点：{duplicates}"
 
     async def test_ego_network_is_one_connected_component(self, graph_corpus):
-        """裂成两个节点时图谱会变成互不相连的两块 —— 这是最直观的症状。"""
+        """
+        裂成两个节点时图谱会变成互不相连的两块 —— 这是最直观的症状
+        """
         async with async_session() as session:
             net = await scs.load_graph(session, subject=graph_corpus["hub"], limit=60)
         assert net["nodes"], "枢纽实体的自我网络是空的"
@@ -421,7 +475,9 @@ class TestEntityIdentity:
         assert not isolated, f"有 {len(isolated)} 个节点与主体不相连：{sorted(isolated)[:5]}"
 
     async def test_specific_kind_wins_over_concept(self, graph_corpus):
-        """合并时保留最具体的类型，不要被默认的 `concept` 覆盖。"""
+        """
+        合并时保留最具体的类型，不要被默认的 `concept` 覆盖
+        """
         async with async_session() as session:
             net = await scs.load_graph(session, subject=graph_corpus["hub"], limit=60)
         hub = [n for n in net["nodes"] if n["label"] == graph_corpus["hub"]]
@@ -431,7 +487,9 @@ class TestEntityIdentity:
         )
 
     async def test_every_node_has_a_kind_prefix(self, graph_corpus):
-        """前端 `kindOf()` 靠 `kind:name` 取类型上色，格式不能变。"""
+        """
+        前端 `kindOf()` 靠 `kind:name` 取类型上色，格式不能变
+        """
         async with async_session() as session:
             net = await scs.load_graph(session, limit=50)
         assert net["nodes"], "图谱为空，这条检查会永远通过"
@@ -443,7 +501,9 @@ class TestEntityIdentity:
 
 
 class TestListItemPayload:
-    """列表卡片不返回完整正文 —— 学者正文最长 2.6 万字，首屏不该传输论文库。"""
+    """
+    列表卡片不返回完整正文 —— 学者正文最长 2.6 万字，首屏不该传输论文库
+    """
 
     def test_search_omits_content_by_default(self, client, graph_corpus):
         body = client.get("/api/v1/special-collections/search", params={"size": 5}).json()
@@ -460,10 +520,8 @@ class TestListItemPayload:
 
 class TestKeywordNormalisation:
     def test_json_string_from_raw_sql_is_flattened(self):
-        """原生 SQL 取出的 keywords 是 JSON 字符串。
-
-        回归绊线：不解析就塞进 focus，界面上会出现
-        `["\\u9648\\u5609\\u5e9a"]` 这种原始载荷，而不是「陈嘉庚」。
+        """
+        原生 SQL 取出的 keywords 是 JSON 字符串，必须解析，否则界面显示原始载荷
         """
         assert scs.flatten_keywords('["陈嘉庚", "人类"]') == ["陈嘉庚", "人类"]
         assert scs.flatten_keywords('{"journals": ["Wetlands"], "paper_count": 3}') == ["Wetlands"]
@@ -473,12 +531,11 @@ class TestKeywordNormalisation:
 
 
 class TestKeywordFocus:
-    """关键词不是实体，但聚焦后必须成为图上可见的节点。
-
-    回归绊线：旧实现没有 keyword 参数，前端拿关键词去实体表里找，找不到就
-    显示「无关键词」。关键词节点、命中的资料以及资料里的实体必须一起返回。
-    关键词恰好与某个实体同名时则复用该实体，见 `TestKeywordEntityAnchor`。
     """
+    关键词不是实体，但聚焦后必须成为图上可见的节点
+    """
+
+    # 回归绊线：旧实现没有 keyword 参数，前端拿关键词去实体表里找，找不到就显示“无关键词”
 
     async def test_keyword_focus_returns_keyword_node_and_relations(self, graph_corpus):
         async with async_session() as session:
@@ -491,13 +548,13 @@ class TestKeywordFocus:
         assert result["focus"]["type"] == "keyword"
         assert result["focus"]["matched"] is True
         assert result["focus"]["item_count"] >= 1
-        # 命中的资料必须包含「嘉庚沿革」这条 fixture，而不是只返回关键词节点
+        # 命中的资料必须包含“嘉庚沿革”这条 fixture，而不是只返回关键词节点
         assert any(item["title"] == "图谱语料：嘉庚沿革" for item in result["focus"]["items"])
 
     async def test_keyword_focus_links_item_creator_and_triples(self, graph_corpus):
         async with async_session() as session:
             result = await scs.load_graph(session, keyword="嘉庚", limit=60)
-        # fixture 里的条目 creator 是「测试」，关键词应有一条「关联资料」边指向它
+        # fixture 里的条目 creator 是“测试”，关键词应有一条“关联资料”边指向它
         labels = {node["label"] for node in result["nodes"]}
         assert "测试" in labels
         assert any(edge["label"] == "关联资料" for edge in result["edges"])
@@ -505,8 +562,20 @@ class TestKeywordFocus:
             "命中资料的三元组没有进入关键词图，跨资料关系仍然断裂"
         )
 
+    async def test_keyword_items_respect_collection_type(self, graph_corpus):
+        """关键词命中的资料也要服从类别筛选，否则图中会出现被筛掉的类别"""
+        async with async_session() as session:
+            hongshu = await scs.load_graph(session, keyword="红树", collection_type="hongshu", limit=60)
+            minnan = await scs.load_graph(session, keyword="红树", collection_type="minnan", limit=60)
+        assert hongshu["focus"]["item_count"] >= 1
+        assert all(item["collection_type"] == "hongshu" for item in hongshu["focus"]["items"])
+        assert minnan["focus"]["item_count"] == 0, "类别筛选没有作用到关键词命中的资料上"
+        assert [node["id"] for node in minnan["nodes"]] == ["keyword:红树"]
+
     async def test_unknown_keyword_still_returns_the_keyword_node(self, graph_corpus):
-        """没有命中资料时也不能是一片空白 —— 用户至少要知道「没有资料使用它」。"""
+        """
+        没有命中资料时也不能是一片空白 —— 用户至少要知道“没有资料使用它”
+        """
         async with async_session() as session:
             result = await scs.load_graph(session, keyword="完全不存在的关键词", limit=60)
         assert [node["id"] for node in result["nodes"]] == ["keyword:完全不存在的关键词"]
@@ -532,27 +601,39 @@ class TestKeywordFocus:
         assert body["edge_count"] >= 1
 
 
-class TestKeywordEntityAnchor:
-    """关键词与实体同名时复用实体节点，不再生成 `#同名` 的第二个节点。
-
-    回归绊线：关键词星形总会在图里额外插一个 `keyword:` 节点。用户点
-    「厦门大学嘉庚学院」时看到 `#厦门大学嘉庚学院` 与 `厦门大学嘉庚学院`
-    并列，会读成两条重复词条（真实截图反馈）。
+class TestKeywordEntityCollision:
+    """
+    关键词与实体同名时按实体自我网络处理，不再生成 `#同名` 的第二个节点
     """
 
-    async def test_same_name_keyword_reuses_the_entity_node(self, graph_corpus):
+    # 回归绊线：关键词星形只取命中资料里的三元组，同一个词点开可能只有实体关系的一小部分；
+    # 用户会以为点击关键词与点击实体是两种不同的图，而不是同一种关联的两个入口
+
+    async def test_same_name_keyword_matches_entity_ego_network(self, graph_corpus):
         async with async_session() as session:
-            result = await scs.load_graph(session, keyword="厦门大学嘉庚学院", limit=60)
-        labels = [node["label"] for node in result["nodes"]]
+            by_keyword = await scs.load_graph(session, keyword="厦门大学嘉庚学院", limit=60)
+            by_subject = await scs.load_graph(session, subject="厦门大学嘉庚学院", limit=60)
+
+        labels = [node["label"] for node in by_keyword["nodes"]]
         assert labels.count("厦门大学嘉庚学院") == 1, "同名关键词与实体各建了一个节点"
-        assert not any(node["id"].startswith("keyword:") for node in result["nodes"])
-        anchor = next(n for n in result["nodes"] if n["label"] == "厦门大学嘉庚学院")
+        assert not any(node["id"].startswith("keyword:") for node in by_keyword["nodes"])
+        anchor = next(n for n in by_keyword["nodes"] if n["label"] == "厦门大学嘉庚学院")
         assert anchor["kind"] == "org"
-        assert result["focus"]["node_id"] == anchor["id"]
-        assert result["focus"]["type"] == "keyword"
+        assert by_keyword["focus"]["node_id"] == anchor["id"]
+        assert by_keyword["focus"]["type"] == "entity", "同名关键词必须走实体聚焦，不能只取命中资料的三元组"
+        assert by_keyword["focus"]["requested"] == "厦门大学嘉庚学院"
+        assert "已有实体" in by_keyword["focus"]["note"]
+        # 两种入口必须得到同一张自我网络；只断言节点数会漏掉“边被关键词资料截断”
+        assert {node["id"] for node in by_keyword["nodes"]} == {node["id"] for node in by_subject["nodes"]}
+        assert {(edge["source"], edge["label"], edge["target"]) for edge in by_keyword["edges"]} == {
+            (edge["source"], edge["label"], edge["target"]) for edge in by_subject["edges"]
+        }
+        assert by_keyword["focus"]["edge_count"] == len(by_keyword["edges"]), "聚焦摘要的关系数必须与画布一致"
 
     async def test_alias_keyword_reuses_the_canonical_entity(self, graph_corpus):
-        """关键词写成别名时也要命中规范实体，而不是再画一个别名节点。"""
+        """
+        关键词写成别名时也要命中规范实体，而不是再画一个别名节点
+        """
         async with async_session() as session:
             session.add(KnowledgeEntityAlias(alias="嘉庚", canonical="陈嘉庚", note="简称别名"))
             await session.commit()
@@ -566,13 +647,41 @@ class TestKeywordEntityAnchor:
         assert not any(node["id"].startswith("keyword:") for node in result["nodes"])
         assert any(node["id"] == "person:陈嘉庚" for node in result["nodes"])
         assert result["focus"]["node_id"] == "person:陈嘉庚"
+        assert result["focus"]["type"] == "entity"
+        assert result["focus"]["requested"] == "嘉庚"
+
+    async def test_entity_outside_the_collection_filter_keeps_keyword_mode(self, graph_corpus):
+        """
+        实体只在别的类别里出现时不能切过去：那会得到一张与当前筛选无关的空图
+        """
+        async with async_session() as session:
+            result = await scs.load_graph(session, keyword="陈嘉庚", collection_type="hongshu", limit=60)
+        assert result["focus"]["type"] == "keyword"
+        assert result["focus"]["node_id"] == "keyword:陈嘉庚"
+        assert not any(node["id"] == "person:陈嘉庚" for node in result["nodes"])
+
+    async def test_prefix_keyword_is_not_fuzzy_promoted_to_entity(self, graph_corpus):
+        """
+        只有精确存在的实体才切换模式；输入「厦门大」不能悄悄变成「厦门大学」的实体图
+        """
+        async with async_session() as session:
+            result = await scs.load_graph(session, keyword="厦门大", limit=60)
+        assert result["focus"]["type"] == "keyword"
+        assert result["focus"]["node_id"] == "keyword:厦门大"
+        assert not any(node["label"] == "厦门大学" for node in result["nodes"]), (
+            "前缀关键词被模糊提升成了实体，模式判定必须只认精确存在"
+        )
 
 
 class TestEntityAlignmentAndFusion:
-    """实体对齐与关系融合：同一实体一个节点，同一关系一条边。"""
+    """
+    实体对齐与关系融合：同一实体一个节点，同一关系一条边
+    """
 
     async def test_alias_table_merges_surface_forms(self, graph_corpus):
-        """必须真的有一条用别名写的主体边，否则删掉 resolver 逻辑测试仍然全绿。"""
+        """
+        必须有一条用别名写的主体边，否则删掉 resolver 逻辑测试仍然通过
+        """
         async with async_session() as session:
             session.add(KnowledgeEntityAlias(alias="嘉庚先生", canonical="陈嘉庚", note="敬称别名"))
             session.add(
@@ -636,11 +745,10 @@ class TestEntityAlignmentAndFusion:
                 await session.commit()
 
     async def test_kind_override_stabilises_entity_across_queries(self, graph_corpus):
-        """同一实体在实体聚焦与关键词聚焦下必须是同一种类型。
-
-        回归绊线：一处 `特藏类别为` 边把陈嘉庚标成 place，另一处是 person；
-        只看当前子图会让同一个实体在不同查询里换颜色。
         """
+        同一实体在实体聚焦与关键词聚焦下必须是同一种类型
+        """
+        # 回归绊线：一处 `特藏类别为` 边把陈嘉庚标成 place、另一处是 person，只看当前子图会让同一实体在不同查询里换颜色
         async with async_session() as session:
             by_subject = await scs.load_graph(session, subject="陈嘉庚", limit=60)
             by_keyword = await scs.load_graph(session, keyword="陈嘉庚", limit=60)
@@ -651,7 +759,9 @@ class TestEntityAlignmentAndFusion:
 
 
 class TestCrossDocumentFocus:
-    """聚焦摘要要回答「这个实体在哪些资料里出现」。"""
+    """
+    聚焦摘要要回答“这个实体在哪些资料里出现”
+    """
 
     async def test_focus_summary_includes_items_keywords_and_categories(self, graph_corpus):
         async with async_session() as session:

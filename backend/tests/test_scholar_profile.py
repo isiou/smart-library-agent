@@ -1,8 +1,5 @@
-"""学者档案端点与论文解析。
-
-解析 `content` 的规则是本项目自己的业务约定（学人档案每行是一篇论文），
-所以既要测正常格式，也要测格式不整齐时会不会凭空丢论文 ——
-丢一行等于档案里少一篇论文，而少一个字段只是显示不完整，两者差别很大。
+"""
+学者档案端点与论文解析，解析必须宽容，丢一行等于少一篇论文
 """
 
 from __future__ import annotations
@@ -23,7 +20,9 @@ class TestParsePapers:
         ]
 
     def test_fullwidth_pipe(self):
-        """全角竖线也要认 —— 中文录入里很常见。"""
+        """
+        全角竖线也要认 —— 中文录入里很常见
+        """
         papers = parse_papers("题名一｜Plos One｜2011")
         assert papers[0]["venue"] == "Plos One"
         assert papers[0]["year"] == "2011"
@@ -34,7 +33,9 @@ class TestParsePapers:
         assert papers[0]["year"] == "2011"
 
     def test_missing_year_line_is_kept(self):
-        """丢掉一行等于凭空少一篇论文，所以缺年份也要保留题名。"""
+        """
+        丢掉一行等于凭空少一篇论文，所以缺年份也要保留题名
+        """
         papers = parse_papers("题名一 | Plos One")
         assert len(papers) == 1
         assert papers[0]["title"] == "题名一"
@@ -45,7 +46,9 @@ class TestParsePapers:
         assert papers[0]["year"] == "2011"
 
     def test_year_in_title_only(self):
-        """年份混在题名里也要能取出来，否则年份分布会漏统计。"""
+        """
+        年份混在题名里也要能取出来，否则年份分布会漏统计
+        """
         papers = parse_papers("A study of 2015 influenza | Plos One")
         assert papers[0]["year"] == "2015"
 
@@ -58,12 +61,16 @@ class TestParsePapers:
         assert parse_papers(None) == []
 
     def test_truncation_notice_is_not_a_paper(self):
-        """导入侧超过 200 篇时追加的提示行不能变成一条伪论文。"""
+        """
+        导入侧超过 200 篇时追加的提示行不能变成一条伪论文
+        """
         papers = parse_papers("题名一 | Plos One | 2011\n…（另有 37 篇未列出）")
         assert [p["title"] for p in papers] == ["题名一"]
 
     def test_no_papers_lost_on_messy_input(self):
-        """格式混乱时，只要行里有内容就不能整行丢掉。"""
+        """
+        格式混乱时，只要行里有内容就不能整行丢掉
+        """
         raw = "题名一 | A | 2011\n只有题名\n| 空题名 | 2011\n题名四｜B｜2012"
         papers = parse_papers(raw)
         titles = [p["title"] for p in papers]
@@ -75,11 +82,11 @@ class TestParsePapers:
 
 
 class TestSchemaCoversServiceOutput:
-    """Pydantic 会静默丢弃模型里没有的键。
-
-    回归绊线：`GraphStatsOut` 漏了 `by_predicate` 时，前端筛选下拉框永远是空的，
-    而端点返回 200、所有测试全绿。这个用例专门盯住同一类问题。
     """
+    Pydantic 会静默丢弃模型里没有的键
+    """
+
+    # 回归绊线：`GraphStatsOut` 漏了 `by_predicate` 时前端筛选下拉框永远是空的，而端点返回 200、所有测试全部通过
 
     EXPECTED_KEYS = {
         "item_id",
@@ -108,7 +115,9 @@ class TestSchemaCoversServiceOutput:
         assert not missing, f"schema 缺少字段，接口会静默丢弃它们：{sorted(missing)}"
 
     def test_schema_does_not_drop_unknown_to_service(self):
-        """反向：模型里不该有服务层根本不产生的字段（会导致文档骗人）。"""
+        """
+        反向：模型里不该有服务层根本不产生的字段
+        """
         extra = set(ScholarProfileOut.model_fields) - self.EXPECTED_KEYS
         assert not extra, f"schema 声明了服务层不返回的字段：{sorted(extra)}"
 
@@ -119,7 +128,9 @@ class TestProfileEndpoint:
         assert resp.status_code == 404
 
     def test_profile_shape_for_real_item(self, client, graph_corpus):
-        """用 fixture 的学人条目，不再依赖开发者库里是否有导入数据。"""
+        """
+        用 fixture 的学人条目，不再依赖开发者库里是否有导入数据
+        """
         item_id = graph_corpus["item_ids"][1]
         resp = client.get(f"/api/v1/special-collections/{item_id}/profile")
         assert resp.status_code == 200
@@ -133,7 +144,9 @@ class TestProfileEndpoint:
         assert body["papers"][0]["title"]
 
     def test_search_marks_only_imported_scholars(self, client, graph_corpus):
-        """`hongshu` 是类目，不等于论文档案；前端靠 `is_scholar` 决定跳哪一页。"""
+        """
+        `hongshu` 是类目，不等于论文档案；前端靠 `is_scholar` 决定跳哪一页
+        """
         resp = client.get("/api/v1/special-collections/search", params={"size": 50})
         assert resp.status_code == 200
         rows = {row["id"]: row for row in resp.json()["items"]}
@@ -141,11 +154,10 @@ class TestProfileEndpoint:
         assert rows[graph_corpus["item_ids"][0]]["is_scholar"] is False
 
     async def test_curated_hongshu_item_is_not_a_scholar_profile(self):
-        """人工整理的红树人物 article 不能被解析成论文列表。
-
-        回归绊线：曾经只按 `collection_type == "hongshu"` 判断，一篇连贯的
-        人物特写被拆成 5 篇「论文」，年份分布也跟着编造出来。
         """
+        人工整理的红树人物条目不能被解析成论文列表
+        """
+        # 回归绊线：曾经只按 `collection_type == "hongshu"` 判断，一篇连贯的人物特写被拆成 5 篇论文，年份分布也跟着编造出来
         async with async_session() as session:
             item = SpecialCollectionItem(
                 title="红树人物特写",
@@ -163,13 +175,17 @@ class TestProfileEndpoint:
                 await session.commit()
 
     def test_peers_never_include_self(self, client, graph_corpus):
-        """同机构学人列表里出现自己是很自然的错误，锁住它。"""
+        """
+        同机构学人列表里不能出现自己
+        """
         item_id = graph_corpus["item_ids"][1]
         body = client.get(f"/api/v1/special-collections/{item_id}/profile").json()
         assert all(peer["item_id"] != item_id for peer in body["peers"])
 
     async def test_archived_peers_are_excluded(self, graph_corpus):
-        """归档学人不能出现在公开档案的“同机构学人”里，否则点击即 404。"""
+        """
+        归档学人不能出现在公开档案的“同机构学人”里，否则点击即 404
+        """
         async with async_session() as session:
             peer = SpecialCollectionItem(
                 title="归档测试学人",

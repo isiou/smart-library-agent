@@ -1,4 +1,6 @@
-"""登录防护与 JWT 密钥校验的回归测试。"""
+"""
+登录防护与 JWT 密钥校验的回归测试
+"""
 
 from __future__ import annotations
 
@@ -23,7 +25,9 @@ class TestLoginProtection:
         assert "Retry-After" in response.headers
 
     def test_successful_logins_do_not_consume_failure_quota(self, client):
-        """共享出口下的正常登录不能被「IP + 用户名」失败桶拦住。"""
+        """
+        共享出口下的正常登录不能被“IP + 用户名”失败桶拦住
+        """
         for _ in range(rate_limit.LOGIN_ACCOUNT_LIMIT[1] + 1):
             response = client.post(
                 "/api/v1/auth/login",

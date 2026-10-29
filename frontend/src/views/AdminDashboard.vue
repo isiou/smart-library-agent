@@ -459,10 +459,12 @@ async function saveBook() {
   bookError.value = ''
   try {
     const payload = { ...bookForm.value }
-    if (!payload.location_id) delete payload.location_id
     if (editingBook.value) {
+      // 编辑时显式传 null 表示清空位置；后端会区分“未提交”和“显式清空”。
+      payload.location_id = payload.location_id || null
       await api.updateBook(editingBook.value.id, payload)
     } else {
+      if (!payload.location_id) delete payload.location_id
       await api.createBook(payload)
       booksPage.value = 1
       // 新建后回到完整列表，否则当前搜索词会把新书过滤掉，看起来像没保存成功。

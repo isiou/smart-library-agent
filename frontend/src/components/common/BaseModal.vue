@@ -6,10 +6,14 @@
 const openModals = []
 let lockDepth = 0
 let previousBodyOverflow = ''
+let previousBodyPadding = ''
 
 function lockBackground() {
   if (lockDepth === 0) {
     previousBodyOverflow = document.body.style.overflow
+    previousBodyPadding = document.body.style.paddingRight
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth
+    if (scrollbarWidth > 0) document.body.style.paddingRight = `${scrollbarWidth}px`
     document.body.style.overflow = 'hidden'
     document.getElementById('app')?.setAttribute('inert', '')
   }
@@ -20,6 +24,7 @@ function unlockBackground() {
   lockDepth = Math.max(0, lockDepth - 1)
   if (lockDepth === 0) {
     document.body.style.overflow = previousBodyOverflow
+    document.body.style.paddingRight = previousBodyPadding
     document.getElementById('app')?.removeAttribute('inert')
   }
 }

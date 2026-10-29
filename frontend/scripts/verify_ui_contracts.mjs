@@ -1,14 +1,11 @@
-/**
- * 导航、图标与 CSS 令牌契约守卫。
- *
- * 这些关系没有编译期检查：路径写错只会落到 /chat，图标名写错不会渲染，
- * CSS 变量写错会静默变空。这里在构建前做一次静态对照。
- */
+// 导航、图标与 CSS 令牌契约守卫，这些关系没有编译期检查，路径写错只会落到 /chat，图标名写错不会渲染，CSS 变量写错会静默变空
+// 这里在构建前做一次静态对照
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 
 import { beijingDateKey, formatDate, formatDateTime } from '../src/utils/format.js'
+import { isQueryOnlyChange } from '../src/utils/navigation.js'
 
 const root = path.resolve(import.meta.dirname, '..')
 const src = path.join(root, 'src')
@@ -56,7 +53,7 @@ function walk(dir) {
     } else if (/\.(vue|js|css)$/.test(entry.name)) {
       const text = fs.readFileSync(full, 'utf8')
       for (const match of text.matchAll(/(--[a-z0-9-]+)\s*:/gi)) definitions.add(match[1])
-      // Vue/Svelte 内联 style 对象会写成 '--token': value。
+      // Vue/Svelte 内联 style 对象会写成 '--token': value
       for (const match of text.matchAll(/(['\"])(--[a-z0-9-]+)\1\s*:/gi)) definitions.add(match[2])
       for (const match of text.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)) {
         used.push({ token: match[1], file: path.relative(root, full) })
@@ -76,15 +73,25 @@ if (failures.length) {
   for (const failure of failures) console.error(`  - ${failure}`)
   process.exit(1)
 }
-// 时间统一为北京时间：带时区值必须按 Asia/Shanghai 展示，不能跟随运行机器的时区。
+// 同页只改查询串（图谱聚焦、筛选、分页）时保持视口；路径变化与锚点才回到页首
+assert.equal(
+  isQueryOnlyChange({ path: '/special', query: { subject: '陈嘉庚' } }, { path: '/special', query: {} }),
+  true,
+)
+assert.equal(isQueryOnlyChange({ path: '/books', query: { q: '三体' } }, { path: '/chat' }), false)
+assert.equal(isQueryOnlyChange({ path: '/special', hash: '#graph' }, { path: '/special' }), false)
+assert.equal(isQueryOnlyChange({ path: '/chat' }, {}), false)
+
+// 时间统一为北京时间，带时区值必须按 Asia/Shanghai 展示而不能跟随运行机器的时区
 assert.equal(beijingDateKey('2026-01-01T16:30:00Z'), '2026-01-02')
 assert.equal(formatDate('2026-01-01T00:00:00Z'), '2026-01-01')
 assert.equal(formatDate('2026-01-01T16:30:00Z'), '2026-01-02')
 assert.equal(formatDateTime('2026-01-01T16:30:00Z'), '2026-01-02 00:30')
 assert.equal(formatDateTime('2026-01-01T00:30:00+08:00'), '2026-01-01 00:30')
-// 无时区值按北京时间墙钟原样展示。
+// 无时区值按北京时间墙钟原样展示
 assert.equal(formatDate('2026-01-01T00:00:00'), '2026-01-01')
 assert.equal(formatDateTime('2026-01-01T00:30:00'), '2026-01-01 00:30')
 
 console.log(`[OK] 导航 ${navItems.length} 项、图标 ${icons.length} 个、CSS 变量 ${definitions.size} 个`)
+console.log('[OK] 同页查询串变化保持视口')
 console.log('[OK] 时间格式固定 Asia/Shanghai')

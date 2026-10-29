@@ -1,13 +1,7 @@
-"""活动中心的测试。
-
-覆盖三件最容易出错的事：
-1) 草稿不能泄露给学生 —— 抓取导入的活动默认入草稿，学生一旦能看到，
-   这道防线就形同虚设；
-2) ongoing 与 past 必须互补。回归绊线：`end_at` 为空曾被当作「永远进行中」，
-   2020 年的活动因此在 2025 年同时出现在两个列表里；现在的约束是没有结束时间
-   就按当天结束兜底；
-3) 未配凭据时的降级必须是可操作的 503，不是一个语焉不详的 500。
 """
+活动中心的草稿保护、时间筛选与同步降级
+"""
+# 回归绊线：`end_at` 为空曾被当作“永远进行中”，2020 年的活动因此在 2025 年同时出现在 ongoing 与 past 里，现在的约束是没有结束时间就按当天结束兜底
 
 from __future__ import annotations
 
@@ -36,7 +30,9 @@ def student(client):
 
 @pytest.fixture
 def cleanup(client, admin):
-    """无论用例成败，都删掉本用例创建的每一条活动。"""
+    """
+    无论用例成败，都删掉本用例创建的每一条活动
+    """
     ids: list[int] = []
     yield ids
     for activity_id in ids:
@@ -83,7 +79,9 @@ class TestPermissions:
         )
 
     def test_student_cannot_read_wechat_status(self, client, student):
-        """配置状态是运维信息，学生不需要知道。"""
+        """
+        配置状态是运维信息，学生不需要知道
+        """
         assert client.get("/api/v1/activities/wechat-status", headers=student).status_code == 403
 
     def test_admin_can_read_status(self, client, admin):
@@ -92,7 +90,7 @@ class TestPermissions:
         assert "provider" in resp.json()
 
 
-# 草稿保护 —— 最关键的一条
+# 草稿保护
 
 
 class TestDraftProtection:
@@ -111,19 +109,25 @@ class TestDraftProtection:
         assert cancelled["title"] not in titles
 
     def test_include_unpublished_is_ignored_for_students(self, client, admin, student, cleanup):
-        """查询参数不能成为绕过发布流程的入口。"""
+        """
+        查询参数不能成为绕过发布流程的入口
+        """
         draft = _mk(client, admin, cleanup, title="草稿绕过测试XYZ", status="draft")
         resp = client.get("/api/v1/activities?include_unpublished=true&size=100", headers=student).json()
         assert draft["title"] not in [i["title"] for i in resp["items"]]
 
     def test_admin_can_see_drafts_when_asked(self, client, admin, cleanup):
-        """管理员必须能看到草稿，否则没有入口去核对它们。"""
+        """
+        管理员必须能看到草稿，否则没有入口去核对它们
+        """
         draft = _mk(client, admin, cleanup, title="管理员可见草稿XYZ", status="draft")
         resp = client.get("/api/v1/activities?include_unpublished=true&size=100", headers=admin).json()
         assert draft["title"] in [i["title"] for i in resp["items"]]
 
     def test_student_gets_404_not_403_for_a_draft(self, client, admin, student, cleanup):
-        """403 会泄露「这里有一个你看不到的东西」；对学生应当表现为不存在。"""
+        """
+        403 会泄露“这里有一个你看不到的东西”；对学生应当表现为不存在
+        """
         draft = _mk(client, admin, cleanup, title="单条草稿XYZ", status="draft")
         assert client.get(f"/api/v1/activities/{draft['id']}", headers=student).status_code == 404
         assert client.get(f"/api/v1/activities/{draft['id']}", headers=admin).status_code == 200
@@ -150,9 +154,10 @@ class TestDraftProtection:
 
 class TestTimeFilters:
     def test_ongoing_and_past_do_not_overlap(self, client, admin, cleanup):
-        """回归绊线：`end_at` 为空曾被当作「永远进行中」，
-        于是一条 2020 年的活动同时出现在 ongoing 和 past 里。
         """
+        没有结束时间的活动只能归入 past
+        """
+        # 回归绊线：`end_at` 为空曾被当作“永远进行中”，于是一条 2020 年的活动同时出现在 ongoing 和 past 里
         now = now_local_naive()
         _mk(
             client,
@@ -257,7 +262,9 @@ class TestValidation:
 
 class TestWechatDegradation:
     def test_unconfigured_sync_returns_503_with_a_hint(self, client, admin):
-        """必须是可操作的 503 —— 告诉管理员去配凭据，或者改用批量粘贴。"""
+        """
+        必须是可操作的 503 —— 告诉管理员去配凭据，或者改用批量粘贴
+        """
         resp = client.post(
             "/api/v1/activities/sync-wechat",
             json={"account": "", "limit": 5},
@@ -279,16 +286,10 @@ class TestWechatUrlImport:
     def test_duplicate_urls_are_fetched_and_inserted_once(
         self, client, admin, cleanup, monkeypatch, wait_for_task
     ):
-        """同一次请求里的重复 URL 只抓一次、只入库一条。
-
-        这个用例必须自己先按 URL 清场，不依赖 `cleanup` fixture 的事后删除：
-        导入按 `source_url` 去重，库里只要残留同 URL 的行（上一次运行失败或被中断，
-        断言就发生在 `cleanup.append` 之前，残留不会被登记），这个 URL 就会被判为
-        「已导入过」而跳过，`calls` 为空。
-
-        回归绊线：残留会让「全套跑挂、单跑却过」——单跑碰不到那条历史数据，
-        于是共享测试库里的脏行把失败伪装成用例顺序问题。
         """
+        同一次请求里的重复 URL 只抓一次、只入库一条
+        """
+        # 回归绊线：用例必须自己先按 URL 清场，不依赖 `cleanup` fixture 的事后删除，否则残留会让“全套跑挂、单跑却过”，单跑碰不到那条历史数据，脏行把失败伪装成用例顺序问题
         import asyncio
 
         from sqlalchemy import delete
@@ -330,8 +331,7 @@ class TestWechatUrlImport:
         assert task["status"] == "done", task
         body = task["result"]
 
-        # 清理登记放在断言之前：断言失败时也要把插进去的行删掉，
-        # 否则这次的残留会让下一次运行继续失败。
+        # 清理登记放在断言之前：断言失败时也要把插进去的行删掉，否则这次的残留会让下一次运行继续失败
         for item in body.get("imported", []):
             cleanup.append(item["id"])
 
@@ -340,7 +340,9 @@ class TestWechatUrlImport:
         assert body["total"] == 1
 
     def test_import_urls_survives_a_bad_link(self, client, admin, wait_for_task):
-        """坏链接要被记进 failed，而不是让整个请求 500。"""
+        """
+        坏链接要被记进 failed，而不是让整个请求 500
+        """
         resp = client.post(
             "/api/v1/activities/import-urls",
             json={"urls": ["https://example.com/definitely-not-wechat"]},
@@ -376,7 +378,9 @@ class TestExtraction:
         assert got.strftime("%Y-%m-%d %H:%M") == expected
 
     def test_returns_none_rather_than_guessing(self):
-        """抽不到就留空 —— 一个编出来的日期会以「确定」的样子展示给学生。"""
+        """
+        抽不到就留空 —— 一个编出来的日期会以“确定”的样子展示给学生
+        """
         from app.services.activity_service import parse_datetime_hint
 
         assert parse_datetime_hint("这是一篇没有日期的通知", today=datetime(2025, 1, 10)) is None
@@ -440,7 +444,9 @@ class TestProviderFactory:
 
 class TestToolRegistration:
     def test_tool_only_returns_published(self, client, admin, cleanup):
-        """助手不能把草稿念给学生听 —— 否则草稿这道防线就白设了。"""
+        """
+        助手不能把草稿返回给学生，否则草稿保护形同虚设
+        """
         import asyncio
 
         from app.tools.activity import list_activities

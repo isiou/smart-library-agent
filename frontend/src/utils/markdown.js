@@ -74,11 +74,20 @@ const md = new MarkdownIt({
 // 模型回答里的外部链接不应把整个 SPA 导航走。
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const href = tokens[idx].attrGet('href') || ''
-  if (/^https?:\/\//i.test(href)) {
+  // 协议相对链接（//example.com）同样是站外地址，不能把 SPA 整页导航走。
+  if (/^(?:https?:)?\/\//i.test(href)) {
     tokens[idx].attrSet('target', '_blank')
     tokens[idx].attrSet('rel', 'noopener noreferrer')
   }
   return self.renderToken(tokens, idx, options)
+}
+
+const defaultImage = md.renderer.rules.image
+md.renderer.rules.image = (tokens, idx, options, env, self) => {
+  const token = tokens[idx]
+  token.attrSet('referrerpolicy', 'no-referrer')
+  token.attrSet('loading', 'lazy')
+  return defaultImage ? defaultImage(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
 }
 
 /**

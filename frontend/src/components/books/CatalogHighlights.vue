@@ -30,16 +30,16 @@ const moreUrl = computed(() => safeExternalUrl(activeGroup.value?.more_url))
 
 const visibleItems = computed(() => {
   const items = activeGroup.value?.items || []
-  const columns = columnCount.value
-  if (!items.length || columns < 3) return items
+  if (!items.length) return items
+  const columns = Math.max(1, columnCount.value)
   const targetColumns = Math.max(1, Math.min(columns, Math.floor(items.length / ROWS)))
   return items.slice(0, targetColumns * ROWS)
 })
 
 const gridStyle = computed(() => {
   const items = activeGroup.value?.items || []
-  const columns = columnCount.value
-  if (!items.length || columns < 3) return {}
+  if (!items.length) return {}
+  const columns = Math.max(1, columnCount.value)
   const targetColumns = Math.max(1, Math.min(columns, Math.floor(items.length / ROWS)))
   return { gridTemplateColumns: `repeat(${targetColumns}, minmax(0, 1fr))` }
 })

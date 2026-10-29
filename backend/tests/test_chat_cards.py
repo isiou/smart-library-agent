@@ -1,12 +1,7 @@
-"""对话结构化书目卡片的守卫。
-
-卡片是工具到前端的第二条数据通道：工具仍向模型返回文本，同时把书目与馆藏位置
-写入请求级 `CardCollector`。路由在 `done` 之前发 `cards` 帧并把结果落库，刷新后
-前端据此重建卡片与内嵌反馈。
-
-回归风险是静默的：卡片字段少一层（工具不发布、路由不发帧、列不存在、响应不暴露）
-时对话照常回答，只是卡片与反馈整块消失。
 """
+对话结构化书目卡片的守卫
+"""
+# 回归绊线：卡片字段少一层（工具不发布、路由不发帧、列不存在、响应不暴露）时对话照常回答，只是卡片与反馈整块静默消失
 
 from __future__ import annotations
 
@@ -28,7 +23,9 @@ TEST_TITLE = "卡片测试用书"
 
 @pytest.fixture
 async def sample_book():
-    """插入一本编号已知的书，用完删掉。"""
+    """
+    插入一本编号已知的书，用完删掉
+    """
     async with async_session() as session:
         await session.execute(delete(Book).where(Book.marc_no == TEST_MARC))
         await session.commit()
@@ -53,7 +50,9 @@ async def sample_book():
 
 class TestCardCollector:
     def test_merges_same_group_and_deduplicates(self):
-        """同一模式的多次工具调用合并成一组，重复书目只保留一次。"""
+        """
+        同一模式的多次工具调用合并成一组，重复书目只保留一次
+        """
         collector = CardCollector()
         first = {"book_id": 1, "title": "甲", "source": "db"}
         second = {"book_id": 2, "title": "乙", "source": "db"}
@@ -68,7 +67,9 @@ class TestCardCollector:
         assert [item["book_id"] for item in cards[0]["items"]] == [1, 2]
 
     def test_recommend_and_location_stay_separate(self):
-        """推荐与馆藏位置是两张卡片，不能互相覆盖。"""
+        """
+        推荐与馆藏位置是两张卡片，不能互相覆盖
+        """
         collector = CardCollector()
         collector.add("books", "recommend", [{"book_id": 1, "title": "甲", "source": "db"}])
         collector.add(
@@ -80,7 +81,9 @@ class TestCardCollector:
         assert [card["mode"] for card in collector.items] == ["recommend", "location"]
 
     def test_items_returns_copy_including_holdings(self):
-        """调用方改返回值不能污染收集器，嵌套的复本列表同样要复制。"""
+        """
+        调用方改返回值不能污染收集器，嵌套的复本列表同样要复制
+        """
         collector = CardCollector()
         collector.add(
             "books",
@@ -124,7 +127,9 @@ class TestCardCollector:
 
 class TestCitedBookOrdering:
     def test_reorders_recommend_cards_by_answer_citations(self):
-        """正文提到的书置于候选卡片前部；其余候选保持原顺序。"""
+        """
+        正文提到的书置于候选卡片前部；其余候选保持原顺序
+        """
         from app.routers.chat import _prioritize_cited_books
 
         cards = [
@@ -141,7 +146,9 @@ class TestCitedBookOrdering:
         assert result[0]["featured_count"] == 2
 
     def test_matches_answer_titles_with_different_punctuation_and_edition(self):
-        """正文与卡片的冒号、版次写法不同时仍要按正文顺序前置。"""
+        """
+        正文与卡片的冒号、版次写法不同时仍要按正文顺序前置
+        """
         from app.routers.chat import _prioritize_cited_books
 
         cards = [
@@ -207,7 +214,9 @@ class TestToolsPublishCards:
         assert item["status"] == "可借"
 
     async def test_recommend_without_collector_keeps_output_clean(self, sample_book):
-        """脚本或测试直接调用工具时没有收集器，不能附加界面提示。"""
+        """
+        脚本或测试直接调用工具时没有收集器，不能附加界面提示
+        """
         from app.tools.book_recommend import recommend_books
 
         assert get_cards_collector() is None
@@ -217,7 +226,9 @@ class TestToolsPublishCards:
         assert "界面以卡片呈现" not in output
 
     async def test_search_publishes_card_and_notes_it(self, sample_book):
-        """推荐工具失败后模型会退回 search_books，这条路径同样必须有卡片。"""
+        """
+        推荐工具失败后模型会退回 search_books，这条路径同样必须有卡片
+        """
         from app.tools.book_search import search_books
 
         collector = CardCollector()
@@ -238,7 +249,9 @@ class TestToolsPublishCards:
 
     @pytest.mark.parametrize("error_type", [CatalogUnavailableError, CatalogError])
     async def test_online_search_retries_catalog_errors(self, monkeypatch, error_type):
-        """瞬时超时与 OPAC 应用层错误都重试一次；参数错误不在此列。"""
+        """
+        瞬时超时与 OPAC 应用层错误都重试一次；参数错误不在此列
+        """
         from app.schemas.catalog import CatalogBook, CatalogSearchResult
         from app.services.catalog_service import CatalogService
         from app.tools import book_search
@@ -264,7 +277,9 @@ class TestToolsPublishCards:
         assert len(calls) == 2
 
     async def test_online_recommend_sorts_by_accession_and_drops_periodicals(self, monkeypatch):
-        """宽泛中文词按相关度会返回旧书与期刊；荐书必须按入藏日期并排除期刊。"""
+        """
+        宽泛中文词按相关度会返回旧书与期刊；荐书必须按入藏日期并排除期刊
+        """
         from app.schemas.catalog import CatalogBook, CatalogSearchResult
         from app.services.catalog_service import CatalogService
         from app.tools import book_recommend
@@ -314,7 +329,9 @@ class TestToolsPublishCards:
         assert [item["title"] for item in collector.items[0]["items"]] == ["计算机导论"]
 
     async def test_online_recommend_retries_a_timeout(self, monkeypatch):
-        """外部目录的瞬时超时应重试一次，而不是立刻把失败交给模型。"""
+        """
+        外部目录的瞬时超时应重试一次，而不是立刻把失败交给模型
+        """
         from app.schemas.catalog import CatalogBook, CatalogSearchResult
         from app.services.catalog_service import CatalogService, CatalogUnavailableError
         from app.tools import book_recommend
@@ -409,7 +426,9 @@ class TestToolsPublishCards:
         assert [holding["status"] for holding in item["holdings"]] == ["可借", "已借出"]
 
     async def test_online_miss_publishes_nothing(self, monkeypatch):
-        """查询失败时不能凭空的卡片占位，前端只应看到文字说明。"""
+        """
+        查询失败时不发布卡片，前端只应看到文字说明
+        """
         from app.services.catalog_service import CatalogService
         from app.tools import book_location
 
@@ -513,7 +532,9 @@ class TestCardsSseAndPersistence:
         ]
 
     def test_cards_frame_survives_stream_error(self, client, monkeypatch):
-        """工具成功但回答失败时，已经产出的卡片不能跟着丢掉。"""
+        """
+        工具成功但回答失败时，已经产出的卡片不能跟着丢掉
+        """
         self._stub_agent(monkeypatch, fail_after_cards=True)
 
         response = client.post(

@@ -1,24 +1,15 @@
-/**
- * 验证图谱的数据整形逻辑（`utils/graphModel.js`）。
- *
- * 布局与渲染在 `graphLayout.js` / `GraphCanvas.vue`（AntV G6）。这里测的是
- * 本项目自己的业务规则：默认展示多少个节点、聚焦时取谁的邻域、
- * 哪些节点配得上标签。这些规则决定了图能不能读懂，且与用哪个渲染库无关。
- *
- * 回归绊线：这个脚本曾测手写的力导向布局。换库之后那段代码必须一起删掉 ——
- * 代码没了而脚本还在，它会继续全绿，测的却是一段没人调用的死代码。
- * 那比没有验证更糟，因为它看起来像覆盖。所以布局代码不得回到这里或
- * `graphModel.js`。
- *
- * 用法：node scripts/verify_graph_model.mjs
- */
+// 验证图谱的数据整形逻辑，只测本项目的业务规则，即默认展示多少节点、聚焦时取谁的邻域、哪些节点配得上标签，与用哪个渲染库无关
+// 回归绊线：脚本曾测手写的力导向布局，换库后旧布局代码必须一起删掉，否则它会继续全绿却测的是没人调用的死代码，布局代码不得回到这里或 `graphModel.js`
+// 用法：node scripts/verify_graph_model.mjs
 
 import {
   buildDegrees,
   focusActionForNode,
   labelBudget,
   pickLabelled,
+  relationsForNode,
   selectSubgraph,
+  showEdgeLabels,
 } from '../src/utils/graphModel.js'
 
 let failed = 0
@@ -34,7 +25,7 @@ function check(label, condition, detail = '') {
   }
 }
 
-// 造一份形态接近真实的图：少数枢纽 + 大量长尾
+// 造一份形态接近真实的图，少数枢纽加大量长尾
 function makeGraph(hubCount = 5, tailCount = 120) {
   const nodes = []
   const edges = []
@@ -115,8 +106,8 @@ console.log('='.repeat(66))
   const sub = selectSubgraph(nodes, edges, { budget: 30, focusedId: target })
   const ids = new Set(sub.nodes.map((n) => n.id))
   check('聚焦：目标一定在结果里', ids.has(target))
-  check('聚焦：结果规模不受预算限制', sub.nodes.length > 30, `实际 ${sub.nodes.length}`)
-  check('聚焦：不再标记为截断', sub.truncated === false)
+  check('聚焦：结果规模受预算限制', sub.nodes.length <= 30, `实际 ${sub.nodes.length}`)
+  check('聚焦：超出预算时标记为截断', sub.truncated === true)
   check(
     '聚焦：所有节点都与目标相邻',
     sub.nodes.every(
@@ -128,7 +119,7 @@ console.log('='.repeat(66))
     ),
   )
 
-  // 这是「聚焦后空白」那个 bug 的回归测试
+  // 回归绊线：聚焦到数据里没有的实体曾渲染成空白，必须给出 focusMissing
   const missing = selectSubgraph(nodes, edges, { budget: 30, focusedId: 'person:不存在的人' })
   check('聚焦一个数据里没有的实体：可见节点为空', missing.nodes.length === 0)
   check('聚焦一个数据里没有的实体：focusMissing 为真', missing.focusMissing === true)
@@ -157,7 +148,7 @@ console.log('='.repeat(66))
   check('聚焦节点即使超出上限也有标签', withFocus.has(top5[0]))
 }
 
-// 5.1) 标签额度：小图和聚焦视图必须全标
+// 5.1) 标签额度，小图和聚焦视图必须全标
 {
   check('12 个节点以内全部显示标签', labelBudget(10) === 10)
   check('聚焦视图全部显示标签', labelBudget(20, { focusMode: true }) === 20)
@@ -173,6 +164,40 @@ console.log('='.repeat(66))
   check('点击关键词节点：请求关键词星形', keyword.type === 'keyword' && keyword.name === '陈嘉庚')
   const org = focusActionForNode('org:厦门大学嘉庚学院')
   check('点击机构节点：同样请求完整关系', org.type === 'entity' && org.name === '厦门大学嘉庚学院')
+}
+
+// 6.5) 边标签预算：聚焦/小图直接标关系名，大图交给悬停与选中
+{
+  check('聚焦自我网络显示边标签', showEdgeLabels(17, { focusMode: true }) === true)
+  check('聚焦视图边太多时收敛标签', showEdgeLabels(40, { focusMode: true }) === false)
+  check('小图显示边标签', showEdgeLabels(3) === true)
+  check('大图不常驻边标签', showEdgeLabels(71) === false)
+  check('空图不显示边标签', showEdgeLabels(0) === false)
+}
+
+// 7) 关系列表必须区分出边与入边：同一个谓词两边都能出现
+{
+  const edges = [
+    { source: 'place:厦门市', target: 'place:福建省', label: '位于' },
+    { source: 'place:海沧区', target: 'place:厦门市', label: '位于' },
+  ]
+  const relations = relationsForNode(edges, 'place:厦门市')
+  check('选出当前节点的全部关系', relations.length === 2)
+  check(
+    '出边：当前实体是主语',
+    relations[0].outbound === true &&
+      relations[0].otherLabel === '福建省' &&
+      relations[0].fullLabel === '厦门市 位于 福建省',
+    relations[0].fullLabel,
+  )
+  check(
+    '入边：当前实体是宾语',
+    relations[1].outbound === false &&
+      relations[1].otherLabel === '海沧区' &&
+      relations[1].fullLabel === '海沧区 位于 厦门市',
+    relations[1].fullLabel,
+  )
+  check('没有选中节点时关系为空', relationsForNode(edges, '').length === 0)
 }
 
 // 8) 关键词锚点不能被节点预算挤掉

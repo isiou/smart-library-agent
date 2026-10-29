@@ -1,12 +1,5 @@
-"""进程内长任务注册表与 202 契约。
-
-七个长耗时端点把执行搬到后台：端点返回 202 + task_id，状态与结果走
-`GET /api/v1/admin/tasks/{task_id}`。这里锁住四件事：
-
-1. 同一 key 单飞（第二次 409 且带当前 task_id），不同 key 并行；
-2. 状态迁移 pending -> running -> done / failed，失败也释放 key；
-3. 进程重启把遗留任务标成 interrupted，且协程晚一步返回不能改回 done；
-4. 任务结果可 JSON 序列化并落进快照。
+"""
+进程内长任务注册表与 202 回执契约，覆盖单飞、状态迁移、重启收尾与结果落快照
 """
 
 from __future__ import annotations
@@ -23,7 +16,9 @@ from app.services import task_service
 
 @pytest.fixture(autouse=True)
 def _reset_task_registry():
-    """注册表是进程内状态，用例之间必须清空，否则上一个用例会占着同一个 key。"""
+    """
+    注册表是进程内状态，用例之间必须清空，否则上一个用例会占着同一个 key
+    """
     task_service.reset_tasks()
     yield
     task_service.reset_tasks()
@@ -41,7 +36,9 @@ async def _wait_status(task_id: str, statuses: set[str], *, timeout: float = 5.0
 
 
 async def _wait_gate(gate: threading.Event, *, timeout: float = 5.0) -> None:
-    """等待主线程放行；用轮询而不是阻塞线程，取消时才不会卡住事件循环。"""
+    """
+    等待主线程放行；用轮询而不是阻塞线程，取消时才不会卡住事件循环
+    """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while not gate.is_set() and loop.time() < deadline:
@@ -49,7 +46,9 @@ async def _wait_gate(gate: threading.Event, *, timeout: float = 5.0) -> None:
 
 
 def _simulate_process_restart() -> None:
-    """模拟新进程：丢掉内存注册表，下次访问时从快照重新载入。"""
+    """
+    模拟新进程：丢掉内存注册表，下次访问时从快照重新载入
+    """
     task_service._tasks.clear()
     task_service._active_by_key.clear()
     task_service._loaded = False
@@ -67,7 +66,7 @@ class TestTaskLifecycle:
             return {"items": [1, 2, 3]}
 
         record = task_service.start_task("测试任务", "test:done", work)
-        # 协程还没被调度时就是 pending，202 回执里的 status 正是这个值。
+        # 协程还没被调度时就是 pending，202 回执里的 status 正是这个值
         assert task_service.get_task(record.id)["status"] == task_service.PENDING
 
         await progressed.wait()
@@ -108,7 +107,7 @@ class TestTaskLifecycle:
         gate.set()
         await _wait_status(first.id, task_service.TERMINAL_STATUSES)
 
-        # 完成后 key 释放，同一 key 可以再次启动。
+        # 完成后 key 释放，同一 key 可以再次启动
         again = task_service.start_task("单飞任务", "test:single", lambda task_id: asyncio.sleep(0))
         task = await _wait_status(again.id, task_service.TERMINAL_STATUSES)
         assert task["status"] == task_service.DONE
@@ -150,7 +149,7 @@ class TestTaskLifecycle:
         assert task["result"] is None
         assert task["finished_at"]
 
-        # 失败路径同样释放 key；否则这个 key 会永远 409。
+        # 失败路径同样释放 key；否则这个 key 会永远 409
         again = task_service.start_task("失败任务", "test:failed", lambda task_id: asyncio.sleep(0))
         assert (await _wait_status(again.id, task_service.TERMINAL_STATUSES))["status"] == task_service.DONE
 
@@ -182,14 +181,14 @@ class TestRestartRecovery:
         assert task["error"] == task_service.INTERRUPTED_ERROR
         assert task["finished_at"]
 
-        # 快照里也必须已经是 interrupted：重启后状态只能来自这份文件。
+        # 快照里也必须已经是 interrupted：重启后状态只能来自这份文件
         with open(task_service.snapshot_path(), encoding="utf-8") as fp:
             payload = json.load(fp)
         stored = next(item for item in payload["tasks"] if item["id"] == record.id)
         assert stored["status"] == task_service.INTERRUPTED
         assert stored["error"] == task_service.INTERRUPTED_ERROR
 
-        # 协程晚一步返回不能把“已中断”改回 done：那次判定是进程重启的结论。
+        # 协程晚一步返回不能把“已中断”改回 done：那次判定是进程重启的结论
         gate.set()
         await asyncio.sleep(0.05)
         assert task_service.get_task(record.id)["status"] == task_service.INTERRUPTED
@@ -217,7 +216,7 @@ class TestRestartRecovery:
                 ensure_ascii=False,
             )
 
-        # 模拟重启：重新读文件，再收尾。
+        # 模拟重启：重新读文件，再收尾
         _simulate_process_restart()
         assert task_service.get_task("dead-task")["status"] == task_service.RUNNING
         assert task_service.mark_interrupted() == 1
@@ -235,7 +234,7 @@ class TestResultSerialization:
         record = task_service.start_task("结果序列化", "test:json", work)
         task = await _wait_status(record.id, task_service.TERMINAL_STATUSES)
         assert task["status"] == task_service.DONE
-        # 非原生类型降级为字符串，结果本身仍是纯数据。
+        # 非原生类型降级为字符串，结果本身仍是纯数据
         assert isinstance(task["result"]["at"], str)
         json.dumps(task, ensure_ascii=False)
 
@@ -282,7 +281,7 @@ class TestTaskEndpoints:
         assert body["status"] == "pending"
         assert body["task_id"]
         assert body["location"] == f"/api/v1/admin/tasks/{body['task_id']}"
-        # 端点不等任务：慢任务至少被 gate 卡住，请求本身必须立即返回。
+        # 端点不等任务：慢任务至少被 gate 卡住，请求本身必须立即返回
         assert elapsed < 2.0, f"端点等待了任务：{elapsed:.2f}s"
 
         assert started.wait(5), "后台任务没有启动"

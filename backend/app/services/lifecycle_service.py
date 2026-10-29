@@ -111,7 +111,7 @@ STAGES: dict[str, LifecycleStage] = {
         preferred_tools=(
             "recommend_books",
             "search_books",
-            "special_collection_search",
+            "search_special_collections",
         ),
     ),
     GRADUATE: LifecycleStage(
@@ -123,7 +123,7 @@ STAGES: dict[str, LifecycleStage] = {
             "跨库资源的检索策略支持",
         ),
         preferred_tools=(
-            "special_collection_search",
+            "search_special_collections",
             "search_knowledge_base",
             "recommend_books",
         ),
@@ -138,8 +138,8 @@ STAGES: dict[str, LifecycleStage] = {
         ),
         preferred_tools=(
             "generate_reading_promotion",
-            "collection_insights",
-            "special_collection_search",
+            "get_collection_insights",
+            "search_special_collections",
         ),
     ),
     ALUMNI: LifecycleStage(
@@ -150,7 +150,7 @@ STAGES: dict[str, LifecycleStage] = {
             "校史与特藏资源的回顾性利用",
             "面向校友的阅读活动与社群连接",
         ),
-        preferred_tools=("special_collection_search", "generate_reading_promotion"),
+        preferred_tools=("search_special_collections", "generate_reading_promotion"),
     ),
     UNKNOWN: LifecycleStage(
         key=UNKNOWN,

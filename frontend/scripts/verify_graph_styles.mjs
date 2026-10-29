@@ -1,12 +1,6 @@
-/**
- * 知识图谱状态的语义检查。
- *
- * 为什么需要：G6 的状态样式写错了不会报错。比如把 active 的描边写成和底色一样，
- * 悬停时看起来「什么都没发生」；把 selected 的描边也写成一样，选中连线没有任何反馈。
- * 这里直接执行 `graphLayout.js` 导出的回调，断言状态之间确实有可见差异。
- *
- * 用法：node scripts/verify_graph_styles.mjs
- */
+// 知识图谱状态的语义检查，G6 状态样式写错不会报错，这里直接执行 `graphLayout.js` 导出的回调并断言状态之间有可见差异
+// 把 active 的描边写成和底色一样会让悬停看起来什么都没发生，把 selected 的描边写成一样会让选中连线没有任何反馈
+// 用法：node scripts/verify_graph_styles.mjs
 
 import { createEdgeOptions, createNodeOptions } from '../src/utils/graphLayout.js'
 
@@ -74,17 +68,44 @@ check('悬停只强调邻域，不提供整图压暗的 inactive 状态', node.s
 check('聚焦状态有可见描边与光晕', node.state.focused.halo === true && node.state.focused.haloLineWidth > 0)
 
 const edge = createEdgeOptions(THEME)
-check('边默认带方向箭头', edge.style.endArrow === true)
-check('边默认细而轻，不抢节点', edge.style.lineWidth <= 1.2 && edge.style.opacity < 0.8)
+const plainEdgeDatum = { data: { label: '位于', showLabel: false, emphasis: false } }
+const labelledEdgeDatum = { data: { label: '位于', showLabel: true, emphasis: false } }
+const focusEdgeDatum = { data: { label: '位于', showLabel: true, emphasis: true } }
+const plainEdgeStyle = resolve(edge.style, plainEdgeDatum)
+const labelledEdgeStyle = resolve(edge.style, labelledEdgeDatum)
+const focusEdgeStyle = resolve(edge.style, focusEdgeDatum)
+check('边默认带方向箭头', plainEdgeStyle.endArrow === true)
+check('大图的边默认细而轻，不抢节点', plainEdgeStyle.lineWidth <= 1.2 && plainEdgeStyle.opacity < 0.8)
+check('小图连线显示关系名', labelledEdgeStyle.labelText === '位于')
+check(
+  '画布边标签使用短名，完整谓词留给侧栏',
+  resolve(edge.style, {
+    data: { label: '与厦门大学思明校区隔海相望', shortLabel: '与厦门大学思明…', showLabel: true },
+  }).labelText === '与厦门大学思明…',
+)
+check('未分配边标签的连线不显示关系名', plainEdgeStyle.labelText === '')
+check('关系名有浅色底衬，压在连线上仍可读', labelledEdgeStyle.labelBackground === true)
+check('边标签位置是静态字符串（G6 会对它调用 split）', typeof labelledEdgeStyle.labelPlacement === 'string')
+check('边标签保持水平，不随径向连线旋转', labelledEdgeStyle.labelAutoRotate === false)
+check('聚焦自我网络的边标签外移，避开中心拥挤区', focusEdgeStyle.labelPlacement === 0.78)
+check(
+  '聚焦自我网络的连线更清晰',
+  focusEdgeStyle.lineWidth > labelledEdgeStyle.lineWidth &&
+    focusEdgeStyle.opacity > labelledEdgeStyle.opacity,
+)
 check(
   '选中连线用强调色加粗',
-  edge.state.selected.stroke === THEME.accent && edge.state.selected.lineWidth > edge.style.lineWidth,
+  edge.state.selected.stroke === THEME.accent &&
+    edge.state.selected.lineWidth > labelledEdgeStyle.lineWidth &&
+    resolve(edge.state.selected.labelText, labelledEdgeDatum) === '位于',
 )
 check(
-  '悬停连线用强调色，但其余连线保持原样',
-  edge.state.active.stroke === THEME.accent && edge.state.inactive === undefined,
+  '悬停连线用强调色并显示关系名，但其余连线保持原样',
+  edge.state.active.stroke === THEME.accent &&
+    edge.state.active.labelFill === THEME.accent &&
+    edge.state.inactive === undefined,
 )
-check('连线有更宽的命中区，不必精确点到 1px 线', edge.style.increasedLineWidthForHitTesting >= 8)
+check('连线有更宽的命中区，不必精确点到 1px 线', plainEdgeStyle.increasedLineWidthForHitTesting >= 8)
 
 if (failed) {
   console.log(`\n  ${failed} 项失败 —— 状态样式退化时页面不会报错，只有这个检查会发现`)

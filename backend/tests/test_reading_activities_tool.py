@@ -1,4 +1,6 @@
-"""阅读活动档案工具：专题解析、离线守卫与按专题检索。"""
+"""
+阅读活动档案工具：专题解析、离线守卫与按专题检索
+"""
 
 from __future__ import annotations
 
@@ -76,7 +78,7 @@ async def test_tool_lists_projects_and_filters_articles(monkeypatch):
         assert "读书会测试乙" not in filtered
         assert "发布日期不是活动开始时间" in filtered
 
-        searched = await list_reading_activities.ainvoke({"query": "围坐共读", "limit": 20})
+        searched = await list_reading_activities.ainvoke({"keyword": "围坐共读", "limit": 20})
         assert "读书会测试乙" in searched
         assert "AI 阅读活动测试甲" not in searched
     finally:

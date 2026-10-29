@@ -1,4 +1,6 @@
-"""记忆端点：推荐记录清除只影响当前登录用户。"""
+"""
+记忆端点：推荐记录清除只影响当前登录用户
+"""
 
 from sqlalchemy import delete, select
 

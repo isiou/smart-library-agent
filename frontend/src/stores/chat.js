@@ -27,6 +27,9 @@ export const useChatStore = defineStore('chat', () => {
   const currentSessionId = ref(null)
   const messages = ref({})
   const isStreaming = ref(false)
+  // 创建会话也在发送链路里：它是一段 await，期间 isStreaming 还没置位。
+  // 单独的重入锁必须覆盖 createSession，否则首条消息会建出两个会话。
+  const sendLock = ref(false)
   const streamingSessionId = ref(null)
   const keepContext = ref(true)
   // 读者画像开关与对话历史的保留策略相互独立，可以单独关掉。
@@ -183,7 +186,31 @@ export const useChatStore = defineStore('chat', () => {
    * 会话；而标题由首轮消息生成，所以它永远等不到标题，侧栏里只剩一排「新对话」。
    * 真正的会话交给 `sendMessage` 在首次发送时创建（游客也走同一条路径）。
    */
+  function _snapshotInterruptedStream() {
+    const sid = streamingSessionId.value
+    if (!sid) return
+    const st = streamStates.value[sid]
+    if (!st || st.settled) return
+    if (!(st.buffer || st.cards?.length || st.sources?.length || st.toolCalls.length)) return
+    if (!messages.value[sid]) messages.value[sid] = []
+    messages.value[sid].push({
+      clientId: localMessageId(),
+      role: 'assistant',
+      content: st.buffer ? st.buffer + '\n\n[已停止生成]' : '',
+      toolCalls: st.toolCalls.length > 0 ? [...st.toolCalls] : null,
+      process_steps: _snapshotProcessSteps(st),
+      sources: st.sources,
+      cards: st.cards,
+      reasoning: st.reasoning || null,
+      reasoning_seconds: st.reasoningSeconds,
+    })
+  }
+
   function startNewChat() {
+    // 先保存已经收到的半截回答，再中止流。`catch`/`finally` 在 identityEpoch
+    // 自增后会提前返回；不在这里快照，用户切回原会话会只剩自己的提问，
+    // 而服务端其实已经保存了半截回答。
+    _snapshotInterruptedStream()
     // 新对话必须中止在途流并复位三标志：只递增 identityEpoch 会让终帧回调全部
     // 提前返回，isStreaming 永远停在 true，输入框从此不可用。
     if (abortController.value) {
@@ -407,15 +434,17 @@ export const useChatStore = defineStore('chat', () => {
     // 重入保护：同一会话并发发两条消息会互相破坏流式状态
     // （被中止的那条会把仍在追加的对象重置掉）。
     // 附件上传中也不允许发送：否则消息会不带附件发出，芯片随后被下一条消息带走。
-    if (isStreaming.value || attachmentBusy.value) {
+    if (sendLock.value || isStreaming.value || attachmentBusy.value) {
       return false
     }
 
+    sendLock.value = true
     try {
       if (!currentSessionId.value) {
         await createSession()
       }
     } catch (e) {
+      sendLock.value = false
       error.value = extractErrorMessage(e, '创建会话失败')
       errorSessionId.value = null
       return false
@@ -583,12 +612,13 @@ export const useChatStore = defineStore('chat', () => {
         onError: (data) => {
           if (epoch !== identityEpoch) return
           st.settled = true
-          // 保存半截回答。会话可能已被删除，缓存桶不存在时不能再把它复活。
-          if (st.buffer && messages.value[sid]) {
+          // 保存半截回答；工具已经发布的卡片/来源也要跟着落下来，
+          // 否则“工具成功、回答失败”时刷新前后会出现两种结果。
+          if ((st.buffer || st.cards?.length || st.sources?.length) && messages.value[sid]) {
             messages.value[sid].push({
               clientId: localMessageId(),
               role: 'assistant',
-              content: st.buffer + '\n\n[响应中断]',
+              content: st.buffer ? st.buffer + '\n\n[响应中断]' : '',
               toolCalls: st.toolCalls.length > 0 ? [...st.toolCalls] : null,
               process_steps: _snapshotProcessSteps(st),
               sources: st.sources,
@@ -643,6 +673,7 @@ export const useChatStore = defineStore('chat', () => {
       }
       _resetStreamFields(st)
     } finally {
+      sendLock.value = false
       if (epoch !== identityEpoch) return
       // 保证界面不会永远停在「流式中」。
       //
@@ -698,6 +729,7 @@ export const useChatStore = defineStore('chat', () => {
     sessionsError,
     currentSessionId,
     isStreaming,
+    sendLock,
     streamingSessionId,
     streamBuffer,
     toolCalls,

@@ -118,6 +118,8 @@ export function useSpeech() {
       .replace(/```[\s\S]*?```/g, '（代码块已省略）')
       .replace(/`([^`]*)`/g, '$1')
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      // 引用角标是界面导航信息，读屏时逐条念“参考 1”只会打断正文。
+      .replace(/\[\s*参考\s*\d+\s*\]/g, '')
       .replace(/^[#>\-*+\s]+/gm, '')
       .replace(/[*_~]/g, '')
       .replace(/\s+/g, ' ')
@@ -125,7 +127,8 @@ export function useSpeech() {
 
     if (!plain) return false
 
-    const utterance = new SpeechSynthesisUtterance(plain.slice(0, 2000))
+    const spoken = plain.length > 2000 ? `${plain.slice(0, 2000)}。后文较长，已省略。` : plain
+    const utterance = new SpeechSynthesisUtterance(spoken)
     utterance.lang = lang
     utterance.rate = 1.0
     utterance.onend = () => {

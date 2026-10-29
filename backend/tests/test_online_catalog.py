@@ -1,4 +1,6 @@
-"""在线 OPAC 目录的解析、工具、描述与公开端点守卫。"""
+"""
+在线 OPAC 目录的解析、工具、描述与公开端点守卫
+"""
 
 from __future__ import annotations
 
@@ -120,7 +122,9 @@ class TestCatalogParsing:
         assert _parse_item_page(html, "0000000000") is None
 
     def test_parse_item_page_keeps_valid_record_without_holdings(self):
-        """无复本的有效记录也带「请访问厦大图书馆」提示，不能被判成不存在。"""
+        """
+        无复本的有效记录也带“请访问厦大图书馆”提示，不能被判成不存在
+        """
         html = """
         <dl class="booklist"><dt>题名/责任者:</dt><dd>陈嘉庚与集美鳌园/黄顺通著</dd></dl>
         <table id="item">

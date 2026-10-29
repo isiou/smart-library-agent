@@ -26,6 +26,7 @@ from app.services.promotion_service import (
     run_generate,
     save_promotion,
 )
+from app.tools.arguments import clean_text
 from app.utils.context import current_user_id
 
 
@@ -54,16 +55,20 @@ def format_promotion_result(result, row_id: int) -> str:
 
 @tool
 async def generate_reading_promotion(book_title: str, kind: str = KIND_REVIEW) -> str:
-    """用途：基于真实馆藏信息生成书评、荐书文案或读书会策划案。
-    适用：用户明确要求创作阅读推广内容。
-    不适用：仅查询书目或推荐列表用 search_books 或 recommend_books。
-    参数：book_title 为书名或部分书名；kind 取 review（默认）、recommendation 或 activity。
-    返回：完整正文（Markdown），需完整呈现给用户，不要只给概述。
-    边界：需登录后生成并保存；只使用真实馆藏信息，缺失处不编造。
     """
-    kind = (kind or KIND_REVIEW).strip().lower()
+    工具作用：基于真实馆藏信息生成书评、荐书文案或读书会策划案。
+    使用条件：读者明确要求创作阅读推广内容时调用。只查询书目或推荐列表时改用 `search_books` 或 `recommend_books`。
+    参数与可选：`book_title` 为必填书名或部分书名；`kind` 可取 `review`、`recommendation` 或 `activity`，默认 `review`。
+    返回值：返回完整正文（Markdown），模型必须把正文完整呈现给读者，不要只给概述。
+    失败与边界：需要登录后生成并保存；只使用真实馆藏信息，缺失处不编造；生成失败时说明失败类型，不输出半成品。
+    """
+    kind = clean_text(kind).lower() or KIND_REVIEW
     if kind not in KINDS:
         return f"不支持的产出类型 {kind!r}，请使用 {', '.join(KINDS)} 之一。"
+
+    book_title = clean_text(book_title, max_chars=120)
+    if not book_title:
+        return "参数错误：请提供书名。"
 
     uid = current_user_id.get()
     if uid is None:

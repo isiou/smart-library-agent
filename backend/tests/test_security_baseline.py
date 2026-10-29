@@ -1,4 +1,6 @@
-"""Phase 1 安全基线：部署保护、token_version、审计、健康检查与管理员工具门控。"""
+"""
+Phase 1 安全基线：部署保护、token_version、审计、健康检查与管理员工具门控
+"""
 
 from __future__ import annotations
 
@@ -114,27 +116,27 @@ class TestAuditLog:
 
 
 class TestAdminToolGate:
-    def test_student_cannot_call_collection_insights(self):
-        from app.tools.collection_management import collection_insights
+    def test_student_cannot_call_get_collection_insights(self):
+        from app.tools.collection_management import get_collection_insights
         from app.utils.context import current_user_id, current_user_role
 
         token_user = current_user_id.set(1)
         token_role = current_user_role.set("student")
         try:
-            message = asyncio.run(collection_insights.ainvoke({}))
+            message = asyncio.run(get_collection_insights.ainvoke({}))
         finally:
             current_user_role.reset(token_role)
             current_user_id.reset(token_user)
         assert "仅管理员可用" in message
 
-    def test_student_cannot_call_space_utilization(self):
-        from app.tools.space_usage import space_utilization
+    def test_student_cannot_call_get_space_utilization(self):
+        from app.tools.space_usage import get_space_utilization
         from app.utils.context import current_user_id, current_user_role
 
         token_user = current_user_id.set(1)
         token_role = current_user_role.set("student")
         try:
-            message = asyncio.run(space_utilization.ainvoke({}))
+            message = asyncio.run(get_space_utilization.ainvoke({}))
         finally:
             current_user_role.reset(token_role)
             current_user_id.reset(token_user)

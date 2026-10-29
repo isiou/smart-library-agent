@@ -1,16 +1,7 @@
-"""客户端中途断开时，这一轮仍然必须收口。
-
-`StreamingResponse` 的生成器在断开时收到 GeneratorExit，它从流式循环里最后那个
-`yield` 抛出，跳过循环之后的全部收尾。修复前的后果有两条，都不报错：
-
-  1) 已经吐出来的半截回答永远不落库 —— 用户刷新后只看到自己那句提问；
-  2) 标题任务没人收口，侧栏里这条会话一直叫「新对话」。
-
-所以断开后必须能在库里看到带 `[响应中断]` 的助手消息与已入库的标题。
-
-走的是直接调用端点函数 + `aclose()` 的路子，而不是 HTTP：TestClient 会读完整个响应体，
-读不到「提前断开」这个时刻。
 """
+客户端中途断开时这一轮仍必须收口
+"""
+# 回归绊线：断开发生在流式循环最后那个 `yield` 处，会跳过循环之后的全部收尾，半截回答不落库、标题任务没人收口，侧栏里这条会话永远叫“新对话”
 
 from __future__ import annotations
 
@@ -28,7 +19,9 @@ from app.services import chat_title_service
 
 
 class _Peer:
-    """够用的 Request 替身：限流只读 `client` 与 `headers`。"""
+    """
+    限流测试用的 Request 替身，只暴露 `client` 与 `headers`
+    """
 
     def __init__(self) -> None:
         self.client = types.SimpleNamespace(host="203.0.113.9")
@@ -46,8 +39,7 @@ async def test_disconnect_still_persists_answer_and_title(monkeypatch):
     session_id = uuid.uuid4().hex
 
     async def fake_run_stream(messages, **kwargs):
-        # 签名用 `**kwargs`：路由以后再加参数时，桩函数不会因 TypeError 被
-        # `except Exception` 吞成失败帧，这条用例就会「断言错误分支却仍然通过」。
+        # 签名用 `**kwargs`：路由以后再加参数时，桩函数不会因 TypeError 被 `except Exception` 吞成失败帧，这条用例就会断言错误分支却仍然通过
         yield {"type": "token", "data": {"text": "前半段回答"}}
         await asyncio.sleep(30)
         yield {"type": "token", "data": {"text": "不该出现的内容"}}
@@ -106,13 +98,10 @@ async def test_disconnect_still_persists_answer_and_title(monkeypatch):
 
 
 async def test_anyio_cancellation_still_persists_answer_and_title(monkeypatch):
-    """真实断开走 anyio 取消，而不是 `aclose()`。
-
-    Starlette 在客户端断开时用 anyio 的取消作用域取消流任务，并在每个 await 上
-    重复投递 CancelledError。只测 `aclose()` 会得到虚假的安全感 —— 那一条走的是
-    GeneratorExit，取消作用域根本不会介入；旧实现（`asyncio.shield` + 再等待）
-    在真实取消下会连收口任务一起被杀掉，回答与标题照样丢失。
     """
+    真实断开走 anyio 取消，收口必须在 shield 的保护内完成
+    """
+    # 回归绊线：只测 `aclose()` 得到的是虚假安全感，旧实现（`asyncio.shield` 再等待）在真实取消下会连收口任务一起被杀掉，回答与标题照样丢失
     import anyio
 
     session_id = uuid.uuid4().hex
@@ -178,16 +167,14 @@ async def test_anyio_cancellation_still_persists_answer_and_title(monkeypatch):
     assert stored is not None, "anyio 取消路径没有落库，真实断开时回答仍会丢失"
     assert "取消前的回答" in stored
     assert "[响应中断]" in stored
-    # 断开发生在「思考结束」事件之前：服务端用首个思考分片补算时长
+    # 断开发生在“思考结束”事件之前：服务端用首个思考分片补算时长
     assert stored_reasoning_seconds == 1
     assert stored_title == "取消场景标题"
 
 
 async def test_empty_completion_does_not_persist_a_blank_message(monkeypatch):
-    """模型零 token 正常结束时，不写一条空的助手消息。
-
-    空气泡在刷新后还会再出现一次（它来自库里的行），用户看到的就是一条什么都没有的回答。
-    标题仍然要收口 —— 那一轮确实发生了。
+    """
+    模型零 token 结束时既不写空助手消息，也不放弃标题收口
     """
     session_id = uuid.uuid4().hex
 
