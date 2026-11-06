@@ -13,7 +13,6 @@ import { extractErrorMessage } from '../api/client'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
 import { useBackgroundTask } from '../composables/useBackgroundTask'
 import { useAuthStore } from '../stores/auth'
-import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import InterestGraphPanel from '../components/community/InterestGraphPanel.vue'
 import { interestTermLabel } from '../utils/displayLabels'
@@ -111,7 +110,8 @@ onMounted(async () => {
   <div class="community-view">
     <header class="page-head">
       <div>
-        <h1><AppIcon name="user" :size="22" /> 学习社群与兴趣图谱</h1>
+        <p class="eyebrow">特色服务 · 兴趣图谱</p>
+        <h1>学习社群与兴趣图谱</h1>
         <p class="page-subtitle">汇集偏好标签、借阅类目与历史检索，推荐学习伙伴与研读社群</p>
       </div>
       <button
@@ -260,7 +260,6 @@ onMounted(async () => {
   align-items: center;
   gap: var(--space-2);
   margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
 }
 
 .panel h2 {
@@ -315,7 +314,7 @@ onMounted(async () => {
 .bar {
   flex: 1;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--color-border);
   overflow: hidden;
 }

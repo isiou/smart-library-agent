@@ -46,7 +46,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>28 个工具 · 137 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>28 个工具 · 140 个 API]
 
         DB[(SQLite<br>data/library.db)]
         CK[(会话检查点<br>data/checkpoints.db)]
@@ -263,11 +263,11 @@ cd backend
 | 数据集       | 产出                                             | 实测规模                          |
 | ------------ | ------------------------------------------------ | --------------------------------- |
 | `scholars`   | 特藏「红树学人档案」+ 知识图谱三元组             | 10,417 条 + 约 40 万条关系        |
-| `books`      | 真实馆藏目录（书名/作者/ISBN/**索书号**/记录号） | 453,233 册                        |
+| `books`      | 真实馆藏目录（书名/作者/ISBN/**索书号**/记录号） | 453,255 册                        |
 | `borrowings` | 分类级借阅需求洞察                               | 需求侧洞察（分类缺口 + 热门题名） |
 | `space`      | 座位 / 研讨室 / 门禁使用洞察                     | 290,221 行 + 7 条洞察             |
 
-导入后 `library.db` 约 **395 MB**，单次 `books` 导入约 **160 秒**。
+导入后 `library.db` 约 **612.8 MiB（约 613 MB）**，单次 `books` 导入约 **160 秒**。
 
 **红树学人档案清理（建议在导入后执行一次）**：学者库是全学科作者，直接导入会在
 「红树学人档案」里混入大量无关论文。清理脚本默认 dry-run，先看统计再写库：
@@ -302,7 +302,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-访问 <http://127.0.0.1:8000/docs>（Swagger，137 个端点，20 个 router）。
+默认不注册 `/docs`；在 `.env` 设 `ENABLE_API_DOCS=true` 并重启后访问 <http://127.0.0.1:8000/docs>（Swagger，140 个端点，21 个 router）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -314,7 +314,7 @@ Chat provider: DeepSeek (deepseek-flash, thinking=disabled)
 
 ```bash
 cd frontend
-npm ci          # 按 package-lock.json 安装（勿用 pnpm）
+npm ci --allow-remote=all   # 按 package-lock.json 安装（npm 12 需允许异源 resolved；勿用 pnpm）
 npm run build   # 产物在 dist/
 npm run dev     # 开发模式：http://localhost:5173
 ```
@@ -365,7 +365,7 @@ cd backend
 | 变量                        | 默认 | 说明                                                                                   |
 | --------------------------- | ---- | -------------------------------------------------------------------------------------- |
 | `RAG_RERANK_MAX_CANDIDATES` | `8`  | 送入重排器的候选上限（各 collection 先轮流交错取，再截断）。8 → 约 1.4 s，4 → 约 0.7 s |
-| `RAG_RERANK_ENABLED`        | `1`  | 设为 `0` **完全关闭重排**：检索约 0.3 s，仅按向量相似度排序                            |
+| `RAG_RERANK_ENABLED`        | `1`  | 设为 `0` **完全关闭重排**：检索约 0.1 s 量级（本机参考值，视查询与设备而定），仅按向量相似度排序 |
 
 调低上限只影响排序精度，实测把 20 降到 8 后，Top-5 结果完全一致。本机 CPU
 （Python 3.14，14 线程）实测 8 候选约 0.886 秒；上表是更保守的参考值，不同 CPU 差异较大。
@@ -538,7 +538,7 @@ sudo journalctl -u ai-library -f
 
 | 内容                          | 是否备份 | 说明                                                     |
 | ----------------------------- | -------- | -------------------------------------------------------- |
-| `backend/data/library.db`     | ✅       | 全部业务数据。**导入开放数据后约 395 MB**（45 万册馆藏） |
+| `backend/data/library.db`     | ✅       | 全部业务数据。**导入开放数据后约 613 MB（612.8 MiB）**（45 万册馆藏） |
 | `backend/data/chroma_db/`     | ✅       | 向量索引（丢了可重建，但重建需重跑嵌入）                 |
 | `backend/data/.secret_key`    | ✅       | 不备份会导致所有 JWT 失效                                |
 | `backend/uploads/`            | ✅       | 上传的原始 PDF                                           |
@@ -597,7 +597,7 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1115 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 1188 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 

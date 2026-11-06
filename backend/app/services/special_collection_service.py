@@ -7,13 +7,12 @@
   - 知识图谱以三元组关系化存储，每条边带 `source_span` 以便溯源到原文；这也让编造
     出来的关系无处藏身。不引入图数据库：语料规模小、SQLite 已是唯一数据库、前端只
     需要邻接表，多一个运维依赖没有任何收益。
-  - 刻意保持同步阻塞（嵌入 + LLM），调用方用专用线程池或 `asyncio.to_thread`
+  - 刻意保持同步阻塞（嵌入 + LLM），调用方用 `run_rag` / `run_llm` 专用线程池
     下放，不能压在事件循环上。
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -34,7 +33,7 @@ from app.prompts.special_prompt import CURATION_SYSTEM, build_triple_system
 from app.services.document_service import generate_text
 from app.services.graph_alignment import EntityResolver, canonical_kind, normalize_entity_name
 from app.services.rag_service import RAGService
-from app.utils.executors import run_rag
+from app.utils.executors import run_llm, run_rag
 from app.utils.json_extract import extract_json_array, extract_json_object
 from app.utils.sql import escape_like
 
@@ -270,10 +269,14 @@ async def reindex_items(
             .scalars()
             .all()
         )
+        # 结束批量读取的读事务；否则本批所有嵌入都跨在同一快照上。
+        await session.commit()
         for item in batch_items:
+            if session.in_transaction():
+                await session.commit()
             done = stats["indexed"] + stats["skipped"] + stats["errors"] + 1
             try:
-                written = await asyncio.to_thread(index_item, item)
+                written = await run_rag(index_item, item)
             except Exception as exc:
                 # 单条出错不能中断上万行的重建。
                 logger.warning("reindex failed for item %s: %s", item.id, exc)
@@ -581,12 +584,10 @@ async def rebuild_graph_for_item(
     替换而不是追加：重跑抽取若只追加，会不断堆积近重复边，图谱逐渐偏离原文。
     导入的学人档案走确定性规则，不调用模型；模型解析失败时保留旧三元组。
     """
-    import asyncio
-
     if is_scholar_source(item.source_url):
         triples = build_scholar_triples_from_item(item)
     else:
-        triples = await asyncio.to_thread(extract_triples_for_item, item, provider=provider)
+        triples = await run_llm(extract_triples_for_item, item, provider=provider, timeout=120)
         if triples is None:
             raise ValueError("模型输出无法解析，已保留原有关系。")
 
@@ -2110,8 +2111,6 @@ async def generate_exhibition(
     生成的展线先入 `draft`，管理员审核后再发布 —— 模型输出直接对外可见
     等于把「未经核对的展陈叙述」当成馆方口径。
     """
-    import asyncio
-
     items = await _curation_candidates(
         session,
         theme=theme,
@@ -2124,6 +2123,9 @@ async def generate_exhibition(
 
     relations = await _curation_relations(session, [item.id for item in items])
     catalogue = _render_catalogue(items, relations)
+    allowed_entities = await _allowed_curation_entities(session, [item.id for item in items])
+    # 候选/关系/实体已取成纯数据或已加载；先把读事务收口，再等 LLM。
+    await session.commit()
     brief = (
         f"策展主题：{theme.strip() or '（未指定，请从藏品中提炼）'}\n"
         f"策展说明：{description.strip() or '（未指定）'}\n"
@@ -2131,11 +2133,18 @@ async def generate_exhibition(
         f"藏品清单：\n{catalogue}"
     )
 
-    raw = await asyncio.to_thread(generate_text, CURATION_SYSTEM, brief, provider=provider, temperature=0.6)
+    raw = await run_llm(
+        generate_text,
+        CURATION_SYSTEM,
+        brief,
+        provider=provider,
+        temperature=0.6,
+        timeout=180,
+    )
     parsed = _parse_curation(
         raw,
         {item.id for item in items},
-        allowed_entities=await _allowed_curation_entities(session, [item.id for item in items]),
+        allowed_entities=allowed_entities,
         stop_count=max(3, min(stop_count, 12)),
     )
     if parsed is None:

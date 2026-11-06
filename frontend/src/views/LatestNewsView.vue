@@ -426,7 +426,9 @@ function pageChange(next) {
 
 .news-heading h1 {
   margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
+  font-size: var(--text-display-md);
+  font-weight: var(--weight-regular);
+  line-height: 1.25;
 }
 
 .news-list {
@@ -476,7 +478,7 @@ function pageChange(next) {
   background: var(--color-surface);
   color: var(--color-primary-text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .category-notice {
@@ -642,7 +644,7 @@ function pageChange(next) {
 
 .article-html :deep(th) {
   background: var(--color-bg-subtle);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .article-html :deep(a) {

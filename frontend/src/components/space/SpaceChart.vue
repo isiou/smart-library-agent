@@ -6,6 +6,7 @@
  * 主题色与文字色从 style.css 的 CSS 变量读取，避免暗色主题下坐标轴不可读。
  */
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { readChartPalette } from '../../utils/chartTheme'
 
 const props = defineProps({
   option: { type: Object, required: true },
@@ -18,25 +19,23 @@ const error = ref('')
 let chart = null
 let observer = null
 let echartsModule = null
-let themeQuery = null
 let onThemeChange = null
 
 function readTheme() {
-  const style = getComputedStyle(document.documentElement)
-  const read = (name, fallback) => style.getPropertyValue(name).trim() || fallback
+  const palette = readChartPalette()
   return {
-    color: ['#2563eb', '#0d9488', '#d97706', '#7c3aed', '#dc2626', '#64748b'],
-    textStyle: { color: read('--color-text', '#1f2937') },
-    legend: { textStyle: { color: read('--color-text-muted', '#64748b') } },
+    color: palette.colors,
+    textStyle: { color: palette.text },
+    legend: { textStyle: { color: palette.muted } },
     categoryAxis: {
-      axisLabel: { color: read('--color-text-muted', '#64748b') },
-      axisLine: { lineStyle: { color: read('--color-border', '#e2e8f0') } },
+      axisLabel: { color: palette.muted },
+      axisLine: { lineStyle: { color: palette.border } },
       splitLine: { show: false },
     },
     valueAxis: {
-      axisLabel: { color: read('--color-text-muted', '#64748b') },
+      axisLabel: { color: palette.muted },
       axisLine: { show: false },
-      splitLine: { lineStyle: { color: read('--color-border', '#e2e8f0') } },
+      splitLine: { lineStyle: { color: palette.border } },
     },
   }
 }
@@ -59,10 +58,11 @@ onMounted(async () => {
   } catch {
     error.value = '图表加载失败，请刷新页面重试'
   }
-  // 主题只在 init 时读取一次：系统切换深浅色后图表不会自己跟随，
-  // 这里监听变化并按新主题重建实例，否则暗色页面上会留着一套亮色坐标轴。
-  if (typeof window !== 'undefined' && window.matchMedia && echartsModule) {
-    themeQuery = window.matchMedia('(prefers-color-scheme: dark)')
+  // 主题只在 init 时读取一次：切换深浅色后图表不会自己跟随，
+  // 这里监听主题变化并按新主题重建实例，否则暗色页面上会留着一套亮色坐标轴。
+  // 监听的是 `themechange` 而不是 `prefers-color-scheme` —— 手动选浅/深色时
+  // 系统媒体查询不会变化，图表会停在旧配色上（见 composables/useThemeMode.js）。
+  if (typeof window !== 'undefined' && echartsModule) {
     onThemeChange = () => {
       if (!el.value) return
       chart?.dispose()
@@ -70,25 +70,14 @@ onMounted(async () => {
       render()
       chart.resize()
     }
-    if (typeof themeQuery.addEventListener === 'function') {
-      themeQuery.addEventListener('change', onThemeChange)
-    } else if (typeof themeQuery.addListener === 'function') {
-      themeQuery.addListener(onThemeChange)
-    }
+    window.addEventListener('themechange', onThemeChange)
   }
 })
 
 watch(() => props.option, render)
 
 onBeforeUnmount(() => {
-  if (themeQuery && onThemeChange) {
-    if (typeof themeQuery.removeEventListener === 'function') {
-      themeQuery.removeEventListener('change', onThemeChange)
-    } else if (typeof themeQuery.removeListener === 'function') {
-      themeQuery.removeListener(onThemeChange)
-    }
-  }
-  themeQuery = null
+  if (onThemeChange) window.removeEventListener('themechange', onThemeChange)
   onThemeChange = null
   observer?.disconnect()
   chart?.dispose()

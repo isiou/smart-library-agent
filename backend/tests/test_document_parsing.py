@@ -133,3 +133,29 @@ class TestChunkDocument:
 
     def test_empty_text_yields_no_chunks(self):
         assert DocumentService.chunk_document("") == []
+
+
+class TestRunLLM:
+    async def test_uses_dedicated_executor(self):
+        import threading
+
+        from app.utils.executors import run_llm
+
+        name = await run_llm(lambda: threading.current_thread().name)
+        assert name.startswith("llm")
+
+    async def test_timeout_returns_readable_error(self, monkeypatch):
+        import time
+
+        import pytest
+
+        from app.utils import executors
+
+        monkeypatch.setattr(executors, "LLM_TOTAL_TIMEOUT_SECONDS", 0.05)
+
+        def slow():
+            time.sleep(0.3)
+            return "late"
+
+        with pytest.raises(executors.LLMTimeoutError, match="超时"):
+            await executors.run_llm(slow)

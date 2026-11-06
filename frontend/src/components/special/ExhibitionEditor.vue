@@ -591,7 +591,7 @@ textarea {
   background: var(--color-primary-light);
   color: var(--color-primary-text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .row-actions {
@@ -611,7 +611,7 @@ textarea {
   border-radius: var(--dh-radius);
   background: none;
   color: var(--dh-ink-soft);
-  font-size: 13px;
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 

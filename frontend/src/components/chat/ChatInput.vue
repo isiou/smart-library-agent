@@ -250,7 +250,7 @@ async function onFileChange(event) {
   flex-direction: column;
   gap: var(--space-2);
   padding: 10px 10px 8px 14px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-input);
   border-radius: var(--radius-xl);
   background: var(--color-surface);
   transition:
@@ -259,8 +259,8 @@ async function onFileChange(event) {
 }
 
 .composer:focus-within {
-  border-color: var(--color-primary-text);
-  box-shadow: 0 0 0 3px var(--color-primary-light);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-ring);
 }
 
 .composer.busy {
@@ -415,7 +415,7 @@ async function onFileChange(event) {
   border-radius: var(--radius-full);
   border: none;
   background: var(--color-primary-strong);
-  color: #fff;
+  color: var(--color-on-primary);
   cursor: pointer;
   flex-shrink: 0;
   display: flex;

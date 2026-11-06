@@ -44,7 +44,12 @@ lib-data/
 .vscode/
 .idea/
 .claude/
+.workbuddy-ai/
 torchinductor_*/
+# 审查/探针脚本产生的临时目录
+backend/chroma_probe_*/
+backend/hfprobe_*/
+backend/scripts/.tmp/
 
 # environment
 .env

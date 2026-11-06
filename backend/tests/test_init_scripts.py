@@ -215,3 +215,64 @@ class TestNoProxyNormalization:
 
         assert first == ("localhost,127.0.0.1", "localhost,127.0.0.1")
         assert (os.environ["NO_PROXY"], os.environ["no_proxy"]) == first
+
+
+class TestRunServerExit:
+    """uvicorn serve 提前返回时进程必须退出，不能永远等 Ctrl+C。"""
+
+    async def test_serve_returning_without_listening_is_nonzero(self):
+        import asyncio
+
+        from run import _run_server
+
+        class FakeServer:
+            started = False
+
+            async def serve(self):
+                return None
+
+        assert await _run_server(FakeServer(), asyncio.Event()) == 1
+
+    async def test_serve_exception_is_re_raised(self):
+        import asyncio
+
+        import pytest
+        from run import _run_server
+
+        class FakeServer:
+            started = False
+
+            async def serve(self):
+                raise RuntimeError("port already in use")
+
+        with pytest.raises(RuntimeError, match="port already in use"):
+            await _run_server(FakeServer(), asyncio.Event())
+
+    async def test_stop_event_exits_zero_and_cancels_serve(self):
+        import asyncio
+        import contextlib
+
+        from run import _run_server
+
+        started = asyncio.Event()
+
+        class FakeServer:
+            started = True
+
+            async def serve(self):
+                started.set()
+                await asyncio.sleep(60)
+
+        stop_event = asyncio.Event()
+
+        async def set_stop():
+            await started.wait()
+            stop_event.set()
+
+        setter = asyncio.create_task(set_stop())
+        try:
+            assert await _run_server(FakeServer(), stop_event) == 0
+        finally:
+            setter.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await setter

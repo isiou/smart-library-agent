@@ -101,7 +101,7 @@ async def _search_books_response(
     total_result = await session.execute(count_query)
     total = total_result.scalar()
 
-    query = query.order_by(Book.title).offset(offset).limit(limit)
+    query = query.order_by(Book.title, Book.id).offset(offset).limit(limit)
     result = await session.execute(query)
     books = result.unique().scalars().all()
 
@@ -116,7 +116,11 @@ async def _search_books_response(
 @router.get("", response_model=BookSearchResult)
 async def browse_books(
     request: Request,
-    q: str = Query(default="", description="Search query (title / author / ISBN / call number)"),
+    q: str = Query(
+        default="",
+        max_length=200,
+        description="Search query (title / author / ISBN / call number)",
+    ),
     author: str = Query(default=""),
     category: str = Query(default=""),
     page: int = Query(default=1, ge=1),
@@ -143,7 +147,11 @@ async def browse_books(
 @router.get("/search", response_model=BookSearchResult)
 async def search_books(
     request: Request,
-    q: str = Query(default="", description="Search query (title / author / ISBN / call number)"),
+    q: str = Query(
+        default="",
+        max_length=200,
+        description="Search query (title / author / ISBN / call number)",
+    ),
     author: str = Query(default=""),
     category: str = Query(default=""),
     page: int = Query(default=1, ge=1),

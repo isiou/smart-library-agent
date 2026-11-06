@@ -509,10 +509,14 @@ async def _target_total(session: AsyncSession, keys: list[str], *, include_archi
 
 async def _rebuild_knowledge(session: AsyncSession, job: dict[str, Any], base: int) -> dict[str, Any]:
     entries = (await session.execute(select(KnowledgeEntry).order_by(KnowledgeEntry.id))).scalars().all()
+    # 先结束读事务；每条嵌入前都确保没有未提交的写事务跨在网络调用上。
+    await session.commit()
     indexed = 0
     skipped = 0
     errors: list[dict[str, Any]] = []
     for offset, entry in enumerate(entries, 1):
+        if session.in_transaction():
+            await session.commit()
         job["current"] = f"知识库：{entry.title or entry.id}"
         try:
             written, version = await _index_with_retry(vectorize_entry, entry)
@@ -559,10 +563,13 @@ def _vectorize_regulation(reg: Regulation) -> int:
 
 async def _rebuild_regulations(session: AsyncSession, job: dict[str, Any], base: int) -> dict[str, Any]:
     regulations = (await session.execute(select(Regulation).order_by(Regulation.id))).scalars().all()
+    await session.commit()
     indexed = 0
     skipped = 0
     errors: list[dict[str, Any]] = []
     for offset, reg in enumerate(regulations, 1):
+        if session.in_transaction():
+            await session.commit()
         job["current"] = f"规章制度：{reg.title or reg.id}"
         try:
             written = await _index_with_retry(_vectorize_regulation, reg)

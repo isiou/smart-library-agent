@@ -27,6 +27,8 @@ from app.config import (
     DEEPSEEK_MAX_INPUT_CHARS,
     DEEPSEEK_MODEL,
     DOC_LARGE_THRESHOLD_CHARS,
+    LLM_CONNECT_TIMEOUT_SECONDS,
+    LLM_READ_TIMEOUT_SECONDS,
     LLM_RETRY_COUNT,
     OLLAMA_MAX_INPUT_CHARS,
     REFINE_PROVIDER,
@@ -193,12 +195,26 @@ _deepseek_client = None
 
 
 def _get_deepseek_client():
-    """返回共享的 DeepSeek OpenAI 客户端。"""
+    """返回共享的 DeepSeek OpenAI 客户端。
+
+    SDK 默认只给 600 秒读超时且会自行重试；重试统一由 `_call_llm` 计数，
+    客户端必须关掉内建重试，否则一次请求的实际尝试次数会成倍放大。
+    """
     global _deepseek_client
     if _deepseek_client is None:
         from openai import OpenAI
 
-        _deepseek_client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
+        _deepseek_client = OpenAI(
+            api_key=DEEPSEEK_API_KEY,
+            base_url=DEEPSEEK_BASE_URL,
+            timeout=httpx.Timeout(
+                connect=LLM_CONNECT_TIMEOUT_SECONDS,
+                read=LLM_READ_TIMEOUT_SECONDS,
+                write=LLM_READ_TIMEOUT_SECONDS,
+                pool=LLM_CONNECT_TIMEOUT_SECONDS,
+            ),
+            max_retries=0,
+        )
     return _deepseek_client
 
 
@@ -228,7 +244,29 @@ def _get_local_ollama(temperature: float = 0.1):
 
         from app.config import OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL
 
-        _ollama_llm = ChatOllama(model=OLLAMA_CHAT_MODEL, base_url=OLLAMA_BASE_URL, temperature=temperature)
+        _ollama_llm = ChatOllama(
+            model=OLLAMA_CHAT_MODEL,
+            base_url=OLLAMA_BASE_URL,
+            temperature=temperature,
+            # langchain-ollama 没有独立的 timeout 字段；`client_kwargs` 会原样传给
+            # `ollama.Client`，其中的 `timeout` 最终交给 httpx。
+            client_kwargs={
+                "timeout": httpx.Timeout(
+                    connect=LLM_CONNECT_TIMEOUT_SECONDS,
+                    read=LLM_READ_TIMEOUT_SECONDS,
+                    write=LLM_READ_TIMEOUT_SECONDS,
+                    pool=LLM_CONNECT_TIMEOUT_SECONDS,
+                )
+            },
+            async_client_kwargs={
+                "timeout": httpx.Timeout(
+                    connect=LLM_CONNECT_TIMEOUT_SECONDS,
+                    read=LLM_READ_TIMEOUT_SECONDS,
+                    write=LLM_READ_TIMEOUT_SECONDS,
+                    pool=LLM_CONNECT_TIMEOUT_SECONDS,
+                )
+            },
+        )
         _ollama_llm_temperature = temperature
     return _ollama_llm
 
@@ -295,7 +333,7 @@ def generate_text(
     """AIGC 功能用的一次性生成入口。
 
     调用方：阅读推广（Tier 1.1）、特藏策展（Tier 2.5）、社群活动策划（Tier 1.2）。
-    刻意保持同步阻塞，调用方用 `asyncio.to_thread` 下放到线程。
+    刻意保持同步阻塞，调用方用 `app.utils.executors.run_llm` 下放到 LLM 专用线程池。
 
     默认 `temperature=0.7`（创作），高于文档整理的 0.1。
     """
@@ -305,6 +343,11 @@ def generate_text(
 
 class DocumentService:
     # 正文抽取
+
+    @staticmethod
+    def pdf_page_count(file_path: str) -> int:
+        """只读页数，供上传端在启动处理流水线前快速拒绝超大 PDF。"""
+        return len(PdfReader(file_path).pages)
 
     @staticmethod
     def extract_text_from_pdf(file_path: str, max_pages: int | None = None) -> str:

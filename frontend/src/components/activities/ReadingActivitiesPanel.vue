@@ -385,7 +385,7 @@ defineExpose({ reload: load })
   margin: 0 0 2px;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   letter-spacing: 0.04em;
 }
 
@@ -420,7 +420,7 @@ defineExpose({ reload: load })
 }
 
 .shelf-all.active {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .shelf-all:focus-visible,
@@ -457,9 +457,7 @@ defineExpose({ reload: load })
 }
 
 .shelf-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--color-primary-text);
-  box-shadow: var(--shadow-md);
+  border-color: var(--color-text-muted);
 }
 
 .shelf-card.active {
@@ -479,7 +477,7 @@ defineExpose({ reload: load })
 .shelf-count {
   color: var(--color-text);
   font-size: var(--text-xl);
-  font-weight: 700;
+  font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
@@ -488,7 +486,7 @@ defineExpose({ reload: load })
   margin-left: 4px;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .shelf-card.active .shelf-count,
@@ -500,7 +498,7 @@ defineExpose({ reload: load })
   margin-top: auto;
   padding-top: var(--space-4);
   font-size: var(--text-base);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1.45;
 }
 
@@ -514,7 +512,7 @@ defineExpose({ reload: load })
 }
 
 .shelf-card.active .shelf-action {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .shelf-more {
@@ -592,7 +590,7 @@ defineExpose({ reload: load })
 .shelf-index-item.active {
   background: var(--color-primary-light);
   color: var(--color-primary-text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .archive {
@@ -701,7 +699,7 @@ defineExpose({ reload: load })
   margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .month-head span {
@@ -747,13 +745,13 @@ defineExpose({ reload: load })
 .archive-date strong {
   color: var(--color-text);
   font-size: var(--text-xl);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1;
 }
 
 .archive-date span {
   color: var(--color-text-muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.02em;
 }
 
@@ -775,7 +773,7 @@ defineExpose({ reload: load })
   background: var(--color-info-bg);
   color: var(--color-info-text);
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .archive-source {
@@ -791,7 +789,7 @@ defineExpose({ reload: load })
   overflow: hidden;
   margin: 0;
   font-size: var(--text-base);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1.5;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

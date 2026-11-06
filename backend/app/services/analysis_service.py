@@ -22,7 +22,6 @@ LLM 只负责把已经算准的数字讲成人话。这样做的三层好处：
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -36,8 +35,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import AiAnalysis
 from app.prompts.analysis_prompt import SYSTEM_PROMPT
-from app.services.document_service import generate_text
+from app.services.document_service import generate_text, normalize_refine_provider
 from app.utils.datetimes import as_local_iso, now_local_iso
+from app.utils.executors import LLMTimeoutError, run_llm
 from app.utils.json_extract import extract_json_object
 
 
@@ -166,14 +166,15 @@ def build_analysis(
     instruction: str,
     provider: str = "",
 ) -> AnalysisResult:
-    """同步阻塞的 LLM 调用；调用方用 `asyncio.to_thread` 下放。"""
+    """同步阻塞的 LLM 调用；调用方用 `app.utils.executors.run_llm` 下放。"""
     fp = fingerprint(facts)
     payload = json.dumps(facts, ensure_ascii=False, indent=2, default=str)
     prompt = f"{SYSTEM_PROMPT}\n\n任务：{instruction}"
+    resolved_provider = normalize_refine_provider(provider or None)
 
-    result = AnalysisResult(scope=scope, subject_key=subject_key, fingerprint=fp)
+    result = AnalysisResult(scope=scope, subject_key=subject_key, fingerprint=fp, provider=resolved_provider)
     try:
-        raw = generate_text(prompt, payload, provider=provider, temperature=0.3)
+        raw = generate_text(prompt, payload, provider=resolved_provider, temperature=0.3)
     except Exception:
         # 原始异常文本会带 provider、URL 等内部信息，不能进入 API 响应或缓存。
         logger.exception("AI analysis failed for scope=%s", scope)
@@ -257,14 +258,27 @@ async def analyze(
     cached_id = cached.id if cached is not None else None
     await session.commit()
 
-    result = await asyncio.to_thread(
-        build_analysis,
-        scope,
-        subject_key,
-        facts,
-        instruction=instruction,
-        provider=provider,
-    )
+    try:
+        result = await run_llm(
+            build_analysis,
+            scope,
+            subject_key,
+            facts,
+            instruction=instruction,
+            provider=provider,
+            timeout=90,
+        )
+    except LLMTimeoutError:
+        # 线程不可取消，但调用方必须拿到可读结果，而不是一个永久挂起的请求。
+        logger.warning("AI analysis timed out for scope=%s", scope)
+        result = AnalysisResult(
+            scope=scope,
+            subject_key=subject_key,
+            fingerprint=fp,
+            provider=normalize_refine_provider(provider or None),
+            summary=f"AI 解读生成失败，请稍后重试。{GENERATE_TIMEOUT_HINT}",
+            failed=True,
+        )
     result.cached = False
     result.generated_at = now_local_iso()
 

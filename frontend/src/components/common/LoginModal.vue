@@ -195,8 +195,9 @@ async function handleLogin() {
   color: var(--color-primary-text);
 }
 .login-header h2 {
-  font-size: var(--text-xl);
-  font-weight: 600;
+  font-size: var(--text-display-sm);
+  font-weight: var(--weight-regular);
+  line-height: 1.3;
 }
 .login-subtitle {
   margin-top: var(--space-1);
@@ -246,7 +247,7 @@ async function handleLogin() {
 
 .login-btn {
   width: 100%;
-  height: 42px;
+  height: 44px;
   margin-top: var(--space-1);
   font-size: var(--text-base);
 }

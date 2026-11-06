@@ -1,8 +1,18 @@
-"""日志过滤器：access log 不记录查询串。"""
+"""日志过滤器：access log 不记录查询串，应用日志带 request_id。"""
 
 from __future__ import annotations
 
 import logging
+
+from app.utils.context import get_request_id
+
+
+class RequestIDFilter(logging.Filter):
+    """把当前请求的 request_id 写进 LogRecord，供 formatter 关联同一次请求。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = get_request_id() or "-"
+        return True
 
 
 class StripQueryFilter(logging.Filter):

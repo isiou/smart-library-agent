@@ -1437,7 +1437,7 @@ onMounted(fetchStats)
   background: transparent;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   cursor: pointer;
   border-bottom: 2px solid transparent;
   margin-bottom: -2px;
@@ -1491,7 +1491,7 @@ onMounted(fetchStats)
 
 .stat-value {
   font-size: var(--text-3xl);
-  font-weight: 700;
+  font-weight: var(--weight-semibold);
   color: var(--color-text);
 }
 
@@ -1570,7 +1570,7 @@ onMounted(fetchStats)
 
 .index-summary .value {
   font-size: var(--text-xl);
-  font-weight: 700;
+  font-weight: var(--weight-semibold);
 }
 
 .index-summary .label {
@@ -1710,7 +1710,7 @@ onMounted(fetchStats)
   margin: 0;
   color: var(--color-text);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .index-special-split {
@@ -1778,7 +1778,7 @@ onMounted(fetchStats)
   height: 8px;
   overflow: hidden;
   border-radius: var(--radius-full);
-  background: var(--color-bg);
+  background: var(--color-inset);
 }
 
 .job-progress i {

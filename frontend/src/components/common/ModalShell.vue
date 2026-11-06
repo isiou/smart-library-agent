@@ -65,9 +65,9 @@ const emit = defineEmits(['close'])
 }
 
 .modal-shell-head h3 {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: var(--text-display-sm);
+  font-weight: var(--weight-regular);
+  line-height: 1.3;
 }
 
 .modal-shell-close {

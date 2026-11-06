@@ -140,6 +140,14 @@ const routes = [
     component: () => import('../views/InsightsView.vue'),
     meta: { requiresAuth: true, requiresAdmin: true, title: '馆藏分析' },
   },
+  // 馆藏布局：四层平面 + 索书号定位。公开信息，游客也能看。
+  // `?call_no=` 承载定位状态，所以这个页面可以被收藏与分享到具体一层。
+  {
+    path: '/layout',
+    name: 'layout',
+    component: () => import('../views/LibraryLayoutView.vue'),
+    meta: { title: '馆藏布局' },
+  },
   // 空间维度（大赛四大维度之一；阅读面向所有登录读者）
   {
     path: '/space',

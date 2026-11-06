@@ -89,3 +89,73 @@ def test_history_budget_keeps_oversized_last_message():
     messages = [{"role": "user", "content": "x" * 1000}, {"role": "assistant", "content": "y" * 5000}]
     trimmed = _trim_history(messages, limit=2500)
     assert trimmed == [messages[-1]]
+
+
+async def test_multi_keyword_search_splits_terms(client):
+    """`三体 黑暗森林` 必须按两个词 AND 命中《三体II：黑暗森林》。"""
+    response = client.get("/api/v1/books/search", params={"q": "三体 黑暗森林", "size": 20})
+    assert response.status_code == 200, response.text
+    titles = [item["title"] for item in response.json()["items"]]
+    assert "三体II：黑暗森林" in titles
+
+
+async def test_multi_keyword_two_char_terms_with_author_and_category(client):
+    """两个 2 字词也要走扫描 AND，并与 author/category 过滤组合。"""
+    response = client.get(
+        "/api/v1/books/search",
+        params={"q": "三体 黑暗", "author": "刘慈欣", "category": "fiction", "size": 20},
+    )
+    assert response.status_code == 200, response.text
+    titles = [item["title"] for item in response.json()["items"]]
+    assert "三体II：黑暗森林" in titles
+
+
+def test_query_length_is_bounded(client):
+    """超长查询在入口被 422 拒绝，不应构造数千个 LIKE 条件。"""
+    response = client.get("/api/v1/books/search", params={"q": " ".join(["词"] * 1000)})
+    assert response.status_code == 422
+
+
+def test_query_terms_are_capped():
+    """服务层同样兜底：即使绕过 HTTP 入口，也最多保留 8 个词。"""
+    terms = bss._query_terms(" ".join(f"term{index}" for index in range(1000)))
+    assert len(terms) == bss._MAX_QUERY_TERMS
+
+
+async def test_same_title_pagination_is_stable_in_both_paths(client):
+    """FTS 与 2 字扫描路径都必须用 title, id 排序，翻页不重复、不遗漏。"""
+    from sqlalchemy import delete
+
+    from app.database.models import Book
+    from app.database.session import async_session
+
+    cases = (("同名排序测试", "同名排序测试"), ("龘靐", "龘靐"))
+    try:
+        async with async_session() as session:
+            for title, _query in cases:
+                session.add_all(
+                    [
+                        Book(title=title, author=f"作者甲{title}", status="available"),
+                        Book(title=title, author=f"作者乙{title}", status="available"),
+                    ]
+                )
+            await session.commit()
+        assert bss.rebuild_fts_index(force=True) is True
+
+        for _title, query in cases:
+            seen: list[int] = []
+            for page in (1, 2):
+                response = client.get(
+                    "/api/v1/books/search",
+                    params={"q": query, "page": page, "size": 1},
+                )
+                assert response.status_code == 200, response.text
+                items = response.json()["items"]
+                assert len(items) == 1
+                seen.append(items[0]["id"])
+            assert len(set(seen)) == 2, f"{query} 的两页返回了同一本书：{seen}"
+    finally:
+        async with async_session() as session:
+            for title, _query in cases:
+                await session.execute(delete(Book).where(Book.title == title))
+            await session.commit()

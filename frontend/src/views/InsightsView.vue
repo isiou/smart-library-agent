@@ -697,7 +697,7 @@ onMounted(load)
   padding: 1px 8px;
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 
@@ -816,7 +816,7 @@ onMounted(load)
 
 .insight-title {
   margin: 0 0 6px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1.5;
 }
 

@@ -75,6 +75,14 @@ const ICON_BODIES = {
   'volume-2':
     '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /> <path d="M15.54 8.46a5 5 0 0 1 0 7.07" /> <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />',
+  // 主题切换三档：跟随系统 / 浅色 / 深色
+  monitor:
+    '<rect x="2" y="3" width="20" height="14" rx="2" /> <line x1="8" y1="21" x2="16" y2="21" /> <line x1="12" y1="17" x2="12" y2="21" />',
+  sun: '<circle cx="12" cy="12" r="5" /> <path d="M12 1v2" /> <path d="M12 21v2" /> <path d="M4.22 4.22l1.42 1.42" /> <path d="M18.36 18.36l1.42 1.42" /> <path d="M1 12h2" /> <path d="M21 12h2" /> <path d="M4.22 19.78l1.42-1.42" /> <path d="M18.36 5.64l1.42-1.42" />',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />',
+  // 馆藏布局：三层堆叠的体块，对应四层平面的轴测视角
+  layers:
+    '<polygon points="12 2 2 7 12 12 22 7 12 2" /> <polyline points="2 17 12 22 22 17" /> <polyline points="2 12 12 17 22 12" />',
 }
 
 // 与默认值不同的描边宽度 / 附加类（如加载图标的自转）。

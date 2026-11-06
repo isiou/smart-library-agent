@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import LatestNews, LatestNewsSyncRun
 from app.prompts.news_prompt import build_review_prompt
 from app.utils.datetimes import now_local_naive
+from app.utils.executors import run_llm
 from app.utils.json_extract import extract_json_array
 from app.utils.sql import escape_like
 
@@ -353,7 +354,7 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
     for offset in range(0, len(payloads), 5):
         batch = payloads[offset : offset + 5]
         try:
-            decisions = await asyncio.to_thread(
+            decisions = await run_llm(
                 _review_batch,
                 [
                     {
@@ -363,6 +364,7 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
                     }
                     for item in batch
                 ],
+                timeout=120,
             )
         except Exception:
             logger.exception("AI review of latest news failed; leaving records pending")

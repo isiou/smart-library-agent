@@ -46,6 +46,41 @@ CATEGORY_ALIASES = {
     "音乐": "art",
 }
 
+# 45 万册开放数据用的是中图法分类（`I 文学`、`TP 自动化技术…`），而种子数据
+# 用英文分类。只匹配英文值会让真实馆藏的“推荐文学/计算机”永远靠题名碰运气。
+# 一个自然语言词可以对应多个前缀（“科学”横跨 N/O），所以值是元组。
+CATEGORY_PREFIXES = {
+    "计算机": ("TP",),
+    "电脑": ("TP",),
+    "编程": ("TP",),
+    "软件": ("TP",),
+    "科幻": ("I",),
+    "小说": ("I",),
+    "魔幻": ("I",),
+    "奇幻": ("I",),
+    "文学": ("I",),
+    "散文": ("I",),
+    "诗歌": ("I",),
+    "科学": ("N", "O"),
+    "数学": ("O1",),
+    "物理": ("O4",),
+    "化学": ("O6",),
+    "历史": ("K",),
+    "古代": ("K",),
+    "近代": ("K",),
+    "哲学": ("B",),
+    "思想": ("B",),
+    "艺术": ("J",),
+    "美术": ("J",),
+    "设计": ("J",),
+    "音乐": ("J",),
+    "经济": ("F",),
+    "法律": ("D",),
+    "教育": ("G",),
+    "语言": ("H",),
+    "医学": ("R",),
+}
+
 _MAX_RESULTS = 8
 
 #: OPAC 的“相关度”对宽泛中文词排序很差：检索“计算机”时首页是 2001 年的图书馆学
@@ -90,12 +125,28 @@ def _keywords_from_preferences(preferences: str) -> list[str]:
 
 
 def _resolve_category(text: str) -> str | None:
-    """按别名表把自然语言分类名解析成数据库里的分类取值。"""
+    """按别名表把自然语言分类名解析成种子数据的英文分类取值。"""
     text_lower = text.strip().lower()
     for alias, category in CATEGORY_ALIASES.items():
         if alias in text_lower:
             return category
     return None
+
+
+def _category_conditions(text: str) -> list:
+    """返回分类条件：英文种子值精确匹配 + 中图法前缀匹配，去重后 OR。"""
+    text_lower = text.strip().lower()
+    conditions: list = []
+    legacy = _resolve_category(text)
+    if legacy:
+        conditions.append(Book.category == legacy)
+
+    prefixes: set[str] = set()
+    for alias, values in CATEGORY_PREFIXES.items():
+        if alias in text_lower:
+            prefixes.update(values)
+    conditions.extend(Book.category.like(f"{prefix}%") for prefix in sorted(prefixes))
+    return conditions
 
 
 async def _fetch_books(query: str, limit: int, *, include_category: bool = True) -> list[Book]:
@@ -108,9 +159,8 @@ async def _fetch_books(query: str, limit: int, *, include_category: bool = True)
         stmt = select(Book)
         if query:
             conditions = []
-            category = _resolve_category(query) if include_category else None
-            if category:
-                conditions.append(Book.category == category)
+            if include_category:
+                conditions.extend(_category_conditions(query))
             conditions.append(Book.title.like(like_pattern(query), escape="\\"))
             conditions.append(Book.description.like(like_pattern(query), escape="\\"))
             stmt = stmt.where(or_(*conditions))

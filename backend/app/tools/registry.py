@@ -91,7 +91,6 @@ class ToolRegistry:
             list_activities,
             get_activity_detail_tool,
             list_reading_activities_tool,
-            search_latest_news,
             get_latest_news_detail_tool,
             get_my_borrowing_tool,
             get_my_reading_profile_tool,

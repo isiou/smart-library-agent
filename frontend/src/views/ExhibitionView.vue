@@ -411,7 +411,7 @@ function openExhibition(row) {
   padding: 3px 10px;
   border: 1px solid var(--dh-line);
   color: var(--dh-ink-soft);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .exh-hero {
@@ -419,7 +419,7 @@ function openExhibition(row) {
   min-height: 360px;
   margin: 0 auto 28px;
   border: 1px solid rgb(247 241 229 / 10%);
-  color: #f7f1e5;
+  color: var(--dh-text-warm);
   display: flex;
   align-items: flex-end;
 }
@@ -432,16 +432,16 @@ function openExhibition(row) {
 
 .exh-kicker {
   margin: 0 0 12px;
-  color: #e8c9a0;
-  font-size: 12px;
+  color: var(--dh-border-warm);
+  font-size: var(--text-xs);
   letter-spacing: 0.18em;
 }
 
 .exh-hero h1 {
   margin: 0;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(1.9rem, 3.6vw, 2.85rem);
-  font-weight: 600;
+  font-weight: var(--weight-medium);
   line-height: 1.24;
   letter-spacing: 0.04em;
 }
@@ -453,7 +453,7 @@ function openExhibition(row) {
 .exh-subtitle {
   margin: 12px 0 0;
   color: rgb(247 241 229 / 86%);
-  font-size: 16px;
+  font-size: var(--text-body-md);
   line-height: 1.7;
 }
 
@@ -463,7 +463,7 @@ function openExhibition(row) {
   gap: 8px 18px;
   margin: 18px 0 0;
   color: rgb(247 241 229 / 62%);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 .exh-statement {
@@ -472,7 +472,7 @@ function openExhibition(row) {
   padding-top: 16px;
   border-top: 1px solid rgb(247 241 229 / 18%);
   color: rgb(247 241 229 / 78%);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 1.8;
 }
 
@@ -491,14 +491,14 @@ function openExhibition(row) {
 
 .exh-lede h2 {
   margin: 0 0 10px;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.35rem;
 }
 
 .exh-lede p {
   margin: 0;
   color: var(--dh-ink-soft);
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.95;
 }
 
@@ -523,7 +523,7 @@ function openExhibition(row) {
   border: 1px solid var(--dh-line);
   background: var(--dh-surface);
   color: var(--dh-ink-soft);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
@@ -558,23 +558,23 @@ function openExhibition(row) {
 
 .exh-section-no {
   color: var(--dh-accent);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   padding-top: 4px;
 }
 
 .exh-section-head h2 {
   margin: 0 0 4px;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.5rem;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .exh-section-head p {
   max-width: 74ch;
   margin: 0;
   color: var(--dh-ink-soft);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 1.75;
 }
 
@@ -602,7 +602,7 @@ function openExhibition(row) {
 
 .exh-stop-order {
   color: var(--dh-accent);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -610,7 +610,7 @@ function openExhibition(row) {
   padding: 2px 8px;
   border: 1px solid var(--dh-line);
   color: var(--dh-ink-soft);
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .exh-stop h3 {
@@ -619,7 +619,7 @@ function openExhibition(row) {
   /* 定高两行：与展厅藏品卡同一规则，题名行数不齐时下方各行仍对齐 */
   min-height: 3.36em;
   margin: 0 0 6px;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.12rem;
   line-height: 1.5;
   -webkit-box-orient: vertical;
@@ -630,7 +630,7 @@ function openExhibition(row) {
   overflow: hidden;
   margin: 0 0 10px;
   color: var(--dh-ink-soft);
-  font-size: 12px;
+  font-size: var(--text-xs);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -642,7 +642,7 @@ function openExhibition(row) {
   min-height: 93px;
   margin: 0 0 10px;
   color: var(--dh-ink-soft);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.8;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
@@ -661,7 +661,7 @@ function openExhibition(row) {
 
 .exh-source-link {
   color: var(--dh-accent);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   text-decoration: none;
 }
 
@@ -679,8 +679,8 @@ function openExhibition(row) {
 
 .exh-aside-block h2 {
   margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
   color: var(--dh-ink-soft);
 }
 
@@ -695,7 +695,7 @@ function openExhibition(row) {
   border: 1px solid var(--dh-line);
   background: var(--dh-surface);
   color: var(--dh-ink-soft);
-  font-size: 12px;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
@@ -703,7 +703,7 @@ function openExhibition(row) {
   margin-left: 5px;
   color: var(--dh-accent);
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .exh-chip:hover {
@@ -724,14 +724,14 @@ function openExhibition(row) {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   line-height: 1.6;
 }
 
 .exh-source-kind {
   flex-shrink: 0;
   color: var(--dh-accent);
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .exh-sources a {

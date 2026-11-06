@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 
@@ -27,6 +28,12 @@ logger = logging.getLogger(__name__)
 
 KNOWLEDGE_COLLECTION = "knowledge_entries"
 REGULATIONS_COLLECTION = "regulations"
+
+# Chroma 的 PersistentClient 是按单进程设计的；同一进程内多个入口（索引任务、
+# 单条重建、特藏编辑、删除）仍可能同时写同一个 collection，触发 metadata segment
+# 损坏。写操作共用一把进程级可重入锁；嵌入/LLM 调用留在锁外，不能把网络延迟
+# 变成全局写串行。
+_WRITE_LOCK = threading.RLock()
 
 
 def _safe_int(value: object) -> int | None:
@@ -279,23 +286,24 @@ class RAGService:
 
         # 新向量先用全新 ID 写入，旧 ID 留到最后再删：Chroma 写入可能失败，保留旧向量
         # 直到新批次被接受，才不会出现索引空档。
-        old_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
-        try:
-            collection.add(ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas)
-        except Exception:
+        with _WRITE_LOCK:
+            old_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
             try:
-                collection.delete(ids=ids)
+                collection.add(ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas)
             except Exception:
-                logger.warning("Could not clean partially written vectors for entry %s", entry_id)
-            raise
-        if old_ids:
-            try:
-                collection.delete(ids=list(old_ids))
-            except Exception:
-                # 新向量已经生效，这里仍要把清理失败抛出去：调用方能据此报告问题，
-                # 同时保留一份可检索的替代。
-                logger.exception("Could not remove superseded vectors for entry %s", entry_id)
+                try:
+                    collection.delete(ids=ids)
+                except Exception:
+                    logger.warning("Could not clean partially written vectors for entry %s", entry_id)
                 raise
+            if old_ids:
+                try:
+                    collection.delete(ids=list(old_ids))
+                except Exception:
+                    # 新向量已经生效，这里仍要把清理失败抛出去：调用方能据此报告问题，
+                    # 同时保留一份可检索的替代。
+                    logger.exception("Could not remove superseded vectors for entry %s", entry_id)
+                    raise
         return len(documents)
 
     @staticmethod
@@ -318,22 +326,24 @@ class RAGService:
         embeddings = EmbeddingService.get_instance().embed_batch(enriched_texts)
 
         ids = [f"{collection_name}_{meta.get('entry_id', '')}_{uuid.uuid4().hex[:8]}" for meta in metadatas]
-        get_or_create_collection(collection_name).add(
-            ids=ids,
-            embeddings=embeddings,
-            documents=enriched_texts,
-            metadatas=metadatas,
-        )
+        with _WRITE_LOCK:
+            get_or_create_collection(collection_name).add(
+                ids=ids,
+                embeddings=embeddings,
+                documents=enriched_texts,
+                metadatas=metadatas,
+            )
 
     @staticmethod
     def delete_entry_vectors(entry_id: int, collection_name: str = KNOWLEDGE_COLLECTION) -> int:
         """删除某条目的全部向量（遗留的分块向量与当前版本向量）。"""
         collection = get_or_create_collection(collection_name)
-        vector_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
-        if not vector_ids:
-            return 0
-        collection.delete(ids=sorted(vector_ids))
-        return len(vector_ids)
+        with _WRITE_LOCK:
+            vector_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
+            if not vector_ids:
+                return 0
+            collection.delete(ids=sorted(vector_ids))
+            return len(vector_ids)
 
     @staticmethod
     def _find_entry_vector_ids(collection, entry_id: int, collection_name: str) -> set[str]:

@@ -54,6 +54,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 
+def _book_integrity_error(exc: IntegrityError) -> HTTPException:
+    """把图书写库的约束错误转成 409/422，避免 500 与原始 SQL 文本外泄。"""
+    message = str(getattr(exc, "orig", exc))
+    logger.warning("Book write violated a database constraint: %s", message)
+    if "UNIQUE" in message:
+        return HTTPException(status_code=409, detail="marc_no 已被另一本图书占用，请换一个记录号")
+    return HTTPException(status_code=422, detail="图书字段不合法或关联位置不存在，请检查后重试")
+
+
 # 统计概览
 
 
@@ -238,7 +247,11 @@ async def create_book(
     """新增图书。需管理员；只写数据库，不建立向量索引。"""
     book = Book(**body.model_dump())
     session.add(book)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise _book_integrity_error(exc) from exc
     await session.refresh(book)
     return book
 
@@ -265,7 +278,11 @@ async def update_book(
         if v is None and k != "location_id":
             continue
         setattr(book, k, v)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise _book_integrity_error(exc) from exc
     await session.refresh(book)
     return book
 
@@ -505,7 +522,7 @@ async def return_book(
                 select(func.count(BorrowingRecord.id)).where(
                     BorrowingRecord.book_id == record.book_id,
                     BorrowingRecord.id != record.id,
-                    BorrowingRecord.status == "borrowed",
+                    BorrowingRecord.status.in_(("borrowed", "overdue")),
                 )
             )
         ).scalar() or 0

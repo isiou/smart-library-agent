@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import Activity, User
 from app.services.wechat import WechatProviderError, get_provider
 from app.utils.datetimes import as_local_iso, now_local_naive
+from app.utils.executors import run_llm
 from app.utils.sql import escape_like
 
 
@@ -639,7 +640,7 @@ def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") ->
 async def refine_activity(session: AsyncSession, activity: Activity, *, provider: str = "") -> dict:
     """整理一条活动：重排正文 + 抽取字段 + 回填校验。
 
-    阻塞式 LLM 调用通过 `asyncio.to_thread` 下放，与项目里其它 LLM 调用一致。
+    阻塞式 LLM 调用通过 `app.utils.executors.run_llm` 下放到 LLM 专用线程池。
     """
     from app.services.document_service import DocumentService
 
@@ -661,7 +662,7 @@ async def refine_activity(session: AsyncSession, activity: Activity, *, provider
     resolved_provider = normalize_refine_provider(provider or None)
 
     try:
-        parsed = await asyncio.to_thread(DocumentService.refine_activity, source, resolved_provider)
+        parsed = await run_llm(DocumentService.refine_activity, source, resolved_provider, timeout=120)
     except Exception as exc:
         logger.warning("Activity %s refinement failed: %s", activity.id, exc)
         activity.refine_status = "failed"

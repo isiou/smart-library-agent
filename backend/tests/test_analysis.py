@@ -400,3 +400,16 @@ class TestAnalysisApi:
         }
         assert ("/api/v1/analysis/space", ("POST",)) in paths
         assert ("/api/v1/analysis/reader", ("POST",)) in paths
+
+
+def test_build_analysis_records_resolved_provider(monkeypatch):
+    """AnalysisOut.provider 必须写入实际使用的 provider，而不是空字符串。"""
+    import json
+
+    def fake_generate(*args, **kwargs):
+        return json.dumps({"title": "t", "summary": "s", "findings": [], "actions": []})
+
+    monkeypatch.setattr(svc, "generate_text", fake_generate)
+    result = svc.build_analysis("unit_provider", "", {"value": 1}, instruction="x", provider="ollama")
+    assert result.provider == "ollama"
+    assert result.failed is False

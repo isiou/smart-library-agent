@@ -6,6 +6,7 @@
  * 首屏与普通读者都不会为图表引擎付费。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { CHART_COLORS, readChartPalette } from '../../utils/chartTheme'
 
 const props = defineProps({
   graph: { type: Object, required: true },
@@ -15,16 +16,9 @@ const THEME_LIMIT = 12
 const HEAT_THEME_LIMIT = 10
 const HEAT_DEPT_LIMIT = 8
 
-const COMMUNITY_COLORS = [
-  '#1565c0',
-  '#2e7d32',
-  '#d68910',
-  '#c0392b',
-  '#00838f',
-  '#6d4c41',
-  '#7c3aed',
-  '#546e7a',
-]
+// 社群配色取自共享色板（见 utils/chartTheme.js）：同一套暖色，
+// 不在本组件里另立一份蓝紫 slate。
+const COMMUNITY_COLORS = CHART_COLORS
 
 const showPeers = ref(false)
 const communityFilter = ref('')
@@ -88,13 +82,13 @@ const categoryIndex = computed(() => {
 })
 
 const categories = computed(() => [
-  { name: '兴趣主题', itemStyle: { color: '#8e44ad' } },
+  { name: '兴趣主题', itemStyle: { color: '#9b2c22' } },
   ...readerCategories.value.map((name, i) => ({
     name,
     itemStyle: {
       color:
         name === '未聚类'
-          ? '#64748b'
+          ? '#a8a49a'
           : COMMUNITY_COLORS[communityNames.value.indexOf(name) % COMMUNITY_COLORS.length],
     },
   })),
@@ -178,15 +172,7 @@ function escapeHtml(value) {
 }
 
 function readPalette() {
-  const style = getComputedStyle(document.documentElement)
-  const read = (name, fallback) => style.getPropertyValue(name).trim() || fallback
-  return {
-    text: read('--color-text', '#1f2937'),
-    muted: read('--color-text-muted', '#5b6b7f'),
-    border: read('--color-border', '#e2e8f0'),
-    surface: read('--color-surface', '#ffffff'),
-    dark: window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false,
-  }
+  return readChartPalette()
 }
 
 function tooltipBase(palette) {
@@ -194,7 +180,7 @@ function tooltipBase(palette) {
     backgroundColor: palette.surface,
     borderColor: palette.border,
     textStyle: { color: palette.text, fontSize: 12 },
-    extraCssText: 'border-radius: 8px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);',
+    extraCssText: 'border-radius: 8px; box-shadow: 0 12px 32px rgb(38 37 30 / 14%);',
   }
 }
 
@@ -236,7 +222,7 @@ function renderThemeChart() {
           type: 'bar',
           barMaxWidth: 16,
           data: rows.map((theme) => theme.size || 0),
-          itemStyle: { color: '#1565c0', borderRadius: [0, 6, 6, 0] },
+          itemStyle: { color: palette.accent, borderRadius: [0, 6, 6, 0] },
           label: {
             show: true,
             position: 'right',
@@ -297,7 +283,7 @@ function renderHeatChart() {
         itemWidth: 10,
         itemHeight: 80,
         inRange: {
-          color: palette.dark ? ['#172032', '#1d4ed8', '#93c5fd'] : ['#eff6ff', '#93c5fd', '#1d4ed8'],
+          color: palette.scale,
         },
         textStyle: { color: palette.muted, fontSize: 10 },
       },
@@ -368,7 +354,7 @@ function renderNetworkChart() {
       source: edge.source,
       target: edge.target,
       _kind: 'interest',
-      lineStyle: { color: '#94a3b8', width: 0.8, opacity: 0.22 },
+      lineStyle: { color: '#a8a49a', width: 0.8, opacity: 0.28 },
     })),
     ...peer.map((edge) => ({
       source: edge.source,
@@ -376,7 +362,7 @@ function renderNetworkChart() {
       _kind: 'peer',
       _weight: edge.weight,
       lineStyle: {
-        color: '#d68910',
+        color: '#a47b45',
         width: 1 + Math.max(0, (edge.weight || 0.6) - 0.6) * 4,
         opacity: 0.38,
         curveness: 0.12,
@@ -437,7 +423,7 @@ function renderNetworkChart() {
             label: { show: true },
             lineStyle: { width: 2.2, opacity: 0.9 },
           },
-          lineStyle: { color: '#94a3b8', width: 1, opacity: 0.32, curveness: 0.08 },
+          lineStyle: { color: '#a8a49a', width: 1, opacity: 0.32, curveness: 0.08 },
           itemStyle: { borderColor: palette.surface, borderWidth: 1 },
           scaleLimit: { min: 0.35, max: 5 },
         },
@@ -465,7 +451,6 @@ watch(
   () => renderAll(),
 )
 
-let themeQuery = null
 let onThemeChange = null
 
 onMounted(async () => {
@@ -490,28 +475,17 @@ onMounted(async () => {
   } catch {
     chartError.value = '图表加载失败，请刷新页面重试。'
   }
-  // 配色每次渲染都会重读 CSS 变量，但系统切换深浅色不会触发重渲染：
-  // 监听变化补一次 `renderAll()`，否则暗色页面上会留着亮色图表。
-  if (typeof window !== 'undefined' && window.matchMedia) {
-    themeQuery = window.matchMedia('(prefers-color-scheme: dark)')
+  // 配色每次渲染都会重读 CSS 变量，但切换主题不会触发重渲染：
+  // 监听 `themechange` 补一次 `renderAll()`，否则暗色页面上会留着亮色图表。
+  // 不用 `prefers-color-scheme`：手动选浅/深色时它不会变。
+  if (typeof window !== 'undefined') {
     onThemeChange = () => renderAll()
-    if (typeof themeQuery.addEventListener === 'function') {
-      themeQuery.addEventListener('change', onThemeChange)
-    } else if (typeof themeQuery.addListener === 'function') {
-      themeQuery.addListener(onThemeChange)
-    }
+    window.addEventListener('themechange', onThemeChange)
   }
 })
 
 onBeforeUnmount(() => {
-  if (themeQuery && onThemeChange) {
-    if (typeof themeQuery.removeEventListener === 'function') {
-      themeQuery.removeEventListener('change', onThemeChange)
-    } else if (typeof themeQuery.removeListener === 'function') {
-      themeQuery.removeListener(onThemeChange)
-    }
-  }
-  themeQuery = null
+  if (onThemeChange) window.removeEventListener('themechange', onThemeChange)
   onThemeChange = null
   resizeObserver?.disconnect()
   themeChart?.dispose()

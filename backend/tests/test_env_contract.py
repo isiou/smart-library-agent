@@ -84,3 +84,12 @@ class TestEnvContract:
         example = _values(EXAMPLE_ENV)
         assert all(example.get(key, "") == "" for key in SECRET_NAMES)
         assert "changeme" not in EXAMPLE_ENV.read_text(encoding="utf-8").lower()
+
+
+def test_test_process_writes_to_isolated_directories():
+    """pytest 只能使用 `data/.pytest/p<pid>/`，不能碰生产 checkpoint 与 uploads。"""
+    from app import config
+
+    assert ".pytest" in Path(config.CHECKPOINT_DB_PATH).parts
+    assert ".pytest" in Path(config.UPLOAD_DIR).parts
+    assert Path(config.CHECKPOINT_DB_PATH).name == "checkpoints.db"

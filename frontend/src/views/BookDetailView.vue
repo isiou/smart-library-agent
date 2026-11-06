@@ -19,6 +19,20 @@ let requestSeq = 0
 
 const isOnline = computed(() => route.query.source === 'opac')
 
+/**
+ * 平面图定位参数。
+ *
+ * 线上模式优先带馆藏地原文（如「四楼嘉庚新书45架」）：布局页能用它定位到具体架号，
+ * 只有索书号时只能到分类区间。两者都给，让布局页自己决定降级到哪一级。
+ */
+const locateQuery = computed(() => {
+  const callNo = (book.value?.call_no || '').trim()
+  if (!callNo) return null
+  const holding = (book.value?.holdings || []).find((item) => item.shelf || item.location)
+  const shelfText = holding ? `${holding.location || ''} ${holding.shelf || ''}`.trim() : ''
+  return shelfText ? { call_no: callNo, shelf: shelfText } : { call_no: callNo }
+})
+
 const availability = computed(() => {
   const value = book.value
   if (!isOnline.value || !value) return ''
@@ -108,6 +122,10 @@ function goBack() {
         <span v-else class="badge" :class="bookStatusMeta(book.status).badge">
           {{ bookStatusMeta(book.status).label }}
         </span>
+        <router-link v-if="locateQuery" class="locate-link" :to="{ name: 'layout', query: locateQuery }">
+          <AppIcon name="layers" :size="14" />
+          在平面图上定位
+        </router-link>
       </div>
 
       <section class="detail-panel">
@@ -183,15 +201,15 @@ function goBack() {
   margin: var(--space-4) 0 0;
   color: var(--color-primary-text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 h1 {
   margin: 4px 0 var(--space-4);
   color: var(--color-text);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  line-height: 1.6;
+  font-size: var(--text-display-sm);
+  font-weight: var(--weight-regular);
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -199,14 +217,38 @@ h2 {
   margin: 0 0 var(--space-3);
   color: var(--color-text);
   font-size: var(--text-base);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .detail-badges {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   margin-bottom: var(--space-3);
+}
+
+/* 定位入口做成轻量文字链接：它是"顺路看一眼"的动作，不该和借阅状态抢注意力。 */
+.locate-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  transition:
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.locate-link:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
 }
 
 .detail-panel {

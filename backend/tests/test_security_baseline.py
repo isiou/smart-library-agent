@@ -29,6 +29,27 @@ class TestDeploymentGuard:
         assert_safe_bind("0.0.0.0", True)
 
 
+class TestRequestIDFilter:
+    def test_request_id_is_injected(self):
+        from app.logging_utils import RequestIDFilter
+        from app.utils.context import request_id
+
+        token = request_id.set("req-test-123")
+        try:
+            record = logging.LogRecord("t", logging.INFO, "", 0, "message", (), None)
+            assert RequestIDFilter().filter(record) is True
+            assert record.request_id == "req-test-123"
+        finally:
+            request_id.reset(token)
+
+    def test_missing_request_id_uses_dash(self):
+        from app.logging_utils import RequestIDFilter
+
+        record = logging.LogRecord("t", logging.INFO, "", 0, "message", (), None)
+        RequestIDFilter().filter(record)
+        assert record.request_id == "-"
+
+
 class TestStripQueryFilter:
     def test_query_is_removed_from_access_log(self):
         record = logging.LogRecord(
@@ -199,6 +220,33 @@ class TestHealthReady:
         response = client.get("/api/v1/health/ready")
         assert response.status_code == 503
         assert response.json()["status"] == "unavailable"
+
+    def test_database_failure_detail_is_sanitized(self, monkeypatch):
+        from app.routers import health
+
+        class BoomSession:
+            async def __aenter__(self):
+                raise RuntimeError("sqlite:///secret/path/library.db")
+
+            async def __aexit__(self, *args):
+                return False
+
+        monkeypatch.setattr(health, "async_session", lambda: BoomSession())
+        result = asyncio.run(health._check_database())
+        assert result["status"] == "error"
+        assert result["detail"] == "数据库不可用"
+        assert "secret" not in result["detail"]
+
+    def test_embedding_failure_detail_is_sanitized(self, monkeypatch):
+        from app.routers import health
+
+        monkeypatch.setattr(
+            "app.utils.runtime_status.embedding_status",
+            lambda: (False, "C:/Users/secret/hf_cache 加载失败"),
+        )
+        result = health._check_embedding()
+        assert result["detail"] == "嵌入模型未就绪"
+        assert "secret" not in result["detail"]
 
     def test_live_is_lightweight(self, client):
         response = client.get("/api/v1/health/live")

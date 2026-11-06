@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 
 import httpx
@@ -19,9 +20,11 @@ from app.config import (
     OPAC_BASE_URL,
 )
 from app.database.session import async_session
+from app.utils.context import request_id
 from app.utils.datetimes import now_local_iso
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
 
 _CORE_KEYS = ("database", "chroma", "embedding")
@@ -39,6 +42,11 @@ def _check(status: str, latency_ms: float, detail: str = "") -> dict:
     return {"status": status, "latency_ms": round(latency_ms, 1), "detail": detail}
 
 
+def _log_failure(name: str, exc: BaseException | None = None) -> None:
+    """把内部异常写进日志；响应只保留固定类别文案。"""
+    logger.warning("health check %s failed (request_id=%s)", name, request_id.get(""), exc_info=exc)
+
+
 async def _check_database() -> dict:
     started = time.perf_counter()
     try:
@@ -50,7 +58,8 @@ async def _check_database() -> dict:
         await asyncio.wait_for(_ping(), timeout=1.0)
         return _check("ok", (time.perf_counter() - started) * 1000)
     except Exception as exc:
-        return _check("error", (time.perf_counter() - started) * 1000, str(exc)[:200])
+        _log_failure("database", exc)
+        return _check("error", (time.perf_counter() - started) * 1000, "数据库不可用")
 
 
 async def _check_chroma() -> dict:
@@ -65,7 +74,8 @@ async def _check_chroma() -> dict:
         await asyncio.wait_for(asyncio.to_thread(_heartbeat), timeout=1.0)
         return _check("ok", (time.perf_counter() - started) * 1000)
     except Exception as exc:
-        return _check("error", (time.perf_counter() - started) * 1000, str(exc)[:200])
+        _log_failure("chroma", exc)
+        return _check("error", (time.perf_counter() - started) * 1000, "向量库不可用")
 
 
 def _check_embedding() -> dict:
@@ -74,7 +84,9 @@ def _check_embedding() -> dict:
     ready, error = embedding_status()
     if ready:
         return _check("ok", 0.0)
-    return _check("error", 0.0, error or "嵌入模型正在预热或尚未初始化")
+    if error:
+        _log_failure("embedding", RuntimeError(error))
+    return _check("error", 0.0, "嵌入模型未就绪")
 
 
 async def _check_deepseek() -> dict:
@@ -93,11 +105,12 @@ async def _check_deepseek() -> dict:
             return _check(
                 "error",
                 (time.perf_counter() - started) * 1000,
-                f"HTTP {response.status_code}",
+                f"DeepSeek 返回 HTTP {response.status_code}",
             )
         return _check("ok", (time.perf_counter() - started) * 1000)
     except Exception as exc:
-        return _check("error", (time.perf_counter() - started) * 1000, str(exc)[:200])
+        _log_failure("deepseek", exc)
+        return _check("error", (time.perf_counter() - started) * 1000, "DeepSeek 连接失败")
 
 
 async def _check_opac() -> dict:
@@ -111,11 +124,12 @@ async def _check_opac() -> dict:
             return _check(
                 "error",
                 (time.perf_counter() - started) * 1000,
-                f"HTTP {response.status_code}",
+                f"OPAC 返回 HTTP {response.status_code}",
             )
         return _check("ok", (time.perf_counter() - started) * 1000)
     except Exception as exc:
-        return _check("error", (time.perf_counter() - started) * 1000, str(exc)[:200])
+        _log_failure("opac", exc)
+        return _check("error", (time.perf_counter() - started) * 1000, "OPAC 连接失败")
 
 
 async def _external_checks() -> dict:

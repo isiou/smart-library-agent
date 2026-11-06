@@ -72,3 +72,94 @@ def test_archive_status_controls_visibility_and_can_be_restored(client, offline_
         assert restored.json()["archive_reason"] is None
     finally:
         client.delete(f"/api/v1/special-collections/{item_id}", headers=admin)
+
+
+def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_index):
+    """归档条目的详情不对外；删除被已发布展览引用时必须 409。"""
+    import asyncio
+    import sys
+
+    from sqlalchemy import delete
+
+    from app.database.models import Exhibition, ExhibitionStop, SpecialCollectionItem
+    from app.database.session import async_session
+
+    def _run(coro):
+        kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+        return asyncio.run(coro, **kwargs)
+
+    admin = _headers(client, "admin")
+    created = client.post(
+        "/api/v1/special-collections",
+        json={
+            "title": "归档展览一致性",
+            "collection_type": "other",
+            "creator": "测试作者",
+            "description": "测试提要",
+            "content": "正文",
+        },
+        headers=admin,
+    )
+    assert created.status_code == 201, created.text
+    item_id = created.json()["id"]
+
+    async def _insert_exhibition() -> int:
+        async with async_session() as session:
+            exhibition = Exhibition(title="归档展览测试", status="published", theme="归档")
+            session.add(exhibition)
+            await session.flush()
+            session.add(
+                ExhibitionStop(
+                    exhibition_id=exhibition.id,
+                    item_id=item_id,
+                    order_index=0,
+                    title="展项标题",
+                    caption="展项说明",
+                )
+            )
+            await session.commit()
+            return exhibition.id
+
+    async def _set_status(exhibition_id: int, status: str) -> None:
+        async with async_session() as session:
+            row = await session.get(Exhibition, exhibition_id)
+            row.status = status
+            await session.commit()
+
+    async def _cleanup(exhibition_id: int) -> None:
+        async with async_session() as session:
+            await session.execute(delete(ExhibitionStop).where(ExhibitionStop.exhibition_id == exhibition_id))
+            await session.execute(delete(Exhibition).where(Exhibition.id == exhibition_id))
+            await session.execute(delete(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
+            await session.commit()
+
+    exhibition_id = _run(_insert_exhibition())
+    try:
+        archived = client.patch(
+            f"/api/v1/special-collections/{item_id}/status",
+            json={"status": "archived", "reason": "测试归档"},
+            headers=admin,
+        )
+        assert archived.status_code == 200, archived.text
+
+        detail = client.get(f"/api/v1/special-collections/exhibitions/{exhibition_id}")
+        assert detail.status_code == 200, detail.text
+        stop = detail.json()["stops"][0]
+        assert stop["item_id"] == item_id
+        assert stop["item_title"] is None
+        assert stop["creator"] is None
+        assert stop["description"] is None
+        assert stop["source_url"] is None
+        # 展项自己的策展语料仍然展示
+        assert stop["title"] == "展项标题"
+        assert stop["caption"] == "展项说明"
+
+        blocked = client.delete(f"/api/v1/special-collections/{item_id}", headers=admin)
+        assert blocked.status_code == 409, blocked.text
+        assert "展览" in blocked.json()["detail"]
+
+        assert _run(_set_status(exhibition_id, "draft")) is None
+        deleted = client.delete(f"/api/v1/special-collections/{item_id}", headers=admin)
+        assert deleted.status_code == 200, deleted.text
+    finally:
+        _run(_cleanup(exhibition_id))

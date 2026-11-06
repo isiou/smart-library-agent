@@ -47,6 +47,11 @@ sys.path.insert(0, str(BACKEND))
 FRONTEND_DEFAULT_PORT = 5173
 
 
+def docs_enabled() -> bool:
+    """与后端 `ENABLE_API_DOCS` 同一语义；start.py 先于虚拟环境运行，只读进程环境。"""
+    return os.getenv("ENABLE_API_DOCS", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 # 环境
 
 
@@ -413,7 +418,8 @@ def main() -> int:
             backend = L.start_backend(port=args.port, log_name="start_backend.log")
             if backend:
                 services.append(backend)
-                if not L.wait_ready(backend, [f"{backend_base}/docs"], label="后端"):
+                # `/health/live` 永远可用；`/docs` 默认关闭时是 404，不能当就绪探针。
+                if not L.wait_ready(backend, [f"{backend_base}/health/live"], label="后端"):
                     return 1
                 L.ok(f"后端就绪：{backend_base}")
 
@@ -465,7 +471,10 @@ def report(backend_base: str, args: argparse.Namespace) -> None:
     if not args.backend_only:
         L.info(f"  前端  http://127.0.0.1:{FRONTEND_DEFAULT_PORT}/")
     if not args.frontend_only:
-        L.info(f"  接口文档  {backend_base}/docs")
+        if docs_enabled():
+            L.info(f"  接口文档  {backend_base}/docs")
+        else:
+            L.info("  接口文档  默认关闭；需要时设 ENABLE_API_DOCS=true 后重启后端")
     print()
     L.info("演示账号（密码都是 123456）：")
     L.info("  admin        管理员 —— 能看到「建立向量索引」「重新抽取关系」等按钮")

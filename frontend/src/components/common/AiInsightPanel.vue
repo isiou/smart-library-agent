@@ -147,17 +147,18 @@ onMounted(loadCached)
 .ai-panel {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-left: 3px solid var(--color-primary);
+  /* 左侧橙色竖线是这一块"AI 生成"的唯一标记：橙色只做标记，不做底色。 */
+  border-left: 2px solid var(--color-primary);
   border-radius: var(--radius-lg);
-  padding: 14px 16px;
+  padding: var(--space-4) var(--space-5);
 }
 
 .ai-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
 }
 
 .ai-head--compact {
@@ -172,7 +173,8 @@ onMounted(loadCached)
 }
 
 .ai-head h3 {
-  font-size: 14px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
   margin: 0;
   display: flex;
   align-items: center;
@@ -180,25 +182,27 @@ onMounted(loadCached)
 }
 
 .ai-title {
-  font-size: 15px;
-  margin: 8px 0 6px;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-regular);
+  margin: var(--space-2) 0 6px;
 }
 
 .ai-summary {
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.75;
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
 }
 
 .ai-block {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 
 .ai-block h5 {
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   margin: 0 0 6px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
 }
 
 .ai-block ul {
@@ -207,8 +211,8 @@ onMounted(loadCached)
 }
 
 .ai-block li {
-  margin-bottom: 8px;
-  font-size: 13px;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
   line-height: 1.65;
 }
 
@@ -218,21 +222,21 @@ onMounted(loadCached)
 
 .evidence {
   display: block;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   margin-top: 2px;
 }
 
 .ai-error {
   color: var(--color-error-text);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   margin: 6px 0;
 }
 
 .ai-disclaimer {
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-1);
   color: var(--color-text-muted);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.6;
 }
 
@@ -240,7 +244,7 @@ onMounted(loadCached)
   background: var(--color-warning-bg);
   border-radius: var(--radius-sm);
   padding: 7px 10px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.6;
   margin: 6px 0;
 }
@@ -251,22 +255,22 @@ onMounted(loadCached)
   gap: 6px;
   margin: 0;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 
 .ai-meta {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 .ai-scope {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   line-height: 1.6;
   margin: 6px 0 0;
-  padding-top: 8px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--color-border-light);
 }
 </style>

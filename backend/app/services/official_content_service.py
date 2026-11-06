@@ -282,6 +282,8 @@ async def sync_service_guides(session: AsyncSession, client: httpx.AsyncClient) 
         list((await session.execute(select(KnowledgeEntry.title))).scalars().all())
         + list((await session.execute(select(Regulation.title))).scalars().all())
     )
+    # 读事务不能跨后面的官网抓取；明确结束快照，后续写入用新事务。
+    await session.commit()
     stats = {"created": 0, "updated": 0, "skipped": 0, "failed": 0}
     for title, path, category in SERVICE_GUIDES:
         url = f"{BASE_URL}/{path}/list.htm"
@@ -318,7 +320,9 @@ async def sync_service_guides(session: AsyncSession, client: httpx.AsyncClient) 
             is_vectorized=False,
         )
         session.add(entry)
-        await session.flush()
+        # 先提交拿到 id 并释放 SQLite 写锁，再把嵌入放到事务外。
+        # `expire_on_commit=False`，提交后仍可直接读标量属性。
+        await session.commit()
         await _index_knowledge(entry, session)
         existing_titles.add(normalize_title(title))
         stats["created"] += 1
@@ -331,6 +335,7 @@ async def sync_regulations(session: AsyncSession, client: httpx.AsyncClient) -> 
     existing_titles = _existing_title_set(
         list((await session.execute(select(Regulation.title))).scalars().all())
     )
+    await session.commit()
     stats = {"created": 0, "updated": 0, "skipped": 0, "failed": 0}
 
     async def upsert(title: str, content: str, url: str, category: str) -> None:
@@ -360,7 +365,8 @@ async def sync_regulations(session: AsyncSession, client: httpx.AsyncClient) -> 
             is_vectorized=False,
         )
         session.add(regulation)
-        await session.flush()
+        # 与知识库条目同理：先提交、再在事务外嵌入。
+        await session.commit()
         await _index_regulation(regulation, session)
         existing_titles.add(normalize_title(title))
         stats["created"] += 1
@@ -453,6 +459,8 @@ async def sync_reading_articles(
                 await session.execute(select(ReadingArticle).where(ReadingArticle.source_url.in_(known_urls)))
             ).scalars()
             known = {row.source_url: row for row in rows}
+        # 下面要对每篇正文发 HTTP；先结束读事务，避免快照在写回时过期。
+        await session.commit()
 
         async def enrich(item: dict, semaphore: asyncio.Semaphore, known=known) -> None:
             if item["is_external"]:

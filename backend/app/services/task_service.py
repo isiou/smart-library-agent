@@ -191,14 +191,21 @@ def _ensure_loaded() -> None:
 
 
 def _trim() -> None:
-    """只保留最近 100 条；运行中的任务不淘汰，否则它的进度会无处可写。"""
+    """只保留最近 100 条；运行中的任务不淘汰，否则它的进度会无处可写。
+
+    跳过活动任务后必须继续向后找可淘汰项，不能只看前 `excess` 个：
+    前几条都在运行时，表会一直超过上限。
+    """
     excess = len(_tasks) - TASK_LIMIT
     if excess <= 0:
         return
-    for task_id in list(_tasks)[:excess]:
+    for task_id in list(_tasks):
+        if excess <= 0:
+            break
         if _tasks[task_id].status in ACTIVE_STATUSES:
             continue
         _tasks.pop(task_id, None)
+        excess -= 1
 
 
 # 查询

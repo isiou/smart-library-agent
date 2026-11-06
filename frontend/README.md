@@ -22,11 +22,11 @@
 
 ```bash
 cd frontend
-npm ci                # 按 package-lock.json 安装（必须带 --allow-remote=all，见仓库 AGENTS.md）
+npm ci --allow-remote=all   # 按 package-lock.json 安装（npm 12 需允许异源 resolved，见仓库 AGENTS.md）
 npm run dev           # http://127.0.0.1:5173
 npm run build         # 生产构建 → dist/
 npm run preview       # 本地预览构建产物
-npm run verify        # 模板绑定 / 图谱 / SSE / 分页映射 / 组件渲染 / UI 契约守卫（11 个脚本）
+npm run verify        # 模板绑定 / 图谱 / SSE / 分页映射 / 组件渲染 / UI 契约守卫（12 个脚本）
 npm run format        # Prettier 格式化
 npm run format:check  # Prettier 检查
 ```
@@ -59,14 +59,14 @@ frontend/
     ├── App.vue                     # 根组件 → NConfigProvider（Naive 主题适配）→ AppLayout
     ├── config.js                   # API 基础路径 / 超时
     ├── style.css                   # 全局设计系统（CSS 变量 + 工具类）
-    ├── router/index.js             # 22 条路由记录 + 守卫 + document.title
+    ├── router/index.js             # 23 条路由记录 + 守卫 + document.title
     ├── stores/                     # 5 个 Pinia Store
     │   ├── auth.js                 # 认证（token/user/login/logout）
     │   ├── chat.js                 # 会话 / 消息 / SSE 流状态 / 游客会话
     │   ├── books.js                # 图书搜索 + 架位（在线时走 /catalog）
     │   ├── borrowing.js            # 借阅记录
     │   └── knowledge.js            # 知识库 CRUD
-    ├── api/                        # 21 个 API 模块
+    ├── api/                        # 22 个 API 模块
     │   ├── client.js               # Axios 实例（拦截器 / 401 / extractErrorMessage）
     │   ├── session.js              # 401 处理
     │   ├── catalog.js              # 在线 OPAC 配置 / 检索 / 详情
@@ -77,6 +77,7 @@ frontend/
     │   ├── useBackgroundTask.js    # 长任务提交、轮询、409 接续与卸载清理
     │   ├── useNaiveTheme.js        # style.css 令牌 → Naive UI 主题（亮暗跟随系统）
     │   ├── useSpeech.js            # Web Speech API（语音输入/播报，特性检测）
+    │   ├── useThemeMode.js         # 跟随系统 / 浅色 / 深色三档主题
     │   └── special/                 # 特藏页按展区拆分的 items/graph/curation/tabs
     ├── utils/
     │   ├── displayLabels.js        # 分类 / 来源 / 特藏类型 / 借阅状态的唯一标签表
@@ -84,8 +85,9 @@ frontend/
     │   ├── graphModel.js           # 图谱纯数据整形（与渲染库无关，必须测）
     │   ├── markdown.js             # markdown-it 实例配置
     │   ├── session.js              # localStorage 键名唯一出处
+    │   ├── chartTheme.js           # ECharts / G6 图表色板（唯一来源）
     │   └── …                       # sse / toolMeta / graphLayout / bookSearchQuery 等纯函数
-    ├── views/                      # 18 个页面
+    ├── views/                      # 19 个页面
     │   ├── ChatView.vue                    # /chat（核心：会话历史 + 对话，铺满整块）
     │   ├── BookSearchView.vue              # /books
     │   ├── BookDetailView.vue              # /books/detail/:id
@@ -104,26 +106,28 @@ frontend/
     │   ├── ExhibitionView.vue              # /special/exhibition/:id
     │   ├── ScholarProfileView.vue          # /special/scholar/:id
     │   └── SourceDetailView.vue            # /sources/:collection/:id
-    └── components/                 # 27 个组件
+    └── components/                 # 29 个组件
         ├── layout/                 # AppLayout / NavBar / SideBar
+        ├── layout-map/             # LayoutScene（three.js 三维平面图）
         ├── chat/                   # MessageList, ChatBubble, ChatInput, MarkdownContent,
         │                           #   ChatProcess（思考+工具的统一过程时间线）,
         │                           #   BookResultCards（书目卡片与内嵌反馈）,
         │                           #   PersonaLifecycleBar
         ├── common/                 # BaseModal（唯一模态框外壳）, ModalShell（头部/正文/底部）,
         │                           #   PagerBar（共享分页）, AppIcon, ConfirmDialog,
-        │                           #   AdminFormModal, LoginModal, AiInsightPanel
+        │                           #   AdminFormModal, LoginModal, AiInsightPanel,
+        │                           #   ThemeToggle（主题三档切换）
         ├── activities/             # ReadingActivitiesPanel（活动中心阅读档案）
         ├── books/                  # CatalogHighlights（热门榜与馆员推荐）
         ├── community/              # InterestGraphPanel（管理员兴趣分析）
         ├── knowledge/              # PdfUploadDialog, WechatImportDialog
         ├── space/                  # SpaceChart（空间与同步管理图表）
-        └── special/                # GraphCanvas（AntV G6）, ItemDetailDrawer
+        └── special/                # GraphCanvas（AntV G6）, ItemDetailDrawer, ExhibitionEditor
 ```
 
 ## 路由 & 权限
 
-`src/router/index.js` 中共 **22 条路由记录**（18 个页面组件 + 4 条重定向）：
+`src/router/index.js` 中共 **23 条路由记录**（19 个页面组件 + 4 条重定向）：
 
 | 路径                       | 页面                  | 认证 | 管理员 | 说明                                                                                              |
 | -------------------------- | --------------------- | ---- | ------ | ------------------------------------------------------------------------------------------------- |
@@ -132,6 +136,7 @@ frontend/
 | `/chat`                    | ChatView              | 可选 | —      | 核心对话页（游客可用）                                                                            |
 | `/books`                   | BookSearchView        | 可选 | —      | 检索首页；`?q=`/`?field=`/`?category=`/`?page=` 进结果层；`BOOK_DATA_SOURCE=online` 时走实时 OPAC |
 | `/books/detail/:id`        | BookDetailView        | 可选 | —      | 对话书目卡片进入的详情；`?source=opac` 或 `db`、`from=chat` 控制数据源与返回兜底 |
+| `/layout`                  | LibraryLayoutView     | 可选 | —      | 馆藏布局：四层平面 + 索书号定位；`?call_no=` 可分享具体位置                                       |
 | `/regulations`             | RegulationView        | 可选 | —      | 规章查看；管理员可增删改                                                                          |
 | `/special`                 | SpecialCollectionView | 可选 | —      | 全屏独立展厅；`?tab=` 切换展厅/图谱/策展                                                          |
 | `/special/scholar/:id`     | ScholarProfileView    | 可选 | —      | 学人档案（可收藏/分享）                                                                           |
@@ -164,7 +169,7 @@ frontend/
 
 ### 侧边栏可见性
 
-`SideBar.vue` 用 `NAV_GROUPS` 定义 14 个菜单项，分四段，按角色过滤。**分段与顺序都是产品对读者的推荐动线**：
+`SideBar.vue` 用 `NAV_GROUPS` 定义 15 个菜单项，分四段，按角色过滤。**分段与顺序都是产品对读者的推荐动线**：
 
 | 段           | #   | 菜单项       | 角色   |
 | ------------ | --- | ------------ | ------ |
@@ -175,13 +180,14 @@ frontend/
 |              | 5   | 最新消息     | 公开   |
 |              | 6   | 活动中心     | 公开   |
 | **特色服务** | 7   | 特藏数字人文 | 公开   |
-|              | 8   | 空间使用分析 | 登录   |
-|              | 9   | 学习社群     | 登录   |
-| **个人数据** | 10  | 长期记忆     | 登录   |
-| **管理**     | 11  | 知识库       | 管理员 |
-|              | 12  | 馆藏分析     | 管理员 |
-|              | 13  | 同步管理     | 管理员 |
-|              | 14  | 管理仪表盘   | 管理员 |
+|              | 8   | 馆藏布局     | 公开   |
+|              | 9   | 空间使用分析 | 登录   |
+|              | 10  | 学习社群     | 登录   |
+| **个人数据** | 11  | 长期记忆     | 登录   |
+| **管理**     | 12  | 知识库       | 管理员 |
+|              | 13  | 馆藏分析     | 管理员 |
+|              | 14  | 同步管理     | 管理员 |
+|              | 15  | 管理仪表盘   | 管理员 |
 
 排序与分段的四条原则（改顺序前先读一遍）：
 
@@ -190,10 +196,10 @@ frontend/
    「多出来」—— 即**低权限的菜单是高权限菜单的前缀**。
 2. **按「使用频率 × 重要程度」降序，同功能域的项相邻。** 图书检索 → 借阅记录是同一个域
    （找书 → 我借了什么），拆开就断了动线。
-3. **分段标题是导航的一部分，不是装饰。** 14 项平铺的扫读成本明显更高。
+3. **分段标题是导航的一部分，不是装饰。** 15 项平铺的扫读成本明显更高。
    **某段在当前角色下一项都不可见时，连同标题一起不渲染**（`navGroups` 会丢掉空段）——
    否则学生会在「管理」这个空标题下面找不到任何东西。
-4. **图标两两不同。** 14 个条目里有两个同图标，用户就只能靠位置去认 ——
+4. **图标两两不同。** 15 个菜单项里若有两个同图标，用户就只能靠位置去认 ——
    与「置底」要解决的是同一类问题。注意 `AppIcon` 是名称到图形的映射表，
    写错的图标名不会报错，只是什么都不渲染。
 
@@ -201,9 +207,9 @@ frontend/
 
 | 角色           | 数量 | 可见菜单项                                                     |
 | -------------- | ---- | -------------------------------------------------------------- |
-| 游客（未登录） | 6    | 智能问答、馆藏检索、规章查询、最新消息、活动中心、特藏数字人文 |
-| 学生（已登录） | 10   | 上述 + 借阅记录、空间使用、学习社群、长期记忆                  |
-| 管理员         | 14   | 全部                                                           |
+| 游客（未登录） | 7    | 智能问答、馆藏检索、规章查询、最新消息、活动中心、特藏数字人文、馆藏布局 |
+| 学生（已登录） | 11   | 上述 + 借阅记录、空间使用、学习社群、长期记忆                  |
+| 管理员         | 15   | 全部                                                           |
 
 ## 认证流程
 
@@ -376,6 +382,44 @@ frontend/
 **未定义的 CSS 变量不会报错** —— 它会静默解析为空值；若写了硬编码兜底，
 症状会变成暗色主题下那块面板恒为亮色。新增 `var(--x)` 前先对照 `style.css`。
 
+### 视觉语言
+
+视觉规范全部在 `style.css` 的令牌层。
+全局主题是 slate 灰底 + 亮蓝主色；数字人文模块（特藏/展览/学人）使用独立的
+`--dh-*` 暖纸子主题，不跟随全局 `--color-*`：
+
+| 约定         | 令牌                                                     | 不要做                                     |
+| ------------ | -------------------------------------------------------- | ------------------------------------------ |
+| 全局页面底   | `--color-bg`（slate #f1f5f9）                            | 不要用纯白当页面底                         |
+| 全局卡片     | `--color-surface` + 1px `--color-border`                 | 不要加投影（`--shadow-md` 已是 `none`）    |
+| 内嵌块       | `--color-inset`（表头 / 拖放区 / 代码片）                | 不要用 `--color-bg`（在白卡上看不见）      |
+| DH 页面底    | `--dh-paper`（暖纸）/ `--dh-ink`（暖墨）                  | 不要在 DH 页直接写 `--color-bg` / `--color-surface` |
+| 主行动点     | `--color-primary-strong` 填充 + `--color-on-primary` 字  | 不要给导航激活态、页签、选中项涂橙         |
+| 正文强调     | `--color-primary-text`（深一档，够 4.5:1）               | 不要用品牌橙直接写小字                     |
+| 标题层级     | `--text-display-md` / `-sm` + `--weight-regular`         | 不要给 display 加粗到 600 以上             |
+| 代码与数字   | `--font-mono`、`font-variant-numeric: tabular-nums`      | 不要写 `'JetBrains Mono', Consolas…` 字面值 |
+| 图表         | `utils/chartTheme.js` 的 `CHART_COLORS`                  | 不要在图表里另写蓝紫 slate 色板            |
+
+字体由 `@fontsource-variable/inter` 与 `@fontsource-variable/jetbrains-mono`
+在 `main.js` 引入、构建时打进 `dist`（离线部署下 CDN 会静默失败）。
+`--font-serif` 只给特藏/展览/学人三个页面的文献标题用。
+
+### 主题切换
+
+顶栏右侧的三档菜单（跟随系统 / 浅色 / 深色）由 `components/common/ThemeToggle.vue`
+渲染，状态在 `composables/useThemeMode.js`。
+
+- **生效值写在 `<html data-theme="light|dark">`**，`style.css` 用
+  `:root[data-theme='dark']` 覆盖令牌，不再用 `@media (prefers-color-scheme)` ——
+  媒体查询做不到"用户选了浅色但系统是深色"。
+- `system` 这一档由 `useThemeMode` 解析成具体值再写属性；系统主题变化时重新解析，
+  但只在 `system` 模式下应用，明确选择不会被系统覆盖。
+- 选择存在 `localStorage['ai-library-theme']`，跨标签页通过 `storage` 事件同步。
+- `index.html` 里有一段内联脚本在首帧前先写一次属性，否则会先闪一帧亮色。
+  **改存储键或默认逻辑时两处必须一起改。**
+- 主题变化时 `apply()` 会派发 `window` 上的 `themechange` 事件：ECharts 与 G6
+  读不了 CSS 变量，靠它重新取色（`SpaceChart`、`InterestGraphPanel`、`GraphCanvas`）。
+
 ## Naive UI 适配
 
 管理端面板按需使用 [Naive UI](https://www.naiveui.com)（当前：管理仪表盘的
@@ -383,14 +427,26 @@ frontend/
 ECharts 容器（图表模块仍在组件挂载时才动态导入，不让管理首屏加载整套 ECharts）。适配原则：
 
 - **主题单一事实源是 `style.css`**：`composables/useNaiveTheme.js` 在运行时把
-  `--color-*` 令牌读成 `themeOverrides` 交给 `App.vue` 里的 `NConfigProvider`，
-  亮暗两套自动跟随 `prefers-color-scheme`。给 Naive 组件调样式优先加令牌映射，
-  不要写死的十六进制色。
+  `--color-*` 令牌读成 `themeOverrides` 交给 `App.vue` 里的 `NConfigProvider`。
+  给 Naive 组件调样式优先加令牌映射，不要写死的十六进制色。
 - **按需引入**：从 `'naive-ui'` 具名导入用到的组件即可（tree-shaking 生效）；
   重组件（如 `NDataTable`）只会进入引用它的懒加载路由 chunk。
 - **远程分页**：服务端分页的表格必须同时给 `remote` 与 pagination 里的
   `itemCount`，缺 `remote` 时 Naive 按 `data.length` 算页数，翻页会失效。
 - 中文文案由 `App.vue` 的 `:locale="zhCN"` 提供，新增组件无需自行翻译。
+
+## 馆藏布局（三维平面图）
+
+`views/LibraryLayoutView.vue` + `components/layout-map/`，路由 `/layout`，公开访问。
+
+- **三维用 three.js**（正交相机 + 轴测），路由级懒加载：不进首屏，只有打开这个页面
+  才会下载那 ~600KB。
+- `floorGeometry.js` 是纯换算（区块矩形 → 书架排 → 格子），可单独验证；
+  `LayoutScene.vue` 只负责场景、拾取与标签。
+- 标签是 HTML 覆盖层（每帧投影定位），不是贴图 —— 文字在任何角度都清晰。
+- 定位状态走查询串 `?call_no=TM1/16`（可加 `&shelf=四楼嘉庚新书45架`），
+  所以能把「某本书在哪」直接发给同学。
+- 高亮用「拔高 + 压暗其他书架」而不是只改颜色：轴测视角下高度差比亮度差更容易看到。
 
 ## 注意事项
 

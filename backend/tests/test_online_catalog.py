@@ -360,3 +360,31 @@ class TestCatalogRouter:
 
 async def _async_value(value):
     return value
+
+
+def test_catalog_rate_limit_uses_authenticated_identity(client, admin, monkeypatch):
+    """登录用户按账号限流；游客仍按 IP（传 None）。"""
+    from app.routers import catalog
+    from app.services.catalog_service import CatalogService
+
+    captured: dict = {}
+
+    def fake_check(request, user, **kwargs):
+        captured["user"] = user
+        return None
+
+    async def fake_search(*args, **kwargs):
+        return _fake_result()
+
+    monkeypatch.setattr(catalog.rate_limit, "check", fake_check)
+    monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
+    monkeypatch.setattr(CatalogService, "search_books", fake_search)
+
+    response = client.get("/api/v1/catalog/search", params={"q": "人工智能"}, headers=admin)
+    assert response.status_code == 200, response.text
+    assert captured["user"] is not None
+
+    captured.clear()
+    response = client.get("/api/v1/catalog/search", params={"q": "人工智能"})
+    assert response.status_code == 200, response.text
+    assert captured["user"] is None

@@ -219,7 +219,8 @@ onMounted(load)
   <div class="space-view">
     <header class="page-head">
       <div>
-        <h1><AppIcon name="map-pin" :size="22" /> 空间使用分析</h1>
+        <p class="eyebrow">特色服务 · 空间数据</p>
+        <h1>空间使用分析</h1>
         <p class="page-subtitle">汇集座位、研讨室与门禁数据，分析空间使用情况</p>
       </div>
       <button v-if="auth.isAdmin" class="btn" :disabled="loading" @click="recompute">
@@ -469,7 +470,6 @@ onMounted(load)
 }
 
 .page-head h1 {
-  font-size: var(--text-xl);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -507,7 +507,7 @@ onMounted(load)
 
 .stat .num {
   font-size: var(--text-xl);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .stat .lbl {
@@ -555,7 +555,7 @@ onMounted(load)
 .sev {
   font-size: var(--text-xs);
   padding: 2px 7px;
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   white-space: nowrap;
 }
 
@@ -621,7 +621,7 @@ pre {
 .card h4 small {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 
 .kv {
@@ -663,7 +663,7 @@ pre {
 .tbl th {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .tbl td:nth-child(2),
@@ -696,7 +696,7 @@ pre {
 
 .thresholds summary::before {
   content: '▸';
-  font-size: 10px;
+  font-size: var(--text-2xs);
   transition: transform var(--transition-fast);
 }
 

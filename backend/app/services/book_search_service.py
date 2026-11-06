@@ -1,8 +1,8 @@
 """馆藏检索：FTS5 trigram 与 2 字查询的两段扫描兜底。
 
 FTS5 trigram 对少于 3 个字符的查询不生效，而中文馆藏检索里 2 字词很常见。
-因此 >=3 字走 FTS5，<3 字走 `NOT INDEXED` 两段查询；两条路径都保持原有的
-单关键词跨 5 字段 OR 语义与 `ORDER BY title`。
+因此单关键词 >=3 字走 FTS5，<3 字与多关键词走 `NOT INDEXED` 两段查询；
+词之间 AND、每个词跨 5 字段 OR，两条路径都按 `title, id` 稳定排序。
 """
 
 from __future__ import annotations
@@ -25,10 +25,35 @@ logger = logging.getLogger(__name__)
 _FTS_STATE = "books_fts"
 _FTS_MIN_CHARS = 3
 _LIKE_ESCAPE = "char(92)"
+# 每个词都会生成 5 个 LIKE 条件；不设上限时 1000 个词会构造 5000 个绑定参数
+# 并让全表扫描做同样多次比较。检索页的语义是“少量关键词”，8 个足够覆盖。
+_MAX_QUERY_TERMS = 8
 
 
 def _like_pattern(value: str) -> str:
     return f"%{escape_like(value)}%"
+
+
+def _query_terms(query: str) -> list[str]:
+    """按空白拆词；馆藏检索页与对话工具共用同一种“词之间 AND”的语义。"""
+    terms = [term for term in (query or "").split() if term]
+    if len(terms) > _MAX_QUERY_TERMS:
+        logger.warning("Book search query has %d terms; keeping the first %d", len(terms), _MAX_QUERY_TERMS)
+        return terms[:_MAX_QUERY_TERMS]
+    return terms
+
+
+def _scan_term_condition(term: str, params: dict, index: int) -> str:
+    """单个关键词跨 5 个字段的 OR 条件；参数名按序号隔离。"""
+    key = f"q{index}"
+    params[key] = _like_pattern(term)
+    return (
+        f"(b.title LIKE :{key} ESCAPE {_LIKE_ESCAPE}"
+        f" OR b.author LIKE :{key} ESCAPE {_LIKE_ESCAPE}"
+        f" OR b.isbn LIKE :{key} ESCAPE {_LIKE_ESCAPE}"
+        f" OR b.call_no LIKE :{key} ESCAPE {_LIKE_ESCAPE}"
+        f" OR b.marc_no LIKE :{key} ESCAPE {_LIKE_ESCAPE})"
+    )
 
 
 def _fts_match(query: str) -> str:
@@ -113,7 +138,7 @@ async def _search_fts(
     total = int((await session.scalar(text(f"SELECT COUNT(*) {from_sql} WHERE {where}"), params)) or 0)
     rows = (
         await session.execute(
-            text(f"SELECT b.id {from_sql} WHERE {where} ORDER BY b.title LIMIT :limit OFFSET :offset"),
+            text(f"SELECT b.id {from_sql} WHERE {where} ORDER BY b.title, b.id LIMIT :limit OFFSET :offset"),
             {**params, "limit": limit, "offset": offset},
         )
     ).all()
@@ -129,26 +154,16 @@ async def _search_scan(
     offset: int,
     limit: int,
 ) -> tuple[list[int], int]:
-    """2 字查询与 FTS 未就绪时的扫描查询。
+    """2 字查询、多关键词与 FTS 未就绪时的扫描查询。
 
     `NOT INDEXED` 强制表扫描后临时排序，避免优化器走 title 索引逐行回表。
     窗口函数在一次扫描里同时取总数与本页 id；两次独立扫描实测约 350ms，
-    合并后约 180ms。语义与 `ORDER BY title` 完全不变。
+    合并后约 180ms。每个空格分隔的词可跨 5 个字段命中，词之间 AND；
+    排序固定为 `title, id`，同名书深分页不会重复或遗漏。
     """
-    params: dict = {"q": _like_pattern(query)}
-    conditions = [
-        "(b.title LIKE :q ESCAPE "
-        + _LIKE_ESCAPE
-        + " OR b.author LIKE :q ESCAPE "
-        + _LIKE_ESCAPE
-        + " OR b.isbn LIKE :q ESCAPE "
-        + _LIKE_ESCAPE
-        + " OR b.call_no LIKE :q ESCAPE "
-        + _LIKE_ESCAPE
-        + " OR b.marc_no LIKE :q ESCAPE "
-        + _LIKE_ESCAPE
-        + ")"
-    ]
+    terms = _query_terms(query)
+    params: dict = {}
+    conditions = [_scan_term_condition(term, params, index) for index, term in enumerate(terms)]
     if author:
         conditions.append("b.author LIKE :author ESCAPE " + _LIKE_ESCAPE)
         params["author"] = _like_pattern(author)
@@ -161,7 +176,7 @@ async def _search_scan(
         await session.execute(
             text(
                 f"SELECT b.id, COUNT(*) OVER() AS total {from_sql} WHERE {where} "
-                "ORDER BY b.title LIMIT :limit OFFSET :offset"
+                "ORDER BY b.title, b.id LIMIT :limit OFFSET :offset"
             ),
             {**params, "limit": max(1, limit), "offset": offset},
         )
@@ -195,7 +210,10 @@ async def search_page(
     if not keyword:
         return [], 0
 
-    use_fts = BOOK_SEARCH_FTS_ENABLED and len(keyword) >= _FTS_MIN_CHARS
+    terms = _query_terms(keyword)
+    # 多关键词走扫描路径：FTS5 trigram 对不足 3 字的词不建索引，混合长短词时
+    # 用 MATCH 会让短词静默丢失；扫描路径的 AND 语义与对话工具一致。
+    use_fts = BOOK_SEARCH_FTS_ENABLED and len(terms) == 1 and len(terms[0]) >= _FTS_MIN_CHARS
     if use_fts and await fts_ready(session):
         try:
             ids, total = await _search_fts(

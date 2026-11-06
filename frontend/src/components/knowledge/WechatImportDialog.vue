@@ -111,7 +111,7 @@ function handleImport() {
   border: none;
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  background: var(--color-bg);
+  background: var(--color-inset);
   cursor: pointer;
   transition: all var(--transition-fast);
 }
@@ -119,6 +119,6 @@ function handleImport() {
 .mode-tabs button.active {
   background: var(--color-primary-strong);
   color: #fff;
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 </style>

@@ -832,7 +832,7 @@ function entryFailed(entry) {
   background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 

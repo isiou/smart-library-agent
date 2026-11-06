@@ -1098,7 +1098,9 @@ onMounted(() => {
 
 .activity-head h1 {
   margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
+  font-size: var(--text-display-md);
+  font-weight: var(--weight-regular);
+  line-height: 1.25;
 }
 
 .head-actions {
@@ -1224,7 +1226,7 @@ onMounted(() => {
 .date .day {
   color: var(--color-primary-text);
   font-size: var(--text-xl);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1.1;
 }
 
@@ -1260,7 +1262,7 @@ onMounted(() => {
   background: var(--color-surface);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
@@ -1316,7 +1318,7 @@ onMounted(() => {
 
 .meta .when {
   color: var(--color-primary-text);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .summary {
@@ -1394,7 +1396,7 @@ onMounted(() => {
 
 .ev-table th {
   color: var(--color-text-muted);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .ev-table .ev {

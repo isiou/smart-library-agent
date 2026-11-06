@@ -3,14 +3,33 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta
-      name="description"
-      content="AI 智慧图书馆：智能问答、馆藏检索、特藏数字人文、知识图谱与阅读推广"
-    />
-    <meta name="theme-color" content="#2563eb" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
+    <meta name="description" content="AI 智慧图书馆：智能问答、馆藏检索、特藏数字人文、知识图谱与阅读推广" />
+    <!-- 浏览器 UI 的着色由脚本跟着实际主题改写：写死 media 查询的话，
+         手动切到深色时地址栏仍会是浅色（主题已不再跟随系统）。 -->
+    <meta name="theme-color" content="#2563eb" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>AI 图书馆智能系统</title>
+    <script>
+      // 首帧之前定下主题。等到 Vue 挂载再写属性，会先闪一帧亮色再切成深色。
+      // 存储键与默认逻辑必须和 src/composables/useThemeMode.js 一致。
+      ;(function () {
+        var value = 'light'
+        try {
+          var stored = localStorage.getItem('ai-library-theme')
+          var dark =
+            stored === 'dark' ||
+            (stored !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          value = dark ? 'dark' : 'light'
+        } catch (error) {
+          // 隐私模式下 localStorage 会抛异常，退回亮色即可。
+        }
+        document.documentElement.dataset.theme = value
+        document.documentElement.style.colorScheme = value
+        var meta = document.querySelector('meta[name="theme-color"]')
+        if (meta) meta.setAttribute('content', value === 'dark' ? '#0f172a' : '#2563eb')
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

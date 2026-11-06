@@ -126,9 +126,9 @@ onMounted(() => {
 }
 
 .table-header {
-  background: var(--color-bg);
+  background: var(--color-inset);
   color: var(--color-text-muted);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -141,7 +141,7 @@ onMounted(() => {
 }
 
 .col-book {
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   color: var(--color-text);
 }
 
@@ -152,7 +152,7 @@ onMounted(() => {
 
 .col-date.overdue {
   color: var(--color-error-text);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 @media (max-width: 767px) {

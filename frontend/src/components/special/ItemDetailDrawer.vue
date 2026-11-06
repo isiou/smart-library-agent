@@ -387,12 +387,12 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .drawer-eyebrow {
   margin: 0 0 3px;
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.06em;
 }
 .drawer-head h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-body-md);
   line-height: 1.5;
   /* flex 子项默认 `min-width: auto`，长标题会把关闭按钮挤出可视区。 */
   min-width: 0;
@@ -438,7 +438,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .scholar-entry-hint {
   margin-left: auto;
   font-size: var(--text-xs);
-  font-weight: 400;
+  font-weight: var(--weight-regular);
   opacity: 0.82;
 }
 .badges {
@@ -452,10 +452,10 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .idd-badge {
   display: inline-flex;
   align-items: center;
-  font-weight: 500;
-  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  font-size: var(--text-2xs);
   padding: 2px 9px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--dh-surface-2);
   border: 1px solid var(--dh-line);
   color: var(--dh-ink-soft);
@@ -508,14 +508,14 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 }
 .keyword-label {
   color: var(--dh-ink-soft);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 .tag {
   display: inline-block;
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   padding: 1px 8px;
   margin: 0 4px 4px 0;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--dh-surface-2);
   color: var(--dh-ink-soft);
 }
@@ -545,15 +545,15 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   align-items: baseline;
   gap: 6px;
   margin: 0 0 var(--space-2);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
 }
 .block-head h4 {
   margin-bottom: 0;
 }
 .count {
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
-  font-weight: 400;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-regular);
 }
 .triple-group + .triple-group {
   margin-top: 10px;
@@ -564,7 +564,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   gap: 6px;
   margin: 0;
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.04em;
 }
 .triple-predicate em {
@@ -579,7 +579,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .triples li {
   padding: 7px 0;
   border-bottom: 1px solid var(--dh-line);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .triples li:last-child {
   border-bottom: 0;
@@ -592,14 +592,14 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 }
 .triple-arrow {
   color: var(--dh-ink-soft);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .entity-link {
   padding: 0;
   border: 0;
   background: none;
   font: inherit;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--dh-ink);
   cursor: pointer;
 }
@@ -611,14 +611,14 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   display: block;
   margin-top: 3px;
   color: var(--dh-ink-soft);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.6;
 }
 .content {
   margin: 0;
   padding-left: 22px;
   color: var(--dh-ink-soft);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.85;
 }
 .content.collapsed {
@@ -638,7 +638,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   align-items: baseline;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--dh-accent);
   text-decoration: none;
 }
@@ -646,16 +646,16 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   text-decoration: underline;
 }
 .source-host {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .source-url {
   max-width: 100%;
   overflow-wrap: anywhere;
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
 }
 .source-open {
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
 }
 .drawer-nav {
   display: flex;
@@ -684,12 +684,12 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 }
 .nav-item span {
   color: var(--dh-ink-soft);
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 .nav-item strong {
   overflow: hidden;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

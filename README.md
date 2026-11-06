@@ -21,7 +21,7 @@
 | 后端框架 | FastAPI + Uvicorn（Python 3.12+）                                                                       |
 | 认证     | JWT (HS256) + bcrypt                                                                                    |
 | 联网搜索 | 可插拔 Provider：博查／百度千帆／SearXNG／DeepSeek 官方 Search；DeepSeek Fetch 抓取正文（均不需要容器） |
-| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（18 个页面）                                                          |
+| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（19 个页面）                                                          |
 
 ---
 
@@ -35,11 +35,11 @@ python start.py
 
 脚本按顺序执行以下五步；已就绪的步骤会自动跳过：
 
-1. 检查环境（Python 3.12+ / Node 20.19+ / npm / Ollama）
-2. 安装依赖（创建 `backend/.venv`、执行 `pip install`、`npm ci`）
-3. 生成演示数据（示例馆藏 / 虚拟用户 / 中文特藏 / 社群 / 展线 / 推广 / 活动）
-4. 拉取 Ollama 模型并建立向量索引
-5. 启动前后端，打印访问地址与演示账号
+1. 检查环境（Python 3.12+ / Node 20.19+ / npm / Ollama；缺 `bge-m3` 时告警，可运行 `pull_models.py` 补齐，不自动拉取）
+2. 安装依赖（创建 `backend/.venv`、执行 `pip install`、`npm ci --allow-remote=all`）
+3. 生成演示数据并建立向量索引（示例馆藏 / 虚拟用户 / 中文特藏 / 社群 / 展线 / 推广 / 活动）
+4. 启动前后端
+5. 打印访问地址与演示账号
 
 | 参数             | 作用                                                              |
 | ---------------- | ----------------------------------------------------------------- |
@@ -74,19 +74,21 @@ python -m venv .venv                                              # 如尚未创
 # 3. 灌入示例数据（无需 Ollama；向量化失败会告警并跳过）
 .venv/Scripts/python.exe seed_data.py
 
-# 4. 启动后端（http://127.0.0.1:8000，Swagger 见 /docs）
+# 4. 启动后端（http://127.0.0.1:8000；Swagger 默认关闭，需设 ENABLE_API_DOCS=true 并重启后访问 /docs）
 .venv/Scripts/python.exe run.py
 ```
 
 ```bash
 # 5. 启动前端（http://localhost:5173）
 cd frontend
-npm ci && npm run dev
+npm ci --allow-remote=all && npm run dev
 ```
 
 > 请使用 `.venv/Scripts/python.exe`，不要使用 `py` 或系统 `python`。  
 > `.venv/pyvenv.cfg` 中为 `include-system-site-packages = false`，系统解释器会直接报  
 > `ModuleNotFoundError: No module named 'dotenv'`。
+>
+> `start.py` 启动后打印的接口文档地址同样受 `ENABLE_API_DOCS` 控制；默认 `false` 时该地址不可访问，需先设为 `true` 并重启。
 
 如需为每个功能填充演示数据（中文特藏 / 社群 / 策展 / 推广 / 记忆 / 活动），请在启动后端前追加 `scripts/seed_demo.py`。向量索引不会随数据写入自动建立，需要调用：
 
@@ -102,7 +104,7 @@ npm ci && npm run dev
 | ---------- | -------- | ------ | ----------------------------- |
 | `admin`    | `123456` | 管理员 | 完整权限                      |
 | `student1` | `123456` | 学生   | 张三，软件工程，偏好科幻/编程 |
-| `student2` | `123456` | 学生   | 李四，大一，中国古代文学      |
+| `student2` | `123456` | 学生   | 小孙，研一，汉语言文学系，中国古代文学 |
 
 > `seed_data.py` 仅在数据库为空时插入数据；重复运行会提示“已有 N 本图书，跳过”。
 > **以上账号只用于本地演示。** 任何可被非本机访问的部署都必须先修改 `admin` 密码，
@@ -317,11 +319,10 @@ npm ci && npm run dev
 
 ## API 端点
 
-共 137 个端点，分布在 20 个路由模块中。
+共 140 个端点，分布在 21 个路由模块中。
 
 | 前缀                          | 端点数  | 认证                         | Admin        |
 | ----------------------------- | ------- | ---------------------------- | ------------ |
-| `/api/v1/health`              | 1       | 否                           | —            |
 | `/api/v1/health`              | 3       | 否                           | —            |
 | `/api/v1/auth`                | 1       | 否                           | —            |
 | `/api/v1/chat`                | 7       | 会话需登录，消息可选（游客） | —            |
@@ -335,6 +336,7 @@ npm ci && npm run dev
 | `/api/v1/community`           | 5       | 是                           | 图谱与重算需 |
 | `/api/v1/special-collections` | 26      | 读可选（游客）               | 写需         |
 | `/api/v1/space`               | 8       | 是                           | 重算需       |
+| `/api/v1/layout`              | 3       | 否                           | —            |
 | `/api/v1/insights`            | 5       | 是                           | 是           |
 | `/api/v1/analysis`            | 4       | 是                           | 空间解读需   |
 | `/api/v1/admin`               | 19      | 是                           | 是           |
@@ -342,7 +344,7 @@ npm ci && npm run dev
 | `/api/v1/activities`          | 10      | 读需登录                     | 写需         |
 | `/api/v1/latest-news`         | 5       | 可选（游客）                 | 同步与编辑需 |
 | `/api/v1/reading-activities`  | 1       | 可选（游客）                 | —            |
-| **合计**                      | **137** |                              |              |
+| **合计**                      | **140** |                              |              |
 
 Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_DOCS=true`，重启后访问
 `http://127.0.0.1:8000/docs`；逐端点清单见 [backend/README.md](backend/README.md)，风格约定见
@@ -354,9 +356,9 @@ Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_D
 
 | 角色   | 可见页面                                                                         | 权限                                                             |
 | ------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| 游客   | 智能对话、图书检索、规章查询、最新消息、特藏数字人文、活动中心、来源详情（7 页） | 浏览与对话；不持久化                                             |
-| 学生   | 上述页面 + 借阅记录、长期记忆、学习社群、空间使用、学者档案（12 页）             | 查看、对话、个性化                                               |
-| 管理员 | 全部 18 个页面                                                                   | 全部操作（含知识库、规章、图书、用户、借阅、馆藏分析、同步管理） |
+| 游客   | 智能对话、图书检索、书目详情、规章查询、最新消息、特藏数字人文、特藏展览、学人档案、活动中心、来源详情、馆藏布局（11 页） | 浏览与对话；不持久化                                             |
+| 学生   | 上述页面 + 借阅记录、长期记忆、学习社群、空间使用（15 页）                       | 查看、对话、个性化                                               |
+| 管理员 | 全部 19 个页面                                                                   | 全部操作（含知识库、规章、图书、用户、借阅、馆藏分析、同步管理） |
 
 > 登录页不是独立路由：`/login` 跳转到 `/chat`，登录通过导航栏弹窗完成（`?login=1`）。
 
@@ -380,7 +382,7 @@ Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_D
 | `EMBEDDING_MODEL`                        | `bge-m3`                                       | 本地嵌入模型                                                                                 |
 | `EMBEDDING_TIMEOUT_SECONDS`              | `120`                                          | 单次嵌入调用超时上限，Ollama 挂住时不至于让检索整体排队                                      |
 | `RERANKER_MODEL`                         | `BAAI/bge-reranker-v2-m3`                      | 本地重排模型                                                                                 |
-| `RAG_RERANK_ENABLED`                     | `1`                                            | 设为 `0` 完全关闭重排（检索约 0.3 s，仅按向量相似度排序）                                    |
+| `RAG_RERANK_ENABLED`                     | `1`                                            | 设为 `0` 完全关闭重排（仅按向量相似度排序；检索约 0.1 s 量级，为本机参考值，视查询与设备而定） |
 | `RAG_RERANK_MAX_CANDIDATES`              | `8`                                            | 送入重排器的候选上限；CPU 上 8 个约 1.4 s，4 个约 0.7 s；安装 CUDA 版 torch 后可降到约 0.1 s |
 | `RAG_TOP_K`                              | `10`                                           | 向量召回条数                                                                                 |
 | `RAG_RERANK_TOP_K`                       | `5`                                            | 重排后保留条数                                                                               |
@@ -436,7 +438,7 @@ Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_D
 --dataset all          # 全部导入（顺序有依赖：馆藏 → 借阅 → 空间 → 学者库）
 ```
 
-**已导入规模**：10,417 位学人及其约 40 万条关系、453,233 册馆藏目录、空间与备考数据 290,221 行、6 条馆藏洞察；`library.db` 约 395 MB。关系条数会随重跑略有变化——导入对每位学者是**替换**三元组，不是累加。
+**已导入规模**：10,417 位学人及其约 40 万条关系、453,255 册馆藏目录、空间与备考数据 290,221 行、18 条馆藏洞察（purchase 10 / idle 1 / duplicate 1 / category_gap 5 / borrowed_hot 1）；`library.db` 约 612.8 MiB（约 613 MB，642,592,768 字节）。关系条数会随重跑略有变化——导入对每位学者是**替换**三元组，不是累加。
 
 四点执行须知：
 
@@ -466,7 +468,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1115 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 1188 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -499,25 +501,26 @@ ai-library-ollama/
 │   │   ├── config.py            # 配置常量（env-driven）
 │   │   ├── lib_data.py          # lib-data/ 目录布局的唯一来源
 │   │   ├── database/            # session / models / chroma
-│   │   ├── routers/             # 20 个路由模块
-│   │   ├── services/            # 34 个服务模块
+│   │   ├── routers/             # 21 个路由模块
+│   │   ├── services/            # 35 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
 │   │   ├── tools/               # 28 个 LangChain @tool（+ common / registry / arguments）
-│   │   ├── schemas/             # 20 个 Pydantic v2 模块
+│   │   ├── schemas/             # 21 个 Pydantic v2 模块
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 67 个离线 pytest 模块
+│   ├── tests/                   # 69 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/
 │   ├── scripts/                 # 前端守卫（npm run verify）
 │   └── src/
-│       ├── views/               # 18 个页面
-│       ├── components/          # layout / chat / books / community / knowledge / space / special
+│       ├── views/               # 19 个页面
+│       ├── components/          # layout / layout-map / chat / common / activities / books / community / knowledge / space / special
 │       ├── stores/              # 5 个 Pinia Store
-│       ├── api/                 # 21 个 API 模块
-│       ├── composables/         # useAsyncGuard / useAutoScroll / useBackgroundTask / useNaiveTheme / useSpeech + special/*
+│       ├── api/                 # 22 个 API 模块
+│       ├── composables/         # useAsyncGuard / useAutoScroll / useBackgroundTask / useNaiveTheme / useSpeech / useThemeMode + special/*
+│       ├── utils/               # 纯函数与展示映射（含 chartTheme 图表色板）
 │       └── router/              # 路由与守卫
 ├── lib-data/                    # 图书馆开放数据（gitignored，约 107 MB）
 ├── start.py                     # 一键启动：环境 → 依赖 → 数据 → 前后端
@@ -525,7 +528,7 @@ ai-library-ollama/
 ├── API_STYLE.md                 # HTTP 接口风格：资源/RPC、分页、错误、端点模板
 ├── DEPLOY.md                    # 部署文档
 ├── DESIGN.md                    # 设计方案
-├── docs/archive/                # 历史审查与实施计划（不作为当前事实源）
+├── docs/review/                 # 2026-11-06 审查与优化报告（快照，不作为当前事实源）
 └── README.md
 ```
 

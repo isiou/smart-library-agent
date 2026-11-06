@@ -730,12 +730,9 @@ function countOf(c) {
   width: 100%;
   min-height: calc(100vh - var(--navbar-height));
   padding: var(--space-5) var(--space-5) var(--space-8);
-  background: linear-gradient(
-    180deg,
-    var(--color-primary-light) 0,
-    var(--color-surface) 380px,
-    var(--color-bg) 900px
-  );
+  /* 顶部一层极淡的暖光，往下落回纸底。中间不要经过纯白 —— 会在页面上留出
+     一条白色的横带，看起来像两页拼在一起。 */
+  background: linear-gradient(180deg, var(--color-primary-light) 0, var(--color-bg) 420px);
 }
 
 .book-page {
@@ -787,14 +784,14 @@ function countOf(c) {
   margin: 0 0 var(--space-2);
   color: var(--color-primary-text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   letter-spacing: 0.08em;
 }
 
 .landing-title {
   margin: 0 0 var(--space-2);
   font-size: var(--text-3xl);
-  font-weight: 700;
+  font-weight: var(--weight-regular);
   line-height: 1.15;
 }
 
@@ -846,7 +843,7 @@ function countOf(c) {
   background: var(--color-error-bg);
   color: var(--color-error-text);
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   line-height: 1.5;
 }
 
@@ -927,14 +924,12 @@ function countOf(c) {
   min-height: 40px;
   padding-inline: 20px;
   transition:
-    transform var(--transition-fast),
-    box-shadow var(--transition-fast),
-    background var(--transition-fast);
+    background var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .landing-submit:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 8px 18px var(--color-primary-ring);
+  background: var(--color-primary-strong-hover);
 }
 
 .landing-block {
@@ -945,7 +940,7 @@ function countOf(c) {
 
 .landing-block-title {
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--color-text-muted);
   margin-bottom: var(--space-2);
 }
@@ -1003,7 +998,7 @@ function countOf(c) {
   overflow: hidden;
   color: var(--color-text);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1160,9 +1155,7 @@ function countOf(c) {
 
 .book-card:hover,
 .book-card:focus-visible {
-  transform: translateY(-2px);
-  border-color: var(--color-primary-text);
-  box-shadow: var(--shadow-md);
+  border-color: var(--color-text-muted);
 }
 
 .card-more {
@@ -1198,14 +1191,14 @@ function countOf(c) {
   margin: 0 0 var(--space-1);
   color: var(--color-primary-text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .detail-drawer-head h3 {
   margin: 0;
   color: var(--color-text);
   font-size: var(--text-xl);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -1300,7 +1293,7 @@ function countOf(c) {
 .detail-holdings h4 {
   margin: 0;
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .detail-holdings ul {
@@ -1355,7 +1348,7 @@ function countOf(c) {
 
 .card-top h3 {
   font-size: var(--text-base);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   min-width: 0;
 }
 

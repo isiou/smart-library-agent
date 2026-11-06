@@ -857,7 +857,9 @@ onBeforeUnmount(() => {
 
 .sync-head h1 {
   margin: 0;
-  font-size: var(--text-xl);
+  font-size: var(--text-display-md);
+  font-weight: var(--weight-regular);
+  line-height: 1.25;
 }
 
 .mode-pill {
@@ -865,11 +867,11 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--color-success-bg);
   color: var(--color-success-text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .head-actions {
@@ -882,7 +884,7 @@ onBeforeUnmount(() => {
 .unsaved-text {
   color: var(--color-warning-text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .sync-toast-stack {
@@ -904,7 +906,8 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: 12px 12px 12px 14px;
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-overlay);
   font-size: var(--text-sm);
   line-height: 1.5;
   animation: toast-in 0.18s ease-out;
@@ -1004,7 +1007,7 @@ onBeforeUnmount(() => {
 
 .stat-strip .unit {
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   color: var(--color-text-muted);
 }
 
@@ -1180,7 +1183,7 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 2px 8px;
   border: 1px solid var(--color-border-light);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--color-surface);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
@@ -1245,7 +1248,7 @@ onBeforeUnmount(() => {
   width: 36px;
   height: 20px;
   flex-shrink: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--color-border-input);
   transition: background var(--transition-fast);
 }
@@ -1398,7 +1401,7 @@ onBeforeUnmount(() => {
   background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
 
@@ -1447,7 +1450,7 @@ onBeforeUnmount(() => {
 .run-task-label {
   overflow: hidden;
   color: var(--color-text);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

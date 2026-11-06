@@ -378,7 +378,7 @@ function openGraph(name, mode = 'subject') {
   background: none;
   color: var(--dh-ink-soft);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
@@ -391,7 +391,7 @@ function openGraph(name, mode = 'subject') {
   max-width: 1160px;
   margin: 0 auto 26px;
   overflow: hidden;
-  color: #f7f1e5;
+  color: var(--dh-text-warm);
   background:
     radial-gradient(circle at 88% 10%, rgb(181 72 58 / 30%), transparent 44%),
     linear-gradient(120deg, var(--dh-hero), var(--dh-hero-2));
@@ -417,26 +417,26 @@ function openGraph(name, mode = 'subject') {
 
 .sch-kicker {
   margin: 0 0 14px;
-  color: #e8c9a0;
-  font-size: 12px;
+  color: var(--dh-border-warm);
+  font-size: var(--text-xs);
   letter-spacing: 0.16em;
 }
 
 .sch-hero h1 {
   margin: 0;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(2rem, 3.8vw, 3rem);
-  font-weight: 600;
+  font-weight: var(--weight-medium);
   line-height: 1.2;
   letter-spacing: 0.04em;
-  color: #fbf6ea;
+  color: var(--dh-text-warm-light);
 }
 
 .sch-statement {
   max-width: 72ch;
   margin: 18px 0 0;
   color: rgb(247 241 229 / 78%);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 1.9;
 }
 
@@ -448,7 +448,7 @@ function openGraph(name, mode = 'subject') {
   padding-top: 16px;
   border-top: 1px solid rgb(247 241 229 / 18%);
   color: rgb(247 241 229 / 62%);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 .sch-body {
@@ -480,22 +480,22 @@ function openGraph(name, mode = 'subject') {
 
 .sch-panel h2 {
   margin: 0;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.2rem;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   letter-spacing: 0.04em;
 }
 
 .sch-hint {
   margin: 4px 0 0;
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   line-height: 1.6;
 }
 
 .sch-total {
   color: var(--dh-ink-soft);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -524,7 +524,7 @@ function openGraph(name, mode = 'subject') {
 
 .bar-count {
   color: var(--dh-ink-soft);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -545,19 +545,19 @@ function openGraph(name, mode = 'subject') {
 
 .year-bar.active .bar-label {
   color: var(--dh-accent);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .bar-label {
   color: var(--dh-ink-soft);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
 .sch-filter-note {
   margin: 10px 0 0;
   color: var(--dh-ink-soft);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .sch-columns {
@@ -575,8 +575,8 @@ function openGraph(name, mode = 'subject') {
 
 .sch-side-title {
   margin: 0 0 10px;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
 }
 
 .sch-side-head {
@@ -588,7 +588,7 @@ function openGraph(name, mode = 'subject') {
 
 .sch-side-head span {
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
 }
 
 .sch-search {
@@ -601,7 +601,7 @@ function openGraph(name, mode = 'subject') {
   background: var(--dh-field);
   color: var(--dh-ink);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 .paper-list {
@@ -625,7 +625,7 @@ function openGraph(name, mode = 'subject') {
   flex-shrink: 0;
   padding-top: 2px;
   color: var(--dh-accent);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -636,7 +636,7 @@ function openGraph(name, mode = 'subject') {
 .paper-title {
   margin: 0;
   color: var(--dh-ink);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
@@ -648,7 +648,7 @@ function openGraph(name, mode = 'subject') {
   gap: 10px;
   margin: 4px 0 0;
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
 }
 
 .paper-year {
@@ -657,7 +657,7 @@ function openGraph(name, mode = 'subject') {
   background: none;
   color: var(--dh-accent);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   cursor: pointer;
 }
 
@@ -678,7 +678,7 @@ function openGraph(name, mode = 'subject') {
   gap: 10px;
   padding: 6px 0;
   border-bottom: 1px solid var(--dh-line);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 .sch-counts li:last-child {
@@ -703,7 +703,7 @@ function openGraph(name, mode = 'subject') {
 .sch-counts b {
   flex-shrink: 0;
   color: var(--dh-accent);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 
@@ -719,7 +719,7 @@ function openGraph(name, mode = 'subject') {
   background: var(--dh-surface-2);
   color: var(--dh-ink);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   text-align: left;
   cursor: pointer;
 }
@@ -733,7 +733,7 @@ function openGraph(name, mode = 'subject') {
   flex-shrink: 0;
   color: var(--dh-ink-soft);
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .sch-rel-group + .sch-rel-group {
@@ -746,7 +746,7 @@ function openGraph(name, mode = 'subject') {
   gap: 6px;
   margin: 0;
   color: var(--dh-ink-soft);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.04em;
 }
 
@@ -764,7 +764,7 @@ function openGraph(name, mode = 'subject') {
 .sch-relations li {
   padding: 7px 0;
   border-bottom: 1px solid var(--dh-line);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 .sch-rel-head {
@@ -780,7 +780,7 @@ function openGraph(name, mode = 'subject') {
   background: none;
   color: var(--dh-ink);
   font: inherit;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   cursor: pointer;
 }
 
@@ -797,7 +797,7 @@ function openGraph(name, mode = 'subject') {
   display: block;
   margin-top: 3px;
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   line-height: 1.6;
 }
 
@@ -806,7 +806,7 @@ function openGraph(name, mode = 'subject') {
   flex-direction: column;
   gap: 4px;
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   line-height: 1.6;
   text-decoration: none;
   overflow-wrap: anywhere;
@@ -824,7 +824,7 @@ function openGraph(name, mode = 'subject') {
 .sch-empty {
   margin: 6px 0;
   color: var(--dh-ink-soft);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .sch-footer {
@@ -850,7 +850,7 @@ function openGraph(name, mode = 'subject') {
   margin: 48px auto;
   color: var(--dh-ink-soft);
   text-align: center;
-  font-size: 13.5px;
+  font-size: var(--text-sm);
 }
 
 .sch-error {

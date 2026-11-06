@@ -18,7 +18,7 @@ from app.config import (
     VECTORIZATION_VERSION_CURRENT,
 )
 from app.database.models import KnowledgeEntry
-from app.database.session import get_session
+from app.database.session import async_session, get_session
 from app.schemas.knowledge import (
     CATEGORY_ALIASES,
     SOURCE_ALIASES,
@@ -30,17 +30,42 @@ from app.schemas.knowledge import (
     normalize_knowledge_category,
     normalize_knowledge_source,
 )
+from app.services.attachment_service import MAX_PDF_PAGES
 from app.services.document_service import DocumentService
 from app.services.knowledge_vector_service import vectorize_entry as _vectorize_entry
 from app.services.rag_service import RAGService
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user, require_admin
+from app.utils.executors import run_llm
 from app.utils.pagination import page_window
 from app.utils.sql import escape_like
 
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
+
+_STALE_PDF_MESSAGE = "处理失败：服务重启前未能完成，请重新上传。"
+
+
+async def recover_stale_pdf_entries() -> int:
+    """把上次进程遗留的 `processing` 条目标为 `failed`。
+
+    只在启动时调用：后台任务活在当前进程里，重启后这些行永远不会再被推进。
+    """
+    async with async_session() as session:
+        rows = (
+            (await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.status == "processing")))
+            .scalars()
+            .all()
+        )
+        if not rows:
+            return 0
+        for entry in rows:
+            entry.status = "failed"
+            if not (entry.content or "").strip():
+                entry.content = _STALE_PDF_MESSAGE
+        await session.commit()
+        return len(rows)
 
 
 # 条目增删改查
@@ -301,6 +326,19 @@ async def upload_pdf(
     async with aiofiles.open(file_path, "wb") as f:
         await f.write(content)
 
+    # 页数在启动后台流水线前检查：200 页的解析是分钟级 CPU 占用，等任务开始
+    # 才失败会让客户端先拿到 202、再在状态轮询里看到一个迟到的 failed。
+    try:
+        page_count = await asyncio.to_thread(DocumentService.pdf_page_count, file_path)
+    except Exception as exc:
+        with contextlib.suppress(OSError):
+            os.remove(file_path)
+        raise HTTPException(status_code=400, detail="文件不是有效的 PDF，无法读取页数") from exc
+    if page_count > MAX_PDF_PAGES:
+        with contextlib.suppress(OSError):
+            os.remove(file_path)
+        raise HTTPException(status_code=413, detail=f"PDF 超过 {MAX_PDF_PAGES} 页上限")
+
     # 建占位条目并启动后台任务
 
     # 从这里开始，任何失败都要同时清理保存的文件与占位行：漏掉任一项，要么是已
@@ -401,8 +439,8 @@ async def _process_pdf_task(
                 await bg_session.commit()
 
     try:
-        # 步骤 1：从 PDF 提取文本
-        raw_text = await asyncio.to_thread(DocumentService.extract_text_from_pdf, file_path)
+        # 步骤 1：从 PDF 提取文本（防御性传上页数上限，任务入口已拒绝超限文件）
+        raw_text = await asyncio.to_thread(DocumentService.extract_text_from_pdf, file_path, MAX_PDF_PAGES)
         logger.info("Step 1: extracted %d chars from PDF", len(raw_text))
 
         # 步骤 2：清洗文本
@@ -446,10 +484,11 @@ async def _process_pdf_task(
             return
 
         # 步骤 3：AI 整理（全文，不分块）
-        refined_text = await asyncio.to_thread(
+        refined_text = await run_llm(
             DocumentService.refine_document,
             cleaned_text,
             refine_provider,
+            timeout=240,
         )
         logger.info(
             "Step 3: refined text (%d → %d chars, provider=%s)",
@@ -459,10 +498,11 @@ async def _process_pdf_task(
         )
 
         # 步骤 4：解析成结构化条目
-        entries = await asyncio.to_thread(
+        entries = await run_llm(
             DocumentService.parse_document_to_entries,
             refined_text,
             refine_provider,
+            timeout=120,
         )
         if not entries:
             # 兜底：把整理后的全文当作一个条目
@@ -639,6 +679,8 @@ async def reindex_entry(
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="条目不存在")
+    # 嵌入是网络调用；先结束读事务，失败回写时再开短事务。
+    await session.commit()
 
     try:
         written, _ = await asyncio.to_thread(_vectorize_entry, entry)
@@ -674,12 +716,16 @@ async def reindex_all(
     """
     result = await session.execute(select(KnowledgeEntry))
     entries = result.scalars().all()
+    # 一次读事务不能跨每一条的嵌入；先结束，再逐条短事务回写。
+    await session.commit()
 
     indexed = 0
     skipped: list[int] = []
     errors: list[dict] = []
 
     for entry in entries:
+        if session.in_transaction():
+            await session.commit()
         try:
             written, version = await asyncio.to_thread(_vectorize_entry, entry, upgrade=upgrade)
         except Exception as e:

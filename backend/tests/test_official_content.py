@@ -191,3 +191,85 @@ async def test_reading_api_filters_and_paginates(client, monkeypatch):
     assert body["total"] == 1
     assert body["items"][0]["title"] == "AI 训练营"
     assert body["projects"][0]["key"] == "AIxlzt"
+
+
+async def test_new_knowledge_entry_commits_before_embedding(monkeypatch):
+    """新建知识条目必须先提交拿到 id，再在事务外引用嵌入。"""
+    from sqlalchemy import delete
+
+    from app.database.models import KnowledgeEntry
+    from app.database.session import async_session
+    from app.services import official_content_service as ocs
+
+    url = f"{ocs.BASE_URL}/test-guide/list.htm"
+    seen: dict = {}
+
+    async def fake_fetch(client, target):
+        return "<html>ok</html>"
+
+    def fake_parse(html):
+        return "正" * 100
+
+    async def fake_index(entry, session):
+        seen["id"] = entry.id
+        seen["in_transaction"] = session.in_transaction()
+
+    monkeypatch.setattr(ocs, "SERVICE_GUIDES", (("测试官网指南", "test-guide", "通用资料"),))
+    monkeypatch.setattr(ocs, "_fetch", fake_fetch)
+    monkeypatch.setattr(ocs, "parse_article_text", fake_parse)
+    monkeypatch.setattr(ocs, "_index_knowledge", fake_index)
+
+    try:
+        async with async_session() as session:
+            stats = await ocs.sync_service_guides(session, None)
+        assert stats["created"] == 1
+        assert seen["id"] is not None
+        assert seen["in_transaction"] is False, "嵌入开始时仍有未提交的写事务"
+    finally:
+        async with async_session() as session:
+            await session.execute(delete(KnowledgeEntry).where(KnowledgeEntry.source_url == url))
+            await session.commit()
+
+
+async def test_new_regulation_commits_before_embedding(monkeypatch):
+    """新建规章同样要先提交，再在事务外嵌入。"""
+    from sqlalchemy import delete
+
+    from app.database.models import Regulation
+    from app.database.session import async_session
+    from app.services import official_content_service as ocs
+
+    url = f"{ocs.BASE_URL}/test-rule/page.htm"
+    seen: dict = {}
+
+    async def fake_fetch(client, target):
+        return "<html>ok</html>"
+
+    def fake_list(html, base_url):
+        return [{"title": "测试官网规章", "source_url": url}]
+
+    def fake_parse(html):
+        return "正" * 100
+
+    async def fake_index(regulation, session):
+        seen["id"] = regulation.id
+        seen["in_transaction"] = session.in_transaction()
+
+    monkeypatch.setattr(ocs, "RULE_COLUMNS", (("test-rule", "测试官网规章", "service"),))
+    monkeypatch.setattr(ocs, "RULE_STATIC_PAGES", ())
+    monkeypatch.setattr(ocs, "RULE_OTHER_TITLES", ())
+    monkeypatch.setattr(ocs, "_fetch", fake_fetch)
+    monkeypatch.setattr(ocs, "parse_list_items", fake_list)
+    monkeypatch.setattr(ocs, "parse_article_text", fake_parse)
+    monkeypatch.setattr(ocs, "_index_regulation", fake_index)
+
+    try:
+        async with async_session() as session:
+            stats = await ocs.sync_regulations(session, None)
+        assert stats["created"] == 1
+        assert seen["id"] is not None
+        assert seen["in_transaction"] is False, "嵌入开始时仍有未提交的写事务"
+    finally:
+        async with async_session() as session:
+            await session.execute(delete(Regulation).where(Regulation.source_url == url))
+            await session.commit()

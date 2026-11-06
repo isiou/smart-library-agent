@@ -7,8 +7,8 @@
 这一层负责的是把馆藏事实喂给生成过程：先取书目元数据与借阅热度，再让模型基于
 真实馆藏写作，而不是凭空编书。
 
-底层 LLM 调用是同步阻塞的，本模块用 `asyncio.to_thread` 下放线程，所以 `run_generate`
-对外是协程。
+底层 LLM 调用是同步阻塞的，本模块用 `app.utils.executors.run_llm` 下放到 LLM
+专用线程池，所以 `run_generate` 对外是协程。
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import Book, BorrowingRecord, ReadingPromotion
 from app.prompts.promotion_prompt import PROMPTS, SYSTEM
 from app.services.document_service import generate_text
+from app.utils.executors import run_llm
 from app.utils.sql import escape_like
 
 
@@ -114,8 +115,6 @@ async def run_generate(
     extra: str = "",
 ) -> PromotionResult:
     """基于真实馆藏数据生成一份推广产物。"""
-    import asyncio
-
     kind = (kind or KIND_REVIEW).strip().lower()
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
@@ -124,9 +123,11 @@ async def run_generate(
     block = _render_book_block(book, borrows)
     if extra.strip():
         block += f"\n\n补充要求：{extra.strip()}"
+    # 书目标量与借阅次数已经取成纯数据；结束读事务后再等 LLM。
+    await session.commit()
 
     prompt = SYSTEM + "\n" + PROMPTS[kind]
-    content = await asyncio.to_thread(generate_text, prompt, block, provider=provider)
+    content = await run_llm(generate_text, prompt, block, provider=provider, timeout=120)
 
     title = book.get("title") or book_title
     if kind == KIND_REVIEW:

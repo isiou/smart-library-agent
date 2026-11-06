@@ -3,16 +3,23 @@
  *
  * 单一事实源仍是 style.css：亮暗两套 `--color-*` 令牌在那里定义，这里只在
  * 主题切换时读取一份计算值交给 `NConfigProvider` —— Naive 组件永远跟着
- * 令牌走，不会出现「库一套蓝、页面一套蓝」。切换深浅色由
- * `prefers-color-scheme` 驱动（与 style.css 同一机制），切换后重读令牌。
+ * 令牌走，不会出现「库一套蓝、页面一套蓝」。
+ *
+ * 明暗的判定来自 `useThemeMode` 的 `resolved`（跟随系统 / 浅色 / 深色三档解析后的结果），
+ * 不再自己读 `prefers-color-scheme`：手动选择必须能压过系统设置。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { darkTheme } from 'naive-ui'
+import { useThemeMode } from './useThemeMode'
 
 /** Naive 主题键 → style.css 令牌。只映射基础色：悬停/按压态由 Naive 自行派生。 */
 const TOKEN_MAP = {
-  primaryColor: '--color-primary',
-  primaryColorSuppl: '--color-primary',
+  // Naive 用 primaryColor 同时承担实心按钮底色与小字强调，所以取「实心填充」那一档
+  // （白字压在上面够 4.5:1）。橙色是辅助行动色，不进 Naive 的主题键。
+  primaryColor: '--color-primary-strong',
+  primaryColorSuppl: '--color-primary-strong',
+  primaryColorHover: '--color-primary-strong-hover',
+  primaryColorPressed: '--color-primary-active',
   infoColor: '--color-info',
   successColor: '--color-success',
   warningColor: '--color-warning',
@@ -32,27 +39,15 @@ const TOKEN_MAP = {
 }
 
 export function useNaiveTheme() {
-  const darkQuery =
-    typeof window !== 'undefined' && window.matchMedia
-      ? window.matchMedia('(prefers-color-scheme: dark)')
-      : null
-  const isDark = ref(darkQuery?.matches ?? false)
-  // 切换主题时令牌的计算值才会变化，用这个计数建立 computed 的重算依赖
-  const schemeTick = ref(0)
-
-  function onSchemeChange() {
-    isDark.value = darkQuery?.matches ?? false
-    schemeTick.value += 1
-  }
-
-  onMounted(() => darkQuery?.addEventListener('change', onSchemeChange))
-  onBeforeUnmount(() => darkQuery?.removeEventListener('change', onSchemeChange))
+  const { resolved } = useThemeMode()
 
   /** darkTheme | null：null 表示沿用 Naive 的亮色默认，再由 overrides 覆盖。 */
-  const theme = computed(() => (isDark.value ? darkTheme : null))
+  const theme = computed(() => (resolved.value === 'dark' ? darkTheme : null))
 
   const overrides = computed(() => {
-    schemeTick.value
+    // 先读一次 resolved 建立依赖：主题一变，下面的令牌就得重新从计算样式里取，
+    // 否则 Naive 的表格与弹窗会停在上一套配色。
+    resolved.value
     if (typeof document === 'undefined') return {}
     const style = getComputedStyle(document.documentElement)
     const read = (name) => style.getPropertyValue(name).trim()
@@ -61,7 +56,8 @@ export function useNaiveTheme() {
       const value = style.getPropertyValue(token).trim()
       if (value) common[key] = value
     }
-    const radius = style.getPropertyValue('--radius-sm').trim()
+    // 圆角取 md（8px）：与 CTA 按钮、输入框同一档。规范里 6px 只给紧凑行用。
+    const radius = style.getPropertyValue('--radius-md').trim()
     if (radius) {
       common.borderRadius = radius
       common.borderRadiusSmall = radius

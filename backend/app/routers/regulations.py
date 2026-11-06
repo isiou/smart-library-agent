@@ -316,12 +316,16 @@ async def reindex_regulations(
     logger = logging.getLogger(__name__)
     result = await session.execute(select(Regulation))
     regulations = result.scalars().all()
+    # 先结束读事务；否则整个循环的嵌入都跨在同一个 WAL 快照上。
+    await session.commit()
 
     # 刻意不在开头清空 collection：那样做会在嵌入后端故障时毁掉整个索引，
     # 却照样返回 200。replace_entry_vectors 是逐条先嵌入再替换该条目的向量。
     indexed = 0
     errors = 0
     for reg in regulations:
+        if session.in_transaction():
+            await session.commit()
         if not reg.content.strip():
             reg.is_vectorized = False
             continue

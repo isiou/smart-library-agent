@@ -176,8 +176,7 @@ async function run(label, graph, budget = 30, focusedId = '') {
 }
 
 function report(result) {
-  const collisionText =
-    result.labelCollisions === null ? '—' : `${result.labelCollisions} 处`
+  const collisionText = result.labelCollisions === null ? '—' : `${result.labelCollisions} 处`
   console.log(
     `  ${result.label}（${result.layout}，${result.nodes} 节点）\n` +
       `    重叠 ${result.overlaps} 对 · 标签碰撞 ${collisionText} · fit ${result.zoom.toFixed(2)}x · ` +

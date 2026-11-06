@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
 import LoginModal from '../common/LoginModal.vue'
+import ThemeToggle from '../common/ThemeToggle.vue'
 
 const props = defineProps({
   sidebarOpen: { type: Boolean, default: false },
@@ -68,17 +69,21 @@ function handleLogout() {
       <span class="navbar-title">{{ pageTitle }}</span>
     </div>
     <div class="navbar-right">
+      <!-- 主题切换对游客也开放：它不涉及任何账户数据。 -->
+      <ThemeToggle />
       <template v-if="authStore.isAuthenticated">
         <span class="user-name">{{ authStore.displayName }}</span>
         <button class="btn btn-ghost logout-btn" @click="handleLogout">退出</button>
       </template>
-      <button v-else class="btn btn-primary btn-sm" @click="showLogin = true">登录</button>
+      <button v-else class="btn btn-cta btn-sm" @click="showLogin = true">登录</button>
     </div>
   </header>
   <LoginModal v-if="showLogin" @close="closeLogin" />
 </template>
 
 <style scoped>
+/* 顶栏是官网那条蓝底白字的导航条：它是全站唯一的深色横条，
+   把品牌色立在页面顶部，内容区仍保持米黄纸底 + 白卡片。 */
 .navbar {
   position: sticky;
   top: 0;
@@ -88,8 +93,8 @@ function handleLogout() {
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--space-6);
-  background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border);
+  background: var(--color-nav-bg);
+  border-bottom: 1px solid var(--color-nav-border);
   flex-shrink: 0;
 }
 
@@ -110,22 +115,42 @@ function handleLogout() {
 
 .user-name {
   font-size: var(--text-sm);
-  color: var(--color-text-muted);
+  color: var(--color-nav-text-muted);
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* 深蓝底上的次要动作不能沿用页面墨色，否则整块按钮消失在背景里。 */
 .logout-btn {
   font-size: var(--text-sm);
-  padding: 4px 12px;
+  height: 32px;
+  padding: 0 12px;
+  color: var(--color-nav-text-muted);
 }
 
+.logout-btn:hover {
+  background: var(--color-nav-active);
+  color: var(--color-nav-text);
+}
+
+.navbar :deep(.theme-trigger) {
+  color: var(--color-nav-text-muted);
+}
+
+.navbar :deep(.theme-trigger:hover),
+.navbar :deep(.theme-trigger[aria-expanded='true']) {
+  background: var(--color-nav-active);
+  color: var(--color-nav-text);
+}
+
+/* 顶栏标题只是"你在哪"的定位，字号压到导航级（14px/500），
+   真正的页面标题由内容区的 h1 承担。 */
 .navbar-title {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  color: var(--color-nav-text);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -148,7 +173,7 @@ function handleLogout() {
   width: 20px;
   height: 2px;
   border-radius: 2px;
-  background: var(--color-text);
+  background: var(--color-nav-text);
   transition: all var(--transition-fast);
 }
 
@@ -168,7 +193,7 @@ function handleLogout() {
   }
 
   .navbar-title {
-    font-size: var(--text-base);
+    font-size: var(--text-sm);
   }
 
   .user-name {

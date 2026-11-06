@@ -406,15 +406,15 @@ function onAnswerClick(event) {
 }
 
 .bubble-avatar {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-full);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-light);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   color: var(--color-text-muted);
 }
 
@@ -438,10 +438,9 @@ function onAnswerClick(event) {
 
 /* 助手消息是纯文本，用户消息才有气泡。
  *
- * 这是 DeepSeek 式的区分方式：靠「提问有盒子、回答是正文」把两者分开，
- * 而不是给两边各套一个几乎同色的盒子 —— 后者一旦页面底色和气泡底色撞上，
- * 整页就只剩一片没有层次的文字（这个 bug 真实发生过：页面用 `--color-bg`，
- * 而两边气泡也都用 `--color-bg`）。 */
+ * 区分靠「提问是白卡片、回答是纸上的正文」：纸底 + 白卡 + 发丝线是整套设计的
+ * 唯一分层方式。两边都套盒子的做法一旦底色接近，整页就只剩一片没有层次的文字
+ * （这个 bug 真实发生过：页面与两侧气泡都用 `--color-bg`）。 */
 .bubble-text {
   width: fit-content;
   max-width: 100%;
@@ -453,9 +452,10 @@ function onAnswerClick(event) {
 
 .chat-bubble.user .bubble-text {
   padding: 10px 16px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   border-bottom-right-radius: var(--radius-sm);
-  background: var(--color-bg-subtle);
+  background: var(--color-surface);
   /* Shift+Enter 的换行是用户的排版意图，不能压成一段。 */
   white-space: pre-wrap;
 }
@@ -468,8 +468,9 @@ function onAnswerClick(event) {
   width: fit-content;
   max-width: 100%;
   padding: 8px 12px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  background: var(--color-surface);
 }
 
 .bubble-file-icon {
@@ -508,7 +509,7 @@ function onAnswerClick(event) {
 
 .rec-feedback-label {
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--color-text-muted);
   margin-bottom: 6px;
 }
@@ -528,7 +529,7 @@ function onAnswerClick(event) {
 
 .rec-book-title {
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .rec-feedback-actions {
@@ -593,7 +594,7 @@ function onAnswerClick(event) {
 }
 
 .sources-arrow {
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 .sources-external-count {
@@ -601,7 +602,7 @@ function onAnswerClick(event) {
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
   color: var(--color-primary-text);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   line-height: 16px;
 }
 
@@ -625,11 +626,11 @@ function onAnswerClick(event) {
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .source-group-head span {
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   opacity: 0.7;
 }
 
@@ -678,8 +679,8 @@ function onAnswerClick(event) {
   border-radius: var(--radius-full);
   background: var(--color-primary-light);
   color: var(--color-primary-text);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
 }
 .source-title {
   flex: 1 1 auto;
@@ -714,7 +715,7 @@ function onAnswerClick(event) {
 }
 .source-type {
   color: var(--color-text-secondary);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .source-cat,
 .source-src {

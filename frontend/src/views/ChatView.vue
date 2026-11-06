@@ -13,9 +13,10 @@
  *
  * 底色
  *
- * 对话区是白色，助手是纯文本、用户是浅色气泡（见 `ChatBubble.vue`）。
- * 这里绝不能用 `--color-bg` 当页面底色 —— 那正是用户气泡的颜色，撞色之后
- * 整页只剩一片没有层次的文字。左侧栏用 `--color-bg-subtle` 与对话区分开。
+ * 对话区用暖纸底（`--color-bg`），助手是纯文本、用户消息是白色卡片 + 发丝线
+ * （见 `ChatBubble.vue`）。三者层次靠"纸底 / 白卡 / 无框文字"区分，
+ * 不靠两种相近的浅灰叠在一起 —— 那样整页只剩一片没有层次的文字。
+ * 左侧栏与对话区同色，靠一条发丝线分开。
  *
  * 页头
  *
@@ -518,9 +519,9 @@ async function handleClearAllConfirm() {
   /* 移动端地址栏收起/展开时 100vh 不跟着变，输入区会被挤出视口；有 dvh 时优先用。 */
   height: calc(100dvh - var(--navbar-height));
   min-height: 0;
-  /* 对话区用白色：助手是纯文本、用户是浅色气泡，两者都靠这块底色衬托。
-     这里不能用 `--color-bg` —— 用户气泡用的就是它，撞色后整页没有层次。 */
-  background: var(--color-surface);
+  /* 对话区用暖纸底（不是白色）：助手是纯文本、用户消息是白色卡片，
+     两者都靠纸底衬托。规范里页面底永远是纸，白只留给"浮起来的卡片"。 */
+  background: var(--color-bg);
   overflow: hidden;
 }
 
@@ -535,7 +536,7 @@ async function handleClearAllConfirm() {
      这里不用 `display: none`，否则没有任何可过渡的中间态。 */
   margin-left: -240px;
   opacity: 0;
-  background: var(--color-bg-subtle);
+  background: var(--color-bg);
   border-right: 1px solid transparent;
   transition:
     margin-left var(--transition-normal),
@@ -546,7 +547,7 @@ async function handleClearAllConfirm() {
 .chat-page.side-open .chat-side {
   margin-left: 0;
   opacity: 1;
-  border-right-color: var(--color-border-light);
+  border-right-color: var(--color-border);
 }
 
 .side-head {
@@ -559,8 +560,9 @@ async function handleClearAllConfirm() {
 }
 
 .side-title {
-  font-size: var(--text-xs);
-  font-weight: 600;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
   color: var(--color-text-muted);
 }
 
@@ -569,21 +571,23 @@ async function handleClearAllConfirm() {
   align-items: center;
   gap: 4px;
   padding: 4px 9px;
-  border: none;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
-  background: var(--color-primary-light);
-  color: var(--color-primary-text);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-medium);
   cursor: pointer;
   transition:
     background var(--transition-fast),
-    color var(--transition-fast);
+    color var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .new-chat:hover {
-  background: var(--color-primary-strong);
-  color: #fff;
+  background: var(--color-primary-light);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .side-list {
@@ -617,8 +621,11 @@ async function handleClearAllConfirm() {
   background: var(--color-surface-hover);
 }
 
+/* 选中态是"白卡片 + 发丝线"，与侧栏导航同一套语言：橙色留给主行动点，
+   会话列表里同时出现十几处橙色会让"新对话"按钮失去意义。 */
 .session-row.active {
-  background: var(--color-primary-light);
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-border);
 }
 
 .row-main {
@@ -641,8 +648,8 @@ async function handleClearAllConfirm() {
 }
 
 .session-row.active .row-text {
-  color: var(--color-primary-text);
-  font-weight: 600;
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
 }
 
 .row-stream {
@@ -855,7 +862,7 @@ async function handleClearAllConfirm() {
 .session-title {
   margin: 0;
   font-size: var(--text-base);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -974,7 +981,7 @@ async function handleClearAllConfirm() {
   flex-shrink: 0;
   width: 34px;
   height: 20px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--color-border);
   transition: background var(--transition-fast);
 }
@@ -1029,13 +1036,16 @@ async function handleClearAllConfirm() {
   color: var(--color-text);
 }
 
+/* 横幅是会话列的一部分：必须与消息列、输入框共用同一条列宽。
+   贴边（margin: 0 16px）会横跨整个对话区 —— 宽屏下比输入框宽出一倍，
+   看起来像另一页的内容掉进来了。左右外边距用与 `.composer-wrap` 同一个
+   `max()` 公式：宽屏时正好等于 --chat-column，窄屏时保留 16px 内边距。 */
 .error-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  /* 与页头一样贴边，不再跟消息列对齐 */
-  margin: 0 var(--space-4);
+  margin: 0 max(var(--space-4), calc((100% - var(--chat-column)) / 2)) var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-error-bg);
@@ -1048,7 +1058,7 @@ async function handleClearAllConfirm() {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  margin: 0 var(--space-4);
+  margin: 0 max(var(--space-4), calc((100% - var(--chat-column)) / 2)) var(--space-2);
   padding: 8px var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-primary-light);

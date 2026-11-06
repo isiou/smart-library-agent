@@ -137,7 +137,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
 .source-kicker {
   color: var(--color-primary-text);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .source-card h1 {
   margin: 10px 0 12px;
@@ -154,7 +154,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
 .source-metadata span {
   padding: 4px 9px;
   border-radius: var(--radius-full);
-  background: var(--color-bg);
+  background: var(--color-inset);
 }
 .source-content {
   margin-top: 26px;

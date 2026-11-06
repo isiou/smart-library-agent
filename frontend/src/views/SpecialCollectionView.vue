@@ -379,6 +379,7 @@ onMounted(async () => {
   <div class="special-view">
     <header class="page-head">
       <div class="hero-copy">
+        <p class="eyebrow">特色服务 · 地方文献</p>
         <h1>特藏数字人文</h1>
         <p class="hero-subtitle">文化特藏室 · 数字人文数据库</p>
         <p class="sub">收录闽南地方文献、红树学人档案与语言文化资料</p>
@@ -1088,6 +1089,7 @@ onMounted(async () => {
       :show="!!pendingConfirm"
       :title="pendingConfirm?.title || '确认操作'"
       :message="pendingConfirm?.message || ''"
+      panel-class="dh-modal"
       @confirm="handlePendingConfirm"
       @cancel="pendingConfirm = null"
     />
@@ -1348,7 +1350,7 @@ select {
 .selected-count {
   color: var(--dh-accent);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .batch-actions {
@@ -1392,7 +1394,7 @@ select {
   padding: 1px 8px;
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .manage-status.active {
@@ -1502,7 +1504,7 @@ select {
 }
 
 .entry-label {
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   margin-right: 2px;
 }
@@ -1546,7 +1548,7 @@ select {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: var(--text-xs);
   box-shadow: var(--shadow-sm);
 }
 
@@ -1555,8 +1557,8 @@ select {
   align-items: center;
   gap: 5px;
   padding: 4px 10px;
-  font-size: 12.5px;
-  background: var(--color-bg);
+  font-size: var(--text-xs);
+  background: var(--color-inset);
   border: 1px solid var(--color-border-light);
   border-radius: 13px;
   cursor: pointer;
@@ -1571,12 +1573,12 @@ select {
 .entry-chip.active {
   background: var(--color-primary-strong);
   border-color: var(--color-primary-text);
-  color: #fff;
+  color: var(--dh-text-on-dark);
 }
 
 .entry-chip em {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   opacity: 0.72;
 }
 
@@ -1588,7 +1590,7 @@ select {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-4);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .page-size {
@@ -1596,7 +1598,7 @@ select {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 .jump {
@@ -1612,7 +1614,7 @@ select {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   text-align: center;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 /* 学人卡片：把论文数与单位提出来 */
@@ -1623,16 +1625,16 @@ select {
 }
 
 .hl {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  background: var(--color-bg);
-  border-radius: 10px;
+  background: var(--color-inset);
+  border-radius: var(--radius-lg);
   padding: 2px 9px;
 }
 
 .hl b {
   color: var(--color-primary-text);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .orgs {
@@ -1643,10 +1645,10 @@ select {
 }
 
 .org-chip {
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   color: var(--color-text-muted);
   border: 1px solid var(--color-border-light);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   padding: 1px 7px;
   max-width: 100%;
   overflow: hidden;
@@ -1681,8 +1683,8 @@ select {
 .notice {
   padding: var(--space-3);
   margin-bottom: var(--space-3);
-  background: var(--color-bg);
-  border-left: 3px solid var(--color-success);
+  background: var(--color-success-bg);
+  border-left: 2px solid var(--color-success);
   border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
@@ -1844,7 +1846,7 @@ select {
   margin: 2px 0 14px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--dh-line);
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--dh-ink-soft);
 }
 
@@ -1870,18 +1872,18 @@ select {
   gap: 8px;
   min-height: 126px;
   padding: 12px 14px;
-  color: #f7f1e5;
+  color: var(--dh-text-warm);
 }
 
 .exhibition-status {
   padding: 2px 8px;
   border: 1px solid rgb(247 241 229 / 28%);
   background: rgb(0 0 0 / 12%);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
 }
 
 .exhibition-status.draft {
-  color: #f0d9b5;
+  color: var(--dh-text-warm-soft);
 }
 
 .exhibition-status.archived {
@@ -1890,7 +1892,7 @@ select {
 
 .exhibition-period {
   color: rgb(247 241 229 / 62%);
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .exhibition-card-body {
@@ -1904,7 +1906,7 @@ select {
 .exhibition-theme {
   margin: 0;
   color: var(--dh-accent);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.06em;
 }
 
@@ -1914,7 +1916,7 @@ select {
   /* 定高两行：一行题名也占两行，展项统计行在同排卡片间对齐 */
   min-height: 2.9em;
   margin: 0;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.08rem;
   line-height: 1.45;
   -webkit-box-orient: vertical;
@@ -1928,7 +1930,7 @@ select {
   min-height: 3.3em;
   margin: 0;
   color: var(--dh-ink-soft);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   line-height: 1.65;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -1938,7 +1940,7 @@ select {
   overflow: hidden;
   margin: 2px 0 0;
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1954,7 +1956,7 @@ select {
   padding: 1px 6px;
   border: 1px solid var(--dh-line);
   color: var(--dh-ink-soft);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
 }
 
 .exhibition-card-actions {
@@ -1993,10 +1995,10 @@ select {
 }
 
 .focus-kind {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   padding: 1px 8px;
-  border-radius: 9px;
-  background: var(--color-bg);
+  border-radius: var(--radius-md);
+  background: var(--color-inset);
   color: var(--color-text-secondary);
 }
 
@@ -2006,7 +2008,7 @@ select {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: var(--space-2);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 .focus-label {
@@ -2014,9 +2016,9 @@ select {
 }
 
 .focus-chip {
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   padding: 1px 8px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   color: var(--color-text-secondary);
 }
@@ -2102,7 +2104,7 @@ select {
   display: inline-block;
   margin-top: 4px;
   color: var(--color-text-muted);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   transition: color 0.18s ease;
 }
 
@@ -2135,7 +2137,31 @@ select {
   margin: 0 auto;
   color: var(--dh-ink);
   background: radial-gradient(circle at 10% 0%, rgba(164, 123, 69, 0.1), transparent 34%), var(--dh-paper);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
+
+  /* 旧版块仍引用全局 `--color-*`。全局主题已是 slate，本页要在自己的作用域里
+     重新接到 DH 暖色板，否则输入框、焦点标签等会留下冷色孤岛。只影响特藏页，
+     不修改全站主题；Teleport 出去的弹窗由 `.dh-modal` 单独处理。 */
+  --color-bg: var(--dh-paper);
+  --color-bg-subtle: var(--dh-surface-2);
+  --color-surface: var(--dh-surface);
+  --color-surface-hover: var(--dh-surface-2);
+  --color-surface-strong: var(--dh-surface-2);
+  --color-inset: var(--dh-surface-2);
+  --color-border: var(--dh-line);
+  --color-border-light: var(--dh-line);
+  --color-border-input: var(--dh-line);
+  --color-text: var(--dh-ink);
+  --color-text-secondary: var(--dh-ink-soft);
+  --color-text-muted: var(--dh-ink-soft);
+  --color-text-faint: var(--dh-ink-soft);
+  --color-primary: var(--dh-accent);
+  --color-primary-text: var(--dh-accent);
+  --color-primary-strong: var(--dh-accent);
+  --color-primary-strong-hover: var(--dh-accent-soft);
+  --color-primary-light: var(--dh-surface-2);
+  --color-primary-ring: var(--dh-accent-ring);
+  --color-on-primary: var(--dh-text-on-dark);
 }
 
 /* ---- 展厅门厅 ---- */
@@ -2148,12 +2174,12 @@ select {
   overflow: hidden;
   padding: 34px 38px;
   margin-bottom: var(--space-4);
-  color: #f7f1e5;
+  color: var(--dh-text-warm);
   background:
     radial-gradient(circle at 88% 12%, rgba(181, 72, 58, 0.32), transparent 44%),
     linear-gradient(120deg, var(--dh-hero), var(--dh-hero-2));
   border: 1px solid rgba(247, 241, 229, 0.1);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   box-shadow: 0 20px 46px -34px rgba(0, 0, 0, 0.7);
 }
 
@@ -2185,25 +2211,25 @@ select {
 
 .hero-copy h1 {
   margin: 0;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(2rem, 3.4vw, 2.85rem);
-  font-weight: 600;
+  font-weight: var(--weight-medium);
   line-height: 1.15;
   letter-spacing: 0.08em;
-  color: #fbf6ea;
+  color: var(--dh-text-warm-light);
 }
 
 .hero-subtitle {
   margin: 10px 0 0;
-  font-size: 14px;
+  font-size: var(--text-md);
   letter-spacing: 0.14em;
-  color: #e4d8c4;
+  color: var(--dh-text-warm-muted);
 }
 
 .hero-copy .sub {
   max-width: 62ch;
   margin: 10px 0 0;
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   line-height: 1.85;
   color: rgba(247, 241, 229, 0.7);
 }
@@ -2220,8 +2246,8 @@ select {
   border: 1px solid rgba(247, 241, 229, 0.34);
   border-radius: 2px;
   background: transparent;
-  color: #f7f1e5;
-  font-size: 12.5px;
+  color: var(--dh-text-warm);
+  font-size: var(--text-xs);
   letter-spacing: 0.08em;
   cursor: pointer;
   transition:
@@ -2231,20 +2257,20 @@ select {
 }
 
 .hero-btn:hover {
-  border-color: #e8c9a0;
-  color: #f0d9b5;
+  border-color: var(--dh-border-warm);
+  color: var(--dh-text-warm-soft);
 }
 
 .hero-btn.primary {
   border-color: var(--dh-accent);
   background: var(--dh-accent);
-  color: #fff;
+  color: var(--dh-text-on-dark);
 }
 
 .hero-btn.primary:hover {
   background: var(--dh-accent-soft);
   border-color: var(--dh-accent-soft);
-  color: #fff;
+  color: var(--dh-text-on-dark);
 }
 
 .head-right {
@@ -2273,17 +2299,17 @@ select {
 
 .hero-stat strong {
   display: block;
-  font-size: 22px;
-  font-weight: 600;
+  font-size: var(--text-display-sm);
+  font-weight: var(--weight-semibold);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
-  color: #f3e7d2;
+  color: var(--dh-text-warm-light);
 }
 
 .hero-stat span {
   display: block;
   margin-top: 2px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.14em;
   color: rgba(247, 241, 229, 0.58);
 }
@@ -2295,21 +2321,21 @@ select {
 .page-head .admin-actions .btn {
   border-color: rgba(247, 241, 229, 0.28);
   background: rgba(255, 255, 255, 0.06);
-  color: #f7f1e5;
+  color: var(--dh-text-warm);
 }
 
 .page-head .admin-actions .btn:hover {
-  border-color: #e8c9a0;
-  color: #f0d9b5;
+  border-color: var(--dh-border-warm);
+  color: var(--dh-text-warm-soft);
 }
 
 /* hero 是深棕底：基础类的语义色是亮底取值，这里换亮色变体保证小字可读 */
 .page-head .indexed-ok {
-  color: #a9d3a1;
+  color: var(--dh-accent-green);
 }
 
 .page-head .unindexed {
-  color: #f0c27b;
+  color: var(--dh-accent-gold);
 }
 
 /* ---- 展厅导览 ---- */
@@ -2350,7 +2376,7 @@ select {
 }
 
 .dh-tabs button span {
-  font-size: 14px;
+  font-size: var(--text-md);
   letter-spacing: 0.08em;
 }
 
@@ -2372,7 +2398,7 @@ select {
   padding: 24px 26px;
   background: var(--dh-surface);
   border: 1px solid var(--dh-line);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   box-shadow: 0 18px 40px -36px rgba(36, 31, 25, 0.5);
 }
 
@@ -2397,9 +2423,9 @@ select {
 
 .dh-section-head h2 {
   margin: 0;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.55rem;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   letter-spacing: 0.06em;
   color: var(--dh-ink);
 }
@@ -2407,14 +2433,14 @@ select {
 .dh-lead {
   max-width: 54ch;
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   line-height: 1.8;
   color: var(--dh-ink-soft);
 }
 
 .dh-count {
   margin: 5px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.08em;
   color: var(--dh-ink-soft);
 }
@@ -2469,7 +2495,7 @@ select {
 .btn-dh-primary {
   border: 1px solid var(--dh-accent);
   background: var(--dh-accent);
-  color: #fff;
+  color: var(--dh-text-on-dark);
 }
 
 .btn-dh-primary:hover:not(:disabled) {
@@ -2542,9 +2568,9 @@ select {
      在同排卡片间对齐，而不是被两行题名的卡片整体压低 */
   min-height: 3.1em;
   margin: 6px 0 8px;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.1rem;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1.55;
   letter-spacing: 0.03em;
   color: var(--dh-ink);
@@ -2618,7 +2644,7 @@ select {
 
 .card-open {
   color: var(--dh-ink-soft);
-  font-size: 11.5px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.04em;
   transition:
     color 0.18s ease,
@@ -2687,7 +2713,7 @@ select {
 
 .dh-card .tag.warn {
   color: var(--color-warning-text);
-  border-color: #d59a3a;
+  border-color: var(--dh-border-warm-dark);
 }
 
 /* ---- 语义检索结果 ---- */
@@ -2724,7 +2750,7 @@ select {
 .special-view .entry-chip.active {
   background: var(--dh-accent);
   border-color: var(--dh-accent);
-  color: #fff;
+  color: var(--dh-text-on-dark);
 }
 
 .special-view .focus-kind,

@@ -14,6 +14,8 @@ defineProps({
   error: { type: String, default: '' },
   /** 确认动作进行中：禁用两个按钮并把确认键换成进行中文案。 */
   busy: { type: Boolean, default: false },
+  /** 透传给 BaseModal 的面板类；数字人文页传 `dh-modal` 接回暖色弹窗主题。 */
+  panelClass: { type: String, default: '' },
 })
 
 const emit = defineEmits(['confirm', 'cancel'])
@@ -24,6 +26,7 @@ const emit = defineEmits(['confirm', 'cancel'])
     v-if="show"
     :title="title"
     max-width="400px"
+    :panel-class="panelClass"
     describedby="confirm-message"
     @close="!busy && emit('cancel')"
   >

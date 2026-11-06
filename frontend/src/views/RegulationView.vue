@@ -410,10 +410,10 @@ async function handleReindexOne(reg) {
   border-radius: var(--radius-lg);
   padding: var(--space-5);
   cursor: pointer;
-  transition: box-shadow var(--transition-fast);
+  transition: border-color var(--transition-fast);
 }
 .reg-card:hover {
-  box-shadow: var(--shadow-md);
+  border-color: var(--color-text-muted);
 }
 
 .reg-header {
@@ -425,7 +425,7 @@ async function handleReindexOne(reg) {
 }
 .reg-header h3 {
   font-size: var(--text-base);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   flex: 1;
   min-width: 0;
   overflow: hidden;

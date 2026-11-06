@@ -45,6 +45,10 @@ os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(_TEST_DATA_DI
     "\\", "/"
 )
 os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_TEST_DATA_DIR, "chroma_db")
+# checkpoint 与上传目录必须同样隔离：否则测试清理会话状态、保存 PDF 时会写生产目录。
+os.environ["CHECKPOINT_DB_PATH"] = os.path.join(_TEST_DATA_DIR, "checkpoints.db")
+os.environ["UPLOAD_DIR"] = os.path.join(_TEST_DATA_DIR, "uploads")
+os.makedirs(os.environ["UPLOAD_DIR"], exist_ok=True)
 
 # 给 SQLite（以及 ChromaDB）一个真的能建文件的临时目录。见 `_TEST_DATA_DIR` 的说明
 os.environ["TEMP"] = _TEST_DATA_DIR

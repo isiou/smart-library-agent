@@ -2,17 +2,17 @@
 
 本仓库 AI 编码助手的**唯一事实源**。其余文档面向人类读者，职责见“文档职责”。
 
-本文件只保留两类内容：**必须遵守的约束**与**已确认的失败模式**。不记录历史叙事、
-第一人称或会随代码漂移的硬编码计数；计数由 `backend/scripts/check_docs.py` 从代码计算，
+本文件只保留两类内容：**必须遵守的约束**与**已确认的失败模式**。不记录历史叙事、  
+第一人称或会随代码漂移的硬编码计数；计数由 `backend/scripts/check_docs.py` 从代码计算，  
 不在本文件复述。
 
 ---
 
 ## 0. 快速上手
 
-虚拟环境在 **`backend/.venv`**（不在项目根目录）。
-**必须使用 `.venv/Scripts/python.exe`，不要使用 `py` 或裸 `python`。**
-`.venv/pyvenv.cfg` 设置为 `include-system-site-packages = false`，系统解释器会抛出
+虚拟环境在 **`backend/.venv`**（不在项目根目录）。  
+**必须使用 `.venv/Scripts/python.exe`，不要使用 `py` 或裸 `python`。**  
+`.venv/pyvenv.cfg` 设置为 `include-system-site-packages = false`，系统解释器会抛出  
 `ModuleNotFoundError: No module named 'dotenv'`。
 
 ```bash
@@ -34,7 +34,7 @@ cd backend
 
 # 前端（npm 是唯一锁文件；不要用 pnpm）
 cd frontend
-npm ci && npm run dev      # Vite 开发服务器 127.0.0.1:5173
+npm ci --allow-remote=all && npm run dev   # Vite 开发服务器 127.0.0.1:5173
 npm run build              # 生产构建
 npm run verify             # 模板绑定 / 图模型 / 图谱状态与布局 / 组件渲染守卫
 npm run format             # Prettier
@@ -43,23 +43,23 @@ npm run format             # Prettier
 cd backend && .venv/Scripts/python.exe pull_models.py
 ```
 
-**本仓库没有 CI。** 所有守卫（`check_docs.py`、`npm run verify`、pytest）
+**本仓库没有 CI。** 所有守卫（`check_docs.py`、`npm run verify`、pytest）  
 都要在本地显式跑。
 
 ### 文档职责
 
-| 文档                   | 唯一用途                                                                       |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `README.md`            | 产品总览、快速启动、功能清单、权限矩阵、入口链接                               |
-| `DESIGN.md`            | 大赛设计方案：愿景、问题洞察、解决方案、可行性分析                             |
+| 文档                     | 唯一用途                                                           |
+| ---------------------- | -------------------------------------------------------------- |
+| `README.md`            | 产品总览、快速启动、功能清单、权限矩阵、入口链接                                       |
+| `DESIGN.md`            | 大赛设计方案：愿景、问题洞察、解决方案、可行性分析                                      |
 | `DEPLOY.md`            | **唯一**部署文档（安装 / env / Ollama / 数据 / Nginx / systemd / 备份 / 排障） |
-| `backend/README.md`    | 后端内部：结构、数据模型、端点、服务、工具、测试                               |
-| `API_STYLE.md`         | HTTP 接口风格：资源/RPC 边界、方法/状态码、分页、错误、异步任务与新端点模板   |
-| `frontend/README.md`   | 前端内部：结构、路由、SSE、认证                                                |
-| `OPAC_API.md`          | 真实 OPAC 接口、字段语义、异常行为与在线适配边界                               |
-| `backend/.env.example` | **唯一**环境变量参考                                                           |
-| `docs/archive/`        | 历史审查与实施计划快照；只用于追溯，不作为当前事实源                           |
-| `AGENTS.md`            | 本文件：不变量、陷阱、注释规范、检查清单                                       |
+| `backend/README.md`    | 后端内部：结构、数据模型、端点、服务、工具、测试                                       |
+| `API_STYLE.md`         | HTTP 接口风格：资源/RPC 边界、方法/状态码、分页、错误、异步任务与新端点模板                    |
+| `frontend/README.md`   | 前端内部：结构、路由、SSE、认证                                              |
+| `OPAC_API.md`          | 真实 OPAC 接口、字段语义、异常行为与在线适配边界                                    |
+| `backend/.env.example` | **唯一**环境变量参考                                                   |
+| `docs/review/`         | 2026-11-06 审查/优化报告快照；不作为当前事实源                                      |
+| `AGENTS.md`            | 本文件：不变量、陷阱、注释规范、检查清单                                           |
 
 同一个事实只有一处正典。改数字一律跑 `check_docs.py --fix`，不要手工搜替换。
 
@@ -69,152 +69,155 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 
 以下接入点必须统一实现；绕过会在无错误提示的情况下产生数据或行为偏差。
 
-| 关注点               | 唯一入口                                                                    | 绕过后的失败模式                                                                                               |
-| -------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| 条目重新索引         | `RAGService.replace_entry_vectors()`（**先算嵌入再删旧向量**）              | 嵌入失败却已删旧向量 → 检索静默丢失，而 API 仍返回 200 且 `is_vectorized=True`                           |
-| 条目删除时清向量     | `RAGService.delete_entry_vectors()`                                         | 残留向量让已删内容继续被检索到                                                                           |
-| 图书编号精确匹配条件 | `app/tools/common.py` 的 `identifier_conditions()`                          | 索书号/记录号搜不到（`db` 与 `online` 两种模式都会错）                                                   |
-| 架位显示             | `format_location(location, call_no)`                                        | 45 万册导入馆藏全部显示“位置未录入”                                                                    |
-| SQLite 库路径        | `app.config.sqlite_file_path()`，脚本侧包装 `app.cli.support.sqlite_path()` | 写库走 `DATABASE_URL`、读参考数据走硬编码路径 → 外键失败，或**凑巧同名 id 时静默生成指向错误书籍的记录** |
-| 开放数据文件路径     | `app/lib_data.py` 的 `DATASETS`                                             | 目录一改名就有一半代码读不到数据，而且不报错                                                             |
-| 图书数据源分发       | `app/tools/common.py`（`BOOK_DATA_SOURCE`）                                 | `db` 模式下忽略编号参数、退回模糊匹配                                                                    |
-| 结构化书目卡片       | `app/utils/context.py` 的 `CardCollector`（推荐/检索/架位工具经 `publish_books_card()` 发布） | 卡片到不了 SSE 与数据库，刷新后只剩文字；让模型填写卡片字段会显示未经核对的馆藏数据 |
-| 向量库访问           | `RAGService`：多集合检索走 `retrieve_multi()`，单集合走 `query_collection()`（距离→相似度换算也在里面）。ChromaDB 是同步 API，读路径必须经 `run_rag` | 阻塞事件循环；直接访问 collection 会把 L2 距离当余弦，界面上显示负数“相似度” |
-| 管理员判断           | 要求登录且必须是管理员走依赖 `require_admin`；“同一端点对管理员多给些数据”走 `app/utils/auth.py::is_admin()` | 各端点自行实现 `getattr(user, "role", "")`，改角色模型时只有一半跟着改 |
-| 同步配置与运行记录   | `app/services/sync_admin_service.py`（数据库覆盖环境变量、运行记录、触发与仪表盘聚合）                                                       | 各循环各写一份开关与间隔，面板改了不生效；手动触发与定时任务各记一套状态                     |
-| 前端异步加载包装     | `frontend/src/composables/useAsyncGuard.js`（`run(fn, { latest })`）                                                                                       | 各页各写一份 `guard()`；只有并发取不同数据时能省 `latest`，否则慢响应会覆盖新结果 |
-| 令牌失效             | `User.token_version` + `app/utils/auth.py::_load_user_from_token()`                                                             | 改密/管理员重置后旧 JWT 仍可用；JWT 缺少 `ver` 时按 0 处理以兼容存量 token |
-| 资料可见性           | `User.profile_visibility` / `show_affiliation` + `interest_graph_service.match_peers()` / `Community.to_dict()` | private 用户出现在他人撮合或社群，院系/专业默认泄露 |
-| 馆藏关键词检索       | `app/services/book_search_service.py::search_page()`                                                      | 回退到 title 索引逐行回表（45 万册约 1.5 秒）；2 字中文查询走错路径 |
-| 长任务               | `app/services/task_service.py::start_task()`                                                              | 同一任务重复触发、进程重启永远 running、前端无法查询状态 |
-| 分页                 | `app/utils/pagination.py::page_window()`                                                                  | 各端点 offset 口径漂移 |
+| 关注点        | 唯一入口                                                                                                             | 绕过后的失败模式                                                          |
+| ---------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 条目重新索引     | `RAGService.replace_entry_vectors()`（**先算嵌入再删旧向量**）                                                              | 嵌入失败却已删旧向量 → 检索静默丢失，而 API 仍返回 200 且 `is_vectorized=True`          |
+| 条目删除时清向量   | `RAGService.delete_entry_vectors()`                                                                              | 残留向量让已删内容继续被检索到                                                   |
+| 图书编号精确匹配条件 | `app/tools/common.py` 的 `identifier_conditions()`                                                                | 索书号/记录号搜不到（`db` 与 `online` 两种模式都会错）                               |
+| 架位显示       | `format_location(location, call_no)`                                                                             | 45 万册导入馆藏全部显示“位置未录入”                                              |
+| SQLite 库路径 | `app.config.sqlite_file_path()`，脚本侧包装 `app.cli.support.sqlite_path()`                                            | 写库走 `DATABASE_URL`、读参考数据走硬编码路径 → 外键失败，或**凑巧同名 id 时静默生成指向错误书籍的记录** |
+| 开放数据文件路径   | `app/lib_data.py` 的 `DATASETS`                                                                                   | 目录一改名就有一半代码读不到数据，而且不报错                                            |
+| 图书数据源分发    | `app/tools/common.py`（`BOOK_DATA_SOURCE`）                                                                        | `db` 模式下忽略编号参数、退回模糊匹配                                             |
+| 结构化书目卡片    | `app/utils/context.py` 的 `CardCollector`（推荐/检索/架位工具经 `publish_books_card()` 发布）                                  | 卡片到不了 SSE 与数据库，刷新后只剩文字；让模型填写卡片字段会显示未经核对的馆藏数据                      |
+| 向量库访问      | `RAGService`：多集合检索走 `retrieve_multi()`，单集合走 `query_collection()`（距离→相似度换算也在里面）。ChromaDB 是同步 API，读路径必须经 `run_rag` | 阻塞事件循环；直接访问 collection 会把 L2 距离当余弦，界面上显示负数“相似度”                   |
+| 管理员判断      | 要求登录且必须是管理员走依赖 `require_admin`；“同一端点对管理员多给些数据”走 `app/utils/auth.py::is_admin()`                                  | 各端点自行实现 `getattr(user, "role", "")`，改角色模型时只有一半跟着改                 |
+| 同步配置与运行记录  | `app/services/sync_admin_service.py`（数据库覆盖环境变量、运行记录、触发与仪表盘聚合）                                                    | 各循环各写一份开关与间隔，面板改了不生效；手动触发与定时任务各记一套状态                              |
+| 前端异步加载包装   | `frontend/src/composables/useAsyncGuard.js`（`run(fn, { latest })`）                                               | 各页各写一份 `guard()`；只有并发取不同数据时能省 `latest`，否则慢响应会覆盖新结果                |
+| 令牌失效       | `User.token_version` + `app/utils/auth.py::_load_user_from_token()`                                              | 改密/管理员重置后旧 JWT 仍可用；JWT 缺少 `ver` 时按 0 处理以兼容存量 token                |
+| 资料可见性      | `User.profile_visibility` / `show_affiliation` + `interest_graph_service.match_peers()` / `Community.to_dict()`  | private 用户出现在他人撮合或社群，院系/专业默认泄露                                    |
+| 馆藏关键词检索    | `app/services/book_search_service.py::search_page()`                                                             | 回退到 title 索引逐行回表（45 万册约 1.5 秒）；2 字中文查询走错路径                        |
+| 长任务        | `app/services/task_service.py::start_task()`                                                                     | 同一任务重复触发、进程重启永远 running、前端无法查询状态                                  |
+| 分页         | `app/utils/pagination.py::page_window()`                                                                         | 各端点 offset 口径漂移                                                   |
 
-**`sqlite_file_path()` 读的是 import 时固化的 `DATABASE_URL`。** 不要在调用期重新读
+**`sqlite_file_path()` 读的是 import 时固化的 `DATABASE_URL`。** 不要在调用期重新读  
 环境变量去“复核”它 —— 两者不一致时，自检会去核对另一个库然后照样报达标。
 
-**`sqlite_path()` 只是包装，不是第二份实现。** 它不得重新解析 `DATABASE_URL` 或探测
+**`sqlite_path()` 只是包装，不是第二份实现。** 它不得重新解析 `DATABASE_URL` 或探测  
 文件是否存在；这类探测会在父目录不存在时静默退回默认库。
 
 ---
 
 ## 2. 架构与数据流
 
-- **后端**：FastAPI → 服务层 → LangGraph ReAct Agent（`langchain.agents.create_agent`）
+- **后端**：FastAPI → 服务层 → LangGraph ReAct Agent（`langchain.agents.create_agent`）  
   → 对话模型 + 工具 + ChromaDB RAG。
-- **对话 Provider**（`LLM_PROVIDER`）：`deepseek`（默认，在线 API，需 `DEEPSEEK_API_KEY`）
+- **对话 Provider**（`LLM_PROVIDER`）：`deepseek`（默认，在线 API，需 `DEEPSEEK_API_KEY`）  
   或 `ollama`（本地离线）。构建于 `app/services/llm_factory.py`。
-- **前端**：Vue 3 SPA + Pinia + Vue Router。对话页用原生 `fetch` + `ReadableStream`
+- **前端**：Vue 3 SPA + Pinia + Vue Router。对话页用原生 `fetch` + `ReadableStream`  
   处理 SSE；其余页面用 Axios。
-- **存储**：SQLite（业务数据，35 张表）+ ChromaDB（向量）。
-  Collection 只有 **3 个**：`knowledge_entries`、`regulations`、`special_collections`。
+- **存储**：SQLite（业务数据，35 张表）+ ChromaDB（向量）。  
+  Collection 只有 **3 个**：`knowledge_entries`、`regulations`、`special_collections`。  
   **SQLite 是唯一支持的数据库**，其他方言导入即报错（设计如此）。
-- **全系统时间统一为 UTC+8 北京时间。** SQLite `DateTime` 存北京时间 naive；
-  对外字符串一律经 `as_local_iso()` 附加 `+08:00`；前端 `formatDate` /
-  `formatDateTime` 固定 Asia/Shanghai，不跟随浏览器时区。模型默认值与所有新写入
-  必须用 `now_local_naive()`，不要再写 `func.now()` 或 `datetime.now(UTC)`。
-  历史库由 `PRAGMA user_version=1` 触发一次性迁移并自动备份；新增时间列要么加入
+- **全系统时间统一为 UTC+8 北京时间。** SQLite `DateTime` 存北京时间 naive；  
+  对外字符串一律经 `as_local_iso()` 附加 `+08:00`；前端 `formatDate` /  
+  `formatDateTime` 固定 Asia/Shanghai，不跟随浏览器时区。模型默认值与所有新写入  
+  必须用 `now_local_naive()`，不要再写 `func.now()` 或 `datetime.now(UTC)`。  
+  历史库由 `PRAGMA user_version=1` 触发一次性迁移并自动备份；新增时间列要么加入  
   `session._BEIJING_SHIFT_COLUMNS`，要么明确是业务本地时间并排除。
-- **检查点**：`AsyncSqliteSaver` 落在 `data/checkpoints.db`。每轮对话结束由
-  `AgentService.clear_session_state()` 清理 —— **失败路径与游客路径同样要清理**。
+- **检查点**：`AsyncSqliteSaver` 落在 `data/checkpoints.db`。每轮对话结束由  
+  `AgentService.clear_session_state()` 清理 —— **失败路径与游客路径同样要清理**。  
   若仅清理成功路径，失败后的下一轮会重复追加同一段历史。
-- **RAG 流程**：入库 → `RecursiveCharacterTextSplitter(500/100)` → `bge-m3`（Ollama）
-  嵌入 → ChromaDB。查询 → 嵌入 → 检索（`RAG_TOP_K`）→ `bge-reranker-v2-m3` 重排
+- **RAG 流程**：入库 → `RecursiveCharacterTextSplitter(500/100)` → `bge-m3`（Ollama）  
+  嵌入 → ChromaDB。查询 → 嵌入 → 检索（`RAG_TOP_K`）→ `bge-reranker-v2-m3` 重排  
   → `RAG_RERANK_TOP_K` → LLM 上下文。
-- **脚本支撑代码**在 `app/cli/support.py`（不是某个脚本里）：输出、子进程、路径、
-  环境探测、API 调用、SQLite 连接。**不要在每个脚本里各写一份。**
-  `app.config` 在 support 里是**惰性导入**的 —— `start.py` 要在还没有虚拟环境时就能跑，
+- **脚本支撑代码**在 `app/cli/support.py`（不是某个脚本里）：输出、子进程、路径、  
+  环境探测、API 调用、SQLite 连接。**不要在每个脚本里各写一份。**  
+  `app.config` 在 support 里是**惰性导入**的 —— `start.py` 要在还没有虚拟环境时就能跑，  
   模块级导入会在第一步就 `ModuleNotFoundError`。
-- **馆藏检索是两条路径**：`book_search_service.search_page()` 对 ≥3 字查询走 FTS5
-  trigram，对 <3 字（如「三体」）走 `NOT INDEXED` 单次窗口查询。前者约 11 ms，
-  后者中位数约 180 ms；两条路径都必须保持跨 5 字段 OR 与 `ORDER BY title`。
+- **馆藏检索是两条路径**：`book_search_service.search_page()` 对 ≥3 字查询走 FTS5  
+  trigram，对 <3 字（如「三体」）走 `NOT INDEXED` 单次窗口查询。前者约 11 ms，  
+  后者中位数约 180 ms；两条路径都必须保持跨 5 字段 OR 与 `ORDER BY title`。  
   FTS 未就绪或查询失败时自动回退，不能让搜索报错。
-- **长耗时操作走任务注册表**：`task_service.start_task()` 同一 key 单飞（重复触发 409），
-  不同 key 可并行；状态落 `data/background_tasks.json`，进程重启把 running/pending
+- **长耗时操作走任务注册表**：`task_service.start_task()` 同一 key 单飞（重复触发 409），  
+  不同 key 可并行；状态落 `data/background_tasks.json`，进程重启把 running/pending  
   标为 interrupted。新增长任务时不要再在请求线程里同步跑。
-- **后台会话独立**：任务内使用新的 `async_session()`，不复用请求 session；结果必须
-  可 JSON 序列化。前端通过 `useBackgroundTask` 轮询，不在按钮回调里等待最终结果。
-  `useBackgroundTask.start()` 必须等到任务终态才 resolve；只在首次轮询后返回会让
+- **后台会话独立**：任务内使用新的 `async_session()`，不复用请求 session；结果必须  
+  可 JSON 序列化。前端通过 `useBackgroundTask` 轮询，不在按钮回调里等待最终结果。  
+  `useBackgroundTask.start()` 必须等到任务终态才 resolve；只在首次轮询后返回会让  
   调用方的 `finally` 提前解除“进行中”标志，重复触发昂贵操作。
 
 ### 在线数据总开关（`ONLINE_DATA_MODE`）
 
-- **默认 `off`，它必须在 `app/config.py` 里强制关闭全部在线数据能力**：
-  `BOOK_DATA_SOURCE`、`SEARCH_PROVIDER`、`DEEPSEEK_FETCH_ENABLED`、`WECHAT_SYNC_PROVIDER`、
-  `CATALOG_HIGHLIGHTS_SYNC_ENABLED`、`LATEST_NEWS_SYNC_ENABLED` 与
-  `OFFICIAL_CONTENT_SYNC_ENABLED`。不要在路由、工具或脚本里各写一套环境判断 ——
+- **默认 `off`，它必须在 `app/config.py` 里强制关闭全部在线数据能力**：  
+  `BOOK_DATA_SOURCE`、`SEARCH_PROVIDER`、`DEEPSEEK_FETCH_ENABLED`、`WECHAT_SYNC_PROVIDER`、  
+  `CATALOG_HIGHLIGHTS_SYNC_ENABLED`、`LATEST_NEWS_SYNC_ENABLED` 与  
+  `OFFICIAL_CONTENT_SYNC_ENABLED`。不要在路由、工具或脚本里各写一套环境判断 ——  
   漏掉任何一条路径都会让 off 模式静默联网。旧名 `APP_ENV` 已移除，不要再加回兼容别名。
-- **只有 `on` 才允许 OPAC、官网内容同步、最新消息、热门榜、联网搜索与网页抓取。**
+- **只有 `on` 才允许 OPAC、官网内容同步、最新消息、热门榜、联网搜索与网页抓取。**  
   这些能力仍保留各自的细粒度开关，便于只启用其中一部分。
-- **`ONLINE_DATA_MODE` 不控制对话模型。** `LLM_PROVIDER=deepseek` 在 off 模式下同样会调用外部 API；
+- **`ONLINE_DATA_MODE` 不控制对话模型。** `LLM_PROVIDER=deepseek` 在 off 模式下同样会调用外部 API；  
   完全离线必须另设 `LLM_PROVIDER=ollama` 与 `REFINE_PROVIDER=ollama`。
-- **测试强制 off。** `tests/conftest.py` 在导入 `app.config` 之前设置 `ONLINE_DATA_MODE=off`，
-  并关闭官网内容同步；`tests/test_official_content.py` 用子进程验证 off 强制关闭与
+- **测试强制 off。** `tests/conftest.py` 在导入 `app.config` 之前设置 `ONLINE_DATA_MODE=off`，  
+  并关闭官网内容同步；`tests/test_official_content.py` 用子进程验证 off 强制关闭与  
   on 生效。新增在线能力时要补同款双向用例。
-- **读取端只在需要表达“未启用”时读 `ONLINE_DATA_ENABLED`**（如阅读活动端点返回
+- **读取端只在需要表达“未启用”时读 `ONLINE_DATA_ENABLED`**（如阅读活动端点返回  
   `enabled=false`）；不要用它代替配置层的强制关闭。
-- **切换模式不会清理同一个数据库里已经同步的行。** 切回 off 后后台任务不运行、
+- **切换模式不会清理同一个数据库里已经同步的行。** 切回 off 后后台任务不运行、  
   端点显示未启用，但已有官网内容仍在数据库中；不要把“端点无数据”当成同步成功。
 
 ---
 
 ## 3. 权限与认证
 
-- **游客模式**：未登录可浏览图书、规章、特藏并体验对话。**不持久化** ——
+- **游客模式**：未登录可浏览图书、规章、特藏并体验对话。**不持久化** ——  
   游客回合的 checkpoint 与登录用户一样在回合结束时清理。这类端点用 `get_optional_user`。
-- **`get_optional_user` 区分“无 token”与“坏 token”**：真正缺失凭据是游客，
+- **`get_optional_user` 区分“无 token”与“坏 token”**：真正缺失凭据是游客，  
   但存在且无效的凭据必须抛 401。静默降级曾导致 `/chat/messages` 返回 200 却丢弃所有消息。
-- **会话 ID 有校验与命名空间**：`POST /chat/messages` 要求 `^[A-Za-z0-9_-]{8,64}$`，
-  游客必须用前端的 `guest-…` 前缀，LangGraph 的 `thread_id` 是 `guest:<sid>` 或
-  `user:<id>:<sid>`。`agent_service.run_stream` 收的**就是这个 thread_id**，
+- **会话 ID 有校验与命名空间**：`POST /chat/messages` 要求 `^[A-Za-z0-9_-]{8,64}$`，  
+  游客必须用前端的 `guest-…` 前缀，LangGraph 的 `thread_id` 是 `guest:<sid>` 或  
+  `user:<id>:<sid>`。`agent_service.run_stream` 收的**就是这个 thread_id**，  
   不是裸会话 UUID。
 - **登录协议**：`OAuth2PasswordRequestForm`（`multipart/form-data`），**不是 JSON**。
-- **未登录深链要回跳**：路由守卫把目标页写进 `redirect` 查询参数，登录成功后 replace 回去；
+- **未登录深链要回跳**：路由守卫把目标页写进 `redirect` 查询参数，登录成功后 replace 回去；  
   401 处理同样带当前页。不要把所有用户重定向到 `/chat`。`safeInternalPath()` 只接受站内路径。
-- **发送重入锁必须覆盖 `createSession()`**：首条消息会先 await 创建会话，期间
-  `isStreaming` 尚未置位；单独的 `sendLock` 要在 await 之前置位，否则同一首条消息
+- **发送重入锁必须覆盖 `createSession()`**：首条消息会先 await 创建会话，期间  
+  `isStreaming` 尚未置位；单独的 `sendLock` 要在 await 之前置位，否则同一首条消息  
   会建出两个会话。
-- **全局错误处理不能升级整站**：`app.config.errorHandler` 只记录日志；页面错误由
-  `AppLayout` 的 `onErrorCaptured` 局部兜底，只有 router 的动态 chunk 加载失败才显示
+- **全局错误处理不能升级整站**：`app.config.errorHandler` 只记录日志；页面错误由  
+  `AppLayout` 的 `onErrorCaptured` 局部兜底，只有 router 的动态 chunk 加载失败才显示  
   可恢复的致命页。局部错误把侧栏、当前路由与进行中的 SSE 一起卸载是实际发生过的回归。
-- **对话有限流**（`app/utils/rate_limit.py`）：`/chat/messages` 对游客开放是刻意的产品设计，
-  但每条消息都会实际调用 DeepSeek 并计费。游客按 **IP**（不能使用 `session_id`：该值由
-  客户端生成、可任意替换，限流会失效），登录用户按**账号**；内存滑动窗口，超限返回 429 + `Retry-After`。
-  **内存实现的前提是单进程**（本项目本就单进程：SQLite 单写者 + 嵌入式 ChromaDB）。
-  将来若加 worker，必须先把这个计数换成共享存储。
-  **游客 IP 不能直接用 `request.client.host`。** 放在反向代理后面时它是代理地址，
-  于是**所有游客共用一个桶**，配额变成全站配额 —— 该缺陷已实际发生。
-  `_guest_ip` 只在**对端 IP 命中 `TRUSTED_PROXY_IPS`** 时才读 `X-Forwarded-For`，
-  并从**右往左**逐项解析、取第一个非代理地址（代理是追加写，右侧最近可信）；
-  扫描途中遇到无法解析的值就回退到对端地址（失败时收紧而不是放宽）——
-  因此更靠左、格式错误的那几项不影响右侧可信地址的判定。
-  **`TRUSTED_PROXY_IPS` 默认为空 = 完全忽略转发头**，
-  这是安全的默认值；直连部署不要设它。
-  另有两个独立配额桶：`ANALYSIS_LIMIT`（AI 解读，10 分钟 6 次）与
-  `ADMIN_AI_LIMIT`（管理端批量整理 / AI 策展 / PDF 整理 / 官网同步，10 分钟 30 次）。
+
+
+- **对话有限流**（`app/utils/rate_limit.py`）：`/chat/messages` 对游客开放是刻意的产品设计，  
+  但每条消息都会实际调用 DeepSeek 并计费。游客按 **IP**（不能使用 `session_id`：该值由  
+  客户端生成、可任意替换，限流会失效），登录用户按**账号**；内存滑动窗口，超限返回 429 + `Retry-After`。  
+  **内存实现的前提是单进程**（本项目本就单进程：SQLite 单写者 + 嵌入式 ChromaDB）。  
+  将来若加 worker，必须先把这个计数换成共享存储。  
+  **游客 IP 不能直接用 `request.client.host`。** 放在反向代理后面时它是代理地址，  
+  于是**所有游客共用一个桶**，配额变成全站配额 —— 该缺陷已实际发生。  
+  `_guest_ip` 只在**对端 IP 命中 `TRUSTED_PROXY_IPS`** 时才读 `X-Forwarded-For`，  
+  并从**右往左**逐项解析、取第一个非代理地址（代理是追加写，右侧最近可信）；  
+  扫描途中遇到无法解析的值就回退到对端地址（失败时收紧而不是放宽）——  
+  因此更靠左、格式错误的那几项不影响右侧可信地址的判定。  
+  **`TRUSTED_PROXY_IPS` 默认为空 = 完全忽略转发头**，  
+  这是安全的默认值；直连部署不要设它。  
+  另有两个独立配额桶：`ANALYSIS_LIMIT`（AI 解读，10 分钟 6 次）与  
+  `ADMIN_AI_LIMIT`（管理端批量整理 / AI 策展 / PDF 整理 / 官网同步，10 分钟 30 次）。  
   分桶是刻意设计：共用桶会使“对话频繁的用户无法生成解读”这类无关功能产生耦合。
-- **管理员**：要求登录且必须是管理员的端点走依赖 `require_admin`；
-  “同一端点对管理员多给一些数据”的判断统一走 `is_admin()`（见 §1）。
-  `require_admin` 检查 `user.role == "admin"`；`ALLOWED_ROLES` 还包含
+- **管理员**：要求登录且必须是管理员的端点走依赖 `require_admin`；  
+  “同一端点对管理员多给一些数据”的判断统一走 `is_admin()`（见 §1）。  
+  `require_admin` 检查 `user.role == "admin"`；`ALLOWED_ROLES` 还包含  
   `teacher`（教师是生命周期阶段之一，必须可分配）。
-- **令牌版本**：JWT 带 `ver`；`_load_user_from_token()` 校验 `User.token_version`，
-  改密/管理员重置时自增，旧 token 立即 401。普通登出只清前端，不自增。
+- **令牌版本**：JWT 带 `ver`；`_load_user_from_token()` 校验 `User.token_version`，  
+  改密/管理员重置时自增，旧 token 立即 401。普通登出只清前端，不自增。  
   存量 token 没有 `ver` 时按 0 处理。
-- **演示安全边界**：默认口令、无 TLS 仅限本机/内网；非 loopback 绑定必须
+- **演示安全边界**：默认口令、无 TLS 仅限本机/内网；非 loopback 绑定必须  
   `ALLOW_INSECURE_DEPLOYMENT=true`。API 文档由 `ENABLE_API_DOCS` 控制，默认关闭。
-- **审计与健康检查**：登录、管理员重置密码/用户增删改等写操作走 `app/utils/audit.py`；
-  不记正文、密码、token 或 query string。`/health`、`/health/live` 是轻量存活，
+- **审计与健康检查**：登录、管理员重置密码/用户增删改等写操作走 `app/utils/audit.py`；  
+  不记正文、密码、token 或 query string。`/health`、`/health/live` 是轻量存活，  
   `/health/ready` 逐项检查 DB/Chroma/嵌入与外部依赖；核心失败 503，外部失败 degraded。
-- **管理员工具**：`get_collection_insights` / `get_space_utilization` 在角色显式为非 admin 时
+- **管理员工具**：`get_collection_insights` / `get_space_utilization` 在角色显式为非 admin 时  
   返回固定提示；role 为 None（脚本/测试直接调用）保持可用。
-- **GET 不写库。** 一次全量重算属于破坏性操作，必须由显式 POST 或按钮触发。
-  需要“立刻拿到新数字”时，GET 上的 `refresh=true` 只做**不落库**的重算；
-  真正写库走 `POST /space/refresh`、`POST /insights/collection/refresh`。
-  昂贵的重算在非管理员端点上还要额外要求管理员 —— 一个查询参数不该让任意登录用户
+- **GET 不写库。** 一次全量重算属于破坏性操作，必须由显式 POST 或按钮触发。  
+  需要“立刻拿到新数字”时，GET 上的 `refresh=true` 只做**不落库**的重算；  
+  真正写库走 `POST /space/refresh`、`POST /insights/collection/refresh`。  
+  昂贵的重算在非管理员端点上还要额外要求管理员 —— 一个查询参数不该让任意登录用户  
   发起全表聚合。
-- **`kind` 之类的限定参数必须一路传到服务层。** 只在路由里过滤返回列表，
+- **`kind` 之类的限定参数必须一路传到服务层。** 只在路由里过滤返回列表，  
   服务层仍会重算并替换全部类别 —— 调用方会认为按类别刷新成功，而其他类别已被覆盖。
 
 ---
+
 
 ## 4. Agent、提示词与工具
 
@@ -305,8 +308,8 @@ cd backend && .venv/Scripts/python.exe pull_models.py
      低权限看到的菜单就不再是高权限菜单的前缀。
   2. **空段连标题一起不渲染**（`navGroups` 丢掉过滤后为空的段）——
      否则学生会在“管理”这个空标题下面找不到任何东西。
-  3. 14 个图标**两两不同**：图标重复会迫使用户依赖位置而非图标识别（`AppIcon` 是名称到
-     图形的映射表，写错的图标名不报错，只是什么都不渲染）。
+  3. 每个菜单项的图标**两两不同**（当前 15 项）：图标重复会迫使用户依赖位置而非图标识别
+     （`AppIcon` 是名称到图形的映射表，写错的图标名不报错，只是什么都不渲染）。
 - **馆藏总数只能来自 `GET /books/stats`。** 分类统计端点只统计非空分类，分类求和会漏掉
   未分类馆藏（实测少 473 册）。首页不要再自己 `reduce` 分类计数。
 - **馆藏检索是“搜索首页 → 结果层”两级**（`BookSearchView.vue`），
@@ -346,6 +349,8 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   不要为了卡片在 `search_books`/`recommend_books` 工具里逐条抓取馆藏：那会把一次检索
   变成 N 次外部请求，并拖慢整轮对话。
 - **书目卡片条目是内部详情链接。** 标题/元信息区用真实 `<a>` 指向
+|  |  |
+| --- | --- |
   `/books/detail/:id?source=opac|db&from=chat`；普通左键走 `router.push`，
   Ctrl/Cmd/中键保留新标签页。反馈按钮在链接外，不能包进链接。详情页的返回走
   `router.back()`，浏览器返回和页内“返回”都会回到原对话（Pinia 保留当前会话）。
@@ -469,6 +474,47 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 - **空间看板不再展示历史快照长说明。** `GET /space/overview` 不返回 `note`，
   页面只保留统计看板与洞察；历史快照边界继续由 `get_space_utilization` 工具和文档说明。
   不要新增 `SCOPE_NOTE` / `overview.note`，也不要把这段长文案重新塞回页面。
+
+### 馆藏布局（三维平面图）
+
+- 四层平面 + 索书号定位 —— `backend/resources/library_layout.json`、
+  `app/services/layout_service.py`、`app/routers/layout.py`、
+  `frontend/src/views/LibraryLayoutView.vue`、`components/layout-map/`。
+- **布局的唯一事实源是那个 JSON。** 数据按图书馆官网「馆藏布局」图
+  （2025-09-01）人工建模：楼层轮廓、中庭、分类区块矩形、书架区间、房间与设施。
+  改布局只改 JSON，页面与接口都从它读；`app/services/layout_service.py` 不内置任何坐标。
+- **定位是三级降级，必须如实标注。** 索书号 → 分类号（`TM`）→ 楼层与书架区间
+  （来自图例，与官方图印的一致）→ 可选精确架号（只来自线上 OPAC 的馆藏地原文）。
+  **本地 45 万册只有索书号、没有架位字段**，所以离线只能到「四楼 · T-TN 区（42–49 架）」。
+  不要按比例把区间插值成某个具体架号 —— 那是编造馆藏事实。
+- **分类号取两位优先。** `TP311.5` 必须命中 `TP` 而不是 `T`，否则会落到
+  「工业技术总论」那段书架。解析在 `layout_service.parse_class()`，前端不重复实现。
+- **区块的 `side` 是「过道侧」，不是外墙侧。** 官方图上的架号印在朝向中庭的那条边，
+  书架背靠外墙。所以左列是 `e`、右列是 `w`、下排是 `n`、上排是 `s`。
+  架号沿环形连续：北区自上而下 → 西区自左向右 → 南区自下而上 → 东区自右向左，
+  右列与上排因此要反向摆（`floorGeometry.isReversed`）。
+- **几何有两道守卫，改 JSON 后都要跑。**
+  `backend/tests/test_layout.py` 管「区块越界 / 同层重叠 / 书架区间重叠 / 图例项无区块」；
+  `frontend/scripts/verify_layout_geometry.mjs`（已接入 `npm run verify`）管
+  「排架朝向中庭 + 架号环形连续」。后者是必要的：`side` 写成外墙侧或架号画反
+  都不会报错，只会让「45 架」落在排架的另一头 —— 图看着正常，位置是错的。
+- 三维场景用 three.js（正交相机 + 轴测），按需加载；`LayoutScene.vue` 只负责画与交互，
+  坐标换算全在 `floorGeometry.js`（纯函数）。标签是 HTML 覆盖层，不是贴图。
+- **四层几何一次建好，切楼层只改 `group.visible`**（重建会清掉用户转过的相机姿态）。
+  改成显隐后，标签投影、Raycaster 拾取目标、`fitFrustum` 包围盒三处都要按可见层过滤，
+  否则会选到隐藏层、或让四层房间号浮在同一块画布上。
+- **`fitFrustum` 平移相机时必须同步平移 `controls.target`。** 只挪相机，OrbitControls
+  下一帧会把视线指回旧 target，视角被悄悄转走；反复切楼层模型越漂越小，且不报错。
+- **悬停高亮用独立光罩 Mesh，不改材质**（定位高亮与呼吸动画都在写 `emissive`）。
+  分区标签副行用 `block.shelves` 的本段架号，不是图例全区间 —— 二楼 F 被切成
+  43-45 / 46-60 / 61-71 三段，写全区间会让每块都标「43-71」。
+- **整馆视角必须轴测**：俯视下层高不产生位移，四层会压成一张平面图，进入整馆自动切回。
+- **配色以官网色相为准、饱和度按主题调和**：F 经济是蓝、5F 过报是浅蓝（曾误写成
+  橙红 / 砖红，色相反了却不会报错）。坐标描述是「x 向右、y 向下，原点在图幅左上角；
+  -Z=东区、+Z=西区、-X=北区、+X=南区」—— 官方图的是馆内方位标签，不是地理方位。
+  方位只由贴在楼板外沿的四色徽标标注（东 / 西 / 北 / 南），它们贴世界坐标随模型
+  旋转；**不要再加画布角落的固定罗盘或悬浮图例**，会挡住模型也显得重复。
+  整馆视角收起四方徽标。标签统一细字重（500 及以下）、淡副信息，不要粗体胶囊堆砌。
 - **峰值的判定必须相对于最忙的那个时段，不能用全天固定百分比。**
   回归背景：早期实现使用“单小时占全天 ≥12%”的绝对阈值，实测最高峰仅占 11.7%，
   **没有任何小时达标，整条高峰洞察被静默丢弃**；页面仍显示正常，
@@ -508,6 +554,8 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   挡不住“引用真实文字但理解错了”。
 - **依据不通过的字段要降级为草稿，但不清空值。** 清空会丢掉可能正确的信息。
 - **原文永不丢弃。** 首次整理时把当前 `content` 存进 `content_raw`，此后只覆盖 `content`。
+|  |  |
+| --- | --- |
 - **正则交替必须长选项在前。** `主\s*办|主办单位` 会让“主办单位：历史学院”
   被“主办”先匹配掉。
 - **公众号 Provider 默认 `none` 而不是 `api`。** 没有凭据时选 `api` 只会得到一条
@@ -588,6 +636,7 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   面板文案必须如实说明。
 - **运行记录表格使用固定列宽。** 任务、触发、状态不换行；结果列单行省略，错误最多两行；
   不要把六列交回 `table-layout: auto` —— 任务名和状态会被挤成多行，整张表不可读。
+
 
 ### 特藏数字人文
 
@@ -735,7 +784,7 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   批量归档/恢复/删除复用现有单条端点，按 8 条分块执行并统计成功/失败；
   确认统一走 `ConfirmDialog`，不要在视图里新增表单页或 `window.confirm`。
   **特藏弹窗必须传 `panel-class="dh-modal"`**：Teleport 到 body 后页面级
-  `.special-view` 样式覆盖不到，不传就会退回通用白底蓝主色，与暖纸主题割裂。
+  `.special-view` 样式覆盖不到，不传就会退回通用暖纸主题，与特藏的赭红强调色割裂。
 - **归档条目保留行与三元组，但所有公开读取路径都要按 `status` 过滤**：
   结构化检索、语义检索、`GET /graph`、图谱统计、`GET /{id}`、`/{id}/triples`、
   `/{id}/profile`、策展候选。语义检索的向量仍在 Chroma 里（回滚要完整），
@@ -1043,6 +1092,7 @@ cd backend
   （标题、专题、发布日期、外链），后者是带开始/结束时间的结构化活动；
   两张表不要互相转换，也不要用文章发布日期补 `Activity.start_at`。
 
+
 ### 7.2 模型与下载
 
 - **`chromadb` 与 `langchain_ollama` 必须惰性导入。** `app/database/chroma.py` 与
@@ -1192,8 +1242,9 @@ cd backend
   `router.scrollBehavior` 对同路径改查询返回 `false`（`utils/navigation.js::isQueryOnlyChange`）；
   翻页、切展区、换检索条件等页面级动作由页面显式 `window.scrollTo`。
   回归表现：点击知识图谱节点后整页跳到页首。
-- **内容页页头共用 20/13 的字号与间距规范。** 主标题 20px、继承 1.6 行高、下间距 4px；
-  副标题 13px、`--color-text-muted`、1.7 行高、`max-width: 62ch`；eyebrow 12px/600。
+- **内容页页头共用 26/13 的字号与间距规范。** 主标题 26px（`--text-display-md`）、
+  字重 400、1.25 行高、下间距 8px；副标题 13px、`--color-text-muted`、1.7 行高、
+  `max-width: 62ch`；eyebrow 11px/600、拉开字距、`--color-text-muted`。
   自定义页头（如 `.reading-head`、`.activity-head`）只能追加布局，不要局部改字号、行高或颜色；
   移动端 `.head-copy` 占满整行，操作区 `.head-actions` 单独换行并铺满。
 - **对话页头在窄屏必须给馆员胶囊留出真实位置。** 390px 下阶段胶囊会把“新对话”挤出可视区，
@@ -1210,6 +1261,31 @@ cd backend
   **构建和 lint 都抓不到未定义的变量** —— 它只是静默解析为空值。若同时给了硬编码兜底，
   症状会变成暗色主题下这块面板恒为亮色（兜底是浅色），比彻底无色更难发现。
   新增样式后必须把 `var(--x)` 逐个对照 `style.css` 验证，且不写兜底。
+- **视觉语言的唯一规范是 `style.css` 的令牌层。**
+  全局主题是 slate 灰底 + 亮蓝主色；数字人文模块（特藏/展览/学人）使用 `--dh-*`
+  独立暖纸子主题（`--dh-paper` / `--dh-surface` / `--dh-ink` / `--dh-accent`），
+  **不跟随全局 `--color-*`**，否则暖色会被 slate 主题同化。
+  四条不可自行发挥的约定：全局页面底用 `--color-bg`，白只给浮起的卡片；DH 页面底用
+  `--dh-paper`，卡片用 `--dh-surface`；橙色（`--color-primary` / `-strong` / `-text`）
+  只给主行动点与品牌标记，导航激活态、页签、会话选中一律用墨色 + 发丝线；display 级字号
+  （`--text-display-*`）字重恒为 400，靠字号与留白立层级；深度只靠 1px 发丝线，
+  `--shadow-sm/md/lg` 已置为 `none`，只有模态与浮层用 `--shadow-overlay`。
+  **新增内嵌块（表头、拖放区、代码片）用 `--color-inset`** —— 纸底色画在白卡上看不见，
+  `--color-bg-subtle` 画在白卡上又几乎看不出来。
+- **字体走 npm 自托管，不走 CDN。** `@fontsource-variable/inter` 与
+  `@fontsource-variable/jetbrains-mono` 在 `main.js` 引入，构建时打进 `dist`；
+  图书馆内网与离线部署下 CDN 会静默失败，整套字重与字距设计随之失效。
+  字体族只用 `--font-sans` / `--font-mono` / `--font-serif` 三个令牌，
+  不要写 `'Noto Serif SC', 'Songti SC'…` 这类字面值。
+- **图表色板只在 `utils/chartTheme.js` 定义。** ECharts 与 G6 读不了 CSS 变量，
+  色板必须落成字面值；各图各写一份必然漂移。新增图表从 `CHART_COLORS` 取色，
+  不要再用蓝紫 slate。
+- **主题只有 `<html data-theme>` 一个事实源。** 暗色令牌挂在 `:root[data-theme='dark']`，
+  不写 `@media (prefers-color-scheme)` —— 手动选择必须能压过系统设置，媒体查询做不到。
+  三档（跟随系统 / 浅色 / 深色）在 `composables/useThemeMode.js` 解析后写入属性，
+  `index.html` 的内联脚本在首帧前先写一次（否则会闪一帧亮色），**两处的存储键与
+  默认逻辑必须一致**。需要跟着主题重绘的非 CSS 渲染（ECharts / G6）监听 `themechange`
+  事件，不要再自己读 `prefers-color-scheme`；新增这类组件时同理。
 - **`AppIcon.vue` 是名称到图形的映射表，图标名不存在就什么都不渲染。** 新增图标就是
   在 `ICON_BODIES` 表里加一条；开发模式下对未知图标名会打 `console.warn`
   （生产仍不渲染兜底图标）。
@@ -1219,6 +1295,8 @@ cd backend
   活动中心曾因 `SOURCE_LABEL`、`dayOf`、`fmt` 三个绑定缺失而整页停在“加载中”。
 - **本地消息要带稳定 key。** 服务端消息有 `id`，流式产生的消息没有 ——
   `v-for :key` 用下标时，插入或删除会让“展开来源”这类组件状态挂到另一条消息上。
+|  |  |  |  |  |
+| --- | --- | --- | --- | --- |
   store 在推送时给每条本地消息一个 `clientId`，列表按 `msg.id || msg.clientId || idx` 取键。
 - **公共 CSS 类只定义一次。** `.btn`、`.panel`、`.muted`、`.small`、模态框外壳
   都曾被多个视图复制并各自微调，结果是同一个 `class="btn"` 在不同页面上
@@ -1420,6 +1498,8 @@ cd backend
   规范化时整段不动，包括其中的 Markdown 与双反引号。同文件的模块 docstring
   与 `#` 注释照常处理。
 
+|  |  |
+| --- | --- |
 1. 禁止 `**粗体**`、`#` 级标题、`|` 管道表格、`---` 分隔条、`[文本](链接)`。
    出处写成纯文本（如“见 `DEPLOY.md` 的故障排查一节”）。
 2. 代码引用一律用**单反引号**：`run_analysis`、`chat_messages.tool_steps`。

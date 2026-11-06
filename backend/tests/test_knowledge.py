@@ -110,3 +110,64 @@ def test_stats_returns_consistent_totals(client, admin):
     assert {"total", "indexed", "unindexed", "categories"} <= data.keys()
     assert data["indexed"] + data["unindexed"] == data["total"]
     assert data["categories"] >= 0
+
+
+async def test_recover_stale_processing_pdf_entries():
+    """重启后遗留的 processing 行必须变成 failed，并带上可读原因。"""
+    from sqlalchemy import delete
+
+    from app.database.models import KnowledgeEntry
+    from app.database.session import async_session
+    from app.routers.knowledge import recover_stale_pdf_entries
+
+    async with async_session() as session:
+        entry = KnowledgeEntry(
+            title="僵尸 PDF 测试",
+            content="",
+            category="通用资料",
+            source="PDF 文档导入",
+            status="processing",
+        )
+        session.add(entry)
+        await session.commit()
+        entry_id = entry.id
+
+    try:
+        recovered = await recover_stale_pdf_entries()
+        assert recovered >= 1
+        async with async_session() as session:
+            row = await session.get(KnowledgeEntry, entry_id)
+            assert row.status == "failed"
+            assert row.content
+    finally:
+        async with async_session() as session:
+            await session.execute(delete(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
+            await session.commit()
+
+
+def test_pdf_page_limit_is_rejected_before_processing(client, admin, monkeypatch):
+    """超过页数上限的上传必须在创建占位行之前返回 413，且不留下文件。"""
+    from pathlib import Path
+
+    from app import config
+    from app.routers import knowledge as knowledge_router
+    from app.services.attachment_service import MAX_PDF_PAGES
+
+    monkeypatch.setattr(
+        knowledge_router.DocumentService,
+        "pdf_page_count",
+        staticmethod(lambda path: MAX_PDF_PAGES + 1),
+    )
+    upload_dir = Path(config.UPLOAD_DIR)
+    before = set(upload_dir.iterdir()) if upload_dir.exists() else set()
+
+    response = client.post(
+        "/api/v1/knowledge/upload-pdf",
+        files={"file": ("big.pdf", b"%PDF-1.4\nfake", "application/pdf")},
+        data={"refine": "false"},
+        headers=admin,
+    )
+
+    assert response.status_code == 413
+    after = set(upload_dir.iterdir()) if upload_dir.exists() else set()
+    assert after == before

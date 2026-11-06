@@ -25,6 +25,7 @@ from app.services.catalog_service import (
 )
 from app.tools.common import is_online_mode
 from app.utils import rate_limit
+from app.utils.auth import get_optional_user
 
 
 logger = logging.getLogger(__name__)
@@ -89,9 +90,11 @@ async def _search_catalog_response(
     sort: str,
     order: str,
     category: str,
+    current_user,
 ):
     _ensure_online()
-    rate_limit.check(request, None, limit=rate_limit.READ_LIMIT, scope="catalog_read")
+    # 登录用户按账号限流；游客仍按 IP，避免校园 NAT 下所有读者共享一个桶。
+    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read")
     keyword = (q or "").strip()
     if not keyword:
         raise HTTPException(status_code=400, detail="请输入检索词")
@@ -119,6 +122,7 @@ async def browse_catalog(
     sort: str = Query(default="relevance"),
     order: str = Query(default="desc"),
     category: str = Query(default=""),
+    current_user=Depends(get_optional_user),
 ):
     """在线 OPAC 集合查询（REST 风格）；`/search` 是历史兼容别名。"""
     return await _search_catalog_response(
@@ -130,6 +134,7 @@ async def browse_catalog(
         sort=sort,
         order=order,
         category=category,
+        current_user=current_user,
     )
 
 
@@ -143,6 +148,7 @@ async def search_catalog(
     sort: str = Query(default="relevance"),
     order: str = Query(default="desc"),
     category: str = Query(default=""),
+    current_user=Depends(get_optional_user),
 ):
     """在线 OPAC 检索的兼容别名；新调用方请使用 `GET /api/v1/catalog`。"""
     return await _search_catalog_response(
@@ -154,13 +160,18 @@ async def search_catalog(
         sort=sort,
         order=order,
         category=category,
+        current_user=current_user,
     )
 
 
 @router.get("/books/{marc_no}", response_model=CatalogBook)
-async def get_catalog_book(request: Request, marc_no: str):
+async def get_catalog_book(
+    request: Request,
+    marc_no: str,
+    current_user=Depends(get_optional_user),
+):
     _ensure_online()
-    rate_limit.check(request, None, limit=rate_limit.READ_LIMIT, scope="catalog_read")
+    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read")
     key = (marc_no or "").strip()
     if not key:
         raise HTTPException(status_code=400, detail="请提供书目记录号")
@@ -174,9 +185,13 @@ async def get_catalog_book(request: Request, marc_no: str):
 
 
 @router.get("/books/{marc_no}/holdings", response_model=list[CatalogHolding])
-async def get_catalog_holdings(request: Request, marc_no: str):
+async def get_catalog_holdings(
+    request: Request,
+    marc_no: str,
+    current_user=Depends(get_optional_user),
+):
     _ensure_online()
-    rate_limit.check(request, None, limit=rate_limit.READ_LIMIT, scope="catalog_read")
+    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read")
     key = (marc_no or "").strip()
     if not key:
         raise HTTPException(status_code=400, detail="请提供书目记录号")

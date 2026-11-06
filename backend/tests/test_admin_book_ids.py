@@ -191,3 +191,93 @@ class TestSeedBookIdentifiers:
         assert books[1].call_no == "I242.4/2", "红楼梦应是章回小说 I242.4，不是散文 I267"
         assert books[2].call_no.startswith("Z429"), "未知书名退回综合类而不是崩溃"
         assert len({b.marc_no for b in books}) == 3, "marc_no 必须唯一"
+
+
+def test_duplicate_marc_no_returns_409(client, admin_headers):
+    """唯一约束冲突必须是 409，不能落成 500。"""
+    first = client.post(
+        "/api/v1/admin/books",
+        json={"title": "编号占用书", "status": "available", "marc_no": "TESTMARC9091"},
+        headers=admin_headers,
+    )
+    assert first.status_code == 201, first.text
+    first_id = first.json()["id"]
+    try:
+        duplicate = client.post(
+            "/api/v1/admin/books",
+            json={"title": "编号冲突书", "status": "available", "marc_no": "TESTMARC9091"},
+            headers=admin_headers,
+        )
+        assert duplicate.status_code == 409, duplicate.text
+    finally:
+        client.delete(f"/api/v1/admin/books/{first_id}", headers=admin_headers)
+
+
+def test_unknown_location_returns_422(client, admin_headers):
+    """外键失败要转成 422，而不是 500。"""
+    response = client.post(
+        "/api/v1/admin/books",
+        json={"title": "非法位置书", "status": "available", "location_id": 999999},
+        headers=admin_headers,
+    )
+    assert response.status_code == 422, response.text
+    created_id = response.json().get("id") if response.status_code == 201 else None
+    if created_id:
+        client.delete(f"/api/v1/admin/books/{created_id}", headers=admin_headers)
+
+
+def test_return_keeps_book_borrowed_while_an_overdue_record_exists(client, admin_headers):
+    """还书时 still_out 必须同时统计 borrowed 与 overdue。"""
+    import asyncio
+    import sys
+    from datetime import date
+
+    from sqlalchemy import delete, select
+
+    from app.database.models import Book, BorrowingRecord, User
+    from app.database.session import async_session
+
+    created = client.post(
+        "/api/v1/admin/books",
+        json={"title": "还书状态测试书", "status": "borrowed", "author": "测试"},
+        headers=admin_headers,
+    )
+    assert created.status_code == 201, created.text
+    book_id = created.json()["id"]
+
+    def _run(coro):
+        kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+        return asyncio.run(coro, **kwargs)
+
+    async def _insert() -> tuple[int, int]:
+        async with async_session() as session:
+            user_id = (await session.execute(select(User.id).where(User.username == "student1"))).scalar_one()
+            borrowed = BorrowingRecord(
+                user_id=user_id,
+                book_id=book_id,
+                due_date=date.today(),
+                status="borrowed",
+            )
+            overdue = BorrowingRecord(
+                user_id=user_id,
+                book_id=book_id,
+                due_date=date.today(),
+                status="overdue",
+            )
+            session.add_all([borrowed, overdue])
+            await session.commit()
+            return borrowed.id, overdue.id
+
+    async def _cleanup() -> None:
+        async with async_session() as session:
+            await session.execute(delete(BorrowingRecord).where(BorrowingRecord.book_id == book_id))
+            await session.execute(delete(Book).where(Book.id == book_id))
+            await session.commit()
+
+    borrowed_id, _overdue_id = _run(_insert())
+    try:
+        response = client.post(f"/api/v1/admin/borrowing/{borrowed_id}/return", headers=admin_headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["book_status"] == "borrowed"
+    finally:
+        _run(_cleanup())

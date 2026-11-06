@@ -473,7 +473,9 @@ onMounted(() => {
 
 .memory-head h1 {
   margin: 0 0 var(--space-1);
-  font-size: var(--text-xl);
+  font-size: var(--text-display-md);
+  font-weight: var(--weight-regular);
+  line-height: 1.25;
 }
 
 .rebuild-btn {
@@ -547,7 +549,7 @@ onMounted(() => {
 
 .stat-value {
   font-size: var(--text-xl);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 
@@ -635,7 +637,7 @@ onMounted(() => {
   background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 /* 偏好标签 */
@@ -668,7 +670,7 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .tag-weight {
@@ -820,7 +822,7 @@ onMounted(() => {
   background: var(--color-surface);
   color: var(--color-primary-text);
   font-size: var(--text-base);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .identity-copy {
@@ -873,7 +875,7 @@ onMounted(() => {
 .visibility-label {
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .visibility-check {

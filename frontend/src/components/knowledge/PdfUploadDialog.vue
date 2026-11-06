@@ -180,7 +180,7 @@ function onDrop(e) {
       <button class="btn btn-secondary" :disabled="uploading" @click="emit('close')">取消</button>
       <button class="btn btn-primary upload-btn" :disabled="!file || uploading" @click="handleUpload">
         <AppIcon v-if="uploading" name="loader" :size="16" />
-        {{ uploading ? '处理中...' : '开始上传' }}
+        {{ uploading ? '处理中…' : '开始上传' }}
       </button>
     </template>
   </ModalShell>
@@ -215,7 +215,7 @@ function onDrop(e) {
   text-align: center;
   cursor: pointer;
   transition: all 0.2s ease;
-  background: var(--color-bg);
+  background: var(--color-inset);
   margin-bottom: var(--space-4);
 }
 
@@ -256,7 +256,7 @@ function onDrop(e) {
 
 .drop-link {
   color: var(--color-primary-text);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 /* 已选文件卡片 */
@@ -280,7 +280,7 @@ function onDrop(e) {
 .file-card-name {
   display: block;
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -317,7 +317,7 @@ function onDrop(e) {
 
 .option-label {
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--color-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -349,7 +349,7 @@ function onDrop(e) {
 .toggle-track {
   width: 36px;
   height: 20px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--color-border);
   position: relative;
   transition: background 0.2s;
@@ -385,7 +385,7 @@ function onDrop(e) {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   padding: var(--space-3);
-  background: var(--color-bg);
+  background: var(--color-inset);
   margin-bottom: var(--space-4);
 }
 
@@ -433,7 +433,7 @@ function onDrop(e) {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  background: var(--color-bg);
+  background: var(--color-inset);
   border-radius: var(--radius-md);
   font-size: var(--text-xs);
   color: var(--color-text-muted);

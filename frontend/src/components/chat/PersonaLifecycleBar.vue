@@ -209,7 +209,7 @@ onMounted(async () => {
   gap: var(--space-1);
   padding: 3px var(--space-3);
   border: 1px solid var(--color-border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--color-surface);
   color: var(--color-text);
   cursor: pointer;
@@ -227,7 +227,7 @@ onMounted(async () => {
 }
 
 .caret {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   opacity: 0.6;
 }
 
@@ -244,7 +244,7 @@ onMounted(async () => {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 12%);
+  box-shadow: var(--shadow-overlay);
 }
 
 .menu-title {

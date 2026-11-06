@@ -314,6 +314,21 @@ function detailLabel(item) {
   return detailHref(item) ? `查看《${item.title}》的书目详情` : undefined
 }
 
+/**
+ * 馆藏位置卡片点「查看平面图」跳到布局页。
+ *
+ * 这个卡片整块是一个 `<a>`（外层指向书目详情），所以这里必须
+ * preventDefault + stopPropagation：否则会同时触发外层的跳转。
+ */
+function onMapClick(event, item) {
+  const callNo = (item.call_no || '').trim()
+  if (!callNo) return
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  router.push({ name: 'layout', query: { call_no: callNo } })
+}
+
 function onBookClick(event, item) {
   const href = detailHref(item)
   if (!href) return
@@ -445,7 +460,12 @@ async function submitFeedback(card, item, interested) {
                 </p>
               </template>
 
-              <div v-if="card.mode === 'location'" class="book-holdings">
+              <div
+                v-if="card.mode === 'location'"
+                class="book-holdings"
+                :class="{ 'book-holdings--map': item.call_no }"
+                @click="onMapClick($event, item)"
+              >
                 <template v-if="item.holdings && item.holdings.length">
                   <div
                     v-for="(holding, holdingIndex) in item.holdings"
@@ -467,6 +487,10 @@ async function submitFeedback(card, item, interested) {
                   <span class="holding-place">{{ item.location || '暂无复本记录' }}</span>
                   <span v-if="item.call_no" class="holding-call">索书号 {{ item.call_no }}</span>
                 </div>
+                <span v-if="item.call_no" class="holding-map-hint">
+                  <AppIcon name="layers" :size="12" />
+                  查看平面图
+                </span>
               </div>
             </a>
 
@@ -559,7 +583,7 @@ async function submitFeedback(card, item, interested) {
   gap: 6px;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .book-group-label {
@@ -568,14 +592,14 @@ async function submitFeedback(card, item, interested) {
 
 .book-group-count {
   margin-left: auto;
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   opacity: 0.75;
 }
 
 .book-group-hint {
   margin: 2px 0 0;
   color: var(--color-text-muted);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   line-height: 1.4;
 }
 
@@ -643,8 +667,8 @@ async function submitFeedback(card, item, interested) {
 .book-drag-hint {
   margin-left: 6px;
   color: var(--color-text-muted);
-  font-size: 10px;
-  font-weight: 500;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
   opacity: 0.8;
 }
@@ -735,7 +759,7 @@ async function submitFeedback(card, item, interested) {
   overflow: hidden;
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1.5;
   transition: color var(--transition-fast);
   -webkit-box-orient: vertical;
@@ -797,8 +821,8 @@ async function submitFeedback(card, item, interested) {
 .book-field-label {
   flex: 0 0 3em;
   color: var(--color-text-muted);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
 }
 
 .book-holdings {
@@ -806,6 +830,26 @@ async function submitFeedback(card, item, interested) {
   flex-direction: column;
   gap: 4px;
   margin-top: 2px;
+}
+
+/* 可点进平面图的馆藏区：整块是可点的，给一个手型与悬停底色作为提示。 */
+.book-holdings--map {
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: background var(--transition-fast);
+}
+
+.book-holdings--map:hover {
+  background: var(--color-primary-light);
+}
+
+.holding-map-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  color: var(--color-primary-text);
+  font-size: var(--text-xs);
 }
 
 .holding-row {
@@ -819,7 +863,7 @@ async function submitFeedback(card, item, interested) {
 }
 
 .holding-place {
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 .holding-call,
@@ -830,7 +874,7 @@ async function submitFeedback(card, item, interested) {
 .holding-more {
   margin: 0;
   color: var(--color-text-muted);
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 /* 索书号与反馈共用卡片底部一行，空间不足时才让反馈换到下一行。 */
@@ -855,7 +899,7 @@ async function submitFeedback(card, item, interested) {
   min-height: 24px;
   overflow: hidden;
   color: inherit;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   line-height: 1.2;
   text-decoration: none;
   white-space: nowrap;
@@ -872,7 +916,7 @@ async function submitFeedback(card, item, interested) {
   overflow: hidden;
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.01em;
   text-overflow: ellipsis;
 }
@@ -881,7 +925,7 @@ async function submitFeedback(card, item, interested) {
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-muted);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   text-overflow: ellipsis;
 }
 

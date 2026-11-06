@@ -38,7 +38,7 @@ cp .env.example .env        # 编辑并至少填写 DEEPSEEK_API_KEY
 .venv/Scripts/python.exe run.py          # http://127.0.0.1:8000
 ```
 
-Swagger UI：<http://127.0.0.1:8000/docs>
+Swagger UI：默认关闭；在 `.env` 设 `ENABLE_API_DOCS=true` 并重启后访问 <http://127.0.0.1:8000/docs>。
 
 > **必须用 `.venv/Scripts/python.exe`，不要用 `py` 或裸 `python`。**
 > `.venv/pyvenv.cfg` 是 `include-system-site-packages = false`，用系统解释器会直接
@@ -69,25 +69,26 @@ backend/
 ├── .env.example                 # 环境变量示范
 ├── tests/                       # 离线测试（模块数由 check_docs 统计）
 └── app/
-    ├── main.py                  # FastAPI app + lifespan + 20 个 router 注册
+    ├── main.py                  # FastAPI app + lifespan + 21 个 router 注册
     ├── config.py                # 全部配置常量（加载 backend/.env）
     ├── database/
     │   ├── models.py            # 35 个 SQLAlchemy ORM 模型（35 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
-    ├── routers/                 # 20 个模块，137 个端点
-    │   ├── health.py            # 1
+    ├── routers/                 # 21 个模块，140 个端点
+    │   ├── health.py            # 3
     │   ├── auth.py              # 1
     │   ├── chat.py              # 7（会话 CRUD + SSE 消息流）
-    │   ├── books.py             # 5
-    │   ├── catalog.py           # 5（在线 OPAC 检索 / 详情 / 馆藏）
+    │   ├── books.py             # 6（集合查询 + 检索兼容别名）
+    │   ├── catalog.py           # 6（在线 OPAC 检索 / 详情 / 馆藏）
     │   ├── borrowing.py         # 1
-    │   ├── regulations.py       # 7
+    │   ├── regulations.py       # 8（集合查询 + 检索兼容别名）
     │   ├── knowledge.py         # 11（CRUD + PDF/微信导入 + 索引）
-    │   ├── memory.py            # 5（画像/反馈/推荐记录/重置/按借阅重建）
+    │   ├── memory.py            # 6（画像/反馈/推荐记录/重置/按借阅重建）
     │   ├── persona.py           # 2（虚拟馆员人格 + 我的阶段）
     │   ├── community.py         # 5（兴趣图谱 + 学习社群）
     │   ├── space.py             # 8（空间使用分析）
+    │   ├── layout.py            # 3（馆藏布局：楼层几何 / 索书号定位 / 分类册数）
     │   ├── analysis.py          # 4（AI 解读：空间解读 + 个人画像）
     │   ├── special_collection.py# 26（特藏 CRUD/检索 + 知识图谱 + 虚拟策展）
     │   ├── insights.py          # 5（馆藏分析）
@@ -95,8 +96,8 @@ backend/
     │   ├── latest_news.py       # 5（最新消息：官网三栏目同步 + AI 审核）
     │   ├── reading.py           # 1（官网阅读活动档案）
     │   ├── sync_admin.py        # 3（同步管理：配置 / 仪表盘 / 触发）
-    │   └── admin.py             # 17（统计 + 图书/用户/借阅/索引管理）
-    ├── services/                # 34 个服务
+    │   └── admin.py             # 19（统计 + 图书/用户/借阅/索引/任务管理）
+    ├── services/                # 35 个服务
     │   ├── llm_factory.py       # 按 LLM_PROVIDER 构建对话模型 + LLMService 单例
     │   ├── agent_service.py     # AgentService：按人格编译 agent 图 + 流式事件 + 读者画像
     │   ├── embedding_service.py # OllamaEmbeddings 单例
@@ -119,6 +120,7 @@ backend/
     │   ├── analysis_service.py     # AI 解读层（事实确定、AI 只写解读 + 缓存 + 回填校验）
     │   ├── reader_profile_service.py  # 个人阅读画像的事实构建（仅本人数据）
     │   ├── space_service.py       # 空间维度：座位/研讨室/门禁解析 + 分布级分析
+    │   ├── layout_service.py      # 馆藏布局：索书号 → 楼层/分类区/书架区间（读 resources/library_layout.json）
     │   ├── lib_data_service.py  # 开放数据：学者库解析 + 确定性三元组生成
     │   ├── lib_book_service.py  # 开放数据：馆藏目录导入 + 借阅需求洞察
     │   └── search/              # 联网搜索 Provider + DeepSeek Fetch
@@ -162,7 +164,7 @@ backend/
     │   ├── space_usage.py       # get_space_utilization
     │   ├── activity.py          # list_activities / get_activity_detail
     │   └── latest_news.py       # search_latest_news / get_latest_news_detail
-    ├── schemas/                 # 20 个 Pydantic v2 模块
+    ├── schemas/                 # 21 个 Pydantic v2 模块
     ├── lib_data.py              # lib-data/ 目录布局的唯一来源
     ├── cli/support.py           # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
     └── utils/
@@ -233,7 +235,7 @@ backend/
 
 ## API 端点
 
-共 **137 个端点，分布在 20 个 router** 中。接口风格、分页与异步任务约定见根目录
+共 **140 个端点，分布在 21 个 router** 中。接口风格、分页与异步任务约定见根目录
 [`API_STYLE.md`](../API_STYLE.md)。
 
 ### Health（3）
@@ -430,6 +432,16 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | GET  | `/api/v1/space/thresholds`  | 是   | —     | 判定阈值，便于复核                          |
 
 > 返回体**只含聚合值**：`/seats` 与 `/gate` 的响应里不会出现任何 `student_id` / `reader_id`。
+
+### Layout（3）
+
+| 方法 | 路径                     | 认证 | Admin | 说明                                    |
+| ---- | ------------------------ | ---- | ----- | --------------------------------------- |
+| GET  | `/api/v1/layout/floors`  | 否   | —     | 四层平面几何 + 分类图例（官网公开信息） |
+| GET  | `/api/v1/layout/locate`  | 否   | —     | 索书号 → 楼层 / 分类区 / 书架区间        |
+| GET  | `/api/v1/layout/stats`   | 否   | —     | 各分类区段在馆册数（首次计算后缓存）    |
+
+> 布局数据来自 `resources/library_layout.json`，三个端点均公开。
 
 ### Activities（10）
 
@@ -825,7 +837,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 .venv/Scripts/python.exe scripts/import_lib_data.py --dataset all
 ```
 
-**已导入规模**：10,417 位学人 + 约 40 万条关系、453,233 册馆藏目录、6 条馆藏洞察；`library.db` ≈ 395 MB。
+**已导入规模**：10,417 位学人 + 约 40 万条关系、453,255 册馆藏目录、18 条馆藏洞察（purchase 10 / idle 1 / duplicate 1 / category_gap 5 / borrowed_hot 1）；`library.db` ≈ 612.8 MiB（约 613 MB，642,592,768 字节）。
 关系条数会随重跑变化：导入对每个学者是**替换**三元组而非累加，所以重跑后总数可能小幅不同。
 
 ### 红树学人档案清理
@@ -948,7 +960,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1115 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 1188 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```
@@ -960,7 +972,7 @@ cd backend
 开发工具在 `requirements-dev.txt`（`ruff`、`pytest`、`pytest-asyncio`）；格式化统一用 `ruff format`。
 
 端到端验收：数据侧跑 `scripts/verify_demo_seed.py`（填充 / 幂等 / 重置全循环），
-接口侧起服务后看 `/docs`。
+接口侧起服务后看 `/docs`（需先设 `ENABLE_API_DOCS=true` 并重启）。
 
 ## 注意事项
 

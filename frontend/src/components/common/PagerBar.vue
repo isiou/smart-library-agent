@@ -91,7 +91,7 @@ function goJump() {
   width: 64px;
   padding: 3px 6px;
   border: 1px solid var(--color-border-input);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--text-sm);

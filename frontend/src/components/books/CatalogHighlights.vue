@@ -251,7 +251,7 @@ function itemCtaIcon(item) {
 .highlights-head h2 {
   margin: 0;
   font-size: var(--text-xl);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .highlights-sub {
@@ -377,11 +377,10 @@ function itemCtaIcon(item) {
 }
 
 .highlight-tab.is-active {
-  border-color: var(--color-primary-text);
+  border-color: var(--color-primary);
   background: var(--color-primary-light);
   color: var(--color-primary-text);
-  font-weight: 600;
-  box-shadow: 0 4px 12px var(--color-primary-ring);
+  font-weight: var(--weight-semibold);
 }
 
 .highlight-tab:focus-visible {
@@ -424,9 +423,7 @@ function itemCtaIcon(item) {
 
 .highlight-card:hover,
 .highlight-card:focus-visible {
-  transform: translateY(-2px);
-  border-color: var(--color-primary-text);
-  box-shadow: var(--shadow-md);
+  border-color: var(--color-text-muted);
 }
 
 .highlight-card:focus-visible {
@@ -486,7 +483,7 @@ function itemCtaIcon(item) {
 .highlight-rank.is-top {
   background: var(--color-primary-light);
   color: var(--color-primary-text);
-  font-weight: 700;
+  font-weight: var(--weight-semibold);
 }
 
 .highlight-kind {
@@ -508,7 +505,7 @@ function itemCtaIcon(item) {
   margin: 0;
   color: var(--color-text);
   font-size: var(--text-base);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   line-height: 1.4;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -538,7 +535,7 @@ function itemCtaIcon(item) {
   margin: 0;
   color: var(--color-primary-text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
 
@@ -549,7 +546,7 @@ function itemCtaIcon(item) {
   gap: 4px;
   color: var(--color-primary-text);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   white-space: nowrap;
 }
 

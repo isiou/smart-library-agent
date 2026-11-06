@@ -396,7 +396,7 @@ def _public_source_url(value) -> str | None:
 
 
 async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> ExhibitionOut:
-    stops = (
+    rows = (
         await session.execute(
             select(ExhibitionStop, SpecialCollectionItem)
             .outerjoin(
@@ -407,6 +407,30 @@ async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> Exhibiti
             .order_by(ExhibitionStop.order_index)
         )
     ).all()
+    stops = []
+    for stop, item in rows:
+        # 归档条目的详情不再对外（保留 item_id 供前端识别展项）；
+        # 展项自己的标题与说明属于策展语料，仍然展示。
+        visible = item if item is not None and item.status != scs.ARCHIVED_STATUS else None
+        stops.append(
+            {
+                "order": stop.order_index,
+                "section_index": stop.section_index or 0,
+                "item_id": stop.item_id,
+                "title": stop.title,
+                "caption": stop.caption,
+                "item_title": visible.title if visible else None,
+                "collection_type": visible.collection_type if visible else None,
+                "collection_type_label": scs.COLLECTION_TYPES.get(
+                    visible.collection_type if visible else "", ""
+                ),
+                "is_scholar": scs.is_scholar_source(visible.source_url) if visible else False,
+                "creator": visible.creator if visible else None,
+                "era": visible.era if visible else None,
+                "description": visible.description if visible else None,
+                "source_url": _public_source_url(visible.source_url) if visible else None,
+            }
+        )
     return ExhibitionOut(
         id=row.id,
         title=row.title,
@@ -423,24 +447,7 @@ async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> Exhibiti
         sources=row.sources or [],
         status=row.status or "published",
         provider=row.provider,
-        stops=[
-            {
-                "order": stop.order_index,
-                "section_index": stop.section_index or 0,
-                "item_id": stop.item_id,
-                "title": stop.title,
-                "caption": stop.caption,
-                "item_title": item.title if item else None,
-                "collection_type": item.collection_type if item else None,
-                "collection_type_label": scs.COLLECTION_TYPES.get(item.collection_type if item else "", ""),
-                "is_scholar": scs.is_scholar_source(item.source_url) if item else False,
-                "creator": item.creator if item else None,
-                "era": item.era if item else None,
-                "description": item.description if item else None,
-                "source_url": _public_source_url(item.source_url) if item else None,
-            }
-            for stop, item in stops
-        ],
+        stops=stops,
         created_at=as_local_iso(row.created_at),
         updated_at=as_local_iso(row.updated_at),
     )
@@ -840,6 +847,24 @@ async def delete_item(
     ).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=404, detail="特藏条目不存在")
+
+    # 已发布展览仍引用该资料时拒绝删除：外键是 SET NULL，删完展项会变成空壳。
+    published_refs = (
+        await session.execute(
+            select(func.count())
+            .select_from(ExhibitionStop)
+            .join(Exhibition, Exhibition.id == ExhibitionStop.exhibition_id)
+            .where(
+                ExhibitionStop.item_id == item_id,
+                Exhibition.status == "published",
+            )
+        )
+    ).scalar() or 0
+    if published_refs:
+        raise HTTPException(
+            status_code=409,
+            detail="该资料仍被已发布展览引用，请先撤下展览或移除展项后再删除。",
+        )
 
     # 先删向量：这里失败不能变成「行已删、孤儿向量还在应答查询」。
     try:

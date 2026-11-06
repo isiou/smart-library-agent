@@ -133,7 +133,10 @@ function onBodyAfterLeave(el) {
           class="process-step"
           :class="{ failed: step.type === 'tool' && step.call?.status === 'failed' }"
         >
-          <span class="process-dot" :class="{ tool: step.type === 'tool' }">
+          <span
+            class="process-dot"
+            :class="{ tool: step.type === 'tool', thinking: step.type === 'reasoning' }"
+          >
             <AppIcon v-if="step.type === 'tool'" :name="toolMeta(step.call.tool).icon" :size="12" />
             <span v-else class="process-dot-inner" aria-hidden="true"></span>
           </span>
@@ -202,7 +205,7 @@ function onBodyAfterLeave(el) {
 
 .process-caret {
   flex-shrink: 0;
-  font-size: 15px;
+  font-size: var(--text-base);
   line-height: 1;
   transform: rotate(90deg);
   transition: transform var(--transition-fast);
@@ -256,16 +259,24 @@ function onBodyAfterLeave(el) {
   border-radius: 50%;
 }
 
+/* 阶段色是规范里唯一允许的"粉彩"用法：只出现在这条 AI 动作时间线上。
+ * 思考=桃色、查阅=淡蓝、失败=错误色。三种颜色各自对应一个阶段，
+ * 不用它们表达任何系统状态 —— 否则状态色会变成五种，用户分不清哪个是失败。 */
+.process-dot.thinking {
+  background: var(--timeline-thinking);
+}
+
 .process-dot.tool {
-  background: var(--color-bg-subtle);
-  color: var(--color-primary-text);
+  background: var(--timeline-read);
+  color: var(--color-text);
 }
 
 .process-dot-inner {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--color-border);
+  background: var(--color-text);
+  opacity: 0.55;
 }
 
 .process-reasoning {
@@ -291,7 +302,7 @@ function onBodyAfterLeave(el) {
 .process-tool-label {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   flex-shrink: 0;
 }
 

@@ -170,7 +170,9 @@ onBeforeUnmount(() => {
 
 .content {
   flex: 1;
-  padding: var(--space-6);
+  /* 桌面端给 32px：规范里的版面节奏是「章节之间留白大、卡片之间留白小」，
+     24px 会让内容区看起来贴着侧栏。 */
+  padding: var(--space-8);
   max-width: var(--content-max);
   width: 100%;
   margin: 0 auto;

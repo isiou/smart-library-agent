@@ -45,7 +45,7 @@ const rendered = computed(() => {
 .markdown-body h1,
 .markdown-body h2,
 .markdown-body h3 {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   margin: 1em 0 0.4em;
 }
 .markdown-body h1 {
@@ -69,35 +69,79 @@ const rendered = computed(() => {
 }
 
 .markdown-body code {
-  font-family: var(--font-mono), monospace;
-  font-size: 0.9em;
+  font-family: var(--font-mono);
+  font-size: 0.875em;
   padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-strong);
+  border: 1px solid var(--color-border);
 }
 
+/* 代码块走"白卡片 + 发丝线 + 等宽字"：规范里所有代码面都用同一套表面，
+   不用深色块 —— 深色块会在暖纸底上砸出一个洞，也和全站的分层方式冲突。 */
 .markdown-body pre {
-  margin: 0.5em 0;
-  border-radius: var(--radius-md);
+  margin: 0.75em 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
   overflow-x: auto;
 }
 
 .markdown-body pre code {
   display: block;
-  padding: 12px 16px;
-  background: #1e1e2e;
-  color: #cdd6f4;
+  padding: 16px 20px;
+  background: transparent;
+  color: var(--color-text);
   border: none;
-  font-size: 0.85em;
-  line-height: 1.5;
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+
+/* highlight.js 的语义类。库里没有引入官方主题（它们都是蓝紫冷色），
+   这里用本项目的暖色令牌重新上色：赭红=关键字、墨绿=字符串、暖金=数字。 */
+.markdown-body .hljs-comment,
+.markdown-body .hljs-quote {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.markdown-body .hljs-keyword,
+.markdown-body .hljs-selector-tag,
+.markdown-body .hljs-literal,
+.markdown-body .hljs-doctag {
+  color: var(--color-accent);
+}
+
+.markdown-body .hljs-string,
+.markdown-body .hljs-attr,
+.markdown-body .hljs-regexp {
+  color: var(--color-success);
+}
+
+.markdown-body .hljs-number,
+.markdown-body .hljs-built_in,
+.markdown-body .hljs-symbol {
+  color: var(--color-warning);
+}
+
+.markdown-body .hljs-title,
+.markdown-body .hljs-section,
+.markdown-body .hljs-function {
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
+}
+
+.markdown-body .hljs-variable,
+.markdown-body .hljs-template-variable,
+.markdown-body .hljs-params {
+  color: var(--color-text-secondary);
 }
 
 .markdown-body blockquote {
-  margin: 0.5em 0;
-  padding: 4px 14px;
-  border-left: 3px solid var(--color-primary);
-  background: var(--color-bg);
+  margin: 0.6em 0;
+  padding: 6px 16px;
+  border-left: 2px solid var(--color-primary);
+  background: var(--color-bg-subtle);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   color: var(--color-text-secondary);
 }
@@ -153,8 +197,8 @@ const rendered = computed(() => {
 }
 
 .markdown-body th {
-  background: var(--color-bg);
-  font-weight: 600;
+  background: var(--color-bg-subtle);
+  font-weight: var(--weight-semibold);
 }
 
 .markdown-body hr {
@@ -163,26 +207,18 @@ const rendered = computed(() => {
   margin: 0.8em 0;
 }
 
-/* 流式缓冲块 */
+/* 流式缓冲块：与正式代码块同一套表面，只是还没有高亮 */
 .stream-buffer {
-  margin: 0.5em 0;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  background: #1e1e2e;
-  color: #cdd6f4;
-  font-family: var(--font-mono), monospace;
-  font-size: 0.85em;
-  line-height: 1.5;
+  margin: 0.75em 0;
+  padding: 16px 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.65;
   overflow-x: auto;
   white-space: pre-wrap;
-}
-
-/* 暗色主题微调 */
-@media (prefers-color-scheme: dark) {
-  .markdown-body pre code,
-  .stream-buffer {
-    background: #181825;
-    color: #cdd6f4;
-  }
 }
 </style>

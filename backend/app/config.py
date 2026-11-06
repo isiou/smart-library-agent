@@ -70,8 +70,10 @@ SQLITE_DB_PATH = os.path.join(_DATA_DIR, "library.db")
 # `data/chroma_db`（一个 `POST /special-collections/reindex` 用例真的往线上
 # 集合写了向量），两个并发测试还会互相抢同一个目录。
 CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", os.path.join(_DATA_DIR, "chroma_db"))
-CHECKPOINT_DB_PATH = os.path.join(_DATA_DIR, "checkpoints.db")
-UPLOAD_DIR = os.path.join(_PROJECT_DIR, "uploads")
+# checkpoint 与上传目录同样可覆盖：测试进程必须指向 `data/.pytest/p<pid>/`，
+# 否则会话状态与上传文件会落到生产目录。
+CHECKPOINT_DB_PATH = os.getenv("CHECKPOINT_DB_PATH", os.path.join(_DATA_DIR, "checkpoints.db"))
+UPLOAD_DIR = os.getenv("UPLOAD_DIR", os.path.join(_PROJECT_DIR, "uploads"))
 _SECRET_KEY_FILE = os.path.join(_DATA_DIR, ".secret_key")
 
 # 服务端
@@ -547,6 +549,17 @@ OFFICIAL_CONTENT_MONTHS = _env_num("OFFICIAL_CONTENT_MONTHS", int, "24", minimum
 
 # LLM 调用策略
 LLM_RETRY_COUNT = _env_num("LLM_RETRY_COUNT", int, "2", minimum=0, maximum=10)
+# 单次 HTTP 调用的连接/读取超时；OpenAI 客户端与 Ollama 客户端共用这两个上限。
+LLM_CONNECT_TIMEOUT_SECONDS = _env_num(
+    "LLM_CONNECT_TIMEOUT_SECONDS", float, "10.0", minimum=1.0, maximum=120.0
+)
+LLM_READ_TIMEOUT_SECONDS = _env_num("LLM_READ_TIMEOUT_SECONDS", float, "180.0", minimum=1.0, maximum=1800.0)
+# 一次 `run_llm` 的总预算；0 表示不额外限制（保留旧的“只靠单次超时”行为）。
+# 900 秒会让用户请求接近“永久等待”；默认 240 秒只覆盖长文档整理，普通解读/推广
+# 在调用点用更小的 timeout 覆盖。
+LLM_TOTAL_TIMEOUT_SECONDS = _env_num("LLM_TOTAL_TIMEOUT_SECONDS", float, "240.0", minimum=0.0, maximum=7200.0)
+# LLM 专用线程池：与默认执行器、RAG 池隔离，避免互相拖住。
+LLM_EXECUTOR_THREADS = _env_num("LLM_EXECUTOR_THREADS", int, "4", minimum=1, maximum=16)
 
 
 def ensure_directories() -> None:

@@ -31,6 +31,7 @@ from app.routers import (
     insights,
     knowledge,
     latest_news,
+    layout,
     memory,
     persona,
     reading,
@@ -134,6 +135,11 @@ async def lifespan(app: FastAPI):
     # 数据库迁移与 Chroma 初始化互不依赖，并行执行以缩短健康检查前的等待。
     await asyncio.gather(init_database(), asyncio.to_thread(init_chromadb))
 
+    # 上一进程遗留的 PDF `processing` 行不会再有后台任务推进，启动时收尾。
+    recovered_pdfs = await knowledge.recover_stale_pdf_entries()
+    if recovered_pdfs:
+        logger.info("Marked %d stale PDF entries as failed", recovered_pdfs)
+
     from app.services.sync_admin_service import mark_interrupted_runs
 
     async with async_session() as session:
@@ -214,6 +220,7 @@ app.include_router(special_collection.router)
 app.include_router(insights.router)
 app.include_router(persona.router)
 app.include_router(space.router)
+app.include_router(layout.router)
 app.include_router(analysis.router)
 app.include_router(activities.router)
 app.include_router(latest_news.router)

@@ -34,8 +34,9 @@
    `ajax_search_spec.php` 与 `ajax_search_ebook.php` 本次测试均为 0 条；
    `ajax_douban.php` 只返回空简介与占位图；`ajax_adv_lend_avl.php`、`ajax_douban_image.php`、
    `ajax_hist.php` 直接 404。
-8. 本项目 `backend/app/services/catalog_service.py` 已经在用正确的两个核心接口，
-   但存在硬编码年份、索书号未转大写、把文献类型当同类书关键词等问题，见第 8 节。
+8. 本项目 `backend/app/services/catalog_service.py` 已经在用正确的两个核心接口。
+   历史审查中提到的硬编码年份、索书号未转大写、把文献类型当同类书关键词等问题已修复或
+   不再适用于当前实现；在线适配层的当前边界与端点见第 8 节。
 
 ## 2. 快速开始
 

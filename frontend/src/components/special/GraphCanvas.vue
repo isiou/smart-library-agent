@@ -137,7 +137,6 @@ const legendKinds = computed(() => {
 let resizeObserver = null
 let renderChain = Promise.resolve()
 let renderSeq = 0
-let themeQuery = null
 let onThemeChange = null
 let disposed = false
 /** 当前通过 selected 状态高亮的元素，数据重绘后要能清掉。 */
@@ -157,11 +156,11 @@ function readTheme(el) {
   const style = getComputedStyle(el || document.documentElement)
   const read = (name, fallback) => style.getPropertyValue(name).trim() || fallback
   return {
-    label: read('--dh-ink', read('--color-text', '#1f2937')),
-    muted: read('--dh-ink-soft', read('--color-text-muted', '#6b6153')),
+    label: read('--dh-ink', read('--color-text', '#0f172a')),
+    muted: read('--dh-ink-soft', read('--color-text-muted', '#5b6b7f')),
     surface: read('--dh-surface', read('--color-surface', '#ffffff')),
-    line: read('--dh-line', read('--color-border', '#d8cbb4')),
-    accent: read('--dh-accent', read('--color-primary-text', '#9b2c22')),
+    line: read('--dh-line', read('--color-border', '#e2e8f0')),
+    accent: read('--dh-accent', read('--color-accent', '#9b2c22')),
   }
 }
 
@@ -494,18 +493,15 @@ async function rebuildForTheme() {
 }
 
 function bindThemeWatcher() {
-  if (disposed || typeof window === 'undefined' || !window.matchMedia) return
-  themeQuery = window.matchMedia('(prefers-color-scheme: dark)')
+  if (disposed || typeof window === 'undefined') return
+  // 监听 `themechange` 而不是 `prefers-color-scheme`：手动选浅/深色时后者不会变，
+  // 图谱会停在旧配色上（见 composables/useThemeMode.js）。
   onThemeChange = () => {
     renderChain = renderChain.then(rebuildForTheme).catch((e) => {
       renderError.value = `图谱主题切换失败：${e?.message || e}`
     })
   }
-  if (typeof themeQuery.addEventListener === 'function') {
-    themeQuery.addEventListener('change', onThemeChange)
-  } else if (typeof themeQuery.addListener === 'function') {
-    themeQuery.addListener(onThemeChange)
-  }
+  window.addEventListener('themechange', onThemeChange)
 }
 
 onMounted(() => {
@@ -523,14 +519,7 @@ onBeforeUnmount(() => {
   disposed = true
   resizeObserver?.disconnect()
   resizeObserver = null
-  if (themeQuery && onThemeChange) {
-    if (typeof themeQuery.removeEventListener === 'function') {
-      themeQuery.removeEventListener('change', onThemeChange)
-    } else if (typeof themeQuery.removeListener === 'function') {
-      themeQuery.removeListener(onThemeChange)
-    }
-  }
-  themeQuery = null
+  if (onThemeChange) window.removeEventListener('themechange', onThemeChange)
   onThemeChange = null
   graph.value?.destroy()
   graph.value = null
@@ -827,7 +816,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
   margin-right: 4px;
 }
@@ -838,7 +827,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .graph-body {
@@ -875,8 +864,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   border-radius: var(--dh-radius);
   background: var(--dh-surface);
   color: var(--dh-ink);
-  font-size: 12px;
-  box-shadow: var(--shadow-sm);
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
@@ -923,7 +911,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--color-text-secondary);
   margin-bottom: 4px;
 }
@@ -942,7 +930,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
 }
 
 .hint {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--color-text-muted);
   margin: 0;
 }
@@ -964,7 +952,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   gap: 6px;
   padding-right: 24px;
   margin: 0 0 4px;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 
 .side-close {
@@ -978,7 +966,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   border-radius: var(--radius-full);
   background: var(--dh-surface);
   color: var(--dh-ink-soft);
-  font-size: 16px;
+  font-size: var(--text-body-md);
   line-height: 1;
   cursor: pointer;
 }
@@ -988,7 +976,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   border-radius: var(--dh-radius);
   background: var(--dh-surface);
   padding: 8px 12px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .keyboard-nav summary {
@@ -1005,7 +993,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
 
 .keyboard-columns h5 {
   margin: 0 0 4px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--dh-ink-soft);
 }
 
@@ -1029,13 +1017,13 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   background: transparent;
   color: var(--dh-ink);
   text-align: left;
-  font-size: 12px;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
 .keyboard-columns button:hover,
 .keyboard-columns button[aria-pressed='true'] {
-  background: var(--color-bg);
+  background: var(--color-inset);
   color: var(--color-primary-text);
 }
 
@@ -1071,10 +1059,10 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
 blockquote {
   margin: var(--space-2) 0 0;
   padding: var(--space-2) var(--space-3);
-  background: var(--color-bg);
+  background: var(--color-inset);
   border-left: 3px solid var(--color-primary);
   border-radius: var(--radius-sm);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   line-height: 1.75;
   color: var(--color-text-secondary);
 }
@@ -1088,7 +1076,7 @@ blockquote {
 .rels li {
   padding: 5px 0;
   border-bottom: 1px solid var(--color-border-light);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
 }
 
 .rels b {
@@ -1099,14 +1087,14 @@ blockquote {
 .howto {
   margin: 0 0 var(--space-2);
   padding-left: 18px;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   line-height: 1.8;
   color: var(--color-text-secondary);
 }
 
 .render-error {
   margin-top: var(--space-3);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-error-text);
 }
 

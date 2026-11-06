@@ -325,3 +325,23 @@ class TestTaskEndpoints:
     def test_extract_of_missing_item_is_still_404(self, client, admin):
         response = client.post("/api/v1/special-collections/99999999/extract", headers=admin)
         assert response.status_code == 404
+
+
+def test_trim_evicts_inactive_tasks_after_active_prefix():
+    """前几条都是活动任务时，_trim 仍要继续淘汰后面的终态任务。"""
+    from app.services import task_service
+
+    task_service._tasks.clear()
+    task_service._tasks["active"] = task_service.TaskRecord(
+        id="active", name="运行中", key="active", status=task_service.RUNNING
+    )
+    for index in range(task_service.TASK_LIMIT):
+        task_id = f"done-{index}"
+        task_service._tasks[task_id] = task_service.TaskRecord(
+            id=task_id, name=task_id, key=task_id, status=task_service.DONE
+        )
+
+    task_service._trim()
+
+    assert "active" in task_service._tasks
+    assert len(task_service._tasks) <= task_service.TASK_LIMIT

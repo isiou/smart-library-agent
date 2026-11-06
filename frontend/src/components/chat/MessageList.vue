@@ -500,10 +500,10 @@ onUnmounted(() => {
   max-height: calc(100% - 40px);
   padding: 8px;
   overflow: hidden;
-  border: 1px solid var(--color-border-light);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-overlay);
   opacity: 0;
   pointer-events: none;
   transform: translate(8px, -50%);
@@ -554,7 +554,7 @@ onUnmounted(() => {
 
 .outline-item.active {
   color: var(--color-primary-text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .outline-text {
@@ -597,15 +597,16 @@ onUnmounted(() => {
   width: 68px;
   height: 68px;
   margin: 0 auto 18px;
-  border-radius: 22px;
+  border-radius: var(--radius-xl);
   background: var(--color-primary-light);
   color: var(--color-primary-text);
 }
 
 .welcome-eyebrow {
   color: var(--color-primary-text);
-  font-size: var(--text-xs);
-  font-weight: 700;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
 }
 
 /* 加载动画 */
@@ -693,17 +694,21 @@ onUnmounted(() => {
   margin-bottom: 0;
 }
 
+/* 欢迎区是对话页的"封面"：标题按 display 处理 —— 400 字重 + 大字号，
+   靠尺寸和留白立起来，而不是靠加粗。 */
 .welcome h2 {
-  font-size: clamp(28px, 3vw, 36px);
-  font-weight: 600;
+  font-size: var(--text-display-lg);
+  font-weight: var(--weight-regular);
   color: var(--color-text);
-  margin: 10px 0 8px;
+  line-height: 1.15;
+  margin: var(--space-2) 0 var(--space-3);
 }
 
 .welcome p {
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  margin: 0 auto 12px;
+  color: var(--color-text-muted);
+  font-size: var(--text-base);
+  max-width: 46ch;
+  margin: 0 auto var(--space-6);
   line-height: 1.7;
 }
 
@@ -762,7 +767,7 @@ onUnmounted(() => {
   }
 
   .welcome h2 {
-    font-size: 27px;
+    font-size: var(--text-display-md);
   }
 
   .welcome {

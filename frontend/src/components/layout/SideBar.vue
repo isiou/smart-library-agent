@@ -64,6 +64,8 @@ const NAV_GROUPS = [
     items: [
       // 特藏面向所有读者（含游客）—— 地方文献是公共资源
       { path: '/special', name: 'special', label: '特藏数字人文', icon: 'building' },
+      // 馆藏布局是公开信息（官网就挂着这张图），不设登录门槛
+      { path: '/layout', name: 'layout', label: '馆藏布局', icon: 'layers' },
       // 空间使用面向所有登录读者（选座参考）—— 游客不可见
       { path: '/space', name: 'space', label: '空间使用分析', icon: 'map-pin', authRequired: true },
       { path: '/community', name: 'community', label: '学习社群', icon: 'user', authRequired: true },
@@ -132,14 +134,15 @@ function isActive(name) {
 </template>
 
 <style scoped>
+/* 侧栏与顶栏同为官网的蓝底白字导航，和米黄纸底的内容区形成明确分区。 */
 .sidebar {
   position: fixed;
   left: 0;
   top: 0;
   bottom: 0;
   width: var(--sidebar-width);
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-border);
+  background: var(--color-nav-bg);
+  border-right: 1px solid var(--color-nav-border);
   display: flex;
   flex-direction: column;
   z-index: var(--z-sidebar);
@@ -152,35 +155,36 @@ function isActive(name) {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-nav-border);
   flex-shrink: 0;
-  color: var(--color-primary-text);
+  color: var(--color-nav-text);
 }
 
 .brand-text {
   font-size: var(--text-base);
-  font-weight: 700;
-  color: var(--color-text);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.01em;
+  color: var(--color-nav-text);
 }
 
 .sidebar-nav {
   flex: 1;
-  padding: var(--space-3) 0;
+  padding: var(--space-4) 0;
   overflow-y: auto;
   scrollbar-width: thin;
 }
 
-/* 分段标题：小、灰、全大写间距，只做导航不做装饰。
+/* 分段标题：小、灰、拉开字距，只做导航不做装饰。
    与条目的左右内边距对齐（--space-5），视觉上才是一条竖线。 */
 .nav-group-label {
-  margin: var(--space-4) var(--space-5) var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  margin: var(--space-5) var(--space-5) var(--space-2);
+  color: var(--color-nav-text-muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
 }
 
-/* 第一段紧贴顶部：默认的 --space-4 上边距在首屏是白给的空隙 */
+/* 第一段紧贴顶部：默认的上边距在首屏是白给的空隙 */
 .nav-group-label:first-child {
   margin-top: 0;
 }
@@ -189,27 +193,38 @@ function isActive(name) {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 10px var(--space-5);
-  margin: 2px var(--space-3);
+  padding: 8px var(--space-3);
+  margin: 1px var(--space-3);
   border-radius: var(--radius-md);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  transition: all var(--transition-fast);
+  color: var(--color-nav-text-muted);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .nav-item:hover {
-  color: var(--color-text);
-  background: var(--color-surface-hover);
+  color: var(--color-nav-text);
+  background: var(--color-nav-active);
 }
 
+/* 激活态用半透明白底 + 左侧一小条橙：橙是辅助行动色，只在这一处标记"你在这"。
+   侧栏有十几项，整块涂橙会让主行动点失效。 */
 .nav-item.active {
-  color: var(--color-primary-text);
-  background: var(--color-primary-light);
+  color: var(--color-nav-text);
+  background: var(--color-nav-active);
+  box-shadow: inset 2px 0 0 var(--color-cta);
 }
 
 .nav-icon {
   flex-shrink: 0;
+  color: var(--color-nav-text-muted);
+}
+
+.nav-item:hover .nav-icon,
+.nav-item.active .nav-icon {
+  color: var(--color-nav-text);
 }
 
 @media (max-width: 1023px) {

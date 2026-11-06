@@ -10,11 +10,17 @@
  * `useMessage()` / `useDialog()` 直接使用。
  */
 import { NConfigProvider, NDialogProvider, NMessageProvider, dateZhCN, zhCN } from 'naive-ui'
+import { onMounted } from 'vue'
 import { useNaiveTheme } from './composables/useNaiveTheme'
+import { startThemeSync } from './composables/useThemeMode'
 import AppLayout from './components/layout/AppLayout.vue'
 import { fatalError } from './utils/appError'
 
 const { theme, overrides } = useNaiveTheme()
+
+// 首帧的主题已由 index.html 的内联脚本写进 <html data-theme>；
+// 这里接管后续：系统主题变化、跨标签页同步、以及手动切换。
+onMounted(startThemeSync)
 
 function reload() {
   window.location.reload()
