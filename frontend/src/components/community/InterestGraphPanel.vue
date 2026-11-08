@@ -165,6 +165,32 @@ const filteredNetwork = computed(() => {
   }
 })
 
+// 画布对键盘与读屏只是一张图；这里把当前筛选下的节点与关系摊平成可折叠清单。
+const graphDirectory = computed(() => {
+  const labelById = new Map(
+    [...readers.value, ...themes.value].map((node) => [node.id, node.label || node.name || node.id]),
+  )
+  const themeCounts = new Map()
+  for (const edge of filteredNetwork.value.interest) {
+    themeCounts.set(edge.target, (themeCounts.get(edge.target) || 0) + 1)
+  }
+  return {
+    themes: filteredNetwork.value.themes.map((theme) => ({
+      label: theme.label || theme.name || theme.id,
+      count: themeCounts.get(theme.id) || 0,
+    })),
+    readers: filteredNetwork.value.readers.map((reader) => ({
+      label: reader.label || reader.name || reader.id,
+      meta: [reader.department, reader.community].filter(Boolean).join(' · '),
+    })),
+    peers: filteredNetwork.value.peer.map((edge) => ({
+      source: labelById.get(edge.source) || edge.source,
+      target: labelById.get(edge.target) || edge.target,
+      similarity: Math.round((edge.weight || 0) * 100),
+    })),
+  }
+})
+
 function escapeHtml(value) {
   return String(value ?? '').replace(
     /[&<>"']/g,
@@ -576,6 +602,37 @@ onBeforeUnmount(() => {
       <p v-if="!filteredNetwork.readers.length && !filteredNetwork.themes.length" class="chart-empty">
         当前筛选下没有可展示的读者或主题
       </p>
+      <details class="graph-data">
+        <summary>查看节点与关系清单</summary>
+        <div class="graph-data-grid">
+          <section>
+            <h4>主题（{{ graphDirectory.themes.length }}）</h4>
+            <ul>
+              <li v-for="(theme, index) in graphDirectory.themes" :key="index">
+                {{ theme.label }}<span class="muted"> · {{ theme.count }} 位读者</span>
+              </li>
+            </ul>
+          </section>
+          <section>
+            <h4>读者（{{ graphDirectory.readers.length }}）</h4>
+            <ul>
+              <li v-for="(reader, index) in graphDirectory.readers" :key="index">
+                {{ reader.label }}
+                <span v-if="reader.meta" class="muted"> · {{ reader.meta }}</span>
+              </li>
+            </ul>
+          </section>
+          <section v-if="graphDirectory.peers.length" class="peer-list">
+            <h4>同好关系（{{ graphDirectory.peers.length }}）</h4>
+            <ul>
+              <li v-for="(peer, index) in graphDirectory.peers" :key="index">
+                {{ peer.source }} — {{ peer.target }}
+                <span class="muted"> · 相似度 {{ peer.similarity }}%</span>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </details>
     </article>
   </div>
 </template>
@@ -702,6 +759,41 @@ onBeforeUnmount(() => {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   text-align: center;
+}
+
+.graph-data {
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.graph-data summary {
+  cursor: pointer;
+  color: var(--color-text-secondary);
+}
+
+.graph-data-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.graph-data h4 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+}
+
+.graph-data ul {
+  max-height: 240px;
+  margin: 0;
+  padding-left: 18px;
+  overflow-y: auto;
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
 }
 
 @media (max-width: 900px) {

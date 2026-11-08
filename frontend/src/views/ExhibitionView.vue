@@ -116,6 +116,7 @@ async function load(id) {
     siblings.value = Array.isArray(list) ? list : []
     // 上一档/下一档展览复用同一组件实例；不重置滚动位置会落在新展览的页脚。
     activeSection.value = 0
+    detailItemId.value = null
     if (typeof window !== 'undefined') window.scrollTo({ top: 0 })
   } catch (e) {
     if (ticket === loadSeq) {
@@ -269,6 +270,12 @@ function openExhibition(row) {
             {{ section.title }}
           </button>
         </nav>
+
+        <section v-if="!sections.length" class="empty-state">
+          <AppIcon name="book-open" :size="36" />
+          <p>这场展览还没有可浏览的展项</p>
+          <span class="muted small">策展内容补充后，章节与展项会显示在这里。</span>
+        </section>
 
         <section
           v-for="(section, index) in sections"
@@ -812,6 +819,16 @@ function openExhibition(row) {
 
 .exh-error {
   color: var(--dh-accent);
+}
+
+.exh-error-link {
+  margin-left: var(--space-2);
+  border: 0;
+  border-bottom: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 @media (max-width: 767px) {

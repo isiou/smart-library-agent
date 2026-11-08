@@ -22,6 +22,15 @@ const columnCount = ref(0)
 let resizeObserver = null
 
 const activeKind = ref('')
+const brokenCovers = ref(new Set())
+
+function coverKey(item) {
+  return item.marc_no || item.title
+}
+
+function markCoverBroken(item) {
+  brokenCovers.value = new Set([...brokenCovers.value, coverKey(item)])
+}
 const activeGroup = computed(
   () => props.groups.find((group) => group.kind === activeKind.value) || props.groups[0] || null,
 )
@@ -29,20 +38,22 @@ const isSearchGroup = computed(() => activeGroup.value?.kind === 'search')
 // 后端快照里的链接也要过白名单：数据源的字段不能直接成为 href。
 const moreUrl = computed(() => safeExternalUrl(activeGroup.value?.more_url))
 
+const targetColumns = computed(() => {
+  const items = activeGroup.value?.items || []
+  if (!items.length) return 0
+  const columns = Math.max(1, columnCount.value)
+  return Math.max(1, Math.min(columns, Math.floor(items.length / ROWS)))
+})
+
 const visibleItems = computed(() => {
   const items = activeGroup.value?.items || []
   if (!items.length) return items
-  const columns = Math.max(1, columnCount.value)
-  const targetColumns = Math.max(1, Math.min(columns, Math.floor(items.length / ROWS)))
-  return items.slice(0, targetColumns * ROWS)
+  return items.slice(0, targetColumns.value * ROWS)
 })
 
 const gridStyle = computed(() => {
-  const items = activeGroup.value?.items || []
-  if (!items.length) return {}
-  const columns = Math.max(1, columnCount.value)
-  const targetColumns = Math.max(1, Math.min(columns, Math.floor(items.length / ROWS)))
-  return { gridTemplateColumns: `repeat(${targetColumns}, minmax(0, 1fr))` }
+  if (!targetColumns.value) return {}
+  return { gridTemplateColumns: `repeat(${targetColumns.value}, minmax(0, 1fr))` }
 })
 
 function measureColumns() {
@@ -185,12 +196,13 @@ function itemCtaIcon(item) {
             :class="{ 'is-article': item.item_type === 'article' }"
           >
             <img
-              v-if="item.cover_url && item.item_type !== 'article'"
+              v-if="item.cover_url && item.item_type !== 'article' && !brokenCovers.has(coverKey(item))"
               :src="item.cover_url"
               :alt="item.title"
               loading="lazy"
               decoding="async"
               referrerpolicy="no-referrer"
+              @error="markCoverBroken(item)"
             />
             <AppIcon v-else :name="item.item_type === 'article' ? 'file-text' : 'book-open'" :size="26" />
           </div>

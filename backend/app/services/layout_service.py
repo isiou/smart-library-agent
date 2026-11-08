@@ -242,14 +242,6 @@ def parse_rack_number(text: str | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def parse_shelf_text(text: str | None) -> dict[str, int] | None:
-    level = parse_floor_from_text(text)
-    shelf = parse_rack_number(text)
-    if level is None or shelf is None:
-        return None
-    return {"level": level, "shelf": shelf}
-
-
 @lru_cache(maxsize=1)
 def class_zone_map() -> dict[str, tuple[int, str]]:
     """分类代码 → (楼层, 分区 id)；供统计端归入学科区。"""
@@ -648,5 +640,4 @@ __all__ = [
     "parse_class",
     "parse_floor_from_text",
     "parse_rack_number",
-    "parse_shelf_text",
 ]

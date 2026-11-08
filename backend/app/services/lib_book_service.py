@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import csv
-import logging
 import re
 from collections import Counter
 from collections.abc import Iterator
@@ -28,8 +27,6 @@ from sqlalchemy import delete, func, select
 from app.database.models import Book, CollectionInsight
 from app.lib_data import lib_data_path
 
-
-logger = logging.getLogger(__name__)
 
 # 中图法一级类（22 类）
 CLCN_CLASSES: dict[str, str] = {

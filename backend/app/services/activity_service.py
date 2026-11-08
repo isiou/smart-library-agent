@@ -424,8 +424,6 @@ async def import_from_urls(
 
 
 async def _scrape(url: str) -> str:
-    import asyncio
-
     from app.services.document_service import DocumentService
 
     return await asyncio.to_thread(DocumentService.scrape_wechat_url, url)

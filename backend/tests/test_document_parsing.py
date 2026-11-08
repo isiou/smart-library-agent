@@ -5,7 +5,6 @@
 from app.services.document_service import (
     DocumentService,
     _deduplicate_entries,
-    _deduplicate_paragraphs,
     _fallback_split_entries,
     _parse_json_response,
     _try_json_parse,
@@ -116,14 +115,6 @@ class TestDeduplicate:
             {"title": "标题乙", "content": "2"},
         ]
         assert len(_deduplicate_entries(entries)) == 2
-
-    def test_paragraphs_deduped_by_prefix(self):
-        long_a = "A" * 70 + " tail one"
-        long_b = "A" * 70 + " tail two"
-        assert len(_deduplicate_paragraphs([long_a, long_b])) == 1
-
-    def test_blank_paragraphs_dropped(self):
-        assert _deduplicate_paragraphs(["  ", "x"]) == ["x"]
 
 
 class TestChunkDocument:

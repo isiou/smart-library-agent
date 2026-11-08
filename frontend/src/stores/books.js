@@ -92,8 +92,6 @@ export const useBookStore = defineStore('books', () => {
     loading,
     error,
     config,
-    source,
-    configLoaded,
     configError,
     isOnline,
     categories,

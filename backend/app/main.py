@@ -141,7 +141,7 @@ async def lifespan(app: FastAPI):
     # 触发会一直 409。
     from app.services.task_service import mark_interrupted as mark_tasks_interrupted
 
-    mark_tasks_interrupted()
+    await asyncio.to_thread(mark_tasks_interrupted)
     # 数据库迁移与 Chroma 初始化互不依赖，并行执行以缩短健康检查前的等待。
     await asyncio.gather(init_database(), asyncio.to_thread(init_chromadb))
 

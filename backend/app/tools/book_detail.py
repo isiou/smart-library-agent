@@ -9,6 +9,7 @@ from app.database.session import async_session
 from app.tools.arguments import clean_text, tool_guard
 from app.tools.common import (
     format_location,
+    identifier_conditions,
     is_online_mode,
     keyword_conditions,
     status_label,
@@ -151,7 +152,7 @@ async def get_book_detail(marc_no: str = "", title: str = "") -> str:
         book = None
         if marc_no:
             result = await session.execute(
-                select(Book).options(joinedload(Book.location)).where(Book.marc_no == marc_no)
+                select(Book).options(joinedload(Book.location)).where(*identifier_conditions(marc_no=marc_no))
             )
             book = result.unique().scalars().first()
         if book is None and title:

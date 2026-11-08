@@ -126,13 +126,7 @@ function onDrop(e) {
 </script>
 
 <template>
-  <ModalShell
-    v-if="show"
-    :show="true"
-    title="上传 PDF 文档"
-    max-width="560px"
-    @close="requestClose"
-  >
+  <ModalShell v-if="show" :show="true" title="上传 PDF 文档" max-width="560px" @close="requestClose">
     <div class="panel-top">
       <AppIcon name="upload-cloud" :size="28" class="panel-icon" />
       <p class="panel-desc">支持 PDF 格式，最大 {{ MAX_PDF_MB }} MB</p>
@@ -140,7 +134,7 @@ function onDrop(e) {
 
     <!-- 拖拽上传区 -->
     <div class="drop-zone" :class="{ 'has-file': !!file }" @dragover.prevent @drop.prevent="onDrop">
-      <input v-if="!file" type="file" accept=".pdf" @change="handleFileChange" />
+      <input v-if="!file" type="file" accept=".pdf" aria-label="选择 PDF 文件" @change="handleFileChange" />
       <template v-if="!file">
         <AppIcon name="file-text" :size="40" class="drop-icon" />
         <p class="drop-text">拖拽 PDF 到此处，或<span class="drop-link">点击选择文件</span></p>
@@ -227,7 +221,7 @@ function onDrop(e) {
 
     <!-- 长任务只报已耗时（后端无进度字段，不编造百分比），并告知可以先走、
          结果稍后出现在列表 —— 否则用户面对无限「处理中…」只能干等或误判失败。 -->
-    <p v-if="uploading" class="upload-elapsed" role="status">
+    <p v-if="uploading" class="upload-elapsed">
       <AppIcon name="loader" :size="14" />
       已处理 {{ elapsed }} 秒。可以先关闭窗口，整理完成后条目会出现在列表中。
     </p>

@@ -180,7 +180,9 @@ function goBack() {
       <p v-else-if="isOnline" class="detail-note">在线目录暂未返回馆藏复本信息。</p>
 
       <div class="detail-actions">
-        <button class="btn btn-secondary" type="button" @click="goBack">返回对话</button>
+        <button class="btn btn-secondary" type="button" @click="goBack">
+          {{ route.query.from === 'chat' ? '返回对话' : '返回检索' }}
+        </button>
       </div>
     </template>
   </div>

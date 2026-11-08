@@ -131,6 +131,7 @@ export function useBackgroundTask({ interval = DEFAULT_INTERVAL, timeout = DEFAU
     stopped = true
     generation += 1
     running.value = false
+    activeTaskId.value = ''
     stopElapsed()
     if (status.value === 'running') status.value = 'interrupted'
     clearTimer()
@@ -153,6 +154,9 @@ export function useBackgroundTask({ interval = DEFAULT_INTERVAL, timeout = DEFAU
     // （旧实现里由调用方自行去重，现在收进 composable。）
     if (activeTaskId.value === taskId && running.value) return null
     activeTaskId.value = taskId
+    // 直接 poll() 接管已有任务时 `start()` 没有跑过，这里必须同步置位，
+    // 否则调用方按 `running` 禁用的按钮会一直可点，去重条件也永不成立。
+    running.value = true
     markRunning()
 
     while (!stopped && run === generation) {

@@ -191,7 +191,6 @@ def run_script(
     *,
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
-    quiet: bool = False,
 ) -> Result:
     """运行一个子进程并实时转发它的输出。
 
@@ -199,8 +198,7 @@ def run_script(
     用户会以为脚本卡死了。
     """
     cmd = [str(a) for a in args]
-    if not quiet:
-        info("$ " + " ".join(_short(c) for c in cmd))
+    info("$ " + " ".join(_short(c) for c in cmd))
 
     started = time.time()
     try:
@@ -208,8 +206,8 @@ def run_script(
             cmd,
             cwd=str(cwd or BACKEND),
             env=env or child_env(),
-            stdout=None if not quiet else subprocess.PIPE,
-            stderr=None if not quiet else subprocess.STDOUT,
+            stdout=None,
+            stderr=None,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -219,8 +217,6 @@ def run_script(
     except FileNotFoundError as exc:
         fail(f"找不到可执行文件：{exc}")
         return Result(code=127, seconds=time.time() - started)
-    except KeyboardInterrupt:
-        raise
 
 
 def _short(path: str) -> str:
@@ -286,6 +282,18 @@ def http_ok(url: str, timeout: float = 2.0) -> bool:
             return 200 <= resp.status < 500
     except urllib.error.HTTPError as exc:
         return 200 <= exc.code < 500
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def health_ready(url: str, timeout: float = 1.5) -> bool:
+    """就绪探针：只接受 200。`http_ok` 接受 4xx，不能用来判断“这个端口上跑的是本项目”。"""
+    import urllib.error
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.status == 200
     except (urllib.error.URLError, OSError, ValueError):
         return False
 
@@ -443,7 +451,7 @@ def start_backend(
     `log_name` 让 `start.py` 与 `init_demo.py` 各自保留原有的日志文件名。
     """
     base = backend_base(port)
-    if http_ok(f"{base}/docs", timeout=1.5):
+    if health_ready(f"{base}/api/v1/health/live"):
         warn(f"{base} 已经有服务在跑 —— 复用它，不再启动新的")
         return None
 
@@ -470,7 +478,7 @@ def start_backend(
             fail(f"后端启动即退出（退出码 {proc.returncode}），日志尾部：")
             _tail(log_path, 12)
             return None
-        if http_ok(f"{base}/docs", timeout=1.5):
+        if health_ready(f"{base}/api/v1/health/live", timeout=1.5):
             ok(f"后端就绪：{base}")
             return service
         time.sleep(1.0)

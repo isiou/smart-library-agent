@@ -35,9 +35,7 @@ const page = ref(1)
 
 // 空结果有两种含义：库里确实没有内容，或者当前筛选条件没有命中。前者引导新增，
 // 后者应该引导放宽条件 —— 混在一起会让用户以为数据丢了。
-const hasFilter = computed(
-  () => !!(query.value.trim() || categoryFilter.value || sourceFilter.value),
-)
+const hasFilter = computed(() => !!(query.value.trim() || categoryFilter.value || sourceFilter.value))
 
 function clearFilters() {
   query.value = ''
@@ -627,7 +625,9 @@ function entryFailed(entry) {
       <span class="empty-icon">
         <AppIcon name="file-text" :size="22" />
       </span>
-      <strong>{{ listError ? '知识条目加载失败' : hasFilter ? '没有符合条件的内容' : '暂无知识库条目' }}</strong>
+      <strong>{{
+        listError ? '知识条目加载失败' : hasFilter ? '没有符合条件的内容' : '暂无知识库条目'
+      }}</strong>
       <span>{{
         listError
           ? '请检查网络后重试'
@@ -635,7 +635,12 @@ function entryFailed(entry) {
             ? '当前搜索或筛选条件没有命中，可清除条件后重试'
             : '点击「新建条目」或「上传 PDF」添加内容'
       }}</span>
-      <button v-if="!listError && hasFilter" class="btn btn-secondary btn-sm" type="button" @click="clearFilters">
+      <button
+        v-if="!listError && hasFilter"
+        class="btn btn-secondary btn-sm"
+        type="button"
+        @click="clearFilters"
+      >
         清除筛选
       </button>
     </div>
@@ -733,6 +738,8 @@ function entryFailed(entry) {
       :message="`确定要删除「${deletingEntry?.title}」吗？此操作不可恢复`"
       :error="deleteError"
       :busy="deleting"
+      tone="danger"
+      confirm-label="删除"
       @confirm="handleDeleteConfirm"
       @cancel="showDeleteConfirm = false"
     />
@@ -745,6 +752,8 @@ function entryFailed(entry) {
           : `确定要删除选中的 ${selectedRowKeys.length} 个条目吗？此操作不可恢复`
       "
       :busy="batchDeleting"
+      tone="danger"
+      confirm-label="删除选中"
       @confirm="handleBatchDelete"
       @cancel="showBatchDeleteConfirm = false"
     />
@@ -756,7 +765,6 @@ function entryFailed(entry) {
   width: 100%;
   max-width: var(--content-max);
   margin: 0 auto;
-  padding-bottom: var(--space-12);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);

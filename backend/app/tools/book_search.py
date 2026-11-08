@@ -13,8 +13,11 @@ from app.services.catalog_fields import normalize_search_field
 from app.tools.arguments import clean_text
 from app.tools.common import (
     format_location,
+    identifier_conditions,
     is_online_mode,
     keyword_conditions,
+    local_card_items,
+    online_card_items,
     publish_books_card,
     status_label,
 )
@@ -36,48 +39,6 @@ _LOCAL_FIELD_COLUMNS = {
     "isbn": (Book.isbn,),
     "call_no": (Book.call_no,),
 }
-
-
-def _local_card_items(books: list[Book]) -> list[dict]:
-    return [
-        {
-            "book_id": b.id,
-            "marc_no": b.marc_no or None,
-            "title": b.title,
-            "author": b.author or None,
-            "category": b.category or None,
-            "call_no": b.call_no or None,
-            "year": None,
-            "publisher": b.publisher or None,
-            "status": status_label(b.status),
-            "location": format_location(b.location, b.call_no),
-            "source": "db",
-            "holdings": [],
-            "holdings_total": 0,
-        }
-        for b in books
-    ]
-
-
-def _online_card_items(books: list) -> list[dict]:
-    return [
-        {
-            "book_id": None,
-            "marc_no": item.marc_no or None,
-            "title": item.title,
-            "author": item.author or None,
-            "category": item.category or None,
-            "call_no": item.call_no or None,
-            "year": item.pub_year or None,
-            "publisher": item.publisher or None,
-            "status": item.status or None,
-            "location": None,
-            "source": "opac",
-            "holdings": [],
-            "holdings_total": item.total_holdings or 0,
-        }
-        for item in books
-    ]
 
 
 def _format_local_books(books: list[Book]) -> str:
@@ -163,12 +124,12 @@ async def search_books(query: str, field: str = "any") -> str:
             )
             return str(exc)
         text = _format_online_books(result)
-        if result.items and publish_books_card("search", _online_card_items(result.items)):
+        if result.items and publish_books_card("search", online_card_items(result.items)):
             text += _SEARCH_CARD_NOTE
         return text
 
     if normalized_field == "marc_no":
-        conditions = [Book.marc_no == query]
+        conditions = identifier_conditions(marc_no=query)
     else:
         columns = _LOCAL_FIELD_COLUMNS.get(normalized_field, _LOCAL_FIELD_COLUMNS["any"])
         conditions = keyword_conditions(columns, query)
@@ -186,7 +147,7 @@ async def search_books(query: str, field: str = "any") -> str:
     if not books:
         return "未找到相关图书。可以更换关键词，或改用作者、ISBN、索书号检索。"
     text = _format_local_books(books)
-    if publish_books_card("search", _local_card_items(books)):
+    if publish_books_card("search", local_card_items(books)):
         text += _SEARCH_CARD_NOTE
     return text
 

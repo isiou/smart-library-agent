@@ -223,16 +223,20 @@ function syncQuery(extra = {}) {
   router.replace({ query })
 }
 
+let locateSeq = 0
+
 /** 定位一个索书号或馆藏地；`shelfNumber` 是复本的具体架号/架号区间。 */
 async function locate(raw, shelfText = '', shelfNumber = '') {
   const callNo = (raw || '').trim()
   const holding = (shelfText || '').trim()
   const rackText = (shelfNumber || '').trim()
   if (!callNo && !holding) return
+  const ticket = ++locateSeq
   locating.value = true
   error.value = ''
   try {
     const data = await locateBook({ callNo, shelfText: holding, shelfNumber: rackText })
+    if (ticket !== locateSeq) return
     result.value = data
     selectedZone.value = null
     selectedFeature.value = null
@@ -242,9 +246,9 @@ async function locate(raw, shelfText = '', shelfNumber = '') {
     }
     syncQuery({ call_no: callNo, shelf: holding, shelf_number: rackText })
   } catch (e) {
-    error.value = extractErrorMessage(e, '定位失败，请稍后重试')
+    if (ticket === locateSeq) error.value = extractErrorMessage(e, '定位失败，请稍后重试')
   } finally {
-    locating.value = false
+    if (ticket === locateSeq) locating.value = false
   }
 }
 
@@ -289,7 +293,9 @@ function resetView() {
   syncQuery()
 }
 
-onMounted(async () => {
+async function loadLayoutData() {
+  loading.value = true
+  error.value = ''
   try {
     layout.value = await getLayout()
     const first = floors.value[0]?.level ?? 2
@@ -313,7 +319,9 @@ onMounted(async () => {
       stats.value = data
     })
     .catch(() => {})
-})
+}
+
+onMounted(loadLayoutData)
 
 watch(mode, (value) => {
   if (value === 'building' && viewAngle.value === 'top') viewAngle.value = 'iso'
@@ -361,12 +369,16 @@ watch(
       <div>
         <p class="eyebrow">特色服务 · 馆藏布局</p>
         <h1>馆藏布局</h1>
+        <p class="page-subtitle">查看四层馆藏分区、开敞区与索书号定位</p>
       </div>
       <button class="btn btn-secondary btn-sm" type="button" @click="resetView">重置视角</button>
     </header>
 
     <div v-if="loading" class="status-msg" role="status">正在加载布局…</div>
-    <div v-else-if="error && !layout" class="status-msg error" role="alert">{{ error }}</div>
+    <div v-else-if="error && !layout" class="status-msg error" role="alert">
+      {{ error }}
+      <button class="btn btn-secondary btn-sm" type="button" @click="loadLayoutData">重新加载</button>
+    </div>
 
     <div v-else class="layout-body">
       <div class="layout-main">
@@ -459,7 +471,7 @@ watch(
             <p class="result-note">{{ error }}</p>
           </div>
 
-          <div v-else-if="result" class="result-card" :class="{ miss: !result.matched }">
+          <div v-else-if="result" class="result-card" :class="{ miss: !result.matched }" aria-live="polite">
             <template v-if="result.matched">
               <p class="result-callno">{{ result.call_no || '馆藏地定位' }}</p>
               <p class="result-where">
@@ -585,7 +597,7 @@ watch(
 
 .page-head {
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-4);
   flex-wrap: wrap;
@@ -713,11 +725,13 @@ watch(
   border-radius: var(--radius-full);
   background: var(--color-surface);
   color: var(--color-text-muted);
-  transition: box-shadow var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .callno-field:focus-within {
-  box-shadow: 0 0 0 3px var(--color-primary-ring);
+  border-color: var(--color-primary);
 }
 
 .callno-field input {

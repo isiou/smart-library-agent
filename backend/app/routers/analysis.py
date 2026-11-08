@@ -33,18 +33,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/analysis", tags=["analysis"])
 
 
-# 空间解读（管理员）
-
-
-@router.get("/space", response_model=AnalysisOut)
-async def get_space_analysis(
-    session: AsyncSession = Depends(get_session),
-    _admin=Depends(require_admin),
-):
-    """读取上次生成的空间 AI 解读。未生成过则 404（前端提示点按钮）。"""
-    cached = await svc.load_cached(session, svc.SCOPE_SPACE, "")
-    if cached is None:
-        raise HTTPException(status_code=404, detail="尚未生成空间 AI 解读")
+def _cached_out(cached) -> AnalysisOut:
     return AnalysisOut(
         scope=cached.scope,
         subject_key=cached.subject_key,
@@ -58,6 +47,21 @@ async def get_space_analysis(
         stale=False,
         generated_at=as_local_iso(cached.created_at) or "",
     )
+
+
+# 空间解读（管理员）
+
+
+@router.get("/space", response_model=AnalysisOut)
+async def get_space_analysis(
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """读取上次生成的空间 AI 解读。未生成过则 404（前端提示点按钮）。"""
+    cached = await svc.load_cached(session, svc.SCOPE_SPACE, "")
+    if cached is None:
+        raise HTTPException(status_code=404, detail="尚未生成空间 AI 解读")
+    return _cached_out(cached)
 
 
 @router.post("/space", response_model=AnalysisOut)
@@ -112,19 +116,7 @@ async def get_reader_analysis(
     cached = await svc.load_cached(session, svc.SCOPE_READER, str(current_user.id))
     if cached is None:
         raise HTTPException(status_code=404, detail="尚未生成阅读画像")
-    return AnalysisOut(
-        scope=cached.scope,
-        subject_key=cached.subject_key,
-        title=cached.title or "",
-        summary=cached.summary or "",
-        findings=cached.findings or [],
-        actions=cached.actions or [],
-        cited_numbers=cached.cited_numbers or [],
-        provider=cached.provider or "",
-        cached=True,
-        stale=False,
-        generated_at=as_local_iso(cached.created_at) or "",
-    )
+    return _cached_out(cached)
 
 
 @router.post("/reader", response_model=AnalysisOut)

@@ -123,9 +123,10 @@ const totalPages = computed(() => Math.max(1, Math.ceil(store.total / pageSize.v
 const collectionSize = computed(() => totalBooks.value)
 
 const resultContext = computed(() => {
-  const keyword = query.value.trim()
+  const active = readSearchQuery(route.query)
+  const keyword = (active.q || '').trim()
   if (keyword) return `“${keyword}”`
-  if (category.value) return category.value
+  if (active.category) return active.category
   return '全部馆藏'
 })
 
@@ -363,7 +364,6 @@ function goPage(p) {
     page: p,
     browse: true,
   })
-  window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
 function backToLanding() {
@@ -858,7 +858,6 @@ function countOf(c) {
 
 .landing-search:focus-within {
   border-color: var(--color-primary-text);
-  box-shadow: 0 0 0 3px var(--color-primary-ring);
 }
 
 .search-alert {
@@ -1081,7 +1080,6 @@ function countOf(c) {
 
 .search-bar:focus-within {
   border-color: var(--color-primary-text);
-  box-shadow: 0 0 0 3px var(--color-primary-ring);
 }
 
 .search-bar .form-select {

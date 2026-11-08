@@ -250,6 +250,8 @@ async def _run_migrations(conn) -> None:
     sessions_cols = await get_column_names("chat_sessions")
     if "user_id" not in sessions_cols:
         await conn.execute(text("ALTER TABLE chat_sessions ADD COLUMN user_id INTEGER"))
+    if "pinned" not in sessions_cols:
+        await conn.execute(text("ALTER TABLE chat_sessions ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT 0"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chat_sessions_user_id ON chat_sessions (user_id)"))
 
     # books: 图书馆开放数据导入需要书目记录号与索书号。
@@ -533,6 +535,6 @@ async def close_database() -> None:
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI 依赖：给出一个事务边界的 `AsyncSession`。"""
+    """FastAPI 依赖：给出一个 `AsyncSession`；本依赖不自动提交，写操作必须显式 commit。"""
     async with async_session() as session:
         yield session

@@ -201,6 +201,9 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
           >
             <AppIcon :name="copyState === 'done' ? 'check-circle' : 'clipboard-list'" :size="16" />
           </button>
+          <span class="sr-only" aria-live="polite">
+            {{ copyState === 'done' ? '链接已复制' : copyState === 'fail' ? '复制失败' : '' }}
+          </span>
           <button class="icon-btn" type="button" title="关闭" aria-label="关闭" @click="emit('close')">
             <AppIcon name="x" :size="16" />
           </button>
@@ -214,7 +217,10 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
       <AppSkeleton theme="dh" variant="card" :rows="4" label="正在载入档案" />
     </div>
 
-    <p v-else-if="error" class="error">{{ error }}</p>
+    <p v-else-if="error" class="error">
+      {{ error }}
+      <button class="btn btn-secondary btn-sm" type="button" @click="load(props.itemId)">重试</button>
+    </p>
 
     <div v-else-if="item" class="drawer-body">
       <div v-if="showBadges" class="badges">

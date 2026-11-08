@@ -306,10 +306,10 @@ function wechatHint() {
   const item = wechat.value
   if (!item) return ''
   if (!data.value?.online_data_enabled) {
-    return '当前为离线模式；如需公众号同步，请联系后端管理员启用'
+    return '当前为离线模式；需由部署方开启在线数据模式后重启服务'
   }
   if (item.provider === 'none' || !item.configured) {
-    return '公众号活动同步未启用，请联系后端管理员启用'
+    return '公众号活动同步未配置；需在部署配置中填写同步凭据后重启服务'
   }
   return item.hint || ''
 }
@@ -477,7 +477,7 @@ onBeforeUnmount(() => {
 
     <div v-if="data && !data.online_data_enabled" class="mode-banner" role="status">
       <AppIcon name="alert-circle" :size="16" />
-      <span>在线数据模式未启用，同步任务不会运行。请联系后端管理员启用后重启服务。</span>
+      <span>在线数据模式未启用，同步任务不会运行。需由部署方开启在线数据模式后重启服务。</span>
     </div>
 
     <p v-if="formError" class="notice-banner error" role="alert">
@@ -487,27 +487,22 @@ onBeforeUnmount(() => {
       </span>
     </p>
 
-    <div v-if="error" class="sync-toast-stack">
-      <div class="sync-toast error" role="alert">
-        <span class="toast-text">
-          <AppIcon name="info" :size="16" />
-          <span>{{ error }}</span>
-        </span>
-        <div class="toast-actions">
-          <button class="btn btn-secondary btn-sm" type="button" @click="load()">重试</button>
-          <button class="toast-close" type="button" aria-label="关闭提示" @click="error = ''">
-            <AppIcon name="x" :size="16" />
-          </button>
-        </div>
-      </div>
-    </div>
+    <p v-if="error" class="notice-banner error" role="alert">
+      <span class="banner-text">
+        <AppIcon name="info" :size="15" />
+        <span>{{ error }}</span>
+      </span>
+      <button class="btn btn-secondary btn-sm" type="button" @click="load()">重试</button>
+    </p>
 
     <div v-if="loading && !data" class="status-msg" role="status">正在读取同步状态…</div>
 
     <template v-else-if="data">
       <section class="stat-strip" aria-label="同步概览">
         <div class="item">
-          <span class="value">{{ activeTaskCount }}<span class="unit">/3</span></span>
+          <span class="value"
+            >{{ activeTaskCount }}<span class="unit">/{{ data.tasks.length }}</span></span
+          >
           <span class="label">已启用任务</span>
         </div>
         <div class="item">
@@ -591,7 +586,7 @@ onBeforeUnmount(() => {
             </p>
           </div>
 
-          <div class="task-config">
+          <div v-if="form[task.key]" class="task-config">
             <label class="switch-row">
               <input
                 v-model="form[task.key].enabled"
@@ -825,6 +820,7 @@ onBeforeUnmount(() => {
       :message="`确定立即触发「${taskLabel(pendingTrigger)}」同步？该任务会拉取并更新前台可见内容。`"
       :busy="!!triggering"
       :error="triggerError"
+      confirm-label="立即同步"
       @confirm="confirmTrigger"
       @cancel="pendingTrigger = null"
     />
@@ -854,7 +850,7 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-bottom: var(--space-1);
+  margin-bottom: var(--space-2);
 }
 
 .sync-head h1 {
@@ -887,94 +883,6 @@ onBeforeUnmount(() => {
   color: var(--color-warning-text);
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
-}
-
-.sync-toast-stack {
-  position: fixed;
-  right: var(--space-6);
-  bottom: var(--space-6);
-  z-index: var(--z-toast);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-3);
-  max-width: min(460px, calc(100vw - 32px));
-}
-
-.sync-toast {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  width: 100%;
-  padding: 12px 12px 12px 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border);
-  box-shadow: var(--shadow-overlay);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
-  animation: toast-in var(--duration-fast) ease-out;
-}
-
-.sync-toast.error {
-  background: var(--color-error-bg);
-  color: var(--color-error-text);
-}
-
-.toast-text {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.toast-text svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.toast-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.toast-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.toast-close:hover {
-  background: var(--color-surface);
-}
-
-.toast-close:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
-}
-
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .mode-banner {
@@ -1557,17 +1465,10 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 767px) {
   .sync-page .stat-strip > .item:last-child:nth-child(odd) {
     grid-column: span 2;
     border-left: 0;
-  }
-
-  .sync-toast {
-    right: var(--space-4);
-    bottom: var(--space-4);
-    left: var(--space-4);
-    max-width: none;
   }
 }
 </style>

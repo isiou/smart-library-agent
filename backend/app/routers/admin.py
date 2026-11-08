@@ -20,6 +20,7 @@ from app.database.models import (
     BorrowingRecord,
     ChatSession,
     KnowledgeEntry,
+    Location,
     Regulation,
     User,
 )
@@ -36,6 +37,7 @@ from app.schemas.admin import (
     IndexJobOut,
     IndexRebuildAllRequest,
     IndexStatusResponse,
+    LocationAdminResponse,
     ResetPasswordRequest,
     UserAdminListResponse,
     UserAdminResponse,
@@ -49,6 +51,7 @@ from app.services import task_service
 from app.services.catalog_highlight_service import sync_all
 from app.utils.audit import audit
 from app.utils.auth import get_password_hash, require_admin
+from app.utils.datetimes import now_local_naive
 from app.utils.pagination import page_window
 
 
@@ -258,6 +261,18 @@ async def get_background_task(task_id: str, _admin=Depends(require_admin)):
 
 
 # 图书管理
+
+
+@router.get("/locations", response_model=list[LocationAdminResponse])
+async def list_locations(
+    session: AsyncSession = Depends(get_session),
+    _admin=Depends(require_admin),
+):
+    """馆藏位置选项，供图书编辑表单选择；按楼层、区域、架位排序。需管理员；只读。"""
+    rows = (
+        await session.execute(select(Location).order_by(Location.floor, Location.section, Location.shelf))
+    ).scalars()
+    return list(rows)
 
 
 @router.get("/books", response_model=BookAdminListResponse)
@@ -551,8 +566,6 @@ async def return_book(
     if record.status not in {"borrowed", "overdue"}:
         # 409 而不是 400：请求本身合法，冲突的是资源当前状态（API_STYLE 的口径）。
         raise HTTPException(status_code=409, detail="该图书当前不在借出状态")
-
-    from app.utils.datetimes import now_local_naive
 
     now = now_local_naive()
     record.returned_at = now

@@ -1,15 +1,6 @@
 /** 特藏数字人文前端 API：条目、三元组、图谱、策展与向量索引。 */
 import client from './client'
 
-// Tier 2.5 特藏数字人文
-// AI 策展与知识抽取会同步调用大模型，远超默认 30s，因此单列长超时。
-//
-// 注意：`POST /special-collections/import`（从公众号导入特藏）在后端存在，
-// 但前端从没有过调用点 —— 空状态文案里的「导入」从来没有对应按钮。
-// 该绑定自加入起就没人调用，已删除；要恢复功能得连界面入口一起做。
-
-const LONG_REQUEST = { timeout: 0 }
-
 export async function listTypes() {
   const { data } = await client.get('/special-collections/types')
   return data
@@ -103,13 +94,12 @@ export async function getItemTriples(id) {
 }
 
 export async function extractItem(id) {
-  const { data } = await client.post(`/special-collections/${id}/extract`, null, LONG_REQUEST)
+  const { data } = await client.post(`/special-collections/${id}/extract`, null)
   return data
 }
 
 export async function rebuildGraph(collectionType = '') {
   const { data } = await client.post('/special-collections/graph/rebuild', null, {
-    ...LONG_REQUEST,
     params: collectionType ? { collection_type: collectionType } : {},
   })
   return data
@@ -128,7 +118,6 @@ export async function reindexSpecial({ limit = null, force = false, includeArchi
   if (force) params.force = true
   if (includeArchived) params.include_archived = true
   const { data } = await client.post('/special-collections/reindex', null, {
-    ...LONG_REQUEST,
     params,
   })
   return data
@@ -148,7 +137,7 @@ export async function getExhibition(id) {
 }
 
 export async function createExhibition(body) {
-  const { data } = await client.post('/special-collections/exhibitions', body, LONG_REQUEST)
+  const { data } = await client.post('/special-collections/exhibitions', body)
   return data
 }
 

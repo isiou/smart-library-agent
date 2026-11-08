@@ -19,6 +19,7 @@ const { mode, resolved, options, setMode } = useThemeMode()
 const open = ref(false)
 const rootRef = ref(null)
 const triggerRef = ref(null)
+const menuRef = ref(null)
 // 触发器与菜单的 id 同源生成，供 aria-controls 关联（同 PersonaLifecycleBar 的做法）。
 const triggerId = useId()
 const menuId = useId()
@@ -140,36 +141,40 @@ onBeforeUnmount(() => {
       aria-label="切换主题"
       @click="toggleMenu"
     >
-      <AppIcon :name="resolved === 'dark' ? 'moon' : 'sun'" :size="17" />
+      <Transition name="theme-icon" mode="out-in">
+        <AppIcon :key="resolved" :name="resolved === 'dark' ? 'moon' : 'sun'" :size="17" />
+      </Transition>
     </button>
 
     <!-- 菜单语义（role="menu" 只包三档选项）：与 ChatView 人格菜单同一套交互 ——
          ↑↓ 循环、Home/End 首尾、Esc 关闭还焦、Tab 关闭还焦。标题不进 menu，
          避免非菜单内容混进读屏遍历。 -->
-    <div
-      v-if="open"
-      :id="menuId"
-      ref="menuRef"
-      class="theme-menu"
-      role="menu"
-      aria-label="主题"
-      @keydown="onMenuKeydown"
-    >
-      <button
-        v-for="option in options"
-        :key="option.value"
-        type="button"
-        class="theme-option"
-        :class="{ active: option.value === mode }"
-        role="menuitemradio"
-        :aria-checked="option.value === mode"
-        @click="choose(option.value)"
+    <Transition name="theme-pop">
+      <div
+        v-if="open"
+        :id="menuId"
+        ref="menuRef"
+        class="theme-menu"
+        role="menu"
+        aria-label="主题"
+        @keydown="onMenuKeydown"
       >
-        <AppIcon :name="option.icon" :size="15" />
-        <span class="theme-option-label">{{ option.label }}</span>
-        <AppIcon v-if="option.value === mode" name="check-circle" :size="14" class="theme-check" />
-      </button>
-    </div>
+        <button
+          v-for="option in options"
+          :key="option.value"
+          type="button"
+          class="theme-option"
+          :class="{ active: option.value === mode }"
+          role="menuitemradio"
+          :aria-checked="option.value === mode"
+          @click="choose(option.value)"
+        >
+          <AppIcon :name="option.icon" :size="15" />
+          <span class="theme-option-label">{{ option.label }}</span>
+          <AppIcon v-if="option.value === mode" name="check-circle" :size="14" class="theme-check" />
+        </button>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -206,14 +211,35 @@ onBeforeUnmount(() => {
   color: var(--color-text);
 }
 
+/* 日/月图标切换：小幅翻转淡化，不改变按钮尺寸。 */
+.theme-icon-enter-active,
+.theme-icon-leave-active {
+  transition:
+    opacity var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.theme-icon-enter-from {
+  opacity: 0;
+  transform: rotate(-35deg) scale(0.8);
+}
+
+.theme-icon-leave-to {
+  opacity: 0;
+  transform: rotate(35deg) scale(0.8);
+}
+
 /* 浮层：唯一允许用 --shadow-overlay 的场景之一（与模态、抽屉同档）。 */
 .theme-menu {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
   z-index: var(--z-menu);
-  min-width: 148px;
-  padding: var(--space-1);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 176px;
+  padding: 6px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -223,15 +249,17 @@ onBeforeUnmount(() => {
 .theme-option {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 10px;
   width: 100%;
-  padding: 8px 10px;
+  height: 34px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   text-align: left;
+  cursor: pointer;
   transition:
     background var(--transition-fast),
     color var(--transition-fast);
@@ -242,24 +270,44 @@ onBeforeUnmount(() => {
   color: var(--color-text);
 }
 
-/* 选中项用墨色 + 勾，不涂亮蓝：主色留给主行动点。 */
+/* 选中态用浅底 + 墨字 + 勾；主色留给主行动点。 */
 .theme-option.active {
+  background: var(--color-bg-subtle);
   color: var(--color-text);
   font-weight: var(--weight-medium);
 }
 
 .theme-option-label {
   flex: 1;
+  min-width: 0;
 }
 
 .theme-check {
-  color: var(--color-text-muted);
   flex-shrink: 0;
+  color: var(--color-text-muted);
 }
 
-@media (max-width: 560px) {
-  .theme-menu {
-    min-width: 132px;
+.theme-option.active .theme-check {
+  color: var(--color-text);
+}
+
+.theme-pop-enter-active,
+.theme-pop-leave-active {
+  transition:
+    opacity var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.theme-pop-enter-from,
+.theme-pop-leave-to {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-pop-enter-active,
+  .theme-pop-leave-active {
+    transition: none;
   }
 }
 </style>

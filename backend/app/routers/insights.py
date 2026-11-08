@@ -21,7 +21,7 @@ from app.schemas.special_collection import (
 )
 from app.services import collection_insight_service as cis
 from app.utils.auth import require_admin
-from app.utils.datetimes import now_local_iso
+from app.utils.datetimes import as_local_iso, now_local_iso
 
 
 logger = logging.getLogger(__name__)
@@ -29,12 +29,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/insights", tags=["insights"])
 
 
-def _report(insights: list[cis.Insight]) -> InsightReportOut:
+def _report(insights: list[cis.Insight], generated_at: str | None = None) -> InsightReportOut:
     counts: dict[str, int] = {}
     for insight in insights:
         counts[insight.kind] = counts.get(insight.kind, 0) + 1
     return InsightReportOut(
-        generated_at=now_local_iso(),
+        generated_at=generated_at or now_local_iso(),
         total=len(insights),
         counts=counts,
         items=[InsightOut(**i.to_dict()) for i in insights],
@@ -69,11 +69,16 @@ async def collection_report(
             ),
         )
 
+    generated_at = None
     try:
         if refresh:
             insights = await cis.run_analysis(session, persist=False, kinds=(kind,) if kind else None)
         else:
             rows = await cis.load_persisted(session)
+            # `generated_at` 是快照生成时间，不是本次请求时间；读快照时取行的
+            # 最大 created_at，否则一周前的快照会显示成“刚刚生成”。
+            newest = max((row.created_at for row in rows), default=None)
+            generated_at = as_local_iso(newest) if newest else None
             insights = [
                 cis.Insight(
                     kind=row.kind,
@@ -90,7 +95,7 @@ async def collection_report(
 
     if kind:
         insights = [i for i in insights if i.kind == kind]
-    return _report(insights)
+    return _report(insights, generated_at)
 
 
 @router.get("/collection/overview", response_model=CollectionOverviewOut)

@@ -50,7 +50,7 @@ async function loadMine() {
         throw e
       }
     },
-    { latest: true },
+    { latest: true, latestKey: 'mine' },
   )
   if (data) {
     profileMissing.value = false
@@ -62,8 +62,13 @@ async function loadMine() {
 }
 
 async function loadAll() {
-  const data = await run(() => api.listCommunities(), { latest: true })
+  const data = await run(() => api.listCommunities(), { latest: true, latestKey: 'all' })
   if (Array.isArray(data)) allCommunities.value = data
+}
+
+async function retryAll() {
+  await loadMine()
+  await loadAll()
 }
 
 /** 图谱是另一块独立数据，不参与重载的先后判定，因此不带 `latest`。 */
@@ -134,16 +139,7 @@ onMounted(async () => {
 
     <div v-if="error" class="alert" role="alert">
       {{ error }}
-      <button
-        class="btn btn-secondary btn-sm"
-        type="button"
-        @click="
-          loadMine();
-          loadAll()
-        "
-      >
-        重试
-      </button>
+      <button class="btn btn-secondary btn-sm" type="button" @click="retryAll">重试</button>
     </div>
     <p v-if="loading" class="muted" role="status">正在计算匹配结果…</p>
 
@@ -249,6 +245,7 @@ onMounted(async () => {
       :show="showRecomputeConfirm"
       title="重新计算社群"
       message="将按全部读者的偏好标签与借阅类目重新计算画像与社群，数据量较大时可能需要数十秒。现在开始吗？"
+      confirm-label="开始重算"
       @confirm="handleRecomputeConfirm"
       @cancel="showRecomputeConfirm = false"
     />
@@ -256,19 +253,13 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.community-view {
-  padding: var(--space-6);
-  max-width: var(--content-max);
-  margin: 0 auto;
-}
-
 .page-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: flex-end;
   flex-wrap: wrap;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .page-head > div {
@@ -279,7 +270,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: 0 0 var(--space-1);
+  margin: 0 0 var(--space-2);
 }
 
 .panel h2 {

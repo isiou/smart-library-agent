@@ -12,6 +12,7 @@ from app.tools.common import (
     identifier_conditions,
     is_online_mode,
     keyword_conditions,
+    local_card_items,
     publish_books_card,
     status_label,
 )
@@ -192,24 +193,7 @@ async def get_book_location(marc_no: str = "", call_no: str = "", title: str = "
         f"位于 {format_location(b.location, b.call_no)}"
         for b in books
     ]
-    items = [
-        {
-            "book_id": b.id,
-            "marc_no": b.marc_no or None,
-            "title": b.title,
-            "author": b.author or None,
-            "category": b.category or None,
-            "call_no": b.call_no or None,
-            "year": None,
-            "publisher": b.publisher or None,
-            "status": status_label(b.status),
-            "location": format_location(b.location, b.call_no),
-            "source": "db",
-            "holdings": [],
-            "holdings_total": 0,
-        }
-        for b in books
-    ]
+    items = local_card_items(books)
     text = header + "\n".join(lines)
     if publish_books_card("location", items):
         text += _LOCATION_CARD_NOTE

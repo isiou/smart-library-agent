@@ -41,7 +41,7 @@ const routes = [
     beforeEnter: (to) => {
       const sessionId = String(to.params.sessionId || '')
       // 与后端 `_VALID_SESSION_ID` 保持一致；畸形 id 直接回到新对话，不发请求。
-      return !sessionId || /^[A-Za-z0-9_-]{8,64}$/.test(sessionId) ? true : { name: 'chat' }
+      return !sessionId || /^[A-Za-z0-9_-]{8,64}$/.test(sessionId) ? true : { name: 'chat', query: to.query }
     },
   },
   {
@@ -99,6 +99,12 @@ const routes = [
     name: 'admin-sync',
     component: () => import('../views/AdminSyncView.vue'),
     meta: { requiresAuth: true, requiresAdmin: true, title: '同步管理' },
+  },
+  {
+    path: '/admin/indexes',
+    name: 'admin-indexes',
+    component: () => import('../views/IndexManageView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: '索引管理' },
   },
   {
     path: '/admin',

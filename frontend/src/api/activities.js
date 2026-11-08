@@ -51,7 +51,7 @@ export async function deleteActivity(id) {
 
 /** 批量粘贴公众号链接导入。不需要微信凭据，但仍需管理员登录。 */
 export async function importActivityUrls(urls, { kind = '' } = {}) {
-  const { data } = await client.post('/activities/import-urls', { urls, kind }, { timeout: 0 })
+  const { data } = await client.post('/activities/import-urls', { urls, kind })
   return data
 }
 
@@ -81,6 +81,6 @@ export async function refineActivity(id, provider = '') {
 
 /** 批量整理。ids 为空时整理所有待整理的（pending / failed）。 */
 export async function refineActivities({ ids = [], limit = 50, provider = '' } = {}) {
-  const { data } = await client.post('/activities/refine-batch', { ids, limit, provider }, { timeout: 0 })
+  const { data } = await client.post('/activities/refine-batch', { ids, limit, provider })
   return data
 }

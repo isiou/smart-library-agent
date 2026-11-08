@@ -24,6 +24,7 @@ import AppIcon from '../components/common/AppIcon.vue'
 import AppSkeleton from '../components/common/AppSkeleton.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import ModalShell from '../components/common/ModalShell.vue'
+import PagerBar from '../components/common/PagerBar.vue'
 import TaskStatus from '../components/common/TaskStatus.vue'
 // G6 与布局引擎体积较大。首屏只需要资源卡片；图谱/详情抽屉改成按需加载，
 // 否则打开特藏首页就要先下载整个图渲染引擎。
@@ -112,7 +113,6 @@ const {
   someSelected,
   selectedActiveCount,
   selectedArchivedCount,
-  totalPages,
   colorOf,
   keywordsOf,
   paperCountOf,
@@ -123,7 +123,6 @@ const {
   loadItems,
   applyFilters,
   resetFilters,
-  goToPage,
   jumpToPage,
   changeSize,
   startCreateResource,
@@ -417,7 +416,7 @@ async function openDetailByName(nodeId) {
     const matches = (data.items || []).filter((it) => it.creator === name || it.title === name)
     const hit = matches.find((it) => it.is_scholar)
     if (hit) {
-      router.push({ name: 'scholar-profile', params: { id: hit.id } })
+      router?.push({ name: 'scholar-profile', params: { id: hit.id } })
       return
     }
     if (matches.length) {
@@ -464,10 +463,8 @@ onMounted(async () => {
         <h1>特藏数字人文</h1>
         <p class="hero-subtitle">文化特藏室 · 数字人文数据库</p>
         <p class="sub">收录闽南地方文献、红树学人档案与语言文化资料</p>
+        <!-- 展区切换由下方常驻页签承担，页头不再重复一组「浏览特藏 / 图谱 / 策展」入口。 -->
         <div class="hero-actions">
-          <button class="hero-btn primary" type="button" @click="switchTab('items')">浏览特藏</button>
-          <button class="hero-btn" type="button" @click="switchTab('graph')">知识图谱</button>
-          <button class="hero-btn" type="button" @click="switchTab('curation')">线上策展</button>
           <button class="hero-btn" type="button" @click="backToLibrary">返回图书馆</button>
           <!-- 独立展厅不套应用侧栏，游客看完特藏没有登录入口；登录框在 /chat 上由
                `?login=1` 拉起，这里沿用同一条路径而不是再造一个登录界面。 -->
@@ -477,16 +474,13 @@ onMounted(async () => {
       <div class="head-right">
         <div v-if="graphStats" class="hero-stats">
           <div class="hero-stat">
-            <strong>{{ graphStats.items }}</strong
-            ><span>条特藏</span>
+            <strong>{{ graphStats.items }}</strong><span>条特藏</span>
           </div>
           <div class="hero-stat">
-            <strong>{{ graphStats.triples }}</strong
-            ><span>条知识关系</span>
+            <strong>{{ graphStats.triples }}</strong><span>条知识关系</span>
           </div>
           <div v-if="graphStats.archived && auth.isAdmin" class="hero-stat muted-stat">
-            <strong>{{ graphStats.archived }}</strong
-            ><span>条已归档</span>
+            <strong>{{ graphStats.archived }}</strong><span>条已归档</span>
           </div>
         </div>
         <div v-else class="hero-stats" aria-hidden="true">
@@ -519,51 +513,32 @@ onMounted(async () => {
         <!-- 重建索引可能跑很久（全量约 25 分钟）：沿用 ActivityCenterView 的接法，
              把 useBackgroundTask 已轮询到的状态接给 TaskStatus；失败仍由页头 alert
              承担，这里只在执行中显示状态与已耗时，不重复报错。 -->
-        <TaskStatus
-          v-if="auth.isAdmin"
-          class="reindex-task"
-          :running="reindexRunning"
-          :status-label="reindexStatusLabel"
-          :elapsed="reindexElapsed"
-        />
+        <TaskStatus v-if="auth.isAdmin" class="reindex-task" :running="reindexRunning"
+          :status-label="reindexStatusLabel" :elapsed="reindexElapsed" />
       </div>
     </header>
 
-    <div v-if="pageError" class="alert" role="alert">{{ pageError }}</div>
+    <div v-if="pageError" class="alert" role="alert">
+      {{ pageError }}
+      <button class="btn btn-secondary btn-sm" type="button" @click="loadItems()">重试</button>
+    </div>
     <div v-if="notice" class="notice" role="status">{{ notice }}</div>
 
     <nav class="tabs dh-tabs" role="group" aria-label="特藏数字人文展区">
-      <button
-        type="button"
-        :aria-pressed="tab === 'items'"
-        :class="{ active: tab === 'items' }"
-        @click="switchTab('items')"
-      >
+      <button type="button" :aria-pressed="tab === 'items'" :class="{ active: tab === 'items' }"
+        @click="switchTab('items')">
         <span>特藏展厅</span>
       </button>
-      <button
-        v-if="auth.isAdmin"
-        type="button"
-        :aria-pressed="tab === 'manage'"
-        :class="{ active: tab === 'manage' }"
-        @click="switchTab('manage')"
-      >
+      <button v-if="auth.isAdmin" type="button" :aria-pressed="tab === 'manage'" :class="{ active: tab === 'manage' }"
+        @click="switchTab('manage')">
         <span>档案管理</span>
       </button>
-      <button
-        type="button"
-        :aria-pressed="tab === 'graph'"
-        :class="{ active: tab === 'graph' }"
-        @click="switchTab('graph')"
-      >
+      <button type="button" :aria-pressed="tab === 'graph'" :class="{ active: tab === 'graph' }"
+        @click="switchTab('graph')">
         <span>知识图谱</span>
       </button>
-      <button
-        type="button"
-        :aria-pressed="tab === 'curation'"
-        :class="{ active: tab === 'curation' }"
-        @click="switchTab('curation')"
-      >
+      <button type="button" :aria-pressed="tab === 'curation'" :class="{ active: tab === 'curation' }"
+        @click="switchTab('curation')">
         <span>线上策展</span>
       </button>
     </nav>
@@ -582,12 +557,7 @@ onMounted(async () => {
 
       <div class="dh-search">
         <div class="filters">
-          <input
-            v-model="keyword"
-            aria-label="按题名、责任者或年代检索"
-            placeholder="按题名、责任者或年代检索"
-            @keyup.enter="applyFilters"
-          />
+          <input v-model="keyword" aria-label="按题名、责任者或年代检索" placeholder="按题名、责任者或年代检索" @keyup.enter="applyFilters" />
           <select v-model="itemsTypeFilter" aria-label="按类别筛选" @change="applyFilters">
             <option value="">全部类别</option>
             <option v-for="t in types" :key="t.value" :value="t.value">{{ t.label }}</option>
@@ -599,12 +569,7 @@ onMounted(async () => {
         </div>
 
         <div class="semantic">
-          <input
-            v-model="semanticQuery"
-            aria-label="输入自然语言描述"
-            placeholder="输入自然语言描述"
-            @keyup.enter="runSemantic"
-          />
+          <input v-model="semanticQuery" aria-label="输入自然语言描述" placeholder="输入自然语言描述" @keyup.enter="runSemantic" />
           <button class="btn ghost" @click="runSemantic">语义检索</button>
         </div>
       </div>
@@ -618,13 +583,7 @@ onMounted(async () => {
           </h4>
           <button class="btn btn-secondary btn-sm" type="button" @click="clearSemantic">清除结果</button>
         </div>
-        <button
-          v-for="hit in semanticHits"
-          :key="hit.item_id"
-          class="hit"
-          type="button"
-          @click="openSemanticHit(hit)"
-        >
+        <button v-for="hit in semanticHits" :key="hit.item_id" class="hit" type="button" @click="openSemanticHit(hit)">
           <span class="hit-top">
             <span class="badge badge-solid scv-badge">{{ hit.collection_type || '特藏资料' }}</span>
             <strong>{{ hit.title }}</strong>
@@ -637,13 +596,7 @@ onMounted(async () => {
 
       <!-- 页内骨架统一走 AppSkeleton 的 dh 变体：此前这里的 shimmer 副本与
            详情抽屉的 pulse 副本宽高、节奏各自漂移（UX-03）。 -->
-      <AppSkeleton
-        v-if="itemsLoading && !items.length"
-        theme="dh"
-        variant="card"
-        :rows="6"
-        label="正在加载特藏资料"
-      />
+      <AppSkeleton v-if="itemsLoading && !items.length" theme="dh" variant="card" :rows="6" label="正在加载特藏资料" />
       <div v-else-if="!items.length" class="empty-state">
         <p class="muted">
           {{
@@ -652,41 +605,21 @@ onMounted(async () => {
               : '暂无特藏资料'
           }}
         </p>
-        <button
-          v-if="keyword || itemsTypeFilter || itemsStatusFilter || semanticQuery"
-          class="btn btn-secondary btn-sm"
-          type="button"
-          @click="resetFilters"
-        >
+        <button v-if="keyword || itemsTypeFilter || itemsStatusFilter || semanticQuery" class="btn btn-secondary btn-sm"
+          type="button" @click="resetFilters">
           重置筛选
         </button>
-        <button
-          v-else-if="auth.isAdmin"
-          class="btn btn-primary btn-sm"
-          type="button"
-          @click="startCreateResource"
-        >
+        <button v-else-if="auth.isAdmin" class="btn btn-primary btn-sm" type="button" @click="startCreateResource">
           新建资料
         </button>
       </div>
 
       <div v-else class="item-grid">
-        <article
-          v-for="(item, index) in items"
-          :key="item.id"
-          class="item-card clickable dh-card"
-          :style="{
-            '--card-accent': colorOf(item.collection_type),
-            '--card-delay': `${Math.min(index, 8) * 45}ms`,
-          }"
-          role="button"
-          tabindex="0"
-          :aria-label="`查看 ${item.title} 的档案`"
-          title="查看完整档案"
-          @click="openDetail(item)"
-          @keydown.enter="openDetail(item)"
-          @keydown.space.prevent="openDetail(item)"
-        >
+        <article v-for="(item, index) in items" :key="item.id" class="item-card clickable dh-card" :style="{
+          '--card-accent': colorOf(item.collection_type),
+          '--card-delay': `${Math.min(index, 8) * 45}ms`,
+        }" role="button" tabindex="0" :aria-label="`查看 ${item.title} 的档案`" title="查看完整档案" @click="openDetail(item)"
+          @keydown.enter="openDetail(item)" @keydown.space.prevent="openDetail(item)">
           <div class="dh-card-top">
             <span class="badge badge-solid scv-badge" :style="{ background: colorOf(item.collection_type) }">
               {{ item.collection_type_label }}
@@ -701,9 +634,7 @@ onMounted(async () => {
 
           <!-- 学人档案：把最有用的两个数字从一段描述里提出来 -->
           <p v-if="paperCountOf(item)" class="highlights">
-            <span class="hl"
-              ><b>{{ paperCountOf(item) }}</b> 篇论文</span
-            >
+            <span class="hl"><b>{{ paperCountOf(item) }}</b> 篇论文</span>
             <span v-if="yearRangeOf(item)" class="hl">{{ yearRangeOf(item) }}</span>
           </p>
           <!-- 机构与关键词只展示前几个：全量铺开会让同类卡片高度差出几行，底部对不齐 -->
@@ -731,34 +662,14 @@ onMounted(async () => {
       </div>
 
       <!-- 处理器只写单个方法调用：多语句内联 @click 会被 Prettier 拆行并丢掉分隔符（AGENTS.md §7.3） -->
-      <div v-if="total > 8" class="pager">
-        <select
-          :value="size"
-          class="page-size"
-          aria-label="每页条数"
-          @change="changeSize($event.target.value)"
-        >
+      <div v-if="total > 8" class="special-pager">
+        <select :value="size" class="page-size" aria-label="每页条数" @change="changeSize($event.target.value)">
           <option :value="12">12 条/页</option>
           <option :value="24">24 条/页</option>
           <option :value="48">48 条/页</option>
           <option :value="96">96 条/页</option>
         </select>
-        <button :disabled="page <= 1" @click="goToPage(-1)">上一页</button>
-        <span class="jump">
-          第
-          <input
-            :value="page"
-            class="page-input"
-            type="number"
-            min="1"
-            :max="totalPages"
-            aria-label="跳转到页码"
-            @change="jumpToPage($event.target.value)"
-          />
-          / {{ totalPages }} 页
-        </span>
-        <button :disabled="page >= totalPages" @click="goToPage(1)">下一页</button>
-        <span class="muted small">共 {{ total }} 条</span>
+        <PagerBar :page="page" :page-size="size" :total="total" @change="jumpToPage" />
       </div>
     </section>
 
@@ -777,12 +688,7 @@ onMounted(async () => {
       </div>
       <h3>现有资料（{{ total }}）</h3>
       <div class="filters">
-        <input
-          v-model="keyword"
-          aria-label="按题名、责任者或年代检索"
-          placeholder="按题名、责任者或年代检索"
-          @keyup.enter="applyFilters"
-        />
+        <input v-model="keyword" aria-label="按题名、责任者或年代检索" placeholder="按题名、责任者或年代检索" @keyup.enter="applyFilters" />
         <select v-model="itemsTypeFilter" aria-label="按类别筛选" @change="applyFilters">
           <option value="">全部类别</option>
           <option v-for="t in types" :key="t.value" :value="t.value">{{ t.label }}</option>
@@ -795,50 +701,25 @@ onMounted(async () => {
         <button class="btn" type="button" @click="applyFilters">检索</button>
       </div>
 
-      <div
-        v-if="items.length"
-        class="manage-batch"
-        :class="{ 'is-active': selectedIds.length || batchBusy }"
-        role="region"
-        aria-label="批量操作"
-      >
+      <div v-if="items.length" class="manage-batch" :class="{ 'is-active': selectedIds.length || batchBusy }"
+        role="region" aria-label="批量操作">
         <label class="manage-select-all">
-          <input
-            type="checkbox"
-            :checked="pageAllSelected"
-            :indeterminate="someSelected"
-            aria-label="全选本页资料"
-            @change="toggleSelectAll"
-          />
+          <input type="checkbox" :checked="pageAllSelected" :indeterminate="someSelected" aria-label="全选本页资料"
+            @change="toggleSelectAll" />
           全选本页
         </label>
         <span v-if="selectedIds.length" class="selected-count">已选 {{ selectedIds.length }} 条</span>
         <span v-else class="manage-total">共 {{ total }} 条</span>
         <div v-if="selectedIds.length" class="batch-actions">
-          <button
-            v-if="selectedActiveCount"
-            class="btn btn-secondary btn-sm"
-            type="button"
-            :disabled="batchBusy"
-            @click="confirmBatchArchive"
-          >
+          <button v-if="selectedActiveCount" class="btn btn-secondary btn-sm" type="button" :disabled="batchBusy"
+            @click="confirmBatchArchive">
             归档所选（{{ selectedActiveCount }}）
           </button>
-          <button
-            v-if="selectedArchivedCount"
-            class="btn btn-secondary btn-sm"
-            type="button"
-            :disabled="batchBusy"
-            @click="confirmBatchRestore"
-          >
+          <button v-if="selectedArchivedCount" class="btn btn-secondary btn-sm" type="button" :disabled="batchBusy"
+            @click="confirmBatchRestore">
             恢复所选（{{ selectedArchivedCount }}）
           </button>
-          <button
-            class="btn btn-danger btn-sm"
-            type="button"
-            :disabled="batchBusy"
-            @click="confirmBatchDelete"
-          >
+          <button class="btn btn-danger btn-sm" type="button" :disabled="batchBusy" @click="confirmBatchDelete">
             删除所选
           </button>
           <button class="btn ghost btn-sm" type="button" :disabled="batchBusy" @click="clearSelection">
@@ -849,23 +730,13 @@ onMounted(async () => {
       </div>
 
       <div class="manage-list">
-        <div
-          v-for="item in items"
-          :key="item.id"
-          class="manage-row"
-          :class="{
-            'manage-row--archived': item.status === 'archived',
-            'manage-row--selected': selectedIds.includes(item.id),
-          }"
-        >
+        <div v-for="item in items" :key="item.id" class="manage-row" :class="{
+          'manage-row--archived': item.status === 'archived',
+          'manage-row--selected': selectedIds.includes(item.id),
+        }">
           <label class="row-check">
-            <input
-              type="checkbox"
-              :checked="selectedIds.includes(item.id)"
-              :disabled="batchBusy"
-              :aria-label="`选择 ${item.title}`"
-              @change="toggleSelect(item.id)"
-            />
+            <input type="checkbox" :checked="selectedIds.includes(item.id)" :disabled="batchBusy"
+              :aria-label="`选择 ${item.title}`" @change="toggleSelect(item.id)" />
           </label>
           <div class="manage-row-copy">
             <strong>{{ item.title }}</strong>
@@ -893,12 +764,8 @@ onMounted(async () => {
               <button class="btn btn-secondary btn-sm" type="button" @click="startEditResource(item)">
                 编辑
               </button>
-              <button
-                class="btn btn-secondary btn-sm"
-                type="button"
-                :disabled="extractingItemId === item.id"
-                @click="extractResource(item)"
-              >
+              <button class="btn btn-secondary btn-sm" type="button" :disabled="extractingItemId === item.id"
+                @click="extractResource(item)">
                 {{ extractingItemId === item.id ? '重建中…' : '重建关系' }}
               </button>
               <button class="btn btn-secondary btn-sm" type="button" @click="archiveResource(item)">
@@ -914,36 +781,14 @@ onMounted(async () => {
       </div>
       <!-- 管理列表与展柜共用同一份分页状态；10,417 条只靠「下一页」是走不完的，
            这里同样提供每页大小与跳页（与展柜区一致的控件）。 -->
-      <div class="pagination">
-        <select
-          :value="size"
-          class="page-size"
-          aria-label="每页条数"
-          @change="changeSize($event.target.value)"
-        >
+      <div class="special-pager">
+        <select :value="size" class="page-size" aria-label="每页条数" @change="changeSize($event.target.value)">
           <option :value="12">12 条/页</option>
           <option :value="24">24 条/页</option>
           <option :value="48">48 条/页</option>
           <option :value="96">96 条/页</option>
         </select>
-        <button class="btn btn-secondary btn-sm" :disabled="page <= 1" @click="goToPage(-1)">上一页</button>
-        <span class="jump">
-          第
-          <input
-            :value="page"
-            class="page-input"
-            type="number"
-            min="1"
-            :max="totalPages"
-            aria-label="跳转到页码"
-            @change="jumpToPage($event.target.value)"
-          />
-          / {{ totalPages }} 页
-        </span>
-        <button class="btn btn-secondary btn-sm" :disabled="page >= totalPages" @click="goToPage(1)">
-          下一页
-        </button>
-        <span class="muted small">共 {{ total }} 条</span>
+        <PagerBar :page="page" :page-size="size" :total="total" @change="jumpToPage" />
       </div>
 
       <!-- 实体别名（CT-06）：登记「别名 → 规范名」的人工映射；管理卡收进弹窗，
@@ -952,7 +797,7 @@ onMounted(async () => {
         <div class="alias-entry-copy">
           <h3>实体别名</h3>
           <p class="muted small">
-            登记图谱实体的人工别名，聚焦与检索按它解析。规则能推导的简繁与敬称差异无需登记。
+            登记图谱实体的人工别名，聚焦与检索按它解析。
           </p>
         </div>
         <button class="btn btn-secondary btn-sm" type="button" @click="openAliasDialog">管理别名</button>
@@ -978,27 +823,13 @@ onMounted(async () => {
             {{ p.predicate }}（{{ p.count.toLocaleString() }}）
           </option>
         </select>
-        <input
-          v-model="keywordFilter"
-          list="graph-keywords"
-          type="search"
-          aria-label="按关键词聚焦"
-          placeholder="按关键词聚焦"
-          @input="onKeywordInput"
-          @keyup.enter="focusFromGraphInputs"
-        />
+        <input v-model="keywordFilter" list="graph-keywords" type="search" aria-label="按关键词聚焦" placeholder="按关键词聚焦"
+          @input="onKeywordInput" @keyup.enter="focusFromGraphInputs" />
         <datalist id="graph-keywords">
           <option v-for="kw in keywordOptions" :key="kw.name" :value="kw.name">{{ kw.count }}</option>
         </datalist>
-        <input
-          v-model="subjectFilter"
-          list="graph-entities"
-          type="search"
-          aria-label="按实体聚焦"
-          placeholder="按实体聚焦"
-          @input="onSubjectInput"
-          @keyup.enter="focusFromGraphInputs"
-        />
+        <input v-model="subjectFilter" list="graph-entities" type="search" aria-label="按实体聚焦" placeholder="按实体聚焦"
+          @input="onSubjectInput" @keyup.enter="focusFromGraphInputs" />
         <datalist id="graph-entities">
           <option v-for="entity in entitySuggestions" :key="entity.name" :value="entity.name">
             {{ entity.count }}
@@ -1024,15 +855,14 @@ onMounted(async () => {
           <span class="focus-kind">{{ graphFocus.type === 'keyword' ? '关键词' : '实体' }}</span>
           <strong>{{
             graphFocus.type === 'keyword' ? `#${graphFocus.resolved}` : graphFocus.resolved
-          }}</strong>
+            }}</strong>
           <span v-if="graphFocus.fuzzy" class="muted small">
             已解析为最接近的实体：{{ graphFocus.requested }}
           </span>
           <span class="muted small">
             {{ graphFocus.item_count }} 条资料 ·
-            {{ graphFocus.edge_count ?? graphFocus.triple_count }} 条关系<template v-if="graphFocus.truncated"
-              >（已达上限）</template
-            >
+            {{ graphFocus.edge_count ?? graphFocus.triple_count }} 条关系<template
+              v-if="graphFocus.truncated">（已达上限）</template>
           </span>
           <button class="btn btn-secondary btn-sm" @click="clearSubject">取消聚焦</button>
         </div>
@@ -1042,13 +872,8 @@ onMounted(async () => {
         </p>
         <div v-if="graphFocus.keywords.length" class="focus-row">
           <span class="focus-label">关联关键词：</span>
-          <button
-            v-for="kw in graphFocus.keywords.slice(0, 12)"
-            :key="kw.name"
-            class="entry-chip"
-            :title="`命中资料中有 ${kw.count} 篇包含该关键词`"
-            @click="focusKeyword(kw.name)"
-          >
+          <button v-for="kw in graphFocus.keywords.slice(0, 12)" :key="kw.name" class="entry-chip"
+            :title="`命中资料中有 ${kw.count} 篇包含该关键词`" @click="focusKeyword(kw.name)">
             {{ kw.name }}<em>{{ kw.count }} 篇</em>
           </button>
         </div>
@@ -1060,12 +885,8 @@ onMounted(async () => {
         </div>
         <div v-if="graphFocus.items.length" class="focus-row">
           <span class="focus-label">命中资料：</span>
-          <button
-            v-for="item in graphFocus.items.slice(0, 8)"
-            :key="item.id"
-            class="entry-chip"
-            @click="openDetail(item)"
-          >
+          <button v-for="item in graphFocus.items.slice(0, 8)" :key="item.id" class="entry-chip"
+            @click="openDetail(item)">
             {{ item.title }}
           </button>
         </div>
@@ -1096,14 +917,9 @@ onMounted(async () => {
         -->
         <div v-if="graphStats" class="entry">
           <span class="entry-label">高频实体：</span>
-          <button
-            v-for="subject in graphStats.top_subjects.slice(0, 8)"
-            :key="subject.name"
-            class="entry-chip"
-            :class="{ active: subjectFilter === subject.name }"
-            :title="`${subject.count} 条关系`"
-            @click="focusSubject(subject.name)"
-          >
+          <button v-for="subject in graphStats.top_subjects.slice(0, 8)" :key="subject.name" class="entry-chip"
+            :class="{ active: subjectFilter === subject.name }" :title="`${subject.count} 条关系`"
+            @click="focusSubject(subject.name)">
             {{ subject.name }}<em>{{ subject.count }} 条</em>
           </button>
           <button v-if="subjectFilter" class="btn btn-secondary btn-sm" @click="clearSubject">
@@ -1113,14 +929,9 @@ onMounted(async () => {
 
         <div v-if="keywordOptions.length" class="entry">
           <span class="entry-label">高频关键词：</span>
-          <button
-            v-for="kw in keywordOptions.slice(0, 8)"
-            :key="kw.name"
-            class="entry-chip"
-            :class="{ active: keywordFilter === kw.name }"
-            :title="`${kw.count} 篇资料使用该关键词；对应已有实体时显示该实体的完整关系`"
-            @click="focusKeyword(kw.name)"
-          >
+          <button v-for="kw in keywordOptions.slice(0, 8)" :key="kw.name" class="entry-chip"
+            :class="{ active: keywordFilter === kw.name }" :title="`${kw.count} 篇资料使用该关键词；对应已有实体时显示该实体的完整关系`"
+            @click="focusKeyword(kw.name)">
             #{{ kw.name }}<em>{{ kw.count }} 篇</em>
           </button>
         </div>
@@ -1130,51 +941,24 @@ onMounted(async () => {
           否则点击实体/换筛选后没有任何反馈，读者不知道点了有没有生效。
         -->
         <div class="graph-wrap" :class="{ refreshing: graphLoading }">
-          <GraphCanvas
-            :nodes="graph.nodes"
-            :edges="graph.edges"
-            :focus-node-id="focusNodeId"
-            :pin-node-id="graphFocus?.type === 'keyword' ? graphFocus.node_id : ''"
-            :truncated="graph.truncated"
-            @select-node="openDetailByName"
-            @focus-entity="focusEntityFromGraph"
-            @focus-keyword="focusKeywordFromGraph"
-            @reset-focus="clearSubject"
-          />
+          <GraphCanvas :nodes="graph.nodes" :edges="graph.edges" :focus-node-id="focusNodeId"
+            :pin-node-id="graphFocus?.type === 'keyword' ? graphFocus.node_id : ''" :truncated="graph.truncated"
+            @select-node="openDetailByName" @focus-entity="focusEntityFromGraph" @focus-keyword="focusKeywordFromGraph"
+            @reset-focus="clearSubject" />
           <span v-if="graphLoading" class="graph-loading-tag">正在查询关系…</span>
         </div>
       </template>
     </section>
 
-    <ItemDetailDrawer
-      v-if="detailItemId"
-      :item-id="detailItemId"
-      :is-admin="auth.isAdmin"
-      :prev-item="detailPrev"
-      :next-item="detailNext"
-      @close="closeDetail"
-      @navigate="navigateDetail"
-      @focus-in-graph="focusInGraph"
-      @focus-keyword="focusKeywordFromDetail"
-      @open-scholar="openScholarProfile"
-    />
+    <ItemDetailDrawer v-if="detailItemId" :item-id="detailItemId" :is-admin="auth.isAdmin" :prev-item="detailPrev"
+      :next-item="detailNext" @close="closeDetail" @navigate="navigateDetail" @focus-in-graph="focusInGraph"
+      @focus-keyword="focusKeywordFromDetail" @open-scholar="openScholarProfile" />
 
-    <ExhibitionEditor
-      v-if="editingExhibitionId"
-      :show="true"
-      :exhibition-id="editingExhibitionId"
-      @close="editingExhibitionId = null"
-      @saved="handleExhibitionSaved"
-    />
+    <ExhibitionEditor v-if="editingExhibitionId" :show="true" :exhibition-id="editingExhibitionId"
+      @close="editingExhibitionId = null" @saved="handleExhibitionSaved" />
 
-    <ModalShell
-      v-if="resourceDialogOpen"
-      :show="true"
-      :title="editingItemId ? '编辑特藏资料' : '新增特藏资料'"
-      max-width="860px"
-      panel-class="dh-modal"
-      @close="closeResourceDialog"
-    >
+    <ModalShell v-if="resourceDialogOpen" :show="true" :title="editingItemId ? '编辑特藏资料' : '新增特藏资料'" max-width="860px"
+      panel-class="dh-modal" @close="closeResourceDialog">
       <form class="resource-form resource-form--modal" @submit.prevent="saveResource">
         <label class="wide">题名 *<input v-model="resourceForm.title" required maxlength="200" /></label>
         <label>
@@ -1187,9 +971,7 @@ onMounted(async () => {
         <label>年代<input v-model="resourceForm.era" maxlength="60" /></label>
         <label>语言<input v-model="resourceForm.language" maxlength="40" /></label>
         <label>载体<input v-model="resourceForm.carrier" maxlength="40" /></label>
-        <label class="wide"
-          >来源 URL<input v-model="resourceForm.source_url" maxlength="500" type="url"
-        /></label>
+        <label class="wide">来源 URL<input v-model="resourceForm.source_url" maxlength="500" type="url" /></label>
         <label class="wide">关键词（逗号分隔）<input v-model="resourceForm.keywords" /></label>
         <label class="wide">简介<textarea v-model="resourceForm.description" rows="3" /></label>
         <label class="wide">正文<textarea v-model="resourceForm.content" rows="8" /></label>
@@ -1211,27 +993,13 @@ onMounted(async () => {
     </ModalShell>
 
     <!-- 实体别名管理（CT-06）：后端三端点（列表 / 登记 / 删除）的最小前端入口。 -->
-    <ModalShell
-      v-if="aliasDialogOpen"
-      :show="true"
-      title="实体别名"
-      max-width="640px"
-      panel-class="dh-modal"
-      @close="closeAliasDialog"
-    >
+    <ModalShell v-if="aliasDialogOpen" :show="true" title="实体别名" max-width="640px" panel-class="dh-modal"
+      @close="closeAliasDialog">
       <form class="alias-form" @submit.prevent="saveAlias">
         <input v-model="aliasForm.alias" maxlength="200" placeholder="别名，如：厦大嘉庚" aria-label="别名" />
-        <input
-          v-model="aliasForm.canonical"
-          maxlength="200"
-          placeholder="规范名，如：厦门大学嘉庚学院"
-          aria-label="规范名"
-        />
-        <button
-          class="btn btn-dh-primary"
-          type="submit"
-          :disabled="aliasSaving || !aliasForm.alias.trim() || !aliasForm.canonical.trim()"
-        >
+        <input v-model="aliasForm.canonical" maxlength="200" placeholder="规范名，如：厦门大学嘉庚学院" aria-label="规范名" />
+        <button class="btn btn-dh-primary" type="submit"
+          :disabled="aliasSaving || !aliasForm.alias.trim() || !aliasForm.canonical.trim()">
           {{ aliasSaving ? '登记中…' : '登记' }}
         </button>
       </form>
@@ -1246,7 +1014,9 @@ onMounted(async () => {
             <span class="alias-arrow" aria-hidden="true">→</span>
             <span>{{ row.canonical }}</span>
           </span>
-          <button class="btn-ghost-danger btn-sm" type="button" @click="confirmDeleteAlias(row)">删除</button>
+          <button class="btn btn-ghost-danger btn-sm" type="button" @click="confirmDeleteAlias(row)">
+            删除
+          </button>
         </li>
       </ul>
       <template #footer>
@@ -1255,16 +1025,9 @@ onMounted(async () => {
     </ModalShell>
 
     <!-- 删除资料 / 删除展线 / 重建关系共用的确认框 -->
-    <ConfirmDialog
-      :show="!!pendingConfirm"
-      :title="pendingConfirm?.title || '确认操作'"
-      :message="pendingConfirm?.message || ''"
-      panel-class="dh-modal"
-      :busy="batchBusy || reindexing || savingItem"
-      :error="error"
-      @confirm="handlePendingConfirm"
-      @cancel="pendingConfirm = null"
-    />
+    <ConfirmDialog :show="!!pendingConfirm" :title="pendingConfirm?.title || '确认操作'"
+      :message="pendingConfirm?.message || ''" panel-class="dh-modal" :busy="batchBusy || reindexing || savingItem"
+      :error="error" tone="danger" confirm-label="删除" @confirm="handlePendingConfirm" @cancel="pendingConfirm = null" />
 
     <!-- 虚拟策展 -->
     <section v-if="tab === 'curation'" class="panel dh-panel">
@@ -1294,12 +1057,7 @@ onMounted(async () => {
         <label class="wide">
           策展说明
           <span class="field-hint">说明希望呈现的线索与目标读者，供组织章节与挑选展项参考</span>
-          <textarea
-            v-model="curationDescription"
-            rows="3"
-            maxlength="2000"
-            placeholder="如：补充展览的叙事线索、侧重年代或目标读者等"
-          />
+          <textarea v-model="curationDescription" rows="3" maxlength="2000" placeholder="如：补充展览的叙事线索、侧重年代或目标读者等" />
         </label>
         <div class="form-actions wide">
           <button v-if="auth.isAdmin" class="btn" :disabled="curationRunning" @click="makeExhibition">
@@ -1322,13 +1080,8 @@ onMounted(async () => {
           生成的是草稿，可先调整章节与展项，核对无误后再发布。
         </p>
         <div v-if="auth.isAdmin" class="example-row">
-          <button
-            v-for="theme in CURATION_EXAMPLES"
-            :key="theme"
-            type="button"
-            class="example-chip"
-            @click="curationTheme = theme"
-          >
+          <button v-for="theme in CURATION_EXAMPLES" :key="theme" type="button" class="example-chip"
+            @click="curationTheme = theme">
             {{ theme }}
           </button>
         </div>
@@ -1361,36 +1114,20 @@ onMounted(async () => {
                 <button class="btn btn-secondary btn-sm" type="button" @click="openExhibitionEditor(ex)">
                   编辑
                 </button>
-                <button
-                  v-if="ex.status === 'draft'"
-                  class="btn btn-secondary btn-sm"
-                  type="button"
-                  @click="setExhibitionStatus(ex, 'published')"
-                >
+                <button v-if="ex.status === 'draft'" class="btn btn-secondary btn-sm" type="button"
+                  @click="setExhibitionStatus(ex, 'published')">
                   发布
                 </button>
-                <button
-                  v-else-if="ex.status === 'published'"
-                  class="btn btn-secondary btn-sm"
-                  type="button"
-                  @click="setExhibitionStatus(ex, 'draft')"
-                >
+                <button v-else-if="ex.status === 'published'" class="btn btn-secondary btn-sm" type="button"
+                  @click="setExhibitionStatus(ex, 'draft')">
                   转为草稿
                 </button>
-                <button
-                  v-if="ex.status === 'archived'"
-                  class="btn btn-secondary btn-sm"
-                  type="button"
-                  @click="setExhibitionStatus(ex, 'draft')"
-                >
+                <button v-if="ex.status === 'archived'" class="btn btn-secondary btn-sm" type="button"
+                  @click="setExhibitionStatus(ex, 'draft')">
                   恢复
                 </button>
-                <button
-                  v-else
-                  class="btn btn-secondary btn-sm"
-                  type="button"
-                  @click="setExhibitionStatus(ex, 'archived')"
-                >
+                <button v-else class="btn btn-secondary btn-sm" type="button"
+                  @click="setExhibitionStatus(ex, 'archived')">
                   归档
                 </button>
                 <button class="btn btn-danger btn-sm" type="button" @click="removeExhibition(ex)">
@@ -1459,8 +1196,7 @@ select {
 
 .manage-row,
 .row-actions,
-.form-actions,
-.pagination {
+.form-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1704,12 +1440,6 @@ select {
   justify-content: flex-start;
 }
 
-.pagination {
-  justify-content: center;
-  flex-wrap: wrap;
-  padding: var(--space-4) 0;
-}
-
 @media (max-width: 640px) {
   .resource-form {
     grid-template-columns: 1fr;
@@ -1838,8 +1568,8 @@ select {
   opacity: 0.72;
 }
 
-/* 分页：869 页必须能跳 */
-.pager {
+/* 分页：每页条数与页码导航并排，导航本体走共享的 PagerBar。 */
+.special-pager {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1854,22 +1584,6 @@ select {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
-  font-size: var(--text-xs);
-}
-
-.jump {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--color-text-secondary);
-}
-
-.page-input {
-  width: 62px;
-  padding: 5px 7px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  text-align: center;
   font-size: var(--text-xs);
 }
 
@@ -2977,8 +2691,7 @@ select {
   border-color: var(--dh-line);
 }
 
-.special-view .page-size,
-.special-view .page-input {
+.special-view .page-size {
   background: var(--dh-field);
   border-color: var(--dh-line);
   color: var(--dh-ink);
@@ -3043,23 +2756,23 @@ select {
   }
 }
 
-.hero-copy > * {
+.hero-copy>* {
   animation: dh-rise 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
 }
 
-.hero-copy > :nth-child(1) {
+.hero-copy> :nth-child(1) {
   animation-delay: 0.04s;
 }
 
-.hero-copy > :nth-child(2) {
+.hero-copy> :nth-child(2) {
   animation-delay: 0.1s;
 }
 
-.hero-copy > :nth-child(3) {
+.hero-copy> :nth-child(3) {
   animation-delay: 0.16s;
 }
 
-.hero-copy > :nth-child(4) {
+.hero-copy> :nth-child(4) {
   animation-delay: 0.22s;
 }
 
@@ -3113,6 +2826,7 @@ select {
 }
 
 @media (max-width: 640px) {
+
   /* 390px 管理端有四个页签，20px 的左右内边距会让最后一个被裁掉。 */
   .dh-tabs button {
     padding: 11px 12px;

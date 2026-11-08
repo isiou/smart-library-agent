@@ -10,8 +10,9 @@
 import { clearSession, getToken } from '../utils/session'
 
 export async function handleUnauthorized(requestToken, { reason } = {}) {
-  // 旧请求的 401 不能清掉换号后刚刚建立的新会话。
-  if (requestToken && getToken() && requestToken !== getToken()) return
+  // 旧请求的 401 不能清掉换号后刚刚建立的新会话。空值也参与比较：
+  // 无 token 时发出的请求迟到 401，不能把之后建立的登录态清掉。
+  if ((requestToken || '') !== (getToken() || '')) return
   // 区分两种 401 的文案：本地本来就没有 token（如游客点开了需要登录的引用），
   // 说「过期」是语义错误；只有"曾经登录、凭据失效"才叫过期。
   const hadToken = Boolean(getToken())

@@ -95,8 +95,8 @@ async function download(item) {
 <template>
   <div v-if="attachments.length" class="bubble-files">
     <button
-      v-for="item in attachments"
-      :key="item.id || item.name"
+      v-for="(item, index) in attachments"
+      :key="item.id || `${item.name}-${index}`"
       class="bubble-file"
       :class="{ clickable: item.downloadable }"
       type="button"

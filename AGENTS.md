@@ -225,6 +225,10 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 - **令牌版本**：JWT 带 `ver`；`_load_user_from_token()` 校验 `User.token_version`，  
   改密/管理员重置时自增，旧 token 立即 401。普通登出只清前端，不自增。  
   存量 token 没有 `ver` 时按 0 处理。
+- **个人资料维护走 `PATCH /api/v1/auth/me`**：只允许 `full_name / department / major / grade`，  
+  去空白、空串归一为 `NULL`，审计只记字段名不记值。登录响应与 `GET /auth/me` 共用  
+  `UserProfileOut`；前端 auth store 的 `updateUser()` 负责同步 localStorage。不要在前端  
+  各页自行拼用户资料更新请求。
 - **演示安全边界**：默认口令、无 TLS 仅限本机/内网；非 loopback 绑定必须  
   `ALLOW_INSECURE_DEPLOYMENT=true`。API 文档由 `ENABLE_API_DOCS` 控制，默认关闭。
 - **审计与健康检查**：登录、管理员重置密码/用户增删改等写操作走 `app/utils/audit.py`；  
@@ -560,6 +564,17 @@ cd backend && .venv/Scripts/python.exe pull_models.py
   滚动到底部时必须强制高亮最后一条用户提问 —— 长回答会把最后那条提问推到视口上方，  
   只按“已滚过阈值”判断会错误地停在倒数第二条（回归绊线）。
 
+### 会话列表管理
+
+- **分组是 置顶 / 今天 / 昨天 / 7天内 / 更早**；置顶项不再出现在日期分组里。
+  分组纯函数在 `frontend/src/utils/sessionGroups.js`，由 `verify_session_groups.mjs` 锁住边界。
+- **重命名与置顶不能改写 `updated_at`**：路由用 Core `UPDATE ... updated_at=ChatSession.updated_at`
+  压住 `onupdate`，否则改个标题就会把旧会话挪进「今天」。
+- **批量操作只接受本人会话**：`POST /chat/sessions/batch-pin` 与 `batch-delete` 按 `user_id`
+  过滤，未命中的 id 静默忽略；删除必须先删消息再删会话，并清理附件与 checkpoint。
+- **个人面板从头像进入**（`AccountPanel.vue`）：改密入口、个人资料、长期记忆与退出登录
+  都在同一个菜单；改密成功后由 SideBar 统一登出并拉起登录框。
+
 ### 输入区与设置
 
 - **“提问选项”与“设置项”分开放。** 输入框里是**每次提问都要权衡**的开关  
@@ -607,6 +622,18 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 - 非管理员的社群成员列表与人数也按可见性过滤；管理员视图保留全量用于管理。
 - **读者个人数据工具只读取当前登录账号**：`get_my_borrowing`、`get_my_reading_profile`、`find_reading_peers`、`list_reading_communities` 不接受 `user_id` 参数，一律使用 `current_user_id` ContextVar；未登录直接返回登录提示。撮合与社群工具必须复用 `profile_visibility` 过滤，private 读者不得出现，非社群成员不得看到成员名单。
 - **详情工具只返回公开内容**：`get_activity_detail` 只读已发布活动，`get_latest_news_detail` 只读已发布消息，`get_special_collection_detail` 与 `get_scholar_profile` 只读未归档特藏，`list_special_exhibitions` 只读已发布展览；草稿与归档按不存在处理，不泄露存在性。
+
+### 长期记忆条目
+
+- 读者自建记忆在 `user_memory_items`，显式阅读偏好在 `user_reading_preferences`；
+  `user_memory_entries` 仍是 LangGraph Store 的后端，不要混用两张表。
+- 记忆类型固定为 `fact / preference / goal / dislike`；`active=False` 的条目不参与对话注入。
+- **对话注入只读取当前用户**：`get_user_profile_text()` 取 `active=True`，置顶优先，
+  最多 8 条、每条截断；阅读偏好一并格式化。不要在 agent 层另写一份查询。
+- **所有权一律按 `user_id` 过滤**，非本人条目按 404 处理；`DELETE /memory/reset` 必须
+  同时清空自定义记忆与阅读偏好（否则“清空全部记忆”会留下残余）。
+- 前端记忆页的写入接口只在 `MemoryView.vue` 调用；分类选项来自 `/books/categories`，
+  不要硬编码中图法类目。
 
 ### Tier 1
 
@@ -1086,6 +1113,10 @@ cd backend
 - **可点击卡片必须有键盘入口。** 活动卡片用 `role="button"` + Enter/Space；规章卡片在  
   页脚提供“查看全文”按钮（卡片内还有管理按钮，不能给外层再套 role=button）。  
   图谱是 canvas，必须保留 `.keyboard-nav` 节点/关系列表。
+- **输入框的鼠标聚焦只保留细边框，不画 3px 光环。** 全局 `.form-input / .form-select /
+  .form-textarea` 的 `:focus` 不再设 box-shadow；键盘焦点由 `:focus-visible` 的 1px 外描边
+  承担。搜索框/对话框容器同理（`search-field`、`composer`、`landing-search`、`search-bar`、
+  `callno-field`、DH 弹窗）。新增输入框不要重新引入 `0 0 0 3px var(--color-primary-ring)`。
 - **CSS 变量写错了不会报错。** 真实 token 只定义在 `frontend/src/style.css`，  
   按族分前缀：`--color-*`（颜色族亮暗两套都要给）、`--space-*`、`--radius-*`、  
   `--text-*`、`--shadow-*`、`--font-*`、`--transition-*` / `--duration-*` / `--ease-*` / `--leading-*`，另有几个整页布局用的  

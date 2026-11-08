@@ -400,20 +400,6 @@ async def import_scholars(
     if not scholars:
         return stats
 
-    # 已存在的外部键一次取完，且只取字符串 —— 整轮持有全部 ORM 对象正是要避开的事。
-    async with session_factory() as session:
-        known = set(
-            (
-                await session.execute(
-                    select(SpecialCollectionItem.source_url).where(
-                        SpecialCollectionItem.source_url.like(f"{EXTERNAL_KEY_PREFIX}%")
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-
     total = len(scholars)
     done = 0
 
@@ -497,7 +483,6 @@ async def import_scholars(
                         item_id = item.id
 
                     existing[key] = item
-                    known.add(key)
                     stats.created += int(created)
                     stats.updated += int(updated)
                     stats.triples += triple_count

@@ -359,137 +359,89 @@ async function submitFeedback(card, item, interested) {
   try {
     await memoryApi.sendFeedback(item.title, interested)
     feedbackGiven.value[key] = interested
+    // 按钮被「已记录」状态替换后，把焦点交给状态 pill，避免键盘位置落回 body。
+    await nextTick()
+    feedbackRefs.get(key)?.focus()
   } catch {
     feedbackError.value = '反馈未提交，请稍后重试'
   } finally {
     delete feedbackPending.value[key]
   }
 }
+
+const feedbackRefs = new Map()
+
+function setFeedbackRef(key, el) {
+  if (el) feedbackRefs.set(key, el)
+  else feedbackRefs.delete(key)
+}
 </script>
 
 <template>
   <section v-if="groups.length" ref="rootRef" class="book-results" aria-label="书目结果">
-    <section
-      v-for="card in groups"
-      :key="card.mode"
-      class="book-group"
-      :class="`book-group--${card.mode}`"
-      :data-mode="card.mode"
-    >
+    <section v-for="card in groups" :key="card.mode" class="book-group" :class="`book-group--${card.mode}`"
+      :data-mode="card.mode">
       <header class="book-group-head">
         <AppIcon :name="modeMeta(card.mode).icon" :size="14" />
         <span class="book-group-label">{{ modeMeta(card.mode).label }}</span>
         <span class="book-group-count">{{ card.items.length }} {{ modeMeta(card.mode).unit }}</span>
-        <span v-if="card.mode !== 'location' && card.items.length > 2" class="book-drag-hint">
-          左右拖动
-        </span>
         <div v-if="card.mode !== 'location' && card.items.length > 2" class="book-carousel-nav">
-          <button
-            type="button"
-            class="book-scroll-btn"
-            aria-label="向前浏览书目"
-            @click="scrollBooks($event, -1)"
-          >
+          <button type="button" class="book-scroll-btn" aria-label="向前浏览书目" @click="scrollBooks($event, -1)">
             <AppIcon name="arrow-left" :size="13" />
           </button>
-          <button
-            type="button"
-            class="book-scroll-btn"
-            aria-label="向后浏览书目"
-            @click="scrollBooks($event, 1)"
-          >
+          <button type="button" class="book-scroll-btn" aria-label="向后浏览书目" @click="scrollBooks($event, 1)">
             <AppIcon name="arrow-right" :size="13" />
           </button>
         </div>
       </header>
-      <p v-if="card.mode === 'recommend'" class="book-group-hint">
-        {{ card.featured_count ? '正文推荐已置顶 · 其余按入藏日期' : '按入藏日期排序' }}
-      </p>
 
-      <div
-        class="book-track"
-        :class="{
-          'book-track--carousel': card.mode !== 'location',
-          'is-dragging': dragState.active && dragState.mode === card.mode,
-        }"
-        :tabindex="card.mode === 'location' ? undefined : 0"
-        @scroll="loadOnlineHoldingsAround($event, card)"
-        @pointerdown="onCarouselPointerDown($event, card)"
-        @pointermove="onCarouselPointerMove($event, card)"
-        @pointerup="finishCarouselDrag($event, card)"
-        @pointercancel="finishCarouselDrag($event, card)"
-        @pointerleave="leaveCarousel($event, card)"
-        @click.capture="onCarouselClick"
-      >
-        <TransitionGroup
-          name="book-item"
-          tag="ul"
-          class="book-list"
-          :class="{ 'book-list--carousel': card.mode !== 'location' }"
-        >
-          <li
-            v-for="item in visibleItems(card)"
-            :key="itemKey(card, item)"
-            class="book-item"
-            :class="{
-              'has-feedback': feedbackGiven[itemKey(card, item)] !== undefined,
-            }"
-          >
-            <a
-              class="book-main"
-              :class="{ 'book-link': detailHref(item) }"
-              :href="detailHref(item) || undefined"
-              draggable="false"
-              :aria-label="detailLabel(item)"
-              @click="onBookClick($event, item)"
-            >
-              <div class="book-head">
-                <span class="book-title" :title="item.title">《{{ item.title }}》</span>
-                <span v-if="item.status" class="badge" :class="statusBadge(item.status)">{{
-                  item.status
-                }}</span>
-                <template v-if="card.mode !== 'location' && holdingBadge(item)">
-                  <span class="badge" :class="holdingBadge(item).tone" :title="holdingBadge(item).title">{{
-                    holdingBadge(item).label
+      <div class="book-track" :class="{
+        'book-track--carousel': card.mode !== 'location',
+        'is-dragging': dragState.active && dragState.mode === card.mode,
+      }" :tabindex="card.mode === 'location' ? undefined : 0" @scroll="loadOnlineHoldingsAround($event, card)"
+        @pointerdown="onCarouselPointerDown($event, card)" @pointermove="onCarouselPointerMove($event, card)"
+        @pointerup="finishCarouselDrag($event, card)" @pointercancel="finishCarouselDrag($event, card)"
+        @pointerleave="leaveCarousel($event, card)" @click.capture="onCarouselClick">
+        <TransitionGroup name="book-item" tag="ul" class="book-list"
+          :class="{ 'book-list--carousel': card.mode !== 'location' }">
+          <li v-for="item in visibleItems(card)" :key="itemKey(card, item)" class="book-item" :class="{
+            'has-feedback': feedbackGiven[itemKey(card, item)] !== undefined,
+          }">
+            <div class="book-main">
+              <a class="book-link-area" :class="{ 'book-link': detailHref(item) }" :href="detailHref(item) || undefined"
+                draggable="false" :aria-label="detailLabel(item)" @click="onBookClick($event, item)">
+                <div class="book-head">
+                  <span class="book-title" :title="item.title">《{{ item.title }}》</span>
+                  <span v-if="item.status" class="badge" :class="statusBadge(item.status)">{{
+                    item.status
                   }}</span>
-                  <button
-                    v-if="holdingBadge(item).retry"
-                    type="button"
-                    class="holding-retry"
-                    @click.stop.prevent="retryOnlineHolding(item)"
-                  >
-                    重试
-                  </button>
+                  <template v-if="card.mode !== 'location' && holdingBadge(item)">
+                    <span class="badge" :class="holdingBadge(item).tone" :title="holdingBadge(item).title">{{
+                      holdingBadge(item).label
+                    }}</span>
+                  </template>
+                </div>
+
+                <template v-if="card.mode === 'location'">
+                  <p v-if="metaText(item)" class="book-meta" :title="metaText(item)">
+                    {{ metaText(item) }}
+                  </p>
                 </template>
-              </div>
+                <template v-else>
+                  <p class="book-meta" :title="bylineText(item) || undefined">
+                    {{ bylineText(item) || '作者信息未录入' }}
+                  </p>
+                  <p class="book-publisher" :title="item.publisher || undefined">
+                    <span class="book-field-label">出版社</span>
+                    <span class="book-publisher-value">{{ item.publisher || '—' }}</span>
+                  </p>
+                </template>
+              </a>
 
-              <template v-if="card.mode === 'location'">
-                <p v-if="metaText(item)" class="book-meta" :title="metaText(item)">
-                  {{ metaText(item) }}
-                </p>
-              </template>
-              <template v-else>
-                <p class="book-meta" :title="bylineText(item) || undefined">
-                  {{ bylineText(item) || '作者信息未录入' }}
-                </p>
-                <p class="book-publisher" :title="item.publisher || undefined">
-                  <span class="book-field-label">出版社</span>
-                  <span class="book-publisher-value">{{ item.publisher || '—' }}</span>
-                </p>
-              </template>
-
-              <div
-                v-if="card.mode === 'location'"
-                class="book-holdings"
-                :class="{ 'book-holdings--map': item.call_no }"
-                @click="onMapClick($event, item)"
-              >
+              <div v-if="card.mode === 'location'" class="book-holdings">
                 <template v-if="item.holdings && item.holdings.length">
-                  <div
-                    v-for="(holding, holdingIndex) in item.holdings"
-                    :key="`${holdingPlace(holding)}:${holding.barcode || holdingIndex}`"
-                    class="holding-row"
-                  >
+                  <div v-for="(holding, holdingIndex) in item.holdings"
+                    :key="`${holdingPlace(holding)}:${holding.barcode || holdingIndex}`" class="holding-row">
                     <span class="holding-place">{{ holdingPlace(holding) || '馆藏地未知' }}</span>
                     <span v-if="holding.status" class="badge" :class="statusBadge(holding.status)">{{
                       holding.status
@@ -505,21 +457,16 @@ async function submitFeedback(card, item, interested) {
                   <span class="holding-place">{{ item.location || '暂无复本记录' }}</span>
                   <span v-if="item.call_no" class="holding-call">索书号 {{ item.call_no }}</span>
                 </div>
-                <span v-if="item.call_no" class="holding-map-hint">
+                <button v-if="item.call_no" type="button" class="holding-map-hint" @click="onMapClick($event, item)">
                   <AppIcon name="layers" :size="12" />
                   查看平面图
-                </span>
+                </button>
               </div>
-            </a>
+            </div>
 
             <div v-if="card.mode !== 'location'" class="book-bottom">
-              <a
-                class="book-facts"
-                :href="detailHref(item) || undefined"
-                :aria-label="detailLabel(item)"
-                draggable="false"
-                @click="onBookClick($event, item)"
-              >
+              <a class="book-facts" :href="detailHref(item) || undefined" :aria-label="detailLabel(item)"
+                draggable="false" @click="onBookClick($event, item)">
                 <span class="book-field-label">索书号</span>
                 <span class="book-fact--call" :title="item.call_no || undefined">{{
                   item.call_no || '—'
@@ -529,48 +476,45 @@ async function submitFeedback(card, item, interested) {
                 </span>
               </a>
 
+              <button v-if="holdingBadge(item)?.retry" type="button" class="holding-retry"
+                @click="retryOnlineHolding(item)">
+                重试馆藏
+              </button>
+
               <div v-if="card.mode === 'recommend'" class="book-feedback">
-                <button
-                  type="button"
-                  class="feedback-btn"
-                  :class="{ active: feedbackGiven[itemKey(card, item)] === true }"
-                  :aria-pressed="feedbackGiven[itemKey(card, item)] === true"
-                  :disabled="
-                    !feedbackEnabled ||
-                    feedbackGiven[itemKey(card, item)] !== undefined ||
-                    feedbackPending[itemKey(card, item)]
-                  "
-                  @click="submitFeedback(card, item, true)"
-                >
-                  感兴趣
-                </button>
-                <button
-                  type="button"
-                  class="feedback-btn feedback-btn-no"
-                  :class="{ active: feedbackGiven[itemKey(card, item)] === false }"
-                  :aria-pressed="feedbackGiven[itemKey(card, item)] === false"
-                  :disabled="
-                    !feedbackEnabled ||
-                    feedbackGiven[itemKey(card, item)] !== undefined ||
-                    feedbackPending[itemKey(card, item)]
-                  "
-                  @click="submitFeedback(card, item, false)"
-                >
-                  不感兴趣
-                </button>
+                <span v-if="feedbackGiven[itemKey(card, item)] !== undefined"
+                  :ref="(el) => setFeedbackRef(itemKey(card, item), el)" class="feedback-done" role="status"
+                  tabindex="-1">
+                  <AppIcon name="check" :size="12" />
+                  已记录 · {{ feedbackGiven[itemKey(card, item)] ? '感兴趣' : '不感兴趣' }}
+                </span>
+                <template v-else>
+                  <button type="button" class="feedback-btn"
+                    :class="{ active: feedbackGiven[itemKey(card, item)] === true }"
+                    :aria-pressed="feedbackGiven[itemKey(card, item)] === true" :disabled="!feedbackEnabled ||
+                      feedbackGiven[itemKey(card, item)] !== undefined ||
+                      feedbackPending[itemKey(card, item)]
+                      " :title="feedbackEnabled ? '' : '回答完成后可反馈'" @click="submitFeedback(card, item, true)">
+                    感兴趣
+                  </button>
+                  <button type="button" class="feedback-btn feedback-btn-no"
+                    :class="{ active: feedbackGiven[itemKey(card, item)] === false }"
+                    :aria-pressed="feedbackGiven[itemKey(card, item)] === false" :disabled="!feedbackEnabled ||
+                      feedbackGiven[itemKey(card, item)] !== undefined ||
+                      feedbackPending[itemKey(card, item)]
+                      " :title="feedbackEnabled ? '' : '回答完成后可反馈'" @click="submitFeedback(card, item, false)">
+                    不感兴趣
+                  </button>
+                </template>
               </div>
             </div>
           </li>
         </TransitionGroup>
       </div>
 
-      <button
-        v-if="hiddenCount(card) > 0"
-        type="button"
-        class="book-more"
+      <button v-if="hiddenCount(card) > 0" type="button" class="book-more"
         :aria-expanded="expandedGroups[card.mode] === true"
-        @click="expandedGroups[card.mode] = !expandedGroups[card.mode]"
-      >
+        @click="expandedGroups[card.mode] = !expandedGroups[card.mode]">
         {{ expandedGroups[card.mode] ? '收起书目' : `展开其余 ${hiddenCount(card)} 本` }}
       </button>
     </section>
@@ -598,10 +542,10 @@ async function submitFeedback(card, item, interested) {
 .book-group-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
 }
 
 .book-group-label {
@@ -610,8 +554,10 @@ async function submitFeedback(card, item, interested) {
 
 .book-group-count {
   margin-left: auto;
-  font-weight: var(--weight-medium);
-  opacity: 0.75;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  opacity: 0.8;
 }
 
 .book-group-hint {
@@ -667,7 +613,7 @@ async function submitFeedback(card, item, interested) {
   gap: 6px;
 }
 
-.book-list--carousel > .book-item {
+.book-list--carousel>.book-item {
   flex: 0 0 calc(50% - 3px);
   scroll-snap-align: start;
 }
@@ -702,12 +648,12 @@ async function submitFeedback(card, item, interested) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
-  background: transparent;
+  background: var(--color-surface);
   color: var(--color-text-muted);
   cursor: pointer;
   transition:
@@ -735,7 +681,7 @@ async function submitFeedback(card, item, interested) {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border-radius: var(--radius-md);
   background: var(--color-surface);
 }
@@ -746,13 +692,22 @@ async function submitFeedback(card, item, interested) {
   background: transparent;
 }
 
-.book-group--location .book-item + .book-item {
+.book-group--location .book-item+.book-item {
   border-top: 1px solid var(--color-border-light);
 }
 
 .book-main {
   display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: inherit;
+}
+
+/* 只有这段是「整块可点」的导航区；底部的反馈、重试与平面图是独立动作。 */
+.book-link-area {
+  display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
@@ -787,7 +742,7 @@ async function submitFeedback(card, item, interested) {
   overflow: hidden;
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   line-height: var(--leading-normal);
   transition: color var(--transition-fast);
   -webkit-box-orient: vertical;
@@ -821,13 +776,13 @@ async function submitFeedback(card, item, interested) {
 /* 在线馆藏查询失败时在卡片内就地重试，不必跳详情页。 */
 .holding-retry {
   flex: 0 0 auto;
-  margin-top: 1px;
-  padding: 0 6px;
+  height: 24px;
+  padding: 0 9px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
   background: transparent;
   color: var(--color-primary-text);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   line-height: var(--leading-normal);
   cursor: pointer;
 }
@@ -879,24 +834,29 @@ async function submitFeedback(card, item, interested) {
   margin-top: 2px;
 }
 
-/* 可点进平面图的馆藏区：整块是可点的，给一个手型与悬停底色作为提示。 */
-.book-holdings--map {
-  cursor: pointer;
-  border-radius: var(--radius-sm);
-  transition: background var(--transition-fast);
-}
-
-.book-holdings--map:hover {
-  background: var(--color-primary-light);
-}
-
 .holding-map-hint {
   display: inline-flex;
   align-items: center;
+  align-self: flex-start;
   gap: 4px;
   margin-top: 2px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
   color: var(--color-primary-text);
   font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.holding-map-hint:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+.holding-map-hint:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .holding-row {
@@ -933,7 +893,7 @@ async function submitFeedback(card, item, interested) {
   gap: 6px;
   min-height: 1.8em;
   margin-top: 2px;
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px solid var(--color-border-light);
 }
 
@@ -989,7 +949,11 @@ async function submitFeedback(card, item, interested) {
 }
 
 .feedback-btn {
-  padding: 2px 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
   border: 1px solid transparent;
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
@@ -1025,13 +989,29 @@ async function submitFeedback(card, item, interested) {
   cursor: default;
 }
 
+.feedback-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.feedback-done svg {
+  color: var(--color-primary-text);
+}
+
 .book-more {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   margin-top: 8px;
-  padding: 6px 0 0;
+  padding: 8px 0 0;
   border: 0;
   border-top: 1px solid var(--color-border-light);
   background: transparent;
@@ -1081,7 +1061,7 @@ async function submitFeedback(card, item, interested) {
     gap: 6px;
   }
 
-  .book-list--carousel > .book-item {
+  .book-list--carousel>.book-item {
     flex-basis: 100%;
   }
 

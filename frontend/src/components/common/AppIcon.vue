@@ -92,6 +92,15 @@ const ICON_BODIES = {
   // 馆藏布局：三层堆叠的体块，对应四层平面的轴测视角
   layers:
     '<polygon points="12 2 2 7 12 12 22 7 12 2" /> <polyline points="2 17 12 22 22 17" /> <polyline points="2 12 12 17 22 12" />',
+  database:
+    '<ellipse cx="12" cy="5" rx="9" ry="3" /> <path d="M3 5v14a9 3 0 0 0 18 0V5" /> <path d="M3 12a9 3 0 0 0 18 0" />',
+  'log-out':
+    '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /> <polyline points="16 17 21 12 16 7" /> <line x1="21" y1="12" x2="9" y2="12" />',
+  'chevron-up': '<path d="m18 15-6-6-6 6" />',
+  'more-horizontal':
+    '<circle cx="5" cy="12" r="1" fill="currentColor" stroke="none" /> <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /> <circle cx="19" cy="12" r="1" fill="currentColor" stroke="none" />',
+  pin: '<path d="M12 17v5" /> <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />',
+  check: '<polyline points="20 6 9 17 4 12" />',
 }
 
 // 与默认值不同的描边宽度 / 附加类（如加载图标的自转）。

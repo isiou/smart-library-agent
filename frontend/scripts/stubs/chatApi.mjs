@@ -19,10 +19,6 @@ export async function deleteSession(_sessionId) {
   return {}
 }
 
-export async function deleteAllSessions() {
-  return {}
-}
-
 export async function getMessages(_sessionId) {
   return { items: [] }
 }

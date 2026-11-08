@@ -35,11 +35,18 @@ const {
   attachmentBusy,
   attachmentError,
   isStreaming,
+  sendLock,
 } = storeToRefs(store)
 
 const input = ref('')
 const textareaRef = ref(null)
 const fileRef = ref(null)
+
+/** 历史加载期间整块输入区不可用；流式期间只锁发送，草稿仍可编辑。 */
+const inputBlocked = computed(() => props.disabled)
+const sendBlocked = computed(
+  () => props.disabled || isStreaming.value || sendLock.value || attachmentBusy.value,
+)
 
 const attachmentLimit = computed(() => capabilities.value.max_attachments || 4)
 const attachmentAtLimit = computed(
@@ -94,7 +101,7 @@ watch(input, () => nextTick(autoResize))
 
 function handleSend() {
   const text = input.value.trim()
-  if (!text || props.disabled || attachmentBusy.value) return
+  if (!text || sendBlocked.value) return
   // 发送时立即收口语音：识别器在 stop 之后仍可能补一帧 final，
   // 不拦住会把已清空的输入框重新写进旧文本。
   if (listening.value) {
@@ -132,7 +139,7 @@ async function onFileChange(event) {
 
 <template>
   <div class="composer-wrap">
-    <div class="composer" :class="{ busy: disabled }">
+    <div class="composer" :class="{ busy: inputBlocked }">
       <!-- 已选附件：每个文件一张小卡，显示本地预览、文件名与字数/体积 -->
       <div v-if="pendingAttachments.length || attachmentUploading || attachmentError" class="attach-row">
         <span v-for="item in pendingAttachments" :key="item.id" class="attach-chip">
@@ -154,7 +161,7 @@ async function onFileChange(event) {
           <AppIcon name="loader" :size="14" />
           正在上传 {{ attachmentUploading }} 个附件…
         </span>
-        <span v-if="attachmentError" class="attach-chip error">
+        <span v-if="attachmentError" class="attach-chip error" role="alert">
           <AppIcon name="info" :size="14" />
           {{ attachmentError }}
           <button
@@ -177,7 +184,7 @@ async function onFileChange(event) {
         maxlength="8000"
         placeholder="输入问题或检索需求"
         aria-label="输入问题或检索需求"
-        :disabled="disabled"
+        :disabled="inputBlocked"
         @keydown="onKeydown"
       />
 
@@ -213,7 +220,7 @@ async function onFileChange(event) {
             class="tool-btn"
             type="button"
             aria-label="上传附件"
-            :disabled="attachmentBusy || disabled || attachmentAtLimit"
+            :disabled="attachmentBusy || sendBlocked || attachmentAtLimit"
             :title="
               attachmentAtLimit
                 ? `一条消息最多带 ${attachmentLimit} 个附件`
@@ -231,7 +238,7 @@ async function onFileChange(event) {
             type="button"
             :class="{ on: listening }"
             :aria-pressed="listening"
-            :disabled="disabled"
+            :disabled="sendBlocked"
             :aria-label="listening ? '停止语音输入' : '语音输入'"
             :title="listening ? '点击停止语音输入' : '用麦克风口述问题'"
             @click="toggleVoice"
@@ -262,9 +269,15 @@ async function onFileChange(event) {
             class="send-btn"
             type="button"
             aria-label="发送"
-            :disabled="disabled || !input.trim() || attachmentBusy"
+            :disabled="sendBlocked || !input.trim()"
             :title="
-              attachmentBusy ? '附件读取中' : isStreaming ? '另一会话正在生成' : disabled ? '请稍候' : '发送'
+              attachmentBusy
+                ? '附件读取中'
+                : isStreaming
+                  ? '当前正在生成回答，请稍候'
+                  : inputBlocked
+                    ? '历史加载中，请稍候'
+                    : '发送'
             "
             @click="handleSend"
           >
@@ -304,7 +317,6 @@ async function onFileChange(event) {
 
 .composer:focus-within {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--color-primary-ring);
 }
 
 .composer.busy {
@@ -484,13 +496,6 @@ async function onFileChange(event) {
   cursor: not-allowed;
 }
 
-.composer-hint {
-  margin: 6px 0 0;
-  text-align: center;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
 .voice-error {
   margin: 6px 0 0;
   text-align: center;
@@ -563,10 +568,6 @@ async function onFileChange(event) {
 @media (max-width: 767px) {
   .composer-wrap {
     padding: var(--space-2) var(--space-3) var(--space-3);
-  }
-
-  .composer-hint {
-    display: none;
   }
 }
 </style>

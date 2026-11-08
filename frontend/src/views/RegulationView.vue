@@ -70,7 +70,10 @@ const formFields = [
   { key: 'content', label: '内容', type: 'textarea', rows: 10, placeholder: '请输入规章内容' },
 ]
 
-const categories = ['', 'borrowing', 'conduct', 'service']
+const categories = [
+  '',
+  ...formFields.find((field) => field.key === 'category').options.map((item) => item.value),
+]
 onMounted(() => {
   doSearch()
 })
@@ -150,6 +153,7 @@ async function handleSave(data) {
       await createRegulation(body)
     }
     showForm.value = false
+    notify('规章已保存')
     doSearch()
   } catch (e) {
     formError.value = extractErrorMessage(e, '保存失败')
@@ -173,6 +177,7 @@ async function handleDeleteConfirm() {
     showDeleteConfirm.value = false
     if (selectedReg.value?.id === deletedId) selectedReg.value = null
     deletingReg.value = null
+    notify('规章已删除')
     doSearch()
   } catch (e) {
     // 失败时报在确认框内部：页面横幅会被弹窗遮罩挡住，而横幅上的「重试」
@@ -223,23 +228,27 @@ async function handleReindexOne(reg) {
       </div>
     </header>
 
-    <div class="search-bar">
-      <input
-        v-model="query"
-        type="text"
-        class="form-input search-input"
-        placeholder="输入规章标题或关键词"
-        aria-label="输入规章标题或关键词"
-        @keydown.enter="onSearchEnter"
-      />
-      <select v-model="category" class="form-select" style="width: auto" aria-label="规章分类">
+    <div class="list-toolbar">
+      <label class="search-field">
+        <AppIcon name="search" :size="15" />
+        <input
+          v-model="query"
+          type="search"
+          placeholder="输入规章标题或关键词"
+          aria-label="输入规章标题或关键词"
+          @keydown.enter="onSearchEnter"
+        />
+      </label>
+      <select v-model="category" class="toolbar-select" aria-label="规章分类">
         <option v-for="c in categories" :key="c" :value="c">{{ c ? categoryLabel(c) : '全部分类' }}</option>
       </select>
-      <button class="btn btn-primary" @click="doSearch">搜索</button>
-      <button v-if="authStore.isAdmin" class="btn btn-secondary" @click="openNewForm">+ 新建规章</button>
+      <button class="btn btn-sm" @click="doSearch">搜索</button>
+      <button v-if="authStore.isAdmin" class="btn btn-secondary btn-sm" @click="openNewForm">
+        + 新建规章
+      </button>
       <button
         v-if="authStore.isAdmin"
-        class="btn btn-secondary"
+        class="btn btn-secondary btn-sm"
         :disabled="reindexing"
         @click="handleReindexAll"
       >
@@ -360,6 +369,8 @@ async function handleReindexOne(reg) {
       :message="`确定要删除「${deletingReg?.title}」吗？此操作不可恢复`"
       :error="deleteError"
       :busy="deleting"
+      tone="danger"
+      confirm-label="删除"
       @confirm="handleDeleteConfirm"
       @cancel="showDeleteConfirm = false"
     />
@@ -374,16 +385,6 @@ async function handleReindexOne(reg) {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-}
-
-.search-bar {
-  display: flex;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.search-input {
-  flex: 1;
-  min-width: 200px;
 }
 
 .reg-list {
@@ -539,12 +540,6 @@ async function handleReindexOne(reg) {
 }
 
 @media (max-width: 767px) {
-  .search-bar {
-    flex-direction: column;
-  }
-  .search-bar .btn {
-    width: 100%;
-  }
   .card-actions {
     flex-direction: row;
     padding: var(--space-2) var(--space-4);

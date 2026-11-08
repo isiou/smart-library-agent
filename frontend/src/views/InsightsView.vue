@@ -530,10 +530,9 @@ onMounted(load)
   width: 100%;
   max-width: var(--content-max);
   margin: 0 auto;
-  padding-bottom: var(--space-12);
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-4);
 }
 
 /* 页头 */
@@ -568,7 +567,14 @@ onMounted(load)
 }
 
 .insights-view .segmented {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.insights-view .segmented::-webkit-scrollbar {
+  display: none;
 }
 
 /* 分析卡片布局 */

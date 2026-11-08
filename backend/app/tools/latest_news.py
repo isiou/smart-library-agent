@@ -15,6 +15,9 @@ from app.utils.datetimes import as_local_aware, now_local_naive
 from app.utils.sql import escape_like
 
 
+CATEGORY_LABELS = {"latest": "最新资讯", "notice": "通知公告", "lecture": "讲座信息"}
+
+
 @tool
 @tool_guard("最新消息查询暂时不可用，请稍后重试。")
 async def search_latest_news(query: str, category: str = "") -> str:
@@ -83,7 +86,6 @@ async def search_latest_news(query: str, category: str = "") -> str:
                 for row in rows
             ]
         )
-    labels = {"latest": "最新资讯", "notice": "通知公告", "lecture": "讲座信息"}
     today = now_local_naive().strftime("%Y-%m-%d")
     if used_fallback:
         # 不能把「最近消息」伪装成关键词命中：用户问的是特定主题。
@@ -97,7 +99,7 @@ async def search_latest_news(query: str, category: str = "") -> str:
         # 编号同时也是来源面板的序号；不给模型编号，它就无法在正文里标 `[参考 N]`。
         ref = f" [参考 {refs[position]}]" if position < len(refs) else ""
         lines.append(
-            f"- [{row.title}]({row.source_url})（{labels.get(row.category, '图书馆消息')}，{date}）{ref}"
+            f"- [{row.title}]({row.source_url})（{CATEGORY_LABELS.get(row.category, '图书馆消息')}，{date}）{ref}"
             + (f"\n  摘要：{row.summary[:240]}" if row.summary else "")
         )
     return "\n".join(lines)
@@ -139,10 +141,9 @@ async def get_latest_news_detail(news_id: int) -> str:
         )
         ref = assigned[0] if assigned else None
 
-    labels = {"latest": "最新资讯", "notice": "通知公告", "lecture": "讲座信息"}
     published = as_local_aware(item.published_at)
     lines = [
-        f"【{labels.get(item.category, '图书馆消息')}】{item.title}",
+        f"【{CATEGORY_LABELS.get(item.category, '图书馆消息')}】{item.title}",
         f"发布日期：{published.strftime('%Y-%m-%d') if published else '日期未注明'}",
         f"原文链接：{item.source_url}",
     ]
@@ -160,5 +161,4 @@ async def get_latest_news_detail(news_id: int) -> str:
     return "\n".join(lines)
 
 
-search_latest_news_tool = search_latest_news
 get_latest_news_detail_tool = get_latest_news_detail

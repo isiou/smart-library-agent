@@ -592,12 +592,11 @@ await render(
 await render('管理仪表盘（模板可渲染）', '/src/views/AdminDashboard.vue', {}, [
   'admin-page',
   '管理仪表盘',
-  'tab-bar',
+  'admin-tabs',
   '概览',
   '图书管理',
   '用户管理',
   '借阅管理',
-  '索引管理',
 ])
 
 // 对话页：1172 行 SFC + 会话侧栏 + 输入区 + 人格条 + 两个确认框，store 依赖最重。

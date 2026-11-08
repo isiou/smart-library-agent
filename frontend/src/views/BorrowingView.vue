@@ -127,7 +127,7 @@ onMounted(() => {
 }
 
 .table-header {
-  background: var(--color-inset);
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-weight: var(--weight-semibold);
   border-bottom: 1px solid var(--color-border);

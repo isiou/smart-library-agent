@@ -22,6 +22,10 @@ export const THEME_MODE_OPTIONS = [
 ]
 
 const MODES = THEME_MODE_OPTIONS.map((item) => item.value)
+const THEME_TRANSITION_CLASS = 'theme-transition'
+/** 略长于 --duration-normal(200ms)：过渡结束后再摘掉临时 class。 */
+const THEME_TRANSITION_MS = 240
+let themeTransitionTimer = null
 
 function readStoredMode() {
   if (typeof window === 'undefined') return 'system'
@@ -48,9 +52,22 @@ const resolved = computed(() =>
 
 function apply() {
   if (typeof document === 'undefined') return
+  const root = document.documentElement
   const value = resolved.value
-  document.documentElement.dataset.theme = value
-  document.documentElement.style.colorScheme = value
+  const changing = root.dataset.theme && root.dataset.theme !== value
+  const reducedMotion =
+    typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (changing && !reducedMotion) {
+    // 先挂过渡 class，再改 data-theme；摘除由定时器负责，连续切换会顺延。
+    root.classList.add(THEME_TRANSITION_CLASS)
+    window.clearTimeout(themeTransitionTimer)
+    themeTransitionTimer = window.setTimeout(() => {
+      root.classList.remove(THEME_TRANSITION_CLASS)
+      themeTransitionTimer = null
+    }, THEME_TRANSITION_MS)
+  }
+  root.dataset.theme = value
+  root.style.colorScheme = value
   // 移动端地址栏等浏览器 UI 跟着走；写死 media 查询的话手动切换不会生效。
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) meta.setAttribute('content', value === 'dark' ? '#0f172a' : '#2563eb')

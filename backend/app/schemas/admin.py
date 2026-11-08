@@ -131,6 +131,16 @@ class BookAdminListResponse(BaseModel):
     size: int = 50
 
 
+class LocationAdminResponse(BaseModel):
+    id: int
+    floor: int
+    section: str
+    shelf: str
+    description: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
 # 用户管理
 class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)

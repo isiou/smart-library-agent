@@ -17,11 +17,11 @@
 | 向量化   | `bge-m3`（Ollama 本地嵌入）                                                                             |
 | 重排     | `bge-reranker-v2-m3`（本地 CrossEncoder）                                                               |
 | 向量库   | ChromaDB（嵌入式持久化，3 个 collection）                                                               |
-| 业务库   | SQLite + SQLAlchemy async（36 张表，仅支持 SQLite）                                                     |
+| 业务库   | SQLite + SQLAlchemy async（38 张表，仅支持 SQLite）                                                     |
 | 后端框架 | FastAPI + Uvicorn（Python 3.12+）                                                                       |
 | 认证     | JWT (HS256) + bcrypt                                                                                    |
 | 联网搜索 | 可插拔 Provider：博查／百度千帆／SearXNG／DeepSeek 官方 Search；DeepSeek Fetch 抓取正文（均不需要容器） |
-| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（19 个页面）                                                          |
+| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（20 个页面）                                                          |
 
 ---
 
@@ -127,10 +127,13 @@ npm ci --allow-remote=all && npm run dev
 - **引用溯源**：RAG 命中时推送 `sources` 帧；回答下方展示“参考 N 条来源”（题名、所属集合、分类、来源），随消息落库，刷新后仍可见。联网搜索/抓取的网页也进入参考来源，单独归入「网络来源」组并标注「外链」。
 - **结构化书目卡片**：推荐、书目检索与馆藏位置查询由工具发布结构化结果，回答下方渲染书目卡片（作者、分类、索书号、架位与复本状态）；推荐条目内嵌“感兴趣 / 不感兴趣”反馈。卡片字段不经过模型生成，正文只保留概括。在线卡片对可见条目按需查询复本并显示馆藏数量 / 无馆藏。在线荐书按入藏日期排序并排除期刊/报纸。
 - **会话标题由模型生成**：首轮结束时概括出不超过 16 字的标题，与回答并发执行，不抬高首字延迟；模型不可用时退回首句截断，标题永不为空。
-- **长期记忆**：跨会话持久化读者画像、偏好标签（带权重）与借阅历史，记忆工具在工具内部直接落库。`/memory` 页面提供三个操作：
-  - 按借阅记录重新生成偏好标签，只替换由借阅派生的那一类，不影响对话中表达的偏好与推荐反馈；
-  - 清除最近推荐记录，只删除当前用户自己的推荐与推荐反馈记录，偏好标签和对话历史不受影响；
-  - 清空全部记忆（偏好标签 + 记忆条目）。
+- **会话管理**：会话按 置顶 / 今天 / 昨天 / 7天内 / 更早 分组；支持行内重命名、置顶与「选择对话」多选批量置顶/删除。重命名不会改变会话活跃时间。头像点击后弹出个人面板，集中提供个人资料、修改密码、长期记忆与退出登录。
+- **长期记忆**：跨会话持久化读者画像、偏好标签（带权重）、自定义记忆与阅读偏好；记忆工具在工具内部直接落库。`/memory` 页面支持：
+  - 新建/编辑/停用/删除自定义记忆（事实 / 偏好 / 目标 / 不喜欢），启用的条目会注入对话上下文；
+  - 维护阅读偏好（常用分类、作者、体裁、语言、备注）；
+  - 按借阅记录重新生成偏好标签，只替换由借阅派生的那一类；
+  - 清除最近推荐记录，只删除当前用户自己的推荐与推荐反馈记录；
+  - 清空全部记忆（偏好标签 + 自定义记忆 + 阅读偏好 + 记忆条目）。
 - **游客模式**：未登录可浏览图书、规章、最新消息、特藏与阅读活动档案，并可体验对话。游客会话不落库，回合结束即清理检查点，因此没有标题。
 
 #### 工具清单
@@ -320,19 +323,19 @@ npm ci --allow-remote=all && npm run dev
 
 ## API 端点
 
-共 142 个端点，分布在 21 个路由模块中。
+共 155 个端点，分布在 21 个路由模块中。
 
 | 前缀                          | 端点数  | 认证                         | Admin        |
 | ----------------------------- | ------- | ---------------------------- | ------------ |
 | `/api/v1/health`              | 3       | 否                           | —            |
-| `/api/v1/auth`                | 1       | 否                           | —            |
-| `/api/v1/chat`                | 7       | 会话需登录，消息可选（游客） | —            |
+| `/api/v1/auth`                | 3       | 登录公开，资料需登录         | —            |
+| `/api/v1/chat`                | 12      | 会话需登录，消息可选（游客） | —            |
 | `/api/v1/books`               | 6       | 可选（游客）                 | —            |
 | `/api/v1/catalog`             | 6       | 可选（游客）                 | —            |
 | `/api/v1/regulations`         | 8       | GET 可选，CUD 需登录         | CUD 需       |
 | `/api/v1/borrowing`           | 1       | 是                           | —            |
 | `/api/v1/knowledge`           | 11      | 是                           | 写需         |
-| `/api/v1/memory`              | 6       | 是                           | —            |
+| `/api/v1/memory`              | 12      | 是                           | —            |
 | `/api/v1/persona`             | 2       | 部分公开                     | —            |
 | `/api/v1/community`           | 5       | 是                           | 图谱与重算需 |
 | `/api/v1/special-collections` | 26      | 读可选（游客）               | 写需         |
@@ -359,7 +362,7 @@ Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_D
 | ------ | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | 游客   | 智能对话、图书检索、书目详情、规章查询、最新消息、特藏数字人文、特藏展览、学人档案、活动中心、来源详情、馆藏布局（11 页） | 浏览与对话；不持久化                                             |
 | 学生   | 上述页面 + 借阅记录、长期记忆、学习社群、空间使用（15 页）                                                                | 查看、对话、个性化                                               |
-| 管理员 | 全部 19 个页面                                                                                                            | 全部操作（含知识库、规章、图书、用户、借阅、馆藏分析、同步管理） |
+| 管理员 | 全部 20 个页面                                                                                                            | 全部操作（含知识库、规章、图书、用户、借阅、馆藏分析、同步管理） |
 
 > 登录页不是独立路由：`/login` 跳转到 `/chat`，登录通过导航栏弹窗完成（`?login=1`）。
 
@@ -470,7 +473,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1304 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 1330 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -507,17 +510,17 @@ ai-library-ollama/
 │   │   ├── services/            # 37 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
 │   │   ├── tools/               # 28 个 LangChain @tool（+ common / registry / arguments）
-│   │   ├── schemas/             # 21 个 Pydantic v2 模块
+│   │   ├── schemas/             # 22 个 Pydantic v2 模块
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 71 个离线 pytest 模块
+│   ├── tests/                   # 76 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/
 │   ├── scripts/                 # 前端守卫（npm run verify）
 │   └── src/
-│       ├── views/               # 19 个页面
+│       ├── views/               # 20 个页面
 │       ├── components/          # layout / layout-map / chat / common / activities / books / community / knowledge / space / special
 │       ├── stores/              # 5 个 Pinia Store
 │       ├── api/                 # 22 个 API 模块

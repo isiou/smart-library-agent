@@ -52,7 +52,7 @@ from app.services.document_service import DocumentService
 from app.services.graph_alignment import normalize_entity_name
 from app.utils import rate_limit
 from app.utils.audit import audit
-from app.utils.auth import get_current_user, get_optional_user, is_admin, require_admin
+from app.utils.auth import get_optional_user, is_admin, require_admin
 from app.utils.datetimes import as_local_iso, now_local_iso, now_local_naive
 from app.utils.executors import run_rag
 from app.utils.pagination import page_window
@@ -1117,7 +1117,6 @@ async def rebuild_graph(
     request: Request,
     collection_type: str | None = None,
     limit: int = Query(default=500, ge=1, le=2000, description="本次最多处理多少条"),
-    current_user=Depends(get_current_user),
     _admin=Depends(require_admin),
 ):
     """批量重建知识图谱（仅活跃条目，逐条处理，失败不中断整批）。
@@ -1128,7 +1127,7 @@ async def rebuild_graph(
     一批最多 2000 条、每条 8–20 秒，同步等待必然超时，所以改为后台任务：
     端点返回 202 + task_id，执行结果（成功/失败条数与错误样本）在任务结果里。
     """
-    rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
+    rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         record = task_service.start_task(
             "重建特藏知识图谱",

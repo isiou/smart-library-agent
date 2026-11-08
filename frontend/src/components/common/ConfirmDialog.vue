@@ -18,6 +18,8 @@ defineProps({
   /** 危险操作的确认键用具体动词（删除 / 清空 / 重建），比统一的「确认」更可预期。 */
   confirmLabel: { type: String, default: '确认' },
   busyLabel: { type: String, default: '处理中…' },
+  /** `danger` 只留给删除、清空等不可撤销动作；同步、重算等普通确认用中性主按钮。 */
+  tone: { type: String, default: 'neutral' },
   /** 透传给 BaseModal 的面板类；数字人文页传 `dh-modal` 接回暖色弹窗主题。 */
   panelClass: { type: String, default: '' },
 })
@@ -45,7 +47,12 @@ const messageId = useId()
     </p>
     <div class="actions" :aria-busy="busy">
       <button class="btn btn-secondary" :disabled="busy" @click="emit('cancel')">取消</button>
-      <button class="btn btn-danger" :disabled="busy" @click="emit('confirm')">
+      <button
+        class="btn"
+        :class="tone === 'danger' ? 'btn-danger' : 'btn-primary'"
+        :disabled="busy"
+        @click="emit('confirm')"
+      >
         {{ busy ? busyLabel : confirmLabel }}
       </button>
     </div>

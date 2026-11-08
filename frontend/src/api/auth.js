@@ -29,3 +29,15 @@ export async function changePassword(oldPassword, newPassword) {
   })
   return data
 }
+
+/** 当前登录用户资料。 */
+export async function getMe() {
+  const { data } = await client.get('/auth/me')
+  return data
+}
+
+/** 更新显示名、院系、专业与年级；只传需要变化的字段。 */
+export async function updateMe(payload) {
+  const { data } = await client.patch('/auth/me', payload)
+  return data
+}

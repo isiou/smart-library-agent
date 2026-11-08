@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import * as memoryApi from '../../api/memory'
 import MarkdownContent from './MarkdownContent.vue'
 import ChatProcess from './ChatProcess.vue'
@@ -293,7 +294,11 @@ function onAnswerClick(event) {
         <div class="rec-feedback-books">
           <div v-for="book in recommendedBooks" :key="book" class="rec-feedback-item">
             <span class="rec-book-title">《{{ book }}》</span>
-            <div class="rec-feedback-actions">
+            <span v-if="feedbackGiven[book] !== undefined" class="feedback-done" role="status">
+              <AppIcon name="check" :size="12" />
+              已记录 · {{ feedbackGiven[book] ? '感兴趣' : '不感兴趣' }}
+            </span>
+            <div v-else class="rec-feedback-actions">
               <button
                 class="btn-feedback btn-interested"
                 type="button"
@@ -322,7 +327,12 @@ function onAnswerClick(event) {
 
       <!-- 引用来源：图书馆资料与网络来源分开，网络项明确标「外链」。 -->
       <div v-if="!isUser && sources && sources.length > 0" class="sources-section">
-        <button class="sources-toggle" @click="expandedSource = expandedSource ? null : 'open'">
+        <button
+          class="sources-toggle"
+          type="button"
+          :aria-expanded="!!expandedSource"
+          @click="expandedSource = expandedSource ? null : 'open'"
+        >
           <AppIcon name="file-text" :size="12" />
           <span>参考 {{ sources.length }} 条来源</span>
           <span v-if="externalSources.length" class="sources-external-count">
@@ -337,16 +347,16 @@ function onAnswerClick(event) {
               图书馆资料 <span>{{ internalSources.length }}</span>
             </p>
             <div class="source-group-items">
-              <RouterLink
+              <component
+                :is="sourceLink(src) ? RouterLink : 'span'"
                 v-for="(src, i) in internalSources"
                 :id="`src-${src.index || i + 1}`"
                 :key="`${src.collection || ''}:${src.entry_id || src.title || i}`"
-                :to="sourceLink(src) || '/chat'"
+                :to="sourceLink(src) || undefined"
                 class="source-item"
                 :class="{ 'source-item-disabled': !sourceLink(src) }"
                 :aria-disabled="!sourceLink(src)"
                 :title="src.title || undefined"
-                @click="!sourceLink(src) && $event.preventDefault()"
               >
                 <span class="source-index">{{ src.index || i + 1 }}</span>
                 <span class="source-title">{{ src.title || '查看来源资料' }}</span>
@@ -356,7 +366,7 @@ function onAnswerClick(event) {
                   <span v-if="originLabel(src)" class="source-src">{{ originLabel(src) }}</span>
                 </span>
                 <AppIcon v-if="sourceLink(src)" name="arrow-left" :size="12" class="source-link-icon" />
-              </RouterLink>
+              </component>
             </div>
           </section>
 
@@ -466,10 +476,15 @@ function onAnswerClick(event) {
 
 /* 推荐反馈 */
 .rec-feedback {
-  padding: 8px 14px;
+  padding: 10px 12px;
   background: var(--color-bg-subtle);
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+}
+
+.rec-feedback .btn-feedback,
+.rec-feedback .feedback-done {
+  background: var(--color-surface);
 }
 
 .feedback-error {
@@ -480,7 +495,7 @@ function onAnswerClick(event) {
 
 .rec-feedback-label {
   font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--color-text-muted);
   margin-bottom: 6px;
 }
@@ -510,21 +525,26 @@ function onAnswerClick(event) {
 }
 
 .btn-feedback {
-  padding: 3px 12px;
-  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
   font-size: var(--text-xs);
-  border: 1px solid var(--color-border);
-  background: transparent;
+  border: 1px solid transparent;
+  background: var(--color-bg-subtle);
   cursor: pointer;
   transition:
     background var(--transition-fast),
     border-color var(--transition-fast),
     color var(--transition-fast);
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
 }
 
 .btn-feedback:hover:not(:disabled) {
   border-color: var(--color-primary-text);
+  background: var(--color-surface);
   color: var(--color-primary-text);
 }
 
@@ -539,8 +559,24 @@ function onAnswerClick(event) {
   border-color: var(--color-error-text);
 }
 .btn-feedback:disabled {
-  opacity: 0.5;
+  opacity: 0.55;
   cursor: default;
+}
+
+.feedback-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.feedback-done svg {
+  color: var(--color-primary-text);
 }
 
 /* RAG 引用 */
@@ -552,20 +588,23 @@ function onAnswerClick(event) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 10px;
+  height: 28px;
+  padding: 0 10px;
   border-radius: var(--radius-full);
-  border: 1px solid var(--color-border);
-  background: transparent;
+  border: 1px solid transparent;
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   cursor: pointer;
   transition:
+    background var(--transition-fast),
     border-color var(--transition-fast),
     color var(--transition-fast);
 }
 
 .sources-toggle:hover {
   border-color: var(--color-primary-text);
+  background: var(--color-surface);
   color: var(--color-primary-text);
 }
 
@@ -602,7 +641,7 @@ function onAnswerClick(event) {
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
 }
 
 .source-group-head span {
@@ -623,7 +662,7 @@ function onAnswerClick(event) {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 10px 12px;
   font-size: var(--text-xs);
   color: var(--color-text);
   text-decoration: none;
@@ -649,8 +688,8 @@ function onAnswerClick(event) {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border-radius: var(--radius-full);
   background: var(--color-primary-light);
@@ -662,6 +701,8 @@ function onAnswerClick(event) {
   flex: 1 1 auto;
   min-width: 0;
   color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -673,6 +714,7 @@ function onAnswerClick(event) {
   gap: 6px;
   max-width: 45%;
   color: var(--color-text-muted);
+  font-size: var(--text-xs);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -685,13 +727,15 @@ function onAnswerClick(event) {
   flex: 0 0 auto;
   max-width: 45%;
   color: var(--color-text-muted);
+  font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .source-type {
   color: var(--color-text-secondary);
-  font-weight: var(--weight-semibold);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
 }
 .source-cat,
 .source-src {
@@ -749,9 +793,6 @@ function onAnswerClick(event) {
 }
 
 @media (max-width: 767px) {
-  .bubble-body {
-    width: 88%;
-  }
   .chat-bubble.user .bubble-body {
     width: fit-content;
     max-width: 82%;

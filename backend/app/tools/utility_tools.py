@@ -1,11 +1,11 @@
 """日期时间工具：返回当前北京时间、日期与星期。"""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 from langchain_core.tools import tool
 
+from app.utils.datetimes import BEIJING_TZ
 
-BEIJING_TZ = timezone(timedelta(hours=8))
 
 WEEKDAY_NAMES = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 

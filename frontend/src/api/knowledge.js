@@ -61,7 +61,7 @@ export async function importWechat(body) {
 }
 
 export async function reindexEntry(id) {
-  const { data } = await client.post(`/knowledge/${id}/reindex`)
+  const { data } = await client.post(`/knowledge/${id}/reindex`, null, LONG_REQUEST)
   return data
 }
 

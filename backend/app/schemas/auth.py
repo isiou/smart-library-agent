@@ -6,9 +6,43 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.admin import _validate_password
+
+
+class UserProfileOut(BaseModel):
+    """当前登录用户的资料；登录响应与 `GET /auth/me` 共用同一形状。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    full_name: str | None = None
+    role: str
+    department: str | None = None
+    major: str | None = None
+    grade: str | None = None
+
+
+class UserProfileUpdate(BaseModel):
+    """`PATCH /api/v1/auth/me`：只允许维护读者基础资料。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str | None = Field(default=None, max_length=100)
+    department: str | None = Field(default=None, max_length=100)
+    major: str | None = Field(default=None, max_length=100)
+    grade: str | None = Field(default=None, max_length=20)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _strip_optional(cls, value):
+        """去空白，并把空串归一成 None（表示清除该字段）。"""
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
 
 
 class ChangePasswordRequest(BaseModel):

@@ -74,6 +74,28 @@ def _entry_response(entry: KnowledgeEntry, *, index_warning: str | None = None) 
     return payload
 
 
+async def _vectorize_and_mark(
+    session: AsyncSession,
+    entry: KnowledgeEntry,
+    log_message: str,
+) -> KnowledgeEntryResponse | None:
+    """建/改条目后的统一收尾：成功回写 is_vectorized，失败返回带 warning 的响应。"""
+    try:
+        written, _ = await asyncio.to_thread(_vectorize_entry, entry)
+    except Exception:
+        logger.warning(log_message, entry.id, exc_info=True)
+        entry.is_vectorized = False
+        await session.commit()
+        await session.refresh(entry)
+        return _entry_response(entry, index_warning=_INDEX_WARNING)
+    entry.is_vectorized = written > 0
+    await session.commit()
+    # `updated_at` 由库端 onupdate 维护，提交后属性过期；序列化前 refresh，避免在
+    # async greenlet 之外触发懒加载。
+    await session.refresh(entry)
+    return None
+
+
 async def recover_stale_pdf_entries() -> int:
     """把上次进程遗留的 `processing` 条目标为 `failed`。
 
@@ -232,23 +254,9 @@ async def create_entry(
     # 被钉住（对齐 reindex_entry 的做法）。
     await session.commit()
 
-    try:
-        written, _ = await asyncio.to_thread(_vectorize_entry, entry)
-    except Exception:
-        # 条目建好了，索引没建成。内容本身已入库，按 201 返回并在 index_warning
-        # 说明；如实报告，不能在没有向量的情况下报 is_vectorized=True。
-        logger.warning("Vectorization failed for entry %s", entry.id, exc_info=True)
-        entry.is_vectorized = False
-        await session.commit()
-        # `updated_at` 由库里的 `onupdate` 维护，提交后 SQLAlchemy 无法
-        # 预知该值，属性因此过期；序列化前重新加载，否则 pydantic 会在 async
-        # greenlet 之外触发懒加载并抛 MissingGreenlet。
-        await session.refresh(entry)
-        return _entry_response(entry, index_warning=_INDEX_WARNING)
-
-    entry.is_vectorized = written > 0
-    await session.commit()
-    await session.refresh(entry)
+    warning = await _vectorize_and_mark(session, entry, "Vectorization failed for entry %s")
+    if warning is not None:
+        return warning
     return KnowledgeEntryResponse.model_validate(entry)
 
 
@@ -280,22 +288,10 @@ async def update_entry(
     # 被钉住（对齐 reindex_entry 的做法）。
     await session.commit()
 
-    try:
-        # replace_entry_vectors 先算嵌入再删旧向量，所以这里失败时原有向量分毫未动，
-        # 不会出现「条目从检索中消失，而 API 返回 200」。
-        written, _ = await asyncio.to_thread(_vectorize_entry, entry)
-    except Exception:
-        # 内容保存不因索引失败而撤回：与其他成功路径同一契约，返回 200 +
-        # is_vectorized=False + index_warning，由管理员稍后显式重建。
-        logger.warning("Re-vectorization failed for entry %s", entry.id, exc_info=True)
-        entry.is_vectorized = False
-        await session.commit()
-        await session.refresh(entry)
-        return _entry_response(entry, index_warning=_INDEX_WARNING)
-
-    entry.is_vectorized = written > 0
-    await session.commit()
-    await session.refresh(entry)
+    # replace_entry_vectors 先算嵌入再删旧向量，失败时原有向量分毫未动。
+    warning = await _vectorize_and_mark(session, entry, "Re-vectorization failed for entry %s")
+    if warning is not None:
+        return warning
     return KnowledgeEntryResponse.model_validate(entry)
 
 
@@ -721,23 +717,10 @@ async def import_wechat(
     # 被钉住（对齐 reindex_entry 的做法）。
     await session.commit()
 
-    try:
-        # 先嵌入再报成功：嵌入失败时条目仍会留在知识库列表里，必须同时把它标成
-        # 未向量化，否则用户看到的是一条永远检索不到却没有异常说明的记录。
-        written, _ = await asyncio.to_thread(_vectorize_entry, entry)
-    except Exception:
-        # 内容本身已入库，按 200 返回并在 index_warning 说明，与 create/update
-        # 同一契约；异常细节只进日志，不进响应体。
-        logger.warning("WeChat import embedding failed for entry %s", entry.id, exc_info=True)
-        entry.is_vectorized = False
-        await session.commit()
-        await session.refresh(entry)
-        return _entry_response(entry, index_warning=_INDEX_WARNING)
-
-    entry.is_vectorized = written > 0
-    await session.commit()
-    await session.refresh(entry)
-
+    # 先嵌入再报成功：失败时条目仍留在列表里，必须同时标成未向量化。
+    warning = await _vectorize_and_mark(session, entry, "WeChat import embedding failed for entry %s")
+    if warning is not None:
+        return warning
     return KnowledgeEntryResponse.model_validate(entry)
 
 

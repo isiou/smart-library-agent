@@ -20,7 +20,6 @@ import client from './client'
 export async function getCollectionReport(params = {}) {
   const { data } = await client.get('/insights/collection', {
     params: { refresh: false, ...params },
-    timeout: 0,
   })
   return data
 }

@@ -31,8 +31,26 @@ export async function deleteSession(sessionId) {
   return data
 }
 
-export async function deleteAllSessions() {
-  const { data } = await client.delete('/chat/sessions')
+/** 重命名或置顶单条会话。 */
+export async function updateSession(sessionId, body) {
+  const { data } = await client.patch(`/chat/sessions/${sessionId}`, body)
+  return data
+}
+
+/** 批量置顶 / 取消置顶。 */
+export async function pinSessions(sessionIds, pinned) {
+  const { data } = await client.post('/chat/sessions/batch-pin', {
+    session_ids: sessionIds,
+    pinned,
+  })
+  return data
+}
+
+/** 批量删除会话。 */
+export async function deleteSessions(sessionIds) {
+  const { data } = await client.post('/chat/sessions/batch-delete', {
+    session_ids: sessionIds,
+  })
   return data
 }
 

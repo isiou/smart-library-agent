@@ -5,7 +5,7 @@
  * ECharts 在组件挂载时才动态导入；空间页首屏只加载统计数字，图表按需进入。
  * 主题色与文字色从 style.css 的 CSS 变量读取，避免暗色主题下坐标轴不可读。
  */
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { readChartPalette } from '../../utils/chartTheme'
 import { prefersReducedMotion } from '../../utils/motion'
 
@@ -15,12 +15,48 @@ const props = defineProps({
   label: { type: String, default: '' },
 })
 
+function formatValue(value) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number.toLocaleString() : String(value ?? '')
+}
+
+/**
+ * 图表的读屏替代：把 ECharts option 里的分类与数值摊平成表格。
+ * 画布本身对读屏只是一张图，没有这张表就只能听到标题。
+ */
+const chartTable = computed(() => {
+  const option = props.option || {}
+  const series = Array.isArray(option.series) ? option.series : []
+  const pie = series.find((item) => item?.type === 'pie')
+  if (pie) {
+    const rows = (pie.data || []).map((item) => [item.name, formatValue(item.value)])
+    return rows.length ? { headers: ['分类', '数值'], rows } : null
+  }
+  const xAxis = Array.isArray(option.xAxis) ? option.xAxis[0] : option.xAxis
+  const yAxis = Array.isArray(option.yAxis) ? option.yAxis[0] : option.yAxis
+  const categoryAxis = xAxis?.data?.length ? xAxis : yAxis
+  const categories = categoryAxis?.data || []
+  const valueSeries = series.filter((item) => Array.isArray(item?.data))
+  if (!categories.length || !valueSeries.length) return null
+  return {
+    headers: ['分类', ...valueSeries.map((item, index) => item.name || `数值${index + 1}`)],
+    rows: categories.map((label, index) => [
+      label,
+      ...valueSeries.map((item) => {
+        const value = item.data[index]
+        return formatValue(value && typeof value === 'object' ? value.value : value)
+      }),
+    ]),
+  }
+})
+
 const el = ref(null)
 const error = ref('')
 let chart = null
 let observer = null
 let echartsModule = null
 let onThemeChange = null
+let disposed = false
 
 function readTheme() {
   const palette = readChartPalette()
@@ -53,6 +89,7 @@ onMounted(async () => {
   await nextTick()
   try {
     echartsModule = await import('../../utils/echarts')
+    if (disposed || !el.value) return
     chart = echartsModule.default.init(el.value, readTheme())
     render()
     if (typeof ResizeObserver !== 'undefined') {
@@ -81,6 +118,7 @@ onMounted(async () => {
 watch(() => props.option, render)
 
 onBeforeUnmount(() => {
+  disposed = true
   if (onThemeChange) window.removeEventListener('themechange', onThemeChange)
   onThemeChange = null
   observer?.disconnect()
@@ -91,6 +129,25 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="el" class="space-chart" :style="{ height }" role="img" :aria-label="label || '空间统计图'"></div>
+  <table v-if="chartTable" class="sr-only">
+    <caption>
+      {{
+        label || '空间统计图'
+      }}数据表
+    </caption>
+    <thead>
+      <tr>
+        <th v-for="(header, index) in chartTable.headers" :key="index" scope="col">
+          {{ header }}
+        </th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr v-for="(row, index) in chartTable.rows" :key="index">
+        <td v-for="(cell, cellIndex) in row" :key="cellIndex">{{ cell }}</td>
+      </tr>
+    </tbody>
+  </table>
   <p v-if="error" class="chart-error">{{ error }}</p>
 </template>
 

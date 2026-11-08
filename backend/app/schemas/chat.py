@@ -1,10 +1,49 @@
 """对话接口模型：会话、消息请求、附件与消息响应。"""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class SessionCreate(BaseModel):
     title: str | None = None
+
+
+class SessionUpdate(BaseModel):
+    """会话重命名 / 置顶；两个字段都可单独出现。"""
+
+    title: str | None = Field(default=None, max_length=200)
+    pinned: bool | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _strip_title(cls, value):
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("会话标题不能为空")
+        return value
+
+
+class SessionIdsRequest(BaseModel):
+    session_ids: list[str] = Field(..., min_length=1, max_length=100)
+
+    @field_validator("session_ids")
+    @classmethod
+    def _clean_ids(cls, values: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw in values:
+            value = (raw or "").strip()
+            if not value:
+                raise ValueError("会话 id 不能为空")
+            if len(value) > 64:
+                raise ValueError("会话 id 过长")
+            if value not in cleaned:
+                cleaned.append(value)
+        return cleaned
+
+
+class PinSessionsRequest(SessionIdsRequest):
+    pinned: bool
 
 
 class SessionResponse(BaseModel):
@@ -12,6 +51,7 @@ class SessionResponse(BaseModel):
     title: str | None
     created_at: str
     updated_at: str
+    pinned: bool = False
 
     model_config = {"from_attributes": True}
 

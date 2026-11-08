@@ -44,6 +44,7 @@ const viewing = ref(null)
 const page = ref(1)
 const pageSize = 20
 const editForm = ref({})
+const errorAction = ref(null)
 
 // 列表与同步状态是两个数据集、两条防过期线（原实现共享一个 loadSeq）。
 // 状态请求用独立 guard 实例：它由列表收口后追加发出，旧实现里它不碰
@@ -52,6 +53,7 @@ const { loading, error, run: runList } = useAsyncGuard('消息加载失败，请
 const { run: runStatus } = useAsyncGuard()
 
 async function load() {
+  errorAction.value = null
   const result = await runList(
     () =>
       newsApi.listLatestNews({
@@ -141,6 +143,7 @@ async function sync() {
           notify(extractErrorMessage(err, '同步失败，请检查网络或服务日志。'), 'error')
         } else {
           error.value = extractErrorMessage(err, '同步失败，请检查网络或服务日志。')
+          errorAction.value = sync
         }
       },
     })
@@ -154,6 +157,7 @@ async function openDetail(item) {
     viewing.value = await newsApi.getLatestNews(item.id)
   } catch (e) {
     error.value = extractErrorMessage(e, '消息详情加载失败，请重试。')
+    errorAction.value = () => openDetail(item)
   }
 }
 
@@ -171,6 +175,7 @@ async function startEdit(item) {
     }
   } catch (e) {
     error.value = extractErrorMessage(e, '消息详情加载失败，请重试。')
+    errorAction.value = () => startEdit(item)
   }
 }
 
@@ -184,10 +189,12 @@ async function saveEdit(item, statusValue) {
     if (statusValue) payload.status = statusValue
     await newsApi.updateLatestNews(item.id, payload)
     editingId.value = null
+    errorAction.value = null
     notify(statusValue === 'published' ? '消息已发布' : '消息已保存。')
     await reloadKeepingPage()
   } catch (e) {
     error.value = extractErrorMessage(e, '保存失败，请重试。')
+    errorAction.value = () => saveEdit(item, statusValue)
   } finally {
     saving.value = false
   }
@@ -199,13 +206,23 @@ async function setStatus(item, nextStatus) {
   error.value = ''
   try {
     await newsApi.updateLatestNews(item.id, { status: nextStatus })
+    errorAction.value = null
     notify(nextStatus === 'published' ? '消息已发布' : '消息已撤下')
     await reloadKeepingPage()
   } catch (e) {
     error.value = extractErrorMessage(e, '状态更新失败')
+    errorAction.value = () => setStatus(item, nextStatus)
   } finally {
     statusSavingIds.value = statusSavingIds.value.filter((id) => id !== item.id)
   }
+}
+
+async function retryError() {
+  const action = errorAction.value
+  error.value = ''
+  errorAction.value = null
+  if (action) await action()
+  else await load()
 }
 
 function pageChange(next) {
@@ -265,7 +282,7 @@ function pageChange(next) {
         <span>{{ error }}</span>
       </span>
       <span class="banner-actions">
-        <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
+        <button class="btn btn-secondary btn-sm" type="button" @click="retryError">重试</button>
         <button class="btn btn-ghost btn-sm" type="button" @click="error = ''">关闭</button>
       </span>
     </div>
@@ -298,7 +315,7 @@ function pageChange(next) {
       <span>正在加载最新消息…</span>
     </div>
     <div v-else-if="!items.length" class="empty-state">
-      <AppIcon name="calendar" :size="36" />
+      <AppIcon name="newspaper" :size="36" />
       <p>{{ isAdmin ? '当前没有匹配的消息' : '暂时没有已发布的消息' }}</p>
       <span class="muted small">{{ isAdmin ? '可尝试更换栏目或关键词' : '新消息发布后会显示在这里' }}</span>
     </div>
@@ -321,9 +338,9 @@ function pageChange(next) {
         </div>
         <template v-if="editingId !== item.id">
           <h2>
-            <a :href="safeExternalUrl(item.source_url)" target="_blank" rel="noopener noreferrer">{{
-              item.title
-            }}</a>
+            <button type="button" class="news-title-button" @click="openDetail(item)">
+              {{ item.title }}
+            </button>
           </h2>
           <p v-if="item.summary" class="news-summary">{{ item.summary }}</p>
           <p v-if="isAdmin && item.review_reason" class="review-note">审核说明：{{ item.review_reason }}</p>
@@ -436,10 +453,9 @@ function pageChange(next) {
   width: 100%;
   max-width: var(--content-max);
   margin: 0 auto;
-  padding-bottom: var(--space-12);
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-4);
   color: var(--color-text);
 }
 
@@ -456,7 +472,7 @@ function pageChange(next) {
 }
 
 .news-heading h1 {
-  margin: 0 0 var(--space-1);
+  margin: 0 0 var(--space-2);
   font-size: var(--text-display-md);
   font-weight: var(--weight-regular);
   line-height: var(--leading-tight);
@@ -480,12 +496,23 @@ function pageChange(next) {
   line-height: 1.45;
 }
 
-.news-card h2 a {
+.news-card h2 a,
+.news-title-button {
   color: inherit;
   text-decoration: none;
 }
 
-.news-card h2 a:hover {
+.news-title-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.news-card h2 a:hover,
+.news-title-button:hover {
   color: var(--color-primary-text);
 }
 

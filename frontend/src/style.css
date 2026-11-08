@@ -112,15 +112,6 @@
   --color-accent: #6745b6;
   --color-accent-bg: #f4f0ff;
 
-  /* AI 过程时间线的五个阶段色（规范 timeline pastel）。
-     只用于对话页的过程条与工具步骤，不作系统状态色 —— 否则状态色会变成五种，
-     用户再也分不清哪个是"失败"。 */
-  --timeline-thinking: #dfa88f;
-  --timeline-grep: #9fc9a2;
-  --timeline-read: #9fbbe0;
-  --timeline-edit: #c0a8dd;
-  --timeline-done: #c08532;
-
   /* 阴影：规范要求发丝线深度、不叠投影。sm/md/lg 一律为 none，
      保留令牌名是为了让组件里的 `var(--shadow-md)` 继续有效而不是解析为空。
      例外两处：模态/抽屉这类浮层，以及对话输入容器 —— 输入框在白色工作区里
@@ -446,6 +437,18 @@
   --overlay-bg: rgba(0, 0, 0, 0.6);
 }
 
+/* 主题切换的短暂颜色过渡。只在这 200ms 内生效，避免把悬停/弹窗的
+   常规 transition 永久改写；prefers-reduced-motion 下由 JS 直接跳过。 */
+:root.theme-transition,
+:root.theme-transition *,
+:root.theme-transition *::before,
+:root.theme-transition *::after {
+  transition-property: background-color, border-color, color, fill, stroke;
+  transition-duration: var(--duration-normal);
+  transition-timing-function: var(--ease-standard);
+  transition-delay: 0s;
+}
+
 /* ---- 基础 ---- */
 /* 不钉死 html 字号：rem 系 token 才能跟随浏览器的用户字号设置。 */
 html {
@@ -542,7 +545,7 @@ a:focus-visible,
   justify-content: center;
   z-index: var(--z-modal);
   padding: var(--space-4);
-  animation: fadeIn var(--transition-fast) ease;
+  animation: fadeIn var(--transition-fast);
 }
 
 .modal-panel {
@@ -556,7 +559,7 @@ a:focus-visible,
   max-height: 85dvh;
   overflow-y: auto;
   box-shadow: var(--shadow-overlay);
-  animation: slideUp var(--transition-normal) ease;
+  animation: slideUp var(--transition-normal);
 }
 
 .modal-panel h3 {
@@ -661,7 +664,14 @@ a:focus-visible,
 .modal-panel.dh-modal select:focus,
 .modal-panel.dh-modal textarea:focus {
   border-color: var(--dh-accent);
-  box-shadow: 0 0 0 3px var(--dh-accent-ring);
+  box-shadow: none;
+}
+
+.modal-panel.dh-modal input:focus-visible,
+.modal-panel.dh-modal select:focus-visible,
+.modal-panel.dh-modal textarea:focus-visible {
+  outline: 1px solid var(--dh-accent);
+  outline-offset: 1px;
 }
 
 .modal-panel.dh-modal .resource-form label,
@@ -731,6 +741,19 @@ a:focus-visible,
   color: var(--color-text-secondary);
 }
 
+/* 字段说明与必填标记：所有表单共用，不要在各页面另写一套。 */
+.form-hint {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
+.required-mark {
+  margin-left: 2px;
+  color: var(--color-error-text);
+}
+
 .form-input,
 .form-select,
 .form-textarea {
@@ -750,14 +773,16 @@ a:focus-visible,
 .form-select:focus,
 .form-textarea:focus {
   border-color: var(--color-primary-text);
-  box-shadow: 0 0 0 3px var(--color-primary-ring);
+  /* 鼠标聚焦只保留边框变化；3px 光环在表单密集页面过于抢眼。 */
+  box-shadow: none;
 }
 
-/* 这组控件自带边框 + 3px 焦点环；全局 `:focus-visible` 的外描边会让焦点变成双层框。 */
+/* 键盘用户仍需要清晰的焦点位置：细环只由 :focus-visible 承担。 */
 .form-input:focus-visible,
 .form-select:focus-visible,
 .form-textarea:focus-visible {
-  outline: none;
+  outline: 1px solid var(--color-primary);
+  outline-offset: 1px;
 }
 
 .form-textarea {
@@ -981,10 +1006,11 @@ a:focus-visible,
   font-size: var(--text-xs);
 }
 
-/* 输入框自己关掉了 outline，焦点环必须由外层容器补回来。 */
+/* 输入框自己关掉了 outline，焦点由外层容器的细边框提示。 */
 .search-field:focus-within {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  border-color: var(--color-primary);
+  outline: 1px solid var(--color-primary);
+  outline-offset: 1px;
 }
 
 /* 仅对读屏和键盘用户可见，不占布局。 */
@@ -1024,9 +1050,9 @@ a:focus-visible,
 
 .stat-strip {
   display: grid;
-  /* minmax(0,1fr) 配 auto-fit 永远只排一行 —— 六个统计项在窄屏会把每项压成
-     一列窄条。给最小宽度后窄屏自动换成两行。 */
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  /* 最多 6 项保持单行：有 6 项时每项占 1/6，否则按 128px 最小宽自动分配。
+     多行换行会让第二行首项仍带 border-left，出现悬空竖线。 */
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, calc(100% / 6)), 1fr));
   padding: var(--space-4) 0;
   border-top: 1px solid var(--color-border);
   border-bottom: 1px solid var(--color-border);
@@ -1066,7 +1092,7 @@ a:focus-visible,
   font-size: var(--text-xs);
 }
 
-@media (max-width: 560px) {
+@media (max-width: 767px) {
   .stat-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: var(--space-3);

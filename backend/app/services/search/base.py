@@ -25,20 +25,6 @@ class SearchResult:
     content: str = ""
     site_name: str = ""
 
-    def render(self) -> str:
-        """渲染成适合模型阅读的短文本（摘要级，不含全文）。"""
-        lines = [self.title]
-        meta = " · ".join(part for part in (self.site_name, self.published) if part)
-        if meta:
-            lines.append(f"   {meta}")
-        if self.summary:
-            lines.append(f"   {self.summary}")
-        elif self.snippet:
-            lines.append(f"   {self.snippet}")
-        if self.url:
-            lines.append(f"   {self.url}")
-        return "\n".join(lines)
-
 
 class SearchProviderError(RuntimeError):
     """传输层或 Provider 层失败；调用方据此降级为可读提示，不抛原始异常。"""

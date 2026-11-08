@@ -14,7 +14,13 @@ from sqlalchemy import func, or_, select
 from app.database.models import Book, RecommendationRecord
 from app.database.session import async_session
 from app.tools.arguments import clean_text, tool_guard
-from app.tools.common import is_online_mode, like_pattern, publish_books_card, status_label
+from app.tools.common import (
+    is_online_mode,
+    like_pattern,
+    online_card_items,
+    publish_books_card,
+    status_label,
+)
 from app.utils.context import current_user_id
 
 
@@ -285,27 +291,6 @@ def _local_card_items(books: list[Book]) -> list[dict]:
     ]
 
 
-def _online_card_items(books: list) -> list[dict]:
-    return [
-        {
-            "book_id": None,
-            "marc_no": item.marc_no or None,
-            "title": item.title,
-            "author": item.author or None,
-            "category": item.category or None,
-            "call_no": item.call_no or None,
-            "year": item.pub_year or None,
-            "publisher": item.publisher or None,
-            "status": item.status or None,
-            "location": None,
-            "source": "opac",
-            "holdings": [],
-            "holdings_total": item.total_holdings or 0,
-        }
-        for item in books
-    ]
-
-
 def _format_books(books: list[Book]) -> str:
     return "\n".join(
         f"- 《{b.title}》 作者: {b.author or '未知'} | 分类: {b.category or '未分类'}\n"
@@ -444,7 +429,7 @@ async def recommend_books(preferences: str = "") -> str:
             return "没有找到匹配的在线书目。可以更换关键词再试。"
         await _persist_recommendation_record(preferences, _online_entries(books))
         text = "在线目录候选（按入藏日期排序）：\n" + _format_online_books(books)
-        if publish_books_card("recommend", _online_card_items(books)):
+        if publish_books_card("recommend", online_card_items(books)):
             text += _RECOMMEND_CARD_NOTE
         return text
 

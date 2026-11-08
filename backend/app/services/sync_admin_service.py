@@ -558,7 +558,7 @@ async def dashboard(session: AsyncSession) -> dict:
     }
 
 
-async def _run_generic(task: str, trigger: str, run_id: int, user_id: int | None) -> None:
+async def _run_generic(task: str, run_id: int, user_id: int | None) -> None:
     from app.database.session import async_session
 
     try:
@@ -658,7 +658,7 @@ async def trigger_task(
 
     try:
         run_id = await record_run_start(async_session, task, trigger)
-        track_background_task(_run_generic(task, trigger, run_id, user_id))
+        track_background_task(_run_generic(task, run_id, user_id))
     except Exception:
         _starting.discard(task)
         raise

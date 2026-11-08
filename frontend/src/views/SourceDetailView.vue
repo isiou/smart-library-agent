@@ -63,8 +63,8 @@ watch(() => [route.params.collection, route.params.id], loadSource)
     </header>
 
     <section class="source-card">
-      <div v-if="loading" class="source-state">正在加载来源内容…</div>
-      <div v-else-if="error" class="source-state source-error">
+      <div v-if="loading" class="source-state" role="status">正在加载来源内容…</div>
+      <div v-else-if="error" class="source-state source-error" role="alert">
         <AppIcon name="info" :size="20" />
         <span>{{ error }}</span>
         <button class="btn btn-secondary btn-sm" type="button" @click="loadSource">重试</button>
@@ -154,7 +154,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
 .source-metadata span {
   padding: var(--space-1) 9px;
   border-radius: var(--radius-full);
-  background: var(--color-inset);
+  background: var(--color-bg-subtle);
 }
 .source-content {
   margin-top: 26px;

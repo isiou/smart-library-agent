@@ -243,7 +243,7 @@ onMounted(load)
       </div>
       <button v-if="auth.isAdmin" class="btn" :disabled="loading || recomputeBusy" @click="askRecompute">
         <AppIcon name="refresh-cw" :size="15" />
-        {{ loading || recomputeBusy ? '分析中…' : '重新分析' }}
+        {{ recomputeBusy ? '分析中…' : '重新分析' }}
       </button>
     </header>
 
@@ -484,6 +484,7 @@ onMounted(load)
       message="重新分析会重新生成 AI 空间洞察，可能产生模型调用费用。确定继续吗？"
       :busy="recomputeBusy"
       :error="recomputeError"
+      confirm-label="重新分析"
       @confirm="recompute"
       @cancel="confirmRecompute = false"
     />
@@ -491,25 +492,20 @@ onMounted(load)
 </template>
 
 <style scoped>
-.space-view {
-  padding: var(--space-6) var(--space-7) var(--space-12);
-  max-width: var(--content-max);
-  margin: 0 auto;
-}
-
 .page-head {
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-4);
-  margin-bottom: 14px;
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
 }
 
 .page-head h1 {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: 0 0 var(--space-1);
+  margin: 0 0 var(--space-2);
 }
 
 .alert {
@@ -787,7 +783,7 @@ pre {
   }
 
   .stat {
-    flex: 1 1 calc(50% - 5px);
+    align-items: flex-start;
   }
 
   .tbl {

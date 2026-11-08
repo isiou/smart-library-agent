@@ -29,7 +29,7 @@ const elapsedText = computed(() => {
     <template v-if="running">
       <span class="task-spinner" aria-hidden="true" />
       <span class="task-status-text" role="status">
-        {{ statusLabel || '执行中' }} · 已用时 {{ elapsedText }}
+        {{ statusLabel || '执行中' }}<span aria-hidden="true"> · 已用时 {{ elapsedText }}</span>
       </span>
     </template>
     <span v-else class="task-status-text" role="alert">{{ error }}</span>

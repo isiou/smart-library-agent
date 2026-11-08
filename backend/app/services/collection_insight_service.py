@@ -28,7 +28,6 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -40,8 +39,6 @@ from app.database.models import Book, BorrowingRecord, CollectionInsight
 from app.utils.datetimes import now_local_naive
 from app.utils.sql import severity_rank
 
-
-logger = logging.getLogger(__name__)
 
 # 判定阈值 —— 与空间分析一样做成模块常量，便于按馆调整而不碰逻辑。
 IDLE_DAYS = 365  # 超过一年没被借过视为闲置

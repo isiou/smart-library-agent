@@ -49,7 +49,7 @@ _SIMP_TO_TRAD = {value: chr(key) for key, value in _TRAD_TO_SIMP.items()}
 _SIMP_TO_TRAD.update({"台": "臺", "钟": "鍾"})
 
 TRAD_TO_SIMP_TABLE = str.maketrans(_TRAD_TO_SIMP)
-SIMP_TO_TRAD_TABLE = str.maketrans({ord(k): v for k, v in _SIMP_TO_TRAD.items()})
+SIMP_TO_TRAD_TABLE = str.maketrans(_SIMP_TO_TRAD)
 
 # 模型会写 organization / institution / location 这类更自然但不在词表里的类型。
 # 直接丢弃会把机构节点降级成 concept，前端就少了对应的颜色与图例。

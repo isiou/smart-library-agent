@@ -22,6 +22,21 @@ def test_admin_lists_return_pagination_envelope(client):
         assert isinstance(body["items"], list)
 
 
+def test_admin_locations_are_sorted_and_typed(client, admin):
+    resp = client.get("/api/v1/admin/locations", headers=admin)
+    assert resp.status_code == 200, resp.text
+    rows = resp.json()
+    assert rows
+    for row in rows:
+        assert set(row) >= {"id", "floor", "section", "shelf", "description"}
+    keys = [(row["floor"], row["section"], row["shelf"]) for row in rows]
+    assert keys == sorted(keys)
+
+
+def test_admin_locations_require_admin(client, student):
+    assert client.get("/api/v1/admin/locations", headers=student).status_code == 403
+
+
 def test_cannot_demote_last_admin(client):
     admin = _headers(client, "admin")
     users = client.get("/api/v1/admin/users?size=200", headers=admin).json()["items"]

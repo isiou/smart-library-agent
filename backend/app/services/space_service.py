@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import asyncio
 import csv
-import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
@@ -46,8 +45,6 @@ from app.database.models import (
 from app.utils.sql import severity_rank
 
 
-logger = logging.getLogger(__name__)
-
 # 判定阈值 —— 与馆藏分析一样做成模块常量，便于复核结论。
 # 高峰的定义是相对于最忙的那一小时，不是占全天的固定百分比。
 # 回归绊线：用「单小时占全天 >12%」判定时，实测最高峰（18:00，19,380 次）只占 11.70%，
@@ -66,7 +63,6 @@ ROOM_UNDERUSED_SHARE = 0.5  # 房间使用量低于均值 50% 视为低效
 # 同一个值，两处必须一致。
 HEAVY_READER_VISITS = 100
 MAX_INSIGHTS = 8
-SAMPLE_SIZE = 8
 
 BATCH_SIZE = 2000
 

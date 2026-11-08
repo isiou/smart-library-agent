@@ -15,6 +15,11 @@ from app.utils.rate_limit import client_ip
 logger = logging.getLogger("app.audit")
 
 
+def _one_line(value: object) -> str:
+    """把字段压成单行：审计行按 `key=value` 解析，字段内的换行可伪造新记录。"""
+    return str(value).replace("\r", " ").replace("\n", " ")
+
+
 def audit(
     action: str,
     *,
@@ -28,11 +33,11 @@ def audit(
     ip = client_ip(request) if request is not None else "-"
     logger.info(
         "audit action=%s actor_id=%s target=%s result=%s ip=%s request_id=%s detail=%s",
-        action,
+        _one_line(action),
         actor_id if actor_id is not None else "-",
-        target if target is not None else "-",
-        result,
-        ip,
+        _one_line(target) if target is not None else "-",
+        _one_line(result),
+        _one_line(ip),
         get_request_id() or "-",
-        detail or "-",
+        _one_line(detail) if detail else "-",
     )

@@ -11,6 +11,12 @@ export async function getAdminStats() {
 
 // 图书管理
 
+/** 馆藏位置选项，按楼层、区域、架位排序。 */
+export async function listAdminLocations() {
+  const { data } = await client.get('/admin/locations')
+  return data
+}
+
 /** 分页列出图书。 */
 export async function listAdminBooks({ q = '', page = 1, size = 50 } = {}) {
   const { data } = await client.get('/admin/books', { params: { q, page, size } })

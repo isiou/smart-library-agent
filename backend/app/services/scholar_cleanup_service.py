@@ -391,11 +391,13 @@ def rebuild_triples(connection: sqlite3.Connection, plan: ItemPlan) -> None:
             candidates.append(
                 (title, "发表日期", paper["year"], "work", "time", f"发表日期字段 → {paper['year']}")
             )
+        existing_keys = {row[:3] for row in rows}
         for subject, predicate, obj, subject_type, object_type, source_span in candidates:
             key = (subject, predicate, obj)
-            if key in seen or any(row[:3] == key for row in rows):
+            if key in seen or key in existing_keys:
                 continue
             seen.add(key)
+            existing_keys.add(key)
             rows.append((subject, predicate, obj, subject_type, object_type, "high", source_span))
 
     connection.execute("DELETE FROM knowledge_triples WHERE item_id = ?", (plan.item_id,))

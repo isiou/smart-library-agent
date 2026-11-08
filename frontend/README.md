@@ -90,16 +90,17 @@ frontend/
     │   ├── session.js              # localStorage 键名唯一出处
     │   ├── chartTheme.js           # ECharts / G6 图表色板（唯一来源）
     │   └── …                       # sse / toolMeta / graphLayout / bookSearchQuery 等纯函数
-    ├── views/                      # 19 个页面
+    ├── views/                      # 20 个页面
     │   ├── ChatView.vue                    # /chat（核心：单栏对话，会话在侧栏）
     │   ├── BookSearchView.vue              # /books
     │   ├── BookDetailView.vue              # /books/detail/:id
     │   ├── BorrowingView.vue               # /borrowing
-    │   ├── MemoryView.vue                  # /memory（长期记忆：重建 / 清空）
+    │   ├── MemoryView.vue                  # /memory（长期记忆：自定义记忆 / 阅读偏好 / 重建 / 清空）
     │   ├── RegulationView.vue              # /regulations
     │   ├── KnowledgeManageView.vue         # /knowledge（admin）
     │   ├── AdminDashboard.vue              # /admin（admin）
     │   ├── AdminSyncView.vue               # /admin/sync（同步管理）
+    │   ├── IndexManageView.vue             # /admin/indexes（索引管理）
     │   ├── CommunityView.vue               # /community
     │   ├── SpaceView.vue                   # /space
     │   ├── InsightsView.vue                # /insights（admin）
@@ -109,13 +110,15 @@ frontend/
     │   ├── ExhibitionView.vue              # /special/exhibition/:id
     │   ├── ScholarProfileView.vue          # /special/scholar/:id
     │   └── SourceDetailView.vue            # /sources/:collection/:id
-    └── components/                 # 34 个组件
-        ├── layout/                 # AppLayout / NavBar / SideBar
+    └── components/                 # 39 个组件
+        ├── layout/                 # AppLayout / NavBar / SideBar / AccountPanel（头像个人面板）
         ├── layout-map/             # LayoutScene（three.js 三维平面图）
+        ├── memory/                 # MemoryItemDialog / ReadingPreferencesCard / TagField
         ├── chat/                   # MessageList, ChatBubble, ChatInput, MarkdownContent,
         │                           #   ChatProcess（思考+工具的统一过程时间线）,
         │                           #   ChatAttachments（多附件卡片与历史图片取回）,
         │                           #   ChatSessionList（侧栏会话历史）,
+        │                           #   SessionPickerDialog（多选置顶/删除）,
         │                           #   BookResultCards（书目卡片与内嵌反馈）,
         │                           #   PersonaLifecycleBar
         ├── common/                 # BaseModal（唯一模态框外壳）, ModalShell（头部/正文/底部）,
@@ -134,7 +137,7 @@ frontend/
 
 ## 路由 & 权限
 
-`src/router/index.js` 中共 **23 条路由记录**（19 个页面组件 + 4 条重定向）：
+`src/router/index.js` 中共 **23 条路由记录**（20 个页面组件 + 4 条重定向）：
 
 | 路径                       | 页面                  | 认证 | 管理员 | 说明                                                                                                    |
 | -------------------------- | --------------------- | ---- | ------ | ------------------------------------------------------------------------------------------------------- |
@@ -160,6 +163,7 @@ frontend/
 | `/knowledge`               | KnowledgeManageView   | 是   | 是     | 知识库管理                                                                                              |
 | `/admin`                   | AdminDashboard        | 是   | 是     | 系统统计与管理                                                                                          |
 | `/admin/sync`              | AdminSyncView         | 是   | 是     | 同步任务配置、运行记录与图表                                                                            |
+| `/admin/indexes`           | IndexManageView       | 是   | 是     | 索引状态、重建任务与孤儿清理                                                                            |
 | `/:pathMatch(.*)*`         | —（重定向到 /chat）   | —    | —      | 未匹配路径                                                                                              |
 
 > 没有独立的登录页面组件：`/login` 只是重定向到 `/chat`。真正的登录 UI 是
@@ -266,6 +270,13 @@ frontend/
 对话区独占整块工作区。桌面端**没有顶栏**，主题与账户控制在侧栏底部；窄屏保留一条
 只含汉堡与品牌的顶栏。
 
+- **账户入口是头像面板**（`AccountPanel.vue`）：点击侧栏底部的头像/显示名弹出菜单，
+  内含个人资料、修改密码、长期记忆与退出登录；个人资料只维护显示名/院系/专业/年级。
+  改密成功后由 SideBar 统一清理本地凭据并重新拉起登录框。
+- **长期记忆页**（`MemoryView.vue`）：左侧管理自定义记忆（事实/偏好/目标/不喜欢，
+  支持置顶、停用、编辑、删除与筛选），右侧维护阅读偏好（分类/作者/体裁/语言/备注）、
+  查看自动积累标签、阅读画像与可见性。启用的自定义记忆会随读者画像注入对话上下文。
+
 - **会话地址是路由**：`/chat` 是新对话入口，`/chat/:sessionId` 是会话详情
   （可选参数，首条消息创建会话后 replace 到详情，不重新挂载 ChatView）。
   `ChatView` 监听路由参数加载/清空会话；store 的 `currentSessionId` 变化只负责
@@ -273,8 +284,10 @@ frontend/
   都靠这条路由恢复。
 - **侧栏在对话页默认显示「会话」**，可切到「导航」。15 个导航项与会话列表不同时
   争垂直空间；离开对话页时自动切回导航。
-- **会话按今天 / 昨天 / 更早分组**；行内只放标题，删除按钮悬停或键盘聚焦才出现。
-  分组标签已经说明了时间，行尾再挂一个「今天」是重复信息，还把标题挤窄了。
+- **会话按 置顶 / 今天 / 昨天 / 7天内 / 更早 分组**；行内只放标题，置顶项带图钉，
+  悬停/聚焦显示「更多」菜单（重命名 / 置顶 / 删除）。重命名在行内完成，Enter 保存、
+  Esc 取消；清空标题会被拒绝。顶部的「选择对话」打开多选弹窗，可批量置顶、取消置顶
+  或删除（删除需二次确认）。重命名不会改变会话活跃时间，避免被错误归入「今天」。
 - **长会话右侧有对话目录**（`MessageList.vue`）：只列用户提问，点击跳到对应消息，
   滚动时高亮当前提问；目标不在当前渲染批次时先展开更早消息再跳转。
   默认只显示横线标记，悬停/聚焦后展开；目录内部滚动条与消息列表滚动条都隐藏，只保留滚轮/触控滚动；1100px 以下整条目录隐藏。

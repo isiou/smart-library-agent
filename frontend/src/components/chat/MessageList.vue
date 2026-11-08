@@ -15,13 +15,8 @@ import ChatBubble from './ChatBubble.vue'
 import AppIcon from '../common/AppIcon.vue'
 import * as motion from '../../utils/motion'
 
-// `utils/motion.js` 会统一导出 `prefersReducedMotion()`；另一批次落地导出前，
-// 先用等价的 matchMedia 判断兜底，避免依赖导出时序。落地后删掉这段兜底即可。
-function prefersReducedMotion() {
-  if (typeof motion.prefersReducedMotion === 'function') return motion.prefersReducedMotion()
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
+// 减少动态效果判定统一走 `utils/motion.js`。
+const prefersReducedMotion = motion.prefersReducedMotion
 
 defineEmits(['send'])
 
@@ -494,8 +489,8 @@ onUnmounted(() => {
   border-radius: var(--radius-full);
   background: var(--color-border);
   transition:
-    width var(--transition-fast) ease,
-    background-color var(--transition-fast) ease;
+    width var(--transition-fast),
+    background-color var(--transition-fast);
 }
 
 .rail-mark.active {
@@ -621,7 +616,7 @@ onUnmounted(() => {
   display: flex;
   gap: var(--space-3);
   padding: var(--space-3) 0;
-  animation: fadeIn var(--transition-normal) ease;
+  animation: fadeIn var(--transition-normal);
 }
 
 /* 等待态只留三点呼吸，不加头像、不套气泡底：与参考图一致，

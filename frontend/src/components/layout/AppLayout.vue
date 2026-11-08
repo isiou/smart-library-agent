@@ -226,7 +226,7 @@ onBeforeUnmount(() => {
     background: var(--overlay-bg);
     z-index: var(--z-sidebar-overlay);
     overscroll-behavior: contain;
-    animation: fadeIn var(--transition-fast) ease;
+    animation: fadeIn var(--transition-fast);
   }
 }
 

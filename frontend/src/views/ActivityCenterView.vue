@@ -127,6 +127,7 @@ const detail = ref(null)
 const detailLoading = ref(false)
 const detailError = ref('')
 let detailSeq = 0
+let refineSeq = 0
 
 // 编辑
 const showEditor = ref(false)
@@ -213,7 +214,7 @@ async function refineOne(item) {
     // 重新拉取，让详情里显示整理后的字段与原文摘录。
     // 用户可能在整理期间关闭详情或打开了另一条，只在原详情仍打开时回写。
     const fresh = await api.getActivity(item.id)
-    if (ticket === detailSeq && detail.value?.id === item.id) detail.value = fresh
+    if (ticket === refineSeq && detail.value?.id === item.id) detail.value = fresh
     await load()
   } catch (err) {
     detailError.value = extractErrorMessage(err, '自动整理失败')
@@ -306,6 +307,14 @@ function changePage(next) {
 
 /** 筛选条件变化一律回到第 1 页，否则会停在旧条件下的页码上。 */
 function resetAndLoad() {
+  page.value = 1
+  load()
+}
+
+function clearFilters() {
+  filters.when = 'upcoming'
+  filters.kind = ''
+  filters.q = ''
   page.value = 1
   load()
 }
@@ -659,7 +668,7 @@ onMounted(() => {
     </nav>
 
     <p v-if="activeTab === 'reading'" class="muted small activity-tab-note">
-      阅读活动档案由官网同步生成；排期活动可在「排期活动」视图手动录入或从公众号同步。
+      阅读活动档案为往期文章目录，活动时间、地点与报名以原文为准。
     </p>
 
     <div v-if="error" class="notice-banner error" role="alert">
@@ -727,8 +736,32 @@ onMounted(() => {
         <span class="empty-icon">
           <AppIcon name="calendar" :size="22" />
         </span>
-        <p class="empty-title">暂无活动</p>
-        <p v-if="isAdmin" class="empty-hint">可新增活动，或从公众号文章导入</p>
+        <p class="empty-title">
+          {{
+            filters.kind || filters.q || (filters.when && filters.when !== 'upcoming')
+              ? '没有符合条件的活动'
+              : '暂无活动'
+          }}
+        </p>
+        <p class="empty-hint">
+          {{
+            isAdmin
+              ? filters.kind || filters.q
+                ? '可调整筛选条件后重试'
+                : '可新增活动，或从公众号文章导入'
+              : filters.kind || filters.q
+                ? '试试清除筛选条件'
+                : '稍后再来看看'
+          }}
+        </p>
+        <button
+          v-if="filters.kind || filters.q || (filters.when && filters.when !== 'upcoming')"
+          class="btn btn-secondary btn-sm"
+          type="button"
+          @click="clearFilters"
+        >
+          清除筛选
+        </button>
       </div>
 
       <ul v-else class="list">
@@ -840,34 +873,36 @@ onMounted(() => {
           </span>
         </p>
 
-        <table class="ev-table">
-          <thead>
-            <tr>
-              <th scope="col">字段</th>
-              <th scope="col">值</th>
-              <th scope="col">原文摘录</th>
-              <th scope="col">核对结果</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="f in ['start_at', 'end_at', 'location', 'organizer']" :key="f">
-              <td>{{ FIELD_LABEL[f] }}</td>
-              <td>
-                {{ f === 'start_at' || f === 'end_at' ? fmt(detail[f]) : detail[f] || '—' }}
-              </td>
-              <td class="ev">
-                <span v-if="evidenceOf(detail, f)">{{ evidenceOf(detail, f) }}</span>
-                <span v-else class="muted">未找到</span>
-              </td>
-              <td>
-                <span v-if="confidenceOf(detail, f)" :class="`conf conf-${confidenceOf(detail, f)}`">
-                  {{ confidenceLabel(confidenceOf(detail, f)) }}
-                </span>
-                <span v-else class="muted">—</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="ev-table-wrap">
+          <table class="ev-table">
+            <thead>
+              <tr>
+                <th scope="col">字段</th>
+                <th scope="col">值</th>
+                <th scope="col">原文摘录</th>
+                <th scope="col">核对结果</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="f in ['start_at', 'end_at', 'location', 'organizer']" :key="f">
+                <td>{{ FIELD_LABEL[f] }}</td>
+                <td>
+                  {{ f === 'start_at' || f === 'end_at' ? fmt(detail[f]) : detail[f] || '—' }}
+                </td>
+                <td class="ev">
+                  <span v-if="evidenceOf(detail, f)">{{ evidenceOf(detail, f) }}</span>
+                  <span v-else class="muted">未找到</span>
+                </td>
+                <td>
+                  <span v-if="confidenceOf(detail, f)" :class="`conf conf-${confidenceOf(detail, f)}`">
+                    {{ confidenceLabel(confidenceOf(detail, f)) }}
+                  </span>
+                  <span v-else class="muted">—</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
         <p v-if="detail.refine_notes" class="ai-notes">整理说明：{{ detail.refine_notes }}</p>
         <p v-if="detail.content_raw" class="muted">
@@ -1046,6 +1081,8 @@ onMounted(() => {
       :message="`确定删除「${pendingRemove?.title || ''}」？删除后不可恢复。`"
       :error="removeError"
       :busy="removing"
+      tone="danger"
+      confirm-label="删除"
       @confirm="doRemove"
       @cancel="pendingRemove = null"
     />
@@ -1055,6 +1092,8 @@ onMounted(() => {
       :show="confirmDiscard"
       title="放弃修改"
       message="编辑器里有未保存的修改，关闭后将丢失。确定放弃吗？"
+      tone="danger"
+      confirm-label="放弃修改"
       @confirm="discardEditor"
       @cancel="confirmDiscard = false"
     />
@@ -1068,7 +1107,7 @@ onMounted(() => {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-4);
 }
 
 .activity-tabs {
@@ -1093,7 +1132,7 @@ onMounted(() => {
 }
 
 .activity-head h1 {
-  margin: 0 0 var(--space-1);
+  margin: 0 0 var(--space-2);
   font-size: var(--text-display-md);
   font-weight: var(--weight-regular);
   line-height: var(--leading-tight);
@@ -1342,7 +1381,7 @@ onMounted(() => {
 }
 
 .mono {
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
 }
 
 /* AI 整理详情 */
@@ -1366,10 +1405,18 @@ onMounted(() => {
   font-size: var(--text-xs);
 }
 
+.ev-table-wrap {
+  overflow-x: auto;
+}
+
 .ev-table {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-xs);
+}
+
+.ev-table .ev {
+  overflow-wrap: anywhere;
 }
 
 .ev-table th,

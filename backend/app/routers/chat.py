@@ -11,7 +11,7 @@ from urllib.parse import quote
 import anyio
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import (
@@ -27,8 +27,11 @@ from app.schemas.chat import (
     ChatCapabilities,
     MessageRequest,
     MessageResponse,
+    PinSessionsRequest,
     SessionCreate,
+    SessionIdsRequest,
     SessionResponse,
+    SessionUpdate,
 )
 from app.services import attachment_service, chat_title_service
 from app.services.agent_service import AgentService
@@ -249,6 +252,16 @@ async def _settle_title(
     return title
 
 
+def _session_response(chat_session: ChatSession) -> SessionResponse:
+    return SessionResponse(
+        id=chat_session.id,
+        title=chat_session.title,
+        created_at=as_local_iso(chat_session.created_at) or "",
+        updated_at=as_local_iso(chat_session.updated_at) or "",
+        pinned=bool(chat_session.pinned),
+    )
+
+
 @router.post("/sessions", response_model=SessionResponse, status_code=201)
 async def create_session(
     body: SessionCreate | None = None,
@@ -261,12 +274,7 @@ async def create_session(
     session.add(chat_session)
     await session.commit()
     await session.refresh(chat_session)
-    return SessionResponse(
-        id=chat_session.id,
-        title=chat_session.title,
-        created_at=as_local_iso(chat_session.created_at) or "",
-        updated_at=as_local_iso(chat_session.updated_at) or "",
-    )
+    return _session_response(chat_session)
 
 
 @router.get("/sessions", response_model=list[SessionResponse])
@@ -277,18 +285,107 @@ async def list_sessions(
     result = await session.execute(
         select(ChatSession)
         .where(ChatSession.user_id == current_user.id)
-        .order_by(ChatSession.updated_at.desc())
+        .order_by(ChatSession.pinned.desc(), ChatSession.updated_at.desc())
     )
-    sessions = result.scalars().all()
-    return [
-        SessionResponse(
-            id=s.id,
-            title=s.title,
-            created_at=as_local_iso(s.created_at) or "",
-            updated_at=as_local_iso(s.updated_at) or "",
+    return [_session_response(row) for row in result.scalars().all()]
+
+
+@router.patch("/sessions/{session_id}", response_model=SessionResponse)
+async def update_session(
+    session_id: str,
+    body: SessionUpdate,
+    db: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """重命名或置顶会话；两者互不影响，可只传其中一个。"""
+    values: dict = {}
+    if body.title is not None:
+        values["title"] = body.title
+    if body.pinned is not None:
+        values["pinned"] = body.pinned
+    if not values:
+        raise HTTPException(status_code=400, detail="没有可更新的字段")
+    # 显式自赋值压住 `onupdate`：重命名不能把会话的活跃时间改成现在，
+    # 否则它会被错误地归入「今天」。置顶排序只看 pinned，不需要改时间。
+    values["updated_at"] = ChatSession.updated_at
+    result = await db.execute(
+        update(ChatSession)
+        .where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
+        .values(**values)
+    )
+    if not result.rowcount:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    await db.commit()
+    row = (
+        await db.execute(
+            select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
         )
-        for s in sessions
-    ]
+    ).scalar_one()
+    return _session_response(row)
+
+
+@router.post("/sessions/batch-pin")
+async def batch_pin_sessions(
+    body: PinSessionsRequest,
+    db: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """批量置顶/取消置顶当前用户的会话。"""
+    result = await db.execute(
+        update(ChatSession)
+        .where(ChatSession.user_id == current_user.id, ChatSession.id.in_(body.session_ids))
+        .values(pinned=body.pinned, updated_at=ChatSession.updated_at)
+    )
+    await db.commit()
+    return {"updated": int(result.rowcount or 0)}
+
+
+@router.post("/sessions/batch-delete")
+async def batch_delete_sessions(
+    body: SessionIdsRequest,
+    db: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """批量删除当前用户的会话；不属于自己的 id 会被忽略。"""
+    count, checkpoints_failed = await _delete_owned_sessions(db, current_user, body.session_ids)
+    return {"deleted": True, "count": count, "checkpoints_failed": checkpoints_failed}
+
+
+async def _delete_owned_sessions(
+    db: AsyncSession, current_user: User, session_ids: list[str]
+) -> tuple[int, int]:
+    """删除给定 id 中属于当前用户的会话；返回 (删除数, checkpoint 清理失败数)。"""
+    if not session_ids:
+        return 0, 0
+    result = await db.execute(
+        select(ChatSession.id).where(
+            ChatSession.user_id == current_user.id,
+            ChatSession.id.in_(session_ids),
+        )
+    )
+    owned = list(result.scalars().all())
+    if not owned:
+        return 0, 0
+    attachment_keys = await attachment_service.storage_keys_for_sessions(db, owned)
+    # 必须先删消息：chat_messages.session_id 的外键没有 DB 级 ondelete。
+    await db.execute(delete(ChatMessage).where(ChatMessage.session_id.in_(owned)))
+    await db.execute(
+        delete(ChatSession).where(
+            ChatSession.user_id == current_user.id,
+            ChatSession.id.in_(owned),
+        )
+    )
+    await db.commit()
+    await asyncio.to_thread(attachment_service.delete_files, attachment_keys)
+    failed = 0
+    for session_id in owned:
+        try:
+            await AgentService.clear_session_state(_checkpoint_thread_id(session_id, current_user))
+        except Exception:
+            failed += 1
+    if failed:
+        logger.warning("Could not clear %d/%d session checkpoints", failed, len(owned))
+    return len(owned), failed
 
 
 @router.delete("/sessions/{session_id}")
@@ -303,27 +400,7 @@ async def delete_session(
     chat_session = result.scalar_one_or_none()
     if not chat_session:
         raise HTTPException(status_code=404, detail="会话不存在")
-    attachment_keys = await attachment_service.storage_keys_for_sessions(db, [session_id])
-    # 与 `delete_all_sessions` 同一口径：按主键两条 Core DELETE，绕开 ORM 级联
-    # 加载（`db.delete(会话)` 会先把该会话的全部消息 SELECT 回来再逐条删）。
-    # 必须先删消息：chat_messages.session_id 的外键没有 DB 级 ondelete。
-    await db.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
-    await db.execute(
-        delete(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
-    )
-    await db.commit()
-    await asyncio.to_thread(attachment_service.delete_files, attachment_keys)
-    # 连会话的 checkpoint 一起删掉，否则线程会残留，之后复用同一 id 的会话
-    # 会从过期状态继续。清理失败只记日志：它不影响本次删除的结果语义，
-    # 但异常原文要进日志，否则残留线程的表现（下一轮重复追加历史）无从排查。
-    try:
-        await AgentService.clear_session_state(_checkpoint_thread_id(session_id, current_user))
-    except Exception:
-        logger.warning(
-            "Could not clear checkpoint for deleted session %s",
-            session_id,
-            exc_info=True,
-        )
+    await _delete_owned_sessions(db, current_user, [session_id])
     return {"deleted": True}
 
 
@@ -333,30 +410,10 @@ async def delete_all_sessions(
     current_user: User = Depends(get_current_user),
 ):
     """删除当前用户的全部会话（破坏性操作，需显式触发）。"""
-    # 只收集 id，不加载 ORM 对象：`db.delete(session)` 会按级联先把每个会话的全部
-    # 消息（含 reasoning / process_steps / cards 大 JSON）SELECT 回来再逐条 DELETE，
-    # 会话一多就是成百上千次往返。改为两条 Core 批量 DELETE 绕开级联加载。
     result = await db.execute(select(ChatSession.id).where(ChatSession.user_id == current_user.id))
     session_ids = list(result.scalars().all())
-    attachment_keys = await attachment_service.storage_keys_for_sessions(db, session_ids)
-    if session_ids:
-        # 必须先删消息：chat_messages.session_id 的外键没有 DB 级 ondelete，
-        # 先删会话会撞外键（或留下孤儿消息）。
-        await db.execute(delete(ChatMessage).where(ChatMessage.session_id.in_(session_ids)))
-        await db.execute(delete(ChatSession).where(ChatSession.id.in_(session_ids)))
-    await db.commit()
-    await asyncio.to_thread(attachment_service.delete_files, attachment_keys)
-
-    failed = 0
-    for session_id in session_ids:
-        try:
-            await AgentService.clear_session_state(_checkpoint_thread_id(session_id, current_user))
-        except Exception:
-            failed += 1
-    if failed:
-        # 上报而不是静默吞掉：残留的线程会让下一轮把历史重复追加。
-        logger.warning("Could not clear %d/%d session checkpoints", failed, len(session_ids))
-    return {"deleted": True, "count": len(session_ids), "checkpoints_failed": failed}
+    count, checkpoints_failed = await _delete_owned_sessions(db, current_user, session_ids)
+    return {"deleted": True, "count": count, "checkpoints_failed": checkpoints_failed}
 
 
 @router.post("/attachments", response_model=AttachmentResponse)

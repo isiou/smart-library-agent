@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import User
 from app.database.session import get_session
-from app.schemas.auth import ChangePasswordRequest, PasswordChangeOut
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    PasswordChangeOut,
+    UserProfileOut,
+    UserProfileUpdate,
+)
 from app.utils import rate_limit
 from app.utils.audit import audit
 from app.utils.auth import (
@@ -78,8 +83,41 @@ async def login(
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "user": {"username": user.username, "role": user.role, "full_name": user.full_name},
+        "user": UserProfileOut.model_validate(user).model_dump(),
     }
+
+
+@router.get("/me", response_model=UserProfileOut)
+async def get_me(current_user: User = Depends(get_current_user)):
+    """读取当前登录用户资料。"""
+    return UserProfileOut.model_validate(current_user)
+
+
+@router.patch("/me", response_model=UserProfileOut)
+async def update_me(
+    request: Request,
+    body: UserProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """维护当前用户的显示名、院系、专业与年级。
+
+    只接受这四个字段；审计只记录被修改的字段名，不记录字段值。
+    """
+    updates = body.model_dump(exclude_unset=True)
+    for field, value in updates.items():
+        setattr(current_user, field, value)
+    if updates:
+        await session.commit()
+        await session.refresh(current_user)
+        audit(
+            "profile_update",
+            actor_id=current_user.id,
+            target=current_user.id,
+            request=request,
+            detail=",".join(sorted(updates)),
+        )
+    return UserProfileOut.model_validate(current_user)
 
 
 @router.post("/password", response_model=PasswordChangeOut)
@@ -113,7 +151,7 @@ async def change_password(
     # 其余 401 都会 `handleUnauthorized`（清会话 + 跳登录 + 「登录状态已过期」）。
     # 而这里的调用方必然已持有效 Bearer，错的只是请求附带的验证材料（旧口令），
     # 属"请求语义无效"；用 401 会把最常见的失败路径变成强制登出 + 语义相反的提示。
-    if not verify_password(body.old_password, current_user.password_hash):
+    if not await asyncio.to_thread(verify_password, body.old_password, current_user.password_hash):
         audit(
             "user_password_change",
             actor_id=current_user.id,

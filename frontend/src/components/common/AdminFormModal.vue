@@ -27,9 +27,7 @@ const canSave = computed(() =>
 
 // 保存按钮禁用时要说清缺什么：只把按钮变灰，用户不知道是哪一项没填。
 const missingRequired = computed(() =>
-  props.fields
-    .filter((f) => f.required && !String(form.value[f.key] ?? '').trim())
-    .map((f) => f.label),
+  props.fields.filter((f) => f.required && !String(form.value[f.key] ?? '').trim()).map((f) => f.label),
 )
 
 watch(
@@ -106,9 +104,7 @@ function handleSave() {
       </div>
     </div>
 
-    <p v-if="!canSave" class="form-hint" role="status">
-      还需填写：{{ missingRequired.join('、') }}
-    </p>
+    <p v-if="!canSave" class="form-hint" role="status">还需填写：{{ missingRequired.join('、') }}</p>
 
     <div v-if="error" id="admin-form-error" class="notice-banner error" role="alert">
       <span class="banner-text">

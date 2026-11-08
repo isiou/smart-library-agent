@@ -46,6 +46,7 @@ const form = reactive({
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
+const loadFailed = ref(false)
 const initialSnapshot = ref('')
 const showDiscardConfirm = ref(false)
 const stopQuery = ref('')
@@ -125,7 +126,9 @@ function fillForm(data) {
 }
 
 async function load() {
-  if (!props.show || !props.exhibitionId) return
+  if (!props.show) return
+  loadFailed.value = false
+  if (!props.exhibitionId) return
   const ticket = ++loadSeq
   loading.value = true
   error.value = ''
@@ -134,7 +137,11 @@ async function load() {
     if (ticket !== loadSeq) return
     fillForm(data)
   } catch (e) {
-    if (ticket === loadSeq) error.value = extractErrorMessage(e, '无法读取展览')
+    if (ticket === loadSeq) {
+      error.value = extractErrorMessage(e, '无法读取展览')
+      // 读取失败时表单是空的，允许保存会用空 sections/stops 覆盖原展览。
+      loadFailed.value = true
+    }
   } finally {
     if (ticket === loadSeq) loading.value = false
   }
@@ -484,7 +491,7 @@ async function save() {
 
     <template #footer>
       <button class="btn btn-secondary" type="button" :disabled="saving" @click="requestClose">取消</button>
-      <button class="btn btn-primary" type="button" :disabled="saving || loading" @click="save">
+      <button class="btn btn-primary" type="button" :disabled="saving || loading || loadFailed" @click="save">
         {{ saving ? '保存中…' : '保存修改' }}
       </button>
     </template>
@@ -494,6 +501,8 @@ async function save() {
     :show="showDiscardConfirm"
     title="放弃未保存修改"
     message="章节、展项或叙事还有未保存的修改，关闭后这些内容会丢失。确定放弃吗？"
+    tone="danger"
+    confirm-label="放弃修改"
     @confirm="discardAndClose"
     @cancel="showDiscardConfirm = false"
   />

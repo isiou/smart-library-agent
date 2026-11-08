@@ -32,6 +32,19 @@ export const useAuthStore = defineStore('auth', () => {
     clearSession()
   }
 
+  /** 合并并持久化用户资料；登录响应、个人资料面板与 401 之外的资料刷新共用。 */
+  function updateUser(patch) {
+    user.value = { ...(user.value || {}), ...(patch || {}) }
+    setSession(getToken(), user.value)
+    return user.value
+  }
+
+  async function refreshUser() {
+    const data = await authApi.getMe()
+    updateUser(data)
+    return data
+  }
+
   // 另一个标签页登录/登出后，storage 事件只在其它标签页触发；同步一份到本页的 store，
   // 否则侧栏与顶栏会继续显示旧身份，直到刷新或下一次 401。
   function syncFromStorage() {
@@ -43,5 +56,5 @@ export const useAuthStore = defineStore('auth', () => {
     window.addEventListener('storage', syncFromStorage)
   }
 
-  return { token, user, isAuthenticated, isAdmin, displayName, login, logout }
+  return { token, user, isAuthenticated, isAdmin, displayName, login, logout, updateUser, refreshUser }
 })

@@ -59,6 +59,8 @@ class User(Base):
     preference_tags = relationship("UserPreferenceTag", back_populates="user")
     recommendation_records = relationship("RecommendationRecord", back_populates="user")
     memory_entries = relationship("UserMemoryEntry", back_populates="user")
+    memory_items = relationship("UserMemoryItem", back_populates="user")
+    reading_preference = relationship("UserReadingPreference", back_populates="user", uselist=False)
     community_memberships = relationship("CommunityMember", back_populates="user")
 
 
@@ -175,6 +177,9 @@ class ChatSession(Base):
     # 会话列表每次请求都按 updated_at 倒序（chat.py 会话列表），必须走索引而不是
     # 每次请求都全表排序。
     updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive, index=True)
+    # 置顶会话排在列表最前；重命名/置顶不应改写 updated_at（否则会话会被错误
+    # 归入「今天」），路由里用显式自赋值压住 onupdate。
+    pinned = Column(Boolean, nullable=False, default=False, server_default="0")
 
     user = relationship("User", back_populates="sessions")
     messages = relationship(
@@ -393,6 +398,45 @@ class UserMemoryEntry(Base):
     __table_args__ = (UniqueConstraint("user_id", "namespace", "key", name="uq_user_memory_ns_key"),)
 
     user = relationship("User", back_populates="memory_entries")
+
+
+class UserMemoryItem(Base):
+    """读者自己维护的长期记忆条目（区别于模型自动积累的偏好标签）。"""
+
+    __tablename__ = "user_memory_items"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    # fact / preference / goal / dislike；前端按此分组展示。
+    kind = Column(String(20), nullable=False, default="fact")
+    title = Column(String(100), nullable=False)
+    content = Column(Text, nullable=False, default="")
+    tags = Column(JSON, nullable=False, default=list)
+    pinned = Column(Boolean, nullable=False, default=False, server_default="0")
+    # 停用后仍保留在面板里，但不参与对话上下文注入。
+    active = Column(Boolean, nullable=False, default=True, server_default="1")
+    source = Column(String(20), nullable=False, default="user")
+    created_at = Column(DateTime, default=now_local_naive)
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
+
+    user = relationship("User", back_populates="memory_items")
+
+
+class UserReadingPreference(Base):
+    """用户显式维护的阅读偏好；每个用户至多一行。"""
+
+    __tablename__ = "user_reading_preferences"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    favorite_categories = Column(JSON, nullable=False, default=list)
+    favorite_authors = Column(JSON, nullable=False, default=list)
+    formats = Column(JSON, nullable=False, default=list)
+    languages = Column(JSON, nullable=False, default=list)
+    notes = Column(Text, nullable=False, default="")
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
+
+    user = relationship("User", back_populates="reading_preference")
 
 
 # 特藏数字人文（闽南地方文献 / 红树学人档案 / 语言文化资料）

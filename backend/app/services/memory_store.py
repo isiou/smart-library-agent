@@ -15,7 +15,7 @@ from langgraph.store.base import (
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from app.database.models import UserMemoryEntry, UserPreferenceTag
+from app.database.models import UserMemoryEntry, UserMemoryItem, UserPreferenceTag, UserReadingPreference
 from app.database.session import async_session
 from app.utils.datetimes import now_local_naive
 from app.utils.sql import escape_like
@@ -261,8 +261,6 @@ class LibraryMemoryStore(BaseStore):
 # 供 chat 路由管理记忆的辅助函数
 async def upsert_preference_tag(user_id: int, tag: str, source: str = "chat", delta: int = 1):
     """偏好标签的权重自增，不存在则新建。"""
-    from sqlalchemy.exc import IntegrityError
-
     async with async_session() as session:
         result = await session.execute(
             select(UserPreferenceTag).where(
@@ -330,6 +328,45 @@ async def get_user_profile_text(user_id: int) -> str:
             tag_str = ", ".join(f"{t.tag}" for t in tags)
             parts.append(f"偏好标签: {tag_str}")
 
+        # 用户自己维护的记忆：只注入启用的条目，置顶优先，限制条数与长度，
+        # 避免长期记忆把每轮上下文撑大。
+        item_result = await session.execute(
+            select(UserMemoryItem)
+            .where(UserMemoryItem.user_id == user_id, UserMemoryItem.active.is_(True))
+            .order_by(UserMemoryItem.pinned.desc(), UserMemoryItem.updated_at.desc())
+            .limit(8)
+        )
+        items = item_result.scalars().all()
+        if items:
+            kind_labels = {"fact": "事实", "preference": "偏好", "goal": "目标", "dislike": "不喜欢"}
+            item_parts = []
+            for item in items:
+                content = (item.content or "").strip().replace("\n", " ")
+                if len(content) > 200:
+                    content = content[:200].rstrip() + "…"
+                label = kind_labels.get(item.kind, item.kind)
+                item_parts.append(f"{label}: {item.title}" + (f" — {content}" if content else ""))
+            parts.append("自定义记忆: " + "；".join(item_parts))
+
+        pref_result = await session.execute(
+            select(UserReadingPreference).where(UserReadingPreference.user_id == user_id)
+        )
+        pref = pref_result.scalar_one_or_none()
+        if pref:
+            pref_bits = []
+            if pref.favorite_categories:
+                pref_bits.append("常用分类: " + "、".join(pref.favorite_categories))
+            if pref.favorite_authors:
+                pref_bits.append("偏好作者: " + "、".join(pref.favorite_authors))
+            if pref.formats:
+                pref_bits.append("体裁: " + "、".join(pref.formats))
+            if pref.languages:
+                pref_bits.append("语言: " + "、".join(pref.languages))
+            if pref.notes:
+                pref_bits.append("备注: " + pref.notes[:200])
+            if pref_bits:
+                parts.append("阅读偏好: " + "；".join(pref_bits))
+
         # 借阅历史的类目分布
         borrow_result = await session.execute(
             select(Book.category, func.count(Book.id).label("cnt"))
@@ -347,8 +384,10 @@ async def get_user_profile_text(user_id: int) -> str:
 
 
 async def reset_user_memory(user_id: int):
-    """删除某用户的全部长期记忆。"""
+    """删除某用户的全部长期记忆（含自定义记忆与阅读偏好）。"""
     async with async_session() as session:
         await session.execute(delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id))
         await session.execute(delete(UserMemoryEntry).where(UserMemoryEntry.user_id == user_id))
+        await session.execute(delete(UserMemoryItem).where(UserMemoryItem.user_id == user_id))
+        await session.execute(delete(UserReadingPreference).where(UserReadingPreference.user_id == user_id))
         await session.commit()

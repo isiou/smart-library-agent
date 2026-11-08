@@ -299,8 +299,7 @@ def _parse_item_page(html: str, marc_no: str) -> CatalogBook | None:
     doc_type = _clean(doc_type_match.group(1)) if doc_type_match else ""
     description = fields.get("提要文摘附注") or fields.get("内容提要") or fields.get("摘要") or ""
     call_no = ""
-    # item.php 的馆藏表可能比 ajax_item.php 多出「还书位置」，但索书号仍应从馆藏
-    # 表取；没有馆藏时才退回书目字段里的索书号。
+    # 索书号先取书目字段；馆藏表返回时由 `_attach_holdings` 用馆藏值覆盖。
     for label in ("索书号", "索书号(中图法)"):
         if fields.get(label):
             call_no = _clean(fields[label])

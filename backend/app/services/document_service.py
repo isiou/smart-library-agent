@@ -147,21 +147,6 @@ def _deduplicate_entries(entries: list[dict]) -> list[dict]:
     return result
 
 
-def _deduplicate_paragraphs(paragraphs: list[str]) -> list[str]:
-    """按前缀指纹去重近似重复的段落。"""
-    seen: set[str] = set()
-    result: list[str] = []
-    for paragraph in paragraphs:
-        paragraph = paragraph.strip()
-        if not paragraph:
-            continue
-        fingerprint = paragraph[:60].strip()
-        if fingerprint not in seen:
-            seen.add(fingerprint)
-            result.append(paragraph)
-    return result
-
-
 # 统一的 LLM 调用入口
 
 

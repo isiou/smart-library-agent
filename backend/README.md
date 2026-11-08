@@ -12,7 +12,7 @@
 | 嵌入     | 本地 Ollama `bge-m3`（`OllamaEmbeddings`）                                  |
 | 重排序   | `sentence-transformers` `CrossEncoder`，`BAAI/bge-reranker-v2-m3`           |
 | 向量库   | ChromaDB（**3 个 collection**，本地持久化）                                 |
-| 关系库   | SQLite + SQLAlchemy async（**36 张表**，**仅支持 SQLite**）                 |
+| 关系库   | SQLite + SQLAlchemy async（**38 张表**，**仅支持 SQLite**）                 |
 | 认证     | JWT (**HS256**) + bcrypt                                                    |
 | 文档     | pypdf + BeautifulSoup4 + openpyxl（开放数据导入用）                         |
 | 联网搜索 | 可插拔 Provider：博查 / 百度千帆 / SearXNG / DeepSeek Search + Fetch        |
@@ -72,19 +72,19 @@ backend/
     ├── main.py                  # FastAPI app + lifespan + 21 个 router 注册
     ├── config.py                # 全部配置常量（加载 backend/.env）
     ├── database/
-    │   ├── models.py            # 36 个 SQLAlchemy ORM 模型（36 张表）
+    │   ├── models.py            # 38 个 SQLAlchemy ORM 模型（38 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
-    ├── routers/                 # 21 个模块，142 个端点
+    ├── routers/                 # 21 个模块，155 个端点
     │   ├── health.py            # 3
-    │   ├── auth.py              # 1
-    │   ├── chat.py              # 7（会话 CRUD + SSE 消息流）
+    │   ├── auth.py              # 3（登录 / 当前资料 / 更新资料）
+    │   ├── chat.py              # 12（会话 CRUD + 置顶/重命名/批量操作 + SSE 消息流）
     │   ├── books.py             # 6（集合查询 + 检索兼容别名）
     │   ├── catalog.py           # 6（在线 OPAC 检索 / 详情 / 馆藏）
     │   ├── borrowing.py         # 1
     │   ├── regulations.py       # 8（集合查询 + 检索兼容别名）
     │   ├── knowledge.py         # 11（CRUD + PDF/微信导入 + 索引）
-    │   ├── memory.py            # 6（画像/反馈/推荐记录/重置/按借阅重建）
+    │   ├── memory.py            # 12（画像/反馈/自定义记忆/阅读偏好/重置/按借阅重建）
     │   ├── persona.py           # 2（虚拟馆员人格 + 我的阶段）
     │   ├── community.py         # 5（兴趣图谱 + 学习社群）
     │   ├── space.py             # 8（空间使用分析）
@@ -164,7 +164,7 @@ backend/
     │   ├── space_usage.py       # get_space_utilization
     │   ├── activity.py          # list_activities / get_activity_detail
     │   └── latest_news.py       # search_latest_news / get_latest_news_detail
-    ├── schemas/                 # 21 个 Pydantic v2 模块
+    ├── schemas/                 # 22 个 Pydantic v2 模块
     ├── lib_data.py              # lib-data/ 目录布局的唯一来源
     ├── cli/support.py           # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
     └── utils/
@@ -177,7 +177,7 @@ backend/
 
 ## 数据库模型
 
-### SQLite 表（36 张）
+### SQLite 表（38 张）
 
 **核心业务**
 
@@ -188,13 +188,15 @@ backend/
 | `books`                   | id, **marc_no**(唯一), **call_no**(索引), title, author, isbn, publisher, category, description, location_id(FK), status                                                                                                                                         |
 | `regulations`             | id, title, content, category, effective_date, is_vectorized, source_url（官网原文；手工条目的依据）                                                                                                                                                              |
 | `knowledge_entries`       | id, title, content, category, source, status, vectorization_version, is_vectorized                                                                                                                                                                               |
-| `chat_sessions`           | id(UUID), user_id(FK), title, created_at, updated_at                                                                                                                                                                                                             |
+| `chat_sessions`           | id(UUID), user_id(FK), title, created_at, updated_at, **pinned**。列表按 `pinned desc, updated_at desc` 排序；重命名/置顶不会改写 `updated_at` |
 | `chat_messages`           | id, session_id(FK), role, content, **tool_steps(JSON)**, **process_steps(JSON)**, **sources(JSON)**, **cards(JSON)**, **attachments(JSON)**, attachment_name, **reasoning**, reasoning_seconds, created_at。`process_steps` 保存思考与工具的真实交错顺序；旧的 `tools_used` / `retrieved_docs` 已从模型移除（只写不读，且塞的是给模型的原始检索内容），存量库里可能仍残留这两列 |
 | `chat_attachments`        | id, owner, session_id(FK), message_id(FK), filename, mime, size, kind(image/document/text), storage_key, sha256, text, created_at。原件在 `ATTACHMENT_STORAGE_DIR`，游客附件只存进程内存 |
 | `borrowing_records`       | id, user_id(FK), book_id(FK), borrowed_at, returned_at, due_date, status                                                                                                                                                                                         |
 | `user_preference_tags`    | id, user_id(FK), tag, weight, source                                                                                                                                                                                                                             |
 | `recommendation_records`  | id, user_id(FK), query_context, keywords_used(JSON), recommended_books(JSON), accepted                                                                                                                                                                           |
 | `user_memory_entries`     | id, user_id(FK), namespace, key, value(JSON)，唯一约束 (user_id, namespace, key)                                                                                                                                                                                 |
+| `user_memory_items`       | id, user_id(FK), kind(fact/preference/goal/dislike), title, content, tags(JSON), pinned, active, source, created_at, updated_at；读者自己维护的长期记忆 |
+| `user_reading_preferences`| id, user_id(FK, 唯一), favorite_categories(JSON), favorite_authors(JSON), formats(JSON), languages(JSON), notes, updated_at；显式阅读偏好 |
 | `catalog_highlights`      | id, source(opac/library), kind, scope, rank, marc_no, title, author, publisher, call_no, cover_url, source_url, metric_name, metric_value, item_type, extra(JSON), synced_at                                                                                     |
 | `catalog_highlight_syncs` | id, source, kind, status, item_count, error, synced_at，唯一约束 (source, kind)                                                                                                                                                                                  |
 | `sync_settings`           | id, task(唯一), enabled, interval_hours, months, updated_by, updated_at                                                                                                                                                                                          |
@@ -236,7 +238,7 @@ backend/
 
 ## API 端点
 
-共 **142 个端点，分布在 21 个 router** 中。接口风格、分页与异步任务约定见根目录
+共 **155 个端点，分布在 21 个 router** 中。接口风格、分页与异步任务约定见根目录
 [`API_STYLE.md`](../API_STYLE.md)。
 
 ### Health（3）
@@ -247,19 +249,24 @@ backend/
 | GET  | `/api/v1/health/live` | 否   | 进程存活，不触依赖                                                 |
 | GET  | `/api/v1/health/ready`| 否   | 逐项检查 DB/Chroma/嵌入；外部依赖失败标 degraded，核心失败返回 503 |
 
-### Auth（1）
+### Auth（3）
 
-| 方法 | 路径                 | 认证 | 说明                                         |
-| ---- | -------------------- | ---- | -------------------------------------------- |
-| POST | `/api/v1/auth/login` | 否   | 登录；`multipart/form-data`，返回 JWT + user |
+| 方法  | 路径                 | 认证 | 说明                                             |
+| ----- | -------------------- | ---- | ------------------------------------------------ |
+| POST  | `/api/v1/auth/login` | 否   | 登录；`multipart/form-data`，返回 JWT + user     |
+| GET   | `/api/v1/auth/me`    | 是   | 当前用户资料（显示名/院系/专业/年级）            |
+| PATCH | `/api/v1/auth/me`    | 是   | 更新当前用户资料；只接受上述四个字段，写审计     |
 
-### Chat（9）
+### Chat（12）
 
 | 方法   | 路径                                          | 认证         | 说明                   |
 | ------ | --------------------------------------------- | ------------ | ---------------------- |
 | GET    | `/api/v1/chat/capabilities`                   | 否           | 思考 / 图片 / 附件上限 |
 | POST   | `/api/v1/chat/sessions`                       | 是           | 创建会话               |
-| GET    | `/api/v1/chat/sessions`                       | 是           | 列出用户会话           |
+| GET    | `/api/v1/chat/sessions`                       | 是           | 列出用户会话（置顶优先） |
+| PATCH  | `/api/v1/chat/sessions/{session_id}`          | 是           | 重命名 / 置顶；不改变 updated_at |
+| POST   | `/api/v1/chat/sessions/batch-pin`             | 是           | 批量置顶 / 取消置顶       |
+| POST   | `/api/v1/chat/sessions/batch-delete`          | 是           | 批量删除本人会话          |
 | DELETE | `/api/v1/chat/sessions/{session_id}`          | 是           | 删除会话               |
 | DELETE | `/api/v1/chat/sessions`                       | 是           | 删除全部会话           |
 | POST   | `/api/v1/chat/attachments`                    | 可选（游客） | 上传附件（图片/文档）  |
@@ -343,16 +350,22 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 > `GET /api/v1/knowledge` **需要认证**（`get_current_user`），不是游客可访问。
 
-### Memory（6）
+### Memory（12）
 
 | 方法   | 路径                                     | 认证 | 说明                                          |
 | ------ | ---------------------------------------- | ---- | --------------------------------------------- |
 | GET    | `/api/v1/memory/profile`                 | 是   | 用户完整画像（含资料可见性）                  |
 | PATCH  | `/api/v1/memory/profile/visibility`      | 是   | 更新本人资料可见性与院系/专业展示开关         |
+| GET    | `/api/v1/memory/items`                   | 是   | 自定义记忆列表（可按 kind/active 过滤）       |
+| POST   | `/api/v1/memory/items`                   | 是   | 新建自定义记忆                                |
+| PATCH  | `/api/v1/memory/items/{item_id}`         | 是   | 更新本人记忆；非本人按 404                    |
+| DELETE | `/api/v1/memory/items/{item_id}`         | 是   | 删除本人记忆                                  |
+| GET    | `/api/v1/memory/preferences`             | 是   | 显式阅读偏好                                  |
+| PUT    | `/api/v1/memory/preferences`             | 是   | 整体替换阅读偏好                              |
 | DELETE | `/api/v1/memory/recommendations`         | 是   | 清除本人推荐记录                              |
 | POST   | `/api/v1/memory/recommendation/feedback` | 是   | 推荐反馈                                      |
 | POST   | `/api/v1/memory/rebuild`                 | 是   | 按借阅重建偏好标签（只替换 `borrowing` 来源） |
-| DELETE | `/api/v1/memory/reset`                   | 是   | 重置长期记忆                                  |
+| DELETE | `/api/v1/memory/reset`                   | 是   | 重置长期记忆（含自定义记忆与阅读偏好）        |
 
 ### Persona（2）
 
@@ -519,6 +532,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | POST   | `/api/v1/admin/indexes/rebuild-all`            | 先清空目标集合再重建（后台任务）       |
 | GET    | `/api/v1/admin/indexes/jobs/{job_id}`          | 轮询索引任务进度                       |
 | POST   | `/api/v1/admin/indexes/clean-orphans`          | 清理数据库已不存在条目的向量           |
+| GET    | `/api/v1/admin/locations`                      | 馆藏位置选项（图书编辑表单）           |
 | GET    | `/api/v1/admin/books`                          | 图书列表（`q` 支持书名/作者/编号检索） |
 | POST   | `/api/v1/admin/books`                          | 新增图书                               |
 | PUT    | `/api/v1/admin/books/{book_id}`                | 更新图书                               |
@@ -674,6 +688,11 @@ DeepSeek 走 `use_responses_api=True`；图片、思考与工具调用都在 Res
 `remember_user_preference` 与 `log_recommendation_feedback` 两个工具**在工具内部直接落库**。
 `DELETE /api/v1/memory/recommendations` 只删除当前用户的 `recommendation_records`，
 不删除偏好标签、记忆条目或对话历史；学生与管理员都只能清自己的记录。
+
+`user_memory_items` 是读者自己维护的记忆条目，`user_reading_preferences` 是显式阅读偏好。
+`get_user_profile_text()` 只注入 `active=True` 的记忆（置顶优先，最多 8 条、每条截断）
+与阅读偏好；`DELETE /memory/reset` 会连同这两张表一起清空。自定义记忆的 CRUD 一律按
+`user_id` 过滤，非本人条目按 404 处理。
 
 ### RAG 流程
 
@@ -980,7 +999,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1304 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 1330 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```

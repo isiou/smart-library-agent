@@ -10,21 +10,17 @@ const { items } = useNotice()
 </script>
 
 <template>
-  <div v-if="items.length" class="notice-host" role="region" aria-label="操作提示" aria-live="polite">
-    <div
-      v-for="item in items"
-      :key="item.id"
-      class="notice-toast"
-      :class="`notice-toast--${item.type}`"
-      role="status"
-    >
-      <AppIcon name="info" :size="16" />
-      <span class="notice-toast-text">{{ item.message }}</span>
-      <button type="button" class="notice-toast-close" aria-label="关闭提示" @click="dismiss(item.id)">
-        ×
-      </button>
+  <Teleport to="body">
+    <div class="notice-host" role="region" aria-label="操作提示" aria-live="polite">
+      <div v-for="item in items" :key="item.id" class="notice-toast" :class="`notice-toast--${item.type}`">
+        <AppIcon name="info" :size="16" />
+        <span class="notice-toast-text">{{ item.message }}</span>
+        <button type="button" class="notice-toast-close" aria-label="关闭提示" @click="dismiss(item.id)">
+          ×
+        </button>
+      </div>
     </div>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>

@@ -335,20 +335,24 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  async function deleteSession(sessionId) {
-    if (streamingSessionId.value === sessionId && abortController.value) {
+  async function deleteSessions(sessionIds) {
+    const ids = [...new Set((sessionIds || []).filter(Boolean))]
+    if (!ids.length) return
+    if (streamingSessionId.value && ids.includes(streamingSessionId.value) && abortController.value) {
       abortController.value.abort()
       abortController.value = null
       isStreaming.value = false
       streamingSessionId.value = null
     }
     if (authStore.isAuthenticated) {
-      await chatApi.deleteSession(sessionId)
+      await chatApi.deleteSessions(ids)
     }
-    sessions.value = sessions.value.filter((s) => s.id !== sessionId)
-    delete messages.value[sessionId]
-    delete streamStates.value[sessionId]
-    if (currentSessionId.value === sessionId) {
+    sessions.value = sessions.value.filter((s) => !ids.includes(s.id))
+    for (const sessionId of ids) {
+      delete messages.value[sessionId]
+      delete streamStates.value[sessionId]
+    }
+    if (currentSessionId.value && ids.includes(currentSessionId.value)) {
       currentSessionId.value = sessions.value[0]?.id || null
       if (currentSessionId.value) {
         loadHistory(currentSessionId.value)
@@ -356,11 +360,39 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  async function deleteSession(sessionId) {
+    return deleteSessions([sessionId])
+  }
+
+  async function renameSession(sessionId, title) {
+    const data = await chatApi.updateSession(sessionId, { title })
+    sessions.value = sessions.value.map((session) =>
+      session.id === sessionId ? { ...session, ...data } : session,
+    )
+    return data
+  }
+
+  async function pinSessions(sessionIds, pinned) {
+    const ids = [...new Set((sessionIds || []).filter(Boolean))]
+    if (!ids.length) return
+    if (authStore.isAuthenticated) {
+      await chatApi.pinSessions(ids, pinned)
+    }
+    sessions.value = sessions.value.map((session) =>
+      ids.includes(session.id) ? { ...session, pinned } : session,
+    )
+    // 与后端列表同口径：置顶优先，再按更新时间倒序；ISO 字符串可直接比较。
+    sessions.value.sort(
+      (a, b) =>
+        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+        String(b.updated_at || '').localeCompare(String(a.updated_at || '')),
+    )
+  }
+
   /**
    * 只清本地对话状态，不碰服务端。
    *
-   * 身份变化（登录 / 登出）要的正是这个。下面那个破坏性的 `deleteAllSessions()`
-   * 只能由用户显式的「清空全部会话」动作触发。
+   * 身份变化（登录 / 登出）要的正是这个。
    */
   function clearLocalSessions() {
     if (abortController.value) {
@@ -386,33 +418,6 @@ export const useChatStore = defineStore('chat', () => {
     _clearPendingAttachments()
     attachmentUploading.value = 0
     _guestId = ''
-  }
-
-  /**
-   * 永久删除登录用户的全部会话（服务端）。
-   *
-   * 破坏性操作。绝不能把它当成登录/身份重置的一部分：登录标志先翻成 true 时，
-   * 请求会带着凭据把整个账号的历史删掉。
-   */
-  async function deleteAllSessions() {
-    const controller = abortController.value
-    if (controller) controller.abort()
-    try {
-      if (authStore.isAuthenticated) {
-        await chatApi.deleteAllSessions()
-      }
-      clearLocalSessions()
-    } catch (e) {
-      // 删除失败时流已被中止；必须自己收口，否则输入框会永久停在「生成中」。
-      if (abortController.value === controller) {
-        isStreaming.value = false
-        streamingSessionId.value = null
-        abortController.value = null
-      }
-      error.value = extractErrorMessage(e, '清空会话失败，请稍后重试')
-      errorSessionId.value = null
-      throw e
-    }
   }
 
   /**
@@ -843,7 +848,9 @@ export const useChatStore = defineStore('chat', () => {
     loadSessions,
     loadHistory,
     deleteSession,
-    deleteAllSessions,
+    deleteSessions,
+    renameSession,
+    pinSessions,
     clearLocalSessions,
     sendMessage,
     stopStreaming,

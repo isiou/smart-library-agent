@@ -407,11 +407,6 @@ def get_job(job_id: str) -> dict[str, Any] | None:
     return _job_view(job) if job else None
 
 
-def active_job() -> dict[str, Any] | None:
-    job = _JOBS.get(_ACTIVE_JOB_ID) if _ACTIVE_JOB_ID else None
-    return _job_view(job) if job else None
-
-
 def _trim_jobs() -> None:
     finished = [job for job in _JOBS.values() if job["status"] != "running"]
     for job in finished[:-_JOB_LIMIT]:

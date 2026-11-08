@@ -4,7 +4,7 @@
  * 这里只保留表单与登录后的状态处理。点遮罩不会关闭弹窗。
  *
  * 登录成功后只清本地会话：身份换了，游客的本地历史不该留在界面上。
- * 绝不能调 `deleteAllSessions()` —— 那会打端点把该账号的全部云端历史删掉，
+ * 绝不能调用服务端「清空全部会话」端点 —— 那会把该账号的全部云端历史删掉，
  * 每次登录都会清空一次。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -68,8 +68,8 @@ async function handleLogin() {
   error.value = ''
   try {
     await authStore.login(username.value.trim(), password.value)
-    // 身份已变化：只丢弃游客的本地状态。这里不能调 deleteAllSessions()，
-    // 那会打端点把该账号的全部历史删掉。
+    // 身份已变化：只丢弃游客的本地状态。这里不能调用「清空全部会话」端点，
+    // 那会把该账号的全部历史删掉。
     chatStore.clearLocalSessions()
     if (!active) return
     const redirect = safeInternalPath(route.query?.redirect)

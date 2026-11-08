@@ -24,6 +24,7 @@ const total = ref(0)
 const page = ref(1)
 const { loading, error, run } = useAsyncGuard('无法读取阅读活动档案')
 const project = ref('')
+let loadSeq = 0
 const query = ref('')
 const appliedQuery = ref('')
 const showAllProjects = ref(false)
@@ -83,7 +84,7 @@ function scrollToArchive() {
 }
 
 async function load() {
-  const requestKey = `${project.value}|${appliedQuery.value}|${page.value}`
+  const ticket = ++loadSeq
   const data = await run(
     () =>
       api.listReadingActivities({
@@ -95,8 +96,8 @@ async function load() {
     { latest: true, latestKey: 'reading-list' },
   )
   if (!data) {
-    // 当前筛选失败时不要留下上一组结果，否则卡片会显示在新标题下面。
-    if (requestKey === `${project.value}|${appliedQuery.value}|${page.value}`) {
+    // 只有仍然是最后一次请求时才清空：同一筛选重试时，旧请求失败不能清掉新结果。
+    if (ticket === loadSeq) {
       items.value = []
       total.value = 0
     }

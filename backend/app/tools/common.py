@@ -20,9 +20,6 @@ STATUS_LABELS: dict[str, str] = {
     "reserved": "已预约",
 }
 
-# `Book.status` 允许的取值（见 models.Book 的 CheckConstraint）。
-BOOK_STATUSES = tuple(STATUS_LABELS)
-
 
 def status_label(status: str | None) -> str:
     """把借阅状态转成中文标签，未知取值原样返回。"""
@@ -39,7 +36,7 @@ def is_online_mode() -> bool:
 def publish_books_card(mode: str, items: list[dict]) -> bool:
     """把结构化书目交给本轮对话的卡片收集器，返回是否真的发布。
 
-    `mode` 取 `recommend` 或 `location`；不在对话请求里（脚本或测试直接调用工具）
+    `mode` 取 `recommend`、`search` 或 `location`；不在对话请求里（脚本或测试直接调用工具）
     时没有收集器，工具照常只返回文本。
     """
     collector = get_cards_collector()
@@ -104,3 +101,47 @@ def identifier_conditions(marc_no: str = "", call_no: str = "") -> list:
     if (call_no or "").strip():
         conditions.append(Book.call_no == call_no.strip())
     return conditions
+
+
+def local_card_items(books: list) -> list[dict]:
+    """本地馆藏的书目卡片条目；检索与架位工具共用，避免字段漂移。"""
+    return [
+        {
+            "book_id": b.id,
+            "marc_no": b.marc_no or None,
+            "title": b.title,
+            "author": b.author or None,
+            "category": b.category or None,
+            "call_no": b.call_no or None,
+            "year": None,
+            "publisher": b.publisher or None,
+            "status": status_label(b.status),
+            "location": format_location(b.location, b.call_no),
+            "source": "db",
+            "holdings": [],
+            "holdings_total": 0,
+        }
+        for b in books
+    ]
+
+
+def online_card_items(books: list) -> list[dict]:
+    """在线 OPAC 的书目卡片条目；检索与推荐工具共用，字段与本地卡片对齐。"""
+    return [
+        {
+            "book_id": None,
+            "marc_no": item.marc_no or None,
+            "title": item.title,
+            "author": item.author or None,
+            "category": item.category or None,
+            "call_no": item.call_no or None,
+            "year": item.pub_year or None,
+            "publisher": item.publisher or None,
+            "status": item.status or None,
+            "location": None,
+            "source": "opac",
+            "holdings": [],
+            "holdings_total": item.total_holdings or 0,
+        }
+        for item in books
+    ]

@@ -131,7 +131,10 @@ function onBodyAfterLeave(el) {
           v-for="(step, i) in steps"
           :key="i"
           class="process-step"
-          :class="{ failed: step.type === 'tool' && step.call?.status === 'failed' }"
+          :class="{
+            failed: step.type === 'tool' && step.call?.status === 'failed',
+            running: step.type === 'tool' && step.call?.status === 'running',
+          }"
         >
           <span
             class="process-dot"
@@ -195,6 +198,7 @@ function onBodyAfterLeave(el) {
   display: inline-flex;
   color: var(--color-primary-text);
   flex-shrink: 0;
+  transition: color var(--transition-fast);
 }
 
 .process-label {
@@ -203,8 +207,13 @@ function onBodyAfterLeave(el) {
   white-space: nowrap;
 }
 
+.process.active .process-label {
+  color: var(--color-text-secondary);
+}
+
 .process-caret {
   flex-shrink: 0;
+  color: var(--color-text-faint);
   font-size: var(--text-base);
   line-height: 1;
   transform: rotate(90deg);
@@ -215,7 +224,7 @@ function onBodyAfterLeave(el) {
   transform: rotate(-90deg);
 }
 
-/* 展开体：一条竖线 + 每个步骤一个标记。 */
+/* 展开体：每个步骤自带一段轨道，圆点压在轨道顶端。 */
 .process-drop-enter-active,
 .process-drop-leave-active {
   transition:
@@ -226,12 +235,10 @@ function onBodyAfterLeave(el) {
 .process-body {
   list-style: none;
   margin: 0;
-  padding: 2px 0 2px 14px;
+  padding: 2px 0 2px 2px;
   width: 100%;
-  border-left: 2px solid var(--color-border-light);
   display: flex;
   flex-direction: column;
-  gap: 10px;
   max-height: 320px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -239,44 +246,80 @@ function onBodyAfterLeave(el) {
 }
 
 .process-step {
+  position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 8px;
   min-width: 0;
+  padding: 0 0 14px 34px;
 }
 
-/* 统一的 20px 图标槽：思考与工具共用，竖向对齐。用正常流而不是负外边距 ——
-   负边距会把图标甩到滚动容器的裁切框外（overflow-y:auto 会连带裁掉横向溢出），
-   图标就被切成左边一条细缝。 */
+.process-step:last-child {
+  padding-bottom: 0;
+}
+
+/* 轨道从圆点下方接出，最后一项不再向下延伸。 */
+.process-step::before {
+  content: '';
+  position: absolute;
+  left: 8.5px;
+  top: 19px;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border);
+}
+
+.process-step:last-child::before {
+  display: none;
+}
+
+/* 统一的 18px 图标槽：思考与工具共用，轨道从正中穿过。 */
 .process-dot {
-  flex: 0 0 20px;
+  position: absolute;
+  left: 0;
+  top: 1px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-top: 1px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
 }
 
-/* 阶段色是规范里唯一允许的"粉彩"用法：只出现在这条 AI 动作时间线上。
- * 思考=桃色、查阅=淡蓝、失败=错误色。三种颜色各自对应一个阶段，
- * 不用它们表达任何系统状态 —— 否则状态色会变成五种，用户分不清哪个是失败。 */
+/* 思考与工具统一使用主题蓝色；只有失败才切换到错误色。 */
 .process-dot.thinking {
-  background: var(--timeline-thinking);
+  background: var(--color-primary-light);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 
 .process-dot.tool {
-  background: var(--timeline-read);
-  color: var(--color-text);
+  background: var(--color-primary-light);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
+  color: var(--color-primary-text);
 }
 
 .process-dot-inner {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--color-text);
-  opacity: 0.55;
+  background: var(--color-primary-text);
+}
+
+.process-step.running .process-dot.tool {
+  background: var(--color-primary-light);
+  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
+  color: var(--color-primary-text);
+  animation: process-pulse 1.8s var(--ease-standard) infinite;
+}
+
+@keyframes process-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 24%, transparent);
+  }
+
+  60% {
+    box-shadow: 0 0 0 4px transparent;
+  }
 }
 
 .process-reasoning {
@@ -295,8 +338,9 @@ function onBodyAfterLeave(el) {
   display: flex;
   flex: 1;
   min-width: 0;
+  min-height: 18px;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
 }
 
 .process-tool-label {
@@ -314,6 +358,13 @@ function onBodyAfterLeave(el) {
   white-space: nowrap;
 }
 
+/* 动作与结果之间用弱分隔点，不再依赖两个灰阶硬拼。 */
+.process-tool-summary::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--color-text-faint);
+}
+
 /* 没有被补足的失败步骤仍然要显示；只把动作名与图标染成错误色，摘要保持弱化。 */
 .process-step.failed .process-tool-label {
   color: var(--color-error-text);
@@ -321,6 +372,7 @@ function onBodyAfterLeave(el) {
 
 .process-step.failed .process-dot.tool {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  border-color: transparent;
+  color: var(--color-error-text);
 }
 </style>

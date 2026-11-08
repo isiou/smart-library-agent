@@ -114,7 +114,7 @@ async def _search_books_response(
         .scalars()
         .all()
     )
-    books = await bss._load_books(session, list(ids))
+    books = await bss.load_books(session, list(ids))
 
     return BookSearchResult(
         items=[_to_response(b) for b in books],

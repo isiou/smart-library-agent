@@ -3,13 +3,10 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
-import { changePassword } from '../../api/auth'
-import { extractErrorMessage } from '../../api/client'
-import { notify } from '../../composables/useNotice'
 import AppIcon from '../common/AppIcon.vue'
 import LoginModal from '../common/LoginModal.vue'
-import ModalShell from '../common/ModalShell.vue'
 import ThemeToggle from '../common/ThemeToggle.vue'
+import AccountPanel from './AccountPanel.vue'
 import ChatSessionList from '../chat/ChatSessionList.vue'
 
 defineProps({
@@ -60,58 +57,14 @@ function handleLogout() {
   emit('close')
 }
 
-// ---- 修改密码 ----
-// 弹窗没有 <form>，浏览器约束校验（minlength 等）不会执行 —— 所以下限必须写在
-// 保存按钮的 :disabled 里（这是上轮 minlength 教训的直接应用）。
-const showPwdModal = ref(false)
-const pwdSaving = ref(false)
-const pwdError = ref('')
-const pwdForm = ref({ old: '', next: '', confirm: '' })
-
-const canSubmitPwd = computed(
-  () =>
-    pwdForm.value.old.length > 0 &&
-    pwdForm.value.next.length >= 6 &&
-    pwdForm.value.next === pwdForm.value.confirm,
-)
-const pwdMismatch = computed(
-  () => pwdForm.value.confirm.length > 0 && pwdForm.value.next !== pwdForm.value.confirm,
-)
-
-function openPwdModal() {
-  pwdForm.value = { old: '', next: '', confirm: '' }
-  pwdError.value = ''
-  showPwdModal.value = true
+function handlePasswordChanged() {
+  // 改密后后端已吊销全部 token：清理本地凭据并重新拉起登录框。
+  handleLogout()
+  showLogin.value = true
 }
 
-function closePwdModal() {
-  if (pwdSaving.value) return
-  showPwdModal.value = false
-  pwdError.value = ''
-}
-
-async function submitPwdChange() {
-  if (!canSubmitPwd.value || pwdSaving.value) return
-  pwdSaving.value = true
-  pwdError.value = ''
-  try {
-    await changePassword(pwdForm.value.old, pwdForm.value.next)
-    showPwdModal.value = false
-    // 成功后后端已吊销全部会话：本地凭据必须同步清除并回到登录框，
-    // 否则界面还显示"已登录"，而每个请求都在静默 401。
-    notify('密码已修改，请重新登录')
-    handleLogout()
-    showLogin.value = true
-  } catch (e) {
-    // 400「原密码不正确」/ 422 长度校验：后端 detail 都是中文，直接展示。
-    pwdError.value = extractErrorMessage(e, '修改密码失败')
-  } finally {
-    pwdSaving.value = false
-  }
-}
-
-// 登录/登出后重置本地状态并重新拉取新身份的会话。只清本地：绝不能调用删库的
-// deleteAllSessions()，否则每次登录都会把该账号的全部历史删掉一次。
+// 登录/登出后重置本地状态并重新拉取新身份的会话。只清本地：绝不能调用服务端
+// 「清空全部会话」端点，否则每次登录都会把该账号的全部历史删掉一次。
 // 监听账号 id 而不只是布尔值：同一标签页里从 A 换成 B 时 isAuthenticated 不会变化。
 watch(
   () => `${authStore.isAuthenticated}:${authStore.user?.id || authStore.user?.username || ''}`,
@@ -120,8 +73,6 @@ watch(
     await chatStore.loadSessions().catch(() => {})
   },
 )
-
-const accountInitial = computed(() => (authStore.displayName || '?').slice(0, 1))
 
 /**
  * 侧边导航项，按分段组织。顺序与分段都是产品对读者的推荐动线，不是随手排的。
@@ -191,6 +142,7 @@ const NAV_GROUPS = [
       { path: '/knowledge', name: 'knowledge', label: '知识库', icon: 'book-open', adminOnly: true },
       { path: '/insights', name: 'insights', label: '馆藏分析', icon: 'bar-chart', adminOnly: true },
       { path: '/admin/sync', name: 'admin-sync', label: '同步管理', icon: 'refresh-cw', adminOnly: true },
+      { path: '/admin/indexes', name: 'admin-indexes', label: '索引管理', icon: 'database', adminOnly: true },
       { path: '/admin', name: 'admin', label: '管理仪表盘', icon: 'target', adminOnly: true },
     ],
   },
@@ -281,15 +233,10 @@ function navTarget(item) {
     </div>
 
     <div class="sidebar-foot">
-      <div class="sidebar-account">
+      <div class="sidebar-account" :class="{ 'sidebar-account--guest': !authStore.isAuthenticated }">
         <template v-if="authStore.isAuthenticated">
-          <span class="account-avatar" aria-hidden="true">{{ accountInitial }}</span>
-          <span class="account-name" :title="authStore.displayName">{{ authStore.displayName }}</span>
+          <AccountPanel @logout="handleLogout" @password-changed="handlePasswordChanged" />
           <ThemeToggle />
-          <button class="account-action" type="button" title="修改密码" @click="openPwdModal">
-            改密码
-          </button>
-          <button class="account-action" type="button" @click="handleLogout">退出</button>
         </template>
         <template v-else>
           <ThemeToggle />
@@ -301,61 +248,6 @@ function navTarget(item) {
     </div>
 
     <LoginModal v-if="showLogin" @close="closeLogin" />
-
-    <!-- 修改密码：成功后所有会话被吊销，走与登出同一套清理并拉起登录框。
-         校验全部写在保存按钮的 :disabled 里（无 <form>，浏览器约束校验不生效）。 -->
-    <ModalShell
-      v-if="showPwdModal"
-      :show="true"
-      title="修改密码"
-      max-width="440px"
-      @close="closePwdModal"
-    >
-      <div class="form-group">
-        <label for="pwd-old">当前密码</label>
-        <input
-          id="pwd-old"
-          v-model="pwdForm.old"
-          type="password"
-          autocomplete="current-password"
-          class="form-input"
-        />
-      </div>
-      <div class="form-group">
-        <label for="pwd-new">新密码</label>
-        <input
-          id="pwd-new"
-          v-model="pwdForm.next"
-          type="password"
-          autocomplete="new-password"
-          class="form-input"
-        />
-        <p class="pwd-hint">至少 6 位</p>
-      </div>
-      <div class="form-group">
-        <label for="pwd-confirm">确认新密码</label>
-        <input
-          id="pwd-confirm"
-          v-model="pwdForm.confirm"
-          type="password"
-          autocomplete="new-password"
-          class="form-input"
-        />
-        <p v-if="pwdMismatch" class="pwd-error" role="alert">两次输入的新密码不一致</p>
-      </div>
-      <p v-if="pwdError" class="notice-banner error" role="alert">
-        <span class="banner-text">
-          <AppIcon name="info" :size="15" />
-          <span>{{ pwdError }}</span>
-        </span>
-      </p>
-      <template #footer>
-        <button class="btn btn-secondary" :disabled="pwdSaving" @click="closePwdModal">取消</button>
-        <button class="btn btn-primary" :disabled="!canSubmitPwd || pwdSaving" @click="submitPwdChange">
-          {{ pwdSaving ? '提交中…' : '确认修改' }}
-        </button>
-      </template>
-    </ModalShell>
   </aside>
 </template>
 
@@ -484,6 +376,28 @@ function navTarget(item) {
   padding: var(--space-1) 0 var(--space-4);
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-nav-text-muted) 22%, transparent) transparent;
+}
+
+/* 侧栏滚动条只做位置提示：细、透明轨道、低对比度滑块，悬停才稍微加深。 */
+.sidebar-nav::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar-nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-nav-text-muted) 22%, transparent);
+  background-clip: content-box;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--color-nav-text-muted) 38%, transparent);
+  background-clip: content-box;
 }
 
 /* 分段标题：小、灰、拉开字距，只做导航不做装饰。
@@ -551,57 +465,22 @@ function navTarget(item) {
   min-width: 0;
 }
 
-.account-avatar {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  flex-shrink: 0;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-}
-
-.account-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-sm);
-  color: var(--color-text);
-}
-
-.account-action {
-  flex-shrink: 0;
-  padding: 4px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  cursor: pointer;
-  transition:
-    background var(--transition-fast),
-    color var(--transition-fast);
-}
-
-.account-action:hover {
-  background: var(--color-bg-subtle);
-  color: var(--color-text);
-}
-
 .account-login {
   flex-shrink: 0;
   margin-left: auto;
 }
 
-/* 主题菜单在底部，向上升起；默认向下会超出视口。 */
+/* 主题菜单在底部，向上升起；右缘与主题按钮对齐，底缘与账户菜单保持同一水平线。 */
 .sidebar-foot :deep(.theme-menu) {
   top: auto;
-  bottom: calc(100% + 6px);
+  right: 0;
+  bottom: calc(100% + 18px);
+}
+
+/* 游客态主题按钮在左端：继续右对齐会让 132px 宽的菜单伸出视口左侧。 */
+.sidebar-account--guest :deep(.theme-menu) {
+  left: 0;
+  right: auto;
 }
 
 @media (max-width: 1023px) {
@@ -620,24 +499,5 @@ function navTarget(item) {
   .sidebar {
     transform: translateX(0);
   }
-}
-
-/* 修改密码弹窗内的两处提示。.form-group/.form-input/.notice-banner 走全局定义，
-   这里只补这两个 SideBar 特有的小类。 */
-.pwd-hint {
-  margin: var(--space-1) 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.pwd-error {
-  margin: var(--space-1) 0 0;
-  color: var(--color-error-text);
-  font-size: var(--text-xs);
-}
-
-/* 账户行多了一个「改密码」入口：两个动作按钮保持紧凑，名字列继续用省略号让位。 */
-.account-action {
-  white-space: nowrap;
 }
 </style>

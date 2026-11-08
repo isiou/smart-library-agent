@@ -74,6 +74,13 @@ const personaInfo = ref(null)
 // 只在提问的那一轮注入，因此重试只重发文本与当前开关，不重放附件。
 const lastSentContent = ref('')
 const canRetrySend = ref(false)
+const canRetryHistory = computed(
+  () =>
+    !!error.value &&
+    !!errorSessionId.value &&
+    errorSessionId.value === currentSessionId.value &&
+    !canRetrySend.value,
+)
 
 const currentTitle = computed(() => {
   if (!currentSessionId.value) return '智能问答'
@@ -211,6 +218,11 @@ function retrySend() {
   handleSend(lastSentContent.value)
 }
 
+async function retryHistory() {
+  if (!currentSessionId.value || historyLoading.value) return
+  await store.loadHistory(currentSessionId.value)
+}
+
 async function selectSession(id) {
   try {
     await store.loadHistory(id)
@@ -319,6 +331,15 @@ async function selectSession(id) {
             重新发送
           </button>
           <button
+            v-else-if="canRetryHistory"
+            class="btn btn-ghost btn-sm error-retry"
+            type="button"
+            title="重新加载当前会话历史"
+            @click="retryHistory"
+          >
+            重新加载
+          </button>
+          <button
             class="icon-btn sm"
             type="button"
             title="关闭提示"
@@ -346,7 +367,7 @@ async function selectSession(id) {
 
       <ChatInput
         ref="chatInputRef"
-        :disabled="isStreaming || historyLoading || store.sendLock"
+        :disabled="historyLoading"
         :streaming-here="isStreaming && streamingSessionId === currentSessionId"
         @send="handleSend"
       />
@@ -487,7 +508,7 @@ async function selectSession(id) {
   cursor: pointer;
 }
 
-.switch-row:hover {
+.switch-row:hover:has(input:not(:disabled)) {
   background: var(--color-surface-hover);
 }
 

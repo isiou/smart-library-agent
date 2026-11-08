@@ -3,19 +3,11 @@
 from langchain_core.tools import tool
 
 from app.database.session import async_session
-from app.services.catalog_highlight_service import load_group_items
+from app.services.catalog_highlight_service import LIBRARY_TAB_SPECS, load_group_items
 from app.tools.arguments import clamp_int, tool_guard
 
 
-_CURATED_KINDS = (
-    "borrow_ranking",
-    "meet_book",
-    "topic_list",
-    "award",
-    "seasonal",
-    "scan_read",
-    "new_books",
-)
+_CURATED_KINDS = tuple(spec.kind for spec in LIBRARY_TAB_SPECS)
 
 _KIND_ALIASES = {
     "": "borrow",
@@ -139,8 +131,6 @@ async def get_book_highlights(kind: str = "borrow", limit: int = 5) -> str:
 
         spec, items, synced_at = await load_group_items(session, kind=normalized, limit=limit)
 
-    if not spec.source:
-        return f"参数错误：`kind` 可选 {_VALID_KINDS}。"
     if not items:
         return f"{spec.label}数据尚未同步。可以稍后重试，或改用 `recommend_books`。"
     lines = [f"{spec.label}（{spec.description}，快照 {_format_time(synced_at)}）："]

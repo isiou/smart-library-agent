@@ -17,7 +17,7 @@ from sqlalchemy.orm import joinedload
 from app.config import BOOK_SEARCH_FTS_ENABLED, sqlite_file_path
 from app.database.models import Book
 from app.utils.datetimes import now_local_naive
-from app.utils.sql import escape_like
+from app.utils.sql import like_pattern
 
 
 logger = logging.getLogger(__name__)
@@ -28,10 +28,6 @@ _LIKE_ESCAPE = "char(92)"
 # 每个词都会生成 5 个 LIKE 条件；不设上限时 1000 个词会构造 5000 个绑定参数
 # 并让全表扫描做同样多次比较。检索页的语义是“少量关键词”，8 个足够覆盖。
 _MAX_QUERY_TERMS = 8
-
-
-def _like_pattern(value: str) -> str:
-    return f"%{escape_like(value)}%"
 
 
 def _query_terms(query: str) -> list[str]:
@@ -46,7 +42,7 @@ def _query_terms(query: str) -> list[str]:
 def _scan_term_condition(term: str, params: dict, index: int) -> str:
     """单个关键词跨 5 个字段的 OR 条件；参数名按序号隔离。"""
     key = f"q{index}"
-    params[key] = _like_pattern(term)
+    params[key] = like_pattern(term)
     return (
         f"(b.title LIKE :{key} ESCAPE {_LIKE_ESCAPE}"
         f" OR b.author LIKE :{key} ESCAPE {_LIKE_ESCAPE}"
@@ -113,6 +109,7 @@ async def fts_ready(session: AsyncSession) -> bool:
         )
         return bool(value)
     except Exception:
+        logger.warning("Books FTS readiness check failed; search falls back to scan", exc_info=True)
         return False
 
 
@@ -129,7 +126,7 @@ async def _search_fts(
     conditions = ["books_fts MATCH :match"]
     if author:
         conditions.append("b.author LIKE :author ESCAPE " + _LIKE_ESCAPE)
-        params["author"] = _like_pattern(author)
+        params["author"] = like_pattern(author)
     if category:
         conditions.append("b.category = :category")
         params["category"] = category
@@ -166,7 +163,7 @@ async def _search_scan(
     conditions = [_scan_term_condition(term, params, index) for index, term in enumerate(terms)]
     if author:
         conditions.append("b.author LIKE :author ESCAPE " + _LIKE_ESCAPE)
-        params["author"] = _like_pattern(author)
+        params["author"] = like_pattern(author)
     if category:
         conditions.append("b.category = :category")
         params["category"] = category
@@ -188,7 +185,7 @@ async def _search_scan(
     return [], total
 
 
-async def _load_books(session: AsyncSession, ids: list[int]) -> list[Book]:
+async def load_books(session: AsyncSession, ids: list[int]) -> list[Book]:
     if not ids:
         return []
     result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id.in_(ids)))
@@ -243,4 +240,4 @@ async def search_page(
             offset=offset,
             limit=limit,
         )
-    return await _load_books(session, ids), total
+    return await load_books(session, ids), total

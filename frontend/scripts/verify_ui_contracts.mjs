@@ -43,6 +43,14 @@ const icons = navItems.map((item) => item.icon)
 const duplicateIcons = icons.filter((icon, index) => icons.indexOf(icon) !== index)
 if (duplicateIcons.length) failures.push(`导航图标重复：${[...new Set(duplicateIcons)].join(', ')}`)
 
+// 游客态主题按钮在侧栏左端，菜单必须左对齐；右对齐会把 132px 宽的浮层推出视口。
+if (!sidebar.includes('sidebar-account--guest')) {
+  failures.push('游客态账户行缺少 sidebar-account--guest 类')
+}
+if (!/\.sidebar-account--guest[^{]*\.theme-menu[^{]*\{[^}]*left:\s*0/.test(sidebar)) {
+  failures.push('游客态主题菜单缺少左对齐规则')
+}
+
 const definitions = new Set()
 const used = []
 function walk(dir) {
