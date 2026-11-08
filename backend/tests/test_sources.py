@@ -146,10 +146,15 @@ class TestToolPublishesSources:
                 }
             ],
         }
+
+        # retrieve_multi 已是 async（DB-09 拆池后内部自带 run_rag/run_rerank），桩同样要 async
+        async def fake_retrieve_multi(*args, **kwargs):
+            return fake_result
+
         monkeypatch.setattr(
             rag_service.RAGService,
             "retrieve_multi",
-            staticmethod(lambda *a, **k: fake_result),
+            staticmethod(fake_retrieve_multi),
         )
 
         collector = SourcesCollector()
@@ -172,10 +177,13 @@ class TestToolPublishesSources:
         from app.services import rag_service
         from app.tools import knowledge_search
 
+        async def fake_retrieve_multi(*args, **kwargs):
+            return {"context": "ctx", "sources": [{"title": "t"}]}
+
         monkeypatch.setattr(
             rag_service.RAGService,
             "retrieve_multi",
-            staticmethod(lambda *a, **k: {"context": "ctx", "sources": [{"title": "t"}]}),
+            staticmethod(fake_retrieve_multi),
         )
         assert current_sources.get() is None
         output = await knowledge_search.search_knowledge_base.ainvoke({"query": "q"})
@@ -199,10 +207,13 @@ class TestToolPublishesSources:
         from app.services import rag_service
         from app.tools import knowledge_search
 
+        async def fake_retrieve_multi(*args, **kwargs):
+            return {"context": "", "sources": []}
+
         monkeypatch.setattr(
             rag_service.RAGService,
             "retrieve_multi",
-            staticmethod(lambda *a, **k: {"context": "", "sources": []}),
+            staticmethod(fake_retrieve_multi),
         )
         collector = SourcesCollector()
         token = current_sources.set(collector)
@@ -296,7 +307,8 @@ class TestRagServiceSourceMapping:
             ),
         )
 
-    def test_title_is_surfaced_from_metadata(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_title_is_surfaced_from_metadata(self, monkeypatch):
         """
         向量 metadata 里的题名要出现在引用项上
         """
@@ -320,7 +332,7 @@ class TestRagServiceSourceMapping:
             },
         )
 
-        result = RAGService.retrieve_multi("超期罚款", ["knowledge_entries"])
+        result = await RAGService.retrieve_multi("超期罚款", ["knowledge_entries"])
         source = result["sources"][0]
 
         assert source["title"] == "借阅规则"
@@ -330,7 +342,8 @@ class TestRagServiceSourceMapping:
         assert source["index"] == 1
         assert result["context"].startswith("[参考 1]")
 
-    def test_missing_title_falls_back_to_empty(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_missing_title_falls_back_to_empty(self, monkeypatch):
         """
         早于题名入库的旧分块不能让前端崩
         """
@@ -346,11 +359,13 @@ class TestRagServiceSourceMapping:
             },
         )
 
-        source = RAGService.retrieve_multi("q", ["knowledge_entries"])["sources"][0]
+        result = await RAGService.retrieve_multi("q", ["knowledge_entries"])
+        source = result["sources"][0]
         assert source["title"] == ""
         assert source["entry_id"] == 3
 
-    def test_collections_are_interleaved(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_collections_are_interleaved(self, monkeypatch):
         """
         候选按 collection 轮流取，上限才不会饿死第二个库
         """
@@ -372,12 +387,13 @@ class TestRagServiceSourceMapping:
 
         # 抬高上限，让完整的交错顺序可见
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_MAX_CANDIDATES", 99)
-        result = RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
+        result = await RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
         titles = [s["title"] for s in result["sources"]]
 
         assert titles[:4] == ["R1", "K1", "R2", "K2"], titles
 
-    def test_candidate_cap_is_applied_after_interleaving(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_candidate_cap_is_applied_after_interleaving(self, monkeypatch):
         from app.services.rag_service import RAGService
 
         self._patch(
@@ -396,13 +412,14 @@ class TestRagServiceSourceMapping:
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_MAX_CANDIDATES", 4)
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_TOP_K", 4)
 
-        result = RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
+        result = await RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
         titles = [s["title"] for s in result["sources"]]
 
         # 只有 4 个候选进入重排，且两个 collection 都还在
         assert titles == ["R1", "K1", "R2", "K2"], titles
 
-    def test_rerank_can_be_disabled(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_rerank_can_be_disabled(self, monkeypatch):
         """
         关掉重排时保持向量检索顺序，并且完全不碰模型
         """
@@ -420,24 +437,26 @@ class TestRagServiceSourceMapping:
             staticmethod(lambda *a, **k: called.append(1) or []),
         )
 
-        result = RAGService.retrieve_multi("q", ["knowledge_entries"])
+        result = await RAGService.retrieve_multi("q", ["knowledge_entries"])
 
         assert called == [], "reranker must not be invoked when disabled"
         assert [s["title"] for s in result["sources"]] == ["D1", "D2"]
         # 关闭重排时给出递减的占位相关度，前端仍能看到百分比
         assert [s["score"] for s in result["sources"]] == [1.0, 0.9]
 
-    def test_empty_collection_returns_no_sources(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_empty_collection_returns_no_sources(self, monkeypatch):
         """
         向量库为空时返回空 context 与空引用，而不是报错
         """
         from app.services.rag_service import RAGService
 
         self._patch(monkeypatch, {})
-        result = RAGService.retrieve_multi("q", ["knowledge_entries"])
+        result = await RAGService.retrieve_multi("q", ["knowledge_entries"])
         assert result == {"context": "", "sources": []}
 
-    def test_failing_collection_is_skipped(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_failing_collection_is_skipped(self, monkeypatch):
         """
         一个坏掉的 collection 不能把整次检索带崩
         """
@@ -473,7 +492,7 @@ class TestRagServiceSourceMapping:
             staticmethod(lambda q, docs, top_k: [(d, 1.0, i) for i, d in enumerate(docs)]),
         )
 
-        result = RAGService.retrieve_multi("q", ["broken", "knowledge_entries"])
+        result = await RAGService.retrieve_multi("q", ["broken", "knowledge_entries"])
         assert [s["title"] for s in result["sources"]] == ["OK"]
 
 
@@ -693,7 +712,7 @@ class TestGlobalCitationNumbering:
 
         calls = {"n": 0}
 
-        def fake_retrieve_multi(query, collections, top_k=None):
+        async def fake_retrieve_multi(query, collections, top_k=None):
             calls["n"] += 1
             return {
                 "context": f"[参考 1] (相关度: 0.90)\n第 {calls['n']} 次检索的内容",
@@ -754,7 +773,7 @@ class TestGlobalCitationNumbering:
             ]
         )
 
-        def fake_retrieve_multi(query, collections, top_k=None):
+        async def fake_retrieve_multi(query, collections, top_k=None):
             return {
                 "context": "[参考 1] A\n[参考 2] B\n[参考 3] C",
                 "sources": [
@@ -783,3 +802,93 @@ class TestGlobalCitationNumbering:
         assert "[参考 5] C" in output
         assert "[参考 1]" not in output
         assert "[参考 2]" not in output
+
+
+class TestRerankRunsOnDedicatedPool:
+    """
+    DB-09：重排与 Chroma 查询分池 —— Chroma 查询留在 rag 池，重排独占 rerank 池
+    """
+
+    # 回归绊线：两者曾共用 RAG 池（4 线程），重排是 CPU 密集（8 候选约 1.4s），
+    # 并发对话时 Chroma 查询要排在重排的 CPU 计算后面互相排队
+
+    @staticmethod
+    def _patch_with_recording(monkeypatch, *, record_rerank_thread=None, record_query_thread=None):
+        """
+        按集合返回固定结果，并按需记录 Chroma 查询与重排各自所在的工作线程
+        """
+        import threading
+
+        from app.database import chroma
+        from app.services import rag_service
+        from app.services.embedding_service import EmbeddingService
+
+        class RecordingCollection:
+            def query(self, query_embeddings, n_results, include):
+                if record_query_thread is not None:
+                    record_query_thread(threading.current_thread().name)
+                return {
+                    "documents": [["doc 1", "doc 2"]],
+                    "metadatas": [[{"title": "D1"}, {"title": "D2"}]],
+                    "distances": [[0.0, 0.0]],
+                }
+
+        monkeypatch.setattr(chroma, "get_or_create_collection", lambda name: RecordingCollection())
+        monkeypatch.setattr(rag_service, "get_or_create_collection", lambda name: RecordingCollection())
+
+        class FakeEmbedder:
+            def embed(self, _):
+                return [0.0] * 4
+
+        monkeypatch.setattr(EmbeddingService, "get_instance", staticmethod(FakeEmbedder))
+        monkeypatch.setattr(rag_service, "RAG_RERANK_ENABLED", True)
+
+        def fake_rerank(query, docs, top_k):
+            if record_rerank_thread is not None:
+                record_rerank_thread(threading.current_thread().name)
+            return [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)][:top_k]
+
+        monkeypatch.setattr(
+            rag_service.RerankerService,
+            "rerank_with_indices",
+            staticmethod(fake_rerank),
+        )
+
+    @pytest.mark.asyncio
+    async def test_chroma_query_stays_on_rag_pool(self, monkeypatch):
+        """
+        Chroma 查询仍必须经 run_rag 下放，不能因为拆池回到事件循环
+        """
+        from app.services.rag_service import RAGService
+
+        threads = []
+        self._patch_with_recording(monkeypatch, record_query_thread=threads.append)
+
+        await RAGService.retrieve_multi("q", ["knowledge_entries"])
+
+        assert threads, "chroma query did not run"
+        assert all(name.startswith("rag") for name in threads), threads
+
+    @pytest.mark.asyncio
+    async def test_rerank_runs_on_rerank_pool(self, monkeypatch):
+        """
+        重排必须落在独立的 rerank 池上，不再占用 RAG 池线程做 CPU 计算
+        """
+        from app.services.rag_service import RAGService
+
+        threads = []
+        self._patch_with_recording(monkeypatch, record_rerank_thread=threads.append)
+
+        await RAGService.retrieve_multi("q", ["knowledge_entries"])
+
+        assert threads, "rerank did not run"
+        assert all(name.startswith("rerank") for name in threads), threads
+
+    def test_rerank_pool_is_single_worker(self):
+        """
+        单线程即天然串行：并发多份重排只会互相抢核，不会更快
+        """
+        from app.utils.executors import _RERANK_EXECUTOR
+
+        assert _RERANK_EXECUTOR._max_workers == 1
+        assert _RERANK_EXECUTOR._thread_name_prefix == "rerank"

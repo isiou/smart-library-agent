@@ -225,6 +225,9 @@ async def _run_migrations(conn) -> None:
     # 附件名：刷新后仍要能看到「这条消息带过哪个文件」，见 ChatMessage.attachment_name。
     if "attachment_name" not in messages_cols:
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN attachment_name VARCHAR(200)"))
+    # 多附件摘要：一张消息卡片可能带多个文件；attachment_name 继续兼容旧消息。
+    if "attachments" not in messages_cols:
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN attachments JSON"))
     # 思考内容与耗时：同样要能回放，否则刷新后「已思考」整块消失。
     if "reasoning" not in messages_cols:
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN reasoning TEXT"))
@@ -416,6 +419,11 @@ async def _run_migrations(conn) -> None:
         "CREATE INDEX IF NOT EXISTS ix_books_title ON books (title)",
         "CREATE INDEX IF NOT EXISTS ix_books_location_id ON books (location_id)",
         "CREATE INDEX IF NOT EXISTS ix_knowledge_triples_predicate ON knowledge_triples (predicate)",
+        # 列表端点每次请求都按 updated_at 倒序分页（chat.py 会话列表、knowledge.py
+        # 列表）；模型上的 index=True 只对新库生效，存量库不补的话每条列表请求
+        # 都是一次全表排序。
+        "CREATE INDEX IF NOT EXISTS ix_chat_sessions_updated_at ON chat_sessions (updated_at)",
+        "CREATE INDEX IF NOT EXISTS ix_knowledge_entries_updated_at ON knowledge_entries (updated_at)",
     ):
         await conn.execute(text(ddl))
 

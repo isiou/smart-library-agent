@@ -10,8 +10,10 @@ import asyncio
 import logging
 import time
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from ollama import ResponseError
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,12 +45,13 @@ from app.schemas.special_collection import (
     SpecialCollectionUpdate,
     TripleOut,
 )
-from app.schemas.tasks import TaskAcceptedOut
+from app.schemas.tasks import TaskAcceptedOut, TaskConflictOut
 from app.services import special_collection_service as scs
 from app.services import task_service
 from app.services.document_service import DocumentService
 from app.services.graph_alignment import normalize_entity_name
 from app.utils import rate_limit
+from app.utils.audit import audit
 from app.utils.auth import get_current_user, get_optional_user, is_admin, require_admin
 from app.utils.datetimes import as_local_iso, now_local_iso, now_local_naive
 from app.utils.executors import run_rag
@@ -71,6 +74,20 @@ def _invalidate_graph_stats() -> None:
     """条目或三元组变化后立即失效统计，避免管理员重建后仍读到旧数字。"""
     global _graph_stats_cache
     _graph_stats_cache = None
+
+
+def _extract_error_category(exc: BaseException) -> str:
+    """把批量重抽的单条异常折算成任务结果数组里的短类别文案。
+
+    异常文本可能携带异常类名、API URL 或内部路径，不进 HTTP 可见的
+    `errors[].error`；原始异常由调用方 `logger.warning(..., exc_info=True)`
+    落日志。按异常类型分类，不按消息文本匹配（与 knowledge.py
+    `_index_error_category` 同思路，本文件独立维护）。
+    """
+    if isinstance(exc, (httpx.HTTPError, TimeoutError, ConnectionError, ResponseError)):
+        # 模型 API 连不上、超时或返回错误响应，最终都落到这几类。
+        return "模型服务不可用"
+    return "三元组抽取失败"
 
 
 async def _triple_counts(session: AsyncSession, item_ids: list[int]) -> dict[int, int]:
@@ -190,6 +207,7 @@ async def search(
         items=[_to_out(r, counts.get(r.id, 0), include_content=include_content) for r in rows],
         total=total,
         page=page,
+        size=size,
     )
 
 
@@ -531,21 +549,30 @@ async def _run_curation_task(task_id: str, body: CurationRequest, user_id: int |
                 user_id=user_id,
             )
         except Exception as exc:
-            logger.exception("curation failed")
+            # 不在这里记日志：`task_service._run_task` 会对同一异常记一次
+            # （含完整 traceback），协程再记一遍就是双重日志（BE-15）。
+            # RuntimeError 转换保留 —— 它决定任务记录里 error 字段的文案。
             raise RuntimeError("策展生成失败，请稍后重试。") from exc
 
         if exhibition is None:
             raise ValueError("没有可用于策展的特藏资料，或模型输出无法解析。请先录入特藏资料后重试。")
         task_service.update_progress(task_id, 90)
+        # 审计（SE-01）：创建在后台任务里完成，这里拿得到真实展线主键；
+        # 后台任务没有请求上下文，IP 记为 "-"。只记主键，不记主题与叙事。
+        audit("exhibition_create", actor_id=user_id, target=exhibition.id)
         detail = await _exhibition_detail(session, exhibition)
         return detail.model_dump(mode="json")
 
 
-@router.post("/exhibitions", response_model=TaskAcceptedOut, status_code=202)
+@router.post(
+    "/exhibitions",
+    response_model=TaskAcceptedOut,
+    status_code=202,
+    responses={409: {"model": TaskConflictOut}},
+)
 async def create_exhibition(
     request: Request,
     body: CurationRequest,
-    current_user=Depends(get_current_user),
     _admin=Depends(require_admin),
 ):
     """AI 辅助虚拟策展：主题 + 语义化描述 → 完整展线草稿。
@@ -553,11 +580,13 @@ async def create_exhibition(
     生成一次 8–20 秒且真实计费，改由后台任务执行，端点立即返回 202 + task_id；
     草稿 id 在任务结果里。同一时间只允许一条策展任务（key=`curation`）。
     """
-    rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
+    # require_admin 内部就是登录 + 管理员校验并返回当前用户，无需再挂
+    # get_current_user 拿一份相同对象（CT-13）。
+    rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     if body.collection_type and body.collection_type not in scs.COLLECTION_TYPES:
         raise HTTPException(status_code=422, detail="未知的特藏类别")
     # 先取出主键：请求 session 在响应后关闭，后台任务里不能再碰请求的 ORM 对象。
-    user_id = current_user.id
+    user_id = _admin.id
     try:
         record = task_service.start_task(
             "AI 策展",
@@ -572,6 +601,7 @@ async def create_exhibition(
 @router.put("/exhibitions/{exhibition_id}", response_model=ExhibitionOut)
 async def update_exhibition(
     exhibition_id: int,
+    request: Request,
     body: ExhibitionUpdate,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
@@ -589,12 +619,15 @@ async def update_exhibition(
         await scs.update_exhibition(session, row, updates=updates, stops=stops)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # 审计（SE-01）：只记动作与主键，不记叙事与展项内容。
+    audit("exhibition_update", actor_id=_admin.id, target=exhibition_id, request=request)
     return await _exhibition_detail(session, row)
 
 
 @router.patch("/exhibitions/{exhibition_id}/status", response_model=ExhibitionOut)
 async def update_exhibition_status(
     exhibition_id: int,
+    request: Request,
     body: ExhibitionStatusUpdate,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
@@ -638,12 +671,21 @@ async def update_exhibition_status(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await session.commit()
     await session.refresh(row)
+    # 审计（SE-01）：发布是对外可见的敏感流转，撤下与归档同样入审计；
+    # 动作名直接表达流转方向，不再带 detail。
+    status_action = {
+        "published": "exhibition_publish",
+        "archived": "exhibition_archive",
+        "draft": "exhibition_unpublish",
+    }.get(body.status, "exhibition_status")
+    audit(status_action, actor_id=_admin.id, target=exhibition_id, request=request)
     return await _exhibition_detail(session, row)
 
 
 @router.delete("/exhibitions/{exhibition_id}")
 async def delete_exhibition(
     exhibition_id: int,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
@@ -653,11 +695,13 @@ async def delete_exhibition(
         raise HTTPException(status_code=404, detail="展览不存在")
     await session.delete(row)
     await session.commit()
+    audit("exhibition_delete", actor_id=_admin.id, target=exhibition_id, request=request)
     return {"deleted": True}
 
 
 @router.post("", response_model=SpecialCollectionOut, status_code=201)
 async def create_item(
+    request: Request,
     body: SpecialCollectionCreate,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
@@ -693,11 +737,14 @@ async def create_item(
     await session.commit()
     await session.refresh(item)
     _invalidate_graph_stats()
+    # 审计（SE-01）：面向学生的内容写入统一入审计；只记主键，不记正文与提要。
+    audit("special_item_create", actor_id=_admin.id, target=item.id, request=request)
     return _to_out(item)
 
 
 @router.post("/import")
 async def import_special(
+    request: Request,
     body: SpecialCollectionImportRequest,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
@@ -747,12 +794,16 @@ async def import_special(
     await session.commit()
     await session.refresh(item)
     _invalidate_graph_stats()
+    # SE-01：单条导入同样是面向学生的内容写入，与 special_item_create 同型记审计。
+    # 这个端点一次只导一条，target 记新条目主键比恒为 1 的“条数”可回溯。
+    audit("special_item_import", actor_id=_admin.id, target=item.id, request=request)
     return {"item_id": item.id, "indexed": written > 0, "chars": len(text)}
 
 
 @router.put("/{item_id}", response_model=SpecialCollectionOut)
 async def update_item(
     item_id: int,
+    request: Request,
     body: SpecialCollectionUpdate,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
@@ -796,12 +847,15 @@ async def update_item(
     await session.refresh(item)
     _invalidate_graph_stats()
     counts = await _triple_counts(session, [item.id])
+    # 审计（SE-01）：挂在全部提交成功之后的返回路径上，失败路径（500）不计。
+    audit("special_item_update", actor_id=_admin.id, target=item_id, request=request)
     return _to_out(item, counts.get(item.id, 0))
 
 
 @router.patch("/{item_id}/status", response_model=SpecialCollectionOut)
 async def update_item_status(
     item_id: int,
+    request: Request,
     body: SpecialCollectionStatusUpdate,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
@@ -833,12 +887,16 @@ async def update_item_status(
     await session.refresh(item)
     _invalidate_graph_stats()
     counts = await _triple_counts(session, [item.id])
+    # 审计（SE-01）：归档 / 恢复是可见性流转，方向写进动作名；不记归档理由。
+    status_action = "special_item_archive" if body.status == scs.ARCHIVED_STATUS else "special_item_restore"
+    audit(status_action, actor_id=_admin.id, target=item_id, request=request)
     return _to_out(item, counts.get(item.id, 0))
 
 
 @router.delete("/{item_id}")
 async def delete_item(
     item_id: int,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
@@ -866,10 +924,20 @@ async def delete_item(
             detail="该资料仍被已发布展览引用，请先撤下展览或移除展项后再删除。",
         )
 
-    # 先删向量：这里失败不能变成「行已删、孤儿向量还在应答查询」。
+    # 顺序：先把「未索引」标记落库（commit），再删 Chroma 向量，最后删三元组与行。
+    #
+    # 向量删除在 DB 事务之外、不可回滚，标记必须先落地。反过来（先删向量再删行）时，
+    # 若随后的 commit 失败或进程被杀，会留下「行还在、is_vectorized=True、库里零向量」
+    # ——管理页宣称已索引而检索已静默缺失。标记先落地后，最坏情况只剩孤儿向量
+    # （`/admin/indexes/status` 的 orphan_vectors 可见），或「行在且明确标 False」
+    # （重删与重建都能收敛）；注意三元组必须与行同事务删除，保持原子。
+    item.is_vectorized = False
+    await session.commit()
+
     try:
         await asyncio.to_thread(scs.RAGService.delete_entry_vectors, item_id, scs.SPECIAL_COLLECTION_CHROMA)
     except Exception as exc:
+        # 向量没删掉、行保留且已标 False：不谎称已索引，管理员重试删除即可收敛。
         logger.exception("delete special collection vectors failed")
         raise HTTPException(status_code=500, detail="删除失败，请稍后重试。") from exc
 
@@ -877,6 +945,8 @@ async def delete_item(
     await session.delete(item)
     await session.commit()
     _invalidate_graph_stats()
+    # 审计（SE-01）：行已删除，只有主键可记；正文与向量删除失败会在上面先抛 500。
+    audit("special_item_delete", actor_id=_admin.id, target=item_id, request=request)
     return {"deleted": True}
 
 
@@ -963,7 +1033,12 @@ async def _run_extract_task(task_id: str, item_id: int) -> dict:
         return {"item_id": item_id, "triples": count}
 
 
-@router.post("/{item_id}/extract", response_model=TaskAcceptedOut, status_code=202)
+@router.post(
+    "/{item_id}/extract",
+    response_model=TaskAcceptedOut,
+    status_code=202,
+    responses={409: {"model": TaskConflictOut}},
+)
 async def extract_item(
     request: Request,
     item_id: int,
@@ -1013,7 +1088,10 @@ async def _run_graph_rebuild_task(task_id: str, collection_type: str | None, lim
                 total_triples += await scs.rebuild_graph_for_item(session, item)
                 ok += 1
             except Exception as exc:
-                failed.append({"item_id": item.id, "error": str(exc)})
+                # 结果数组只放短类别文案：异常文本可能带类名、URL 或内部路径，
+                # 随任务结果回传给前端等于把内部细节泄出去（BE-03）。
+                logger.warning("triple extraction failed for item %s", item.id, exc_info=True)
+                failed.append({"item_id": item.id, "error": _extract_error_category(exc)})
             # 逐条落进度，管理员能看到还剩多少；分批提交由服务层自己控制。
             task_service.update_progress(task_id, int(index * 100 / total) if total else 100)
 
@@ -1029,7 +1107,12 @@ async def _run_graph_rebuild_task(task_id: str, collection_type: str | None, lim
         }
 
 
-@router.post("/graph/rebuild", response_model=TaskAcceptedOut, status_code=202)
+@router.post(
+    "/graph/rebuild",
+    response_model=TaskAcceptedOut,
+    status_code=202,
+    responses={409: {"model": TaskConflictOut}},
+)
 async def rebuild_graph(
     request: Request,
     collection_type: str | None = None,
@@ -1078,7 +1161,9 @@ async def _run_special_reindex_task(
         return {**stats, "generated_at": now_local_iso()}
 
 
-@router.post("/reindex", response_model=TaskAcceptedOut, status_code=202)
+@router.post(
+    "/reindex", response_model=TaskAcceptedOut, status_code=202, responses={409: {"model": TaskConflictOut}}
+)
 async def reindex_vectors(
     limit: int | None = Query(default=None, ge=1, le=20000, description="只处理前 N 条（试跑用）"),
     force: bool = Query(default=False, description="连已标记索引过的也重做"),

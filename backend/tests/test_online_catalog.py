@@ -388,3 +388,71 @@ def test_catalog_rate_limit_uses_authenticated_identity(client, admin, monkeypat
     response = client.get("/api/v1/catalog/search", params={"q": "人工智能"})
     assert response.status_code == 200, response.text
     assert captured["user"] is None
+
+
+class TestHoldingsCache:
+    """DB-15：复本查询的 30 秒进程内缓存 —— 命中不触底、记录号互不串、失败不缓存。"""
+
+    def test_holdings_are_cached_per_record(self, client, monkeypatch):
+        from app.routers import catalog
+        from app.services.catalog_service import CatalogService
+
+        catalog._holdings_cache.clear()
+        monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
+        calls: list[str] = []
+
+        async def fake_holdings(marc_no, *args, **kwargs):
+            calls.append(marc_no)
+            return [
+                CatalogHolding(
+                    call_no=f"TP18/{marc_no}",
+                    location="嘉庚中文书库",
+                    shelf="四楼嘉庚新书50架",
+                    status="可借",
+                )
+            ]
+
+        monkeypatch.setattr(CatalogService, "get_holdings", fake_holdings)
+
+        first = client.get("/api/v1/catalog/books/0004661997/holdings")
+        assert first.status_code == 200, first.text
+        second = client.get("/api/v1/catalog/books/0004661997/holdings")
+        assert second.status_code == 200, second.text
+        assert second.json() == first.json()
+        # 同一记录号只触底一次
+        assert calls == ["0004661997"]
+
+        # 不同记录号各走各的缓存
+        third = client.get("/api/v1/catalog/books/0004661998/holdings")
+        assert third.status_code == 200
+        assert third.json()[0]["call_no"] == "TP18/0004661998"
+        assert calls == ["0004661997", "0004661998"]
+
+        # 记录号按字符串原串做 key：前导零不同的串是不同条目，不能互串
+        fourth = client.get("/api/v1/catalog/books/4661997/holdings")
+        assert fourth.status_code == 200
+        assert calls == ["0004661997", "0004661998", "4661997"]
+
+        catalog._holdings_cache.clear()
+
+    def test_failed_holdings_are_not_cached(self, client, monkeypatch):
+        """失败不进缓存：一次 OPAC 抖动不能放大成 30 秒错误。"""
+        from app.routers import catalog
+        from app.services.catalog_service import CatalogService, CatalogUnavailableError
+
+        catalog._holdings_cache.clear()
+        monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
+        state = {"fail": True}
+
+        async def flaky(marc_no, *args, **kwargs):
+            if state["fail"]:
+                raise CatalogUnavailableError("在线目录暂时不可用")
+            return []
+
+        monkeypatch.setattr(CatalogService, "get_holdings", flaky)
+        failed = client.get("/api/v1/catalog/books/0004661999/holdings")
+        assert failed.status_code == 503
+        state["fail"] = False
+        recovered = client.get("/api/v1/catalog/books/0004661999/holdings")
+        assert recovered.status_code == 200, recovered.text
+        catalog._holdings_cache.clear()

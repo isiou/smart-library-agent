@@ -2,19 +2,20 @@
 /**
  * 消息输入框。
  *
- * 圆角大容器：上面是 textarea，下面一行左边是提问时的开关
- * （深度思考 / 联网搜索 / 附件），右边是发送按钮。
+ * 圆角大容器：上面是 textarea，下面左边是提问时的开关
+ * （深度思考 / 联网搜索），右边是附件、语音与发送图标。
  *
  * 偏好设置不放这里。 「个性化 / 上下文」是设置项而不是提问选项，
  * 放输入框里会和「深度思考」这类每次都要权衡的开关混在一起，两者语义不同。
  * 它们收在页头的「设置」里。
  */
-import { ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import AppIcon from '../common/AppIcon.vue'
 import { useChatStore } from '../../stores/chat'
 import { useSpeech } from '../../composables/useSpeech'
 import { isImeEnter } from '../../utils/keyboard'
+import { attachmentIconName, attachmentMetaLabel } from '../../utils/attachmentMeta'
 
 const props = defineProps({
   disabled: { type: Boolean, default: false },
@@ -25,27 +26,54 @@ const props = defineProps({
 const emit = defineEmits(['send'])
 
 const store = useChatStore()
-const { deepThink, webSearch, pendingAttachment, attachmentBusy, attachmentError, isStreaming } =
-  storeToRefs(store)
+const {
+  deepThink,
+  webSearch,
+  capabilities,
+  pendingAttachments,
+  attachmentUploading,
+  attachmentBusy,
+  attachmentError,
+  isStreaming,
+} = storeToRefs(store)
 
 const input = ref('')
 const textareaRef = ref(null)
 const fileRef = ref(null)
 
+const attachmentLimit = computed(() => capabilities.value.max_attachments || 4)
+const attachmentAtLimit = computed(
+  () => pendingAttachments.value.length + attachmentUploading.value >= attachmentLimit.value,
+)
+const fileAccept = computed(() => {
+  const base = '.pdf,.docx,.txt,.md,.csv,.json,.log,.yaml,.yml'
+  // 只有后端确认模型能读图时才把图片放进选择器；否则选了也只会收到 422。
+  return capabilities.value.image_input ? `${base},.jpg,.jpeg,.png,.gif,.webp` : base
+})
+
 // 语音输入：浏览器原生 Web Speech API，零密钥、音频不出本机。
 // 按特性检测隐藏入口 —— 不支持的浏览器（部分 Safari/Firefox）根本不显示麦克风按钮。
 const { asrSupported, listening, error: asrError, startListening, stopListening } = useSpeech()
 
+// 语音识别是流式的：开始前记住已输入的文字，之后每一帧识别文本都替换语音片段，
+// 不会把上一段 interim 结果重复追加。发送或停止时递增版本号，丢弃迟到的识别回调。
+let voiceBase = ''
+let voiceSession = 0
+
 function toggleVoice() {
   if (listening.value) {
+    voiceSession += 1
     stopListening()
     return
   }
-  // 转写结果追加到输入框末尾，保留用户已敲的内容；停止后再决定是否发送。
-  startListening((text) => {
-    input.value = input.value.trim() ? `${input.value.trim()} ${text}` : text
+  voiceBase = input.value.trim()
+  const session = ++voiceSession
+  const started = startListening((text) => {
+    if (session !== voiceSession) return
+    input.value = voiceBase ? `${voiceBase} ${text}` : text
     nextTick(autoResize)
   })
+  if (!started) voiceBase = ''
 }
 
 const MAX_HEIGHT = 150
@@ -67,6 +95,12 @@ watch(input, () => nextTick(autoResize))
 function handleSend() {
   const text = input.value.trim()
   if (!text || props.disabled || attachmentBusy.value) return
+  // 发送时立即收口语音：识别器在 stop 之后仍可能补一帧 final，
+  // 不拦住会把已清空的输入框重新写进旧文本。
+  if (listening.value) {
+    voiceSession += 1
+    stopListening()
+  }
   emit('send', text)
 }
 
@@ -86,58 +120,53 @@ function onKeydown(e) {
   }
 }
 
-function clearAttachmentError() {
-  attachmentError.value = ''
-}
-
-/** 选文件后立刻上传抽取文本 —— 抽取在服务端做，前端只拿到可预览的纯文本。 */
+/** 选文件后立刻上传 —— 文本抽取与图片校验都在服务端做。 */
 async function onFileChange(event) {
-  const file = event.target.files?.[0]
+  const files = Array.from(event.target.files || [])
   // 先清空 value：同一个文件连选两次也要能触发 change
   event.target.value = ''
-  if (!file) return
-  await store.attachFile(file)
+  if (!files.length) return
+  await store.attachFiles(files)
 }
 </script>
 
 <template>
   <div class="composer-wrap">
     <div class="composer" :class="{ busy: disabled }">
-      <!-- 已选附件：显示文件名与抽取到的字数，避免「到底传上去没有」的疑问 -->
-      <div v-if="pendingAttachment || attachmentBusy || attachmentError" class="attach-row">
-        <span v-if="attachmentBusy" class="attach-chip">
-          <AppIcon name="loader" :size="14" />
-          正在读取附件…
+      <!-- 已选附件：每个文件一张小卡，显示本地预览、文件名与字数/体积 -->
+      <div v-if="pendingAttachments.length || attachmentUploading || attachmentError" class="attach-row">
+        <span v-for="item in pendingAttachments" :key="item.id" class="attach-chip">
+          <img v-if="item.previewUrl" class="attach-thumb" :src="item.previewUrl" alt="" />
+          <AppIcon v-else :name="attachmentIconName(item)" :size="14" />
+          <span class="attach-name">{{ item.name }}</span>
+          <span class="attach-meta">{{ attachmentMetaLabel(item) }}</span>
+          <button
+            class="attach-del"
+            type="button"
+            title="移除附件"
+            aria-label="移除附件"
+            @click="store.clearAttachment(item.id)"
+          >
+            <AppIcon name="x" :size="13" />
+          </button>
         </span>
-        <template v-else>
-          <span v-if="pendingAttachment" class="attach-chip">
-            <AppIcon name="file-text" :size="14" />
-            <span class="attach-name">{{ pendingAttachment.name }}</span>
-            <span class="attach-meta">{{ pendingAttachment.chars }} 字</span>
-            <button
-              class="attach-del"
-              type="button"
-              title="移除附件"
-              aria-label="移除附件"
-              @click="store.clearAttachment()"
-            >
-              <AppIcon name="x" :size="13" />
-            </button>
-          </span>
-          <span v-if="attachmentError" class="attach-chip error">
-            <AppIcon name="info" :size="14" />
-            {{ attachmentError }}
-            <button
-              class="attach-del"
-              type="button"
-              title="清除提示"
-              aria-label="清除附件错误提示"
-              @click="clearAttachmentError"
-            >
-              <AppIcon name="x" :size="13" />
-            </button>
-          </span>
-        </template>
+        <span v-if="attachmentUploading" class="attach-chip pending">
+          <AppIcon name="loader" :size="14" />
+          正在上传 {{ attachmentUploading }} 个附件…
+        </span>
+        <span v-if="attachmentError" class="attach-chip error">
+          <AppIcon name="info" :size="14" />
+          {{ attachmentError }}
+          <button
+            class="attach-del"
+            type="button"
+            title="清除提示"
+            aria-label="清除附件错误提示"
+            @click="store.clearAttachmentError()"
+          >
+            <AppIcon name="x" :size="13" />
+          </button>
+        </span>
       </div>
 
       <textarea
@@ -155,6 +184,7 @@ async function onFileChange(event) {
       <div class="composer-foot">
         <div class="pills">
           <button
+            v-if="capabilities.thinking_enabled"
             class="pill"
             type="button"
             :class="{ on: deepThink }"
@@ -176,60 +206,71 @@ async function onFileChange(event) {
             <AppIcon name="search" :size="14" />
             联网搜索
           </button>
+        </div>
+
+        <div class="composer-actions">
           <button
-            class="pill"
+            class="tool-btn"
             type="button"
-            :disabled="attachmentBusy || disabled"
-            title="上传 PDF、Word 或文本文件"
+            aria-label="上传附件"
+            :disabled="attachmentBusy || disabled || attachmentAtLimit"
+            :title="
+              attachmentAtLimit
+                ? `一条消息最多带 ${attachmentLimit} 个附件`
+                : capabilities.image_input
+                  ? '上传图片、PDF、Word 或文本文件'
+                  : '上传 PDF、Word 或文本文件'
+            "
             @click="fileRef.click()"
           >
-            <AppIcon name="upload-cloud" :size="14" />
-            附件
+            <AppIcon name="upload-cloud" :size="17" />
           </button>
           <button
             v-if="asrSupported"
-            class="pill"
+            class="tool-btn"
             type="button"
             :class="{ on: listening }"
+            :aria-pressed="listening"
             :disabled="disabled"
+            :aria-label="listening ? '停止语音输入' : '语音输入'"
             :title="listening ? '点击停止语音输入' : '用麦克风口述问题'"
             @click="toggleVoice"
           >
-            <AppIcon :name="listening ? 'loader' : 'mic'" :size="14" />
-            {{ listening ? '聆听中…' : '语音输入' }}
+            <AppIcon :name="listening ? 'loader' : 'mic'" :size="17" />
           </button>
           <input
             ref="fileRef"
             class="file-input"
             type="file"
-            accept=".pdf,.docx,.txt,.md,.csv,.json"
+            multiple
+            :accept="fileAccept"
             @change="onFileChange"
           />
-        </div>
 
-        <button
-          v-if="isStreaming && streamingHere"
-          class="send-btn stop-btn"
-          type="button"
-          title="停止生成"
-          aria-label="停止生成"
-          @click="store.stopStreaming()"
-        >
-          <AppIcon name="stop" :size="18" />
-        </button>
-        <button
-          v-else
-          class="send-btn"
-          type="button"
-          aria-label="发送"
-          :disabled="disabled || !input.trim() || attachmentBusy"
-          :title="
-            attachmentBusy ? '附件读取中' : isStreaming ? '另一会话正在生成' : disabled ? '请稍候' : '发送'
-          "
-          @click="handleSend"
-        >
-          <AppIcon name="send" :size="18" />
-        </button>
+          <button
+            v-if="isStreaming && streamingHere"
+            class="send-btn stop-btn"
+            type="button"
+            title="停止生成"
+            aria-label="停止生成"
+            @click="store.stopStreaming()"
+          >
+            <AppIcon name="stop" :size="18" />
+          </button>
+          <button
+            v-else
+            class="send-btn"
+            type="button"
+            aria-label="发送"
+            :disabled="disabled || !input.trim() || attachmentBusy"
+            :title="
+              attachmentBusy ? '附件读取中' : isStreaming ? '另一会话正在生成' : disabled ? '请稍候' : '发送'
+            "
+            @click="handleSend"
+          >
+            <AppIcon name="send" :size="18" />
+          </button>
+        </div>
       </div>
     </div>
     <!-- 语音错误单独成行：输入提示在窄屏会隐藏，而手机正是语音输入的主要场景。 -->
@@ -245,14 +286,17 @@ async function onFileChange(event) {
   padding: var(--space-2) max(var(--space-4), calc((100% - var(--chat-column)) / 2)) var(--space-3);
 }
 
+/* 对话输入框在白色工作区里靠浅描边 + 柔影识别；深一档的 `--color-border-input`
+   留给知识库搜索这类小表单控件，避免一条深灰线把整块对话打散。 */
 .composer {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 10px 10px 8px 14px;
-  border: 1px solid var(--color-border-input);
+  padding: 12px 12px 10px 16px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
   background: var(--color-surface);
+  box-shadow: var(--shadow-composer);
   transition:
     border-color var(--transition-fast),
     box-shadow var(--transition-fast);
@@ -280,12 +324,60 @@ async function onFileChange(event) {
   flex-wrap: wrap;
 }
 
+/* 附件 / 语音 / 发送收在右侧：提问开关留在左侧，输入区一眼能分清
+   「这次怎么问」与「把话发出去」。 */
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.tool-btn:hover:not(:disabled) {
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
+}
+
+.tool-btn.on {
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
+}
+
+.tool-btn.on :deep(svg) {
+  animation: spin var(--duration-spin) linear infinite;
+}
+
+.tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* 附件：本地文件选择框只作为触发点，界面用上面的胶囊呈现 */
 .file-input {
   display: none;
 }
 
 .attach-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   padding: 0 2px 2px;
 }
 
@@ -295,6 +387,7 @@ async function onFileChange(event) {
   gap: 6px;
   max-width: 100%;
   padding: 4px 8px;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
@@ -304,6 +397,18 @@ async function onFileChange(event) {
 .attach-chip.error {
   background: var(--color-error-bg);
   color: var(--color-error-text);
+}
+
+.attach-chip.pending :deep(svg) {
+  animation: spin var(--duration-spin) linear infinite;
+}
+
+.attach-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  flex-shrink: 0;
 }
 
 .attach-name {
@@ -319,6 +424,7 @@ async function onFileChange(event) {
 }
 
 .attach-del {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -332,6 +438,15 @@ async function onFileChange(event) {
   flex-shrink: 0;
 }
 
+/* 视觉保持 18px，命中区扩到 34px（对齐 ChatView .row-del 的做法）；
+   祖先链上没有 overflow:hidden，不会被裁剪。 */
+.attach-del::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: var(--radius-sm);
+}
+
 .attach-del:hover {
   background: var(--color-error-bg);
   color: var(--color-error);
@@ -341,10 +456,10 @@ async function onFileChange(event) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 10px;
-  border: 1px solid var(--color-border);
+  padding: 4px 11px;
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
-  background: transparent;
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   cursor: pointer;
@@ -355,11 +470,11 @@ async function onFileChange(event) {
 }
 
 .pill:hover:not(:disabled) {
-  background: var(--color-surface-hover);
+  background: var(--color-inset);
 }
 
 .pill.on {
-  border-color: var(--color-primary-text);
+  border-color: color-mix(in srgb, var(--color-primary) 18%, transparent);
   background: var(--color-primary-light);
   color: var(--color-primary-text);
 }
@@ -391,7 +506,7 @@ async function onFileChange(event) {
   color: var(--color-text);
   font-size: var(--text-base);
   font-family: inherit;
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   resize: none;
   overflow-y: hidden;
   min-height: 26px;
@@ -410,8 +525,8 @@ async function onFileChange(event) {
 }
 
 .send-btn {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-full);
   border: none;
   background: var(--color-primary-strong);

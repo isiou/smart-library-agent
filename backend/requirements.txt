@@ -19,13 +19,14 @@
 # ============================================================
 
 # ---- Web framework / API ----
-fastapi>=0.136.1
+fastapi>=0.162.0
 starlette>=1.3.1                  # security floor for form/query parsing advisories
-uvicorn>=0.47.0
+uvicorn>=0.54.0
 python-multipart>=0.0.30        # OAuth2PasswordRequestForm + File/Form uploads
+anyio>=4.16                       # chat.py 的 anyio.CancelScope(shield=True) 断连收口直接依赖；此前靠 starlette/httpx 传递提供
 
 # ---- Validation / config ----
-pydantic>=2.13.4
+pydantic>=2.14.3
 python-dotenv>=1.2.2            # optional .env loading in app/config.py
 
 # ---- Auth ----
@@ -33,37 +34,35 @@ PyJWT>=2.13.0
 bcrypt>=5.0.0
 
 # ---- Database (SQLite only) ----
-SQLAlchemy>=2.0.49
+SQLAlchemy>=2.1.8
 aiosqlite>=0.22.1
-greenlet>=3.5.0                 # required by SQLAlchemy asyncio
+greenlet>=3.5.6                 # required by SQLAlchemy asyncio
 
 # ---- HTTP client (all outbound calls are async) ----
 httpx>=0.28.1
 certifi>=2026.10.19               # security floor: updated TLS trust store
 
 # ---- Document processing ----
-beautifulsoup4>=4.14.3
-lxml>=6.1.0                     # BeautifulSoup(..., "lxml")
-pypdf>=6.21.2
-aiofiles>=25.1.0
+beautifulsoup4>=4.15.0
+lxml>=6.1.3                     # BeautifulSoup(..., "lxml")
+pypdf>=6.21.4
 
 # ---- Vector store ----
 chromadb>=1.5.9
 
 # ---- LLM orchestration ----
-langchain>=1.3.9,<1.4            # create_agent
-langchain-core>=1.6.6           # resolved+verified with langchain-deepseek 1.1.1
-langchain-text-splitters>=1.1.2
-langgraph>=1.2.0                # langgraph.store.base for long-term memory
-langgraph-checkpoint-sqlite>=3.1.1
+langchain>=1.4.9,<1.5            # create_agent
+langchain-core>=1.7.5,<1.8       # required by langchain 1.4 / langchain-openai 1.7
+langchain-text-splitters>=1.1.3
+langgraph>=1.2.20,<1.3          # langgraph.store.base for long-term memory
+langgraph-checkpoint-sqlite>=3.1.3
 
 # ---- Chat providers ----
 #
 # DeepSeek is the default chat + document-refinement provider.
-# langchain-deepseek handles DeepSeek-specific semantics that a raw OpenAI
-# client does not — notably round-tripping `reasoning_content` on tool-calling
-# turns, which DeepSeek requires or it returns HTTP 400.
-langchain-deepseek>=1.1.1
+# 对话走 OpenAI 兼容的 Responses API（图片、思考、语义化流式与工具调用）；
+# `app/services/deepseek_responses.py` 补上 DeepSeek 原始 reasoning_text 的流式映射。
+langchain-openai>=1.7.4,<1.8
 #
 # Ollama stays as a selectable provider (LLM_PROVIDER=ollama) and is the
 # embedding backend.
@@ -73,21 +72,21 @@ langchain-ollama>=1.1.0
 # 读 `NO_PROXY` 的对象（见 `app/__init__.py`）。
 ollama>=0.6.2
 #
-# Used by app/services/document_service.py for the DeepSeek refine/parse path,
-# and pulled in transitively by langchain-deepseek. Installing langchain-deepseek
-# upgrades this from 2.x to 3.x; `client.chat.completions.create(...)` is
-# unchanged in v3 (verified), which is all document_service.py uses.
-openai>=3.24.0
+# Used by app/services/document_service.py for the DeepSeek refine/parse path
+# and by langchain-openai. `client.chat.completions.create(...)` is the only
+# surface document_service.py uses.
+openai>=3.46.0
 
 # ---- Local embedding / reranking ----
 #
 # sentence-transformers pulls torch + transformers transitively; they are
 # deliberately NOT pinned here. If your platform resolves an incompatible
 # torch build, pin torch/transformers for your CPU/CUDA target.
-sentence-transformers>=5.5.0
+sentence-transformers>=5.6.0
 
 # ---- 图书馆开放数据导入工具 ----
 #
-# 只有 scripts/import_lib_data.py 需要：馆方提供的开放数据是 .xlsx，
-# 而纯标准库读不了 xlsx。属于运维/导入依赖，运行时的 Web 服务不用它。
+# 馆方提供的开放数据是 .xlsx，而纯标准库读不了 xlsx。app/services 的开放数据/
+# 空间导入路径（space_service / lib_data_service / lib_book_service）与 scripts
+# 共用；运行时的 Web 服务会用到（管理端导入/重建触发同一条路径）。
 openpyxl>=3.1.5

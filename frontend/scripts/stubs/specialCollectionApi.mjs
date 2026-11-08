@@ -76,6 +76,24 @@ export async function getEntitySuggestions() {
   return []
 }
 
+export async function listEntityAliases() {
+  return []
+}
+
+export async function createEntityAlias(body = {}) {
+  return {
+    id: 1,
+    alias: body.alias || '别名',
+    canonical: body.canonical || '规范名',
+    kind: null,
+    note: null,
+  }
+}
+
+export async function deleteEntityAlias() {
+  return { deleted: true }
+}
+
 export async function deleteItem() {
   return null
 }

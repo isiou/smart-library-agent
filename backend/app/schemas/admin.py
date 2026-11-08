@@ -33,6 +33,21 @@ def _validate_role(v: str | None) -> str | None:
     return v
 
 
+# 概览统计
+class AdminStatsOut(BaseModel):
+    """管理端概览的六个计数。
+
+    字段名与 `GET /api/v1/admin/stats` 现有返回键逐字一致，纯声明，不改响应内容。
+    """
+
+    total_books: int
+    total_regulations: int
+    total_knowledge: int
+    total_sessions: int
+    total_users: int
+    active_borrowing: int
+
+
 # 书目管理
 class _BookIdentifierFields(BaseModel):
     """索书号与书目记录号，创建与更新共用这一段。

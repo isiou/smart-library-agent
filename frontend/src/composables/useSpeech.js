@@ -19,9 +19,28 @@ function getSpeechRecognition() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null
 }
 
+/**
+ * Web Speech API 只在安全上下文可用：HTTPS 或 localhost / 127.0.0.1。
+ * 局域网 HTTP 下 Chrome 可能暴露构造器，但 start() 会被拒绝；
+ * 与其留一个点了没反应的麦克风，不如由能力检测隐藏入口。
+ */
+function isSecureSpeechContext() {
+  if (typeof window === 'undefined') return false
+  if (window.isSecureContext) return true
+  const host = window.location?.hostname || ''
+  return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(host)
+}
+
+const ASR_ERROR_MESSAGES = {
+  'not-allowed': '麦克风权限被拒绝，请在浏览器地址栏允许麦克风后重试',
+  'service-not-allowed': '浏览器语音服务不可用，请使用 HTTPS 或 localhost，并检查网络',
+  'audio-capture': '没有检测到麦克风，请检查设备',
+  network: '语音识别服务连接失败，请检查网络后重试',
+}
+
 /** 语音输入与播报：能力检测 + 识别回调 + 卸载时释放，全部在客户端完成。 */
 export function useSpeech() {
-  const asrSupported = computed(() => !!getSpeechRecognition())
+  const asrSupported = computed(() => isSecureSpeechContext() && !!getSpeechRecognition())
   const ttsSupported = computed(() => typeof window !== 'undefined' && 'speechSynthesis' in window)
 
   const listening = ref(false)
@@ -29,12 +48,15 @@ export function useSpeech() {
   const error = ref('')
 
   let recognition = null
+  let gotResult = false
+  let stoppedByUser = false
   // Chrome 下 `SpeechSynthesisUtterance` 若没有外部引用，可能在播报结束前被回收，
   // `onend` 不再触发，`speaking` 会永远停在 true。
   let currentUtterance = null
 
   /**
-   * 开始听写，最终转写文本交给 `onResult`。
+   * 开始听写，转写文本交给 `onResult`。`interimResults` 打开：
+   * 识别过程中就回调，调用方可以实时回填输入框，而不是等到整段结束才有反应。
    * 不支持时返回 false，调用方据此隐藏或禁用入口。
    */
   function startListening(onResult, lang = 'zh-CN') {
@@ -44,6 +66,8 @@ export function useSpeech() {
       return false
     }
     error.value = ''
+    gotResult = false
+    stoppedByUser = false
     stopSpeaking()
     // 上一次识别若还在跑，先摘掉回调再中止；否则它的 `onend` 会把新一次识别的
     // `listening` 置回 false。
@@ -67,24 +91,38 @@ export function useSpeech() {
 
     recognition.lang = lang
     recognition.continuous = false
-    recognition.interimResults = false
+    recognition.interimResults = true
+    recognition.maxAlternatives = 1
 
     recognition.onresult = (event) => {
-      const transcript = Array.from(event.results)
-        .map((r) => r[0]?.transcript || '')
-        .join('')
-        .trim()
-      if (transcript) onResult(transcript)
+      let transcript = ''
+      let isFinal = false
+      // `SpeechRecognitionResultList` 是类数组而不是数组：部分浏览器不实现
+      // `Symbol.iterator`，用 `for...of` 会直接抛错，必须按下标遍历。
+      for (let i = 0; i < event.results.length; i += 1) {
+        const result = event.results[i]
+        const alternative = result?.[0]
+        if (!alternative) continue
+        transcript += alternative.transcript || ''
+        if (result.isFinal) isFinal = true
+      }
+      transcript = transcript.trim()
+      if (!transcript) return
+      gotResult = true
+      onResult(transcript, isFinal)
     }
     recognition.onerror = (event) => {
       // "no-speech" 与 "aborted" 是用户的正常操作结果，不是故障。
       if (!['no-speech', 'aborted'].includes(event.error)) {
-        error.value = `语音识别失败：${event.error}`
+        error.value = ASR_ERROR_MESSAGES[event.error] || `语音识别失败：${event.error}`
       }
       listening.value = false
     }
     recognition.onend = () => {
       listening.value = false
+      if (!gotResult && !error.value && !stoppedByUser) {
+        error.value = '没有识别到语音，请靠近麦克风再试一次'
+      }
     }
 
     try {
@@ -99,6 +137,7 @@ export function useSpeech() {
   }
 
   function stopListening() {
+    stoppedByUser = true
     if (recognition) {
       try {
         recognition.stop()

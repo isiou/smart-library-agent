@@ -24,8 +24,6 @@ from app.database.models import (
 )
 
 
-# 判断「借阅偏好是否集中」的阈值：单一类目占比超过此值即视为有明显倾向。
-FOCUS_SHARE = 0.25
 # 后段相对前段某类目占比变化超过此值，视为兴趣漂移。
 DRIFT_DELTA = 0.12
 # 覆盖率低于此值时画像不足以支撑结论，要如实说明。
@@ -387,23 +385,8 @@ async def build_reader_facts(session: AsyncSession, user: User) -> dict:
     }
 
 
-def summarise_focus(category_mix: list[dict]) -> dict:
-    """哪些类目占主导，以及兴趣是否集中。"""
-    if not category_mix:
-        return {"concentrated": False}
-    top = category_mix[0]
-    return {
-        "concentrated": top["share"] >= FOCUS_SHARE,
-        "top_category": top["category"],
-        "top_share": top["share"],
-        "distinct_categories": len(category_mix),
-    }
-
-
 __all__ = [
     "DRIFT_DELTA",
-    "FOCUS_SHARE",
     "MIN_BORROWINGS_FOR_PROFILE",
     "build_reader_facts",
-    "summarise_focus",
 ]

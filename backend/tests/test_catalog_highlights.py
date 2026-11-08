@@ -134,6 +134,11 @@ class TestHighlightParsers:
 class TestHighlightSyncAndAPI:
     def test_sync_and_public_api(self, client, monkeypatch, wait_for_task):
         import app.services.catalog_highlight_service as service
+        from app.routers import admin as admin_router
+
+        # conftest 强制 ONLINE_DATA_MODE=off；本用例验证 on 模式下的同步行为，
+        # 按仓库先例改路由模块的 ONLINE_DATA_ENABLED（同 test_official_content.py）
+        monkeypatch.setattr(admin_router, "ONLINE_DATA_ENABLED", True)
 
         async def fake_fetch(url: str) -> str:
             if url.endswith("/wjwyxs/list.htm"):
@@ -189,6 +194,22 @@ class TestHighlightSyncAndAPI:
     def test_refresh_requires_admin(self, client):
         response = client.post("/api/v1/admin/catalog/highlights/refresh")
         assert response.status_code in {401, 403}
+
+    def test_refresh_off_mode_returns_503_with_fixed_copy(self, client, admin):
+        """
+        AGENTS §2 在线数据总开关：off 模式下手动刷新必须拒绝，不能静默联网
+        """
+        # conftest 强制 ONLINE_DATA_MODE=off，这里直接测的就是 off 路径。
+        # 任务注册表是进程级的，早前用例可能已经登记过刷新任务；
+        # 断言只针对本次请求新增的任务。
+        before = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
+        response = client.post("/api/v1/admin/catalog/highlights/refresh", headers=admin)
+        assert response.status_code == 503, response.text
+        assert response.json()["detail"] == (
+            "在线数据模式已关闭，无法刷新热门榜与书单；可在配置中将 ONLINE_DATA_MODE 设为 on 后重试"
+        )
+        after = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
+        assert not (after - before), "off 模式的手动刷新不应受理任何后台任务"
 
 
 class TestPopularBooksTool:

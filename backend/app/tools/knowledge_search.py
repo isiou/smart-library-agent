@@ -19,7 +19,6 @@ from app.services.rag_service import (
 )
 from app.tools.arguments import clean_text
 from app.utils.context import get_sources_collector
-from app.utils.executors import run_rag
 
 
 logger = logging.getLogger(__name__)
@@ -45,7 +44,7 @@ async def search_knowledge_base(query: str, scope: str = "all") -> str:
     使用条件：读者询问借阅规则、开放时间、办事流程、服务指南或常见问题时调用。特藏与地方文献改用 `search_special_collections`；活动改用 `list_activities`；官网资讯改用 `search_latest_news`。
     参数与可选：`query` 为完整的自然语言问题；`scope` 可取 `all`、`regulations` 或 `knowledge`，默认 `all`，表示规章与知识库联合检索。除非读者明确只要某一类信息，否则使用 `all` 检索一次。
     返回值：返回按相关度排序的资料正文，每条带 `[参考 N]` 编号；没有结果时明确说明。
-    失败与边界：检索服务不可用时如实说明，不编造条文；不要为覆盖两类资料而重复调用同一问题。
+    失败与边界：仅登录读者可用，游客调用会返回登录引导（不要对游客重复调用本工具）；检索服务不可用时如实说明，不编造条文；不要为覆盖两类资料而重复调用同一问题。
     """
     query = clean_text(query, max_chars=300)
     if not query:
@@ -55,9 +54,18 @@ async def search_knowledge_base(query: str, scope: str = "all") -> str:
     if collections is None:
         return "scope 参数无效：应为 `all`、`regulations` 或 `knowledge` 之一。"
 
-    # RAGService 是同步的（ChromaDB 与 sentence-transformers），必须下放线程。
+    # 游客口径（用户裁定，2026-11）：知识库**可以在对话中检索引用**，但正文
+    # 直接查看需登录——`GET /knowledge/{id}` 对未登录返回 401，前端把 401 区分为
+    # 「该功能需要登录」（`handleUnauthorized` 按本地是否持有过 token 选择文案）。
+    # 因此工具层对游客不设门：检索走同一入口，引用来源照常出现在回答里；
+    # 规章详情本就公开可读，更不在此限。
+    # （判据备忘：脚本/测试直接调用时 `utils/context.py` 约定 `role is None`，
+    # 历史上这里曾用 `role == "guest"` 拦截过整段检索，已按上述口径移除。）
+
+    # retrieve_multi 是 async：嵌入与 Chroma 查询在 RAG 线程池执行，重排在独立的
+    # 单线程重排池执行（见 app/utils/executors.py），这里直接 await 即可。
     try:
-        result = await run_rag(RAGService.retrieve_multi, query, collections)
+        result = await RAGService.retrieve_multi(query, collections)
     except Exception:
         # 一次 Ollama 502 不应该让整轮对话变成错误；交给模型说明检索暂不可用。
         logger.exception("knowledge retrieval failed")

@@ -712,32 +712,17 @@ async def load_group_items(
 
 async def sync_loop(session_factory) -> None:
     """启动时立即同步一次，之后按落库配置的间隔刷新。"""
-    from app.services.sync_admin_service import (
-        DISABLED_POLL_SECONDS,
-        execute_recorded,
-        get_loop_setting,
-    )
+    from app.services.sync_admin_service import configurable_sync_loop
 
-    while True:
-        setting = await get_loop_setting(session_factory, "catalog_highlights")
-        try:
-            if setting["enabled"]:
+    async def _work(_setting: dict) -> tuple[str, dict]:
+        async with session_factory() as session:
+            results = await sync_all(session)
+        summary = {
+            "groups": len(results),
+            "ok": sum(1 for item in results if item.status == "success"),
+            "failed": sum(1 for item in results if item.status != "success"),
+            "items": sum(item.item_count for item in results),
+        }
+        return ("success" if summary["failed"] == 0 else "partial"), summary
 
-                async def _work():
-                    async with session_factory() as session:
-                        results = await sync_all(session)
-                    summary = {
-                        "groups": len(results),
-                        "ok": sum(1 for item in results if item.status == "success"),
-                        "failed": sum(1 for item in results if item.status != "success"),
-                        "items": sum(item.item_count for item in results),
-                    }
-                    return ("success" if summary["failed"] == 0 else "partial"), summary
-
-                await execute_recorded(session_factory, "catalog_highlights", "scheduled", _work)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Scheduled catalog highlights sync failed")
-        seconds = setting["interval_hours"] * 3600 if setting["enabled"] else DISABLED_POLL_SECONDS
-        await asyncio.sleep(max(seconds, DISABLED_POLL_SECONDS))
+    await configurable_sync_loop(session_factory, "catalog_highlights", _work, log=logger)

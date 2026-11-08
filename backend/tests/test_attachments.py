@@ -1,11 +1,11 @@
 """
-对话附件的抽取与暂存，覆盖不支持格式的显式报错与上下文注入
+对话附件的抽取、图片识别、归属隔离与多附件消息契约
 """
 
 from __future__ import annotations
 
 import io
-import pathlib
+import time
 import zipfile
 
 import pytest
@@ -20,6 +20,9 @@ def _docx_bytes(*paragraphs: str) -> bytes:
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("word/document.xml", xml)
     return buffer.getvalue()
+
+
+_PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png-body"
 
 
 class TestExtractText:
@@ -60,95 +63,297 @@ class TestExtractText:
         assert len(text) == svc.MAX_ATTACHMENT_CHARS
 
 
-class TestStore:
+class TestPrepare:
+    def test_text_file_gets_mime_and_kind(self):
+        prepared = svc.prepare("笔记.md", "正文".encode())
+        assert prepared["kind"] == "text"
+        assert prepared["mime"] == "text/markdown"
+        assert prepared["chars"] == 2
+        assert prepared["text"] == "正文"
+
+    def test_pdf_is_a_document(self, monkeypatch):
+        monkeypatch.setattr(svc, "extract_text", lambda name, data: "PDF 正文")
+        prepared = svc.prepare("论文.pdf", b"%PDF-1.4 fake")
+        assert prepared["kind"] == "document"
+        assert prepared["mime"] == "application/pdf"
+        assert prepared["text"] == "PDF 正文"
+
+    def test_png_is_kept_as_image_with_no_text(self):
+        prepared = svc.prepare("图.png", _PNG)
+        assert prepared["kind"] == "image"
+        assert prepared["mime"] == "image/png"
+        assert prepared["text"] is None
+        assert prepared["chars"] == 0
+
+    def test_fake_png_is_rejected(self):
+        with pytest.raises(ValueError, match="图片格式无法识别"):
+            svc.prepare("图.png", b"<html>not an image</html>")
+
+    @pytest.mark.parametrize(
+        ("name", "head", "mime"),
+        [
+            ("a.jpg", b"\xff\xd8\xff\xe0", "image/jpeg"),
+            ("a.gif", b"GIF89a", "image/gif"),
+            ("a.webp", b"RIFF\x00\x00\x00\x00WEBP", "image/webp"),
+        ],
+    )
+    def test_image_signature_wins_over_suffix(self, name, head, mime):
+        assert svc.prepare(name, head + b"body")["mime"] == mime
+
+
+class TestGuestStore:
     def setup_method(self):
         svc.clear()
 
-    def test_round_trip(self):
-        saved = svc.put("论文.pdf", "正文内容", owner="user:1")
-        assert saved["chars"] == 4
-        assert saved["name"] == "论文.pdf"
-        assert svc.get(saved["id"], owner="user:1") == {"name": "论文.pdf", "text": "正文内容"}
+    async def test_round_trip_with_owner_check(self):
+        prepared = svc.prepare("笔记.txt", "正文内容".encode())
+        saved = await svc.save_upload(
+            None,
+            prepared=prepared,
+            data="正文内容".encode(),
+            owner="guest:guest-abcd1234",
+            user_id=None,
+        )
+        records = await svc.load_for_send(None, [saved["id"]], owner="guest:guest-abcd1234", user_id=None)
+        assert records[0]["text"] == "正文内容"
+        assert await svc.load_for_send(None, [saved["id"]], owner="guest:guest-other123", user_id=None) == []
 
-    def test_preview_is_bounded(self):
-        assert len(svc.put("长.txt", "字" * 5000, owner="user:1")["preview"]) == 200
-
-    def test_unknown_id_returns_none(self):
-        assert svc.get("不存在的-id", owner="user:1") is None
-        assert svc.get(None, owner="user:1") is None
-
-    def test_name_is_stripped_of_paths(self):
+    async def test_guest_quota_evicts_oldest_of_same_owner(self):
         """
-        名字来自客户端，不能让它带着路径回显到界面上
+        游客暂存全局共享：单 owner 超出配额时挤掉自己最早的附件，
+        不能动其他用户待发的附件
         """
-        assert svc.put("/etc/passwd", "x", owner="user:1")["name"] == "passwd"
+        prepared = svc.prepare("a.txt", b"x")
+        first = await svc.save_upload(
+            None, prepared=prepared, data=b"x", owner="guest:guest-aaaaaaaa", user_id=None
+        )
+        for _ in range(svc.MAX_ATTACHMENTS_PER_OWNER):
+            await svc.save_upload(
+                None, prepared=prepared, data=b"x", owner="guest:guest-aaaaaaaa", user_id=None
+            )
+        other = await svc.save_upload(
+            None, prepared=prepared, data=b"x", owner="guest:guest-bbbbbbbb", user_id=None
+        )
 
-    def test_store_is_bounded(self):
-        for i in range(svc.MAX_ATTACHMENTS + 5):
-            svc.put(f"f{i}.txt", "x", owner="user:1")
-        assert len(svc._STORE) <= svc.MAX_ATTACHMENTS
+        assert await svc.load_for_send(None, [first["id"]], owner="guest:guest-aaaaaaaa", user_id=None) == []
+        assert await svc.load_for_send(None, [other["id"]], owner="guest:guest-bbbbbbbb", user_id=None)
 
-    def test_clear_empties_the_store(self):
-        svc.put("a.txt", "x", owner="user:1")
-        svc.clear()
-        assert svc._STORE == {}
+    async def test_guest_byte_cap_evicts_old_entries(self, monkeypatch):
+        """游客附件保留原始字节，只按条数限制会让匿名上传占满内存。"""
+        monkeypatch.setattr(svc, "MAX_GUEST_BYTES", 10)
+        prepared = svc.prepare("a.txt", b"123456")
+        first = await svc.save_upload(
+            None, prepared=prepared, data=b"123456", owner="guest:guest-aaaaaaaa", user_id=None
+        )
+        second = await svc.save_upload(
+            None, prepared=prepared, data=b"123456", owner="guest:guest-bbbbbbbb", user_id=None
+        )
+        assert svc._guest_bytes() <= 10
+        assert await svc.load_for_send(None, [first["id"]], owner="guest:guest-aaaaaaaa", user_id=None) == []
+        assert await svc.load_for_send(None, [second["id"]], owner="guest:guest-bbbbbbbb", user_id=None)
 
-    def test_owner_mismatch_returns_none(self):
-        """
-        换号后不能读到上一位用户的附件
-        """
-        saved = svc.put("私有.txt", "机密", owner="user:1")
-        assert svc.get(saved["id"], owner="user:2") is None
-        assert svc.get(saved["id"], owner="guest:guest-abcd1234") is None
-        assert svc.get(saved["id"], owner="user:1")["text"] == "机密"
+    async def test_global_eviction_skips_fresh_entries(self):
+        now = time.time()
+        svc._GUEST_STORE.clear()
+        prepared = svc.prepare("new.txt", b"x")
+        for i in range(svc.MAX_ATTACHMENTS):
+            svc._GUEST_STORE[f"fresh-{i}"] = {
+                "name": f"f{i}",
+                "text": "x",
+                "owner": f"guest:guest-{i:08d}",
+                "created_at": now,
+            }
+        saved = await svc.save_upload(
+            None, prepared=prepared, data=b"x", owner="guest:guest-99999999", user_id=None
+        )
+        assert await svc.load_for_send(None, [saved["id"]], owner="guest:guest-99999999", user_id=None)
+        assert len(svc._GUEST_STORE) == svc.MAX_ATTACHMENTS
 
 
-class TestAttachmentNameContract:
+class TestPersistentAttachments:
+    def test_upload_download_and_owner_isolation(self, client, student, admin):
+        response = client.post(
+            "/api/v1/chat/attachments",
+            files={"file": ("笔记.txt", b"hello", "text/plain")},
+            headers=student,
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["kind"] == "text"
+        assert body["size"] == 5
+
+        download = client.get(f"/api/v1/chat/attachments/{body['id']}", headers=student)
+        assert download.status_code == 200
+        assert download.content == b"hello"
+
+        # 另一个账号既不能下载，也不能从上传结果里推断 id 是否存在
+        assert client.get(f"/api/v1/chat/attachments/{body['id']}", headers=admin).status_code == 404
+
+    def test_image_upload_requires_vision_model(self, client, student, monkeypatch):
+        from app.routers import chat as chat_router
+
+        monkeypatch.setattr(chat_router, "vision_available", lambda: False)
+        rejected = client.post(
+            "/api/v1/chat/attachments",
+            files={"file": ("图.png", _PNG, "image/png")},
+            headers=student,
+        )
+        assert rejected.status_code == 422
+
+        monkeypatch.setattr(chat_router, "vision_available", lambda: True)
+        accepted = client.post(
+            "/api/v1/chat/attachments",
+            files={"file": ("图.png", _PNG, "image/png")},
+            headers=student,
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["kind"] == "image"
+
+
+class TestMultiAttachmentMessage:
+    def test_two_files_are_bound_and_replayed(self, client, student, monkeypatch):
+        from app.routers import chat as chat_router
+        from app.services import chat_title_service
+
+        captured = {}
+
+        async def fake_run_stream(messages, **kwargs):
+            captured["attachments"] = kwargs.get("attachments")
+            yield {"type": "token", "data": {"text": "已读取。"}}
+            yield {"type": "done", "data": {}}
+
+        async def fake_title(content: str) -> str:
+            return "多附件验证"
+
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
+
+        created = client.post("/api/v1/chat/sessions", json={}, headers=student)
+        session_id = created.json()["id"]
+        try:
+            ids = []
+            for name, payload in (("a.txt", b"aaa"), ("b.txt", b"bbb")):
+                upload = client.post(
+                    "/api/v1/chat/attachments",
+                    files={"file": (name, payload, "text/plain")},
+                    headers=student,
+                )
+                assert upload.status_code == 200, upload.text
+                ids.append(upload.json()["id"])
+
+            response = client.post(
+                "/api/v1/chat/messages",
+                json={
+                    "session_id": session_id,
+                    "content": "两个文件都读一下",
+                    "attachment_ids": ids,
+                },
+                headers=student,
+            )
+            assert response.status_code == 200, response.text
+            assert [item["text"] for item in captured["attachments"]] == ["aaa", "bbb"]
+
+            history = client.get(f"/api/v1/chat/sessions/{session_id}/messages", headers=student)
+            user = next(m for m in history.json() if m["role"] == "user")
+            assert [item["name"] for item in user["attachments"]] == ["a.txt", "b.txt"]
+            # 单附件兼容字段不会把所有名字拼成一条
+            assert user["attachment_name"] is None
+
+            # 已被消费的附件不能再次随消息发出
+            reused = client.post(
+                "/api/v1/chat/messages",
+                json={
+                    "session_id": session_id,
+                    "content": "再读一次",
+                    "attachment_ids": ids,
+                },
+                headers=student,
+            )
+            assert reused.status_code == 422
+        finally:
+            client.delete(f"/api/v1/chat/sessions/{session_id}", headers=student)
+
+
+class TestImageContext:
+    def test_no_image_keeps_plain_string(self):
+        from app.services.agent_service import _build_human_content
+
+        assert _build_human_content("问题", []) == "问题"
+
+    def test_image_becomes_native_content_block(self):
+        from app.services.agent_service import _build_human_content
+
+        blocks = _build_human_content(
+            "这是什么？",
+            [{"name": "图.png", "mime": "image/png", "data": _PNG}],
+        )
+        assert blocks[0] == {"type": "text", "text": "这是什么？"}
+        assert blocks[1] == {"type": "text", "text": "[图片附件：图.png]"}
+        assert blocks[2]["type"] == "image_url"
+        assert blocks[2]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+class TestGuestMessage:
+    def test_guest_attachments_are_consumed_by_the_message(self, client, monkeypatch):
+        from app.routers import chat as chat_router
+
+        captured = {}
+
+        async def fake_run_stream(messages, **kwargs):
+            captured["attachments"] = kwargs.get("attachments")
+            yield {"type": "token", "data": {"text": "收到。"}}
+            yield {"type": "done", "data": {}}
+
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        session_id = "guest-abcdefgh"
+        upload = client.post(
+            "/api/v1/chat/attachments",
+            data={"session_id": session_id},
+            files={"file": ("访客.txt", "访客内容", "text/plain")},
+        )
+        assert upload.status_code == 200, upload.text
+        attachment_id = upload.json()["id"]
+
+        payload = {
+            "session_id": session_id,
+            "content": "读一下",
+            "attachment_ids": [attachment_id],
+        }
+        first = client.post("/api/v1/chat/messages", json=payload)
+        assert first.status_code == 200, first.text
+        assert captured["attachments"][0]["text"] == "访客内容"
+
+        # 游客附件发出后即消费，不能被下一条消息重复使用
+        second = client.post("/api/v1/chat/messages", json=payload)
+        assert second.status_code == 422
+
+
+class TestAttachmentContract:
     """
-    附件名要落库并回放，否则刷新后附件卡片静默消失
+    附件元数据要落库并回放，否则刷新后附件卡片静默消失
     """
 
-    # 回归绊线：这条跨层契约（模型列 → 响应字段）任何一层漏掉都不会抛异常，只会让人觉得“我明明传了”
+    def test_model_declares_multi_attachment_column(self):
+        from app.database.models import ChatAttachment, ChatMessage
 
-    def test_model_declares_the_column(self):
-        from app.database.models import ChatMessage
+        assert "attachments" in ChatMessage.__table__.columns
+        assert ChatAttachment.__tablename__ == "chat_attachments"
 
-        assert "attachment_name" in ChatMessage.__table__.columns
+    def test_response_exposes_both_fields(self):
+        from app.schemas.chat import MessageRequest, MessageResponse
 
-    def test_response_exposes_the_field(self):
-        from app.schemas.chat import MessageResponse
-
+        assert "attachments" in MessageResponse.model_fields
         assert "attachment_name" in MessageResponse.model_fields
+        assert "attachment_ids" in MessageRequest.model_fields
 
     def test_migration_covers_the_column(self):
         """
         列加了但没进 `_run_migrations`，存量数据库会一直缺这一列
         """
+        import pathlib
+
         from app.database import session as session_module
 
         source = pathlib.Path(session_module.__file__).read_text(encoding="utf-8")
         assert "chat_messages ADD COLUMN attachment_name" in source
-
-
-class TestUploadEndpointOwnership:
-    """
-    游客上传必须绑定会话；没有会话的匿名上传直接拒绝
-    """
-
-    def test_guest_upload_without_session_is_rejected(self, client):
-        response = client.post(
-            "/api/v1/chat/attachments",
-            files={"file": ("note.txt", b"hello", "text/plain")},
-        )
-        assert response.status_code == 422
-
-    def test_guest_upload_with_session_is_accepted(self, client):
-        response = client.post(
-            "/api/v1/chat/attachments",
-            data={"session_id": "guest-abcdefgh"},
-            files={"file": ("note.txt", b"hello", "text/plain")},
-        )
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["name"] == "note.txt"
-        assert body["chars"] == 5
+        assert "chat_messages ADD COLUMN attachments" in source

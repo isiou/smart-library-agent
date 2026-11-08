@@ -16,10 +16,13 @@ import * as api from '../api/activities'
 import * as syncApi from '../api/sync'
 import { extractErrorMessage } from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
+import AppSkeleton from '../components/common/AppSkeleton.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import ModalShell from '../components/common/ModalShell.vue'
 import PagerBar from '../components/common/PagerBar.vue'
+import TaskStatus from '../components/common/TaskStatus.vue'
 import ReadingActivitiesPanel from '../components/activities/ReadingActivitiesPanel.vue'
+import { notify } from '../composables/useNotice'
 import { useBackgroundTask } from '../composables/useBackgroundTask'
 import { useAuthStore } from '../stores/auth'
 import { activityStatusLabel, refineStatusLabel, sourceLabel } from '../utils/displayLabels'
@@ -91,11 +94,6 @@ const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
 const error = ref('')
-const notice = ref('')
-
-function dismissNotice() {
-  notice.value = ''
-}
 
 const summaryStats = computed(() => {
   const s = stats.value || {}
@@ -165,6 +163,7 @@ const syncForm = reactive({ account: '', limit: 10 })
 const refining = ref(false)
 const refineTask = useBackgroundTask()
 const importTask = useBackgroundTask()
+const { elapsed: refineTaskElapsed, statusLabel: refineTaskStatusLabel } = refineTask
 
 // 删除确认（`ConfirmDialog` 而不是 `window.confirm`：后者不可样式化，且体验与其余确认框不一致）
 const pendingRemove = ref(null)
@@ -203,12 +202,14 @@ function confidenceLabel(level) {
 }
 
 async function refineOne(item) {
-  const ticket = ++detailSeq
+  // 与详情正文加载用各自的序号：共用 `detailSeq` 时，整理流程一推进序号，
+  // `openDetail` 的 finally 就永远等不到复位，正文区会卡在「正在载入正文…」。
+  const ticket = ++refineSeq
   refining.value = true
   detailError.value = ''
   try {
     const res = await api.refineActivity(item.id)
-    notice.value = res.status === 'done' ? '自动整理完成' : `自动整理未完成：${res.reason || res.status}`
+    notify(res.status === 'done' ? '自动整理完成' : `自动整理未完成：${res.reason || res.status}`)
     // 重新拉取，让详情里显示整理后的字段与原文摘录。
     // 用户可能在整理期间关闭详情或打开了另一条，只在原详情仍打开时回写。
     const fresh = await api.getActivity(item.id)
@@ -227,7 +228,9 @@ async function refinePending() {
   try {
     await refineTask.start(() => api.refineActivities({}), {
       onDone: async (res) => {
-        notice.value = `自动整理：完成 ${res?.done ?? 0} 条，失败 ${res?.failed ?? 0} 条，跳过 ${res?.skipped ?? 0} 条`
+        notify(
+          `自动整理：完成 ${res?.done ?? 0} 条，失败 ${res?.failed ?? 0} 条，跳过 ${res?.skipped ?? 0} 条`,
+        )
         await load()
       },
       onError: (err) => {
@@ -266,6 +269,8 @@ function whenLabel(item) {
   return '进行中'
 }
 
+let loadSeq = 0
+
 async function load() {
   if (!auth.isAuthenticated) return
   const ticket = ++loadSeq
@@ -293,8 +298,6 @@ async function load() {
     if (ticket === loadSeq) loading.value = false
   }
 }
-
-let loadSeq = 0
 
 function changePage(next) {
   page.value = next
@@ -399,10 +402,10 @@ async function save() {
     }
     if (editing.value) {
       await api.updateActivity(editing.value.id, payload)
-      notice.value = '已保存'
+      notify('已保存')
     } else {
       await api.createActivity(payload)
-      notice.value = '已新增活动'
+      notify('已新增活动')
     }
     showEditor.value = false
     await load()
@@ -424,7 +427,7 @@ async function doRemove() {
   removing.value = true
   try {
     await api.deleteActivity(item.id)
-    notice.value = '已删除'
+    notify('已删除')
     detail.value = null
     pendingRemove.value = null
     await load()
@@ -445,7 +448,7 @@ async function publish(item) {
   detailError.value = ''
   try {
     await api.updateActivity(item.id, { status: 'published' })
-    notice.value = '已发布'
+    notify('已发布')
     detail.value = null
     await load()
   } catch (err) {
@@ -512,10 +515,9 @@ async function syncOfficialContent() {
   if (!isAdmin.value || officialSyncing.value) return
   officialSyncing.value = true
   clearError()
-  notice.value = ''
   try {
     await syncApi.triggerSync('official_content')
-    notice.value = '已提交官网内容同步，稍后点击“刷新档案”查看新的阅读活动。'
+    notify('已提交官网内容同步，稍后点击“刷新档案”查看新的阅读活动。')
   } catch (err) {
     error.value = extractErrorMessage(err, '提交官网内容同步失败')
     errorAction.value = syncOfficialContent
@@ -573,7 +575,6 @@ watch(
     items.value = []
     total.value = 0
     stats.value = {}
-    notice.value = ''
     clearError()
     if (!auth.isAuthenticated) {
       // 游客没有排期活动可看，自动落到公开的阅读档案。
@@ -635,14 +636,22 @@ onMounted(() => {
       </div>
     </header>
 
-    <nav class="activity-tabs segmented" role="tablist" aria-label="活动中心视图">
+    <TaskStatus
+      :running="refineTask.running.value"
+      :status-label="refineTaskStatusLabel"
+      :elapsed="refineTaskElapsed"
+    />
+
+    <!-- 视图切换：保留 <nav> 的导航地标语义（用 role="tablist" 覆盖它反而丢掉地标），
+         按钮用 aria-pressed 表达当前视图。tabs 模式需 tabpanel + 方向键，这里不满足，
+         所以不声明 tab 角色。 -->
+    <nav class="activity-tabs segmented" aria-label="活动中心视图">
       <button
         v-for="tab in TABS"
         :key="tab.key"
         type="button"
-        role="tab"
         :class="{ active: activeTab === tab.key }"
-        :aria-selected="activeTab === tab.key"
+        :aria-pressed="activeTab === tab.key"
         @click="switchTab(tab.key)"
       >
         {{ tab.label }}
@@ -653,28 +662,15 @@ onMounted(() => {
       阅读活动档案由官网同步生成；排期活动可在「排期活动」视图手动录入或从公众号同步。
     </p>
 
-    <div
-      v-if="notice"
-      class="notice-banner success notice-dismissable"
-      role="status"
-      title="点击或按 Enter 关闭"
-      tabindex="0"
-      @click="dismissNotice"
-      @keydown.enter="dismissNotice"
-      @keydown.space.prevent="dismissNotice"
-    >
-      <span class="banner-text">
-        <AppIcon name="check-circle" :size="15" />
-        <span>{{ notice }}</span>
-      </span>
-      <AppIcon name="x" :size="13" class="notice-close" />
-    </div>
     <div v-if="error" class="notice-banner error" role="alert">
       <span class="banner-text">
         <AppIcon name="info" :size="15" />
         <span>{{ error }}</span>
       </span>
-      <button class="btn btn-secondary btn-sm" type="button" @click="retryCurrent">重试</button>
+      <span class="banner-actions">
+        <button class="btn btn-secondary btn-sm" type="button" @click="retryCurrent">重试</button>
+        <button class="btn btn-ghost btn-sm" type="button" @click="clearError">关闭</button>
+      </span>
     </div>
 
     <ReadingActivitiesPanel v-if="activeTab === 'reading'" ref="readingPanelRef" />
@@ -725,10 +721,7 @@ onMounted(() => {
         <button class="btn btn-sm" type="button" @click="resetAndLoad">搜索</button>
       </div>
 
-      <div v-if="loading" class="status">
-        <AppIcon name="loader" :size="16" />
-        加载中…
-      </div>
+      <AppSkeleton v-if="loading" :rows="3" variant="list" label="正在加载活动" />
 
       <div v-else-if="!items.length" class="empty">
         <span class="empty-icon">
@@ -798,7 +791,10 @@ onMounted(() => {
           <AppIcon name="info" :size="15" />
           <span>{{ detailError }}</span>
         </span>
-        <button class="btn btn-secondary btn-sm" type="button" @click="openDetail(detail)">重试</button>
+        <span class="banner-actions">
+          <button class="btn btn-secondary btn-sm" type="button" @click="openDetail(detail)">重试</button>
+          <button class="btn btn-ghost btn-sm" type="button" @click="detailError = ''">关闭</button>
+        </span>
       </div>
       <p class="meta-grid">
         <span class="k">类型</span><span>{{ detail.kind }}</span>
@@ -1021,7 +1017,7 @@ onMounted(() => {
           </button>
         </template>
 
-        <p v-if="syncError" class="error">{{ syncError }}</p>
+        <p v-if="syncError" class="error" role="alert">{{ syncError }}</p>
 
         <div v-if="syncResult" class="result">
           <p>
@@ -1100,7 +1096,7 @@ onMounted(() => {
   margin: 0 0 var(--space-1);
   font-size: var(--text-display-md);
   font-weight: var(--weight-regular);
-  line-height: 1.25;
+  line-height: var(--leading-tight);
 }
 
 .head-actions {
@@ -1131,16 +1127,6 @@ onMounted(() => {
   padding: 2px 8px;
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
-}
-
-.status {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-8) 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
 }
 
 .empty {
@@ -1327,7 +1313,7 @@ onMounted(() => {
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
-  line-height: 1.6;
+  line-height: var(--leading-body);
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
@@ -1459,7 +1445,7 @@ onMounted(() => {
   word-break: break-word;
   font-family: inherit;
   font-size: var(--text-sm);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
   background: var(--color-bg-subtle);
   padding: var(--space-3);
   border-radius: var(--radius-md);
@@ -1511,7 +1497,7 @@ onMounted(() => {
   border-radius: var(--radius-md);
   background: var(--color-warning-bg);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .warn-box svg {
@@ -1574,12 +1560,10 @@ onMounted(() => {
     display: none;
   }
 }
-.notice-dismissable {
-  cursor: pointer;
-}
-
-.notice-dismissable:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
 }
 </style>

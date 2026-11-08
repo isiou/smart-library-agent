@@ -12,11 +12,18 @@ import { useRoute, useRouter } from 'vue-router'
 
 import * as api from '../api/specialCollection'
 import AppIcon from '../components/common/AppIcon.vue'
+import { getToken } from '../utils/session'
 import { evidenceOf } from '../utils/tripleEvidence.js'
 import { safeExternalUrl } from '../utils/url'
 
 const route = useRoute()
 const router = useRouter()
+
+// 游客登录入口只读「有没有会话」。本页的 SSR 渲染守卫用例（verify_components_render）
+// 只装路由、不装 Pinia，这里取 auth store 会让整页渲染失败；utils/session.js 是
+// 会话存储的唯一入口，判定与 auth store 的 isAuthenticated 同源（!!token）。
+// 登录走 /chat?login=1 并按 redirect 回跳，回本页时组件重新挂载、重新读取。
+const hasSession = Boolean(getToken())
 
 const profile = ref(null)
 const loading = ref(false)
@@ -124,6 +131,11 @@ function backToLibrary() {
   router.push({ name: 'chat' })
 }
 
+/** 游客的登录入口：沿用 `/chat?login=1` 拉起登录框的既有路径，登录成功按 redirect 回本页。 */
+function goLogin() {
+  router.push({ name: 'chat', query: { login: '1', redirect: route.fullPath } })
+}
+
 /** 回到展厅里看这条档案的著录信息与关系依据。 */
 function openItem() {
   const id = profile.value?.item_id || Number(route.params.id)
@@ -145,11 +157,14 @@ function openGraph(name, mode = 'subject') {
       <div class="sch-top-actions">
         <button class="sch-top-link" type="button" @click="openItem">在展厅中查看</button>
         <button class="sch-top-link" type="button" @click="backToLibrary">返回图书馆</button>
+        <!-- 独立展厅没有应用顶栏，游客的登录入口放在页头行；沿用本页页头链接样式，不用蓝色 CTA。 -->
+        <button v-if="!hasSession" class="sch-top-link" type="button" @click="goLogin">登录</button>
       </div>
     </header>
 
     <p v-if="error" class="sch-error" role="alert">
       {{ error }}
+      <button class="sch-error-link" type="button" @click="load(route.params.id)">重试</button>
       <button class="sch-error-link" type="button" @click="openItem">在特藏展厅中查看该条目</button>
     </p>
     <p v-else-if="loading" class="sch-loading">正在载入学人档案…</p>
@@ -352,24 +367,24 @@ function openGraph(name, mode = 'subject') {
 .scholar-page {
   /* dh 色板正典在 style.css（亮暗两套），本页直接使用。 */
   min-height: 100vh;
-  padding: 24px 36px 48px;
+  padding: var(--space-6) var(--space-9) var(--space-12);
   color: var(--dh-ink);
-  background: radial-gradient(circle at 12% 0%, rgb(164 123 69 / 10%), transparent 34%), var(--dh-paper);
+  background: radial-gradient(circle at 12% 0%, var(--dh-gold-veil), transparent 34%), var(--dh-paper);
 }
 
 .sch-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   max-width: 1160px;
-  margin: 0 auto 16px;
+  margin: 0 auto var(--space-4);
 }
 
 .sch-top-actions {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .sch-top-link {
@@ -393,10 +408,13 @@ function openGraph(name, mode = 'subject') {
   overflow: hidden;
   color: var(--dh-text-warm);
   background:
+    /* 有意保留，不随主题：门厅朱砂辉光是冻结装饰色，与 --dh-accent-glow 同基色，
+       但档位是 30%（令牌为 32%）；从随主题变化的 --dh-accent-soft 派生会改变暗色渲染。 */
     radial-gradient(circle at 88% 10%, rgb(181 72 58 / 30%), transparent 44%),
     linear-gradient(120deg, var(--dh-hero), var(--dh-hero-2));
-  border: 1px solid rgb(247 241 229 / 10%);
+  border: 1px solid var(--dh-text-warm-10);
   border-radius: var(--dh-radius);
+  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
   box-shadow: 0 20px 46px -34px rgb(0 0 0 / 70%);
 }
 
@@ -404,7 +422,7 @@ function openGraph(name, mode = 'subject') {
   content: '';
   position: absolute;
   inset: 12px;
-  border: 1px solid rgb(247 241 229 / 16%);
+  border: 1px solid color-mix(in srgb, var(--dh-text-warm) 16%, transparent);
   pointer-events: none;
 }
 
@@ -412,7 +430,7 @@ function openGraph(name, mode = 'subject') {
   position: relative;
   z-index: 1;
   max-width: 860px;
-  padding: 48px 48px 42px;
+  padding: var(--space-12) var(--space-12) 42px;
 }
 
 .sch-kicker {
@@ -435,7 +453,7 @@ function openGraph(name, mode = 'subject') {
 .sch-statement {
   max-width: 72ch;
   margin: 18px 0 0;
-  color: rgb(247 241 229 / 78%);
+  color: color-mix(in srgb, var(--dh-text-warm) 78%, transparent);
   font-size: var(--text-sm);
   line-height: 1.9;
 }
@@ -443,11 +461,11 @@ function openGraph(name, mode = 'subject') {
 .sch-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 18px;
-  margin: 20px 0 0;
-  padding-top: 16px;
-  border-top: 1px solid rgb(247 241 229 / 18%);
-  color: rgb(247 241 229 / 62%);
+  gap: var(--space-2) 18px;
+  margin: var(--space-5) 0 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--dh-text-warm-18);
+  color: var(--dh-text-warm-62);
   font-size: var(--text-xs);
 }
 
@@ -460,10 +478,11 @@ function openGraph(name, mode = 'subject') {
 }
 
 .sch-panel {
-  padding: 20px 22px;
+  padding: var(--space-5) 22px;
   background: var(--dh-surface);
   border: 1px solid var(--dh-line);
   border-radius: var(--dh-radius);
+  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
   box-shadow: 0 18px 40px -36px rgb(36 31 25 / 50%);
 }
 
@@ -471,10 +490,10 @@ function openGraph(name, mode = 'subject') {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   flex-wrap: wrap;
-  margin-bottom: 16px;
-  padding-bottom: 12px;
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--dh-line);
 }
 
@@ -487,10 +506,10 @@ function openGraph(name, mode = 'subject') {
 }
 
 .sch-hint {
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--dh-ink-soft);
   font-size: var(--text-2xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .sch-total {
@@ -532,7 +551,7 @@ function openGraph(name, mode = 'subject') {
   width: 16px;
   background: var(--dh-accent);
   opacity: 0.62;
-  border-radius: 2px 2px 0 0;
+  border-radius: var(--dh-radius-sm) var(--dh-radius-sm) 0 0;
   transition:
     opacity 0.16s ease,
     background 0.16s ease;
@@ -595,9 +614,9 @@ function openGraph(name, mode = 'subject') {
   flex: 1;
   min-width: 220px;
   max-width: 340px;
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
   border: 1px solid var(--dh-line);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
   background: var(--dh-field);
   color: var(--dh-ink);
   font: inherit;
@@ -646,7 +665,7 @@ function openGraph(name, mode = 'subject') {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 10px;
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--dh-ink-soft);
   font-size: var(--text-2xs);
 }
@@ -798,16 +817,16 @@ function openGraph(name, mode = 'subject') {
   margin-top: 3px;
   color: var(--dh-ink-soft);
   font-size: var(--text-2xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .sch-source {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   color: var(--dh-ink-soft);
   font-size: var(--text-2xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
   text-decoration: none;
   overflow-wrap: anywhere;
 }
@@ -831,23 +850,23 @@ function openGraph(name, mode = 'subject') {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   flex-wrap: wrap;
   max-width: 1160px;
   margin: 30px auto 0;
-  padding-top: 16px;
+  padding-top: var(--space-4);
   border-top: 1px solid var(--dh-line);
 }
 
 .sch-footer-actions {
   display: flex;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .sch-error,
 .sch-loading {
   max-width: 1160px;
-  margin: 48px auto;
+  margin: var(--space-12) auto;
   color: var(--dh-ink-soft);
   text-align: center;
   font-size: var(--text-sm);
@@ -886,16 +905,16 @@ function openGraph(name, mode = 'subject') {
 
 @media (max-width: 767px) {
   .scholar-page {
-    padding: 16px 14px 32px;
+    padding: var(--space-4) 14px var(--space-8);
   }
   .sch-top {
     align-items: flex-start;
   }
   .sch-hero-inner {
-    padding: 32px 22px 28px;
+    padding: var(--space-8) 22px var(--space-7);
   }
   .sch-panel {
-    padding: 16px;
+    padding: var(--space-4);
   }
   .sch-search {
     max-width: none;
@@ -903,15 +922,6 @@ function openGraph(name, mode = 'subject') {
   }
   .sch-footer {
     align-items: flex-start;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .scholar-page *,
-  .scholar-page *::before,
-  .scholar-page *::after {
-    animation-duration: 0.001ms !important;
-    transition-duration: 0.001ms !important;
   }
 }
 </style>

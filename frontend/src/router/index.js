@@ -32,10 +32,17 @@ const routes = [
     redirect: '/chat',
   },
   {
-    path: '/chat',
+    // 对话页：`/chat` 是新对话入口，`/chat/<session_id>` 是会话详情。
+    // 用可选参数而不是两条路由记录，避免首条消息 replace 到详情时重新挂载 ChatView。
+    path: '/chat/:sessionId?',
     name: 'chat',
     component: () => import('../views/ChatView.vue'),
     meta: { title: '智能问答', fullBleed: true },
+    beforeEnter: (to) => {
+      const sessionId = String(to.params.sessionId || '')
+      // 与后端 `_VALID_SESSION_ID` 保持一致；畸形 id 直接回到新对话，不发请求。
+      return !sessionId || /^[A-Za-z0-9_-]{8,64}$/.test(sessionId) ? true : { name: 'chat' }
+    },
   },
   {
     path: '/latest-news',
@@ -194,7 +201,8 @@ router.beforeEach((to, from, next) => {
 
   if (to.meta.requiresAuth && !isAuthenticated) {
     // 记住用户原本要去的页面；登录成功后回到那里，而不是永远落在对话页。
-    const query = { login: '1' }
+    // reason 只用于登录弹窗的一句说明，不泄露权限细节；登录成功后按 redirect 回跳。
+    const query = { login: '1', reason: 'required' }
     if (to.path !== '/chat') query.redirect = to.fullPath
     return next({ path: '/chat', query })
   }
@@ -223,7 +231,7 @@ router.onError((error) => {
   if (
     /dynamically imported module|Loading chunk|Importing a module script failed/i.test(String(error?.message))
   ) {
-    reportFatalError('页面资源已更新或加载失败，请刷新后重试。')
+    reportFatalError('页面资源已更新或加载失败，请刷新后重试')
   }
 })
 

@@ -5,7 +5,7 @@
  * 于是用原生 `fetch` 手动按空行切帧（见 `parseFrame`）。代价是错误、鉴权、
  * 超时都要自己处理，所以这里的每个分支都必须显式覆盖。
  */
-import client, { detailText } from './client'
+import client, { detailText, uploadTimeoutForSize } from './client'
 import config from '../config'
 import { drainFrames, parseFrame } from '../utils/sse'
 import { getToken } from '../utils/session'
@@ -18,6 +18,11 @@ export async function createSession(body = {}) {
 
 export async function listSessions() {
   const { data } = await client.get('/chat/sessions')
+  return data
+}
+
+export async function getCapabilities() {
+  const { data } = await client.get('/chat/capabilities')
   return data
 }
 
@@ -48,7 +53,18 @@ export async function uploadAttachment(file, sessionId) {
   form.append('file', file)
   // 游客的附件归属到会话；登录用户由后端按账号归属，不需要带 session_id。
   if (sessionId) form.append('session_id', sessionId)
-  const { data } = await client.post('/chat/attachments', form)
+  // 附件在请求内同步抽取正文，10–64MB 在慢网下远超全局 30s；按体积估算超时，
+  // 但保留上限（不用 timeout: 0），否则半断连接会让输入框永远停在「上传中」。
+  const { data } = await client.post('/chat/attachments', form, {
+    timeout: uploadTimeoutForSize(file?.size),
+  })
+  return data
+}
+
+export async function downloadAttachment(attachmentId) {
+  const { data } = await client.get(`/chat/attachments/${attachmentId}`, {
+    responseType: 'blob',
+  })
   return data
 }
 
@@ -58,7 +74,8 @@ const HANDLERS = {
   token_reset: 'onTokenReset',
   done: 'onDone',
   error: 'onError',
-  metadata: 'onMetadata',
+  // metadata 帧只回执服务端 session_id，没有第二段载荷，前端不注册处理器
+  //（保留帧，见后端 README 的 SSE 帧清单）；收到即被 parseFrame 之后的查找丢弃。
   tool_call: 'onToolCall',
   tool_result: 'onToolResult',
   // 书目与馆藏位置的结构化卡片：在 `done` 之前到达，由 `done` 挂到助手消息上。
@@ -79,7 +96,6 @@ export function sendMessage(
     onTokenReset,
     onDone,
     onError,
-    onMetadata,
     onToolCall,
     onToolResult,
     onCards,
@@ -91,7 +107,7 @@ export function sendMessage(
     useReaderProfile = true,
     deepThink = false,
     webSearch = false,
-    attachmentId,
+    attachmentIds,
   },
 ) {
   const handlers = {
@@ -99,7 +115,6 @@ export function sendMessage(
     onTokenReset,
     onDone,
     onError,
-    onMetadata,
     onToolCall,
     onToolResult,
     onCards,
@@ -119,7 +134,7 @@ export function sendMessage(
   // 提问时的三个开关；关着的时候不传，让后端默认值生效而不是收到一堆 false
   if (deepThink) body.deep_think = true
   if (webSearch) body.web_search = true
-  if (attachmentId) body.attachment_id = attachmentId
+  if (attachmentIds?.length) body.attachment_ids = attachmentIds
   // 虚拟馆员人格（Tier 1.4）：未设置时不传，让后端的默认值生效，
   // 而不是把空字符串当成一次显式选择。
   if (persona) body.persona = persona

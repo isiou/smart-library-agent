@@ -6,10 +6,15 @@ import { extractErrorMessage } from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import ModalShell from '../components/common/ModalShell.vue'
+import TaskStatus from '../components/common/TaskStatus.vue'
 import ChartPanel from '../components/space/SpaceChart.vue'
+import { notify } from '../composables/useNotice'
+import { useBackgroundTask } from '../composables/useBackgroundTask'
 import { borrowStatusMeta } from '../utils/displayLabels'
-import { formatDate, formatDateTime } from '../utils/format'
+import { displayBorrowStatus } from '../utils/borrowing'
+import { formatDate, formatDateTime, formatNumber } from '../utils/format'
 import { isImeEnter } from '../utils/keyboard'
+import { CHART_COLORS, CHART_STATUS_COLORS } from '../utils/chartTheme'
 
 const PAGE_SIZE = 50
 const error = ref(null)
@@ -53,10 +58,6 @@ async function fetchStats() {
   }
 }
 
-function formatCount(value) {
-  return Number(value || 0).toLocaleString('zh-CN')
-}
-
 const statCards = [
   { key: 'total_books', label: '图书总数', icon: 'book-open' },
   { key: 'total_regulations', label: '规章制度', icon: 'clipboard-list' },
@@ -71,20 +72,30 @@ const indexStatus = ref(null)
 const indexLoading = ref(false)
 const indexError = ref('')
 const indexNotice = ref('')
-const indexJob = ref(null)
 const indexStarting = ref(false)
-const indexConfirm = ref(null)
-const indexConfirmBusy = ref(false)
-const indexConfirmError = ref('')
-let indexPollTimer = null
-let indexPolling = false
 
-const indexBusy = computed(() => indexStarting.value || indexJob.value?.status === 'running')
+// 手写 setInterval 轮询骨架退役，交给 useBackgroundTask：索引任务的状态端点
+// （GET /admin/indexes/jobs/{id}）不在管理员任务表上，用 pollFn 自带读取器，
+// 快照字段由 composable 的归一化层对齐成 BackgroundTaskOut 形状。提交不走
+// start()：POST 的 409（已有任务在跑）要原样抛回确认弹窗，由弹窗内的错误行承接。
+const indexTask = useBackgroundTask()
+const indexJobDismissed = ref(false)
+// 任务卡快照来自轮询；用户「关闭」终态卡后隐藏，新一轮任务会把开关翻回来。
+const indexJob = computed(() => (indexJobDismissed.value ? null : indexTask.task.value))
+
+const indexBusy = computed(() => indexStarting.value || indexTask.running.value)
 
 const indexPercent = computed(() => {
   const job = indexJob.value
   if (!job?.total) return job?.status === 'done' ? 100 : 0
   return Math.min(100, Math.round((job.done / job.total) * 100))
+})
+
+// 已耗时按任务自带的 started_at 就地换算：轮询每 1.5s 更新一次 indexJob，
+// 计算属性随之刷新，不需要额外的秒级定时器；started_at 缺失时按 0 显示。
+const indexJobElapsed = computed(() => {
+  const started = indexJob.value?.started_at ? new Date(indexJob.value.started_at).getTime() : NaN
+  return Number.isFinite(started) ? Math.max(0, Math.round((Date.now() - started) / 1000)) : 0
 })
 
 const indexHealthBadge = computed(() => ({
@@ -173,11 +184,11 @@ const indexCoverageOption = computed(() => {
             show: true,
             position: 'inside',
             formatter: `${row.indexed}/${row.total}`,
-            color: '#fff',
+            color: CHART_STATUS_COLORS.onPrimary,
             fontSize: 11,
           },
         })),
-        itemStyle: { color: '#2563eb' },
+        itemStyle: { color: CHART_STATUS_COLORS.running },
       },
       {
         name: '未索引',
@@ -185,7 +196,7 @@ const indexCoverageOption = computed(() => {
         stack: 'total',
         barWidth: 18,
         data: rows.map((row) => percent(row, row.unindexed)),
-        itemStyle: { color: '#d97706' },
+        itemStyle: { color: CHART_STATUS_COLORS.warning },
       },
     ],
   }
@@ -201,7 +212,7 @@ const indexDistributionOption = computed(() => {
     }
   }
   return {
-    color: ['#2563eb', '#0d9488', '#a47b45'],
+    color: [CHART_COLORS[0], CHART_COLORS[2], CHART_COLORS[3]],
     tooltip: { trigger: 'item', formatter: '{b}<br/>{c} 个向量（{d}%）' },
     legend: { bottom: 0, type: 'scroll' },
     series: [
@@ -218,10 +229,27 @@ const indexDistributionOption = computed(() => {
   }
 })
 
-function stopIndexPolling() {
-  if (indexPollTimer) window.clearInterval(indexPollTimer)
-  indexPollTimer = null
-  indexPolling = false
+/**
+ * 索引任务的轮询接线：pollFn 读索引任务自己的状态端点；done/failed 终态都换成
+ * 结果摘要并静默刷新状态（与旧轮询一致）；轮询读取失败（含进程重启后的 404）
+ * 写错误横幅 —— composable 已同时清空快照，indexBusy 不会把刷新、清理与重建
+ * 按钮永久锁死，仍在前台运行的任务会被「刷新状态」重新发现。
+ */
+const indexJobWatch = {
+  pollFn: (jobId) => api.getIndexJob(jobId),
+  async onDone(_result, job) {
+    indexNotice.value = jobSummary(job)
+    await fetchIndexStatus({ quiet: true })
+  },
+  async onError(e, job) {
+    if (job) {
+      // 服务端确认的终态失败：与 done 同样给摘要并刷新，这不是读取故障。
+      indexNotice.value = jobSummary(job)
+      await fetchIndexStatus({ quiet: true })
+      return
+    }
+    indexError.value = extractErrorMessage(e, '索引任务状态读取失败')
+  },
 }
 
 function jobSummary(job) {
@@ -240,8 +268,10 @@ async function fetchIndexStatus({ quiet = false } = {}) {
     const data = await api.getIndexStatus()
     indexStatus.value = data
     if (data.active_job?.status === 'running') {
-      indexJob.value = data.active_job
-      startIndexPolling(data.active_job.id)
+      // 进程里已有任务在跑（页面刚打开或换页回来）：直接接管轮询；同一任务
+      // 的重复发现由 composable 去重，不会起第二条循环。
+      indexJobDismissed.value = false
+      indexTask.poll(data.active_job.id, indexJobWatch)
     }
   } catch (e) {
     indexError.value = extractErrorMessage(e, '索引状态加载失败')
@@ -250,42 +280,19 @@ async function fetchIndexStatus({ quiet = false } = {}) {
   }
 }
 
-function startIndexPolling(jobId) {
-  if (indexPollTimer && indexJob.value?.id === jobId && indexJob.value?.status === 'running') return
-  stopIndexPolling()
-  indexPollTimer = window.setInterval(async () => {
-    if (indexPolling) return
-    indexPolling = true
-    try {
-      const job = await api.getIndexJob(jobId)
-      indexJob.value = job
-      if (job.status !== 'running') {
-        stopIndexPolling()
-        indexNotice.value = jobSummary(job)
-        await fetchIndexStatus({ quiet: true })
-      }
-    } catch (e) {
-      indexError.value = extractErrorMessage(e, '索引任务状态读取失败')
-      // 轮询失败（包括进程重启后的 404）不能让任务面板停在 running：
-      // indexBusy 依赖它，会把刷新、清理与重建按钮永久锁死。清空后用户可重新
-      // 「刷新状态」，仍在前台运行的任务会被重新发现。
-      indexJob.value = null
-      stopIndexPolling()
-    } finally {
-      indexPolling = false
-    }
-  }, 1500)
-}
-
 async function startIndexJob(promise) {
   indexStarting.value = true
   indexError.value = ''
   indexNotice.value = ''
   try {
     const job = await promise
-    indexJob.value = job
     indexNotice.value = '索引任务已启动，完成后会自动刷新状态。'
-    startIndexPolling(job.id)
+    indexJobDismissed.value = false
+    // POST 成功即接管轮询；终态摘要与状态刷新由 indexJobWatch 接线，
+    // 进度、耗时（indexJobElapsed）仍读同一份任务快照。
+    indexTask.poll(job.id, indexJobWatch)
+    // 统一确认约定：任务成功启动才算确认通过，确认弹窗由 runConfirm 关闭。
+    return true
   } finally {
     indexStarting.value = false
   }
@@ -310,28 +317,35 @@ async function startCleanOrphans() {
       ? `已清理 ${result.deleted} 个孤儿向量，但有 ${failed.length} 个集合扫描失败。`
       : `已清理 ${result.deleted} 个孤儿向量。`
     await fetchIndexStatus({ quiet: true })
+    // 统一确认约定：清理成功才关闭确认弹窗。
+    return true
   } finally {
     indexStarting.value = false
   }
 }
 
-function askIndexConfirm(title, message, action) {
-  indexConfirmError.value = ''
-  indexConfirmBusy.value = false
-  indexConfirm.value = { title, message, action }
+// 统一确认弹窗：全页共用一个实例与一套状态；动作返回 true 才关闭弹窗，
+// 失败时错误留在弹窗内可直接重试。errorText 保留各链路原有的报错兜底文案。
+const confirmDialog = ref(null)
+const confirmBusy = ref(false)
+const confirmError = ref('')
+
+function askConfirm(message, action, { title = '确认操作', errorText = '操作失败' } = {}) {
+  confirmError.value = ''
+  confirmBusy.value = false
+  confirmDialog.value = { title, message, action, errorText }
 }
 
-async function runIndexConfirm() {
-  if (!indexConfirm.value) return
-  indexConfirmBusy.value = true
-  indexConfirmError.value = ''
+async function runConfirm() {
+  if (!confirmDialog.value) return
+  confirmBusy.value = true
+  confirmError.value = ''
   try {
-    await indexConfirm.value.action()
-    indexConfirm.value = null
+    if (await confirmDialog.value.action()) confirmDialog.value = null
   } catch (e) {
-    indexConfirmError.value = extractErrorMessage(e, '索引操作失败')
+    confirmError.value = extractErrorMessage(e, confirmDialog.value.errorText)
   } finally {
-    indexConfirmBusy.value = false
+    confirmBusy.value = false
   }
 }
 
@@ -340,41 +354,45 @@ function confirmRebuild(collection) {
   if (!item) return
   const special = collection === 'special_collections'
   const message = special
-    ? `将逐条重建 ${formatCount(item.total)} 条特藏（含 ${formatCount(item.archived || 0)} 条归档）`
-    : `将逐条重建「${item.label}」的 ${formatCount(item.total)} 条索引`
-  askIndexConfirm(`重建「${item.label}」索引`, message, () => startRebuild(collection))
+    ? `将逐条重建 ${formatNumber(item.total)} 条特藏（含 ${formatNumber(item.archived || 0)} 条归档）`
+    : `将逐条重建「${item.label}」的 ${formatNumber(item.total)} 条索引`
+  askConfirm(message, () => startRebuild(collection), {
+    title: `重建「${item.label}」索引`,
+    errorText: '索引操作失败',
+  })
 }
 
 function confirmRebuildAll(includeSpecial) {
   const labels = includeSpecial ? '知识库、规章制度与特藏' : '知识库与规章制度'
   const special = indexStatus.value?.collections?.find((row) => row.key === 'special_collections')
   const extra = includeSpecial
-    ? `其中特藏 ${formatCount(special?.total || 0)} 条（含归档 ${formatCount(special?.archived || 0)} 条）`
+    ? `其中特藏 ${formatNumber(special?.total || 0)} 条（含归档 ${formatNumber(special?.archived || 0)} 条）`
     : ''
-  askIndexConfirm(
-    includeSpecial ? '重建全部索引（含特藏）' : '重建全部索引（不含特藏）',
+  askConfirm(
     `将先清空${labels}的全部向量，再逐条重建。清空后若嵌入失败，索引会保持为空，直到再次重建。${extra}`,
     () => startRebuildAll(includeSpecial),
+    {
+      title: includeSpecial ? '重建全部索引（含特藏）' : '重建全部索引（不含特藏）',
+      errorText: '索引操作失败',
+    },
   )
 }
 
 function confirmCleanOrphans() {
   const count = indexStatus.value?.summary?.orphan_vectors || 0
-  askIndexConfirm(
-    '清理孤儿向量',
+  askConfirm(
     count
-      ? `将删除 ${formatCount(count)} 个数据库里已不存在条目的向量；归档特藏向量不会被删除。`
+      ? `将删除 ${formatNumber(count)} 个数据库里已不存在条目的向量；归档特藏向量不会被删除。`
       : '当前没有孤儿向量。',
     () => startCleanOrphans(),
+    { title: '清理孤儿向量', errorText: '索引操作失败' },
   )
 }
 
 function dismissIndexJob() {
-  indexJob.value = null
+  indexJobDismissed.value = true
   indexNotice.value = ''
 }
-
-onBeforeUnmount(stopIndexPolling)
 
 // 图书管理
 const books = ref([])
@@ -479,48 +497,22 @@ async function saveBook() {
   }
 }
 
-// 确认弹窗状态
-const confirmShow = ref(false)
-const confirmMessage = ref('')
-const confirmAction = ref(null)
-const confirmBusy = ref(false)
-const confirmError = ref('')
-
-function showConfirm(msg, action) {
-  confirmMessage.value = msg
-  confirmAction.value = action
-  confirmError.value = ''
-  confirmBusy.value = false
-  confirmShow.value = true
-}
-
-async function handleConfirm() {
-  if (!confirmAction.value) return
-  confirmBusy.value = true
-  confirmError.value = ''
-  try {
-    // 动作返回 true 才关闭弹窗；失败时错误留在弹窗里，可直接重试。
-    const ok = await confirmAction.value()
-    if (ok) confirmShow.value = false
-  } catch (e) {
-    confirmError.value = extractErrorMessage(e, '操作失败')
-  } finally {
-    confirmBusy.value = false
-  }
-}
-
 async function deleteBook(book) {
-  showConfirm(`确定删除《${book.title}》？`, async () => {
-    try {
-      await api.deleteBook(book.id)
-      if (books.value.length === 1 && booksPage.value > 1) booksPage.value -= 1
-      await fetchBooks()
-      return true
-    } catch (e) {
-      confirmError.value = extractErrorMessage(e, '删除失败')
-      return false
-    }
-  })
+  askConfirm(
+    `确定删除《${book.title}》？`,
+    async () => {
+      try {
+        await api.deleteBook(book.id)
+        if (books.value.length === 1 && booksPage.value > 1) booksPage.value -= 1
+        await fetchBooks()
+        return true
+      } catch (e) {
+        confirmError.value = extractErrorMessage(e, '删除失败')
+        return false
+      }
+    },
+    { errorText: '删除失败' },
+  )
 }
 
 // 用户管理
@@ -547,7 +539,6 @@ const newPassword = ref('')
 const showPwdDialog = ref(false)
 const pwdError = ref('')
 const pwdSaving = ref(false)
-const notice = ref('')
 
 let usersSeq = 0
 
@@ -638,10 +629,7 @@ async function resetPassword() {
   try {
     await api.resetUserPassword(resetPwdUserId.value, newPassword.value)
     showPwdDialog.value = false
-    notice.value = `已重置「${resetPwdUsername.value}」的密码，原密码已失效。`
-    window.setTimeout(() => {
-      if (notice.value.startsWith('已重置')) notice.value = ''
-    }, 5000)
+    notify(`已重置「${resetPwdUsername.value}」的密码，原密码已失效。`, 'success')
   } catch (e) {
     pwdError.value = extractErrorMessage(e, '重置密码失败')
   } finally {
@@ -679,16 +667,20 @@ function changeRecordsPage(page) {
 }
 
 async function returnBook(id) {
-  showConfirm('确认归还？', async () => {
-    try {
-      await api.returnBorrowing(id)
-      await fetchRecords()
-      return true
-    } catch (e) {
-      confirmError.value = extractErrorMessage(e, '归还失败')
-      return false
-    }
-  })
+  askConfirm(
+    '确认归还？',
+    async () => {
+      try {
+        await api.returnBorrowing(id)
+        await fetchRecords()
+        return true
+      } catch (e) {
+        confirmError.value = extractErrorMessage(e, '归还失败')
+        return false
+      }
+    },
+    { errorText: '归还失败' },
+  )
 }
 
 // tab 切换
@@ -806,7 +798,10 @@ const recordColumns = [
     title: '状态',
     key: 'status',
     render: (row) => {
-      const meta = borrowStatusMeta(row.status)
+      // 后端只存 borrowed/returned，逾期是「到期日早于今天」的派生状态。
+      // 直接用原始 status 会让同一条记录在读者页显示「已逾期」、在这里显示
+      // 「借阅中」—— 两个页面各有一副面孔。
+      const meta = borrowStatusMeta(displayBorrowStatus(row))
       return renderBadge(meta.label, meta.badge)
     },
   },
@@ -816,7 +811,7 @@ const recordColumns = [
     width: 110,
     fixed: 'right',
     render: (row) =>
-      row.status === 'borrowed' || row.status === 'overdue'
+      ['borrowed', 'overdue'].includes(displayBorrowStatus(row))
         ? actionBtn('确认归还', 'check-circle', 'btn-primary', () => returnBook(row.id))
         : h('span', { style: 'color: var(--color-text-muted); font-size: var(--text-sm)' }, '—'),
   },
@@ -843,23 +838,19 @@ onMounted(fetchStats)
       </span>
       <button class="btn btn-ghost btn-sm" @click="error = null">关闭</button>
     </div>
-    <div v-if="notice" class="notice-banner success" role="status">
-      <span class="banner-text">
-        <AppIcon name="check-circle" :size="16" />
-        <span>{{ notice }}</span>
-      </span>
-      <button class="btn btn-ghost btn-sm" @click="notice = ''">关闭</button>
-    </div>
-    <!-- tab 栏 -->
-    <div class="tab-bar" role="tablist" aria-label="管理仪表盘分区">
+    <!--
+      分区切换做成「分段控件」而不是 ARIA tabs：tabs 模式要求 tabpanel + 方向键 + roving tabindex，
+      三者缺一就会被读屏宣布为 tab 却按不了左右键。这里只需「可切换的按钮组」，用 group + aria-pressed
+      表达选中态，与 InsightsView / LatestNewsView 已有的分段控件同一范式。
+    -->
+    <div class="tab-bar" role="group" aria-label="管理仪表盘分区">
       <button
         v-for="tab in tabs"
         :key="tab.key"
         class="tab-btn"
         type="button"
-        role="tab"
         :class="{ active: activeTab === tab.key }"
-        :aria-selected="activeTab === tab.key"
+        :aria-pressed="activeTab === tab.key"
         @click="switchTab(tab.key, $event)"
       >
         {{ tab.label }}
@@ -872,7 +863,7 @@ onMounted(fetchStats)
       <div v-else-if="stats" class="stats-grid">
         <div v-for="card in statCards" :key="card.key" class="stat-card">
           <AppIcon :name="card.icon" :size="28" class="stat-icon" />
-          <div class="stat-value">{{ formatCount(stats[card.key]) }}</div>
+          <div class="stat-value">{{ formatNumber(stats[card.key]) }}</div>
           <div class="stat-label">{{ card.label }}</div>
         </div>
       </div>
@@ -921,6 +912,13 @@ onMounted(fetchStats)
         </div>
       </div>
 
+      <!-- 重建任务的统一耗时状态（TaskStatus 只在运行中显示）；终态与进度仍由下方任务卡与提示行承载 -->
+      <TaskStatus
+        :running="indexJob?.status === 'running'"
+        status-label="索引任务进行中"
+        :elapsed="indexJobElapsed"
+      />
+
       <p v-if="indexError" class="notice-banner error" role="alert">
         <span class="banner-text">
           <AppIcon name="info" :size="15" />
@@ -948,7 +946,8 @@ onMounted(fetchStats)
             }}
           </strong>
           <span class="muted small"
-            >{{ indexJob.phase }} · {{ formatCount(indexJob.done) }} / {{ formatCount(indexJob.total) }}</span
+            >{{ indexJob.phase }} · {{ formatNumber(indexJob.done) }} /
+            {{ formatNumber(indexJob.total) }}</span
           >
           <button
             v-if="indexJob.status !== 'running'"
@@ -973,7 +972,7 @@ onMounted(fetchStats)
         <ul v-if="indexJob.results?.length" class="job-results">
           <li v-for="result in indexJob.results" :key="result.key">
             <strong>{{ result.label }}</strong>
-            <span>已索引 {{ formatCount(result.indexed) }} / {{ formatCount(result.total) }}</span>
+            <span>已索引 {{ formatNumber(result.indexed) }} / {{ formatNumber(result.total) }}</span>
             <span v-if="result.errors" class="index-error-text">{{ result.errors }} 条失败</span>
           </li>
         </ul>
@@ -985,28 +984,28 @@ onMounted(fetchStats)
       <template v-if="indexStatus">
         <section class="index-summary" aria-label="公开索引总览">
           <div>
-            <span class="value">{{ formatCount(indexOverview.entries) }}</span
+            <span class="value">{{ formatNumber(indexOverview.entries) }}</span
             ><span class="label">公开索引条目</span>
           </div>
           <div>
-            <span class="value">{{ formatCount(indexOverview.indexed) }}</span
+            <span class="value">{{ formatNumber(indexOverview.indexed) }}</span
             ><span class="label">已索引</span>
           </div>
           <div>
-            <span class="value">{{ formatCount(indexOverview.unindexed) }}</span
+            <span class="value">{{ formatNumber(indexOverview.unindexed) }}</span
             ><span class="label">未索引</span>
           </div>
           <div>
-            <span class="value">{{ formatCount(indexOverview.vectors) }}</span
+            <span class="value">{{ formatNumber(indexOverview.vectors) }}</span
             ><span class="label">公开向量</span>
           </div>
           <div>
-            <span class="value">{{ formatCount(indexOverview.archived) }}</span
+            <span class="value">{{ formatNumber(indexOverview.archived) }}</span
             ><span class="label">归档特藏条目</span>
           </div>
           <div>
             <span class="value" :class="{ warning: indexOverview.pending }">{{
-              formatCount(indexOverview.pending)
+              formatNumber(indexOverview.pending)
             }}</span
             ><span class="label">待处理</span>
           </div>
@@ -1016,7 +1015,7 @@ onMounted(fetchStats)
           <section class="index-chart-card">
             <h3>公开索引覆盖</h3>
             <p class="chart-caption">
-              {{ formatCount(indexOverview.entries) }} 条公开条目，{{ formatCount(indexOverview.indexed) }}
+              {{ formatNumber(indexOverview.entries) }} 条公开条目，{{ formatNumber(indexOverview.indexed) }}
               条已索引
             </p>
             <ChartPanel
@@ -1028,8 +1027,8 @@ onMounted(fetchStats)
           <section class="index-chart-card">
             <h3>公开向量分布</h3>
             <p class="chart-caption">
-              {{ formatCount(indexOverview.vectors) }} 个公开向量；
-              {{ formatCount(indexOverview.archivedVectors) }} 个归档向量
+              {{ formatNumber(indexOverview.vectors) }} 个公开向量；
+              {{ formatNumber(indexOverview.archivedVectors) }} 个归档向量
             </p>
             <ChartPanel
               :option="indexDistributionOption"
@@ -1056,39 +1055,39 @@ onMounted(fetchStats)
             <dl class="index-metrics">
               <div>
                 <dt>数据库条目</dt>
-                <dd>{{ formatCount(item.total) }}</dd>
+                <dd>{{ formatNumber(item.total) }}</dd>
               </div>
               <div>
                 <dt>SQL 已索引</dt>
-                <dd>{{ formatCount(item.indexed) }}</dd>
+                <dd>{{ formatNumber(item.indexed) }}</dd>
               </div>
               <div>
                 <dt>Chroma 向量</dt>
-                <dd>{{ formatCount(item.vector_count) }}</dd>
+                <dd>{{ formatNumber(item.vector_count) }}</dd>
               </div>
               <div>
                 <dt>孤儿向量</dt>
-                <dd :class="{ warning: item.orphan_vectors }">{{ formatCount(item.orphan_vectors) }}</dd>
+                <dd :class="{ warning: item.orphan_vectors }">{{ formatNumber(item.orphan_vectors) }}</dd>
               </div>
               <div>
                 <dt>缺失条目</dt>
-                <dd :class="{ warning: item.missing_entries }">{{ formatCount(item.missing_entries) }}</dd>
+                <dd :class="{ warning: item.missing_entries }">{{ formatNumber(item.missing_entries) }}</dd>
               </div>
               <div>
                 <dt>空内容</dt>
-                <dd>{{ formatCount(item.empty_entries) }}</dd>
+                <dd>{{ formatNumber(item.empty_entries) }}</dd>
               </div>
             </dl>
             <div v-if="item.key === 'special_collections'" class="index-special-split">
               <div>
                 <span>公开特藏</span>
-                <strong>{{ formatCount(item.public || 0) }} 条</strong>
-                <em>{{ formatCount(item.public_vectors || 0) }} 个向量</em>
+                <strong>{{ formatNumber(item.public || 0) }} 条</strong>
+                <em>{{ formatNumber(item.public_vectors || 0) }} 个向量</em>
               </div>
               <div>
                 <span>归档特藏</span>
-                <strong>{{ formatCount(item.archived || 0) }} 条</strong>
-                <em>{{ formatCount(item.archived_vectors || 0) }} 个向量</em>
+                <strong>{{ formatNumber(item.archived || 0) }} 条</strong>
+                <em>{{ formatNumber(item.archived_vectors || 0) }} 个向量</em>
               </div>
             </div>
             <p v-if="item.note" class="muted small">{{ item.note }}</p>
@@ -1191,26 +1190,26 @@ onMounted(fetchStats)
     >
       <div class="form-group">
         <label for="admin-book-title">书名 *</label>
-        <input id="admin-book-title" v-model="bookForm.title" class="form-input" />
+        <input id="admin-book-title" v-model="bookForm.title" class="form-input" maxlength="200" />
       </div>
       <div class="form-row">
         <div class="form-group">
           <label for="admin-book-author">作者</label>
-          <input id="admin-book-author" v-model="bookForm.author" class="form-input" />
+          <input id="admin-book-author" v-model="bookForm.author" class="form-input" maxlength="100" />
         </div>
         <div class="form-group">
           <label for="admin-book-isbn">ISBN</label>
-          <input id="admin-book-isbn" v-model="bookForm.isbn" class="form-input" />
+          <input id="admin-book-isbn" v-model="bookForm.isbn" class="form-input" maxlength="20" />
         </div>
       </div>
       <div class="form-row">
         <div class="form-group">
           <label for="admin-book-publisher">出版社</label>
-          <input id="admin-book-publisher" v-model="bookForm.publisher" class="form-input" />
+          <input id="admin-book-publisher" v-model="bookForm.publisher" class="form-input" maxlength="100" />
         </div>
         <div class="form-group">
           <label for="admin-book-category">分类</label>
-          <input id="admin-book-category" v-model="bookForm.category" class="form-input" />
+          <input id="admin-book-category" v-model="bookForm.category" class="form-input" maxlength="50" />
         </div>
       </div>
       <!--
@@ -1225,6 +1224,7 @@ onMounted(fetchStats)
             id="admin-book-call-no"
             v-model="bookForm.call_no"
             class="form-input"
+            maxlength="60"
             placeholder="如 I247.5/628.99"
           />
         </div>
@@ -1234,6 +1234,7 @@ onMounted(fetchStats)
             id="admin-book-marc-no"
             v-model="bookForm.marc_no"
             class="form-input"
+            maxlength="60"
             placeholder="如 M00001234（需唯一）"
           />
         </div>
@@ -1282,7 +1283,13 @@ onMounted(fetchStats)
       <div v-if="!editingUser" class="form-row">
         <div class="form-group">
           <label for="admin-user-username">用户名 *</label>
-          <input id="admin-user-username" v-model="userForm.username" class="form-input" />
+          <input
+            id="admin-user-username"
+            v-model="userForm.username"
+            class="form-input"
+            minlength="3"
+            maxlength="50"
+          />
         </div>
         <div class="form-group">
           <label for="admin-user-password">密码 *</label>
@@ -1292,7 +1299,9 @@ onMounted(fetchStats)
             type="password"
             autocomplete="new-password"
             class="form-input"
+            minlength="6"
           />
+          <p class="form-hint">至少 6 位</p>
         </div>
       </div>
       <div class="form-group">
@@ -1333,7 +1342,10 @@ onMounted(fetchStats)
         <button class="btn btn-secondary" :disabled="userSaving" @click="showUserDialog = false">取消</button>
         <button
           class="btn btn-primary"
-          :disabled="(!editingUser && (!userForm.username || !userForm.password)) || userSaving"
+          :disabled="
+            (!editingUser && (!userForm.username || userForm.username.length < 3 || !userForm.password || userForm.password.length < 6)) ||
+            userSaving
+          "
           @click="saveUser"
         >
           {{ userSaving ? '保存中…' : '保存' }}
@@ -1360,7 +1372,9 @@ onMounted(fetchStats)
           type="password"
           autocomplete="new-password"
           class="form-input"
+          minlength="6"
         />
+        <p class="form-hint">至少 6 位</p>
       </div>
       <p v-if="pwdError" class="notice-banner error" role="alert">
         <span class="banner-text">
@@ -1370,29 +1384,25 @@ onMounted(fetchStats)
       </p>
       <template #footer>
         <button class="btn btn-secondary" :disabled="pwdSaving" @click="showPwdDialog = false">取消</button>
-        <button class="btn btn-primary" :disabled="!newPassword || pwdSaving" @click="resetPassword">
+        <button
+          class="btn btn-primary"
+          :disabled="!newPassword || newPassword.length < 6 || pwdSaving"
+          @click="resetPassword"
+        >
           {{ pwdSaving ? '重置中…' : '确认重置' }}
         </button>
       </template>
     </ModalShell>
 
-    <!-- 确认弹窗 -->
+    <!-- 确认弹窗：全页共用一个实例；动作返回 true 才关闭，失败时错误留在弹窗内可重试 -->
     <ConfirmDialog
-      :show="confirmShow"
-      :message="confirmMessage"
+      :show="!!confirmDialog"
+      :title="confirmDialog?.title || '确认操作'"
+      :message="confirmDialog?.message || ''"
       :error="confirmError"
       :busy="confirmBusy"
-      @confirm="handleConfirm"
-      @cancel="confirmShow = false"
-    />
-    <ConfirmDialog
-      :show="!!indexConfirm"
-      :title="indexConfirm?.title || '索引操作'"
-      :message="indexConfirm?.message || ''"
-      :error="indexConfirmError"
-      :busy="indexConfirmBusy"
-      @confirm="runIndexConfirm"
-      @cancel="indexConfirm = null"
+      @confirm="runConfirm"
+      @cancel="confirmDialog = null"
     />
   </div>
 </template>
@@ -1441,7 +1451,10 @@ onMounted(fetchStats)
   cursor: pointer;
   border-bottom: 2px solid transparent;
   margin-bottom: -2px;
-  transition: all var(--transition-fast);
+  /* hover/active 只变文字色与下划线，显式列出以避免无关属性跟着过渡 */
+  transition:
+    color var(--transition-fast),
+    border-bottom-color var(--transition-fast);
 }
 
 .tab-btn:hover {
@@ -1473,7 +1486,7 @@ onMounted(fetchStats)
   background: var(--color-warning-bg);
   color: var(--color-warning-text);
   font-size: var(--text-sm);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .stat-card {
@@ -1608,7 +1621,7 @@ onMounted(fetchStats)
   margin: 0 0 var(--space-2);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .index-grid {

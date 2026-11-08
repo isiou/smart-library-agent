@@ -32,7 +32,7 @@ def test_regulations_collection_alias_matches_search(client):
 def test_catalog_collection_route_is_registered(client):
     from app.main import app
 
-    paths = {getattr(route, "path", "") for route in app.routes}
+    paths = set(app.openapi()["paths"])
     assert "/api/v1/catalog" in paths
     spec = client.get("/openapi.json").json()
     assert "/api/v1/catalog" in spec["paths"]

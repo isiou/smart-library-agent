@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import sys
+from collections.abc import Awaitable, Callable
 
 import uvicorn
 from uvicorn.config import LOGGING_CONFIG
@@ -14,6 +15,14 @@ from uvicorn.config import LOGGING_CONFIG
 from app.config import ALLOW_INSECURE_DEPLOYMENT, HOST, PORT, RELOAD
 from app.utils.deployment import assert_safe_bind, is_loopback_host
 from app.utils.executors import shutdown_executors
+
+
+_startup_logger = logging.getLogger("app.startup")
+
+# 与 seed_data / generate_demo_data / cli.support.admin_token 的演示口令一致；
+# 只用于启动告警的比对，不参与任何校验逻辑。
+_DEMO_ADMIN_USERNAME = "admin"
+_DEMO_ADMIN_PASSWORD = "123456"
 
 
 def get_log_config():
@@ -40,9 +49,7 @@ def get_log_config():
     custom_log_config["loggers"]["uvicorn"]["handlers"].append("file_handler")
     custom_log_config["loggers"]["uvicorn.access"]["handlers"].append("file_handler")
 
-    custom_log_config.setdefault("filters", {})["request_id"] = {
-        "()": "app.logging_utils.RequestIDFilter"
-    }
+    custom_log_config.setdefault("filters", {})["request_id"] = {"()": "app.logging_utils.RequestIDFilter"}
     for handler in custom_log_config["handlers"].values():
         handler.setdefault("filters", []).append("request_id")
 
@@ -55,6 +62,14 @@ def get_log_config():
         "handlers": ["default", "file_handler"],
         "level": "INFO",
     }
+
+    # 第三方库噪声收口：httpx 每次外发请求都打一行 INFO（含完整 URL），一次 OPAC
+    # 检索会带出多条；chromadb / huggingface_hub / PIL 在导入与模型加载期也有输出。
+    # 不收口的话它们全部经 root 落进 10MB×5 的轮转文件，把有效信息（含审计事件）
+    # 挤出保留窗口。只降级别不换 handler：WARNING 仍会传到 root 的两个 handler，
+    # 与应用日志同处可查。
+    for _noisy in ("chromadb", "httpx", "httpcore", "urllib3", "PIL"):
+        custom_log_config["loggers"][_noisy] = {"level": "WARNING"}
     return custom_log_config
 
 
@@ -94,13 +109,62 @@ async def _run_server(server: uvicorn.Server, stop_event: asyncio.Event) -> int:
     return 0
 
 
+async def _admin_password_hash(username: str = _DEMO_ADMIN_USERNAME) -> str | None:
+    """查管理员口令哈希；账号不存在或数据库尚未就绪时返回 None。
+
+    models/session 在函数内惰性导入：run.py 是进程入口，模块导入面要保持
+    轻量；也避免部署检查工具（app.utils.deployment）被迫拖上整个应用装配。
+    """
+    from sqlalchemy import select
+
+    from app.database.models import User
+    from app.database.session import async_session
+
+    async with async_session() as session:
+        row = await session.scalar(select(User).where(User.username == username))
+    return row.password_hash if row is not None else None
+
+
+async def warn_if_demo_admin_password(
+    *,
+    lookup: Callable[[], Awaitable[str | None]] | None = None,
+    log: logging.Logger | None = None,
+) -> None:
+    """非 loopback 绑定被放行后，核对管理员是否仍是演示口令（SE-07）。
+
+    assert_safe_bind 只能确认“部署者知情”；这里把残余风险讲出来：演示口令一旦
+    仍在，非本机绑定就把整站管理权暴露给同网段。只告警不阻断 —— 管理员可能
+    正要登录改密，启动失败反而挡住补救路径。数据库依赖通过 `lookup` 注入，
+    便于测试；默认实现读不到账号或库未就绪时静默返回（调用方另有兜底日志）。
+    """
+    if lookup is None:
+        lookup = _admin_password_hash
+    stored = await lookup()
+    if stored is None:
+        return
+    from app.utils.auth import verify_password
+
+    if await asyncio.to_thread(verify_password, _DEMO_ADMIN_PASSWORD, stored):
+        (log or _startup_logger).warning(
+            "演示口令告警：管理员账号 %s 仍在使用默认口令 %s；"
+            "当前已允许非 loopback 绑定，任何同网段主机都能尝试登录，请立即修改密码",
+            _DEMO_ADMIN_USERNAME,
+            _DEMO_ADMIN_PASSWORD,
+        )
+
+
 async def main():
-    """启动 uvicorn，并让它能被 Ctrl+C 收口。"""
+    """启动 uvicorn，并让它能被 Ctrl+C / SIGTERM 收口。"""
     assert_safe_bind(HOST, ALLOW_INSECURE_DEPLOYMENT)
-    startup_logger = logging.getLogger("app.startup")
-    startup_logger.warning("演示安全边界：默认管理员口令仅限本机/内网；当前未启用 TLS。绑定地址=%s", HOST)
+    _startup_logger.warning("演示安全边界：默认管理员口令仅限本机/内网；当前未启用 TLS。绑定地址=%s", HOST)
     if not is_loopback_host(HOST):
-        startup_logger.warning("已显式允许非 loopback 绑定：ALLOW_INSECURE_DEPLOYMENT=true")
+        _startup_logger.warning("已显式允许非 loopback 绑定：ALLOW_INSECURE_DEPLOYMENT=true")
+        # SE-07：非 loopback 放行意味着演示口令的后果从本机扩大到网络。
+        # 检查失败（库未就绪等）只留调试日志，不阻断启动。
+        try:
+            await warn_if_demo_admin_password()
+        except Exception:
+            _startup_logger.debug("演示口令检查未完成（数据库未就绪或查询失败）", exc_info=True)
 
     log_config = get_log_config()
     config = uvicorn.Config("app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config)
@@ -115,9 +179,13 @@ async def main():
         stop_event.set()
 
     if sys.platform == "win32":
+        # Windows 没有 SIGTERM 语义（taskkill 等直接终止进程，不走信号），
+        # 只注册 Ctrl+C。
         signal.signal(signal.SIGINT, lambda sig, frame: _handle_sigint())
     else:
+        # systemd 停止服务默认发 SIGTERM，与 Ctrl+C 走同一收口。
         loop.add_signal_handler(signal.SIGINT, _handle_sigint)
+        loop.add_signal_handler(signal.SIGTERM, _handle_sigint)
 
     try:
         exit_code = await _run_server(server, stop_event)
@@ -126,7 +194,7 @@ async def main():
         # 这个全局池放在 lifespan 里关闭。
         shutdown_executors()
     if exit_code:
-        startup_logger.error("uvicorn exited before a normal shutdown (exit_code=%s)", exit_code)
+        _startup_logger.error("uvicorn exited before a normal shutdown (exit_code=%s)", exit_code)
         sys.exit(exit_code)
 
 

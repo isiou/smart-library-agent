@@ -33,6 +33,30 @@ class TestExtractReasoning:
         chunk = _chunk(content=[{"type": "thinking", "text": "另一种块名"}])
         assert _extract_reasoning(chunk) == "另一种块名"
 
+    def test_reads_responses_reasoning_text_block(self):
+        """Responses API 的 reasoning 块把文本放在 content 的 reasoning_text 子块。"""
+        chunk = _chunk(
+            content=[
+                {
+                    "type": "reasoning",
+                    "summary": [],
+                    "content": [{"type": "reasoning_text", "text": "Responses 的推理"}],
+                }
+            ]
+        )
+        assert _extract_reasoning(chunk) == "Responses 的推理"
+
+    def test_reads_responses_reasoning_summary_block(self):
+        chunk = _chunk(
+            content=[
+                {
+                    "type": "reasoning",
+                    "summary": [{"type": "summary_text", "text": "摘要推理"}],
+                }
+            ]
+        )
+        assert _extract_reasoning(chunk) == "摘要推理"
+
     def test_plain_chunk_has_no_reasoning(self):
         assert _extract_reasoning(_chunk(content="普通回答")) == ""
 

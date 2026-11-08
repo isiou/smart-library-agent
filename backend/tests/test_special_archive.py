@@ -163,3 +163,80 @@ def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_
         assert deleted.status_code == 200, deleted.text
     finally:
         _run(_cleanup(exhibition_id))
+
+
+def test_special_item_writes_are_audited(client, offline_index, caplog):
+    """SE-01：条目创建 / 更新 / 归档 / 恢复 / 删除成功路径各记一条审计，只记主键不记正文。"""
+    import logging
+
+    caplog.set_level(logging.INFO, logger="app.audit")
+    admin = _headers(client, "admin")
+    created = client.post(
+        "/api/v1/special-collections",
+        json={"title": "审计测试条目", "collection_type": "other", "content": "审计正文"},
+        headers=admin,
+    )
+    assert created.status_code == 201, created.text
+    item_id = created.json()["id"]
+    try:
+        updated = client.put(
+            f"/api/v1/special-collections/{item_id}",
+            json={"description": "审计用的提要"},
+            headers=admin,
+        )
+        assert updated.status_code == 200, updated.text
+        archived = client.patch(
+            f"/api/v1/special-collections/{item_id}/status",
+            json={"status": "archived", "reason": "审计归档"},
+            headers=admin,
+        )
+        assert archived.status_code == 200, archived.text
+        restored = client.patch(
+            f"/api/v1/special-collections/{item_id}/status",
+            json={"status": "completed"},
+            headers=admin,
+        )
+        assert restored.status_code == 200, restored.text
+        deleted = client.delete(f"/api/v1/special-collections/{item_id}", headers=admin)
+        assert deleted.status_code == 200, deleted.text
+
+        messages = [record.getMessage() for record in caplog.records]
+        for action in (
+            "special_item_create",
+            "special_item_update",
+            "special_item_archive",
+            "special_item_restore",
+            "special_item_delete",
+        ):
+            matching = [msg for msg in messages if f"action={action}" in msg]
+            assert matching, f"缺少 {action} 审计记录"
+            message = matching[-1]
+            assert f"target={item_id}" in message
+            assert "actor_id=-" not in message
+    finally:
+        client.delete(f"/api/v1/special-collections/{item_id}", headers=admin)
+
+
+def test_special_item_import_is_audited(client, offline_index, caplog):
+    """SE-01：/import 单条导入成功路径记审计；target 记新条目主键，正文不入审计。"""
+    import logging
+
+    caplog.set_level(logging.INFO, logger="app.audit")
+    admin = _headers(client, "admin")
+    created = client.post(
+        "/api/v1/special-collections/import",
+        json={"title": "审计导入条目", "collection_type": "other", "content": "导入审计正文"},
+        headers=admin,
+    )
+    assert created.status_code == 200, created.text
+    item_id = created.json()["item_id"]
+    deleted = client.delete(f"/api/v1/special-collections/{item_id}", headers=admin)
+    assert deleted.status_code == 200, deleted.text
+
+    messages = [record.getMessage() for record in caplog.records]
+    matching = [msg for msg in messages if "action=special_item_import" in msg]
+    assert matching, messages
+    assert f"target={item_id}" in matching[-1]
+    assert "actor_id=-" not in matching[-1]
+    # 正文与题名都不进审计日志
+    assert not any("导入审计正文" in msg or "审计导入条目" in msg for msg in messages)

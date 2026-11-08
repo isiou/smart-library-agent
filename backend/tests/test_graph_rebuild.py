@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -104,3 +105,36 @@ class TestFailedExtractionKeepsOldGraph:
         ]
         verified = scs._verified_triples(triples, "原文里有这一句")
         assert [triple.object for triple in verified] == ["乙"]
+
+
+class TestBatchRebuildErrorSanitization:
+    """BE-03：批量重抽的 `errors[].error` 只放短类别文案，不带异常类名与 URL。"""
+
+    async def test_model_outage_maps_to_category_text(self, graph_corpus, monkeypatch):
+        from app.routers import special_collection as special_router
+
+        async def failing_rebuild(session, item, **kwargs):
+            raise httpx.ConnectError("Connection reset by https://api.deepseek.com/v1/chat/completions")
+
+        monkeypatch.setattr(scs, "rebuild_graph_for_item", failing_rebuild)
+        result = await special_router._run_graph_rebuild_task("sanitization-test", None, 2000)
+        assert result["items"] >= 1
+        assert result["failed"] == result["items"]
+        assert result["extracted"] == 0
+        for row in result["errors"]:
+            assert row["error"] == "模型服务不可用"
+            assert "ConnectError" not in row["error"]
+            assert "http" not in row["error"].lower()
+
+    async def test_unexpected_error_maps_to_generic_text(self, graph_corpus, monkeypatch):
+        from app.routers import special_collection as special_router
+
+        async def failing_rebuild(session, item, **kwargs):
+            raise RuntimeError("boom https://internal.example/db/path")
+
+        monkeypatch.setattr(scs, "rebuild_graph_for_item", failing_rebuild)
+        result = await special_router._run_graph_rebuild_task("sanitization-test", None, 2000)
+        assert result["failed"] >= 1
+        for row in result["errors"]:
+            assert row["error"] == "三元组抽取失败"
+            assert "https://" not in row["error"]

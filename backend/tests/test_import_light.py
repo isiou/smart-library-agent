@@ -25,7 +25,8 @@ def test_app_import_keeps_heavy_modules_lazy():
     code = (
         "import sys; import app.main; "
         "assert 'chromadb' not in sys.modules, 'chromadb imported eagerly'; "
-        "assert 'langchain_ollama' not in sys.modules, 'langchain_ollama imported eagerly'"
+        "assert 'langchain_ollama' not in sys.modules, 'langchain_ollama imported eagerly'; "
+        "assert 'langchain_deepseek' not in sys.modules, 'langchain_deepseek imported eagerly'"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],

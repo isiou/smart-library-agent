@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import ONLINE_DATA_ENABLED
 from app.database.models import LatestNews, LatestNewsSyncRun
 from app.database.session import async_session, get_session
 from app.schemas.latest_news import (
@@ -18,8 +21,11 @@ from app.schemas.latest_news import (
     LatestNewsSyncOut,
     LatestNewsUpdate,
 )
+from app.schemas.tasks import TaskAcceptedOut
 from app.services import latest_news_service as svc
+from app.services import task_service
 from app.utils import rate_limit
+from app.utils.audit import audit
 from app.utils.auth import get_optional_user, is_admin, require_admin
 from app.utils.datetimes import now_local_naive
 
@@ -66,16 +72,16 @@ async def get_news(
 
 @router.get("/admin/status", response_model=LatestNewsStatsOut)
 async def get_admin_status(_admin_user=Depends(require_admin), session: AsyncSession = Depends(get_session)):
-    counts = {}
-    for status in ("published", "pending", "withdrawn", "rejected"):
-        counts[status] = int(
-            (
-                await session.scalar(
-                    select(func.count()).select_from(LatestNews).where(LatestNews.status == status)
-                )
-            )
-            or 0
-        )
+    # 一次聚合替代按状态各发一次 COUNT：同一张表扫四遍换一遍 GROUP BY。
+    # 语义与响应字段完全不变——total 仍只由这四个已知状态求和，status 为 NULL
+    # 或出现未知取值的行不计入（与原实现逐状态 WHERE 的行为一致）。
+    status_rows = (
+        await session.execute(select(LatestNews.status, func.count()).group_by(LatestNews.status))
+    ).all()
+    status_counts = {status: int(n or 0) for status, n in status_rows}
+    counts = {
+        status: status_counts.get(status, 0) for status in ("published", "pending", "withdrawn", "rejected")
+    }
     total = sum(counts.values())
     last = await session.scalar(select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(1))
     # `last` 是 ORM 对象，交给 pydantic 自己接（`LatestNewsSyncOut` 开了 from_attributes）。
@@ -84,14 +90,58 @@ async def get_admin_status(_admin_user=Depends(require_admin), session: AsyncSes
     return LatestNewsStatsOut(total=total, **counts, last_sync=last)
 
 
-@router.post("/sync", response_model=LatestNewsSyncOut)
-async def manual_sync(request: Request, _admin_user=Depends(require_admin)):
+# 手动同步的后台任务 key，风格对齐任务注册表里其他 key。
+# 同步管理面板的触发（`/admin/sync/latest_news/run`）走 sync_admin_service、
+# 以运行记录判重；两条路径最终在 `latest_news_service._sync_lock` 汇合，
+# 极端并发下后到的一方拿到一条失败的任务记录，而不是静默双跑。
+_KEY_LATEST_NEWS_SYNC = "latest_news_sync"
+
+
+async def _run_latest_news_sync(task_id: str) -> dict:
+    """手动同步的后台执行：整轮要抓官网三个栏目并做 AI 审核，不能占着请求线程。"""
+    run = await svc.sync_news(async_session, trigger="manual")
+    # 结果必须可 JSON 序列化；计数经 LatestNewsSyncOut 归一（NULL → 0）。
+    return LatestNewsSyncOut.model_validate(run).model_dump(mode="json")
+
+
+@router.post("/sync", response_model=TaskAcceptedOut, status_code=202)
+async def manual_sync(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    _admin_user=Depends(require_admin),
+):
+    """手动同步官网三个栏目；改为后台任务执行并立即返回 202。
+
+    抓取要访问多个外部页面，整轮数秒到数十秒，所以端点只受理、不等待：
+    新增/发布/待审等计数按 `task_id` 轮询 `GET /api/v1/admin/tasks/{task_id}`，
+    也可以看 `GET /admin/status` 的 `last_sync`。
+    """
     rate_limit.check(request, _admin_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
+    # 手动同步会真实抓官网并做 AI 审核；off 模式下定时同步已被配置层整体关闭，
+    # 受理只会得到一次注定失败的任务。与同步面板 trigger_task 的闸同语义，
+    # 不让 off 环境静默联网（AGENTS §2 在线数据总开关）。
+    if not ONLINE_DATA_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="在线数据模式已关闭，无法手动同步最新消息；可在配置中将 ONLINE_DATA_MODE 设为 on 后重试",
+        )
+    # 定时同步或同步面板正在跑时直接 409，而不是受理一个注定失败的任务；
+    # 与 sync_admin_service._is_running 同款 6 小时陈旧豁免 —— 进程重启遗留的
+    # running 记录由 mark_interrupted_runs 收尾，不会永远挡住手动触发。
+    stale_before = now_local_naive() - timedelta(hours=6)
+    running = await session.scalar(
+        select(LatestNewsSyncRun.id).where(
+            LatestNewsSyncRun.status == "running",
+            LatestNewsSyncRun.started_at >= stale_before,
+        )
+    )
+    if running is not None:
+        raise HTTPException(status_code=409, detail="最新消息同步正在进行，请稍后再试")
     try:
-        run = await svc.sync_news(async_session, trigger="manual")
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return LatestNewsSyncOut.model_validate(run)
+        record = task_service.start_task("同步最新消息", _KEY_LATEST_NEWS_SYNC, _run_latest_news_sync)
+    except task_service.TaskBusyError as exc:
+        return JSONResponse(status_code=409, content=exc.payload())
+    return task_service.accepted(record)
 
 
 @router.get("/{news_id}", response_model=LatestNewsOut)
@@ -113,6 +163,7 @@ async def get_news_item(
 async def update_news(
     news_id: int,
     body: LatestNewsUpdate,
+    request: Request,
     _admin_user=Depends(require_admin),
     session: AsyncSession = Depends(get_session),
 ):
@@ -148,4 +199,9 @@ async def update_news(
     item.updated_at = now_local_naive()
     await session.commit()
     await session.refresh(item)
+    # 审计只记动作与主键；标题、正文与审核理由不进日志，需要时查库。
+    action = {"published": "latest_news_publish", "withdrawn": "latest_news_withdraw"}.get(
+        values.get("status"), "latest_news_update"
+    )
+    audit(action, actor_id=_admin_user.id, target=item.id, request=request)
     return LatestNewsOut.model_validate(item)

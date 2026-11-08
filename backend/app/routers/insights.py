@@ -139,7 +139,13 @@ async def refresh_collection(
                 "（scripts/import_lib_data.py --dataset borrowings）。"
             ),
         )
-    insights = await cis.run_analysis(session, persist=True, kinds=(kind,) if kind else None)
+    try:
+        insights = await cis.run_analysis(session, persist=True, kinds=(kind,) if kind else None)
+    except Exception as exc:
+        # 与上方 GET 分支同一口径：分析失败是「依赖不可用」，返回 503 + 固定文案，
+        # 异常原文只进日志（含 SQL 与表结构细节），不拼进 detail。
+        logger.exception("collection analysis refresh failed")
+        raise HTTPException(status_code=503, detail="馆藏分析暂时不可用，请稍后重试。") from exc
     return _report(insights)
 
 

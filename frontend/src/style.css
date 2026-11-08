@@ -4,7 +4,9 @@
  * 响应式断点刻度（CSS 变量不能用于 @media，这里只作规范）：
  * 新增媒体查询只许用这些档位 —— 560（小组件换行）/ 640（单列化）/
  * 767（平板以下）/ 900（两栏收窄）/ 1023 与 min-width 1024（移动抽屉 <-> 常驻侧栏）。
- * 例外只有两处：380（对话页头极窄屏隐藏标题）与 1100（同步任务卡改单列）。
+ * 例外三处：380（对话页头极窄屏隐藏标题）、480（阅读活动档案换行）、
+ * 1100（同步任务卡改单列 + 对话目录隐藏）。曾出现 1099 与 1100 并列，
+ * 相差 1px 却语义相邻，已统一到 1100。
  * 散值会让「同一设备上不同页面的换行点各差几十像素」，观感即不一致。
  */
 
@@ -30,7 +32,7 @@
   --color-primary-strong-hover: #1d4ed8;
   --color-primary-active: #1d4ed8;
   /* 主色的极浅底：选中项、悬停底色。够淡才不会把蓝色变成第二种页面底色。 */
-  --color-primary-light: #eff6ff;
+  --color-primary-light: #eef3fe;
   --color-primary-ring: rgba(37, 99, 235, 0.15);
   --color-on-primary: #ffffff;
 
@@ -42,13 +44,16 @@
   --color-cta-ring: rgba(37, 99, 235, 0.15);
   --color-on-cta: #ffffff;
 
-  /* 顶栏与侧栏：浅底深字，与卡片同色。 */
+  /* 顶栏是白色工作区的一部分，不加横向分隔线；侧栏是唯一的浅灰面。
+     导航选中用浅蓝药丸，不再用整条蓝边标记。 */
   --color-nav-bg: #ffffff;
-  --color-nav-bg-strong: #f8fafc;
-  --color-nav-text: #0f172a;
-  --color-nav-text-muted: #5b6b7f;
-  --color-nav-active: #eff6ff;
-  --color-nav-border: #e2e8f0;
+  --color-nav-bg-strong: #f4f5f6;
+  --color-nav-text: #1f2328;
+  --color-nav-text-muted: #5f6670;
+  --color-nav-active: #e5edfd;
+  --color-nav-border: transparent;
+  --color-sidebar-bg: #f9fafb;
+  --color-sidebar-border: #f0f1f3;
 
   /* 纸纹：原版配色没有纹理，置 none；保留令牌让组件规则继续有效。 */
   --page-texture: none;
@@ -56,35 +61,33 @@
   --page-texture-position: 0 0, 3px 4px, 0 0;
 
   /* 表面与底色 */
-  /* 页面底色：slate 浅灰，白卡片浮在其上。 */
-  --color-bg: #f1f5f9;
-  /* 内嵌区块底色（代码块 / 标签 / 画布底 / 选中项）：比页面底色再浅一点、比卡片沉一点。
-     组件里直接引用本令牌，不要写浅色兜底：令牌缺失时兜底会在暗色主题下照样生效。 */
-  --color-bg-subtle: #f8fafc;
+  /* 页面底色：白色工作区。层次由浅灰侧栏、软底块与发丝线承担，
+     不再用整页灰底去托白色卡片。 */
+  --color-bg: #ffffff;
+  /* 软底块（表头 / 选中项 / 工具块）：极浅中性灰，在白底上提供一层可读的块面。 */
+  --color-bg-subtle: #f6f7f8;
   --color-surface: #ffffff;
-  --color-surface-hover: #f8fafc;
-  /* 内嵌块（表头、拖放区、配置区、代码片）：比页面底色再沉一点。
-     它在白卡上要看得见、在页面底色上也要看得见 —— 用底色画在底色上会直接消失，
-     用 --color-bg-subtle 画在白卡上又几乎看不出来，所以单独留一档。 */
-  --color-inset: #f1f5f9;
+  --color-surface-hover: #f6f7f8;
+  /* 深内嵌块（代码片 / 拖放区 / 配置区）：比软底再沉一档。 */
+  --color-inset: #eff1f3;
   /* 徽章与标签片的实色底：中性灰，不抢主色。 */
-  --color-surface-strong: #e2e8f0;
+  --color-surface-strong: #e9ebee;
   /* 开关滑块：压在边框色（关）或主色（开）上，两套主题都得是浅色，
      所以不能用 `--color-surface`（暗色下它就是深灰）。 */
   --color-thumb: #ffffff;
 
-  /* 文字：深墨蓝。 */
-  --color-text: #0f172a;
-  --color-text-secondary: #475569;
+  /* 文字：中性墨色。蓝色只留给链接、主行动点与选中态。 */
+  --color-text: #1f2328;
+  --color-text-secondary: #4b5563;
   /* 次要文字：浅底上 ≥4.5:1。回归绊线：不要退回更浅的灰，
      12–13px 的小字在两种底色上都会读不清。 */
-  --color-text-muted: #5b6b7f;
+  --color-text-muted: #5f6670;
   /* 仅用于禁用态与非信息性装饰，不承载任何要读的内容。 */
-  --color-text-faint: #94a3b8;
+  --color-text-faint: #98a1aa;
 
   /* 边框：发丝线承担全部层次，没有投影可用。 */
-  --color-border: #e2e8f0;
-  --color-border-light: #f1f5f9;
+  --color-border: #ebedf0;
+  --color-border-light: #f2f3f5;
   /* 表单边界需要可辨认：发丝线在白底上只有 1.6:1，够不上控件轮廓的 3:1。 */
   --color-border-input: #7c8ba1;
 
@@ -120,19 +123,21 @@
 
   /* 阴影：规范要求发丝线深度、不叠投影。sm/md/lg 一律为 none，
      保留令牌名是为了让组件里的 `var(--shadow-md)` 继续有效而不是解析为空。
-     唯一的例外是浮层：模态与抽屉盖在内容之上，没有投影就分不清层。 */
+     例外两处：模态/抽屉这类浮层，以及对话输入容器 —— 输入框在白色工作区里
+     需要一点浮起感，否则只剩一条浅描边。卡片与面板仍不加投影。 */
   --shadow-sm: none;
   --shadow-md: none;
   --shadow-lg: none;
+  --shadow-composer: 0 6px 20px rgb(17 24 39 / 5%);
   --shadow-overlay: 0 24px 64px -16px rgb(38 37 30 / 18%), 0 0 0 1px rgb(38 37 30 / 6%);
 
   /* 圆角 */
   --radius-xs: 4px;
   --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
   /* 大圆角只给对话输入框这类「整块容器」用；按钮与卡片仍用 lg 及以下 */
-  --radius-xl: 16px;
+  --radius-xl: 22px;
   --radius-full: 9999px;
 
   /* 间距刻度（基准 4px） */
@@ -145,6 +150,15 @@
   --space-8: 32px;
   --space-12: 48px;
   --space-16: 64px;
+  /* 补档：组件里高频出现的 28/36/40/44/52/56/60px。按 4px 基准编号，
+     让 scoped 样式里不再出现「令牌 + px 混写」的写法。 */
+  --space-7: 28px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-11: 44px;
+  --space-13: 52px;
+  --space-14: 56px;
+  --space-15: 60px;
   /* 版面节奏：章节之间用 80px，卡片之间只用 16–24px。 */
   --space-section: 80px;
 
@@ -164,7 +178,18 @@
   --text-display-md: 1.625rem;
   --text-display-lg: 2.25rem;
   /* 首页级数字与独立展厅标题用，普通页面不要用。 */
+  /* 与 --text-display-lg 同为 2.25rem：两处调用语义不同（版面 display / 首页数字），
+     保留别名，不要删掉其中一个再让另一处改引用。 */
   --text-3xl: 2.25rem;
+
+  /* ---- 行距刻度 ----
+   * 之前组件里散着约 100 处字面 line-height。四档取的就是现有已用值，
+   * 收敛只换写法不改渲染：tight 给标题，normal 给组件内说明，body 给正文，
+   * loose 给页头副标题与长说明。新增行距一律从这里取。 */
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-body: 1.6;
+  --leading-loose: 1.7;
 
   /* 字重：display 恒为 400（规范的核心约定），标题靠字号与留白立起来，
      不靠加粗。600 只给组件级标题与表头。 */
@@ -182,12 +207,14 @@
   --font-mono:
     'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Consolas, 'Liberation Mono',
     monospace;
-  /* 文献气质的长标题（特藏/展览/学人）用衬线；这是全站唯一允许的非无衬线场景。 */
+  /* 文献气质的长标题（特藏/展览/学人）用衬线；这是全站唯一允许的非无衬线场景。
+     中文衬线刻意走系统回退栈，不引自托管中文衬线包：离线首屏体积优先，
+     且只在这三个 DH 页面出现，不为它牺牲全站加载预算。 */
   --font-serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', Georgia, serif;
 
   /* 布局 */
   --sidebar-width: 240px;
-  --navbar-height: 64px;
+  --navbar-height: 56px;
   --content-max: 1200px;
   /* 对话页的会话列宽：消息列与输入区共用同一条列宽。页头是例外 ——
      它用普通 padding-inline 贴边，不跟这条列宽对齐（见 AGENTS.md §7.3）。 */
@@ -213,6 +240,9 @@
      定义在共享样式表而不是特藏页里 —— `GraphCanvas` 等跨组件也引用它，
      页面级定义一旦改名，组件里会静默解析为空。 */
   --dh-radius: 4px;
+  /* DH 的「细线」档：展签徽章、标签片与分页控件的方角。与 --dh-radius 一起
+     构成 DH 模块的两档圆角，亮暗同值；页内不再写 2px 字面量。 */
+  --dh-radius-sm: 2px;
   /* DH 模块语义色：特藏/展览/学人/布局模块的硬编码颜色收敛为令牌。
      两套主题使用相同值，保证零视觉变化；未来调色只需改这里。 */
   --dh-text-warm: #f7f1e5;
@@ -233,15 +263,47 @@
   --dh-compass-south: #dba19a;
   --dh-scene-special: #eee0c2;
   --dh-scene-room: #8f8b81;
+  --dh-badge-default: #6b7280;
   --dh-scene-tooltip: #a8a49a;
   --dh-scene-tooltip-meta: #d0bd94;
   --dh-accent-green: #a9d3a1;
   --dh-accent-gold: #f0c27b;
   --dh-text-scene-muted: #e8e4d8;
 
-  /* 过渡 */
-  --transition-fast: 150ms ease;
-  --transition-normal: 200ms ease;
+  /* ---- 带透明度的 DH 派生色 ----
+     基色取亮暗同值的 --dh-text-warm，派生值因此也亮暗同值。之前特藏/学人/展览页
+     散落 rgb(247 241 229 / N%) 字面量，基色一改就静默脱钩；跨页面复用的档位
+     收敛到这里，单处使用的透明度直接在页面里写 color-mix(var(--dh-text-warm)…)。 */
+  --dh-text-warm-10: color-mix(in srgb, var(--dh-text-warm) 10%, transparent);
+  --dh-text-warm-18: color-mix(in srgb, var(--dh-text-warm) 18%, transparent);
+  --dh-text-warm-28: color-mix(in srgb, var(--dh-text-warm) 28%, transparent);
+  --dh-text-warm-62: color-mix(in srgb, var(--dh-text-warm) 62%, transparent);
+  /* 展厅装饰辉光有意冻结在固定基色上，不随主题派生：门厅深底在两套主题下同为深色，
+     这组金线/朱砂辉光也保持同一渲染值。它们不能从随主题变化的 --dh-gold /
+     --dh-accent-soft 派生（暗色的金与赧红是另一组值），所以这里是固定值令牌。 */
+  --dh-gold-veil: rgb(164 123 69 / 10%);
+  --dh-accent-glow: rgb(181 72 58 / 32%);
+  --dh-gold-ring: rgb(201 168 106 / 22%);
+
+  /* ---- 动效节奏 ----
+   * 组件里曾用 20+ 种字面时长与 5 种缓动；这几档就是其中已用值，
+   * 收敛为「同一语义一个值」。spin 单独一档：加载指示器全站统一转速。
+   * ambient 两档是循环类环境动画（呼吸/波动这类会一直跑的动画），不是加载
+   * 指示：节奏必须明显慢于过渡档，否则读起来像抖动；定义在 :root，
+   * 亮暗两套主题自然同值。过渡编排（入场 0.4–0.65s/stagger 之类）不走这两档。
+   * 新增动效一律取令牌，便于 prefers-reduced-motion 一处兜底。 */
+  --duration-fast: 150ms;
+  --duration-normal: 200ms;
+  --duration-slow: 280ms;
+  --duration-spin: 700ms;
+  --duration-ambient: 1.2s;
+  --duration-ambient-slow: 2.4s;
+  --ease-standard: ease;
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* 过渡：与上面的时长令牌同源，旧写法仍可用。 */
+  --transition-fast: var(--duration-fast) var(--ease-standard);
+  --transition-normal: var(--duration-normal) var(--ease-standard);
 
   /* 层级刻度：跨组件的全局层级只许用这里的值，页内装饰性层叠（局部
      stacking context 里的 1/5）可以用字面值。刻度关系必须保持：
@@ -287,12 +349,14 @@
   --color-cta-ring: rgba(59, 130, 246, 0.25);
   --color-on-cta: #ffffff;
 
-  --color-nav-bg: #1e293b;
+  --color-nav-bg: #0f172a;
   --color-nav-bg-strong: #172032;
   --color-nav-text: #f1f5f9;
   --color-nav-text-muted: #94a3b8;
   --color-nav-active: #1e3a5f;
   --color-nav-border: #334155;
+  --color-sidebar-bg: #0b1220;
+  --color-sidebar-border: #334155;
 
   --page-texture: none;
   --page-texture-size: 100% 100%;
@@ -312,7 +376,9 @@
   --color-text-faint: #64748b;
 
   --color-border: #334155;
-  --color-border-light: #1e293b;
+  /* 深色下同样要能在卡片（#1e293b）与画布（#0f172a）上读出分隔线，
+     与卡片同值的浅色会让表格行分隔线直接消失。 */
+  --color-border-light: #273548;
   /* 控件轮廓需要 3:1；更暗的灰在深蓝底上会看不出输入框边界。 */
   --color-border-input: #64748b;
 
@@ -368,6 +434,7 @@
   --dh-compass-south: #dba19a;
   --dh-scene-special: #eee0c2;
   --dh-scene-room: #8f8b81;
+  --dh-badge-default: #6b7280;
   --dh-scene-tooltip: #a8a49a;
   --dh-scene-tooltip-meta: #d0bd94;
   --dh-accent-green: #a9d3a1;
@@ -397,7 +464,7 @@ body {
   background-size: var(--page-texture-size);
   background-position: var(--page-texture-position);
   background-attachment: fixed;
-  line-height: 1.6;
+  line-height: var(--leading-body);
   /* Inter 的可变字体特性：等宽数字让表格与统计行的数字上下对齐。 */
   font-variant-numeric: tabular-nums;
 }
@@ -409,7 +476,8 @@ body {
 a {
   color: var(--color-primary-text);
   text-decoration: none;
-  /* 只给正文链接加下划线会在导航里也生效，所以由内容区单独声明，见 `.md-body a`。 */
+  /* 只给正文链接加下划线会在导航里也生效，所以由内容区单独声明，
+     见 MarkdownContent.vue 内的 `.markdown-body a`。 */
 }
 
 a:hover {
@@ -497,20 +565,20 @@ a:focus-visible,
   margin-bottom: var(--space-5);
 }
 
-/* ---- 数字人文弹窗主题 ----
- * 特藏页的 ModalShell / BaseModal 会 Teleport 到 body，页面级 `.special-view`
- * 样式覆盖不到。这里用共享 token 把纸底主题带进弹窗。 */
-.modal-panel.dh-modal {
-  background: var(--dh-surface);
-  border: 1px solid var(--dh-line);
-  border-radius: var(--dh-radius);
-  color: var(--dh-ink);
-
-  /* 弹窗内的旧块也可能引用全局 slate 令牌；在弹窗作用域重新接到暖色板。 */
+/* ---- DH 全局令牌重映射（唯一来源） ----
+ * 特藏页 `.special-view` 与 Teleport 到 body 的 `.dh-modal` 都在自己的作用域里
+ * 把旧块引用的全局 slate 令牌重新接到暖纸色板。此前 `.dh-modal` 与特藏页各持一份
+ * 手工副本并已漂移过，这里收敛成一份：`.dh-scope` 是给其它 DH 作用域复用的工具类，
+ * 后两个选择器保留原名，调用方不需要改。只定义变量、不含布局属性，Teleport 弹窗
+ * 与页面级作用域的层叠关系因此不受影响。 */
+.dh-scope,
+.modal-panel.dh-modal,
+.special-view {
   --color-bg: var(--dh-paper);
   --color-bg-subtle: var(--dh-surface-2);
   --color-surface: var(--dh-surface);
   --color-surface-hover: var(--dh-surface-2);
+  --color-surface-strong: var(--dh-surface-2);
   --color-inset: var(--dh-surface-2);
   --color-border: var(--dh-line);
   --color-border-light: var(--dh-line);
@@ -518,6 +586,7 @@ a:focus-visible,
   --color-text: var(--dh-ink);
   --color-text-secondary: var(--dh-ink-soft);
   --color-text-muted: var(--dh-ink-soft);
+  --color-text-faint: var(--dh-ink-soft);
   --color-primary: var(--dh-accent);
   --color-primary-text: var(--dh-accent);
   --color-primary-strong: var(--dh-accent);
@@ -525,6 +594,16 @@ a:focus-visible,
   --color-primary-light: var(--dh-surface-2);
   --color-primary-ring: var(--dh-accent-ring);
   --color-on-primary: var(--dh-text-on-dark);
+}
+
+/* ---- 数字人文弹窗主题 ----
+ * 特藏页的 ModalShell / BaseModal 会 Teleport 到 body，页面级 `.special-view`
+ * 样式覆盖不到。暖色令牌映射在上面与 `.special-view` 共用，这里只补弹窗外观。 */
+.modal-panel.dh-modal {
+  background: var(--dh-surface);
+  border: 1px solid var(--dh-line);
+  border-radius: var(--dh-radius);
+  color: var(--dh-ink);
 }
 
 .dh-modal .modal-shell-head {
@@ -575,7 +654,7 @@ a:focus-visible,
 }
 
 .modal-panel.dh-modal textarea {
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .modal-panel.dh-modal input:focus,
@@ -612,7 +691,7 @@ a:focus-visible,
 .dh-modal .btn-dh-primary {
   border-color: var(--dh-accent);
   background: var(--dh-accent);
-  color: #fff;
+  color: var(--dh-text-on-dark);
 }
 
 .dh-modal .btn.btn-primary:hover:not(:disabled),
@@ -743,8 +822,8 @@ a:focus-visible,
   color: var(--color-on-primary);
 }
 
-/* 辅助行动按钮：官网橙。只给登录、检索、定位这类真正要人点的地方，
-   主按钮仍是蓝色 —— 橙色铺开就没有主次了。 */
+/* 辅助行动按钮：与主色同亮蓝，只给登录、检索、定位这类真正要人点的地方。
+   主按钮与它同色是现行品牌规范；不要在这里引入第二种色相，也不要给导航/页签涂主色。 */
 .btn-cta {
   background: var(--color-cta-strong);
   color: var(--color-on-cta);
@@ -755,21 +834,21 @@ a:focus-visible,
   background: var(--color-cta-hover);
 }
 
-/* 次级按钮：白卡片压在纸底上，靠发丝线而不是投影分层。 */
+/* 次级按钮：软灰底、无硬描边，和白色工作区保持同一套块面语言。 */
 .btn-secondary {
-  background: var(--color-surface);
+  background: var(--color-bg-subtle);
   color: var(--color-text);
-  border-color: var(--color-border-input);
+  border-color: transparent;
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-text-muted);
+  background: var(--color-inset);
+  border-color: transparent;
 }
 
 .btn-danger {
   background: var(--color-danger-strong);
-  color: #fff;
+  color: var(--color-on-primary);
 }
 
 .btn-danger:hover:not(:disabled) {
@@ -860,7 +939,7 @@ a:focus-visible,
   color: var(--color-text);
 }
 
-/* 选中态用白卡片 + 墨字，不用主色 —— 分段控件到处都是，涂橙会稀释主行动点。 */
+/* 选中态用白卡片 + 墨字，不用主色 —— 分段控件到处都是，涂亮蓝会稀释主行动点。 */
 .segmented button.active {
   background: var(--color-surface);
   color: var(--color-text);
@@ -1026,13 +1105,13 @@ a:focus-visible,
   max-width: 62ch;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
 }
 
 /* 内容页页头的公共骨架：eyebrow 与标题字号由各页面共用；
    页面只在需要时追加布局差异。 */
-/* 段落标签：小号、拉开字距、中性色。规范里橙色只给主行动点，
-   这里若涂橙，全站每页顶部都会多一块橙色，主按钮就不再突出。 */
+/* 段落标签：小号、拉开字距、中性色。规范里亮蓝只给主行动点，
+   这里若涂亮蓝，全站每页顶部都会多一块蓝色，主按钮就不再突出。 */
 .eyebrow {
   margin: 0 0 var(--space-2);
   color: var(--color-text-muted);
@@ -1047,7 +1126,7 @@ a:focus-visible,
   margin: 0 0 var(--space-2);
   font-size: var(--text-display-md);
   font-weight: var(--weight-regular);
-  line-height: 1.25;
+  line-height: var(--leading-tight);
   letter-spacing: 0;
   color: var(--color-text);
 }
@@ -1061,7 +1140,7 @@ a:focus-visible,
   border-radius: var(--radius-full);
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   letter-spacing: 0.02em;
 }
 
@@ -1094,7 +1173,7 @@ a:focus-visible,
   display: inline-block;
   padding: 2px var(--space-2);
   border-radius: var(--radius-xs);
-  color: #fff;
+  color: var(--color-on-primary);
   white-space: nowrap;
 }
 
@@ -1126,7 +1205,7 @@ a:focus-visible,
   color: var(--color-text);
 }
 
-/* 激活态用墨色而不是橙色：页签是导航，不是行动点。 */
+/* 激活态用墨色而不是亮蓝：页签是导航，不是行动点。 */
 .tabs button.active {
   color: var(--color-text);
   border-bottom-color: var(--color-text);
@@ -1167,6 +1246,7 @@ a:focus-visible,
   padding: var(--space-12) var(--space-4);
   color: var(--color-text-muted);
   font-size: var(--text-base);
+  animation: fadeIn var(--duration-fast) var(--ease-standard);
 }
 
 .status-msg.error {
@@ -1182,6 +1262,7 @@ a:focus-visible,
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
+  animation: fadeIn var(--duration-fast) var(--ease-standard);
 }
 
 .notice-banner.success {
@@ -1206,7 +1287,7 @@ a:focus-visible,
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .notice-banner .banner-text svg {
@@ -1214,7 +1295,16 @@ a:focus-visible,
   margin-top: 1px;
 }
 
-/* ---- 工具类：空状态 ---- */
+/* ---- 工具类：空状态 ----
+ * 内部 DOM 结构约定（主导写法，特藏/规章/借阅/馆藏检索/活动中心都在用，
+ * 新页面照此写，不要发明第二套）：
+ *   <div class="empty-state">
+ *     <AppIcon name="…" :size="36-40" />            ← 可选：装饰图标，不承担信息
+ *     <p>主文：一句话说明为什么是空的</p>            ← 主文固定用 <p>
+ *     <span class="muted small">副文（可选）</span>
+ *     <button|router-link class="btn btn-secondary btn-sm">动作（可选）</…>
+ *   </div>
+ * 层级由结构表达：p 是主文、其余是辅助；不要用 strong/span 充当主文行。 */
 .empty-state {
   display: flex;
   flex-direction: column;
@@ -1224,6 +1314,7 @@ a:focus-visible,
   padding: var(--space-12) var(--space-4);
   text-align: center;
   color: var(--color-text-muted);
+  animation: fadeIn var(--duration-fast) var(--ease-standard);
 }
 
 .empty-state svg {
@@ -1233,7 +1324,7 @@ a:focus-visible,
 .empty-state p {
   font-size: var(--text-base);
   max-width: 400px;
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 /* iOS 对小于 16px 的表单控件会在聚焦时自动缩放页面，移动端统一抬到 16px。 */
@@ -1248,6 +1339,8 @@ a:focus-visible,
 }
 
 /* ---- 动画 ---- */
+/* 全站唯一的 reduced-motion 兜底。组件里不要再写 0.001ms / animation:none 这类
+   第二份实现；JS 侧的 rAF 动效读 utils/motion.js 的 prefersReducedMotion()。 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1283,6 +1376,9 @@ a:focus-visible,
   }
 }
 
+/* 全站唯一的 spinner 关键帧。组件 scoped 块不再各定义一份：Vue 只重写本块内
+   定义过的 keyframes 名，因此组件里的 `animation: spin var(--duration-spin)`
+   会直接引用到这里的全局定义，不会被加上 scope 后缀。 */
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -1435,7 +1531,7 @@ a:focus-visible,
 
 ::-webkit-scrollbar-thumb {
   background: var(--color-border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -1447,4 +1543,5 @@ a:focus-visible,
 /* 767：平板以下 */
 /* 900：两栏收窄 */
 /* 1023 / 1024：移动抽屉与常驻侧栏的分界 */
-/* 380 / 1100：对话页头与同步任务卡的例外档位（见文件头部说明） */
+/* 380 / 480 / 1100：对话页头、阅读活动档案、同步任务卡与对话目录的例外档位
+   （见文件头部说明；新增断点前先对照那份刻度） */

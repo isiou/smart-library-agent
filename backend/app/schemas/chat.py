@@ -31,19 +31,33 @@ class MessageRequest(BaseModel):
     #
     # 深度思考：本轮启用 provider 的思考模式（会显著变慢且更贵，默认关闭）。
     # 联网搜索：本轮允许模型使用联网搜索补充馆藏与规章之外的信息。
-    # attachment_id：`POST /chat/attachments` 返回的 id，本轮把它抽出的文本一并注入。
+    # attachment_ids：`POST /chat/attachments` 返回的 id 列表，随本轮消息一并注入。
     deep_think: bool = False
     web_search: bool = False
-    attachment_id: str | None = Field(default=None, max_length=64)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=8)
 
 
 class AttachmentResponse(BaseModel):
-    """附件抽取结果。`text` 不回传 —— 前端只需要预览与字数。"""
+    """附件上传结果。`text` 与原始字节不回传 —— 前端只需要预览与元数据。"""
 
     id: str
     name: str
+    mime: str
+    size: int
+    kind: str
     chars: int
     preview: str
+    # 登录用户的附件已在本机落盘，可凭 id 下载；游客附件只在进程内。
+    downloadable: bool = False
+
+
+class ChatCapabilities(BaseModel):
+    """对话页可用的输入能力，由后端配置决定；前端据此隐藏入口。"""
+
+    thinking_enabled: bool
+    reasoning_effort: str | None = None
+    image_input: bool = False
+    max_attachments: int = 4
 
 
 class MessageResponse(BaseModel):
@@ -59,8 +73,10 @@ class MessageResponse(BaseModel):
     sources: list[dict] | None = None
     # 结构化结果卡片：[{kind, mode, items}]。书目字段由工具提供，模型不参与。
     cards: list[dict] | None = None
-    # 这条用户消息带过的附件名（只存名字，不存正文）；助手消息上恒为 None。
+    # 旧消息只有一个附件名时的兼容字段；新消息用下面的 `attachments` 列表。
     attachment_name: str | None = None
+    # 这条用户消息带过的附件摘要：[{id,name,mime,size,kind}]；助手消息上恒为 None。
+    attachments: list[dict] | None = None
     # 助手消息的思考内容与耗时（开了「深度思考」才有）；用户消息上恒为 None。
     reasoning: str | None = None
     reasoning_seconds: int | None = None

@@ -16,7 +16,7 @@ import asyncio
 import logging
 import re
 from datetime import date, timedelta
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -27,6 +27,7 @@ from app.config import OFFICIAL_CONTENT_MONTHS
 from app.database.models import KnowledgeEntry, ReadingArticle, Regulation
 from app.services.knowledge_vector_service import vectorize_entry
 from app.services.rag_service import RAGService
+from app.utils.datetimes import now_local_naive
 
 
 logger = logging.getLogger(__name__)
@@ -226,6 +227,11 @@ def summarize(text: str) -> str:
 async def _fetch(client: httpx.AsyncClient, url: str) -> str | None:
     try:
         response = await client.get(url)
+        if 300 <= response.status_code < 400:
+            # client 是 `follow_redirects=False`：3xx 不再跟随（见 sync_all 的
+            # 注释）。把重定向当成失败上报，否则会把跳转页的正文当文章入库。
+            logger.warning("Official content %s returned redirect %s", url, response.status_code)
+            return None
         if response.status_code >= 400:
             logger.warning("Official content %s returned %s", url, response.status_code)
             return None
@@ -235,7 +241,39 @@ async def _fetch(client: httpx.AsyncClient, url: str) -> str | None:
         return None
 
 
+_ALLOWED_FETCH_SCHEMES = ("http", "https")
+#: 出站抓取唯一允许的主机，由 BASE_URL 推出（当前是 library.xujc.com）。
+_ALLOWED_FETCH_HOST = (urlsplit(BASE_URL).hostname or "").lower()
+
+
+def _is_allowed_fetch_url(url: str) -> bool:
+    """出站抓取的地址是否仍在官网主机上。
+
+    同步流程会"跟随列表页里的链接"再抓一次正文（`parse_list_items` →
+    `_fetch_article`），而 href 是上游页面的内容，`_absolute()` 只做 urljoin、
+    不校验主机。缺这道校验时，列表页里一条站外链接（内网服务、云元数据地址）
+    会被后端原样 GET，抓回的正文再经 `upsert()` 落进 `regulations` /
+    `knowledge_entries`；这两张表分别有匿名可读的 `GET /regulations/{id}` 与
+    `GET /knowledge/{id}`，于是形成"读内网 → 落库 → 公开读回"的外带链。
+
+    `latest_news_service._official_url()` 对同一类抓取已有 host+scheme 校验，
+    这里补齐 host 维度；刻意不断言 `/page.htm` 后缀 —— 本模块还要抓
+    `list.htm` 列表页与 `zt_7935` 之类的栏目页。
+    """
+    parsed = urlsplit((url or "").strip())
+    if parsed.scheme.lower() not in _ALLOWED_FETCH_SCHEMES:
+        return False
+    return (parsed.hostname or "").lower() == _ALLOWED_FETCH_HOST
+
+
 async def _fetch_article(client: httpx.AsyncClient, url: str) -> str:
+    if not _is_allowed_fetch_url(url):
+        # 只记主机名：URL 本身是上游内容，可能带控制字符，不适合直接进日志。
+        logger.warning(
+            "Official content skipped a non-official URL (host=%s)",
+            urlsplit((url or "").strip()).hostname or "-",
+        )
+        return ""
     html = await _fetch(client, url)
     return parse_article_text(html or "")
 
@@ -411,7 +449,8 @@ async def sync_reading_articles(
     months: int = OFFICIAL_CONTENT_MONTHS,
 ) -> dict:
     """把最近 `months` 个月的阅读活动文章写入档案表；不生成活动时间。"""
-    cutoff = date.today() - timedelta(days=months * 31)
+    # 全系统统一北京时间：`date.today()` 跟随宿主机时区，非 +8 部署的窗口会漂移一天。
+    cutoff = now_local_naive().date() - timedelta(days=months * 31)
     stats = {"created": 0, "updated": 0, "skipped": 0, "failed": 0}
     seen: set[str] = set()
 
@@ -518,7 +557,10 @@ async def sync_all(session: AsyncSession, *, months: int = OFFICIAL_CONTENT_MONT
     async with _sync_lock:
         headers = {"User-Agent": USER_AGENT, "Accept": "text/html"}
         result = {}
-        async with httpx.AsyncClient(timeout=25, follow_redirects=True, headers=headers) as client:
+        # `follow_redirects=False`：抓取目标已由 `_is_allowed_fetch_url` 限定在
+        # 官网主机，一旦允许跟随跳转，官网某个页面上的 302 就能把请求带到内网，
+        # 前面那道校验等于被绕过。`_fetch` 把 3xx 当失败上报。
+        async with httpx.AsyncClient(timeout=25, follow_redirects=False, headers=headers) as client:
             sections = (
                 ("guides", lambda: sync_service_guides(session, client)),
                 ("regulations", lambda: sync_regulations(session, client)),
@@ -538,30 +580,17 @@ async def sync_all(session: AsyncSession, *, months: int = OFFICIAL_CONTENT_MONT
 
 async def sync_loop(session_factory) -> None:
     """启动时立即同步一次，之后按落库配置的间隔刷新；失败不影响下一轮。"""
-    from app.services.sync_admin_service import (
-        DISABLED_POLL_SECONDS,
-        execute_recorded,
-        get_loop_setting,
-    )
+    from app.services.sync_admin_service import configurable_sync_loop
 
-    while True:
-        setting = await get_loop_setting(session_factory, "official_content")
-        try:
-            if setting["enabled"]:
+    async def _work(setting: dict) -> tuple[str, dict]:
+        # months 必须取本轮循环读到的配置：壳保证传进来的就是执行前读取的那一份，
+        # 数据库覆盖环境变量的语义与改配置下一轮生效都依赖这一点。
+        months = setting["months"] or OFFICIAL_CONTENT_MONTHS
+        async with session_factory() as session:
+            result = await sync_all(session, months=months)
+        failed = sum(
+            int((result.get(key) or {}).get("failed", 0)) for key in ("guides", "regulations", "reading")
+        )
+        return ("success" if failed == 0 else "partial"), result
 
-                async def _work(months=setting["months"] or OFFICIAL_CONTENT_MONTHS):
-                    async with session_factory() as session:
-                        result = await sync_all(session, months=months)
-                    failed = sum(
-                        int((result.get(key) or {}).get("failed", 0))
-                        for key in ("guides", "regulations", "reading")
-                    )
-                    return ("success" if failed == 0 else "partial"), result
-
-                await execute_recorded(session_factory, "official_content", "scheduled", _work)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Scheduled official content sync failed")
-        seconds = setting["interval_hours"] * 3600 if setting["enabled"] else DISABLED_POLL_SECONDS
-        await asyncio.sleep(max(seconds, DISABLED_POLL_SECONDS))
+    await configurable_sync_loop(session_factory, "official_content", _work, log=logger)

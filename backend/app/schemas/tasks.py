@@ -18,6 +18,20 @@ class TaskAcceptedOut(BaseModel):
     location: str
 
 
+class TaskConflictOut(BaseModel):
+    """长任务端点撞上同 key 进行中任务的 409 响应体。
+
+    前端 `useBackgroundTask` 在 409 时读取 `task_id` 接管既有任务的轮询，
+    所以这两个键是**对外契约**而非错误详情：改键名或删 `task_id` 会让
+    页面在任务已存在时丢失接管能力。各端点经 `responses={409: ...}`
+    声明本模型（`JSONResponse` 不走 response_model 校验，声明仅供
+    OpenAPI 与契约测试引用）。
+    """
+
+    detail: str
+    task_id: str
+
+
 class BackgroundTaskOut(BaseModel):
     """一个长任务的状态快照。"""
 

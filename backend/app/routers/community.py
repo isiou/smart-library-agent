@@ -18,10 +18,10 @@ from app.schemas.community import (
     InterestProfileOut,
     PeerMatchOut,
 )
-from app.schemas.tasks import TaskAcceptedOut
+from app.schemas.tasks import TaskAcceptedOut, TaskConflictOut
 from app.services import interest_graph_service as igs
 from app.services import task_service
-from app.utils.auth import get_current_user, require_admin
+from app.utils.auth import get_current_user, is_admin, require_admin
 
 
 router = APIRouter(prefix="/api/v1/community", tags=["community"])
@@ -55,7 +55,7 @@ async def my_matches(
     """
     limit = max(1, min(limit, 20))
     profiles, communities = await igs.load_snapshot(session)
-    admin = current_user.role == "admin"
+    admin = is_admin(current_user)
 
     me = next((p for p in profiles if p.user_id == current_user.id), None)
     if me is None:
@@ -92,7 +92,7 @@ async def list_communities(
     """社群目录公开聚合信息；详细成员只向该社群成员展示。"""
     profiles, communities = await igs.load_snapshot(session)
     by_id = {p.user_id: p for p in profiles}
-    admin = current_user.role == "admin"
+    admin = is_admin(current_user)
     visible = _visible_ids(profiles, current_user.id, admin)
     result = []
     for community in communities:
@@ -169,7 +169,9 @@ async def _run_community_recompute(task_id: str) -> dict:
     }
 
 
-@router.post("/recompute", response_model=TaskAcceptedOut, status_code=202)
+@router.post(
+    "/recompute", response_model=TaskAcceptedOut, status_code=202, responses={409: {"model": TaskConflictOut}}
+)
 async def recompute(_admin=Depends(require_admin)):
     """重新计算兴趣图谱与社群（清理旧的社群分组）。
 
@@ -198,7 +200,7 @@ async def list_readers(
     「按 id 查一个」等于把同一个结果集算一遍再在 Python 里过滤，不省任何开销。
     """
     profiles, _communities = await igs.load_snapshot(session)
-    admin = current_user.role == "admin"
+    admin = is_admin(current_user)
     visible = [p for p in profiles if admin or p.profile_visibility == "public"]
     return [
         _profile_out(

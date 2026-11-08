@@ -147,7 +147,7 @@ onMounted(loadCached)
 .ai-panel {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  /* 左侧橙色竖线是这一块"AI 生成"的唯一标记：橙色只做标记，不做底色。 */
+  /* 左侧亮蓝竖线是这一块「AI 生成」的唯一标记：主色只做标记，不做底色。 */
   border-left: 2px solid var(--color-primary);
   border-radius: var(--radius-lg);
   padding: var(--space-4) var(--space-5);

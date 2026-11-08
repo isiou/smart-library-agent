@@ -1,5 +1,5 @@
 /** 知识库前端 API：条目 CRUD、向量索引与批量导入。 */
-import client from './client'
+import client, { uploadTimeoutForSize } from './client'
 
 // 重新索引与导入在服务端同步执行并逐条算嵌入，远超共享的 30s 超时。
 // timeout: 0 表示不设客户端超时。
@@ -47,7 +47,11 @@ export async function uploadPdf(file, category = 'general', refine = false, refi
     // 留空表示沿用服务端的 REFINE_PROVIDER 设置。
     if (refineProvider) form.append('refine_provider', refineProvider)
   }
-  const { data } = await client.post('/knowledge/upload-pdf', form)
+  // 上传耗时与体积近似线性（上行 + 落盘 + 页数统计），按体积估算；不用
+  // `timeout: 0`，否则 TCP 半断时弹窗会永远停在「上传中」。
+  const { data } = await client.post('/knowledge/upload-pdf', form, {
+    timeout: uploadTimeoutForSize(file?.size),
+  })
   return data
 }
 

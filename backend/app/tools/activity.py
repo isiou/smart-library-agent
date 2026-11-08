@@ -68,11 +68,16 @@ def _format(activity, now: datetime) -> str:
 async def list_activities(when: str = "upcoming", keyword: str = "", limit: int = 5) -> str:
     """
     工具作用：查询活动中心已发布的讲座、展览、读书会、培训与竞赛。
-    使用条件：读者询问活动中心的排期活动、报名方式或往期活动时调用；本工具对应活动中心的「排期活动」视图。读者笼统询问“最近有哪些活动、讲座或通知”时，先调用 `get_current_datetime`，再在同一轮同时调用本工具、`search_latest_news` 与 `list_reading_activities`。官网新闻与通知由 `search_latest_news` 负责，阅读档案由 `list_reading_activities` 负责。
+    使用条件：需登录，未登录返回登录提示。读者询问活动中心的排期活动、报名方式或往期活动时调用；本工具对应活动中心的「排期活动」视图。读者笼统询问“最近有哪些活动、讲座或通知”时，先调用 `get_current_datetime`，再在同一轮同时调用本工具、`search_latest_news` 与 `list_reading_activities`。官网新闻与通知由 `search_latest_news` 负责，阅读档案由 `list_reading_activities` 负责。
     参数与可选：`when` 可取 `upcoming`、`ongoing`、`past` 或 `all`，默认 `upcoming`；`keyword` 为可选筛选词；`limit` 为返回条数，范围 1–10，默认 5。
     返回值：返回活动标题、时间、地点、主办与报名信息；只包含已发布活动。
-    失败与边界：查不到不代表不存在，草稿可能尚未发布；不要补充未发布内容或编造报名链接。参数无效时说明可选值。
+    失败与边界：未登录时提示登录后使用（活动目录 REST 端点同样要求登录，两条入口的口径一致）。查不到不代表不存在，草稿可能尚未发布；不要补充未发布内容或编造报名链接。参数无效时说明可选值。
     """
+    # 活动目录 REST 端点要求登录；工具曾经对游客放行，同一份数据两套权限。
+    # 与 get_activity_detail 的未登录文案保持同一句式。
+    if current_user_id.get() is None:
+        return "活动目录查询需要登录后使用。"
+
     limit = clamp_int(limit, default=5, minimum=1, maximum=_MAX_ROWS)
     when = clean_text(when).lower() or "upcoming"
     if when not in ("upcoming", "ongoing", "past", "all"):

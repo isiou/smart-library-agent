@@ -26,7 +26,7 @@ npm ci --allow-remote=all   # 按 package-lock.json 安装（npm 12 需允许异
 npm run dev           # http://127.0.0.1:5173
 npm run build         # 生产构建 → dist/
 npm run preview       # 本地预览构建产物
-npm run verify        # 模板绑定 / 图谱 / SSE / 分页映射 / 组件渲染 / UI 契约守卫（12 个脚本）
+npm run verify        # 模板绑定 / 图谱 / SSE / 分页映射 / 组件渲染 / UI 契约 / 对比度守卫（13 个脚本）
 npm run format        # Prettier 格式化
 npm run format:check  # Prettier 检查
 ```
@@ -53,7 +53,9 @@ frontend/
 │   ├── verify_sse.mjs                  # SSE 分帧、CRLF、分块与坏 JSON
 │   ├── verify_async_guard.mjs          # loading 并发与 latest 丢弃
 │   ├── verify_borrowing_status.mjs     # 到期日边界（当天不误报逾期）
-│   └── verify_ui_contracts.mjs         # 导航/路由/图标与 CSS 变量契约
+│   ├── verify_ui_contracts.mjs         # 导航/路由/图标与 CSS 变量契约
+│   ├── verify_layout_geometry.mjs      # v5.1 直角边 / 中庭 / 锚点 / 分类兜底
+│   └── verify_contrast.mjs             # 亮暗两套语义色 4.5:1、DH 组合与暗色令牌覆盖
 └── src/
     ├── main.js                     # Vue 初始化
     ├── App.vue                     # 根组件 → NConfigProvider（Naive 主题适配）→ AppLayout
@@ -76,6 +78,7 @@ frontend/
     │   ├── useAutoScroll.js        # 过程时间线与消息列自动跟随底部
     │   ├── useBackgroundTask.js    # 长任务提交、轮询、409 接续与卸载清理
     │   ├── useNaiveTheme.js        # style.css 令牌 → Naive UI 主题（亮暗跟随系统）
+    │   ├── useNotice.js            # 全局轻提示队列（notify / dismiss 唯一入口）
     │   ├── useSpeech.js            # Web Speech API（语音输入/播报，特性检测）
     │   ├── useThemeMode.js         # 跟随系统 / 浅色 / 深色三档主题
     │   └── special/                 # 特藏页按展区拆分的 items/graph/curation/tabs
@@ -88,7 +91,7 @@ frontend/
     │   ├── chartTheme.js           # ECharts / G6 图表色板（唯一来源）
     │   └── …                       # sse / toolMeta / graphLayout / bookSearchQuery 等纯函数
     ├── views/                      # 19 个页面
-    │   ├── ChatView.vue                    # /chat（核心：会话历史 + 对话，铺满整块）
+    │   ├── ChatView.vue                    # /chat（核心：单栏对话，会话在侧栏）
     │   ├── BookSearchView.vue              # /books
     │   ├── BookDetailView.vue              # /books/detail/:id
     │   ├── BorrowingView.vue               # /borrowing
@@ -106,17 +109,21 @@ frontend/
     │   ├── ExhibitionView.vue              # /special/exhibition/:id
     │   ├── ScholarProfileView.vue          # /special/scholar/:id
     │   └── SourceDetailView.vue            # /sources/:collection/:id
-    └── components/                 # 29 个组件
+    └── components/                 # 34 个组件
         ├── layout/                 # AppLayout / NavBar / SideBar
         ├── layout-map/             # LayoutScene（three.js 三维平面图）
         ├── chat/                   # MessageList, ChatBubble, ChatInput, MarkdownContent,
         │                           #   ChatProcess（思考+工具的统一过程时间线）,
+        │                           #   ChatAttachments（多附件卡片与历史图片取回）,
+        │                           #   ChatSessionList（侧栏会话历史）,
         │                           #   BookResultCards（书目卡片与内嵌反馈）,
         │                           #   PersonaLifecycleBar
         ├── common/                 # BaseModal（唯一模态框外壳）, ModalShell（头部/正文/底部）,
         │                           #   PagerBar（共享分页）, AppIcon, ConfirmDialog,
         │                           #   AdminFormModal, LoginModal, AiInsightPanel,
-        │                           #   ThemeToggle（主题三档切换）
+        │                           #   ThemeToggle（主题三档切换）,
+        │                           #   AppSkeleton（共享骨架屏）, NoticeHost（全局轻提示）,
+        │                           #   TaskStatus（长任务状态与已耗时）
         ├── activities/             # ReadingActivitiesPanel（活动中心阅读档案）
         ├── books/                  # CatalogHighlights（热门榜与馆员推荐）
         ├── community/              # InterestGraphPanel（管理员兴趣分析）
@@ -129,31 +136,31 @@ frontend/
 
 `src/router/index.js` 中共 **23 条路由记录**（19 个页面组件 + 4 条重定向）：
 
-| 路径                       | 页面                  | 认证 | 管理员 | 说明                                                                                              |
-| -------------------------- | --------------------- | ---- | ------ | ------------------------------------------------------------------------------------------------- |
-| `/login`                   | —（重定向到 /chat）   | —    | —      | 只为直达链接保留                                                                                  |
-| `/`                        | —（重定向到 /chat）   | —    | —      | —                                                                                                 |
-| `/chat`                    | ChatView              | 可选 | —      | 核心对话页（游客可用）                                                                            |
-| `/books`                   | BookSearchView        | 可选 | —      | 检索首页；`?q=`/`?field=`/`?category=`/`?page=` 进结果层；`BOOK_DATA_SOURCE=online` 时走实时 OPAC |
-| `/books/detail/:id`        | BookDetailView        | 可选 | —      | 对话书目卡片进入的详情；`?source=opac` 或 `db`、`from=chat` 控制数据源与返回兜底 |
-| `/layout`                  | LibraryLayoutView     | 可选 | —      | 馆藏布局：四层平面 + 索书号定位；`?call_no=` 可分享具体位置                                       |
-| `/regulations`             | RegulationView        | 可选 | —      | 规章查看；管理员可增删改                                                                          |
-| `/special`                 | SpecialCollectionView | 可选 | —      | 全屏独立展厅；`?tab=` 切换展厅/图谱/策展                                                          |
-| `/special/scholar/:id`     | ScholarProfileView    | 可选 | —      | 学人档案（可收藏/分享）                                                                           |
-| `/latest-news`             | LatestNewsView        | 可选 | —      | 官网最新消息                                                                                      |
-| `/sources/:collection/:id` | SourceDetailView      | 可选 | —      | 引用来源详情                                                                                      |
-| `/community`               | CommunityView         | 是   | —      | 兴趣图谱与学习社群                                                                                |
-| `/special/exhibition/:id`  | ExhibitionView        | 可选 | —      | 线上展览独立页（章节、展项、来源）                                                                |
-| `/space`                   | SpaceView             | 是   | —      | 空间使用分析                                                                                      |
-| `/activities`              | ActivityCenterView    | 可选 | —      | 活动中心：排期活动（登录） / 阅读活动档案（公开）；管理员可录入、同步与整理                       |
-| `/reading-activities`      | —（重定向到活动中心） | —    | —      | 兼容旧链接，转到 `/activities?tab=reading`                                                        |
-| `/borrowing`               | BorrowingView         | 是   | —      | 个人借阅记录                                                                                      |
-| `/memory`                  | MemoryView            | 是   | —      | 长期记忆：重建 / 清空                                                                             |
-| `/insights`                | InsightsView          | 是   | 是     | 馆藏分析                                                                                          |
-| `/knowledge`               | KnowledgeManageView   | 是   | 是     | 知识库管理                                                                                        |
-| `/admin`                   | AdminDashboard        | 是   | 是     | 系统统计与管理                                                                                    |
-| `/admin/sync`              | AdminSyncView         | 是   | 是     | 同步任务配置、运行记录与图表                                                                      |
-| `/:pathMatch(.*)*`         | —（重定向到 /chat）   | —    | —      | 未匹配路径                                                                                        |
+| 路径                       | 页面                  | 认证 | 管理员 | 说明                                                                                                    |
+| -------------------------- | --------------------- | ---- | ------ | ------------------------------------------------------------------------------------------------------- |
+| `/login`                   | —（重定向到 /chat）   | —    | —      | 只为直达链接保留                                                                                        |
+| `/`                        | —（重定向到 /chat）   | —    | —      | —                                                                                                       |
+| `/chat`                    | ChatView              | 可选 | —      | 核心对话页（游客可用）                                                                                  |
+| `/books`                   | BookSearchView        | 可选 | —      | 检索首页；`?q=`/`?field=`/`?category=`/`?page=` 进结果层；`BOOK_DATA_SOURCE=online` 时走实时 OPAC       |
+| `/books/detail/:id`        | BookDetailView        | 可选 | —      | 对话书目卡片进入的详情；`?source=opac` 或 `db`、`from=chat` 控制数据源与返回兜底                        |
+| `/layout`                  | LibraryLayoutView     | 可选 | —      | 馆藏布局：四层直角化书架色块 + 索书号/馆藏地定位；`?call_no=`、`?shelf=` 与 `?shelf_number=` 可分享定位 |
+| `/regulations`             | RegulationView        | 可选 | —      | 规章查看；管理员可增删改                                                                                |
+| `/special`                 | SpecialCollectionView | 可选 | —      | 全屏独立展厅；`?tab=` 切换展厅/图谱/策展                                                                |
+| `/special/scholar/:id`     | ScholarProfileView    | 可选 | —      | 学人档案（可收藏/分享）                                                                                 |
+| `/latest-news`             | LatestNewsView        | 可选 | —      | 官网最新消息                                                                                            |
+| `/sources/:collection/:id` | SourceDetailView      | 可选 | —      | 引用来源详情                                                                                            |
+| `/community`               | CommunityView         | 是   | —      | 兴趣图谱与学习社群                                                                                      |
+| `/special/exhibition/:id`  | ExhibitionView        | 可选 | —      | 线上展览独立页（章节、展项、来源）                                                                      |
+| `/space`                   | SpaceView             | 是   | —      | 空间使用分析                                                                                            |
+| `/activities`              | ActivityCenterView    | 可选 | —      | 活动中心：排期活动（登录） / 阅读活动档案（公开）；管理员可录入、同步与整理                             |
+| `/reading-activities`      | —（重定向到活动中心） | —    | —      | 兼容旧链接，转到 `/activities?tab=reading`                                                              |
+| `/borrowing`               | BorrowingView         | 是   | —      | 个人借阅记录                                                                                            |
+| `/memory`                  | MemoryView            | 是   | —      | 长期记忆：重建 / 清空                                                                                   |
+| `/insights`                | InsightsView          | 是   | 是     | 馆藏分析                                                                                                |
+| `/knowledge`               | KnowledgeManageView   | 是   | 是     | 知识库管理                                                                                              |
+| `/admin`                   | AdminDashboard        | 是   | 是     | 系统统计与管理                                                                                          |
+| `/admin/sync`              | AdminSyncView         | 是   | 是     | 同步任务配置、运行记录与图表                                                                            |
+| `/:pathMatch(.*)*`         | —（重定向到 /chat）   | —    | —      | 未匹配路径                                                                                              |
 
 > 没有独立的登录页面组件：`/login` 只是重定向到 `/chat`。真正的登录 UI 是
 > `components/common/LoginModal.vue`，由 `NavBar.vue` 在查询参数出现 `?login=1` 时弹出
@@ -205,11 +212,11 @@ frontend/
 
 按角色过滤后的实际可见项：
 
-| 角色           | 数量 | 可见菜单项                                                     |
-| -------------- | ---- | -------------------------------------------------------------- |
+| 角色           | 数量 | 可见菜单项                                                               |
+| -------------- | ---- | ------------------------------------------------------------------------ |
 | 游客（未登录） | 7    | 智能问答、馆藏检索、规章查询、最新消息、活动中心、特藏数字人文、馆藏布局 |
-| 学生（已登录） | 11   | 上述 + 借阅记录、空间使用、学习社群、长期记忆                  |
-| 管理员         | 15   | 全部                                                           |
+| 学生（已登录） | 11   | 上述 + 借阅记录、空间使用、学习社群、长期记忆                            |
+| 管理员         | 15   | 全部                                                                     |
 
 ## 认证流程
 
@@ -255,20 +262,26 @@ frontend/
 `--content-max` 与内边距（见下节）。普通内容页限宽是为了控制正文行长；
 对话页不受这个约束 —— 可用宽度本身就是它的产品体验。
 
-页面内部是**两栏**：左侧会话历史（240px，可收起），右侧对话区。
+页面是**单栏**：会话历史在左侧应用侧栏的「会话」视图里（`ChatSessionList.vue`），
+对话区独占整块工作区。桌面端**没有顶栏**，主题与账户控制在侧栏底部；窄屏保留一条
+只含汉堡与品牌的顶栏。
 
-- **历史常驻而不是抽屉**（≥1024px）。抽屉一打开就盖住对话，而「切换会话」
-  是这一页最高频的动作之一。窄屏下它自动变成覆盖式抽屉 + 遮罩，默认收起，
-  `Esc` 关闭。
+- **会话地址是路由**：`/chat` 是新对话入口，`/chat/:sessionId` 是会话详情
+  （可选参数，首条消息创建会话后 replace 到详情，不重新挂载 ChatView）。
+  `ChatView` 监听路由参数加载/清空会话；store 的 `currentSessionId` 变化只负责
+  把 URL 回写成详情。侧栏切换会话走 `router.push`，浏览器前进后退、刷新与分享
+  都靠这条路由恢复。
+- **侧栏在对话页默认显示「会话」**，可切到「导航」。15 个导航项与会话列表不同时
+  争垂直空间；离开对话页时自动切回导航。
+- **会话按今天 / 昨天 / 更早分组**；行内只放标题，删除按钮悬停或键盘聚焦才出现。
+  分组标签已经说明了时间，行尾再挂一个「今天」是重复信息，还把标题挤窄了。
 - **长会话右侧有对话目录**（`MessageList.vue`）：只列用户提问，点击跳到对应消息，
   滚动时高亮当前提问；目标不在当前渲染批次时先展开更早消息再跳转。
   默认只显示横线标记，悬停/聚焦后展开；目录内部滚动条与消息列表滚动条都隐藏，只保留滚轮/触控滚动；1100px 以下整条目录隐藏。
   滚动到底部时强制高亮最后一条用户提问，长回答不会把高亮留在倒数第二条。
-- **侧栏收起后**页头左侧多出一个「新对话」图标 —— 不必先展开侧栏才能开新对话。
-- 会话按**今天 / 昨天 / 更早**分组；行内只放标题，删除按钮悬停或键盘聚焦才出现。
-  分组标签已经说明了时间，行尾再挂一个「今天」是重复信息，还把标题挤窄了。
 - \*\*「提问选项」与「设置项」分开放：
-  - 输入框里是**每次提问都要权衡**的三个开关：**深度思考**、**联网搜索**（含网页抓取）、**附件**。
+  - 输入框里是**每次提问都要权衡**的两个开关：**深度思考**、**联网搜索**（含网页抓取）；
+    **附件**与**语音输入**是右侧的图标按钮，不再占左侧开关行。
   - 页头「设置」浮层里是**设置一次就不再改**的偏好：个性化、上下文，
     另有一条去 `/memory` 的入口。
     把两类混在一起，用户每次都得多看一眼才能确认自己没点错。
@@ -285,14 +298,17 @@ frontend/
 - **工具元数据只有一个来源**：`utils/toolMeta.js` 的 `TOOL_META` / `toolMeta()`。
   `ChatProcess`（过程时间线里的工具步骤）从这里取
   图标与说法 —— 各存一份的话，新增工具时只有一处会更新，另一处静默显示原始函数名。
-- **附件**（`POST /chat/attachments`）在**服务端**抽取：PDF 用 `pypdf`，
-  DOCX 直接解析 OOXML，纯文本类按 utf-8/gb18030 依次尝试。前端只拿到
-  `{id, name, chars, preview}`，不引入 PDF 解析库。上传后显示文件名与字数，
-  随**下一条消息**发出后自动清空。
-- **附件名会跟着消息走**：用户气泡里渲染成一张文件卡片（`bubble-file`）。
-  名字存在 `chat_messages.attachment_name`，`GET /messages` 会带回来 ——
-  **刷新后卡片仍在**。只存名字不存正文：正文是随那次提问注入的，回放整篇既浪费
-  又可能已过期（服务端暂存有 TTL）。
+- **附件**（`POST /chat/attachments`）在**服务端**处理：图片保留原件并由后端转成模型
+  原生内容块，PDF 用 `pypdf`、DOCX 直接解析 OOXML、纯文本类按 utf-8/gb18030 依次尝试。
+  前端只拿到 `{id, name, mime, size, kind, chars, preview, downloadable}`，不引入文件解析库。
+  一次可选择多个文件，单条消息上限由 `GET /chat/capabilities` 的 `max_attachments` 给出；
+  上传后显示本地图片预览、文件名与字数/体积，随**下一条消息**发出后清空输入区。
+- **附件列表跟着消息走**：用户气泡里渲染成多张文件卡片（`ChatAttachments.vue`）：
+  白底 + 发丝线，显示缩略图或类型图标、文件名、类型标签与体积；图片在历史回放时经
+  axios 取 blob 再生成 object URL（鉴权是 `Authorization` 头，`<img src>` 拿不到凭据）。
+  `chat_messages.attachments` 存 `[{id,name,mime,size,kind,downloadable}]`，
+  `GET /messages` 会带回来 —— **刷新后卡片仍在**。旧消息只有 `attachment_name` 时
+  退回单文件卡片。模型收到的是图片内容块或服务端抽取后的正文，不是“原文文件路径”。
 - **上传必须让浏览器自己设 `Content-Type`。** `api/client.js` 的实例默认头是
   `application/json`，而 axios 不会替你改掉显式设置的头 —— `FormData` 会带着
   这个头发出去，服务端解析不到 `file`，回一个 **422 且 `detail` 是校验错误数组**。
@@ -309,11 +325,10 @@ frontend/
   `padding-inline: max(基础值, calc((100% - var(--chat-column)) / 2))` 跟上。
   只给消息列限宽、另外两块铺满是常见的「差一口气」：气泡会靠左、右侧空一大块，
   而且上下对不齐。**改列宽只改这一个 token。**
-- **对话区是白底，助手是纯文本、用户是浅色气泡。** 靠「提问有盒子、回答是正文」
-  区分两者，而不是给两边各套一个几乎同色的盒子。**页面底色绝不能用 `--color-bg`**
-  —— 那正是用户气泡的颜色，撞色之后整页只剩一片没有层次的文字（这个 bug 真实发生过）。
-  同理白底上不要再放「白底 + 硬边框」的小卡片（工具卡片、引用条、推荐反馈），
-  统一用 `--color-bg-subtle` 软底。
+- **对话区是白色工作区，助手是纯文本、用户消息是浅蓝气泡。** 靠「提问有气泡、回答是正文」
+  区分两者，而不是给两边各套一个几乎同色的盒子。**页面底色不能和用户气泡同色**
+  —— 撞色之后整页只剩一片没有层次的文字（这个 bug 真实发生过）。
+  工具卡片、引用条、推荐反馈统一用 `--color-bg-subtle` 软底，不再用白底 + 硬边框。
 - 会话标题由**后端模型生成**（首轮结束时经 `title` 帧下发），前端只负责写回列表项，
   不在本地截取首句。
 - **「开启新对话」不立刻创建服务端会话**（`store.startNewChat()` 只清空当前会话）。
@@ -376,37 +391,57 @@ frontend/
 | 分类/来源/状态标签 | `utils/displayLabels.js`（唯一标签表）                                   |
 | token / user 读写  | `utils/session.js`                                                       |
 | 模态框外壳         | `components/common/BaseModal.vue`（Teleport + Esc + 统一 z-index）       |
+| 全局轻提示         | `notify()`（`composables/useNotice.js`），由 `NoticeHost.vue` 单点渲染   |
+| 加载骨架屏         | `components/common/AppSkeleton.vue`（`rows` / `variant` / `label`）      |
+| 长任务状态         | `components/common/TaskStatus.vue`（只显示状态与耗时，不画百分比）       |
 | 管理端数据表格     | `n-data-table`（Naive UI，远程分页须传 `remote` + `itemCount`）          |
 
+三处有意保留的例外（不要当成漏改）：
+
+- `AdminDashboard` / `KnowledgeManageView` 的页内横幅承载「成功 N 条 / 失败 M 条」这类批量汇总，信息量超过一条轻提示，且已有 `role` 与关闭按钮；再叠加 `notify()` 会双重播报。
+- `BookSearchView` 的检索骨架是卡片网格，形状与 `AppSkeleton` 的列表/卡片形态不同，强行替换会改变加载态高度；保留形状，但与其它骨架共用 `--duration-*` 节奏。
+- `@keyframes spin` 只在 `style.css` 定义一份。组件 scoped 块不再各写一份：Vue 只重写本块内定义过的 keyframes 名，全局名可直接引用；所有 spinner 时长统一到 `--duration-spin`。
+
 样式同理：`.btn`、`.btn.ghost`、`.panel`、`.muted`、`.small` 只在 `style.css` 定义一次。
+令牌按族分前缀：`--color-*`（亮暗两套）、`--space-*`、`--radius-*`、`--text-*`、`--leading-*`
+（行距四档）、`--duration-*` / `--ease-*`（动效时长与缓动）、`--font-*`、`--transition-*`、`--shadow-*`。
+尺寸、行距与动效不随主题，只在 `:root` 一份。
 **未定义的 CSS 变量不会报错** —— 它会静默解析为空值；若写了硬编码兜底，
-症状会变成暗色主题下那块面板恒为亮色。新增 `var(--x)` 前先对照 `style.css`。
+症状会变成暗色主题下那块面板恒为亮色。新增 `var(--x)` 前先对照 `style.css`，
+并让 `npm run verify` 的 UI 契约与 `verify_contrast.mjs` 通过。
 
 ### 视觉语言
 
 视觉规范全部在 `style.css` 的令牌层。
-全局主题是 slate 灰底 + 亮蓝主色；数字人文模块（特藏/展览/学人）使用独立的
+全局主题是白色工作区 + 浅灰侧栏 + 亮蓝主色；数字人文模块（特藏/展览/学人）使用独立的
 `--dh-*` 暖纸子主题，不跟随全局 `--color-*`：
 
-| 约定         | 令牌                                                     | 不要做                                     |
-| ------------ | -------------------------------------------------------- | ------------------------------------------ |
-| 全局页面底   | `--color-bg`（slate #f1f5f9）                            | 不要用纯白当页面底                         |
-| 全局卡片     | `--color-surface` + 1px `--color-border`                 | 不要加投影（`--shadow-md` 已是 `none`）    |
-| 内嵌块       | `--color-inset`（表头 / 拖放区 / 代码片）                | 不要用 `--color-bg`（在白卡上看不见）      |
-| DH 页面底    | `--dh-paper`（暖纸）/ `--dh-ink`（暖墨）                  | 不要在 DH 页直接写 `--color-bg` / `--color-surface` |
-| 主行动点     | `--color-primary-strong` 填充 + `--color-on-primary` 字  | 不要给导航激活态、页签、选中项涂橙         |
-| 正文强调     | `--color-primary-text`（深一档，够 4.5:1）               | 不要用品牌橙直接写小字                     |
-| 标题层级     | `--text-display-md` / `-sm` + `--weight-regular`         | 不要给 display 加粗到 600 以上             |
-| 代码与数字   | `--font-mono`、`font-variant-numeric: tabular-nums`      | 不要写 `'JetBrains Mono', Consolas…` 字面值 |
-| 图表         | `utils/chartTheme.js` 的 `CHART_COLORS`                  | 不要在图表里另写蓝紫 slate 色板            |
+| 约定       | 令牌                                                      | 不要做                                              |
+| ---------- | --------------------------------------------------------- | --------------------------------------------------- |
+| 全局页面底 | `--color-bg`（白色 #ffffff）                              | 不要再用整页灰底去托白卡片                          |
+| 全局侧栏   | `--color-sidebar-bg`（#f9fafb）+ `--color-sidebar-border` | 不要把顶栏也刷成浅灰，横向条会切断侧栏              |
+| 全局卡片   | `--color-surface` + 1px `--color-border`                  | 不要加投影（`--shadow-md` 已是 `none`）             |
+| 软底块     | `--color-bg-subtle`（表头 / 工具块 / 选中项）             | 不要用 `--color-surface` 或 `--color-bg` 代替       |
+| 深内嵌块   | `--color-inset`（拖放区 / 代码片 / 配置区）               | 不要在白色工作区与白卡上同用一档看不出层次的底色    |
+| DH 页面底  | `--dh-paper`（暖纸）/ `--dh-ink`（暖墨）                  | 不要在 DH 页直接写 `--color-bg` / `--color-surface` |
+| 主行动点   | `--color-primary-strong` 填充 + `--color-on-primary` 字   | 不要给导航激活态、页签、选中项涂亮蓝                |
+| 正文强调   | `--color-primary-text`（深一档，够 4.5:1）                | 不要用主蓝直接写小字                                |
+| 标题层级   | `--text-display-md` / `-sm` + `--weight-regular`          | 不要给 display 加粗到 600 以上                      |
+| 行距       | `--leading-tight` / `-normal` / `-body` / `-loose`        | 不要在组件里另写 `line-height: 1.6`                 |
+| 动效节奏   | `--duration-fast/normal/slow/spin` + `--ease-*`           | 不要各页自定 spinner 转速或重复 reduced-motion 块   |
+| 代码与数字 | `--font-mono`、`font-variant-numeric: tabular-nums`       | 不要写 `'JetBrains Mono', Consolas…` 字面值         |
+| 图表       | `utils/chartTheme.js` 的 `CHART_COLORS`                   | 不要在图表里另写蓝紫 slate 色板                     |
 
 字体由 `@fontsource-variable/inter` 与 `@fontsource-variable/jetbrains-mono`
 在 `main.js` 引入、构建时打进 `dist`（离线部署下 CDN 会静默失败）。
 `--font-serif` 只给特藏/展览/学人三个页面的文献标题用。
+语义色小字（success / warning 等）贴着 4.5:1 阈值，没有余量；
+`scripts/verify_contrast.mjs` 会在 `npm run verify` 里核算亮暗两套与 DH 组合，
+禁用态与纯装饰按 WCAG 豁免但会记录基线，防止后续调色继续变淡。
 
 ### 主题切换
 
-顶栏右侧的三档菜单（跟随系统 / 浅色 / 深色）由 `components/common/ThemeToggle.vue`
+侧栏底部的三档菜单（跟随系统 / 浅色 / 深色）由 `components/common/ThemeToggle.vue`
 渲染，状态在 `composables/useThemeMode.js`。
 
 - **生效值写在 `<html data-theme="light|dark">`**，`style.css` 用
@@ -414,6 +449,9 @@ frontend/
   媒体查询做不到"用户选了浅色但系统是深色"。
 - `system` 这一档由 `useThemeMode` 解析成具体值再写属性；系统主题变化时重新解析，
   但只在 `system` 模式下应用，明确选择不会被系统覆盖。
+- 少数 `--color-*` 令牌在亮暗两套里**刻意保持同值**（主色实心填充、危险色实心填充与
+  `--color-on-*`）。`verify_contrast.mjs` 会把同值清单打印出来供核对，不判失败；
+  DH 的 `--dh-*` 语义色明暗同值同样是有意保留独立展厅氛围，改动前先做双主题视觉走查。
 - 选择存在 `localStorage['ai-library-theme']`，跨标签页通过 `storage` 事件同步。
 - `index.html` 里有一段内联脚本在首帧前先写一次属性，否则会先闪一帧亮色。
   **改存储键或默认逻辑时两处必须一起改。**
@@ -435,18 +473,36 @@ ECharts 容器（图表模块仍在组件挂载时才动态导入，不让管理
   `itemCount`，缺 `remote` 时 Naive 按 `data.length` 算页数，翻页会失效。
 - 中文文案由 `App.vue` 的 `:locale="zhCN"` 提供，新增组件无需自行翻译。
 
-## 馆藏布局（三维平面图）
+## 馆藏布局（三维示意平面）
 
 `views/LibraryLayoutView.vue` + `components/layout-map/`，路由 `/layout`，公开访问。
 
-- **三维用 three.js**（正交相机 + 轴测），路由级懒加载：不进首屏，只有打开这个页面
-  才会下载那 ~600KB。
-- `floorGeometry.js` 是纯换算（区块矩形 → 书架排 → 格子），可单独验证；
-  `LayoutScene.vue` 只负责场景、拾取与标签。
-- 标签是 HTML 覆盖层（每帧投影定位），不是贴图 —— 文字在任何角度都清晰。
-- 定位状态走查询串 `?call_no=TM1/16`（可加 `&shelf=四楼嘉庚新书45架`），
-  所以能把「某本书在哪」直接发给同学。
-- 高亮用「拔高 + 压暗其他书架」而不是只改颜色：轴测视角下高度差比亮度差更容易看到。
+- **数据是 2025-09-01 原图手动描点后直角化的 v5.1 模型，不是当前书架坐标。**  
+  每层有独立 `relativePlanAspect`、`footprintUV`、`openAreas`、`zones` 与 `features`；  
+  界面只显示楼层、分区、架号与定位状态，不再堆叠模型免责声明或操作说明。  
+  具体架位以馆藏目录与现场架标为准。
+- **所有轮廓与图元是 1px 正交网格上的直角边。** 近似矩形取包围盒，L 形/凹口保留；  
+  中庭统一为 72×106 的居中矩形。开敞区是叠加边界，不挖楼板孔洞。
+- **当前只含 v5 主色块与中庭，不含卫生间、楼梯、房间号等设施点。** 不要再用旧数据  
+  补设施标记；设施需要后续单独描点。
+- 三维用 three.js（正交相机 + 轴测），路由级懒加载；`floorGeometry.js` 负责  
+  UV → 平面画布换算（高度按层比例），`LayoutScene.vue` 只负责场景、拾取与标签。  
+  一个分区可以有多个离散书架段，定位时逐个画金色圆环，不生成平均中心。
+- **图书详情页（独立页与检索详情抽屉）的每个馆藏复本都有“定位”入口。** 入口把该复本的 `call_no`、馆藏地原文和  
+  `shelf_number` 带到 `/layout`；布局页会在同一分区的多个书架段中按 `shelfStart` /  
+  `shelfEnd` 匹配具体色块。例如 F 类分为 43–45、46–60、61–70 三段时，48 架只定位  
+  到 46–60 段，而不是整个 F 区。
+- 定位优先使用书目详情带过来的 `?shelf=` 馆藏地原文；没有馆藏地时才按索书号分类号  
+  推断楼层/学科区，并在结果卡和场景标签中标记「分类推断（示意）」。密集书库导向服务台，  
+  不导航闭架区。只到楼层时用整层轮廓描边，不在地板中央伪造一个架位点。
+- **空分组保留在数据里但不渲染、不进入图例。** 当前 F4 的 P/Q/R/S、T–TM、TN、TU、  
+  U/V/X/Z、新书区尚未描色，分类兜底只能到楼层。
+- 标签是 HTML 覆盖层（每帧投影定位），不是贴图；切楼层时隐藏层标签必须在  
+  `updateView` 末尾立即收起，不能只等 rAF。分区标签会做屏幕空间碰撞检测，  
+  定位激活时只保留金色定位标签。
+- 搜索框与定位按钮是两个完整胶囊；索书号与馆藏地是两个独立字段，窄屏下输入框  
+  `flex-basis` 为 0，按钮不会被挤出视口。
+- 高亮只强调命中的书架段；定位环只表示直角化色块锚点，不表示具体书架格位。
 
 ## 注意事项
 

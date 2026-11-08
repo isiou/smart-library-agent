@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +35,38 @@ router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 
 _ONLINE_NOTICE = "检索结果来自图书馆 OPAC，实时返回；馆藏状态与复本以详情为准。"
 _LOCAL_NOTICE = "检索结果来自本地馆藏目录。"
+
+# 复本查询的短缓存（DB-15）：对话卡片书架与检索页对每张可见的 OPAC 卡片各发
+# 一次复本请求，同一记录号在一屏内会被反复请求。30 秒的进程内缓存把重复请求
+# 收敛为一次外呼，代价是馆藏状态最长陈旧 30 秒（产品口径已接受）。这只约束
+# HTTP 端点自身：AGENTS 禁止的是在检索/推荐工具里逐条抓馆藏（把一次检索变成
+# N 次外呼并拖慢整轮对话），端点短缓存与那条约束服务同一目标，不冲突。
+# key 是记录号原串（前导零敏感，OPAC 的 marcRecNo 按字符串保存）；只缓存
+# 成功结果，失败不缓存以免把一次抖动放大成 30 秒错误；事件循环单线程访问，
+# 不需要锁。项目单进程，进程重启即空缓存，无一致性问题。
+_HOLDINGS_TTL_SECONDS = 30.0
+_HOLDINGS_CACHE_MAX = 256
+_holdings_cache: dict[str, tuple[float, list]] = {}
+
+
+def _holdings_cache_get(key: str) -> list | None:
+    entry = _holdings_cache.get(key)
+    if entry is None:
+        return None
+    expires_at, holdings = entry
+    if time.monotonic() >= expires_at:
+        _holdings_cache.pop(key, None)
+        return None
+    return holdings
+
+
+def _holdings_cache_put(key: str, holdings: list) -> None:
+    _holdings_cache[key] = (time.monotonic() + _HOLDINGS_TTL_SECONDS, holdings)
+    # 超限淘汰最旧（expires_at 最早的就是最早写入的）。缓存只有几百条，
+    # 线性扫描足够，不值得为此引入 OrderedDict。
+    if len(_holdings_cache) > _HOLDINGS_CACHE_MAX:
+        oldest = min(_holdings_cache, key=lambda k: _holdings_cache[k][0])
+        _holdings_cache.pop(oldest, None)
 
 
 def _ensure_online() -> None:
@@ -195,7 +228,12 @@ async def get_catalog_holdings(
     key = (marc_no or "").strip()
     if not key:
         raise HTTPException(status_code=400, detail="请提供书目记录号")
+    cached = _holdings_cache_get(key)
+    if cached is not None:
+        return cached
     try:
-        return await CatalogService.get_holdings(key)
+        holdings = await CatalogService.get_holdings(key)
     except CatalogError as exc:
         raise _catalog_http_error(exc) from exc
+    _holdings_cache_put(key, holdings)
+    return holdings

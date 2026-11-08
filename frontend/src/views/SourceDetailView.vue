@@ -97,13 +97,13 @@ watch(() => [route.params.collection, route.params.id], loadSource)
 <style scoped>
 .source-page {
   min-height: calc(100vh - var(--navbar-height));
-  padding: 24px;
+  padding: var(--space-6);
   background: var(--color-bg);
 }
 .source-page-header {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-4);
   max-width: 960px;
   margin: 0 auto 18px;
   color: var(--color-text-muted);
@@ -113,7 +113,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -128,7 +128,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   max-width: 960px;
   min-height: 240px;
   margin: 0 auto;
-  padding: clamp(20px, 4vw, 40px);
+  padding: clamp(var(--space-5), 4vw, var(--space-10));
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -140,19 +140,19 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   font-weight: var(--weight-semibold);
 }
 .source-card h1 {
-  margin: 10px 0 12px;
+  margin: 10px 0 var(--space-3);
   color: var(--color-text);
   font-size: clamp(22px, 3vw, 30px);
 }
 .source-metadata {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
 .source-metadata span {
-  padding: 4px 9px;
+  padding: var(--space-1) 9px;
   border-radius: var(--radius-full);
   background: var(--color-inset);
 }
@@ -166,12 +166,12 @@ watch(() => [route.params.collection, route.params.id], loadSource)
 .source-html :deep(table) {
   width: 100%;
   border-collapse: collapse;
-  margin: 12px 0;
+  margin: var(--space-3) 0;
 }
 
 .source-html :deep(th),
 .source-html :deep(td) {
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
   border: 1px solid var(--color-border);
   text-align: left;
 }
@@ -196,7 +196,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 24px;
+  margin-top: var(--space-6);
   color: var(--color-primary-text);
   font-size: var(--text-sm);
 }

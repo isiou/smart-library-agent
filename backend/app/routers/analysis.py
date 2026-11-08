@@ -84,13 +84,19 @@ async def generate_space_analysis(
         # 异常文本里有 SQL 与表结构细节，只进日志；客户端拿到可重试的通用提示。
         raise HTTPException(status_code=503, detail="空间数据读取失败，请稍后重试") from exc
 
-    result = await svc.analyze(
-        session,
-        svc.SCOPE_SPACE,
-        facts,
-        instruction=SPACE_INSTRUCTION,
-        force=force,
-    )
+    try:
+        result = await svc.analyze(
+            session,
+            svc.SCOPE_SPACE,
+            facts,
+            instruction=SPACE_INSTRUCTION,
+            force=force,
+        )
+    except Exception as exc:
+        # 事实读取失败已收敛为 503（见上）；生成失败同样属「依赖不可用」，
+        # 不能变成裸 500。文案沿用 analysis_service 里已有的同句，异常只进日志。
+        logger.exception("space analysis generation failed")
+        raise HTTPException(status_code=503, detail="AI 解读生成失败，请稍后重试。") from exc
     return AnalysisOut(stale=False, **result.to_dict())
 
 
@@ -151,18 +157,23 @@ async def generate_reader_analysis(
 
     rate_limit.check(request, current_user, limit=rate_limit.ANALYSIS_LIMIT, scope="analysis")
 
-    result = await svc.analyze(
-        session,
-        svc.SCOPE_READER,
-        facts,
-        instruction=build_reader_instruction(
-            display_name=current_user.full_name or current_user.username,
-            department=current_user.department,
-            grade=current_user.grade,
-        ),
-        subject_key=str(current_user.id),
-        force=force,
-    )
+    try:
+        result = await svc.analyze(
+            session,
+            svc.SCOPE_READER,
+            facts,
+            instruction=build_reader_instruction(
+                display_name=current_user.full_name or current_user.username,
+                department=current_user.department,
+                grade=current_user.grade,
+            ),
+            subject_key=str(current_user.id),
+            force=force,
+        )
+    except Exception as exc:
+        # 与空间解读同一口径：生成失败是「依赖不可用」，返回 503 + 固定文案。
+        logger.exception("reader analysis generation failed")
+        raise HTTPException(status_code=503, detail="AI 解读生成失败，请稍后重试。") from exc
     payload = AnalysisOut(**result.to_dict())
     # 把数据边界写在载荷本身上，而不只是写在文档里。
     payload.scope_note = facts["scope_note"]

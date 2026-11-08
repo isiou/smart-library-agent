@@ -219,7 +219,7 @@ function onBodyAfterLeave(el) {
 .process-drop-enter-active,
 .process-drop-leave-active {
   transition:
-    height 200ms ease,
+    height var(--duration-normal) var(--ease-standard),
     opacity 160ms ease;
 }
 
@@ -285,7 +285,7 @@ function onBodyAfterLeave(el) {
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
   /* 思考是模型的原始推理，保留它自己的换行；弱化到次要层级 */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -322,13 +322,5 @@ function onBodyAfterLeave(el) {
 .process-step.failed .process-dot.tool {
   background: var(--color-error-bg);
   color: var(--color-error);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .process-caret,
-  .process-drop-enter-active,
-  .process-drop-leave-active {
-    transition: none;
-  }
 }
 </style>

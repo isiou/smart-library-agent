@@ -10,7 +10,7 @@
  * 图谱由 GraphCanvas / AntV G6 渲染；本页面负责资源检索、管理与功能间联动。
  * 数据与操作按展区拆在 `composables/special/`：展厅、图谱、策展与展区深链。
  */
-import { computed, defineAsyncComponent, defineComponent, h, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, onMounted, reactive, ref } from 'vue'
 import * as api from '../api/specialCollection'
 import { extractErrorMessage } from '../api/client'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
@@ -21,8 +21,10 @@ import { useSpecialTabs } from '../composables/special/useSpecialTabs'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import AppIcon from '../components/common/AppIcon.vue'
+import AppSkeleton from '../components/common/AppSkeleton.vue'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import ModalShell from '../components/common/ModalShell.vue'
+import TaskStatus from '../components/common/TaskStatus.vue'
 // G6 与布局引擎体积较大。首屏只需要资源卡片；图谱/详情抽屉改成按需加载，
 // 否则打开特藏首页就要先下载整个图渲染引擎。
 const AsyncLoading = defineComponent({
@@ -185,6 +187,9 @@ const {
   clearGraphScopeFilters,
   reindexAll,
   rebuildAll,
+  reindexRunning,
+  reindexElapsed,
+  reindexStatusLabel,
 } = useSpecialGraph({
   run,
   error,
@@ -221,6 +226,82 @@ function refreshStats() {
 
 function refreshItems() {
   return loadItems()
+}
+
+// ---- 实体别名管理（CT-06）----
+// 「别名 → 规范名」的人工映射：图谱聚焦与检索按它解析读者手写的简繁/别称。
+// graph_alignment 能按规则推导的差异（NFKC、简繁、敬称）不需要登记，这里只收人工别名。
+const aliasDialogOpen = ref(false)
+const aliases = ref([])
+const aliasesLoading = ref(false)
+const aliasForm = reactive({ alias: '', canonical: '' })
+const aliasSaving = ref(false)
+const aliasError = ref('')
+const aliasNotice = ref('')
+
+function openAliasDialog() {
+  aliasDialogOpen.value = true
+  aliasError.value = ''
+  aliasNotice.value = ''
+  loadAliases()
+}
+
+function closeAliasDialog() {
+  aliasDialogOpen.value = false
+  aliasForm.alias = ''
+  aliasForm.canonical = ''
+}
+
+async function loadAliases() {
+  aliasesLoading.value = true
+  try {
+    aliases.value = await api.listEntityAliases()
+  } catch (e) {
+    // 页面级 alert 会被本弹窗的遮罩挡住，错误留在弹窗内部显示。
+    aliasError.value = extractErrorMessage(e, '别名清单读取失败')
+  } finally {
+    aliasesLoading.value = false
+  }
+}
+
+async function saveAlias() {
+  const alias = aliasForm.alias.trim()
+  const canonical = aliasForm.canonical.trim()
+  if (!alias || !canonical || aliasSaving.value) return
+  aliasSaving.value = true
+  aliasError.value = ''
+  aliasNotice.value = ''
+  try {
+    await api.createEntityAlias({ alias, canonical })
+    aliasNotice.value = `已登记别名「${alias}」。`
+    aliasForm.alias = ''
+    aliasForm.canonical = ''
+    await loadAliases()
+  } catch (e) {
+    aliasError.value = extractErrorMessage(e, '别名登记失败')
+  } finally {
+    aliasSaving.value = false
+  }
+}
+
+function confirmDeleteAlias(row) {
+  askConfirm(
+    '删除别名',
+    `将删除别名「${row.alias} → ${row.canonical}」。删除后图谱聚焦不再按它解析实体，继续？`,
+    () => removeAlias(row),
+  )
+}
+
+async function removeAlias(row) {
+  aliasError.value = ''
+  aliasNotice.value = ''
+  try {
+    await api.deleteEntityAlias(row.id)
+    aliasNotice.value = `已删除别名「${row.alias}」。`
+    await loadAliases()
+  } catch (e) {
+    aliasError.value = extractErrorMessage(e, '别名删除失败')
+  }
 }
 
 /** 切到某个展区后加载它的数据；管理端的归档筛选不能泄漏到公开展柜。 */
@@ -435,6 +516,16 @@ onMounted(async () => {
             }}
           </button>
         </div>
+        <!-- 重建索引可能跑很久（全量约 25 分钟）：沿用 ActivityCenterView 的接法，
+             把 useBackgroundTask 已轮询到的状态接给 TaskStatus；失败仍由页头 alert
+             承担，这里只在执行中显示状态与已耗时，不重复报错。 -->
+        <TaskStatus
+          v-if="auth.isAdmin"
+          class="reindex-task"
+          :running="reindexRunning"
+          :status-label="reindexStatusLabel"
+          :elapsed="reindexElapsed"
+        />
       </div>
     </header>
 
@@ -544,17 +635,40 @@ onMounted(async () => {
         </button>
       </div>
 
-      <div v-if="itemsLoading && !items.length" class="item-grid" aria-hidden="true">
-        <div v-for="n in 6" :key="n" class="item-card dh-card skeleton">
-          <span class="sk sk-badge"></span>
-          <span class="sk sk-title"></span>
-          <span class="sk sk-line"></span>
-          <span class="sk sk-line short"></span>
-        </div>
+      <!-- 页内骨架统一走 AppSkeleton 的 dh 变体：此前这里的 shimmer 副本与
+           详情抽屉的 pulse 副本宽高、节奏各自漂移（UX-03）。 -->
+      <AppSkeleton
+        v-if="itemsLoading && !items.length"
+        theme="dh"
+        variant="card"
+        :rows="6"
+        label="正在加载特藏资料"
+      />
+      <div v-else-if="!items.length" class="empty-state">
+        <p class="muted">
+          {{
+            keyword || itemsTypeFilter || itemsStatusFilter || semanticQuery
+              ? '没有匹配的特藏资料'
+              : '暂无特藏资料'
+          }}
+        </p>
+        <button
+          v-if="keyword || itemsTypeFilter || itemsStatusFilter || semanticQuery"
+          class="btn btn-secondary btn-sm"
+          type="button"
+          @click="resetFilters"
+        >
+          重置筛选
+        </button>
+        <button
+          v-else-if="auth.isAdmin"
+          class="btn btn-primary btn-sm"
+          type="button"
+          @click="startCreateResource"
+        >
+          新建资料
+        </button>
       </div>
-      <p v-else-if="!items.length" class="muted">
-        暂无特藏资料<template v-if="auth.isAdmin">可在「档案管理」中新增或导入</template>
-      </p>
 
       <div v-else class="item-grid">
         <article
@@ -831,6 +945,18 @@ onMounted(async () => {
         </button>
         <span class="muted small">共 {{ total }} 条</span>
       </div>
+
+      <!-- 实体别名（CT-06）：登记「别名 → 规范名」的人工映射；管理卡收进弹窗，
+           列表较长时不撑高档案管理页。 -->
+      <div class="alias-entry">
+        <div class="alias-entry-copy">
+          <h3>实体别名</h3>
+          <p class="muted small">
+            登记图谱实体的人工别名，聚焦与检索按它解析。规则能推导的简繁与敬称差异无需登记。
+          </p>
+        </div>
+        <button class="btn btn-secondary btn-sm" type="button" @click="openAliasDialog">管理别名</button>
+      </div>
     </section>
 
     <!-- 知识图谱 -->
@@ -1084,12 +1210,58 @@ onMounted(async () => {
       </template>
     </ModalShell>
 
+    <!-- 实体别名管理（CT-06）：后端三端点（列表 / 登记 / 删除）的最小前端入口。 -->
+    <ModalShell
+      v-if="aliasDialogOpen"
+      :show="true"
+      title="实体别名"
+      max-width="640px"
+      panel-class="dh-modal"
+      @close="closeAliasDialog"
+    >
+      <form class="alias-form" @submit.prevent="saveAlias">
+        <input v-model="aliasForm.alias" maxlength="200" placeholder="别名，如：厦大嘉庚" aria-label="别名" />
+        <input
+          v-model="aliasForm.canonical"
+          maxlength="200"
+          placeholder="规范名，如：厦门大学嘉庚学院"
+          aria-label="规范名"
+        />
+        <button
+          class="btn btn-dh-primary"
+          type="submit"
+          :disabled="aliasSaving || !aliasForm.alias.trim() || !aliasForm.canonical.trim()"
+        >
+          {{ aliasSaving ? '登记中…' : '登记' }}
+        </button>
+      </form>
+      <p v-if="aliasError" class="alias-message error" role="alert">{{ aliasError }}</p>
+      <p v-else-if="aliasNotice" class="alias-message" role="status">{{ aliasNotice }}</p>
+      <p v-if="aliasesLoading" class="muted small">正在载入别名清单…</p>
+      <p v-else-if="!aliases.length" class="muted small">还没有登记的人工别名。</p>
+      <ul v-else class="alias-list">
+        <li v-for="row in aliases" :key="row.id">
+          <span class="alias-pair">
+            <strong>{{ row.alias }}</strong>
+            <span class="alias-arrow" aria-hidden="true">→</span>
+            <span>{{ row.canonical }}</span>
+          </span>
+          <button class="btn-ghost-danger btn-sm" type="button" @click="confirmDeleteAlias(row)">删除</button>
+        </li>
+      </ul>
+      <template #footer>
+        <button class="btn btn-secondary" type="button" @click="closeAliasDialog">关闭</button>
+      </template>
+    </ModalShell>
+
     <!-- 删除资料 / 删除展线 / 重建关系共用的确认框 -->
     <ConfirmDialog
       :show="!!pendingConfirm"
       :title="pendingConfirm?.title || '确认操作'"
       :message="pendingConfirm?.message || ''"
       panel-class="dh-modal"
+      :busy="batchBusy || reindexing || savingItem"
+      :error="error"
       @confirm="handlePendingConfirm"
       @cancel="pendingConfirm = null"
     />
@@ -1411,6 +1583,90 @@ select {
   max-width: 760px;
 }
 
+/* ---- 实体别名（CT-06）----
+   「别名 → 规范名」人工映射的最小管理卡；列表与登记收进 dh-modal 弹窗。 */
+.alias-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--dh-surface-2);
+  border: 1px solid var(--dh-line);
+  border-radius: var(--dh-radius);
+}
+
+.alias-entry-copy h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  color: var(--dh-ink);
+}
+
+.alias-entry-copy p {
+  margin: 0;
+  max-width: 62ch;
+}
+
+.alias-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.alias-form input {
+  flex: 1;
+  min-width: 160px;
+}
+
+.alias-message {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--dh-radius);
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+  font-size: var(--text-sm);
+}
+
+.alias-message.error {
+  background: var(--color-error-bg);
+  color: var(--color-error-text);
+}
+
+.alias-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.alias-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--dh-line);
+}
+
+.alias-list li:last-child {
+  border-bottom: 0;
+}
+
+.alias-pair {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.alias-arrow {
+  color: var(--dh-ink-soft);
+}
+
 .resource-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1513,7 +1769,7 @@ select {
    透明度过渡让聚焦切换是淡入淡出，而不是旧图突然消失、新图突然出现。 */
 .graph-wrap {
   position: relative;
-  transition: opacity 0.18s ease;
+  transition: opacity var(--transition-fast);
 }
 
 .graph-wrap.refreshing {
@@ -1523,7 +1779,7 @@ select {
 
 /* 聚焦摘要在原地淡入；页面视口不动，反馈来自内容本身。 */
 .graph-focus {
-  animation: dh-focus-in 0.18s ease-out;
+  animation: dh-focus-in var(--duration-fast) ease-out;
 }
 
 @keyframes dh-focus-in {
@@ -1560,7 +1816,7 @@ select {
   font-size: var(--text-xs);
   background: var(--color-inset);
   border: 1px solid var(--color-border-light);
-  border-radius: 13px;
+  border-radius: var(--radius-full);
   cursor: pointer;
   color: var(--color-text-secondary);
 }
@@ -1693,13 +1949,13 @@ select {
 .item-card.clickable {
   cursor: pointer;
   transition:
-    border-color 0.15s,
-    box-shadow 0.15s;
+    border-color var(--duration-fast),
+    box-shadow var(--duration-fast);
 }
 
 .item-card.clickable:hover {
   border-color: var(--color-primary-text);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.07);
+  box-shadow: 0 0 0 1px var(--color-primary-text);
 }
 
 .item-card {
@@ -1730,7 +1986,7 @@ select {
 /* 特藏标签的默认底色。形状走共享的 `.badge badge-solid`（style.css），
    有色的那几处由内联 style 覆盖本条。 */
 .scv-badge {
-  background: #6b7280;
+  background: var(--dh-badge-default);
 }
 
 .tag {
@@ -1877,7 +2133,8 @@ select {
 
 .exhibition-status {
   padding: 2px 8px;
-  border: 1px solid rgb(247 241 229 / 28%);
+  border: 1px solid var(--dh-text-warm-28);
+  /* 封面深底上的压暗层：纯黑覆盖，与 .dh-motif 的装饰值同理，有意不随主题。 */
   background: rgb(0 0 0 / 12%);
   font-size: var(--text-2xs);
 }
@@ -1887,11 +2144,11 @@ select {
 }
 
 .exhibition-status.archived {
-  color: rgb(247 241 229 / 62%);
+  color: var(--dh-text-warm-62);
 }
 
 .exhibition-period {
-  color: rgb(247 241 229 / 62%);
+  color: var(--dh-text-warm-62);
   font-size: var(--text-2xs);
 }
 
@@ -2105,7 +2362,7 @@ select {
   margin-top: 4px;
   color: var(--color-text-muted);
   font-size: var(--text-2xs);
-  transition: color 0.18s ease;
+  transition: color var(--transition-fast);
 }
 
 .score {
@@ -2133,35 +2390,15 @@ select {
 .special-view {
   /* dh 色板正典在 style.css（亮暗两套）；本页与学人/展览页共用同一族。 */
   max-width: 1360px;
-  padding: 28px 36px var(--space-8);
+  padding: var(--space-7) var(--space-9) var(--space-8);
   margin: 0 auto;
   color: var(--dh-ink);
-  background: radial-gradient(circle at 10% 0%, rgba(164, 123, 69, 0.1), transparent 34%), var(--dh-paper);
+  background: radial-gradient(circle at 10% 0%, var(--dh-gold-veil), transparent 34%), var(--dh-paper);
   border-radius: var(--radius-sm);
 
-  /* 旧版块仍引用全局 `--color-*`。全局主题已是 slate，本页要在自己的作用域里
-     重新接到 DH 暖色板，否则输入框、焦点标签等会留下冷色孤岛。只影响特藏页，
-     不修改全站主题；Teleport 出去的弹窗由 `.dh-modal` 单独处理。 */
-  --color-bg: var(--dh-paper);
-  --color-bg-subtle: var(--dh-surface-2);
-  --color-surface: var(--dh-surface);
-  --color-surface-hover: var(--dh-surface-2);
-  --color-surface-strong: var(--dh-surface-2);
-  --color-inset: var(--dh-surface-2);
-  --color-border: var(--dh-line);
-  --color-border-light: var(--dh-line);
-  --color-border-input: var(--dh-line);
-  --color-text: var(--dh-ink);
-  --color-text-secondary: var(--dh-ink-soft);
-  --color-text-muted: var(--dh-ink-soft);
-  --color-text-faint: var(--dh-ink-soft);
-  --color-primary: var(--dh-accent);
-  --color-primary-text: var(--dh-accent);
-  --color-primary-strong: var(--dh-accent);
-  --color-primary-strong-hover: var(--dh-accent-soft);
-  --color-primary-light: var(--dh-surface-2);
-  --color-primary-ring: var(--dh-accent-ring);
-  --color-on-primary: var(--dh-text-on-dark);
+  /* 旧版块引用的全局 `--color-*` 在本作用域重映射到暖纸色板：唯一来源是
+     style.css 的 `.dh-scope` 共享规则（与 `.dh-modal` 共用一份，此前两份
+     手工副本已漂移过一次）。 */
 }
 
 /* ---- 展厅门厅 ---- */
@@ -2176,10 +2413,11 @@ select {
   margin-bottom: var(--space-4);
   color: var(--dh-text-warm);
   background:
-    radial-gradient(circle at 88% 12%, rgba(181, 72, 58, 0.32), transparent 44%),
+    radial-gradient(circle at 88% 12%, var(--dh-accent-glow), transparent 44%),
     linear-gradient(120deg, var(--dh-hero), var(--dh-hero-2));
-  border: 1px solid rgba(247, 241, 229, 0.1);
+  border: 1px solid var(--dh-text-warm-10);
   border-radius: var(--radius-xs);
+  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
   box-shadow: 0 20px 46px -34px rgba(0, 0, 0, 0.7);
 }
 
@@ -2187,7 +2425,7 @@ select {
   content: '';
   position: absolute;
   inset: 12px;
-  border: 1px solid rgba(247, 241, 229, 0.16);
+  border: 1px solid color-mix(in srgb, var(--dh-text-warm) 16%, transparent);
   pointer-events: none;
 }
 
@@ -2198,7 +2436,7 @@ select {
   bottom: -150px;
   width: 340px;
   height: 340px;
-  border: 1px solid rgba(201, 168, 106, 0.22);
+  border: 1px solid var(--dh-gold-ring);
   border-radius: 50%;
   pointer-events: none;
 }
@@ -2231,7 +2469,7 @@ select {
   margin: 10px 0 0;
   font-size: var(--text-sm);
   line-height: 1.85;
-  color: rgba(247, 241, 229, 0.7);
+  color: color-mix(in srgb, var(--dh-text-warm) 70%, transparent);
 }
 
 .hero-actions {
@@ -2243,17 +2481,17 @@ select {
 
 .hero-btn {
   padding: 8px 16px;
-  border: 1px solid rgba(247, 241, 229, 0.34);
-  border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--dh-text-warm) 34%, transparent);
+  border-radius: var(--dh-radius-sm);
   background: transparent;
   color: var(--dh-text-warm);
   font-size: var(--text-xs);
   letter-spacing: 0.08em;
   cursor: pointer;
   transition:
-    color 0.18s ease,
-    border-color 0.18s ease,
-    background 0.18s ease;
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .hero-btn:hover {
@@ -2293,8 +2531,8 @@ select {
 .hero-stat {
   min-width: 88px;
   padding: 10px 12px;
-  border: 1px solid rgba(247, 241, 229, 0.18);
-  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--dh-text-warm-18);
+  background: color-mix(in srgb, var(--dh-text-on-dark) 4.5%, transparent);
 }
 
 .hero-stat strong {
@@ -2311,22 +2549,27 @@ select {
   margin-top: 2px;
   font-size: var(--text-2xs);
   letter-spacing: 0.14em;
-  color: rgba(247, 241, 229, 0.58);
+  color: color-mix(in srgb, var(--dh-text-warm) 58%, transparent);
 }
 
 .hero-stat.muted-stat strong {
-  color: rgba(247, 241, 229, 0.55);
+  color: color-mix(in srgb, var(--dh-text-warm) 55%, transparent);
 }
 
 .page-head .admin-actions .btn {
-  border-color: rgba(247, 241, 229, 0.28);
-  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--dh-text-warm-28);
+  background: color-mix(in srgb, var(--dh-text-on-dark) 6%, transparent);
   color: var(--dh-text-warm);
 }
 
 .page-head .admin-actions .btn:hover {
   border-color: var(--dh-border-warm);
   color: var(--dh-text-warm-soft);
+}
+
+/* 重建索引进行中的状态行（TaskStatus）：占满页头右栏一行，贴在重建按钮下方。 */
+.reindex-task {
+  width: 100%;
 }
 
 /* hero 是深棕底：基础类的语义色是亮底取值，这里换亮色变体保证小字可读 */
@@ -2355,7 +2598,7 @@ select {
   border-bottom: 2px solid transparent;
   color: var(--dh-ink-soft);
   white-space: nowrap;
-  transition: color 0.22s ease;
+  transition: color var(--transition-normal);
 }
 
 .dh-tabs button::after {
@@ -2368,7 +2611,7 @@ select {
   background: var(--dh-accent);
   transform: scaleX(0);
   transform-origin: left;
-  transition: transform 0.28s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition: transform var(--duration-slow) cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
 .dh-tabs button:hover::after {
@@ -2399,6 +2642,7 @@ select {
   background: var(--dh-surface);
   border: 1px solid var(--dh-line);
   border-radius: var(--radius-xs);
+  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
   box-shadow: 0 18px 40px -36px rgba(36, 31, 25, 0.5);
 }
 
@@ -2450,7 +2694,7 @@ select {
   margin-bottom: 20px;
   background: var(--dh-surface-2);
   border: 1px solid var(--dh-line);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
 }
 
 .dh-search .filters,
@@ -2534,17 +2778,18 @@ select {
   background: var(--dh-surface);
   border: 1px solid var(--dh-line);
   border-top: 3px solid var(--card-accent, var(--dh-accent));
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
   box-shadow: none;
   transition:
-    transform 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease;
+    transform var(--transition-fast),
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .special-view .dh-card:hover {
   transform: translateY(-3px);
   border-color: var(--dh-gold);
+  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
   box-shadow: 0 18px 34px -28px rgba(36, 31, 25, 0.55);
 }
 
@@ -2557,7 +2802,7 @@ select {
 }
 
 .dh-card .scv-badge {
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
   letter-spacing: 0.06em;
 }
 
@@ -2608,7 +2853,7 @@ select {
 .dh-card .hl {
   background: var(--dh-surface-2);
   color: var(--dh-ink-soft);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
 }
 
 .dh-card .hl b {
@@ -2618,7 +2863,7 @@ select {
 .dh-card .org-chip {
   border-color: var(--dh-line);
   color: var(--dh-ink-soft);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
 }
 
 .dh-card footer {
@@ -2647,8 +2892,8 @@ select {
   font-size: var(--text-2xs);
   letter-spacing: 0.04em;
   transition:
-    color 0.18s ease,
-    transform 0.18s ease;
+    color var(--transition-fast),
+    transform var(--transition-fast);
 }
 
 .special-view .dh-card:hover .card-open {
@@ -2661,54 +2906,12 @@ select {
   outline-offset: 3px;
 }
 
-.item-card.skeleton {
-  pointer-events: none;
-}
-
-.sk {
-  display: block;
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--dh-surface-2) 25%, var(--dh-paper) 37%, var(--dh-surface-2) 63%);
-  background-size: 400% 100%;
-  animation: sk-shimmer 1.4s ease infinite;
-}
-
-.sk-badge {
-  width: 58px;
-  height: 18px;
-  margin-left: auto;
-}
-
-.sk-title {
-  width: 82%;
-  height: 20px;
-  margin: 14px 0 10px;
-}
-
-.sk-line {
-  width: 100%;
-  height: 12px;
-  margin-bottom: 8px;
-}
-
-.sk-line.short {
-  width: 62%;
-}
-
-@keyframes sk-shimmer {
-  from {
-    background-position: 100% 0;
-  }
-
-  to {
-    background-position: 0 0;
-  }
-}
+/* 加载占位走共享的 AppSkeleton theme="dh"：本页的 shimmer 副本已删除（UX-03）。 */
 
 .dh-card .tag {
   border-color: var(--dh-line);
   color: var(--dh-ink-soft);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
 }
 
 .dh-card .tag.warn {
@@ -2720,7 +2923,7 @@ select {
 .special-view .semantic-hits {
   background: var(--dh-surface-2);
   border-color: var(--dh-line);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
 }
 
 .special-view .hit {
@@ -2732,14 +2935,14 @@ select {
 .special-view .graph-focus {
   background: var(--dh-surface-2);
   border-color: var(--dh-line);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
 }
 
 .special-view .entry-chip {
   background: var(--dh-paper);
   border-color: var(--dh-line);
   color: var(--dh-ink-soft);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
 }
 
 .special-view .entry-chip:hover {
@@ -2757,7 +2960,7 @@ select {
 .special-view .focus-chip {
   background: var(--dh-paper);
   color: var(--dh-ink-soft);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
 }
 
 .special-view .focus-label {
@@ -2779,7 +2982,7 @@ select {
   background: var(--dh-field);
   border-color: var(--dh-line);
   color: var(--dh-ink);
-  border-radius: 2px;
+  border-radius: var(--dh-radius-sm);
 }
 
 /* ---- 统一圆角与控件尺度 ----
@@ -2897,29 +3100,16 @@ select {
 .special-view .entry-chip,
 .hero-btn {
   transition:
-    transform 0.12s ease,
-    background 0.18s ease,
-    border-color 0.18s ease,
-    color 0.18s ease;
+    transform var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .special-view .btn:active,
 .special-view .entry-chip:active,
 .hero-btn:active {
   transform: translateY(1px);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .special-view,
-  .special-view *,
-  .special-view *::before,
-  .special-view *::after {
-    animation-duration: 0.001ms !important;
-    animation-delay: 0ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-    scroll-behavior: auto !important;
-  }
 }
 
 @media (max-width: 640px) {

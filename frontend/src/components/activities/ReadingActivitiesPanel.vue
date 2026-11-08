@@ -8,6 +8,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import * as api from '../../api/reading'
 import AppIcon from '../common/AppIcon.vue'
+import AppSkeleton from '../common/AppSkeleton.vue'
 import PagerBar from '../common/PagerBar.vue'
 import { useAsyncGuard } from '../../composables/useAsyncGuard'
 import { formatNumber } from '../../utils/format'
@@ -167,13 +168,16 @@ defineExpose({ reload: load })
         <AppIcon name="info" :size="15" />
         <span>{{ error }}</span>
       </span>
-      <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
+      <span class="banner-actions">
+        <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
+        <button class="btn btn-ghost btn-sm" type="button" @click="error = ''">关闭</button>
+      </span>
     </div>
 
     <div v-if="!enabled" class="empty-state">
       <AppIcon name="book-open" :size="38" />
-      <p>阅读活动暂未开放</p>
-      <span class="muted small">请稍后再试</span>
+      <p>阅读活动档案未启用</p>
+      <span class="muted small">管理员可在后台开启官网同步</span>
     </div>
 
     <div v-else class="reading-body">
@@ -287,16 +291,7 @@ defineExpose({ reload: load })
           </button>
         </div>
 
-        <div v-if="loading" class="archive-skeleton" aria-hidden="true">
-          <div v-for="n in 4" :key="n" class="skeleton-row">
-            <span class="skeleton-date"></span>
-            <span class="skeleton-lines">
-              <span></span>
-              <span></span>
-              <span></span>
-            </span>
-          </div>
-        </div>
+        <AppSkeleton v-if="loading" :rows="4" variant="list" label="正在加载阅读活动档案" />
         <div v-else-if="!items.length" class="empty-state archive-empty">
           <AppIcon name="calendar" :size="38" />
           <p>{{ appliedQuery ? '没有匹配的活动文章' : '暂无阅读活动档案' }}</p>
@@ -622,64 +617,11 @@ defineExpose({ reload: load })
   display: none;
 }
 
-.archive-skeleton {
+.banner-actions {
   display: flex;
-  flex-direction: column;
-  margin-top: var(--space-4);
-}
-
-.skeleton-row {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  gap: var(--space-4);
-  padding: 18px 0;
-  border-bottom: 1px solid var(--color-border-light);
-}
-
-.skeleton-date,
-.skeleton-lines span {
-  display: block;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-subtle);
-  animation: skeleton-pulse 1.4s ease-in-out infinite;
-}
-
-.skeleton-date {
-  width: 42px;
-  height: 46px;
-}
-
-.skeleton-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 3px;
-}
-
-.skeleton-lines span:nth-child(1) {
-  width: 28%;
-  height: 11px;
-}
-
-.skeleton-lines span:nth-child(2) {
-  width: 80%;
-  height: 15px;
-}
-
-.skeleton-lines span:nth-child(3) {
-  width: 58%;
-  height: 12px;
-}
-
-@keyframes skeleton-pulse {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-
-  50% {
-    opacity: 1;
-  }
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
 }
 
 .month-group {
@@ -790,7 +732,7 @@ defineExpose({ reload: load })
   margin: 0;
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -905,24 +847,6 @@ defineExpose({ reload: load })
 
   .archive-toolbar .btn {
     flex: 1 1 auto;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .shelf-card,
-  .shelf-more-toggle svg,
-  .archive-row,
-  .archive-open {
-    transition: none;
-  }
-
-  .shelf-card:hover {
-    transform: none;
-  }
-
-  .skeleton-date,
-  .skeleton-lines span {
-    animation: none;
   }
 }
 </style>

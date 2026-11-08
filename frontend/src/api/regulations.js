@@ -10,7 +10,8 @@ import client from './client'
 const LONG_REQUEST = { timeout: 0 }
 
 export async function searchRegulations(params = {}) {
-  const { data } = await client.get('/regulations/search', { params })
+  // 主入口 `GET /regulations`；`/regulations/search` 是兼容别名，新调用方走主入口。
+  const { data } = await client.get('/regulations', { params })
   return data
 }
 

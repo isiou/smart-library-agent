@@ -6,7 +6,8 @@
  * 首屏与普通读者都不会为图表引擎付费。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { CHART_COLORS, readChartPalette } from '../../utils/chartTheme'
+import { CHART_COLORS, COMMUNITY_GRAPH_COLORS, readChartPalette } from '../../utils/chartTheme'
+import { motionDuration, prefersReducedMotion } from '../../utils/motion'
 
 const props = defineProps({
   graph: { type: Object, required: true },
@@ -82,13 +83,13 @@ const categoryIndex = computed(() => {
 })
 
 const categories = computed(() => [
-  { name: '兴趣主题', itemStyle: { color: '#9b2c22' } },
+  { name: '兴趣主题', itemStyle: { color: COMMUNITY_GRAPH_COLORS.theme } },
   ...readerCategories.value.map((name, i) => ({
     name,
     itemStyle: {
       color:
         name === '未聚类'
-          ? '#a8a49a'
+          ? COMMUNITY_GRAPH_COLORS.neutral
           : COMMUNITY_COLORS[communityNames.value.indexOf(name) % COMMUNITY_COLORS.length],
     },
   })),
@@ -195,7 +196,8 @@ function renderThemeChart() {
   const rows = topThemes.value
   themeChart.setOption(
     {
-      animationDuration: 350,
+      animation: !prefersReducedMotion(),
+      animationDuration: motionDuration(350),
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
@@ -243,7 +245,8 @@ function renderHeatChart() {
   const departments = departmentRows.value
   heatChart.setOption(
     {
-      animationDuration: 350,
+      animation: !prefersReducedMotion(),
+      animationDuration: motionDuration(350),
       tooltip: {
         position: 'top',
         ...tooltipBase(palette),
@@ -354,7 +357,7 @@ function renderNetworkChart() {
       source: edge.source,
       target: edge.target,
       _kind: 'interest',
-      lineStyle: { color: '#a8a49a', width: 0.8, opacity: 0.28 },
+      lineStyle: { color: COMMUNITY_GRAPH_COLORS.neutral, width: 0.8, opacity: 0.28 },
     })),
     ...peer.map((edge) => ({
       source: edge.source,
@@ -362,7 +365,7 @@ function renderNetworkChart() {
       _kind: 'peer',
       _weight: edge.weight,
       lineStyle: {
-        color: '#a47b45',
+        color: COMMUNITY_GRAPH_COLORS.peer,
         width: 1 + Math.max(0, (edge.weight || 0.6) - 0.6) * 4,
         opacity: 0.38,
         curveness: 0.12,
@@ -371,7 +374,8 @@ function renderNetworkChart() {
   ]
   networkChart.setOption(
     {
-      animationDuration: 300,
+      animation: !prefersReducedMotion(),
+      animationDuration: motionDuration(300),
       tooltip: {
         confine: true,
         ...tooltipBase(palette),
@@ -423,7 +427,7 @@ function renderNetworkChart() {
             label: { show: true },
             lineStyle: { width: 2.2, opacity: 0.9 },
           },
-          lineStyle: { color: '#a8a49a', width: 1, opacity: 0.32, curveness: 0.08 },
+          lineStyle: { color: COMMUNITY_GRAPH_COLORS.neutral, width: 1, opacity: 0.32, curveness: 0.08 },
           itemStyle: { borderColor: palette.surface, borderWidth: 1 },
           scaleLimit: { min: 0.35, max: 5 },
         },

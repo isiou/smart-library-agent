@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import * as memoryApi from '../../api/memory'
 import MarkdownContent from './MarkdownContent.vue'
 import ChatProcess from './ChatProcess.vue'
+import ChatAttachments from './ChatAttachments.vue'
 import BookResultCards from './BookResultCards.vue'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel, collectionLabel, sourceLabel } from '../../utils/displayLabels'
@@ -26,6 +27,28 @@ const bubbleRootRef = ref(null)
 
 const isUser = computed(() => props.message.role === 'user')
 const sources = computed(() => props.message.sources || props.ragSources)
+
+/** 新消息带结构化附件列表；旧消息只有 `attachment_name`，退回单文件卡片。 */
+const attachments = computed(() => {
+  if (Array.isArray(props.message.attachments) && props.message.attachments.length) {
+    // 旧消息的附件摘要可能没有 `downloadable`；服务端消息只要有 id 就能取原件。
+    return props.message.attachments.map((item) => ({
+      ...item,
+      downloadable: item.downloadable !== false && Boolean(item.id),
+    }))
+  }
+  if (!props.message.attachment_name) return []
+  return [
+    {
+      id: null,
+      name: props.message.attachment_name,
+      mime: '',
+      size: 0,
+      kind: '',
+      downloadable: false,
+    },
+  ]
+})
 // 新消息带结构化卡片；流式中用 store 的实时卡片，历史消息来自 API 的 `cards`。
 const cards = computed(() => props.message.cards || props.streamCards || [])
 const hasCards = computed(() => cards.value.some((card) => card?.items?.length > 0))
@@ -218,10 +241,6 @@ function onAnswerClick(event) {
 
 <template>
   <div ref="bubbleRootRef" class="chat-bubble" :class="{ user: isUser }">
-    <div class="bubble-avatar">
-      <AppIcon v-if="isUser" name="user" :size="18" />
-      <AppIcon v-else name="bot" :size="18" />
-    </div>
     <div class="bubble-body">
       <!-- 过程（思考 + 工具）收敛成一条可折叠时间线，放在回答之前。默认收起成一行摘要，
            展开也只有「图标 + 动作 + 结果计数」，绝不渲染工具的原始返回（那是给模型的
@@ -237,10 +256,7 @@ function onAnswerClick(event) {
       <!-- 附件卡片：这条消息带过的文件。
            只在用户气泡里出现，且必须在文字之前 —— 用户扫一眼就知道这条提问
            是针对哪个文件问的，而不是先读完问题再回头看。 -->
-      <div v-if="isUser && message.attachment_name" class="bubble-file">
-        <span class="bubble-file-icon"><AppIcon name="file-text" :size="16" /></span>
-        <span class="bubble-file-name" :title="message.attachment_name">{{ message.attachment_name }}</span>
-      </div>
+      <ChatAttachments v-if="isUser && attachments.length" :attachments="attachments" />
 
       <div v-if="displayContent" class="bubble-text" @click="onAnswerClick">
         <template v-if="isUser">{{ displayContent }}</template>
@@ -405,20 +421,7 @@ function onAnswerClick(event) {
   flex-direction: row-reverse;
 }
 
-.bubble-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-full);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  color: var(--color-text-muted);
-}
-
-/* 助手气泡占满会话列（减去头像与间距），用户气泡按内容宽度右对齐。
+/* 助手消息占满会话列，用户气泡按内容宽度右对齐。
    用 `flex: 1` 而不是按百分比定宽：`width: min(88%, 960px)` 这类写法在列宽变窄时
    仍按百分比算，宽屏上又被 960px 截断并靠左，右侧留出一条空白。 */
 .bubble-body {
@@ -434,63 +437,31 @@ function onAnswerClick(event) {
   flex: 0 1 auto;
   width: fit-content;
   max-width: min(78%, 640px);
+  align-items: flex-end;
+  gap: 8px;
 }
 
 /* 助手消息是纯文本，用户消息才有气泡。
  *
- * 区分靠「提问是白卡片、回答是纸上的正文」：纸底 + 白卡 + 发丝线是整套设计的
- * 唯一分层方式。两边都套盒子的做法一旦底色接近，整页就只剩一片没有层次的文字
- * （这个 bug 真实发生过：页面与两侧气泡都用 `--color-bg`）。 */
+ * 区分靠「提问是浅蓝气泡、回答是白色工作区上的正文」：浅蓝气泡 + 白底 + 无框文字
+ * 是整套设计的唯一分层方式。两边都套盒子的做法一旦底色接近，整页就只剩一片
+ * 没有层次的文字（这个 bug 真实发生过：页面与两侧气泡都用 `--color-bg`）。 */
 .bubble-text {
   width: fit-content;
   max-width: 100%;
   overflow-wrap: anywhere;
-  font-size: var(--text-base);
+  font-size: var(--text-body-md);
   line-height: 1.75;
   color: var(--color-text);
 }
 
 .chat-bubble.user .bubble-text {
   padding: 10px 16px;
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: var(--radius-lg);
-  border-bottom-right-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-primary-light);
   /* Shift+Enter 的换行是用户的排版意图，不能压成一段。 */
   white-space: pre-wrap;
-}
-
-/* 附件卡片：和用户气泡同一侧、同一视觉语言 */
-.bubble-file {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  max-width: 100%;
-  padding: 8px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-
-.bubble-file-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-primary-text);
-  flex-shrink: 0;
-}
-
-.bubble-file-name {
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 推荐反馈 */
@@ -545,7 +516,10 @@ function onAnswerClick(event) {
   border: 1px solid var(--color-border);
   background: transparent;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
   color: var(--color-text-secondary);
 }
 
@@ -585,7 +559,9 @@ function onAnswerClick(event) {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .sources-toggle:hover {
@@ -779,12 +755,6 @@ function onAnswerClick(event) {
   .chat-bubble.user .bubble-body {
     width: fit-content;
     max-width: 82%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-bubble {
-    animation: none;
   }
 }
 </style>

@@ -15,6 +15,8 @@ import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 import ModalShell from '../components/common/ModalShell.vue'
 import PagerBar from '../components/common/PagerBar.vue'
+import { notify } from '../composables/useNotice'
+import { useAsyncGuard } from '../composables/useAsyncGuard'
 import { categoryLabel } from '../utils/displayLabels'
 import { isImeEnter } from '../utils/keyboard'
 import { safeExternalUrl } from '../utils/url'
@@ -25,9 +27,9 @@ const authStore = useAuthStore()
 const regulations = ref([])
 const total = ref(0)
 const page = ref(1)
-const loading = ref(false)
-const error = ref(null)
-const notice = ref(null)
+// 防过期交给 useAsyncGuard：搜索/翻页共用 latestKey 'regulations'，
+// 只有最后一次请求能写列表；loading 只看 pending，error 由 guard 统一收口。
+const { loading, error, run } = useAsyncGuard('搜索失败')
 const query = ref('')
 const category = ref('')
 const selectedReg = ref(null)
@@ -79,39 +81,31 @@ async function doSearch() {
 }
 
 async function fetchPage() {
-  const ticket = ++fetchSeq
-  loading.value = true
-  error.value = null
-  try {
-    const data = await searchRegulations({
-      q: query.value,
-      category: category.value,
-      page: page.value,
-      size: PAGE_SIZE,
-    })
-    if (ticket !== fetchSeq) return
-    regulations.value = data.items
-    total.value = data.total
-  } catch (e) {
-    if (ticket === fetchSeq) error.value = extractErrorMessage(e, '搜索失败')
-  } finally {
-    if (ticket === fetchSeq) loading.value = false
-  }
+  const data = await run(
+    () =>
+      searchRegulations({
+        q: query.value,
+        category: category.value,
+        page: page.value,
+        size: PAGE_SIZE,
+      }),
+    { latest: true, latestKey: 'regulations' },
+  )
+  // undefined = 过期丢弃或失败（错误已进 guard 的 error ref）：列表保持原样
+  if (!data) return
+  regulations.value = data.items
+  total.value = data.total
 }
-
-let fetchSeq = 0
 
 function changePage(next) {
   page.value = next
   fetchPage()
 }
 
-function showNotice(type, message) {
-  notice.value = { type, message }
-}
-
-function clearNotice() {
-  notice.value = null
+function resetFilters() {
+  query.value = ''
+  category.value = ''
+  doSearch()
 }
 
 function showReindexAllNotice(result) {
@@ -119,9 +113,9 @@ function showReindexAllNotice(result) {
   const indexed = result?.indexed ?? 0
   const errorCount = Array.isArray(result?.errors) ? result.errors.length : Number(result?.errors || 0)
   if (errorCount > 0) {
-    showNotice('error', `索引重建完成，成功 ${indexed}/${total} 条，失败 ${errorCount} 条`)
+    notify(`索引重建完成，成功 ${indexed}/${total} 条，失败 ${errorCount} 条`, 'error')
   } else {
-    showNotice('success', `索引重建成功，共处理 ${indexed}/${total} 条`)
+    notify(`索引重建成功，共处理 ${indexed}/${total} 条`)
   }
 }
 
@@ -191,14 +185,13 @@ async function handleDeleteConfirm() {
 
 async function handleReindexAll() {
   reindexing.value = true
-  clearNotice()
-  error.value = null
+  error.value = ''
   try {
     const result = await reindexAllRegulations()
     showReindexAllNotice(result)
     await doSearch()
   } catch (e) {
-    showNotice('error', `重建索引失败：${extractErrorMessage(e, '重建索引失败')}`)
+    notify(`重建索引失败：${extractErrorMessage(e, '重建索引失败')}`, 'error')
   } finally {
     reindexing.value = false
   }
@@ -206,15 +199,14 @@ async function handleReindexAll() {
 
 async function handleReindexOne(reg) {
   if (reindexingId.value) return
-  clearNotice()
   error.value = null
   reindexingId.value = reg.id
   try {
     await reindexRegulation(reg.id)
     reg.is_vectorized = true
-    showNotice('success', `「${reg.title}」索引重建成功`)
+    notify(`「${reg.title}」索引重建成功`)
   } catch (e) {
-    showNotice('error', `「${reg.title}」索引重建失败：${extractErrorMessage(e, '重建索引失败')}`)
+    notify(`「${reg.title}」索引重建失败：${extractErrorMessage(e, '重建索引失败')}`, 'error')
   } finally {
     reindexingId.value = null
   }
@@ -256,30 +248,27 @@ async function handleReindexOne(reg) {
       </button>
     </div>
 
-    <div
-      v-if="notice"
-      class="notice-banner"
-      :class="notice.type"
-      :role="notice.type === 'error' ? 'alert' : 'status'"
-    >
-      <span>{{ notice.message }}</span>
-      <button class="btn btn-ghost notice-close" aria-label="关闭提示" @click="clearNotice">
-        <AppIcon name="x" :size="14" />
-      </button>
-    </div>
-
-    <div v-if="loading" class="status-msg">搜索中…</div>
-    <div v-else-if="error" class="status-msg error">
+    <div v-if="loading" class="status-msg" role="status">搜索中…</div>
+    <div v-else-if="error" class="status-msg error" role="alert">
       <span>{{ error }}</span>
-      <button class="btn btn-secondary" style="margin-top: 8px" @click="doSearch">重试</button>
+      <span class="banner-actions">
+        <button class="btn btn-secondary btn-sm" @click="doSearch">重试</button>
+        <button class="btn btn-ghost btn-sm" @click="error = ''">关闭</button>
+      </span>
     </div>
     <div v-else-if="regulations.length === 0" class="empty-state">
       <AppIcon name="clipboard-list" :size="40" />
       <p>未找到相关规章制度</p>
+      <button v-if="query || category" class="btn btn-secondary btn-sm" @click="resetFilters">
+        清除筛选
+      </button>
     </div>
 
     <div v-else class="reg-list">
-      <div v-for="reg in regulations" :key="reg.id" class="reg-card" @click="selectedReg = reg">
+      <!-- 卡片外壳本身不可点：整卡 @click 会让键盘用户只能靠卡内小按钮进详情，
+           而把外壳声明成 role="button" 又会出现「按钮里套按钮」。入口统一收敛到
+           卡片内的「查看全文」按钮（带 aria-label），鼠标与键盘走同一入口。 -->
+      <div v-for="reg in regulations" :key="reg.id" class="reg-card">
         <div class="reg-header">
           <h3>{{ reg.title }}</h3>
           <span class="badge badge-info">{{ categoryLabel(reg.category) }}</span>
@@ -404,12 +393,12 @@ async function handleReindexOne(reg) {
 }
 
 /* 卡片外壳。与 KnowledgeManageView 的卡片长得像，但不共用样式，改一边不会同步另一边。 */
+/* 不设 cursor: pointer：外壳不可点，可点的只有卡内「查看全文」等按钮。 */
 .reg-card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: var(--space-5);
-  cursor: pointer;
   transition: border-color var(--transition-fast);
 }
 .reg-card:hover {
@@ -436,7 +425,7 @@ async function handleReindexOne(reg) {
 .reg-preview {
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .reg-footer {
@@ -466,7 +455,7 @@ async function handleReindexOne(reg) {
   display: flex;
   gap: 2px;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--duration-fast);
 }
 .reg-card:hover .card-actions,
 .reg-card:focus-within .card-actions {
@@ -478,7 +467,16 @@ async function handleReindexOne(reg) {
   }
 }
 
+.banner-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: 8px;
+}
+
 .act-btn {
+  position: relative;
   padding: 2px 8px;
   border: none;
   border-radius: var(--radius-sm);
@@ -486,7 +484,18 @@ async function handleReindexOne(reg) {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+/* 视觉保持原尺寸，实际命中区扩到 40px：四个操作按钮 gap 2px 相邻，
+   视觉尺寸加大会挤散卡片，扩命中区才是达 WCAG 2.5.8（24×24）的正确做法。 */
+.act-btn::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: var(--radius-sm);
 }
 .act-btn:hover {
   background: var(--color-surface-hover);
@@ -551,14 +560,8 @@ async function handleReindexOne(reg) {
   border: 2px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;
-  animation: spin 0.6s linear infinite;
+  animation: spin var(--duration-spin) linear infinite;
   vertical-align: middle;
   margin-right: 4px;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 </style>

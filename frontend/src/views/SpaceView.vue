@@ -5,6 +5,8 @@ import { useAsyncGuard } from '../composables/useAsyncGuard'
 import AiInsightPanel from '../components/common/AiInsightPanel.vue'
 import SpaceChart from '../components/space/SpaceChart.vue'
 import AppIcon from '../components/common/AppIcon.vue'
+import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+import { notify } from '../composables/useNotice'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
@@ -21,6 +23,9 @@ const thresholds = ref(null)
 // 会在第一个响应回来时就复位，页面会提前显示「分析完成」。
 const loading = ref(false)
 const activeTab = ref('insights')
+const confirmRecompute = ref(false)
+const recomputeBusy = ref(false)
+const recomputeError = ref('')
 
 const TABS = [
   { key: 'insights', label: '空间洞察' },
@@ -57,12 +62,25 @@ async function load() {
   loading.value = false
 }
 
+function askRecompute() {
+  recomputeError.value = ''
+  confirmRecompute.value = true
+}
+
 async function recompute() {
-  loading.value = true
-  error.value = ''
+  recomputeBusy.value = true
+  recomputeError.value = ''
   const data = await run(api.refreshSpace, { latest: true })
-  if (data) insights.value = data
-  loading.value = false
+  recomputeBusy.value = false
+  if (!data) {
+    recomputeError.value = error.value || '重新分析失败，请重试'
+    return
+  }
+  // refreshSpace 只重算 AI 洞察；重算成功后整体刷新一次，让 7 块数据保持一致。
+  // 确认动作成功后才关闭弹窗，失败时错误留在确认框内，可直接重试。
+  confirmRecompute.value = false
+  notify('空间洞察已重新分析')
+  await load()
 }
 
 const seatTotal = computed(() => seats.value?.total || 0)
@@ -223,13 +241,19 @@ onMounted(load)
         <h1>空间使用分析</h1>
         <p class="page-subtitle">汇集座位、研讨室与门禁数据，分析空间使用情况</p>
       </div>
-      <button v-if="auth.isAdmin" class="btn" :disabled="loading" @click="recompute">
+      <button v-if="auth.isAdmin" class="btn" :disabled="loading || recomputeBusy" @click="askRecompute">
         <AppIcon name="refresh-cw" :size="15" />
-        {{ loading ? '分析中…' : '重新分析' }}
+        {{ loading || recomputeBusy ? '分析中…' : '重新分析' }}
       </button>
     </header>
 
-    <p v-if="error" class="alert">{{ error }}</p>
+    <div v-if="error" class="alert" role="alert">
+      <span>{{ error }}</span>
+      <span class="banner-actions">
+        <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
+        <button class="btn btn-ghost btn-sm" type="button" @click="error = ''">关闭</button>
+      </span>
+    </div>
 
     <p v-if="booting" class="empty">正在加载空间数据…</p>
 
@@ -260,11 +284,14 @@ onMounted(load)
       </div>
     </section>
 
-    <nav v-if="!booting" class="tabs space-tabs">
+    <!-- 视图切换：保留 <nav> 导航地标，按钮用 aria-pressed 表达当前视图（不声明 tab 角色：
+        tabs 模式需 tabpanel + 方向键，这里不满足）。 -->
+    <nav v-if="!booting" class="tabs space-tabs" aria-label="空间数据视图">
       <button
         v-for="tab in TABS"
         :key="tab.key"
         :class="{ active: activeTab === tab.key }"
+        :aria-pressed="activeTab === tab.key"
         @click="activeTab = tab.key"
       >
         {{ tab.label }}
@@ -451,12 +478,21 @@ onMounted(load)
         </p>
       </template>
     </section>
+    <ConfirmDialog
+      :show="confirmRecompute"
+      title="重新分析空间数据"
+      message="重新分析会重新生成 AI 空间洞察，可能产生模型调用费用。确定继续吗？"
+      :busy="recomputeBusy"
+      :error="recomputeError"
+      @confirm="recompute"
+      @cancel="confirmRecompute = false"
+    />
   </div>
 </template>
 
 <style scoped>
 .space-view {
-  padding: 24px 28px 48px;
+  padding: var(--space-6) var(--space-7) var(--space-12);
   max-width: var(--content-max);
   margin: 0 auto;
 }
@@ -465,25 +501,36 @@ onMounted(load)
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   margin-bottom: 14px;
 }
 
 .page-head h1 {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0 0 4px;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-1);
 }
 
 .alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
   background: var(--color-error-bg);
   border: 1px solid var(--color-error);
   color: var(--color-error-text);
   border-radius: var(--radius-md);
   padding: 10px 14px;
   font-size: var(--text-sm);
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
+}
+
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
 }
 
 .stat-row {
@@ -499,7 +546,7 @@ onMounted(load)
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -537,13 +584,13 @@ onMounted(load)
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  padding: 14px 16px;
+  padding: 14px var(--space-4);
 }
 
 .insight-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   margin-bottom: 6px;
 }
 
@@ -576,13 +623,13 @@ onMounted(load)
 
 .detail {
   font-size: var(--text-sm);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
   color: var(--color-text);
   margin: 0;
 }
 
 details {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 details summary {
@@ -605,7 +652,7 @@ pre {
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 /* 卡片外壳（底色 / 描边 / 圆角 / 内边距）走共享的 `.card`（style.css），
@@ -615,7 +662,7 @@ pre {
   margin: 0 0 10px;
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .card h4 small {
@@ -640,7 +687,7 @@ pre {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   margin: 10px 0 0;
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .tbl {
@@ -656,7 +703,7 @@ pre {
 .tbl th,
 .tbl td {
   text-align: left;
-  padding: 9px 12px;
+  padding: 9px var(--space-3);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -680,7 +727,7 @@ pre {
   align-items: center;
   gap: 6px;
   width: fit-content;
-  padding: 5px 12px;
+  padding: 5px var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -711,7 +758,7 @@ pre {
 
 .thresholds ul {
   margin: 10px 0 0;
-  padding: 12px 16px 12px 34px;
+  padding: var(--space-3) var(--space-4) var(--space-3) 34px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -731,7 +778,7 @@ pre {
    避免多列数据把视口撑破。 */
 @media (max-width: 767px) {
   .space-view {
-    padding: 16px 14px 32px;
+    padding: var(--space-4) 14px var(--space-8);
   }
 
   .page-head {

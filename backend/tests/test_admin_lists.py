@@ -124,3 +124,36 @@ async def test_admin_can_return_overdue_record(client, admin):
         async with async_session() as session:
             await session.execute(delete(BorrowingRecord).where(BorrowingRecord.id == record_id))
             await session.commit()
+
+
+async def test_returning_already_returned_record_conflicts_409(client, admin):
+    """CT-09：请求合法但资源状态不允许重复还书，按 API_STYLE 是 409 而不是 400。"""
+    from datetime import date
+
+    from sqlalchemy import delete, select
+
+    from app.database.models import Book, BorrowingRecord, User
+    from app.database.session import async_session
+
+    async with async_session() as session:
+        user = (await session.execute(select(User).limit(1))).scalar_one()
+        book = (await session.execute(select(Book).where(Book.status == "available").limit(1))).scalar_one()
+        record = BorrowingRecord(
+            user_id=user.id,
+            book_id=book.id,
+            due_date=date(2020, 1, 1),
+            status="returned",
+        )
+        session.add(record)
+        await session.commit()
+        await session.refresh(record)
+        record_id = record.id
+
+    try:
+        response = client.post(f"/api/v1/admin/borrowing/{record_id}/return", headers=admin)
+        assert response.status_code == 409, response.text
+        assert "借出状态" in response.json()["detail"]
+    finally:
+        async with async_session() as session:
+            await session.execute(delete(BorrowingRecord).where(BorrowingRecord.id == record_id))
+            await session.commit()

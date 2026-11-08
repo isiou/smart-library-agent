@@ -450,10 +450,114 @@ class TestToolRegistration:
         import asyncio
 
         from app.tools.activity import list_activities
+        from app.utils.context import current_user_id
 
         draft = _mk(client, admin, cleanup, title="草稿不可被工具读出XYZ", status="draft")
-        output = asyncio.run(list_activities.ainvoke({"when": "all", "limit": 10}))
+        # CT-01：工具与 REST 端点同样要求登录，已登录上下文才能拿到目录
+        token = current_user_id.set(1)
+        try:
+            output = asyncio.run(list_activities.ainvoke({"when": "all", "limit": 10}))
+        finally:
+            current_user_id.reset(token)
         assert draft["title"] not in output
+        assert "需要登录" not in output
+
+    def test_tool_prompts_login_for_guests(self):
+        """
+        CT-01：活动目录 REST 需要登录，工具对游客也要给登录提示而不是数据
+        """
+        import asyncio
+
+        from app.tools.activity import list_activities
+        from app.utils.context import current_user_id
+
+        # ContextVar 默认 None 即游客；显式置 None 以防外层用例残留登录上下文
+        token = current_user_id.set(None)
+        try:
+            output = asyncio.run(list_activities.ainvoke({"when": "all", "limit": 5}))
+        finally:
+            current_user_id.reset(token)
+        assert "需要登录后使用" in output
+
+
+# 审计
+
+
+class TestActivityAudit:
+    """SE-01：面向学生内容的管理端写操作要有审计（动作+主键+操作者），不记标题正文。"""
+
+    def test_write_operations_are_audited(self, client, admin, caplog):
+        import logging
+
+        caplog.set_level(logging.INFO, logger="app.audit")
+        created = client.post(
+            "/api/v1/activities",
+            json={"title": "审计活动XYZ", "kind": "其他", "status": "published"},
+            headers=admin,
+        )
+        assert created.status_code == 201, created.text
+        activity_id = created.json()["id"]
+        try:
+            updated = client.put(
+                f"/api/v1/activities/{activity_id}",
+                json={"location": "审计厅"},
+                headers=admin,
+            )
+            assert updated.status_code == 200, updated.text
+        finally:
+            deleted = client.delete(f"/api/v1/activities/{activity_id}", headers=admin)
+            assert deleted.status_code == 200, deleted.text
+
+        messages = [record.getMessage() for record in caplog.records]
+        for action in ("activity_create", "activity_update", "activity_delete"):
+            assert any(
+                f"action={action}" in message and f"target={activity_id}" in message for message in messages
+            ), messages
+        # 标题不进审计日志
+        assert not any("审计活动XYZ" in message for message in messages)
+
+    def test_wechat_sync_is_audited(self, client, admin, monkeypatch, caplog):
+        """SE-01：公众号批量同步成功路径记一条审计，target 记导入条数（含 0）。"""
+        import logging
+
+        from app.routers import activities as activities_router
+
+        async def fake_sync(session, account="", *, limit=10, user=None):
+            return {
+                "imported": [{"id": 901}, {"id": 902}],
+                "skipped": [],
+                "failed": [],
+                "total": 2,
+            }
+
+        monkeypatch.setattr(activities_router.svc, "sync_from_wechat", fake_sync)
+        caplog.set_level(logging.INFO, logger="app.audit")
+        # refine 关掉：AI 整理是独立后台任务，这里只验证同步本身的审计
+        response = client.post("/api/v1/activities/sync-wechat", json={"refine": False}, headers=admin)
+        assert response.status_code == 200, response.text
+
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(
+            "action=activity_sync_wechat" in message and "target=2" in message for message in messages
+        ), messages
+
+    def test_wechat_sync_with_nothing_imported_still_audited(self, client, admin, monkeypatch, caplog):
+        import logging
+
+        from app.routers import activities as activities_router
+
+        async def fake_sync(session, account="", *, limit=10, user=None):
+            return {"imported": [], "skipped": [{"url": "x", "reason": "已导入过"}], "failed": []}
+
+        monkeypatch.setattr(activities_router.svc, "sync_from_wechat", fake_sync)
+        caplog.set_level(logging.INFO, logger="app.audit")
+        response = client.post("/api/v1/activities/sync-wechat", json={"refine": False}, headers=admin)
+        assert response.status_code == 200, response.text
+
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(
+            "action=activity_sync_wechat" in message and "target=0" in message for message in messages
+        ), messages
 
 
 # 时间边界与可清空字段

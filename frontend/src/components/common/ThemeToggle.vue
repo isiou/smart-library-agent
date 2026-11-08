@@ -10,7 +10,7 @@
  * 菜单里才显示三档的选择。交互与 ChatView 的人格菜单一致：Esc 关闭、
  * 点组件外关闭、选择后焦点回到触发器。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { useThemeMode } from '../../composables/useThemeMode'
 
@@ -19,13 +19,79 @@ const { mode, resolved, options, setMode } = useThemeMode()
 const open = ref(false)
 const rootRef = ref(null)
 const triggerRef = ref(null)
+// 触发器与菜单的 id 同源生成，供 aria-controls 关联（同 PersonaLifecycleBar 的做法）。
+const triggerId = useId()
+const menuId = useId()
 
 const current = computed(() => options.find((item) => item.value === mode.value) || options[0])
+
+/** 菜单里的三档选项（真实按钮，读屏按 menuitemradio 播报选中态）。 */
+function menuItems() {
+  return menuRef.value ? Array.from(menuRef.value.querySelectorAll('[role="menuitemradio"]')) : []
+}
+
+function focusMenuItem(items, index) {
+  const target = items[index]
+  if (target) target.focus()
+}
+
+function focusTrigger() {
+  triggerRef.value?.focus({ preventScroll: true })
+}
+
+/** 打开菜单并把焦点移入当前（或第一个）档位。 */
+function openMenu() {
+  open.value = true
+  nextTick(() => {
+    const items = menuItems()
+    if (!items.length) return
+    const currentIndex = items.findIndex((el) => el.getAttribute('aria-checked') === 'true')
+    focusMenuItem(items, currentIndex >= 0 ? currentIndex : 0)
+  })
+}
+
+function toggleMenu() {
+  if (open.value) {
+    open.value = false
+    focusTrigger()
+  } else {
+    openMenu()
+  }
+}
 
 function choose(value) {
   setMode(value)
   open.value = false
-  triggerRef.value?.focus({ preventScroll: true })
+  focusTrigger()
+}
+
+/**
+ * 菜单内方向键导航：↑↓ 循环、Home/End 跳转首尾。
+ *
+ * Esc 不在这里处理：文档级 `onDocumentKeydown` 已在菜单打开期间监听并归还焦点
+ * 到触发器，再挂一份会双重关闭。Tab 表示离开菜单 —— 默认 Tab 落点会随 v-if
+ * 的菜单一起被移除而丢焦点，因此 preventDefault 后关闭并归还到触发器。
+ */
+function onMenuKeydown(event) {
+  const items = menuItems()
+  if (!items.length) return
+  const currentIndex = items.indexOf(document.activeElement)
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    const delta = event.key === 'ArrowDown' ? 1 : -1
+    const next = currentIndex < 0 ? 0 : (currentIndex + delta + items.length) % items.length
+    focusMenuItem(items, next)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    focusMenuItem(items, 0)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    focusMenuItem(items, items.length - 1)
+  } else if (event.key === 'Tab') {
+    event.preventDefault()
+    open.value = false
+    focusTrigger()
+  }
 }
 
 /**
@@ -63,19 +129,32 @@ onBeforeUnmount(() => {
 <template>
   <div ref="rootRef" class="theme-toggle">
     <button
+      :id="triggerId"
       ref="triggerRef"
       type="button"
       class="theme-trigger"
-      aria-haspopup="menu"
       :aria-expanded="open"
+      aria-haspopup="menu"
+      :aria-controls="menuId"
       :title="`主题：${current.label}`"
       aria-label="切换主题"
-      @click="open = !open"
+      @click="toggleMenu"
     >
       <AppIcon :name="resolved === 'dark' ? 'moon' : 'sun'" :size="17" />
     </button>
 
-    <div v-if="open" class="theme-menu" role="menu" aria-label="主题">
+    <!-- 菜单语义（role="menu" 只包三档选项）：与 ChatView 人格菜单同一套交互 ——
+         ↑↓ 循环、Home/End 首尾、Esc 关闭还焦、Tab 关闭还焦。标题不进 menu，
+         避免非菜单内容混进读屏遍历。 -->
+    <div
+      v-if="open"
+      :id="menuId"
+      ref="menuRef"
+      class="theme-menu"
+      role="menu"
+      aria-label="主题"
+      @keydown="onMenuKeydown"
+    >
       <button
         v-for="option in options"
         :key="option.value"
@@ -163,7 +242,7 @@ onBeforeUnmount(() => {
   color: var(--color-text);
 }
 
-/* 选中项用墨色 + 勾，不涂橙：橙色留给主行动点。 */
+/* 选中项用墨色 + 勾，不涂亮蓝：主色留给主行动点。 */
 .theme-option.active {
   color: var(--color-text);
   font-weight: var(--weight-medium);

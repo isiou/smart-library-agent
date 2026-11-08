@@ -1,1513 +1,1939 @@
 {
-  "version": 2,
-  "source": "https://library.xujc.com/2025/0901/c4536a161543/page.htm",
-  "source_title": "厦门大学嘉庚学院图书馆 · 馆藏布局（2025-09-01）",
-  "note": "坐标单位是平面图单位（1 单位约 8cm）；平面坐标 x 向右、y 向下，原点在图幅左上角。方位沿用官方图的馆内标注：上=东区、下=西区、左=北区、右=南区（这是馆内方位标签，不是地理方位）。三维里 X=x、Z=y、Y 向上，对应 -Z=东区、+Z=西区、-X=北区、+X=南区。区块矩形是从官方图逐层量出来的：按色块取掩码、腐蚀掉描边与文字后切出外接矩形，再按各层建筑外框（2F 196..922/116..748，3F 194..900/933..1495，4F 188..957/1825..2444，5F 178..964/2650..3260 像素）线性换算到 60..940 × 40..720。区块的 side 指「书架靠哪一侧的过道」，即朝向中庭的那条边——官方图上的架号就印在这一侧。",
-  "shelf_loop": "架号沿环形连续编号：北区自上而下 → 西区自左向右 → 南区自下而上 → 东区自右向左。各层箭头（书架1↓、书架27→、书架46↑、书架54←）都指向这个顺序。",
-  "legend": [
-    {
-      "key": "A",
-      "label": "马列主义、毛泽东思想、邓小平理论",
-      "classes": [
-        "A"
-      ],
-      "shelves": [
-        1,
-        2
-      ],
-      "floor": 2,
-      "color": "#9b2c22"
+  "schema": "xujc-library-orthogonal-plan-model",
+  "schemaVersion": "5.1.0",
+  "modelTitle": "厦门大学嘉庚学院图书馆馆藏分布图逐层重标模型",
+  "modelStatus": "orthogonalized_source_trace_v5",
+  "purpose": "四层书架色块与中庭的直角化示意模型；不含设施层。",
+  "coordinateSystem": {
+    "type": "source_image_pixel_to_floor_local_uv_to_threejs_xyz",
+    "sourceImageOrientation": {
+      "top": "东",
+      "bottom": "西",
+      "left": "北",
+      "right": "南"
     },
-    {
-      "key": "B",
-      "label": "哲学、宗教",
-      "classes": [
-        "B"
-      ],
-      "shelves": [
-        3,
-        16
-      ],
-      "floor": 2,
-      "color": "#c08532"
+    "uvDefinition": {
+      "u": "从北向南，按每层 sourceCropPx 左到右归一化",
+      "v": "从东向西，按每层 sourceCropPx 上到下归一化"
     },
-    {
-      "key": "C",
-      "label": "社会科学总论",
-      "classes": [
-        "C"
-      ],
-      "shelves": [
-        17,
-        20
-      ],
-      "floor": 2,
-      "color": "#a47b45"
+    "threejsAxes": {
+      "x": "东向为正",
+      "y": "楼层向上为正",
+      "z": "南向为正"
     },
-    {
-      "key": "D",
-      "label": "政治、法律",
-      "classes": [
-        "D"
-      ],
-      "shelves": [
-        21,
-        41
-      ],
-      "floor": 2,
-      "color": "#1a7a59"
+    "transform": {
+      "x": "(0.5 - v) * (cropHeight / cropWidth)",
+      "y": "floorNumber - 2",
+      "z": "u - 0.5"
     },
-    {
-      "key": "E",
-      "label": "军事",
-      "classes": [
-        "E"
-      ],
-      "shelves": [
-        42,
-        42
-      ],
-      "floor": 2,
-      "color": "#7a5c3e"
+    "units": "relative_scene_units; no meters",
+    "note": "各层按本层图框比例保留长宽比；若需要层间精确叠齐，需后续控制点配准。"
+  },
+  "source": {
+    "primaryImage": "https://library.xujc.com/_upload/article/images/00/eb/0e565c2b4348beb9223e7169b72c/6c1f76a2-33ac-4d30-8293-7c9527509ff3.jpg",
+    "sourcePageDate": "2025-09-01",
+    "renderReferenceSizePx": [398, 984],
+    "traceMethod": "manual_visual_retrace_from_original_image_render",
+    "geometryAuthority": "sourcePx is authoritative; UV is derived from per-floor crop; Three.js XYZ is derived from UV.",
+    "traceDisclaimer": "原始图片为馆藏分布示意图，不是施工图。本数据由 v5 手动描点导出，并统一到 1px 正交网格：中庭改为居中矩形，近似矩形取正交包围盒，L 形区域保留直角凹口。不得解释为真实米制、墙厚或架体尺寸。",
+    "rawTraceSchema": "5.0.0",
+    "rawExportedAt": "2026-11-07T16:18:25.857Z"
+  },
+  "normalization": {
+    "sourceFile": "xujc_library_source_trace_v5.json",
+    "gridPx": 1,
+    "atrium": {
+      "method": "common_centered_rectangle",
+      "widthPx": 72,
+      "heightPx": 106,
+      "centerX": "floor_bbox_center",
+      "centerY": "source_open_area_center"
     },
-    {
-      "key": "F",
-      "label": "经济",
-      "classes": [
-        "F"
-      ],
-      "shelves": [
-        43,
-        71
-      ],
-      "floor": 2,
-      "color": "#2f6b9c"
-    },
-    {
-      "key": "G",
-      "label": "文化、科学、教育、体育",
-      "classes": [
-        "G"
-      ],
-      "shelves": [
-        1,
-        14
-      ],
-      "floor": 3,
-      "color": "#1a7a59"
-    },
-    {
-      "key": "H",
-      "label": "语言、文字",
-      "classes": [
-        "H"
-      ],
-      "shelves": [
-        15,
-        21
-      ],
-      "floor": 3,
-      "color": "#9b2c22"
-    },
-    {
-      "key": "I",
-      "label": "文学",
-      "classes": [
-        "I"
-      ],
-      "shelves": [
-        22,
-        70
-      ],
-      "floor": 3,
-      "color": "#2f6b6b"
-    },
-    {
-      "key": "少儿",
-      "label": "少儿图书、教材、工具书",
-      "classes": [],
-      "shelves": [
-        71,
-        75
-      ],
-      "floor": 3,
-      "color": "#c08532"
-    },
-    {
-      "key": "J",
-      "label": "艺术",
-      "classes": [
-        "J"
-      ],
-      "shelves": [
-        1,
-        11
-      ],
-      "floor": 4,
-      "color": "#c08532"
-    },
-    {
-      "key": "K",
-      "label": "历史、地理",
-      "classes": [
-        "K"
-      ],
-      "shelves": [
-        12,
-        26
-      ],
-      "floor": 4,
-      "color": "#9b2c22"
-    },
-    {
-      "key": "N",
-      "label": "自然科学总论",
-      "classes": [
-        "N"
-      ],
-      "shelves": [
-        27,
-        28
-      ],
-      "floor": 4,
-      "color": "#a47b45"
-    },
-    {
-      "key": "O",
-      "label": "数理科学与化学",
-      "classes": [
-        "O"
-      ],
-      "shelves": [
-        29,
-        36
-      ],
-      "floor": 4,
-      "color": "#b5483a"
-    },
-    {
-      "key": "P-S",
-      "label": "天文、地球科学、生物、医药卫生、农业",
-      "classes": [
-        "P",
-        "Q",
-        "R",
-        "S"
-      ],
-      "shelves": [
-        37,
-        41
-      ],
-      "floor": 4,
-      "color": "#7a5c3e"
-    },
-    {
-      "key": "T-TN",
-      "label": "工业技术总论、机械仪表、电子电信",
-      "classes": [
-        "T",
-        "TA",
-        "TB",
-        "TC",
-        "TD",
-        "TE",
-        "TF",
-        "TG",
-        "TH",
-        "TJ",
-        "TK",
-        "TL",
-        "TM",
-        "TN"
-      ],
-      "shelves": [
-        42,
-        49
-      ],
-      "floor": 4,
-      "color": "#6b6862"
-    },
-    {
-      "key": "TP-TV",
-      "label": "计算机、建筑科学、水利工程",
-      "classes": [
-        "TP",
-        "TQ",
-        "TR",
-        "TS",
-        "TT",
-        "TU",
-        "TV"
-      ],
-      "shelves": [
-        50,
-        69
-      ],
-      "floor": 4,
-      "color": "#2f6b6b"
-    },
-    {
-      "key": "U-Z",
-      "label": "交通运输、航空航天、环境科学、综合性图书",
-      "classes": [
-        "U",
-        "V",
-        "X",
-        "Z"
-      ],
-      "shelves": [
-        70,
-        72
-      ],
-      "floor": 4,
-      "color": "#1a7a59"
-    },
-    {
-      "key": "现刊",
-      "label": "现刊、报纸",
-      "classes": [],
-      "shelves": [
-        1,
-        5
-      ],
-      "floor": 5,
-      "color": "#c08532"
-    },
-    {
-      "key": "过刊19-24",
-      "label": "2019-2024 年过刊合订本",
-      "classes": [],
-      "shelves": [
-        6,
-        11
-      ],
-      "floor": 5,
-      "color": "#2f6b6b"
-    },
-    {
-      "key": "外文",
-      "label": "外文原版书 YY、YW",
-      "classes": [],
-      "shelves": [
-        12,
-        23
-      ],
-      "floor": 5,
-      "color": "#1a7a59"
-    },
-    {
-      "key": "过刊13-18",
-      "label": "2013-2018 年过刊合订本",
-      "classes": [],
-      "shelves": [
-        24,
-        37
-      ],
-      "floor": 5,
-      "color": "#9b2c22"
-    },
-    {
-      "key": "过报",
-      "label": "2015-至今 过报合订本",
-      "classes": [],
-      "shelves": [
-        38,
-        47
-      ],
-      "floor": 5,
-      "color": "#5b93b5"
-    }
-  ],
+    "rules": [
+      "所有图元与轮廓吸附到 1px 正交网格",
+      "面积比≥0.95 的近似矩形取正交包围盒",
+      "L 形/凹口保留直角结构",
+      "中庭统一为 72×106 的居中矩形",
+      "不引入 v5 未描绘的设施点",
+      "feature.shelfStart / shelfEnd 从图元标签的“书架N-M”解析，供副本按架号落到具体书架色块"
+    ],
+    "corrections": [
+      "F2-footprint: 近似矩形取正交包围盒（面积比 0.998）",
+      "F2-F2-A-01: L/凹形保留并直角化（6→6 点）",
+      "F2-F2-B-01: L/凹形保留并直角化（6→6 点）",
+      "F2-F2-B-02: 近似矩形取正交包围盒（面积比 0.978）",
+      "F2-F2-C-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F2-F2-D-01: 近似矩形取正交包围盒（面积比 0.991）",
+      "F2-F2-D-02: 近似矩形取正交包围盒（面积比 1.000）",
+      "F2-F2-E-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F2-F2-F-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F2-F2-F-02: 近似矩形取正交包围盒（面积比 0.991）",
+      "F2-F2-CUSTOM-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F3-footprint: L/凹形保留并直角化（8→8 点）",
+      "F3-F3-G-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F3-F3-G-02: 近似矩形取正交包围盒（面积比 0.990）",
+      "F3-F3-G-03: 近似矩形取正交包围盒（面积比 0.990）",
+      "F3-F3-H-01: 近似矩形取正交包围盒（面积比 0.990）",
+      "F3-F3-G-04: 近似矩形取正交包围盒（面积比 0.983）",
+      "F3-F3-I-02: 近似矩形取正交包围盒（面积比 0.989）",
+      "F3-F3-CUSTOM-01: 近似矩形取正交包围盒（面积比 0.955）",
+      "F3-F3-CUSTOM-02: 近似矩形取正交包围盒（面积比 1.000）",
+      "F3-F3-G-03: 标签 H类 与分区 F3-G 不一致，已改到 F3-H",
+      "F3-F3-H-01: 标签 I类 与分区 F3-H 不一致，已改到 F3-I",
+      "F3-F3-G-04: 标签 I类 与分区 F3-G 不一致，已改到 F3-I",
+      "F3-F3-CUSTOM-01: 标签 I类 与分区 F3-G 不一致，已改到 F3-I",
+      "F3-F3-G: 标签 'I类' → 'G类'",
+      "F3-F3-H: 标签 'I类' → 'H类'",
+      "F3-F3-G-04: 锚点 [239, 333.5] 越界或不在图元内 → [235.0, 318.5]",
+      "F4-footprint: L/凹形保留并直角化（8→8 点）",
+      "F4-F4-TSTQ-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F4-F4-J-01: 近似矩形取正交包围盒（面积比 0.989）",
+      "F4-F4-K-01: L/凹形保留并直角化（6→6 点）",
+      "F4-F4-TP-02: 近似矩形取正交包围盒（面积比 0.981）",
+      "F4-F4-CUSTOM-01: L/凹形保留并直角化（5→4 点）",
+      "F4-F4-CUSTOM-02: 近似矩形取正交包围盒（面积比 0.990）",
+      "F4-F4-CUSTOM-03: 近似矩形取正交包围盒（面积比 0.979）",
+      "F4-F4-CUSTOM-04: 近似矩形取正交包围盒（面积比 0.991）",
+      "F4-F4-CUSTOM-05: L/凹形保留并直角化（5→4 点）",
+      "F4-F4-CUSTOM-06: L/凹形保留并直角化（4→4 点）",
+      "F4-F4-CUSTOM-07: 近似矩形取正交包围盒（面积比 0.960）",
+      "F4-F4-TSTQ-01: 锚点 [194, 548] 越界或不在图元内 → [151.5, 537.5]",
+      "F4-F4-TP-02: 锚点 [239.5, 584] 越界或不在图元内 → [214.5, 573.5]",
+      "F4-F4-CUSTOM-01: 锚点 [85.05554962157996, 310.30871069510886] 越界或不在图元内 → [87.0, 538.0]",
+      "F5-footprint: 近似矩形取正交包围盒（面积比 1.000）",
+      "F5-F5-EXAM-01: L/凹形保留并直角化（6→6 点）",
+      "F5-F5-CURRENT-01: 近似矩形取正交包围盒（面积比 0.982）",
+      "F5-F5-BACK-2019-2024-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F5-F5-FOREIGN-01: 近似矩形取正交包围盒（面积比 0.959）",
+      "F5-F5-BACK-2013-2018-01: 近似矩形取正交包围盒（面积比 0.956）",
+      "F5-F5-SOCIETY-2015-01: 近似矩形取正交包围盒（面积比 0.967）",
+      "F5-F5-CUSTOM-01: L/凹形保留并直角化（4→4 点）",
+      "F5: 中庭下移/上移 1px 以避开图元",
+      "F5-F5-BACK-2013-2018-01: 锚点 [90.5, 927.5] 越界或不在图元内 → [124.0, 935.5]",
+      "F5-F5-SOCIETY-2015-01: 锚点 [171, 953] 越界或不在图元内 → [169.0, 935.5]",
+      "F4-F4-R-S类: 书架号 40–40 规范为 40"
+    ],
+    "warnings": [
+      "F4-F4-TSTQ: 分区标签 'TP-TV类' 与分类代码 ['TS', 'TQ'] 不一致，保留用户标签",
+      "F4-F4-TSTQ-01: 图元标签 'TP-TU类 书架61-69' 与分区代码 ['TS', 'TQ'] 不一致，保留用户标签"
+    ]
+  },
   "floors": [
     {
-      "level": 2,
-      "name": "二楼",
-      "headline": "马列、哲学、社科、政法、军事、经济",
-      "outline": [
-        [
-          60,
-          40
-        ],
-        [
-          940,
-          40
-        ],
-        [
-          940,
-          720
-        ],
-        [
-          60,
-          720
-        ]
+      "id": "F2",
+      "floorNumber": 2,
+      "name": "二楼馆藏分布",
+      "sourceCropPx": {
+        "x": 57,
+        "y": 32,
+        "width": 215,
+        "height": 182
+      },
+      "cropSizePx": [215, 182],
+      "relativePlanAspect": {
+        "eastWest": 0.846512,
+        "northSouth": 1.0,
+        "sourceWidthOverHeight": 1.181319
+      },
+      "footprintUV": [
+        [0.004651, 0.016484],
+        [0.995349, 0.016484],
+        [0.995349, 0.967033],
+        [0.004651, 0.967033]
       ],
-      "atrium": [
-        [
-          335,
-          240
-        ],
-        [
-          660,
-          240
-        ],
-        [
-          660,
-          558
-        ],
-        [
-          335,
-          558
-        ]
+      "footprintPx": [
+        [58, 35],
+        [271, 35],
+        [271, 208],
+        [58, 208]
       ],
-      "blocks": [
+      "openAreas": [
         {
-          "id": "2F-A",
-          "legend": "A",
-          "rect": [
-            82,
-            40,
-            316,
-            84
+          "id": "F2-ATRIUM",
+          "label": "中庭/开敞区域",
+          "kind": "atrium-open-area",
+          "polygonUV": [
+            [0.330233, 0.126374],
+            [0.665116, 0.126374],
+            [0.665116, 0.708791],
+            [0.330233, 0.708791]
           ],
-          "side": "s",
-          "shelves": [
-            1,
-            2
-          ]
-        },
-        {
-          "id": "2F-B1",
-          "legend": "B",
-          "rect": [
-            82,
-            117,
-            316,
-            197
+          "sourcePolygonPx": [
+            [128, 55],
+            [200, 55],
+            [200, 161],
+            [128, 161]
           ],
-          "side": "e",
-          "shelves": [
-            3,
-            10
-          ]
-        },
-        {
-          "id": "2F-B2",
-          "legend": "B",
-          "rect": [
-            82,
-            303,
-            316,
-            382
-          ],
-          "side": "e",
-          "shelves": [
-            11,
-            16
-          ]
-        },
-        {
-          "id": "2F-C",
-          "legend": "C",
-          "rect": [
-            82,
-            397,
-            305,
-            477
-          ],
-          "side": "e",
-          "shelves": [
-            17,
-            20
-          ]
-        },
-        {
-          "id": "2F-D1",
-          "legend": "D",
-          "rect": [
-            82,
-            492,
-            316,
-            572
-          ],
-          "side": "e",
-          "shelves": [
-            21,
-            26
-          ]
-        },
-        {
-          "id": "2F-D2",
-          "legend": "D",
-          "rect": [
-            220,
-            598,
-            608,
-            644
-          ],
-          "side": "n",
-          "shelves": [
-            27,
-            41
-          ]
-        },
-        {
-          "id": "2F-E",
-          "legend": "E",
-          "rect": [
-            608,
-            598,
-            672,
-            644
-          ],
-          "side": "n",
-          "shelves": [
-            42,
-            42
-          ]
-        },
-        {
-          "id": "2F-F1",
-          "legend": "F",
-          "rect": [
-            672,
-            598,
-            760,
-            644
-          ],
-          "side": "n",
-          "shelves": [
-            43,
-            45
-          ]
-        },
-        {
-          "id": "2F-F2",
-          "legend": "F",
-          "rect": [
-            665,
-            325,
-            928,
-            566
-          ],
-          "side": "w",
-          "shelves": [
-            46,
-            60
-          ]
-        },
-        {
-          "id": "2F-F3",
-          "legend": "F",
-          "rect": [
-            665,
-            54,
-            928,
-            192
-          ],
-          "side": "w",
-          "shelves": [
-            61,
-            71
-          ]
+          "traceConfidence": "high",
+          "note": "统一为居中的正交矩形；原始描点边界仅作参考。"
         }
       ],
-      "amenities": [
+      "zones": [
         {
-          "kind": "toilet",
-          "label": "洗手间",
-          "at": [
-            110,
-            690
-          ]
+          "id": "F2-A",
+          "label": "A类",
+          "classificationCodes": ["A"],
+          "subject": "马克思主义、毛泽东思想、邓小平理论",
+          "legendColor": "#e53945",
+          "legendText": "书架号 1–2（原图小字）",
+          "featureIds": ["F2-A-01"],
+          "shortLabel": "A类",
+          "shelfRangeText": "1–2",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "toilet",
-          "label": "洗手间",
-          "at": [
-            900,
-            690
-          ]
+          "id": "F2-B",
+          "label": "B类",
+          "classificationCodes": ["B"],
+          "subject": "哲学、宗教",
+          "legendColor": "#f0e52a",
+          "legendText": "书架号 2–16（原图小字）",
+          "featureIds": ["F2-B-01", "F2-B-02"],
+          "shortLabel": "B类",
+          "shelfRangeText": "2–16",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "stairs",
-          "label": "楼梯",
-          "at": [
-            150,
-            250
-          ]
+          "id": "F2-C",
+          "label": "C类",
+          "classificationCodes": ["C"],
+          "subject": "社会科学总论",
+          "legendColor": "#ed6233",
+          "legendText": "书架号 17–20（原图小字）",
+          "featureIds": ["F2-C-01"],
+          "shortLabel": "C类",
+          "shelfRangeText": "17–20",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "stairs",
-          "label": "楼梯",
-          "at": [
-            880,
-            300
-          ]
+          "id": "F2-D",
+          "label": "D类",
+          "classificationCodes": ["D"],
+          "subject": "政治、法律",
+          "legendColor": "#78c83b",
+          "legendText": "书架号 21–41（原图小字）",
+          "featureIds": ["F2-D-01", "F2-D-02"],
+          "shortLabel": "D类",
+          "shelfRangeText": "21–41",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "elevator",
-          "label": "电梯",
-          "at": [
-            880,
-            355
-          ]
+          "id": "F2-E",
+          "label": "E类",
+          "classificationCodes": ["E"],
+          "subject": "军事",
+          "legendColor": "#b98b42",
+          "legendText": "书架号 42（原图小字）",
+          "featureIds": ["F2-E-01"],
+          "shortLabel": "E类",
+          "shelfRangeText": "42",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F2-F",
+          "label": "F类",
+          "classificationCodes": ["F"],
+          "subject": "经济",
+          "legendColor": "#25a8d7",
+          "legendText": "书架号 43–71（原图小字）",
+          "featureIds": ["F2-F-01", "F2-F-02", "F2-CUSTOM-01"],
+          "shortLabel": "F类",
+          "shelfRangeText": "43–71",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F2-报纸",
+          "label": "报纸",
+          "classificationCodes": [],
+          "subject": "用户新增分组",
+          "legendColor": "#85b725",
+          "featureIds": [],
+          "shortLabel": "报纸",
+          "shelfRangeText": "",
+          "traceConfidence": "medium"
         }
       ],
-      "rooms": [
+      "features": [
         {
-          "label": "201",
-          "at": [
-            190,
-            685
-          ]
+          "id": "F2-A-01",
+          "label": "A类 书架1-2",
+          "type": "collection-shelf",
+          "color": "#e53945",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.032558, 0.027473],
+            [0.297674, 0.027473],
+            [0.297674, 0.104396],
+            [0.223256, 0.104396],
+            [0.223256, 0.054945],
+            [0.032558, 0.054945]
+          ],
+          "anchorUV": [0.165116, 0.049451],
+          "bboxUV": [0.032558, 0.027473, 0.297674, 0.104396],
+          "semanticZoneId": "F2-A",
+          "rackGroup": "A类",
+          "note": "",
+          "sourcePolygonPx": [
+            [64, 37],
+            [121, 37],
+            [121, 51],
+            [105, 51],
+            [105, 42],
+            [64, 42]
+          ],
+          "sourceAnchorPx": [92.5, 41],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 1,
+          "shelfEnd": 2,
+          "shelfRangeText": "1–2"
         },
         {
-          "label": "202",
-          "at": [
-            105,
-            250
-          ]
+          "id": "F2-B-01",
+          "label": "B类 书架2-10",
+          "type": "collection-shelf",
+          "color": "#f0e52a",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.027907, 0.076923],
+            [0.209302, 0.076923],
+            [0.209302, 0.115385],
+            [0.297674, 0.115385],
+            [0.297674, 0.241758],
+            [0.027907, 0.241758]
+          ],
+          "anchorUV": [0.162791, 0.153846],
+          "bboxUV": [0.027907, 0.076923, 0.297674, 0.241758],
+          "semanticZoneId": "F2-B",
+          "rackGroup": "B类",
+          "note": "",
+          "sourcePolygonPx": [
+            [63, 46],
+            [102, 46],
+            [102, 53],
+            [121, 53],
+            [121, 76],
+            [63, 76]
+          ],
+          "sourceAnchorPx": [92, 60],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 2,
+          "shelfEnd": 10,
+          "shelfRangeText": "2–10"
         },
         {
-          "label": "203",
-          "at": [
-            855,
-            250
-          ]
+          "id": "F2-B-02",
+          "label": "B类 书架11-16",
+          "type": "collection-shelf",
+          "color": "#f0e52a",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.027907, 0.395604],
+            [0.293023, 0.395604],
+            [0.293023, 0.521978],
+            [0.027907, 0.521978]
+          ],
+          "anchorUV": [0.15814, 0.486264],
+          "bboxUV": [0.027907, 0.395604, 0.293023, 0.521978],
+          "semanticZoneId": "F2-B",
+          "rackGroup": "B类",
+          "note": "",
+          "sourcePolygonPx": [
+            [63, 104],
+            [120, 104],
+            [120, 127],
+            [63, 127]
+          ],
+          "sourceAnchorPx": [91, 120.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 11,
+          "shelfEnd": 16,
+          "shelfRangeText": "11–16"
         },
         {
-          "label": "204",
-          "at": [
-            830,
-            685
-          ]
+          "id": "F2-C-01",
+          "label": "C类 书架17-20",
+          "type": "collection-shelf",
+          "color": "#ed6233",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.027907, 0.538462],
+            [0.288372, 0.538462],
+            [0.288372, 0.659341],
+            [0.027907, 0.659341]
+          ],
+          "anchorUV": [0.15814, 0.620879],
+          "bboxUV": [0.027907, 0.538462, 0.288372, 0.659341],
+          "semanticZoneId": "F2-C",
+          "rackGroup": "C类",
+          "note": "",
+          "sourcePolygonPx": [
+            [63, 130],
+            [119, 130],
+            [119, 152],
+            [63, 152]
+          ],
+          "sourceAnchorPx": [91, 145],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 17,
+          "shelfEnd": 20,
+          "shelfRangeText": "17–20"
+        },
+        {
+          "id": "F2-D-01",
+          "label": "D类 书架21-26",
+          "type": "collection-shelf",
+          "color": "#78c83b",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.023256, 0.681319],
+            [0.27907, 0.681319],
+            [0.27907, 0.796703],
+            [0.023256, 0.796703]
+          ],
+          "anchorUV": [0.167442, 0.752747],
+          "bboxUV": [0.023256, 0.681319, 0.27907, 0.796703],
+          "semanticZoneId": "F2-D",
+          "rackGroup": "D类",
+          "note": "",
+          "sourcePolygonPx": [
+            [62, 156],
+            [117, 156],
+            [117, 177],
+            [62, 177]
+          ],
+          "sourceAnchorPx": [93, 169],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 21,
+          "shelfEnd": 26,
+          "shelfRangeText": "21–26"
+        },
+        {
+          "id": "F2-D-02",
+          "label": "D类 书架27-41",
+          "type": "collection-shelf",
+          "color": "#78c83b",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.223256, 0.840659],
+            [0.613953, 0.840659],
+            [0.613953, 0.906593],
+            [0.223256, 0.906593]
+          ],
+          "anchorUV": [0.427907, 0.884615],
+          "bboxUV": [0.223256, 0.840659, 0.613953, 0.906593],
+          "semanticZoneId": "F2-D",
+          "rackGroup": "D类",
+          "note": "",
+          "sourcePolygonPx": [
+            [105, 185],
+            [189, 185],
+            [189, 197],
+            [105, 197]
+          ],
+          "sourceAnchorPx": [149, 193],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 27,
+          "shelfEnd": 41,
+          "shelfRangeText": "27–41"
+        },
+        {
+          "id": "F2-E-01",
+          "label": "E类 书架42",
+          "type": "collection-shelf",
+          "color": "#b98b42",
+          "traceConfidence": "low",
+          "polygonUV": [
+            [0.632558, 0.824176],
+            [0.674419, 0.824176],
+            [0.674419, 0.901099],
+            [0.632558, 0.901099]
+          ],
+          "anchorUV": [0.653488, 0.884615],
+          "bboxUV": [0.632558, 0.824176, 0.674419, 0.901099],
+          "semanticZoneId": "F2-E",
+          "rackGroup": "E类",
+          "note": "区域宽度很窄，边界按可见色块估算",
+          "sourcePolygonPx": [
+            [193, 182],
+            [202, 182],
+            [202, 196],
+            [193, 196]
+          ],
+          "sourceAnchorPx": [197.5, 193],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 42,
+          "shelfEnd": 42,
+          "shelfRangeText": "42"
+        },
+        {
+          "id": "F2-F-01",
+          "label": "F类 书架61-70",
+          "type": "collection-shelf",
+          "color": "#25a8d7",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.716279, 0.027473],
+            [0.981395, 0.027473],
+            [0.981395, 0.236264],
+            [0.716279, 0.236264]
+          ],
+          "anchorUV": [0.848837, 0.225275],
+          "bboxUV": [0.716279, 0.027473, 0.981395, 0.236264],
+          "semanticZoneId": "F2-F",
+          "rackGroup": "F类",
+          "note": "",
+          "sourcePolygonPx": [
+            [211, 37],
+            [268, 37],
+            [268, 75],
+            [211, 75]
+          ],
+          "sourceAnchorPx": [239.5, 73],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 61,
+          "shelfEnd": 70,
+          "shelfRangeText": "61–70"
+        },
+        {
+          "id": "F2-F-02",
+          "label": "F类 书架46-60",
+          "type": "collection-shelf",
+          "color": "#25a8d7",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.716279, 0.417582],
+            [0.976744, 0.417582],
+            [0.976744, 0.785714],
+            [0.716279, 0.785714]
+          ],
+          "anchorUV": [0.848837, 0.629121],
+          "bboxUV": [0.716279, 0.417582, 0.976744, 0.785714],
+          "semanticZoneId": "F2-F",
+          "rackGroup": "F类",
+          "note": "",
+          "sourcePolygonPx": [
+            [211, 108],
+            [267, 108],
+            [267, 175],
+            [211, 175]
+          ],
+          "sourceAnchorPx": [239.5, 146.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 46,
+          "shelfEnd": 60,
+          "shelfRangeText": "46–60"
+        },
+        {
+          "id": "F2-CUSTOM-01",
+          "label": "F类 书架43-45",
+          "type": "collection-shelf",
+          "color": "#25a8d7",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.688372, 0.82967],
+            [0.790698, 0.82967],
+            [0.790698, 0.901099],
+            [0.688372, 0.901099]
+          ],
+          "anchorUV": [0.738039, 0.870407],
+          "bboxUV": [0.688372, 0.82967, 0.790698, 0.901099],
+          "semanticZoneId": "F2-F",
+          "rackGroup": "F类",
+          "note": "",
+          "sourcePolygonPx": [
+            [205, 183],
+            [227, 183],
+            [227, 196],
+            [205, 196]
+          ],
+          "sourceAnchorPx": [215.67840731003693, 190.41403581306312],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 43,
+          "shelfEnd": 45,
+          "shelfRangeText": "43–45"
         }
+      ],
+      "traceConfidence": "medium_for_large_color_regions_low_for_small_symbols",
+      "traceNotes": [
+        "以原图的 A–F 色块为主要区域对象。",
+        "中部细线设施保留为低置信度设施组，不推断为真实书架尺寸。"
       ]
     },
     {
-      "level": 3,
-      "name": "三楼",
-      "headline": "文化教育、语言文字、文学、少儿与工具书",
-      "outline": [
-        [
-          60,
-          40
-        ],
-        [
-          940,
-          40
-        ],
-        [
-          940,
-          720
-        ],
-        [
-          60,
-          720
-        ]
+      "id": "F3",
+      "floorNumber": 3,
+      "name": "三楼馆藏分布",
+      "sourceCropPx": {
+        "x": 56,
+        "y": 268,
+        "width": 217,
+        "height": 211
+      },
+      "cropSizePx": [217, 211],
+      "relativePlanAspect": {
+        "eastWest": 0.97235,
+        "northSouth": 1.0,
+        "sourceWidthOverHeight": 1.028436
+      },
+      "footprintUV": [
+        [0.97235, 0.014218],
+        [0.97235, 0.867299],
+        [0.764977, 0.867299],
+        [0.764977, 0.914692],
+        [0.18894, 0.914692],
+        [0.18894, 0.867299],
+        [0.004608, 0.867299],
+        [0.004608, 0.014218]
       ],
-      "atrium": [
-        [
-          335,
-          240
-        ],
-        [
-          660,
-          240
-        ],
-        [
-          660,
-          558
-        ],
-        [
-          335,
-          558
-        ]
+      "footprintPx": [
+        [267, 271],
+        [267, 451],
+        [222, 451],
+        [222, 461],
+        [97, 461],
+        [97, 451],
+        [57, 451],
+        [57, 271]
       ],
-      "blocks": [
+      "openAreas": [
         {
-          "id": "3F-少儿",
-          "legend": "少儿",
-          "rect": [
-            156,
-            71,
-            268,
-            169
+          "id": "F3-ATRIUM",
+          "label": "中庭/开敞区域",
+          "kind": "atrium-open-area",
+          "polygonUV": [
+            [0.322581, 0.241706],
+            [0.654378, 0.241706],
+            [0.654378, 0.744076],
+            [0.322581, 0.744076]
           ],
-          "side": "s",
-          "shelves": [
-            71,
-            75
-          ]
-        },
-        {
-          "id": "3F-I0",
-          "legend": "I",
-          "rect": [
-            268,
-            70,
-            324,
-            168
+          "sourcePolygonPx": [
+            [126, 319],
+            [198, 319],
+            [198, 425],
+            [126, 425]
           ],
-          "side": "s",
-          "shelves": [
-            67,
-            70
-          ]
-        },
-        {
-          "id": "3F-I1",
-          "legend": "I",
-          "rect": [
-            455,
-            70,
-            551,
-            168
-          ],
-          "side": "s",
-          "shelves": [
-            61,
-            66
-          ]
-        },
-        {
-          "id": "3F-I2",
-          "legend": "I",
-          "rect": [
-            671,
-            70,
-            911,
-            168
-          ],
-          "side": "s",
-          "shelves": [
-            54,
-            60
-          ]
-        },
-        {
-          "id": "3F-G1",
-          "legend": "G",
-          "rect": [
-            86,
-            191,
-            283,
-            307
-          ],
-          "side": "e",
-          "shelves": [
-            1,
-            11
-          ]
-        },
-        {
-          "id": "3F-G2",
-          "legend": "G",
-          "rect": [
-            86,
-            414,
-            283,
-            457
-          ],
-          "side": "e",
-          "shelves": [
-            12,
-            14
-          ]
-        },
-        {
-          "id": "3F-H",
-          "legend": "H",
-          "rect": [
-            87,
-            477,
-            283,
-            581
-          ],
-          "side": "e",
-          "shelves": [
-            15,
-            21
-          ]
-        },
-        {
-          "id": "3F-I3",
-          "legend": "I",
-          "rect": [
-            87,
-            581,
-            324,
-            703
-          ],
-          "side": "e",
-          "shelves": [
-            22,
-            27
-          ]
-        },
-        {
-          "id": "3F-I4",
-          "legend": "I",
-          "rect": [
-            671,
-            414,
-            911,
-            703
-          ],
-          "side": "w",
-          "shelves": [
-            28,
-            42
-          ]
-        },
-        {
-          "id": "3F-I5",
-          "legend": "I",
-          "rect": [
-            671,
-            183,
-            911,
-            305
-          ],
-          "side": "w",
-          "shelves": [
-            43,
-            53
-          ]
+          "traceConfidence": "high",
+          "note": "统一为居中的正交矩形；原始描点边界仅作参考。"
         }
       ],
-      "amenities": [
+      "zones": [
         {
-          "kind": "toilet",
-          "label": "洗手间",
-          "at": [
-            110,
-            690
-          ]
+          "id": "F3-G",
+          "label": "G类",
+          "classificationCodes": ["G"],
+          "subject": "文化、科学、教育、体育",
+          "legendColor": "#a5d52d",
+          "legendText": "书架号 1–14（原图小字）",
+          "featureIds": ["F3-G-01", "F3-G-02"],
+          "shortLabel": "G类",
+          "shelfRangeText": "1–14",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "toilet",
-          "label": "洗手间",
-          "at": [
-            900,
-            690
-          ]
+          "id": "F3-H",
+          "label": "H类",
+          "classificationCodes": ["H"],
+          "subject": "语言、文字",
+          "legendColor": "#f00048",
+          "legendText": "书架号 15–21（原图小字）",
+          "featureIds": ["F3-G-03"],
+          "shortLabel": "H类",
+          "shelfRangeText": "15–21",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "stairs",
-          "label": "楼梯",
-          "at": [
-            150,
-            360
-          ]
+          "id": "F3-I",
+          "label": "I类",
+          "classificationCodes": ["I"],
+          "subject": "文学",
+          "legendColor": "#70c2d7",
+          "legendText": "书架号 22–70（原图小字）",
+          "featureIds": ["F3-H-01", "F3-G-04", "F3-I-02", "F3-CUSTOM-01"],
+          "shortLabel": "I类",
+          "shelfRangeText": "22–70",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "stairs",
-          "label": "楼梯",
-          "at": [
-            880,
-            340
-          ]
-        },
-        {
-          "kind": "elevator",
-          "label": "电梯",
-          "at": [
-            880,
-            395
-          ]
-        },
-        {
-          "kind": "exhibition",
-          "label": "西侧展区",
-          "at": [
-            500,
-            690
-          ]
+          "id": "F3-儿少-教材-工具书",
+          "label": "儿少/教材/工具书",
+          "classificationCodes": [],
+          "subject": "用户新增分组",
+          "legendColor": "#e7f729",
+          "featureIds": ["F3-CUSTOM-02"],
+          "shortLabel": "儿少/教材",
+          "shelfRangeText": "71–75",
+          "traceConfidence": "medium"
         }
       ],
-      "rooms": [
+      "features": [
         {
-          "label": "305",
-          "at": [
-            95,
-            45
-          ]
+          "id": "F3-G-01",
+          "label": "G类 书架1-11",
+          "type": "collection-shelf",
+          "color": "#a5d52d",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.02765, 0.175355],
+            [0.248848, 0.175355],
+            [0.248848, 0.312796],
+            [0.02765, 0.312796]
+          ],
+          "anchorUV": [0.140553, 0.281991],
+          "bboxUV": [0.02765, 0.175355, 0.248848, 0.312796],
+          "semanticZoneId": "F3-G",
+          "rackGroup": "G类",
+          "note": "",
+          "sourcePolygonPx": [
+            [62, 305],
+            [110, 305],
+            [110, 334],
+            [62, 334]
+          ],
+          "sourceAnchorPx": [86.5, 327.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 1,
+          "shelfEnd": 11,
+          "shelfRangeText": "1–11"
         },
         {
-          "label": "304",
-          "at": [
-            95,
-            80
-          ]
+          "id": "F3-G-02",
+          "label": "G类 书架12-14",
+          "type": "collection-shelf",
+          "color": "#a5d52d",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.02765, 0.436019],
+            [0.253456, 0.436019],
+            [0.253456, 0.483412],
+            [0.02765, 0.483412]
+          ],
+          "anchorUV": [0.140553, 0.436019],
+          "bboxUV": [0.02765, 0.436019, 0.253456, 0.483412],
+          "semanticZoneId": "F3-G",
+          "rackGroup": "G类",
+          "note": "",
+          "sourcePolygonPx": [
+            [62, 360],
+            [111, 360],
+            [111, 370],
+            [62, 370]
+          ],
+          "sourceAnchorPx": [86.5, 360],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 12,
+          "shelfEnd": 14,
+          "shelfRangeText": "12–14"
         },
         {
-          "label": "303",
-          "at": [
-            95,
-            115
-          ]
+          "id": "F3-G-03",
+          "label": "H类 书架15-21",
+          "type": "collection-shelf",
+          "color": "#f00048",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.02765, 0.511848],
+            [0.253456, 0.511848],
+            [0.253456, 0.620853],
+            [0.02765, 0.620853]
+          ],
+          "anchorUV": [0.140553, 0.57346],
+          "bboxUV": [0.02765, 0.511848, 0.253456, 0.620853],
+          "semanticZoneId": "F3-H",
+          "rackGroup": "H类",
+          "note": "",
+          "sourcePolygonPx": [
+            [62, 376],
+            [111, 376],
+            [111, 399],
+            [62, 399]
+          ],
+          "sourceAnchorPx": [86.5, 389],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 15,
+          "shelfEnd": 21,
+          "shelfRangeText": "15–21"
         },
         {
-          "label": "302",
-          "at": [
-            95,
-            360
-          ]
+          "id": "F3-H-01",
+          "label": "I类 书架22-27",
+          "type": "collection-shelf",
+          "color": "#70c2d7",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.02765, 0.64455],
+            [0.253456, 0.64455],
+            [0.253456, 0.763033],
+            [0.02765, 0.763033]
+          ],
+          "anchorUV": [0.140553, 0.7109],
+          "bboxUV": [0.02765, 0.64455, 0.253456, 0.763033],
+          "semanticZoneId": "F3-I",
+          "rackGroup": "I类",
+          "note": "",
+          "sourcePolygonPx": [
+            [62, 404],
+            [111, 404],
+            [111, 429],
+            [62, 429]
+          ],
+          "sourceAnchorPx": [86.5, 418],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 22,
+          "shelfEnd": 27,
+          "shelfRangeText": "22–27"
         },
         {
-          "label": "306",
-          "at": [
-            230,
-            45
-          ]
+          "id": "F3-G-04",
+          "label": "I类 书架43-53",
+          "type": "collection-shelf",
+          "color": "#70c2d7",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.714286, 0.170616],
+            [0.935484, 0.170616],
+            [0.935484, 0.308057],
+            [0.714286, 0.308057]
+          ],
+          "anchorUV": [0.824885, 0.239336],
+          "bboxUV": [0.714286, 0.170616, 0.935484, 0.308057],
+          "semanticZoneId": "F3-I",
+          "rackGroup": "I类",
+          "note": "",
+          "sourcePolygonPx": [
+            [211, 304],
+            [259, 304],
+            [259, 333],
+            [211, 333]
+          ],
+          "sourceAnchorPx": [235.0, 318.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 43,
+          "shelfEnd": 53,
+          "shelfRangeText": "43–53"
         },
         {
-          "label": "307",
-          "at": [
-            300,
-            45
-          ]
+          "id": "F3-I-02",
+          "label": "I类 书架28-42",
+          "type": "collection-shelf",
+          "color": "#51d7d0",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.714286, 0.43128],
+            [0.930876, 0.43128],
+            [0.930876, 0.748815],
+            [0.714286, 0.748815]
+          ],
+          "anchorUV": [0.843318, 0.552133],
+          "bboxUV": [0.714286, 0.43128, 0.930876, 0.748815],
+          "semanticZoneId": "F3-I",
+          "rackGroup": "I类",
+          "note": "",
+          "sourcePolygonPx": [
+            [211, 359],
+            [258, 359],
+            [258, 426],
+            [211, 426]
+          ],
+          "sourceAnchorPx": [239, 384.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 28,
+          "shelfEnd": 42,
+          "shelfRangeText": "28–42"
         },
         {
-          "label": "309",
-          "at": [
-            700,
-            45
-          ]
+          "id": "F3-CUSTOM-01",
+          "label": "I类 书架54-70",
+          "type": "collection-shelf",
+          "color": "#72bdd6",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.239631, 0.042654],
+            [0.852535, 0.042654],
+            [0.852535, 0.156398],
+            [0.239631, 0.156398]
+          ],
+          "anchorUV": [0.547374, 0.099651],
+          "bboxUV": [0.239631, 0.042654, 0.852535, 0.156398],
+          "semanticZoneId": "F3-I",
+          "rackGroup": "I类",
+          "note": "",
+          "sourcePolygonPx": [
+            [108, 277],
+            [241, 277],
+            [241, 301],
+            [108, 301]
+          ],
+          "sourceAnchorPx": [174.78020196039242, 289.0262635696563],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 54,
+          "shelfEnd": 70,
+          "shelfRangeText": "54–70"
         },
         {
-          "label": "308",
-          "at": [
-            760,
-            45
-          ]
-        },
-        {
-          "label": "310",
-          "at": [
-            900,
-            45
-          ]
-        },
-        {
-          "label": "311",
-          "at": [
-            900,
-            80
-          ]
-        },
-        {
-          "label": "312",
-          "at": [
-            900,
-            115
-          ]
-        },
-        {
-          "label": "313",
-          "at": [
-            880,
-            340
-          ]
+          "id": "F3-CUSTOM-02",
+          "label": "儿少/教材/工具书 书架71-75",
+          "type": "collection-shelf",
+          "color": "#e7f729",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.105991, 0.047393],
+            [0.225806, 0.047393],
+            [0.225806, 0.156398],
+            [0.105991, 0.156398]
+          ],
+          "anchorUV": [0.166889, 0.099651],
+          "bboxUV": [0.105991, 0.047393, 0.225806, 0.156398],
+          "semanticZoneId": "F3-儿少-教材-工具书",
+          "rackGroup": "儿少/教材/工具书",
+          "note": "",
+          "sourcePolygonPx": [
+            [79, 278],
+            [105, 278],
+            [105, 301],
+            [79, 301]
+          ],
+          "sourceAnchorPx": [92.21481070735862, 289.0264468344065],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 71,
+          "shelfEnd": 75,
+          "shelfRangeText": "71–75"
         }
+      ],
+      "traceConfidence": "medium_for_large_color_regions_low_for_small_symbols",
+      "traceNotes": [
+        "保留 G/H/I 分类区分及左右两侧分布。",
+        "底部两个 I 类小块的边缘较细，标记为低至中等置信度。"
       ]
     },
     {
-      "level": 4,
-      "name": "四楼",
-      "headline": "艺术、历史地理、自然科学、工业技术",
-      "outline": [
-        [
-          60,
-          40
-        ],
-        [
-          940,
-          40
-        ],
-        [
-          940,
-          720
-        ],
-        [
-          60,
-          720
-        ]
+      "id": "F4",
+      "floorNumber": 4,
+      "name": "四楼馆藏分布",
+      "sourceCropPx": {
+        "x": 55,
+        "y": 510,
+        "width": 219,
+        "height": 212
+      },
+      "cropSizePx": [219, 212],
+      "relativePlanAspect": {
+        "eastWest": 0.968037,
+        "northSouth": 1.0,
+        "sourceWidthOverHeight": 1.033019
+      },
+      "footprintUV": [
+        [0.004566, 0.018868],
+        [0.86758, 0.018868],
+        [0.86758, 0.900943],
+        [0.716895, 0.900943],
+        [0.716895, 0.929245],
+        [0.141553, 0.929245],
+        [0.141553, 0.891509],
+        [0.004566, 0.891509]
       ],
-      "atrium": [
-        [
-          335,
-          240
-        ],
-        [
-          560,
-          240
-        ],
-        [
-          560,
-          558
-        ],
-        [
-          335,
-          558
-        ]
+      "footprintPx": [
+        [56, 514],
+        [245, 514],
+        [245, 701],
+        [212, 701],
+        [212, 707],
+        [86, 707],
+        [86, 699],
+        [56, 699]
       ],
-      "blocks": [
+      "openAreas": [
         {
-          "id": "4F-UZ",
-          "legend": "U-Z",
-          "rect": [
-            101,
-            41,
-            220,
-            160
+          "id": "F4-ATRIUM",
+          "label": "中庭/开敞区域",
+          "kind": "atrium-open-area",
+          "polygonUV": [
+            [0.269406, 0.283019],
+            [0.598174, 0.283019],
+            [0.598174, 0.783019],
+            [0.269406, 0.783019]
           ],
-          "side": "e",
-          "shelves": [
-            70,
-            72
-          ]
-        },
-        {
-          "id": "4F-TU0",
-          "legend": "TP-TV",
-          "rect": [
-            220,
-            41,
-            275,
-            263
+          "sourcePolygonPx": [
+            [114, 570],
+            [186, 570],
+            [186, 676],
+            [114, 676]
           ],
-          "side": "e",
-          "shelves": [
-            68,
-            69
-          ]
-        },
-        {
-          "id": "4F-TU1",
-          "legend": "TP-TV",
-          "rect": [
-            388,
-            41,
-            463,
-            119
-          ],
-          "side": "s",
-          "shelves": [
-            65,
-            67
-          ]
-        },
-        {
-          "id": "4F-TU2",
-          "legend": "TP-TV",
-          "rect": [
-            568,
-            41,
-            780,
-            119
-          ],
-          "side": "s",
-          "shelves": [
-            61,
-            64
-          ]
-        },
-        {
-          "id": "4F-J1",
-          "legend": "J",
-          "rect": [
-            101,
-            160,
-            220,
-            262
-          ],
-          "side": "e",
-          "shelves": [
-            1,
-            9
-          ]
-        },
-        {
-          "id": "4F-J2",
-          "legend": "J",
-          "rect": [
-            101,
-            346,
-            275,
-            382
-          ],
-          "side": "e",
-          "shelves": [
-            10,
-            11
-          ]
-        },
-        {
-          "id": "4F-K1",
-          "legend": "K",
-          "rect": [
-            101,
-            389,
-            282,
-            585
-          ],
-          "side": "e",
-          "shelves": [
-            12,
-            23
-          ]
-        },
-        {
-          "id": "4F-K2",
-          "legend": "K",
-          "rect": [
-            101,
-            622,
-            282,
-            710
-          ],
-          "side": "n",
-          "shelves": [
-            24,
-            26
-          ]
-        },
-        {
-          "id": "4F-N",
-          "legend": "N",
-          "rect": [
-            282,
-            622,
-            350,
-            710
-          ],
-          "side": "n",
-          "shelves": [
-            27,
-            28
-          ]
-        },
-        {
-          "id": "4F-O",
-          "legend": "O",
-          "rect": [
-            366,
-            622,
-            569,
-            710
-          ],
-          "side": "n",
-          "shelves": [
-            29,
-            36
-          ]
-        },
-        {
-          "id": "4F-PR",
-          "legend": "P-S",
-          "rect": [
-            581,
-            622,
-            775,
-            710
-          ],
-          "side": "n",
-          "shelves": [
-            37,
-            39
-          ]
-        },
-        {
-          "id": "4F-RS",
-          "legend": "P-S",
-          "rect": [
-            568,
-            546,
-            780,
-            584
-          ],
-          "side": "w",
-          "shelves": [
-            40,
-            41
-          ]
-        },
-        {
-          "id": "4F-TTN",
-          "legend": "T-TN",
-          "rect": [
-            568,
-            396,
-            780,
-            540
-          ],
-          "side": "w",
-          "shelves": [
-            42,
-            49
-          ]
-        },
-        {
-          "id": "4F-TP1",
-          "legend": "TP-TV",
-          "rect": [
-            568,
-            354,
-            780,
-            396
-          ],
-          "side": "w",
-          "shelves": [
-            50,
-            52
-          ]
-        },
-        {
-          "id": "4F-TP2",
-          "legend": "TP-TV",
-          "rect": [
-            568,
-            164,
-            780,
-            263
-          ],
-          "side": "w",
-          "shelves": [
-            53,
-            60
-          ]
+          "traceConfidence": "high",
+          "note": "统一为居中的正交矩形；原始描点边界仅作参考。"
         }
       ],
-      "amenities": [
+      "zones": [
         {
-          "kind": "toilet",
-          "label": "洗手间",
-          "at": [
-            110,
-            690
-          ]
+          "id": "F4-J",
+          "label": "J类",
+          "classificationCodes": ["J"],
+          "legendColor": "#e9ef1c",
+          "featureIds": ["F4-J-01"],
+          "shortLabel": "J类",
+          "shelfRangeText": "1–11",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "toilet",
-          "label": "洗手间",
-          "at": [
-            900,
-            690
-          ]
+          "id": "F4-K",
+          "label": "K类",
+          "classificationCodes": ["K"],
+          "legendColor": "#e21e32",
+          "featureIds": ["F4-K-01"],
+          "shortLabel": "K类",
+          "shelfRangeText": "12–26",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "stairs",
-          "label": "楼梯",
-          "at": [
-            150,
-            310
-          ]
+          "id": "F4-N",
+          "label": "N类",
+          "classificationCodes": ["N"],
+          "legendColor": "#c19f67",
+          "featureIds": ["F4-CUSTOM-03"],
+          "shortLabel": "N类",
+          "shelfRangeText": "27–28",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "stairs",
-          "label": "楼梯",
-          "at": [
-            880,
-            340
-          ]
+          "id": "F4-O",
+          "label": "O类",
+          "classificationCodes": ["O"],
+          "legendColor": "#de3989",
+          "featureIds": ["F4-CUSTOM-04"],
+          "shortLabel": "O类",
+          "shelfRangeText": "29–36",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "elevator",
-          "label": "电梯",
-          "at": [
-            880,
-            395
-          ]
+          "id": "F4-PQRS",
+          "label": "P/Q/R/S类",
+          "classificationCodes": ["P", "Q", "R", "S"],
+          "legendColor": "#c42ab4",
+          "featureIds": [],
+          "shortLabel": "P/Q/R/S类",
+          "shelfRangeText": "",
+          "traceConfidence": "medium"
         },
         {
-          "kind": "service",
-          "label": "中日文化交流中心",
-          "at": [
-            860,
-            75
-          ]
+          "id": "F4-TTM",
+          "label": "T–TM类",
+          "classificationCodes": ["T", "TM"],
+          "legendColor": "#ec4b24",
+          "featureIds": [],
+          "shortLabel": "T–TM类",
+          "shelfRangeText": "",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-TN",
+          "label": "TN类",
+          "classificationCodes": ["TN"],
+          "legendColor": "#ef6a2c",
+          "featureIds": [],
+          "shortLabel": "TN类",
+          "shelfRangeText": "",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-TP",
+          "label": "TP类",
+          "classificationCodes": ["TP"],
+          "legendColor": "#2aa8df",
+          "featureIds": ["F4-TP-02", "F4-CUSTOM-02"],
+          "shortLabel": "TP类",
+          "shelfRangeText": "50–60",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-TSTQ",
+          "label": "TP-TV类",
+          "classificationCodes": ["TS", "TQ"],
+          "legendColor": "#26c4c5",
+          "featureIds": ["F4-TSTQ-01"],
+          "shortLabel": "TP-TV类",
+          "shelfRangeText": "61–69",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-TU",
+          "label": "TU-TV类",
+          "classificationCodes": ["TU"],
+          "legendColor": "#17ad8b",
+          "featureIds": [],
+          "shortLabel": "TU-TV类",
+          "shelfRangeText": "",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-UVXZ",
+          "label": "U/V/X/Z类",
+          "classificationCodes": ["U", "V", "X", "Z"],
+          "legendColor": "#7922db",
+          "featureIds": [],
+          "shortLabel": "U/V/X/Z类",
+          "shelfRangeText": "",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-NEW",
+          "label": "新书区",
+          "classificationCodes": [],
+          "legendColor": "#6edc45",
+          "featureIds": [],
+          "shortLabel": "新书区",
+          "shelfRangeText": "",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-Z-U",
+          "label": "U-Z类",
+          "classificationCodes": [],
+          "subject": "用户新增分组",
+          "legendColor": "#0a6838",
+          "featureIds": ["F4-CUSTOM-01"],
+          "shortLabel": "U-Z类",
+          "shelfRangeText": "69–72",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-P-R类",
+          "label": "P-R类",
+          "classificationCodes": [],
+          "subject": "用户新增分组",
+          "legendColor": "#e05720",
+          "featureIds": ["F4-CUSTOM-05"],
+          "shortLabel": "P-R类",
+          "shelfRangeText": "36–39",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-R-S类",
+          "label": "R-S类",
+          "classificationCodes": [],
+          "subject": "用户新增分组",
+          "legendColor": "#e05720",
+          "featureIds": ["F4-CUSTOM-06"],
+          "shortLabel": "R-S类",
+          "shelfRangeText": "40",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F4-T-TN类",
+          "label": "T-TN类",
+          "classificationCodes": [],
+          "subject": "用户新增分组",
+          "legendColor": "#c4c7c7",
+          "featureIds": ["F4-CUSTOM-07"],
+          "shortLabel": "T-TN类",
+          "shelfRangeText": "41–49",
+          "traceConfidence": "medium"
         }
       ],
-      "rooms": [
+      "features": [
         {
-          "label": "405",
-          "at": [
-            80,
-            45
-          ]
+          "id": "F4-TSTQ-01",
+          "label": "TP-TU类 书架61-69",
+          "type": "collection-shelf",
+          "color": "#26c4c5",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.200913, 0.084906],
+            [0.680365, 0.084906],
+            [0.680365, 0.174528],
+            [0.200913, 0.174528]
+          ],
+          "anchorUV": [0.440639, 0.129717],
+          "bboxUV": [0.200913, 0.084906, 0.680365, 0.174528],
+          "semanticZoneId": "F4-TSTQ",
+          "rackGroup": "TP-TV类",
+          "note": "",
+          "sourcePolygonPx": [
+            [99, 528],
+            [204, 528],
+            [204, 547],
+            [99, 547]
+          ],
+          "sourceAnchorPx": [151.5, 537.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 61,
+          "shelfEnd": 69,
+          "shelfRangeText": "61–69"
         },
         {
-          "label": "404",
-          "at": [
-            80,
-            85
-          ]
+          "id": "F4-J-01",
+          "label": "J类 书架1-11",
+          "type": "collection-shelf",
+          "color": "#e9ef1c",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.050228, 0.221698],
+            [0.260274, 0.221698],
+            [0.260274, 0.504717],
+            [0.050228, 0.504717]
+          ],
+          "anchorUV": [0.148402, 0.353774],
+          "bboxUV": [0.050228, 0.221698, 0.260274, 0.504717],
+          "semanticZoneId": "F4-J",
+          "rackGroup": "J类",
+          "note": "",
+          "sourcePolygonPx": [
+            [66, 557],
+            [112, 557],
+            [112, 617],
+            [66, 617]
+          ],
+          "sourceAnchorPx": [87.5, 585],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 1,
+          "shelfEnd": 11,
+          "shelfRangeText": "1–11"
         },
         {
-          "label": "403",
-          "at": [
-            105,
-            305
-          ]
+          "id": "F4-K-01",
+          "label": "K类 书架12-26",
+          "type": "collection-shelf",
+          "color": "#e21e32",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.041096, 0.518868],
+            [0.260274, 0.518868],
+            [0.260274, 0.915094],
+            [0.164384, 0.915094],
+            [0.164384, 0.764151],
+            [0.041096, 0.764151]
+          ],
+          "anchorUV": [0.148402, 0.561321],
+          "bboxUV": [0.041096, 0.518868, 0.260274, 0.915094],
+          "semanticZoneId": "F4-K",
+          "rackGroup": "K类",
+          "note": "",
+          "sourcePolygonPx": [
+            [64, 620],
+            [112, 620],
+            [112, 704],
+            [91, 704],
+            [91, 672],
+            [64, 672]
+          ],
+          "sourceAnchorPx": [87.5, 629],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 12,
+          "shelfEnd": 26,
+          "shelfRangeText": "12–26"
         },
         {
-          "label": "406",
-          "at": [
-            905,
-            45
-          ]
+          "id": "F4-TP-02",
+          "label": "TP类 书架53-60",
+          "type": "collection-shelf",
+          "color": "#2aa8df",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.616438, 0.235849],
+            [0.840183, 0.235849],
+            [0.840183, 0.363208],
+            [0.616438, 0.363208]
+          ],
+          "anchorUV": [0.728311, 0.299528],
+          "bboxUV": [0.616438, 0.235849, 0.840183, 0.363208],
+          "semanticZoneId": "F4-TP",
+          "rackGroup": "TP类",
+          "note": "",
+          "sourcePolygonPx": [
+            [190, 560],
+            [239, 560],
+            [239, 587],
+            [190, 587]
+          ],
+          "sourceAnchorPx": [214.5, 573.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 53,
+          "shelfEnd": 60,
+          "shelfRangeText": "53–60"
         },
         {
-          "label": "407",
-          "at": [
-            905,
-            95
-          ]
+          "id": "F4-CUSTOM-01",
+          "label": "U-Z类 书架69-72",
+          "type": "collection-shelf",
+          "color": "#0a6838",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.114155, 0.084906],
+            [0.178082, 0.084906],
+            [0.178082, 0.179245],
+            [0.114155, 0.179245]
+          ],
+          "anchorUV": [0.146119, 0.132075],
+          "bboxUV": [0.114155, 0.084906, 0.178082, 0.179245],
+          "semanticZoneId": "F4-Z-U",
+          "rackGroup": "U-Z类",
+          "note": "",
+          "sourcePolygonPx": [
+            [80, 528],
+            [94, 528],
+            [94, 548],
+            [80, 548]
+          ],
+          "sourceAnchorPx": [87.0, 538.0],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 69,
+          "shelfEnd": 72,
+          "shelfRangeText": "69–72"
         },
         {
-          "label": "408",
-          "at": [
-            860,
-            300
-          ]
+          "id": "F4-CUSTOM-02",
+          "label": "TP类 书架50-52",
+          "type": "collection-shelf",
+          "color": "#74c0da",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.625571, 0.476415],
+            [0.849315, 0.476415],
+            [0.849315, 0.528302],
+            [0.625571, 0.528302]
+          ],
+          "anchorUV": [0.738809, 0.501552],
+          "bboxUV": [0.625571, 0.476415, 0.849315, 0.528302],
+          "semanticZoneId": "F4-TP",
+          "rackGroup": "TP类",
+          "note": "",
+          "sourcePolygonPx": [
+            [192, 611],
+            [241, 611],
+            [241, 622],
+            [192, 622]
+          ],
+          "sourceAnchorPx": [216.79915111019042, 616.3289651016424],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 50,
+          "shelfEnd": 52,
+          "shelfRangeText": "50–52"
+        },
+        {
+          "id": "F4-CUSTOM-03",
+          "label": "N类 书架27-28",
+          "type": "collection-shelf",
+          "color": "#c19f67",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.273973, 0.806604],
+            [0.347032, 0.806604],
+            [0.347032, 0.919811],
+            [0.273973, 0.919811]
+          ],
+          "anchorUV": [0.311961, 0.861635],
+          "bboxUV": [0.273973, 0.806604, 0.347032, 0.919811],
+          "semanticZoneId": "F4-N",
+          "rackGroup": "N类",
+          "note": "",
+          "sourcePolygonPx": [
+            [115, 681],
+            [131, 681],
+            [131, 705],
+            [115, 705]
+          ],
+          "sourceAnchorPx": [123.3194389343261, 692.6666259765627],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 27,
+          "shelfEnd": 28,
+          "shelfRangeText": "27–28"
+        },
+        {
+          "id": "F4-CUSTOM-04",
+          "label": "O类 书架29-36",
+          "type": "collection-shelf",
+          "color": "#de3989",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.356164, 0.806604],
+            [0.60274, 0.806604],
+            [0.60274, 0.915094],
+            [0.356164, 0.915094]
+          ],
+          "anchorUV": [0.479384, 0.861492],
+          "bboxUV": [0.356164, 0.806604, 0.60274, 0.915094],
+          "semanticZoneId": "F4-O",
+          "rackGroup": "O类",
+          "note": "",
+          "sourcePolygonPx": [
+            [133, 681],
+            [187, 681],
+            [187, 704],
+            [133, 704]
+          ],
+          "sourceAnchorPx": [159.9850179914694, 692.6362441573299],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 29,
+          "shelfEnd": 36,
+          "shelfRangeText": "29–36"
+        },
+        {
+          "id": "F4-CUSTOM-05",
+          "label": "P-R类 书架36-39",
+          "type": "collection-shelf",
+          "color": "#e05720",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.694064, 0.919811],
+            [0.611872, 0.919811],
+            [0.611872, 0.811321],
+            [0.694064, 0.811321]
+          ],
+          "anchorUV": [0.65288, 0.861675],
+          "bboxUV": [0.611872, 0.811321, 0.694064, 0.919811],
+          "semanticZoneId": "F4-P-R类",
+          "rackGroup": "P-R类",
+          "note": "",
+          "sourcePolygonPx": [
+            [207, 705],
+            [189, 705],
+            [189, 682],
+            [207, 682]
+          ],
+          "sourceAnchorPx": [197.98081539979904, 692.6750049050889],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 36,
+          "shelfEnd": 39,
+          "shelfRangeText": "36–39"
+        },
+        {
+          "id": "F4-CUSTOM-06",
+          "label": "R-S类 书架40",
+          "type": "collection-shelf",
+          "color": "#e05720",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.840183, 0.712264],
+            [0.840183, 0.759434],
+            [0.621005, 0.759434],
+            [0.621005, 0.712264]
+          ],
+          "anchorUV": [0.733083, 0.737752],
+          "bboxUV": [0.621005, 0.712264, 0.840183, 0.759434],
+          "semanticZoneId": "F4-R-S类",
+          "rackGroup": "R-S类",
+          "note": "",
+          "sourcePolygonPx": [
+            [239, 661],
+            [239, 671],
+            [191, 671],
+            [191, 661]
+          ],
+          "sourceAnchorPx": [215.5452632260892, 666.4034556138616],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 40,
+          "shelfEnd": 40,
+          "shelfRangeText": "40"
+        },
+        {
+          "id": "F4-CUSTOM-07",
+          "label": "T-TN类 书架41-49",
+          "type": "collection-shelf",
+          "color": "#c4c7c7",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.625571, 0.537736],
+            [0.849315, 0.537736],
+            [0.849315, 0.693396],
+            [0.625571, 0.693396]
+          ],
+          "anchorUV": [0.735049, 0.615254],
+          "bboxUV": [0.625571, 0.537736, 0.849315, 0.693396],
+          "semanticZoneId": "F4-T-TN类",
+          "rackGroup": "T-TN类",
+          "note": "",
+          "sourcePolygonPx": [
+            [192, 624],
+            [241, 624],
+            [241, 657],
+            [192, 657]
+          ],
+          "sourceAnchorPx": [215.9757970393273, 640.433836135511],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 41,
+          "shelfEnd": 49,
+          "shelfRangeText": "41–49"
         }
+      ],
+      "traceConfidence": "medium_for_large_color_regions_low_for_small_symbols",
+      "traceNotes": [
+        "四楼小色块密集，按色块分离追踪；底部若干微小色块仅记录形状，不擅自判定分类。",
+        "此层区域边界置信度混合，必须通过叠图编辑器逐点复核后才能用于架级导航。"
       ]
     },
     {
-      "level": 5,
-      "name": "五楼",
-      "headline": "现刊、过刊、外文原版、备考联盟区",
-      "outline": [
-        [
-          60,
-          40
-        ],
-        [
-          940,
-          40
-        ],
-        [
-          940,
-          720
-        ],
-        [
-          60,
-          720
-        ]
+      "id": "F5",
+      "floorNumber": 5,
+      "name": "五楼备考联盟及期刊分布",
+      "sourceCropPx": {
+        "x": 50,
+        "y": 757,
+        "width": 228,
+        "height": 213
+      },
+      "cropSizePx": [228, 213],
+      "relativePlanAspect": {
+        "eastWest": 0.934211,
+        "northSouth": 1.0,
+        "sourceWidthOverHeight": 1.070423
+      },
+      "footprintUV": [
+        [0.013158, 0.084507],
+        [0.828947, 0.084507],
+        [0.828947, 0.915493],
+        [0.013158, 0.915493]
       ],
-      "atrium": [
-        [
-          335,
-          240
-        ],
-        [
-          660,
-          240
-        ],
-        [
-          660,
-          558
-        ],
-        [
-          335,
-          558
-        ]
+      "footprintPx": [
+        [53, 775],
+        [239, 775],
+        [239, 952],
+        [53, 952]
       ],
-      "blocks": [
+      "openAreas": [
         {
-          "id": "5F-报纸",
-          "legend": "现刊",
-          "rect": [
-            137,
-            270,
-            275,
-            304
+          "id": "F5-ATRIUM",
+          "label": "中庭/开敞区域",
+          "kind": "atrium-open-area",
+          "polygonUV": [
+            [0.263158, 0.300469],
+            [0.578947, 0.300469],
+            [0.578947, 0.798122],
+            [0.263158, 0.798122]
           ],
-          "side": "e",
-          "shelves": [
-            1,
-            2
-          ]
-        },
-        {
-          "id": "5F-现刊",
-          "legend": "现刊",
-          "rect": [
-            137,
-            314,
-            276,
-            417
+          "sourcePolygonPx": [
+            [110, 821],
+            [182, 821],
+            [182, 927],
+            [110, 927]
           ],
-          "side": "e",
-          "shelves": [
-            3,
-            5
-          ]
-        },
-        {
-          "id": "5F-过刊1",
-          "legend": "过刊19-24",
-          "rect": [
-            137,
-            434,
-            275,
-            505
-          ],
-          "side": "e",
-          "shelves": [
-            6,
-            11
-          ]
-        },
-        {
-          "id": "5F-外文",
-          "legend": "外文",
-          "rect": [
-            139,
-            520,
-            273,
-            648
-          ],
-          "side": "e",
-          "shelves": [
-            12,
-            23
-          ]
-        },
-        {
-          "id": "5F-过刊2",
-          "legend": "过刊13-18",
-          "rect": [
-            249,
-            664,
-            406,
-            718
-          ],
-          "side": "n",
-          "shelves": [
-            24,
-            37
-          ]
-        },
-        {
-          "id": "5F-过报",
-          "legend": "过报",
-          "rect": [
-            421,
-            663,
-            578,
-            718
-          ],
-          "side": "n",
-          "shelves": [
-            38,
-            47
-          ]
+          "traceConfidence": "high",
+          "note": "统一为居中的正交矩形；原始描点边界仅作参考。"
         }
       ],
-      "amenities": [
+      "zones": [
         {
-          "kind": "toilet",
-          "label": "洗手间",
-          "at": [
-            110,
-            690
-          ]
-        },
-        {
-          "kind": "toilet",
-          "label": "洗手间",
-          "at": [
-            900,
-            690
-          ]
-        },
-        {
-          "kind": "stairs",
-          "label": "楼梯",
-          "at": [
-            150,
-            385
-          ]
-        },
-        {
-          "kind": "stairs",
-          "label": "楼梯",
-          "at": [
-            880,
-            340
-          ]
-        },
-        {
-          "kind": "elevator",
-          "label": "电梯",
-          "at": [
-            880,
-            395
-          ]
-        },
-        {
-          "kind": "reading",
+          "id": "F5-EXAM",
           "label": "备考联盟区",
-          "at": [
-            720,
-            140
-          ]
+          "legendColor": "#147ec7",
+          "featureIds": ["F5-EXAM-01"],
+          "shortLabel": "备考联盟",
+          "shelfRangeText": "",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F5-CURRENT",
+          "label": "现刊",
+          "legendColor": "#e9e72b",
+          "featureIds": ["F5-CURRENT-01"],
+          "shortLabel": "现刊",
+          "shelfRangeText": "1–5",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F5-BACK-2019-2024",
+          "label": "2019–2024年过刊合订本",
+          "legendColor": "#2caa84",
+          "featureIds": ["F5-BACK-2019-2024-01"],
+          "shortLabel": "19–24过刊",
+          "shelfRangeText": "6–11",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F5-FOREIGN",
+          "label": "外文原版书、YY、YW",
+          "legendColor": "#17a9a2",
+          "featureIds": ["F5-FOREIGN-01"],
+          "shortLabel": "外文/YY/YW",
+          "shelfRangeText": "12–23",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F5-BACK-2013-2018",
+          "label": "2013–2018年过刊合订本",
+          "legendColor": "#13834e",
+          "featureIds": ["F5-BACK-2013-2018-01"],
+          "shortLabel": "13–18过刊",
+          "shelfRangeText": "24–37",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F5-SOCIETY-2015",
+          "label": "2015-至今过报合订本",
+          "legendColor": "#54baca",
+          "featureIds": ["F5-SOCIETY-2015-01"],
+          "shortLabel": "过报合订本",
+          "shelfRangeText": "38–47",
+          "traceConfidence": "medium"
+        },
+        {
+          "id": "F5-报纸",
+          "label": "报纸",
+          "classificationCodes": [],
+          "subject": "用户新增分组",
+          "legendColor": "#85b725",
+          "featureIds": ["F5-CUSTOM-01"],
+          "shortLabel": "报纸",
+          "shelfRangeText": "",
+          "traceConfidence": "medium"
         }
       ],
-      "rooms": [
+      "features": [
         {
-          "label": "505",
-          "at": [
-            95,
-            60
-          ]
+          "id": "F5-EXAM-01",
+          "label": "备考联盟区",
+          "type": "study-zone",
+          "color": "#147ec7",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.100877, 0.103286],
+            [0.741228, 0.103286],
+            [0.741228, 0.784038],
+            [0.587719, 0.784038],
+            [0.587719, 0.29108],
+            [0.100877, 0.29108]
+          ],
+          "anchorUV": [0.588991, 0.351455],
+          "bboxUV": [0.100877, 0.103286, 0.741228, 0.784038],
+          "semanticZoneId": "F5-EXAM",
+          "rackGroup": null,
+          "note": "",
+          "sourcePolygonPx": [
+            [73, 779],
+            [219, 779],
+            [219, 924],
+            [184, 924],
+            [184, 819],
+            [73, 819]
+          ],
+          "sourceAnchorPx": [184.29, 831.86],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0
         },
         {
-          "label": "504",
-          "at": [
-            95,
-            215
-          ]
+          "id": "F5-CURRENT-01",
+          "label": "现刊 书架1-5",
+          "type": "collection-shelf",
+          "color": "#e9e72b",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.096491, 0.375587],
+            [0.258772, 0.375587],
+            [0.258772, 0.507042],
+            [0.096491, 0.507042]
+          ],
+          "anchorUV": [0.177632, 0.438967],
+          "bboxUV": [0.096491, 0.375587, 0.258772, 0.507042],
+          "semanticZoneId": "F5-CURRENT",
+          "rackGroup": "现刊",
+          "note": "",
+          "sourcePolygonPx": [
+            [72, 837],
+            [109, 837],
+            [109, 865],
+            [72, 865]
+          ],
+          "sourceAnchorPx": [90.5, 850.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 1,
+          "shelfEnd": 5,
+          "shelfRangeText": "1–5"
         },
         {
-          "label": "502",
-          "at": [
-            95,
-            300
-          ]
+          "id": "F5-BACK-2019-2024-01",
+          "label": "2019–2024过刊 书架6-11",
+          "type": "collection-shelf",
+          "color": "#2caa84",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.096491, 0.530516],
+            [0.258772, 0.530516],
+            [0.258772, 0.605634],
+            [0.096491, 0.605634]
+          ],
+          "anchorUV": [0.177632, 0.553991],
+          "bboxUV": [0.096491, 0.530516, 0.258772, 0.605634],
+          "semanticZoneId": "F5-BACK-2019-2024",
+          "rackGroup": "2019–2024年过刊合订本",
+          "note": "",
+          "sourcePolygonPx": [
+            [72, 870],
+            [109, 870],
+            [109, 886],
+            [72, 886]
+          ],
+          "sourceAnchorPx": [90.5, 875],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 6,
+          "shelfEnd": 11,
+          "shelfRangeText": "6–11"
         },
         {
-          "label": "506",
-          "at": [
-            905,
-            60
-          ]
+          "id": "F5-FOREIGN-01",
+          "label": "外文原版书/YY/YW 书架12-23",
+          "type": "collection-shelf",
+          "color": "#17a9a2",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.096491, 0.619718],
+            [0.258772, 0.619718],
+            [0.258772, 0.793427],
+            [0.096491, 0.793427]
+          ],
+          "anchorUV": [0.177632, 0.673709],
+          "bboxUV": [0.096491, 0.619718, 0.258772, 0.793427],
+          "semanticZoneId": "F5-FOREIGN",
+          "rackGroup": "外文原版书、YY、YW",
+          "note": "",
+          "sourcePolygonPx": [
+            [72, 889],
+            [109, 889],
+            [109, 926],
+            [72, 926]
+          ],
+          "sourceAnchorPx": [90.5, 900.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 12,
+          "shelfEnd": 23,
+          "shelfRangeText": "12–23"
         },
         {
-          "label": "507",
-          "at": [
-            905,
-            105
-          ]
+          "id": "F5-BACK-2013-2018-01",
+          "label": "2013–2018过刊 书架24-37",
+          "type": "collection-shelf",
+          "color": "#13834e",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.232456, 0.802817],
+            [0.416667, 0.802817],
+            [0.416667, 0.873239],
+            [0.232456, 0.873239]
+          ],
+          "anchorUV": [0.324561, 0.838028],
+          "bboxUV": [0.232456, 0.802817, 0.416667, 0.873239],
+          "semanticZoneId": "F5-BACK-2013-2018",
+          "rackGroup": "2013–2018年过刊合订本",
+          "note": "",
+          "sourcePolygonPx": [
+            [103, 928],
+            [145, 928],
+            [145, 943],
+            [103, 943]
+          ],
+          "sourceAnchorPx": [124.0, 935.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 24,
+          "shelfEnd": 37,
+          "shelfRangeText": "24–37"
         },
         {
-          "label": "508",
-          "at": [
-            905,
-            145
-          ]
+          "id": "F5-SOCIETY-2015-01",
+          "label": "2015-至今过报 书架38-47",
+          "type": "collection-shelf",
+          "color": "#54baca",
+          "traceConfidence": "medium",
+          "polygonUV": [
+            [0.434211, 0.802817],
+            [0.609649, 0.802817],
+            [0.609649, 0.873239],
+            [0.434211, 0.873239]
+          ],
+          "anchorUV": [0.52193, 0.838028],
+          "bboxUV": [0.434211, 0.802817, 0.609649, 0.873239],
+          "semanticZoneId": "F5-SOCIETY-2015",
+          "rackGroup": "2015-至今过报合订本",
+          "note": "原图底边小色块，按可见范围描绘",
+          "sourcePolygonPx": [
+            [149, 928],
+            [189, 928],
+            [189, 943],
+            [149, 943]
+          ],
+          "sourceAnchorPx": [169.0, 935.5],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0,
+          "shelfStart": 38,
+          "shelfEnd": 47,
+          "shelfRangeText": "38–47"
         },
         {
-          "label": "509",
-          "at": [
-            905,
-            185
-          ]
+          "id": "F5-CUSTOM-01",
+          "label": "报纸",
+          "type": "collection-shelf",
+          "color": "#85b725",
+          "traceConfidence": "user_verified",
+          "polygonUV": [
+            [0.100877, 0.323944],
+            [0.258772, 0.323944],
+            [0.258772, 0.366197],
+            [0.100877, 0.366197]
+          ],
+          "anchorUV": [0.173972, 0.342163],
+          "bboxUV": [0.100877, 0.323944, 0.258772, 0.366197],
+          "semanticZoneId": "F5-报纸",
+          "rackGroup": "报纸",
+          "note": "",
+          "sourcePolygonPx": [
+            [73, 826],
+            [109, 826],
+            [109, 835],
+            [73, 835]
+          ],
+          "sourceAnchorPx": [89.6657078329223, 829.8806470177186],
+          "source": "xujc_library_source_trace_v5",
+          "footprintContainmentRatio": 1.0
         }
+      ],
+      "traceConfidence": "medium_for_large_color_regions_low_for_small_symbols",
+      "traceNotes": [
+        "五楼主要色块位置较清楚，四周小型符号仍为低置信度。",
+        "原图图例中书架号范围仅保留为语义文本；不据此生成书架实体坐标。"
       ]
     }
-  ]
+  ],
+  "geometryAudit": {
+    "status": "passed",
+    "method": "纯 Python 正交边/锚点/轮廓包含/图元重叠校验",
+    "tolerancePx": 1e-6,
+    "issues": [],
+    "warnings": [
+      "F4-F4-TSTQ: 分区标签 'TP-TV类' 与分类代码 ['TS', 'TQ'] 不一致，保留用户标签",
+      "F4-F4-TSTQ-01: 图元标签 'TP-TU类 书架61-69' 与分区代码 ['TS', 'TQ'] 不一致，保留用户标签"
+    ],
+    "corrections": [
+      "F2-footprint: 近似矩形取正交包围盒（面积比 0.998）",
+      "F2-F2-A-01: L/凹形保留并直角化（6→6 点）",
+      "F2-F2-B-01: L/凹形保留并直角化（6→6 点）",
+      "F2-F2-B-02: 近似矩形取正交包围盒（面积比 0.978）",
+      "F2-F2-C-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F2-F2-D-01: 近似矩形取正交包围盒（面积比 0.991）",
+      "F2-F2-D-02: 近似矩形取正交包围盒（面积比 1.000）",
+      "F2-F2-E-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F2-F2-F-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F2-F2-F-02: 近似矩形取正交包围盒（面积比 0.991）",
+      "F2-F2-CUSTOM-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F3-footprint: L/凹形保留并直角化（8→8 点）",
+      "F3-F3-G-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F3-F3-G-02: 近似矩形取正交包围盒（面积比 0.990）",
+      "F3-F3-G-03: 近似矩形取正交包围盒（面积比 0.990）",
+      "F3-F3-H-01: 近似矩形取正交包围盒（面积比 0.990）",
+      "F3-F3-G-04: 近似矩形取正交包围盒（面积比 0.983）",
+      "F3-F3-I-02: 近似矩形取正交包围盒（面积比 0.989）",
+      "F3-F3-CUSTOM-01: 近似矩形取正交包围盒（面积比 0.955）",
+      "F3-F3-CUSTOM-02: 近似矩形取正交包围盒（面积比 1.000）",
+      "F3-F3-G-03: 标签 H类 与分区 F3-G 不一致，已改到 F3-H",
+      "F3-F3-H-01: 标签 I类 与分区 F3-H 不一致，已改到 F3-I",
+      "F3-F3-G-04: 标签 I类 与分区 F3-G 不一致，已改到 F3-I",
+      "F3-F3-CUSTOM-01: 标签 I类 与分区 F3-G 不一致，已改到 F3-I",
+      "F3-F3-G: 标签 'I类' → 'G类'",
+      "F3-F3-H: 标签 'I类' → 'H类'",
+      "F3-F3-G-04: 锚点 [239, 333.5] 越界或不在图元内 → [235.0, 318.5]",
+      "F4-footprint: L/凹形保留并直角化（8→8 点）",
+      "F4-F4-TSTQ-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F4-F4-J-01: 近似矩形取正交包围盒（面积比 0.989）",
+      "F4-F4-K-01: L/凹形保留并直角化（6→6 点）",
+      "F4-F4-TP-02: 近似矩形取正交包围盒（面积比 0.981）",
+      "F4-F4-CUSTOM-01: L/凹形保留并直角化（5→4 点）",
+      "F4-F4-CUSTOM-02: 近似矩形取正交包围盒（面积比 0.990）",
+      "F4-F4-CUSTOM-03: 近似矩形取正交包围盒（面积比 0.979）",
+      "F4-F4-CUSTOM-04: 近似矩形取正交包围盒（面积比 0.991）",
+      "F4-F4-CUSTOM-05: L/凹形保留并直角化（5→4 点）",
+      "F4-F4-CUSTOM-06: L/凹形保留并直角化（4→4 点）",
+      "F4-F4-CUSTOM-07: 近似矩形取正交包围盒（面积比 0.960）",
+      "F4-F4-TSTQ-01: 锚点 [194, 548] 越界或不在图元内 → [151.5, 537.5]",
+      "F4-F4-TP-02: 锚点 [239.5, 584] 越界或不在图元内 → [214.5, 573.5]",
+      "F4-F4-CUSTOM-01: 锚点 [85.05554962157996, 310.30871069510886] 越界或不在图元内 → [87.0, 538.0]",
+      "F5-footprint: 近似矩形取正交包围盒（面积比 1.000）",
+      "F5-F5-EXAM-01: L/凹形保留并直角化（6→6 点）",
+      "F5-F5-CURRENT-01: 近似矩形取正交包围盒（面积比 0.982）",
+      "F5-F5-BACK-2019-2024-01: 近似矩形取正交包围盒（面积比 1.000）",
+      "F5-F5-FOREIGN-01: 近似矩形取正交包围盒（面积比 0.959）",
+      "F5-F5-BACK-2013-2018-01: 近似矩形取正交包围盒（面积比 0.956）",
+      "F5-F5-SOCIETY-2015-01: 近似矩形取正交包围盒（面积比 0.967）",
+      "F5-F5-CUSTOM-01: L/凹形保留并直角化（4→4 点）",
+      "F5: 中庭下移/上移 1px 以避开图元",
+      "F5-F5-BACK-2013-2018-01: 锚点 [90.5, 927.5] 越界或不在图元内 → [124.0, 935.5]",
+      "F5-F5-SOCIETY-2015-01: 锚点 [171, 953] 越界或不在图元内 → [169.0, 935.5]",
+      "F4-F4-R-S类: 书架号 40–40 规范为 40"
+    ],
+    "floorSummary": [
+      {
+        "floorId": "F2",
+        "floorNumber": 2,
+        "features": 10,
+        "openAreas": 1,
+        "zones": 7,
+        "activeZones": 6,
+        "emptyZones": ["F2-报纸"],
+        "issues": 0
+      },
+      {
+        "floorId": "F3",
+        "floorNumber": 3,
+        "features": 8,
+        "openAreas": 1,
+        "zones": 4,
+        "activeZones": 4,
+        "emptyZones": [],
+        "issues": 0
+      },
+      {
+        "floorId": "F4",
+        "floorNumber": 4,
+        "features": 11,
+        "openAreas": 1,
+        "zones": 16,
+        "activeZones": 10,
+        "emptyZones": [
+          "F4-PQRS",
+          "F4-TTM",
+          "F4-TN",
+          "F4-TU",
+          "F4-UVXZ",
+          "F4-NEW"
+        ],
+        "issues": 0
+      },
+      {
+        "floorId": "F5",
+        "floorNumber": 5,
+        "features": 7,
+        "openAreas": 1,
+        "zones": 7,
+        "activeZones": 7,
+        "emptyZones": [],
+        "issues": 0
+      }
+    ]
+  }
 }

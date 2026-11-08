@@ -256,6 +256,57 @@ class TestChatSessionUserIdMigration:
         assert "ix_chat_sessions_user_id" in _session_source()
 
 
+class TestListSortColumnIndexes:
+    """
+    DB-17：会话列表（chat.py）与知识库列表（knowledge.py）每次请求都按
+    `updated_at` 倒序分页，存量库必须补上这两列的索引，否则每条列表请求
+    都是一次全表排序
+    """
+
+    def test_model_declares_the_indexes(self):
+        """
+        新库由 `create_all` 按模型声明建索引；声明缺失时连新库都会全表排序
+        """
+        from app.database.models import ChatSession, KnowledgeEntry
+
+        assert ChatSession.__table__.columns["updated_at"].index is True
+        assert KnowledgeEntry.__table__.columns["updated_at"].index is True
+
+    async def test_migration_recreates_dropped_indexes(self, tmp_path):
+        """
+        `create_all` 不会给已有表补索引：老库缺这两个索引时必须由 `_run_migrations` 补回
+        """
+        from app.database.models import Base
+        from app.database.session import _run_migrations
+
+        engine = create_async_engine(
+            f"sqlite+aiosqlite:///{(tmp_path / 'sort-indexes.db').as_posix()}",
+            poolclass=NullPool,
+        )
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            # 模拟建表早于索引声明的存量库
+            async with engine.begin() as conn:
+                await conn.execute(text("DROP INDEX ix_chat_sessions_updated_at"))
+                await conn.execute(text("DROP INDEX ix_knowledge_entries_updated_at"))
+            async with engine.begin() as conn:
+                await _run_migrations(conn)
+
+            async with engine.connect() as conn:
+                index_names = await conn.run_sync(
+                    lambda sync_conn: {
+                        index["name"]
+                        for table in ("chat_sessions", "knowledge_entries")
+                        for index in inspect(sync_conn).get_indexes(table)
+                    }
+                )
+            assert "ix_chat_sessions_updated_at" in index_names
+            assert "ix_knowledge_entries_updated_at" in index_names
+        finally:
+            await engine.dispose()
+
+
 class TestChatMessageToolStepsContract:
     """
     助手消息的工具步骤按结构化的 `tool_steps` 落库并回放

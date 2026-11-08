@@ -25,6 +25,13 @@ const canSave = computed(() =>
   props.fields.every((f) => !f.required || String(form.value[f.key] ?? '').trim()),
 )
 
+// 保存按钮禁用时要说清缺什么：只把按钮变灰，用户不知道是哪一项没填。
+const missingRequired = computed(() =>
+  props.fields
+    .filter((f) => f.required && !String(form.value[f.key] ?? '').trim())
+    .map((f) => f.label),
+)
+
 watch(
   () => props.show,
   (val) => {
@@ -54,13 +61,17 @@ function handleSave() {
   >
     <div class="form-body">
       <div v-for="f in fields" :key="f.key" class="form-group">
-        <label :for="`admin-field-${f.key}`">{{ f.label }}</label>
+        <label :for="`admin-field-${f.key}`">
+          {{ f.label }}
+          <span v-if="f.required" class="required-mark" aria-hidden="true">*</span>
+        </label>
 
         <input
           v-if="f.type === 'text'"
           :id="`admin-field-${f.key}`"
           v-model="form[f.key]"
           class="form-input"
+          :aria-required="f.required || undefined"
           :placeholder="f.placeholder || ''"
         />
 
@@ -69,6 +80,7 @@ function handleSave() {
           :id="`admin-field-${f.key}`"
           v-model="form[f.key]"
           class="form-select"
+          :aria-required="f.required || undefined"
         >
           <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
@@ -79,6 +91,7 @@ function handleSave() {
           v-model="form[f.key]"
           type="date"
           class="form-input"
+          :aria-required="f.required || undefined"
         />
 
         <textarea
@@ -87,10 +100,15 @@ function handleSave() {
           v-model="form[f.key]"
           class="form-textarea"
           :rows="f.rows || 8"
+          :aria-required="f.required || undefined"
           :placeholder="f.placeholder || ''"
         />
       </div>
     </div>
+
+    <p v-if="!canSave" class="form-hint" role="status">
+      还需填写：{{ missingRequired.join('、') }}
+    </p>
 
     <div v-if="error" id="admin-form-error" class="notice-banner error" role="alert">
       <span class="banner-text">

@@ -22,6 +22,7 @@ import { KNOWLEDGE_CATEGORIES, KNOWLEDGE_CATEGORY_OPTIONS, KNOWLEDGE_SOURCES } f
 import { formatDate, formatNumber } from '../utils/format'
 import { isImeEnter } from '../utils/keyboard'
 import { safeExternalUrl } from '../utils/url'
+import { notify } from '../composables/useNotice'
 
 const store = useKnowledgeStore()
 const authStore = useAuthStore()
@@ -31,6 +32,19 @@ const query = ref('')
 const categoryFilter = ref('')
 const sourceFilter = ref('')
 const page = ref(1)
+
+// 空结果有两种含义：库里确实没有内容，或者当前筛选条件没有命中。前者引导新增，
+// 后者应该引导放宽条件 —— 混在一起会让用户以为数据丢了。
+const hasFilter = computed(
+  () => !!(query.value.trim() || categoryFilter.value || sourceFilter.value),
+)
+
+function clearFilters() {
+  query.value = ''
+  categoryFilter.value = ''
+  sourceFilter.value = ''
+  onFilterChange()
+}
 
 const PS_KEY = 'knowledge_page_size'
 const PAGE_SIZES = [10, 25, 50, 100]
@@ -58,7 +72,6 @@ onMounted(() => {
   window.addEventListener('resize', syncViewport)
 })
 onUnmounted(() => window.removeEventListener('resize', syncViewport))
-const notice = ref(null)
 
 const showForm = ref(false)
 const showPdfUpload = ref(false)
@@ -257,14 +270,7 @@ function clearSelection() {
   selectedRowKeys.value = []
 }
 
-function showNotice(type, message) {
-  notice.value = { type, message }
-}
-
-function clearNotice() {
-  notice.value = null
-}
-
+/** 成功/失败反馈统一走 useNotice 的全局轻提示；批量结果按实际计数措辞。 */
 function showReindexAllNotice(result) {
   const total = result?.total ?? 0
   const indexed = result?.indexed ?? 0
@@ -273,11 +279,11 @@ function showReindexAllNotice(result) {
     : Number(result?.skipped_empty || 0)
   const errorCount = Array.isArray(result?.errors) ? result.errors.length : Number(result?.errors || 0)
   if (errorCount > 0) {
-    showNotice('error', `索引重建完成，成功 ${indexed}/${total} 条，失败 ${errorCount} 条`)
+    notify(`索引重建完成，成功 ${indexed}/${total} 条，失败 ${errorCount} 条`, 'error')
   } else if (skipped > 0) {
-    showNotice('success', `索引重建完成，成功 ${indexed}/${total} 条，跳过空正文 ${skipped} 条`)
+    notify(`索引重建完成，成功 ${indexed}/${total} 条，跳过空正文 ${skipped} 条`, 'success')
   } else {
-    showNotice('success', `索引重建成功，共处理 ${indexed}/${total} 条`)
+    notify(`索引重建成功，共处理 ${indexed}/${total} 条`, 'success')
   }
 }
 
@@ -302,13 +308,14 @@ async function handleSave(data) {
   formSaving.value = true
   formError.value = ''
   try {
-    if (editingEntry.value) {
-      await store.updateEntry(editingEntry.value.id, data)
-    } else {
-      await store.createEntry({ ...data, source: '手动录入' })
-    }
+    const saved = editingEntry.value
+      ? await store.updateEntry(editingEntry.value.id, data)
+      : await store.createEntry({ ...data, source: '手动录入' })
     showForm.value = false
     loadEntries()
+    // 后端在「正文已保存但嵌入失败」时返回 2xx + index_warning（API_STYLE 约定），
+    // 不消费这条通道的话，用户会以为内容已经能被检索到。
+    if (saved?.index_warning) notify(saved.index_warning, 'warning', { duration: 0 })
   } catch (e) {
     formError.value = extractErrorMessage(e, '保存失败')
   } finally {
@@ -362,8 +369,8 @@ async function handleBatchDelete() {
   showBatchDeleteConfirm.value = false
   clearSelection()
   loadEntries()
-  if (fail > 0) showNotice('error', `删除完成：成功 ${ok} 条，失败 ${fail} 条`)
-  else showNotice('success', `已删除 ${ok} 条`)
+  if (fail > 0) notify(`删除完成：成功 ${ok} 条，失败 ${fail} 条`, 'error')
+  else notify(`已删除 ${ok} 条`, 'success')
   batchDeleting.value = false
   batchDeleteDone.value = 0
 }
@@ -371,7 +378,6 @@ async function handleBatchDelete() {
 async function handleBatchReindex() {
   if (batchReindexing.value) return
   batchReindexing.value = true
-  clearNotice()
   const ids = [...selectedRowKeys.value]
   let ok = 0
   let fail = 0
@@ -386,8 +392,8 @@ async function handleBatchReindex() {
   }
   clearSelection()
   loadEntries()
-  if (fail > 0) showNotice('error', `索引完成：成功 ${ok} 条，失败 ${fail} 条`)
-  else showNotice('success', `已重建 ${ok} 条索引`)
+  if (fail > 0) notify(`索引完成：成功 ${ok} 条，失败 ${fail} 条`, 'error')
+  else notify(`已重建 ${ok} 条索引`, 'success')
   batchReindexing.value = false
 }
 
@@ -414,6 +420,9 @@ async function handlePdfUpload(file, category, refine, refineProvider) {
     const upload = await knowledgeApi.uploadPdf(file, category, refine, refineProvider)
     showPdfUpload.value = false
     loadEntries()
+    // 上传请求返回只代表「已受理、后台开始整理」（分钟级）。这里必须给一句明确反馈，
+    // 否则弹窗关闭、列表里那条还在「处理中」，用户不知道刚才那一步成功了。
+    notify('PDF 已提交，正在后台整理，完成后条目会出现在列表中')
     // 按 `entry_id` 轮询后端的处理状态，而不是拉整张列表、靠「有没有正文为空的
     // PDF」去猜：猜错时要么一直转圈，要么提前停下，而用户看到的是同一条条目。
     const entryId = upload?.entry_id
@@ -438,7 +447,13 @@ async function handlePdfUpload(file, category, refine, refineProvider) {
       }, 3000)
     }
   } catch (e) {
-    pdfError.value = extractErrorMessage(e, 'PDF上传失败')
+    // 上传超时可能已经在服务端落盘并建好条目，笼统的「请稍后重试」会诱导重复导入；
+    // 其它错误仍按后端 detail 展示（体积超限有明确文案）。
+    pdfError.value = extractErrorMessage(
+      e,
+      'PDF上传失败',
+      '上传超时，请回到列表确认是否已导入，再决定是否重试',
+    )
   } finally {
     uploadingPdf.value = false
   }
@@ -453,9 +468,10 @@ async function handleWechatImport(data) {
   wechatImporting.value = true
   wechatImportError.value = ''
   try {
-    await store.importWechat(data)
+    const entry = await store.importWechat(data)
     showWechatImport.value = false
     loadEntries()
+    if (entry?.index_warning) notify(entry.index_warning, 'warning', { duration: 0 })
   } catch (e) {
     wechatImportError.value = extractErrorMessage(e, '微信导入失败')
   } finally {
@@ -466,13 +482,12 @@ async function handleWechatImport(data) {
 async function handleReindexEntry(entry) {
   if (reindexingId.value) return
   reindexingId.value = entry.id
-  clearNotice()
   try {
     await store.reindexEntry(entry.id)
     loadStats()
-    showNotice('success', `「${entry.title}」索引重建成功`)
+    notify(`「${entry.title}」索引重建成功`, 'success')
   } catch (e) {
-    showNotice('error', `「${entry.title}」索引重建失败：${extractErrorMessage(e, '重建索引失败')}`)
+    notify(`「${entry.title}」索引重建失败：${extractErrorMessage(e, '重建索引失败')}`, 'error')
   } finally {
     reindexingId.value = null
   }
@@ -480,13 +495,12 @@ async function handleReindexEntry(entry) {
 
 async function handleReindexAll() {
   reindexing.value = true
-  clearNotice()
   try {
     const result = await knowledgeApi.reindexAll()
     showReindexAllNotice(result)
     await loadEntries()
   } catch (e) {
-    showNotice('error', `全部重建索引失败：${extractErrorMessage(e, '全部重建索引失败')}`)
+    notify(`全部重建索引失败：${extractErrorMessage(e, '全部重建索引失败')}`, 'error')
   } finally {
     reindexing.value = false
   }
@@ -602,23 +616,10 @@ function entryFailed(entry) {
         <AppIcon name="info" :size="15" />
         <span>{{ listError }}</span>
       </span>
-    </div>
-    <div
-      v-if="notice"
-      class="notice-banner"
-      :class="notice.type === 'error' ? 'error' : 'success'"
-      role="status"
-    >
-      <span class="banner-text">
-        <AppIcon :name="notice.type === 'error' ? 'info' : 'check-circle'" :size="15" />
-        <span>{{ notice.message }}</span>
-      </span>
-      <button class="btn btn-ghost notice-close" type="button" aria-label="关闭提示" @click="clearNotice">
-        <AppIcon name="x" :size="13" />
-      </button>
+      <button class="btn btn-ghost btn-sm" type="button" @click="loadEntries()">重试</button>
     </div>
 
-    <div v-if="store.loading && !store.entries.length" class="state-card">
+    <div v-if="store.loading && !store.entries.length" class="state-card" role="status">
       <AppIcon name="loader" :size="18" />
       <span>正在加载知识条目…</span>
     </div>
@@ -626,8 +627,17 @@ function entryFailed(entry) {
       <span class="empty-icon">
         <AppIcon name="file-text" :size="22" />
       </span>
-      <strong>{{ listError ? '知识条目加载失败' : '暂无知识库条目' }}</strong>
-      <span>{{ listError ? '请检查网络后重试' : '点击「新建条目」或「上传 PDF」添加内容' }}</span>
+      <strong>{{ listError ? '知识条目加载失败' : hasFilter ? '没有符合条件的内容' : '暂无知识库条目' }}</strong>
+      <span>{{
+        listError
+          ? '请检查网络后重试'
+          : hasFilter
+            ? '当前搜索或筛选条件没有命中，可清除条件后重试'
+            : '点击「新建条目」或「上传 PDF」添加内容'
+      }}</span>
+      <button v-if="!listError && hasFilter" class="btn btn-secondary btn-sm" type="button" @click="clearFilters">
+        清除筛选
+      </button>
     </div>
 
     <!--

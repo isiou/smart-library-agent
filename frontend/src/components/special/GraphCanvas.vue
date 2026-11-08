@@ -39,6 +39,7 @@ import {
   nodeSizeOf,
   pickGraphLayout,
 } from '../../utils/graphLayout.js'
+import { CHART_LIGHT_FALLBACKS, DH_GRAPH_THEME } from '../../utils/chartTheme'
 
 const props = defineProps({
   nodes: { type: Array, default: () => [] },
@@ -144,23 +145,18 @@ let selectedStateIds = []
 
 function readTheme(el) {
   if (typeof document === 'undefined') {
-    return {
-      label: '#1f2937',
-      muted: '#6b6153',
-      surface: '#ffffff',
-      line: '#d8cbb4',
-      accent: '#9b2c22',
-    }
+    return { ...DH_GRAPH_THEME }
   }
   // 特藏展厅的暖纸变量定义在 `.special-view` 上；挂载后再从容器读，才能拿到继承值。
+  // 保留 --dh-* → --color-* 的逐级回退路径，只把兜底字面值换成 chartTheme.js 的常量。
   const style = getComputedStyle(el || document.documentElement)
   const read = (name, fallback) => style.getPropertyValue(name).trim() || fallback
   return {
-    label: read('--dh-ink', read('--color-text', '#0f172a')),
-    muted: read('--dh-ink-soft', read('--color-text-muted', '#5b6b7f')),
-    surface: read('--dh-surface', read('--color-surface', '#ffffff')),
-    line: read('--dh-line', read('--color-border', '#e2e8f0')),
-    accent: read('--dh-accent', read('--color-accent', '#9b2c22')),
+    label: read('--dh-ink', read('--color-text', CHART_LIGHT_FALLBACKS.text)),
+    muted: read('--dh-ink-soft', read('--color-text-muted', CHART_LIGHT_FALLBACKS.muted)),
+    surface: read('--dh-surface', read('--color-surface', CHART_LIGHT_FALLBACKS.surface)),
+    line: read('--dh-line', read('--color-border', CHART_LIGHT_FALLBACKS.border)),
+    accent: read('--dh-accent', read('--color-accent', DH_GRAPH_THEME.accent)),
   }
 }
 

@@ -79,6 +79,24 @@ client.interceptors.response.use(
 )
 
 /**
+ * 按上传体积估算客户端超时。
+ *
+ * 上传类请求的耗时与体积近似线性（上行传输 + 落盘 + 页数/正文抽取），不能用
+ * 全局 30s，也不能用 `timeout: 0`：后者会丢掉唯一的挂起保护，TCP 半断时界面
+ * 永远停在「上传中」，用户连重试的出口都没有。
+ *
+ * 下限 60s 覆盖慢网下的小文件握手；再按约 256 KB/s 的保守上行速度追加。
+ * 50 MB 得到 260s，10 MB 得到 100s。
+ *
+ * @param {number} bytes 文件字节数。
+ * @returns {number} 毫秒。
+ */
+export function uploadTimeoutForSize(bytes) {
+  const size = Number(bytes) || 0
+  return 60000 + Math.ceil(size / (256 * 1024)) * 1000
+}
+
+/**
  * 把 FastAPI 的 `detail` 值转成可读文本。
  *
  * - 字符串：直接用；
@@ -110,16 +128,18 @@ export function detailText(detail) {
  *
  * @param {unknown} error axios 错误、`Error`，或任意值。
  * @param {string} [fallback='请求失败'] 兜底文案。
+ * @param {string} [timeoutFallback='请求超时，请稍后重试'] 超时专用文案；上传类调用
+ *   需要它，因为超时与普通读超时的后果不同（服务端可能已经落盘）。
  * @returns {string} 可直接渲染的错误文案。
  */
-export function extractErrorMessage(error, fallback = '请求失败') {
+export function extractErrorMessage(error, fallback = '请求失败', timeoutFallback = '请求超时，请稍后重试') {
   const status = error?.response?.status
   const message = typeof error?.message === 'string' ? error.message.trim() : ''
 
   // 没有响应时 axios 的 message 是英文技术串（Network Error / timeout of 30000ms）。
   if (!error?.response) {
     if (error?.code === 'ECONNABORTED' || /timeout/i.test(message)) {
-      return '请求超时，请稍后重试'
+      return timeoutFallback
     }
     if (/network error|failed to fetch|err_network/i.test(message)) {
       return '网络连接失败，请检查网络后重试'

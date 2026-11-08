@@ -27,8 +27,11 @@ from app.utils.datetimes import now_local_iso
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
 
-_CORE_KEYS = ("database", "chroma", "embedding")
-_EXTERNAL_KEYS = ("deepseek", "opac")
+_CORE_KEYS = ("database", "chroma")
+# 嵌入模型与外部 API 失败归 degraded：Ollama 未就绪时只读浏览、登录与本地检索
+# 仍然可用，把 embedding 算进核心会让整站探活 503，误导编排层重启一个健康进程。
+# `embedding_status` 字段语义保留，消费方仍能看到嵌入是否就绪。
+_AUX_KEYS = ("embedding", "deepseek", "opac")
 _EXTERNAL_CACHE_SECONDS = 60.0
 _external_cache: tuple[float, dict] | None = None
 _external_lock = asyncio.Lock()
@@ -161,20 +164,29 @@ async def health_live():
 
 @router.get("/api/v1/health/ready")
 async def health_ready():
-    """依赖就绪检查：核心依赖失败返回 503，外部依赖失败只标记 degraded。"""
+    """依赖就绪检查：核心依赖（数据库/向量库）失败返回 503；嵌入模型与外部
+    依赖失败只标记 degraded —— 只读浏览与检索在此情形下仍然可用。"""
     database, chroma = await asyncio.gather(_check_database(), _check_chroma())
     embedding = _check_embedding()
     external = await _external_checks()
 
     checks = {"database": database, "chroma": chroma, "embedding": embedding, **external}
     core_ok = all(checks[key]["status"] == "ok" for key in _CORE_KEYS)
-    external_ok = all(checks[key]["status"] in ("ok", "disabled") for key in _EXTERNAL_KEYS)
+    aux_ok = all(checks[key]["status"] in ("ok", "disabled") for key in _AUX_KEYS)
     if not core_ok:
         status = "unavailable"
-    elif not external_ok:
+    elif not aux_ok:
         status = "degraded"
     else:
         status = "ok"
+
+    # 「探活失败但 HTTP 仍 200」的唯一路径（degraded 依赖失败仍返回 200，让编排层
+    # 不会误重启一个健康的进程）。只看状态码的探针方会把这种状态当成一切正常，
+    # 所以必须在日志里留下可判定的记录。失败的详细异常已由各 check 的
+    # `_log_failure` 记录，这里只记结论与涉及项，避免同一轮探活重复打堆栈。
+    if core_ok and not aux_ok:
+        degraded = sorted(key for key in _AUX_KEYS if checks[key]["status"] not in ("ok", "disabled"))
+        logger.error("health degraded but returning 200: %s", ", ".join(degraded))
 
     payload = {
         "status": status,

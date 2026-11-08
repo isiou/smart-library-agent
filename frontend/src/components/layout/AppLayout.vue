@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onErrorCaptured, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onErrorCaptured, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import NavBar from './NavBar.vue'
 import SideBar from './SideBar.vue'
@@ -8,13 +8,16 @@ const route = useRoute()
 const sidebarOpen = ref(false)
 const isMobile = ref(false)
 const viewError = ref('')
+// 递增它来强制重建 router-view 的页面组件（重新跑 setup / onMounted 取数）。
+// 只清空 viewError 依赖 v-else 的隐式卸载重建，语义不明确，也不好验证。
+const viewRetryKey = ref(0)
 let mediaQuery = null
 
 // 页面级错误只替换内容区，保留侧栏、导航与正在进行的流；
 // 真正的整站资源加载失败由 router.onError 处理。
 onErrorCaptured((error, instance, info) => {
   console.error('Page render error:', error, info)
-  viewError.value = '页面渲染失败，请刷新或切换到其他页面。'
+  viewError.value = '页面渲染失败，请重试或切换到其他页面。'
   return false
 })
 
@@ -24,6 +27,13 @@ watch(
     viewError.value = ''
   },
 )
+
+// 「重试」要真正重新执行失败动作：清空错误横幅并重建页面组件，让它重新取数/渲染；
+// 若错误是渲染期确定性异常，重建后会再次被 onErrorCaptured 捕获，用户再决定刷新。
+function retryView() {
+  viewError.value = ''
+  viewRetryKey.value += 1
+}
 
 function toggleSidebar() {
   sidebarOpen.value = !sidebarOpen.value
@@ -56,31 +66,37 @@ watch(sidebarOpen, async (open) => {
   if (!isMobile.value) return
   await nextTick()
   if (open) {
-    document.querySelector('#app-sidebar .nav-item')?.focus({ preventScroll: true })
+    const sidebar = document.querySelector('#app-sidebar')
+    // 先找当前项（激活的标签 / 导航 / 会话），找不到再退回第一个可操作入口。
+    // 不能把两组选择器放进同一个 querySelector：那会按文档顺序返回第一个匹配项，
+    // 可能落到未激活的「导航」标签上，而不是当前会话。
+    const target =
+      sidebar?.querySelector('.sidebar-tab.active, .nav-item.active, .session-row.active .row-main') ||
+      sidebar?.querySelector('.row-main, .nav-item, .sidebar-tab')
+    target?.focus({ preventScroll: true })
   } else {
     document.querySelector('.hamburger')?.focus({ preventScroll: true })
   }
 })
 
 // 换页后把焦点移到 main，读屏用户才能知道内容已更新。
-// 只监听 path：搜索条件、翻页、展区页签等查询参数变化不应抢走输入框焦点。
+// 页面键把 /chat 与 /chat/:sessionId 视为同一页：切换会话、首条消息落 URL
+// 都不应把焦点从输入框抢走；查询参数变化同理。
+const pageKey = computed(() => (route.name === 'chat' ? '/chat' : route.path))
 let firstRoute = true
-watch(
-  () => route.path,
-  async () => {
-    if (firstRoute) {
-      firstRoute = false
-      return
+watch(pageKey, async () => {
+  if (firstRoute) {
+    firstRoute = false
+    return
+  }
+  await nextTick()
+  // 让同一轮路由变化里的抽屉关闭/焦点归还先完成，再把焦点交给新页面。
+  window.setTimeout(() => {
+    if (!document.querySelector('.modal-panel')) {
+      document.getElementById('main-content')?.focus({ preventScroll: true })
     }
-    await nextTick()
-    // 让同一轮路由变化里的抽屉关闭/焦点归还先完成，再把焦点交给新页面。
-    window.setTimeout(() => {
-      if (!document.querySelector('.modal-panel')) {
-        document.getElementById('main-content')?.focus({ preventScroll: true })
-      }
-    }, 0)
-  },
-)
+  }, 0)
+})
 
 onMounted(() => {
   mediaQuery = window.matchMedia('(max-width: 1023px)')
@@ -127,11 +143,11 @@ onBeforeUnmount(() => {
           'content--standalone': route.meta.standalone,
         }"
       >
-        <div v-if="viewError" class="status-msg error" role="alert">
-          <p>{{ viewError }}</p>
-          <button class="btn btn-secondary btn-sm" type="button" @click="viewError = ''">重试</button>
+        <div v-if="viewError" class="notice-banner error" role="alert">
+          <span class="banner-text">{{ viewError }}</span>
+          <button class="btn btn-secondary btn-sm" type="button" @click="retryView">重试</button>
         </div>
-        <router-view v-else />
+        <router-view v-else :key="viewRetryKey" />
       </main>
     </div>
   </div>

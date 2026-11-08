@@ -13,3 +13,19 @@ export async function login(username, password) {
   const { data } = await client.post('/auth/login', formData)
   return data
 }
+
+/**
+ * 修改密码。
+ *
+ * 体为 `{ old_password, new_password }`；成功后后端会吊销该账号的全部会话，
+ * 调用方必须随即清除本地凭据并拉起登录框（见 SideBar 的提交流程）。
+ * 失败文案：400「原密码不正确」、422 长度校验 —— 都走 `extractErrorMessage` 的
+ * detail 通道，不在前端二次包装。
+ */
+export async function changePassword(oldPassword, newPassword) {
+  const { data } = await client.post('/auth/password', {
+    old_password: oldPassword,
+    new_password: newPassword,
+  })
+  return data
+}

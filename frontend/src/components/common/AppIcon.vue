@@ -6,12 +6,19 @@
  * 同时在这里加一条映射，否则写的人只会看到「没画出来」。`ALIASES` 只覆盖
  * 几个历史改名，不是通用的别名保护；开发期对未实现的名字打 console.warn，
  * 生产环境行为不变（仍然什么都不渲染）。
+ *
+ * 图标默认是装饰性的（`decorative` 默认 true，输出 `aria-hidden="true"`）：
+ * 图形本身不向读屏传义，可访问名称必须来自所在按钮的 aria-label 或相邻文字。
+ * 全量审计（2026-11-07）确认所有调用点均满足该前提；若某天图标单独承载信息，
+ * 传 `decorative: false` 并自行提供可访问名称。
  */
 import { computed } from 'vue'
 
 const props = defineProps({
   name: { type: String, required: true },
   size: { type: [Number, String], default: 20 },
+  /** 默认按装饰处理并输出 aria-hidden；图标独立承载信息时显式传 false。 */
+  decorative: { type: Boolean, default: true },
 })
 
 // 少数几个调用点用的是别的名字，指向同一个图形。仅此而已。
@@ -36,6 +43,8 @@ const ICON_BODIES = {
   'bar-chart': '<path d="M18 20V10" /> <path d="M12 20V4" /> <path d="M6 20v-6" />',
   'file-text':
     '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /> <polyline points="14 2 14 8 20 8" /> <path d="M10 13h4" /> <path d="M8 17h8" /> <path d="M8 9h2" />',
+  image:
+    '<rect x="3" y="3" width="18" height="18" rx="2" /> <circle cx="8.5" cy="8.5" r="1.5" /> <path d="m21 15-5-5L5 21" />',
   'upload-cloud':
     '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /> <polyline points="12 13 12 23" /> <path d="m9 16 3-3 3 3" />',
   user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /> <circle cx="12" cy="7" r="4" />',
@@ -121,6 +130,7 @@ const extra = computed(() => ICON_EXTRAS[resolved.value] || {})
     :stroke-width="extra.sw || 1.8"
     stroke-linecap="round"
     stroke-linejoin="round"
+    :aria-hidden="decorative ? 'true' : undefined"
     :class="extra.cls"
     v-html="body"
   ></svg>
@@ -134,6 +144,6 @@ svg {
 }
 
 .spinner-icon {
-  animation: spin 0.7s linear infinite;
+  animation: spin var(--duration-spin) linear infinite;
 }
 </style>

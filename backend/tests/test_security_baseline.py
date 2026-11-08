@@ -29,6 +29,55 @@ class TestDeploymentGuard:
         assert_safe_bind("0.0.0.0", True)
 
 
+class TestDemoPasswordWarning:
+    """SE-07：非 loopback 绑定被放行后，管理员仍是演示口令必须产生启动告警。
+
+    数据库依赖通过 `lookup` 注入（run.py 不能反向拖上 models/db），这里分别
+    验证演示口令、非演示口令与账号不存在三种取值；最后一条走真实查询路径，
+    依赖会话种子里 admin 就是演示口令。
+    """
+
+    async def _collect_warnings(self, lookup, caplog) -> list[str]:
+        import run as run_module
+
+        caplog.set_level(logging.WARNING, logger="app.startup")
+        await run_module.warn_if_demo_admin_password(lookup=lookup)
+        return [record.getMessage() for record in caplog.records]
+
+    async def test_demo_password_produces_warning(self, caplog):
+        from app.utils.auth import get_password_hash
+
+        async def lookup():
+            return get_password_hash("123456")
+
+        messages = await self._collect_warnings(lookup, caplog)
+        assert any("演示口令告警" in message for message in messages), messages
+
+    async def test_changed_password_produces_no_warning(self, caplog):
+        from app.utils.auth import get_password_hash
+
+        async def lookup():
+            return get_password_hash("correct-horse-9")
+
+        messages = await self._collect_warnings(lookup, caplog)
+        assert not any("演示口令告警" in message for message in messages), messages
+
+    async def test_missing_account_produces_no_warning(self, caplog):
+        async def lookup():
+            return None
+
+        messages = await self._collect_warnings(lookup, caplog)
+        assert not any("演示口令告警" in message for message in messages)
+
+    async def test_real_lookup_finds_seeded_demo_admin(self, caplog):
+        import run as run_module
+
+        caplog.set_level(logging.WARNING, logger="app.startup")
+        await run_module.warn_if_demo_admin_password()
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("演示口令告警" in message for message in messages), messages
+
+
 class TestRequestIDFilter:
     def test_request_id_is_injected(self):
         from app.logging_utils import RequestIDFilter
@@ -48,6 +97,44 @@ class TestRequestIDFilter:
         record = logging.LogRecord("t", logging.INFO, "", 0, "message", (), None)
         RequestIDFilter().filter(record)
         assert record.request_id == "-"
+
+
+class TestExecutorContextPropagation:
+    """专用线程池里的日志必须仍能拿到 request_id。
+
+    `asyncio.to_thread` 会自动复制 contextvars，而 `loop.run_in_executor` 不会 ——
+    不显式拷贝上下文提交，RAG/LLM 池内告警的 request_id 一律是 "-"，按 request_id
+    过滤日志的排查路径对这两类日志全部失效。
+    """
+
+    @staticmethod
+    def _probe(seen: dict) -> None:
+        from app.logging_utils import RequestIDFilter
+
+        record = logging.LogRecord("t", logging.INFO, "", 0, "message", (), None)
+        RequestIDFilter().filter(record)
+        seen["request_id"] = record.request_id
+
+    async def _assert_propagated(self, runner) -> None:
+        from app.utils.context import request_id
+
+        seen: dict = {}
+        token = request_id.set("req-pool-123")
+        try:
+            await runner(self._probe, seen)
+        finally:
+            request_id.reset(token)
+        assert seen["request_id"] == "req-pool-123"
+
+    async def test_run_rag_sees_request_id(self):
+        from app.utils.executors import run_rag
+
+        await self._assert_propagated(run_rag)
+
+    async def test_run_llm_sees_request_id(self):
+        from app.utils.executors import run_llm
+
+        await self._assert_propagated(run_llm)
 
 
 class TestStripQueryFilter:
@@ -166,21 +253,25 @@ class TestAdminToolGate:
 
 class TestHealthReady:
     @staticmethod
-    def _patch_checks(monkeypatch, *, core, external):
+    def _patch_checks(monkeypatch, *, checks, external):
         from app.routers import health
 
         async def fake_database():
-            return core["database"]
+            return checks["database"]
 
         async def fake_chroma():
-            return core["chroma"]
+            return checks["chroma"]
 
         async def fake_external():
             return external
 
         monkeypatch.setattr(health, "_check_database", fake_database)
         monkeypatch.setattr(health, "_check_chroma", fake_chroma)
-        monkeypatch.setattr(health, "_check_embedding", lambda: core["embedding"])
+        monkeypatch.setattr(
+            health,
+            "_check_embedding",
+            lambda: checks.get("embedding", health._check("ok", 0)),
+        )
         monkeypatch.setattr(health, "_external_checks", fake_external)
 
     def test_core_ok_external_failure_is_degraded_200(self, client, monkeypatch):
@@ -188,7 +279,7 @@ class TestHealthReady:
 
         self._patch_checks(
             monkeypatch,
-            core={
+            checks={
                 "database": health._check("ok", 1),
                 "chroma": health._check("ok", 1),
                 "embedding": health._check("ok", 0),
@@ -202,14 +293,57 @@ class TestHealthReady:
         assert response.status_code == 200
         assert response.json()["status"] == "degraded"
 
+    def test_embedding_failure_is_degraded_200(self, client, monkeypatch):
+        """DB-08：Ollama 未就绪不算核心故障 —— 只读浏览与检索仍然可用，整站 503 会误导编排层重启。"""
+        from app.routers import health
+
+        self._patch_checks(
+            monkeypatch,
+            checks={
+                "database": health._check("ok", 1),
+                "chroma": health._check("ok", 1),
+                "embedding": health._check("error", 0, "嵌入模型未就绪"),
+            },
+            external={
+                "deepseek": health._check("disabled", 0),
+                "opac": health._check("disabled", 0),
+            },
+        )
+        response = client.get("/api/v1/health/ready")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "degraded"
+        # `embedding_status` 字段语义保留：消费方仍能看到嵌入是否就绪
+        assert body["checks"]["embedding"]["status"] == "error"
+
     def test_core_failure_is_unavailable_503(self, client, monkeypatch):
         from app.routers import health
 
         self._patch_checks(
             monkeypatch,
-            core={
+            checks={
                 "database": health._check("error", 1, "db down"),
                 "chroma": health._check("ok", 1),
+                "embedding": health._check("ok", 0),
+            },
+            external={
+                "deepseek": health._check("disabled", 0),
+                "opac": health._check("disabled", 0),
+            },
+        )
+        response = client.get("/api/v1/health/ready")
+        assert response.status_code == 503
+        assert response.json()["status"] == "unavailable"
+
+    def test_chroma_failure_is_unavailable_503(self, client, monkeypatch):
+        """向量库仍在核心组：语义检索与对话 RAG 没有它不能服务。"""
+        from app.routers import health
+
+        self._patch_checks(
+            monkeypatch,
+            checks={
+                "database": health._check("ok", 1),
+                "chroma": health._check("error", 1, "向量库不可用"),
                 "embedding": health._check("ok", 0),
             },
             external={

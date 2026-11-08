@@ -140,8 +140,8 @@ async def search_books(query: str, field: str = "any") -> str:
                 # OPAC 的瞬时超时和应用层错误都出现过；参数错误不重试。
                 # 一次短延迟重试比把一次偶发失败直接交给模型更可靠。
                 logger.warning(
-                    "search_books retrying after catalog error: query=%r field=%s error=%s",
-                    query,
+                    "search_books retrying after catalog error: query_len=%d field=%s error=%s",
+                    len(query or ""),
                     normalized_field,
                     exc,
                 )
@@ -156,8 +156,8 @@ async def search_books(query: str, field: str = "any") -> str:
             result = await online_search()
         except CatalogError as exc:
             logger.warning(
-                "search_books failed: query=%r field=%s error=%s",
-                query,
+                "search_books failed: query_len=%d field=%s error=%s",
+                len(query or ""),
                 normalized_field,
                 exc,
             )
@@ -180,7 +180,7 @@ async def search_books(query: str, field: str = "any") -> str:
             stmt = select(Book).options(joinedload(Book.location)).where(*conditions).limit(_MAX_RESULTS)
             books = list((await session.execute(stmt)).unique().scalars().all())
     except Exception:
-        logger.exception("search_books local lookup failed: query=%r", query)
+        logger.exception("search_books local lookup failed: query_len=%d", len(query or ""))
         return "馆藏检索暂时不可用，请稍后重试。"
 
     if not books:

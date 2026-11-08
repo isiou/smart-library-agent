@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
+import AppSkeleton from '../common/AppSkeleton.vue'
 import { formatDateTime } from '../../utils/format'
 import { safeExternalUrl } from '../../utils/url'
 
@@ -139,16 +140,7 @@ function itemCtaIcon(item) {
     </div>
     <p v-if="stale" class="highlights-stale">快照可能已过期，数据会在后台继续刷新。</p>
 
-    <div v-if="loading && !groups.length" class="highlight-skeleton" aria-hidden="true">
-      <div v-for="index in 3" :key="index" class="skeleton-card">
-        <span class="skeleton-cover"></span>
-        <span class="skeleton-lines">
-          <span></span>
-          <span></span>
-          <span class="short"></span>
-        </span>
-      </div>
-    </div>
+    <AppSkeleton v-if="loading && !groups.length" :rows="3" variant="card" label="正在加载热门与推荐" />
     <template v-else-if="activeGroup">
       <div class="highlight-tabs" role="group" aria-label="热门与推荐栏目">
         <button
@@ -292,59 +284,6 @@ function itemCtaIcon(item) {
   font-size: var(--text-xs);
 }
 
-.highlight-skeleton {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
-  gap: var(--space-3);
-}
-
-.skeleton-card {
-  display: flex;
-  gap: var(--space-3);
-  min-height: 132px;
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-
-.skeleton-cover {
-  flex: 0 0 60px;
-  height: 86px;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(
-    100deg,
-    var(--color-bg-subtle) 30%,
-    var(--color-surface-hover) 50%,
-    var(--color-bg-subtle) 70%
-  );
-  background-size: 200% 100%;
-  animation: skeleton-shimmer 1.4s ease-in-out infinite;
-}
-
-.skeleton-lines {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 9px;
-  padding-top: 5px;
-}
-
-.skeleton-lines span {
-  height: 10px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
-}
-
-.skeleton-lines span:nth-child(2) {
-  width: 72%;
-}
-
-.skeleton-lines span.short {
-  width: 44%;
-  margin-top: auto;
-}
-
 .highlight-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -399,7 +338,7 @@ function itemCtaIcon(item) {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--highlight-card-min), 1fr));
   gap: var(--space-3);
-  animation: highlight-in 0.32s ease both;
+  animation: highlight-in var(--duration-slow) ease both;
 }
 
 .highlight-card {
@@ -413,6 +352,8 @@ function itemCtaIcon(item) {
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   cursor: pointer;
+  /* 有意保留字面时长：0.36s 与就近档位 --duration-slow(280ms) 相差 80ms，
+     超出获批的 ≤50ms 换档范围，属卡片入场编排节奏。 */
   animation: card-in 0.36s ease both;
   animation-delay: var(--highlight-delay, 0ms);
   transition:
@@ -567,15 +508,6 @@ function itemCtaIcon(item) {
   -webkit-line-clamp: 1;
 }
 
-@keyframes skeleton-shimmer {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -100% 0;
-  }
-}
-
 @keyframes highlight-in {
   from {
     opacity: 0;
@@ -595,23 +527,6 @@ function itemCtaIcon(item) {
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .highlight-grid,
-  .highlight-card,
-  .skeleton-cover {
-    animation: none;
-  }
-
-  .highlight-cover img {
-    transition: none;
-  }
-
-  .highlight-card:hover .highlight-cover img,
-  .highlight-card:focus-visible .highlight-cover img {
-    transform: none;
   }
 }
 
@@ -647,18 +562,6 @@ function itemCtaIcon(item) {
   .highlight-cover {
     flex-basis: 56px;
     height: 80px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .highlight-card,
-  .highlight-cta svg {
-    transition: none;
-  }
-
-  .highlight-card:hover,
-  .highlight-card:focus-visible {
-    transform: none;
   }
 }
 </style>

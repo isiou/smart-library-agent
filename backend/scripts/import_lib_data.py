@@ -136,13 +136,24 @@ def report_distribution(scholars, *, top: int) -> None:
         print(f"    {len(scholar.papers):>4} papers  {scholar.display_name[:34]:<34} @ {insts[:58]}")
 
 
+def _missing(args: argparse.Namespace, names: tuple[str, ...]) -> list[pathlib.Path]:
+    """数据集预检唯一入口：`app/lib_data.py::missing_datasets()`。
+
+    这里以前自写一份 `exists()` 逐个探测，与 `lib_data.py` 的路径表分叉 ——
+    目录一改名就只有一边知道。
+    """
+    return lib_data.missing_datasets(args.lib_data, names)
+
+
 async def run_scholars(args: argparse.Namespace) -> int:
     from app.services import lib_data_service as svc
 
-    path = args.lib_data / SCHOLARS_XLSX
-    if not path.exists():
-        print(f"ERROR: dataset not found: {path}")
+    missing = _missing(args, ("scholars",))
+    if missing:
+        print(f"ERROR: dataset not found: {missing[0]}")
         return 2
+
+    path = args.lib_data / SCHOLARS_XLSX
 
     print(f"[1/4] reading {path.name} ...")
     started = time.time()
@@ -230,10 +241,12 @@ async def run_books(args: argparse.Namespace) -> int:
     from app.database.session import async_session
     from app.services import lib_book_service as books_svc
 
-    path = args.lib_data / CATALOG_CSV
-    if not path.exists():
-        print(f"ERROR: dataset not found: {path}")
+    missing = _missing(args, ("catalog",))
+    if missing:
+        print(f"ERROR: dataset not found: {missing[0]}")
         return 2
+
+    path = args.lib_data / CATALOG_CSV
 
     print(f"[1/2] reading {path.name} ({path.stat().st_size / 1024 / 1024:.0f} MB) ...")
     started = time.time()
@@ -316,11 +329,11 @@ async def run_space(args: argparse.Namespace) -> int:
     from app.services import space_service as space
 
     started = time.time()
-    missing = [rel for _, rel in SPACE_FILES if not (args.lib_data / rel).exists()]
+    missing = _missing(args, lib_data.SPACE_DATASET_NAMES)
     if missing:
         print("ERROR: dataset(s) not found:")
-        for rel in missing:
-            print(f"  {args.lib_data / rel}")
+        for path in missing:
+            print(f"  {path}")
         return 2
 
     loaders = {

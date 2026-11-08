@@ -8,37 +8,40 @@
  * 普通内容页受 `--content-max` 约束是为了控制正文行长；对话页不受这个约束，
  * 它的可用宽度本身就是产品体验的一部分。
  *
- * 页面内部是两栏：左侧会话历史（可收起），右侧对话区。
- * 历史常驻而不是抽屉 —— 抽屉一打开就盖住对话，而「切换会话」是这一页最高频的动作之一。
+ * 页面是单栏对话区。会话历史、新建与清空都在左侧应用侧栏的「会话」视图里
+ * （见 `ChatSessionList.vue`），不再占用对话区的第二列。
+ *
+ * 会话地址是路由：`/chat` 是新对话，`/chat/:sessionId` 是会话详情。
+ * 路由参数负责加载/清空会话；store 的 `currentSessionId` 变化负责把 URL 回写成详情。
+ * 首条消息创建会话后只 replace 到详情，不重新挂载本页，也不多出浏览器历史格。
  *
  * 底色
  *
- * 对话区用暖纸底（`--color-bg`），助手是纯文本、用户消息是白色卡片 + 发丝线
- * （见 `ChatBubble.vue`）。三者层次靠"纸底 / 白卡 / 无框文字"区分，
- * 不靠两种相近的浅灰叠在一起 —— 那样整页只剩一片没有层次的文字。
- * 左侧栏与对话区同色，靠一条发丝线分开。
+ * 对话区是白色工作区，助手是纯文本、用户消息是浅蓝气泡（见 `ChatBubble.vue`）。
+ * 三者层次靠"白色工作区 / 浅蓝气泡 / 无框文字"区分，
+ * 不靠两套相近的浅灰叠在一起 —— 那样整页只剩一片没有层次的文字。
  *
  * 页头
  *
- * 「收起/展开 + 当前会话标题 + 馆员与服务阶段 + 设置」。
- * 收起后页头会多出一个「新对话」图标，不必展开侧栏也能开新对话。
+ * 「当前会话标题 + 馆员与服务阶段 + 设置」。
  * 「深度思考 / 联网搜索 / 附件」是提问时的选项，在输入框里；
  * 「个性化 / 上下文」是设置项，收在设置浮层里。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useRoute, useRouter } from 'vue-router'
 import { extractErrorMessage } from '../api/client'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
-import { beijingDateKey } from '../utils/format'
 import MessageList from '../components/chat/MessageList.vue'
 import ChatInput from '../components/chat/ChatInput.vue'
 import PersonaLifecycleBar from '../components/chat/PersonaLifecycleBar.vue'
-import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import AppIcon from '../components/common/AppIcon.vue'
 
 const store = useChatStore()
 const authStore = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 const {
   currentSessionId,
   currentMessages,
@@ -52,8 +55,6 @@ const {
   ragSources,
   streamCards,
   sessions,
-  sessionsLoading,
-  sessionsError,
   keepContext,
   useReaderProfile,
   persona,
@@ -62,56 +63,66 @@ const {
   historyLoading,
 } = storeToRefs(store)
 
-// 窄屏默认收起（此时它是覆盖式抽屉），宽屏默认展开
-const sideOpen = ref(typeof window === 'undefined' || window.innerWidth >= 1024)
 const settingsOpen = ref(false)
 const settingsRef = ref(null)
 const settingsBtnRef = ref(null)
-const sideToggleRef = ref(null)
 const chatInputRef = ref(null)
 const settingsPopRef = ref(null)
-const showDeleteConfirm = ref(false)
-const deletingSessionId = ref(null)
-const deletingSessionTitle = ref('')
-const showClearAllConfirm = ref(false)
 const personaInfo = ref(null)
-let desktopMedia = null
 
-/** 跨断点时纠正侧栏形态：窄屏的覆盖式抽屉不能在旋转后盖住对话。 */
-function syncSideOpen(event) {
-  sideOpen.value = event.matches
-}
+// 发送失败时保留上一条提问，错误条上给「重新发送」。附件正文在服务端有 TTL，
+// 只在提问的那一轮注入，因此重试只重发文本与当前开关，不重放附件。
+const lastSentContent = ref('')
+const canRetrySend = ref(false)
 
 const currentTitle = computed(() => {
   if (!currentSessionId.value) return '智能问答'
   return sessions.value.find((s) => s.id === currentSessionId.value)?.title || '新对话'
 })
 
-/** 会话按时间分组，与常见对话产品的分组方式一致。 */
-const groupedSessions = computed(() => {
-  const groups = { 今天: [], 昨天: [], 更早: [] }
-  for (const s of sessions.value) {
-    // 后端按 updated_at 排序；分组也必须用它，否则今天续聊的旧会话会落到「更早」。
-    const days = daysAgo(s.updated_at || s.created_at)
-    if (days <= 0) groups['今天'].push(s)
-    else if (days === 1) groups['昨天'].push(s)
-    else groups['更早'].push(s)
-  }
-  return Object.entries(groups)
-    .filter(([, items]) => items.length)
-    .map(([label, items]) => ({ label, items }))
-})
+// 路由是会话归属的唯一入口：/chat = 新对话，/chat/:id = 指定会话。
+// 先由路由把 store 切到目标会话，再由 store 的变化把 URL 回写成详情地址，
+// 两边都只在「目标与当前不一致」时动作，避免互相触发死循环。
+watch(
+  () => route.params.sessionId || null,
+  async (id) => {
+    if (!id) {
+      if (currentSessionId.value) store.startNewChat()
+      return
+    }
+    // 游客会话只存在内存里，详情地址没有可恢复的数据；直接回新对话，
+    // 避免刷新后留下一个永远空白的 /chat/<id>。保留查询串，?login=1 才能继续拉起登录框。
+    if (!authStore.isAuthenticated) {
+      router.replace({ path: '/chat', query: route.query })
+      return
+    }
+    const sessionId = String(id)
+    if (sessionId === currentSessionId.value) return
+    try {
+      await store.loadHistory(sessionId)
+    } catch (e) {
+      error.value = extractErrorMessage(e, '加载会话历史失败')
+      errorSessionId.value = null
+    }
+  },
+  { immediate: true },
+)
 
-function daysAgo(iso) {
-  if (!iso) return 0
-  const today = beijingDateKey(new Date())
-  const then = beijingDateKey(iso)
-  if (!then) return 0
-  const [ty, tm, td] = today.split('-').map(Number)
-  const [ny, nm, nd] = then.split('-').map(Number)
-  // 用 UTC 零点做日期差，避免浏览器本地时区或夏令时影响分组。
-  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(ny, nm - 1, nd)) / 86400000)
-}
+watch(currentSessionId, (id) => {
+  const routeId = route.params.sessionId ? String(route.params.sessionId) : ''
+  if (id) {
+    // 游客会话只存在内存里，不写进 URL；登录用户的会话才暴露详情地址。
+    if (!authStore.isAuthenticated) return
+    if (routeId !== id) {
+      // 首条消息创建会话、删除当前会话后自动选中下一条，都用 replace：
+      // 这些不是用户主动切换，不应该在浏览器历史里多出一格。
+      router.replace({ name: 'chat', params: { sessionId: id } })
+    }
+  } else if (routeId) {
+    // 登出 / 清空会话 / 删除最后一条后，不能把已经失效的会话 id 留在地址栏。
+    router.replace('/chat')
+  }
+})
 
 function showAdminDenied() {
   // 路由守卫把非管理员从管理页弹回时留下的提示：读一次即清。
@@ -133,22 +144,13 @@ onMounted(async () => {
   // onBeforeUnmount 会先执行；之后再加监听会永久留在 document 上。
   document.addEventListener('mousedown', onDocumentMousedown)
   document.addEventListener('keydown', onDocumentKeydown)
-  if (typeof window.matchMedia === 'function') {
-    desktopMedia = window.matchMedia('(min-width: 1024px)')
-    desktopMedia.addEventListener('change', syncSideOpen)
-  }
-  try {
-    await store.loadSessions()
-  } catch {
-    // 拉取失败不阻塞对话，下次交互时会再拉一次
-  }
+  store.loadCapabilities().catch(() => {})
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', onDocumentMousedown)
   document.removeEventListener('keydown', onDocumentKeydown)
   window.removeEventListener('admin-denied', showAdminDenied)
-  desktopMedia?.removeEventListener('change', syncSideOpen)
 })
 
 /** 点击浮层之外即关闭设置。 */
@@ -158,11 +160,10 @@ function onDocumentMousedown(event) {
   }
 }
 
-/** Esc 逐层关闭：先设置浮层，再收起侧栏（窄屏）。 */
+/** Esc 关闭设置浮层。窄屏抽屉由 AppLayout 统一处理。 */
 function onDocumentKeydown(event) {
   if (event.key !== 'Escape') return
   if (settingsOpen.value) settingsOpen.value = false
-  else if (window.innerWidth < 1024) sideOpen.value = false
 }
 
 // 浮层是非模态的（不锁背景、Tab 可以走出去），所以不声明 `aria-modal` ——
@@ -191,40 +192,26 @@ watch(useReaderProfile, (value) => {
   localStorage.setItem('chat_reader_profile', value ? 'true' : 'false')
 })
 
-// 登录/登出后重置本地状态并重新拉取新身份的会话。只清本地：绝不能调用删库的
-// deleteAllSessions()，否则每次登录都会把该账号的全部历史删掉一次。
-// 监听账号 id 而不只是布尔值：同一标签页里从 A 换成 B 时 isAuthenticated 不会变化。
-watch(
-  () => `${authStore.isAuthenticated}:${authStore.user?.id || authStore.user?.username || ''}`,
-  async () => {
-    store.clearLocalSessions()
-    await store.loadSessions()
-  },
-)
-
-// 窄屏会话栏是覆盖式抽屉：打开后把焦点送进第一条会话，关闭时还给触发按钮。
-watch(sideOpen, async (open) => {
-  if (typeof window === 'undefined' || window.innerWidth >= 1024) return
-  if (open) {
-    await nextTick()
-    const target =
-      document.querySelector('.chat-side .row-main') || document.querySelector('.chat-side .new-chat')
-    target?.focus({ preventScroll: true })
-  } else if (document.querySelector('.chat-side')?.contains(document.activeElement)) {
-    sideToggleRef.value?.focus({ preventScroll: true })
-  }
-})
-
 function clearError() {
   error.value = null
+  canRetrySend.value = false
 }
 
 async function handleSend(content) {
+  lastSentContent.value = content
+  canRetrySend.value = false
   await store.sendMessage(content, { onAccepted: () => chatInputRef.value?.clear() })
+  // 只在本轮发送真的留下错误时开放重试；会话切换、历史加载失败等错误不在此列。
+  canRetrySend.value =
+    !!error.value && (!errorSessionId.value || errorSessionId.value === currentSessionId.value)
+}
+
+function retrySend() {
+  if (!lastSentContent.value || store.sendLock || isStreaming.value) return
+  handleSend(lastSentContent.value)
 }
 
 async function selectSession(id) {
-  if (window.innerWidth < 1024) sideOpen.value = false
   try {
     await store.loadHistory(id)
   } catch (e) {
@@ -233,159 +220,14 @@ async function selectSession(id) {
     errorSessionId.value = null
   }
 }
-
-/** 开一个新对话。不预创建服务端会话，真正的会话在首次发送时创建。 */
-function newChat() {
-  store.startNewChat()
-  // 窄屏下侧栏是覆盖式抽屉，留在原地会挡住刚开的新对话输入区。
-  if (window.innerWidth < 1024) sideOpen.value = false
-}
-
-function confirmDelete(session) {
-  deletingSessionId.value = session.id
-  deletingSessionTitle.value = session.title || '新对话'
-  showDeleteConfirm.value = true
-}
-
-async function handleDeleteConfirm() {
-  if (deletingSessionId.value) {
-    try {
-      await store.deleteSession(deletingSessionId.value)
-    } catch (e) {
-      // 只进 console 的话，侧栏点删除失败时界面毫无反应，用户只会再点几次。
-      error.value = extractErrorMessage(e, '删除会话失败，请稍后重试')
-      errorSessionId.value = null
-    }
-  }
-  showDeleteConfirm.value = false
-  deletingSessionId.value = null
-}
-
-function handleClearAll() {
-  showClearAllConfirm.value = true
-}
-
-async function handleClearAllConfirm() {
-  try {
-    await store.deleteAllSessions()
-  } catch (e) {
-    // `deleteAllSessions` 内部已写过一条错误；这里只在异常没带消息时补一条兜底。
-    if (!error.value) {
-      error.value = extractErrorMessage(e, '清空会话失败，请稍后重试')
-      errorSessionId.value = null
-    }
-  } finally {
-    showClearAllConfirm.value = false
-  }
-}
 </script>
 
 <template>
-  <div class="chat-page" :class="{ 'side-open': sideOpen }">
-    <div class="side-backdrop" :class="{ show: sideOpen }" aria-hidden="true" @click="sideOpen = false"></div>
-
-    <!-- 会话历史 -->
-    <aside class="chat-side" aria-label="会话历史" :inert="!sideOpen">
-      <div class="side-head">
-        <span class="side-title">会话</span>
-        <button class="new-chat" type="button" title="开启新对话" @click="newChat">
-          <AppIcon name="plus" :size="14" />
-          新对话
-        </button>
-      </div>
-
-      <nav class="side-list">
-        <div v-if="sessionsLoading" class="side-status" role="status">
-          <AppIcon name="loader" :size="14" />
-          正在载入会话…
-        </div>
-        <div v-else-if="sessionsError" class="side-status error" role="alert">
-          <span>{{ sessionsError }}</span>
-          <button class="side-retry" type="button" @click="store.loadSessions()">重试</button>
-        </div>
-        <template v-for="group in groupedSessions" :key="group.label">
-          <p class="group-label">{{ group.label }}</p>
-          <div
-            v-for="s in group.items"
-            :key="s.id"
-            class="session-row"
-            :class="{ active: s.id === currentSessionId, streaming: s.id === streamingSessionId }"
-          >
-            <button
-              type="button"
-              class="row-main"
-              :title="s.title || '新对话'"
-              :aria-current="s.id === currentSessionId ? 'page' : undefined"
-              @click="selectSession(s.id)"
-            >
-              <span class="row-text">{{ s.title || '新对话' }}</span>
-            </button>
-            <span v-if="s.id === streamingSessionId" class="row-stream" role="status" aria-label="正在生成">
-              <AppIcon name="loader" :size="12" />
-            </span>
-            <button
-              type="button"
-              class="row-del"
-              title="删除会话"
-              :aria-label="`删除会话：${s.title || '新对话'}`"
-              @click="confirmDelete(s)"
-            >
-              <AppIcon name="trash2" :size="14" />
-            </button>
-          </div>
-        </template>
-
-        <div v-if="!sessions.length && !sessionsLoading && !sessionsError" class="side-empty">
-          <span class="side-empty-icon" aria-hidden="true">
-            <AppIcon name="message-circle" :size="18" />
-          </span>
-          <p class="side-empty-title">
-            {{ authStore.isAuthenticated ? '暂无会话' : '登录后可保存历史会话' }}
-          </p>
-          <p class="side-empty-hint">
-            {{ authStore.isAuthenticated ? '从一次提问开始' : '游客对话不会保留' }}
-          </p>
-        </div>
-      </nav>
-
-      <div class="side-foot">
-        <router-link class="side-link" to="/memory">
-          <AppIcon name="target" :size="15" />
-          长期记忆
-        </router-link>
-        <button v-if="sessions.length" class="side-link danger" type="button" @click="handleClearAll">
-          <AppIcon name="trash2" :size="15" />
-          清空全部会话
-        </button>
-      </div>
-    </aside>
-
+  <div class="chat-page">
     <!-- 对话区 -->
     <section class="chat-main">
       <header class="chat-bar">
         <div class="bar-left">
-          <button
-            ref="sideToggleRef"
-            class="icon-btn"
-            type="button"
-            :title="sideOpen ? '收起历史' : '展开历史'"
-            :aria-label="sideOpen ? '收起历史' : '展开历史'"
-            :aria-expanded="sideOpen"
-            @click="sideOpen = !sideOpen"
-          >
-            <AppIcon :name="sideOpen ? 'arrow-left' : 'message-circle'" :size="17" />
-          </button>
-          <!-- 侧栏收起时把「新对话」提到页头，否则开新对话要先展开侧栏 -->
-          <button
-            v-if="!sideOpen"
-            class="icon-btn"
-            type="button"
-            title="开启新对话"
-            aria-label="开启新对话"
-            @click="newChat"
-          >
-            <AppIcon name="plus" :size="17" />
-          </button>
           <h1 class="session-title" :title="currentTitle">{{ currentTitle }}</h1>
         </div>
 
@@ -466,9 +308,26 @@ async function handleClearAllConfirm() {
         role="alert"
       >
         <span>{{ error }}</span>
-        <button class="icon-btn sm" type="button" title="关闭提示" aria-label="关闭提示" @click="clearError">
-          <AppIcon name="x" :size="14" />
-        </button>
+        <div class="error-actions">
+          <button
+            v-if="canRetrySend"
+            class="btn btn-ghost btn-sm error-retry"
+            type="button"
+            title="重新发送上一条提问（附件不会重发）"
+            @click="retrySend"
+          >
+            重新发送
+          </button>
+          <button
+            class="icon-btn sm"
+            type="button"
+            title="关闭提示"
+            aria-label="关闭提示"
+            @click="clearError"
+          >
+            <AppIcon name="x" :size="14" />
+          </button>
+        </div>
       </div>
 
       <div
@@ -492,21 +351,6 @@ async function handleClearAllConfirm() {
         @send="handleSend"
       />
     </section>
-
-    <ConfirmDialog
-      :show="showDeleteConfirm"
-      title="删除会话"
-      :message="`确定要删除「${deletingSessionTitle}」吗？`"
-      @confirm="handleDeleteConfirm"
-      @cancel="showDeleteConfirm = false"
-    />
-    <ConfirmDialog
-      :show="showClearAllConfirm"
-      title="清空全部会话"
-      message="确定要删除所有会话记录吗？此操作不可撤销"
-      @confirm="handleClearAllConfirm"
-      @cancel="showClearAllConfirm = false"
-    />
   </div>
 </template>
 
@@ -515,319 +359,21 @@ async function handleClearAllConfirm() {
   position: relative;
   display: flex;
   width: 100%;
-  height: calc(100vh - var(--navbar-height));
-  /* 移动端地址栏收起/展开时 100vh 不跟着变，输入区会被挤出视口；有 dvh 时优先用。 */
-  height: calc(100dvh - var(--navbar-height));
+  /* 桌面端没有顶栏，对话页占满视口；窄屏顶栏仍在，见下方媒体查询。 */
+  height: 100vh;
+  height: 100dvh;
   min-height: 0;
-  /* 对话区用暖纸底（不是白色）：助手是纯文本、用户消息是白色卡片，
-     两者都靠纸底衬托。规范里页面底永远是纸，白只留给"浮起来的卡片"。 */
-  background: var(--color-bg);
+  /* 对话区是白色工作区的延伸：整块白底，不再用灰底托白卡。
+     助手是纯文本，用户消息是浅蓝气泡，层次由气泡与发丝线承担。 */
+  background: var(--color-surface);
   overflow: hidden;
-}
-
-/* 会话历史 */
-.chat-side {
-  display: flex;
-  flex-direction: column;
-  width: 240px;
-  flex-shrink: 0;
-  min-height: 0;
-  /* 收起时用负外边距滑出，内容不换行；透明度让它像淡出而不是被硬裁掉。
-     这里不用 `display: none`，否则没有任何可过渡的中间态。 */
-  margin-left: -240px;
-  opacity: 0;
-  background: var(--color-bg);
-  border-right: 1px solid transparent;
-  transition:
-    margin-left var(--transition-normal),
-    opacity var(--transition-normal),
-    border-color var(--transition-normal);
-}
-
-.chat-page.side-open .chat-side {
-  margin-left: 0;
-  opacity: 1;
-  border-right-color: var(--color-border);
-}
-
-.side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-3) var(--space-2);
-  flex-shrink: 0;
-}
-
-.side-title {
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-label);
-  color: var(--color-text-muted);
-}
-
-.new-chat {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 9px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition:
-    background var(--transition-fast),
-    color var(--transition-fast),
-    border-color var(--transition-fast);
-}
-
-.new-chat:hover {
-  background: var(--color-primary-light);
-  border-color: var(--color-primary);
-  color: var(--color-primary-text);
-}
-
-.side-list {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  padding: 0 var(--space-2) var(--space-2);
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border) transparent;
-}
-
-.group-label {
-  margin: var(--space-3) var(--space-2) var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.session-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  width: 100%;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-md);
-  transition: background var(--transition-fast);
-}
-
-.session-row:hover {
-  background: var(--color-surface-hover);
-}
-
-/* 选中态是"白卡片 + 发丝线"，与侧栏导航同一套语言：橙色留给主行动点，
-   会话列表里同时出现十几处橙色会让"新对话"按钮失去意义。 */
-.session-row.active {
-  background: var(--color-surface);
-  box-shadow: 0 0 0 1px var(--color-border);
-}
-
-.row-main {
-  flex: 1;
-  min-width: 0;
-  padding: 8px 0;
-  border: none;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-
-.row-text {
-  display: block;
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-row.active .row-text {
-  color: var(--color-text);
-  font-weight: var(--weight-medium);
-}
-
-.row-stream {
-  display: inline-flex;
-  align-items: center;
-  color: var(--color-primary-text);
-  flex-shrink: 0;
-}
-
-/* 删除按钮悬停或键盘聚焦才出现 —— 常驻一排垃圾桶是纯噪音 */
-.row-del {
-  position: relative;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.session-row:hover .row-del,
-.session-row:focus-within .row-del {
-  display: inline-flex;
-}
-
-.row-del::before {
-  /* 视觉保持 22px，实际命中区扩到 38px，触屏不容易误触相邻会话。 */
-  content: '';
-  position: absolute;
-  inset: -8px;
-  border-radius: var(--radius-sm);
-}
-
-.row-del:hover {
-  background: var(--color-error-bg);
-  color: var(--color-error);
-}
-
-/* 触屏没有 hover，删除入口必须常显，否则用户根本不知道会话可以删。 */
-@media (hover: none) {
-  .session-row .row-del {
-    display: inline-flex;
-  }
-}
-
-.side-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.side-status.error {
-  flex-wrap: wrap;
-  color: var(--color-error-text);
-}
-
-.side-retry {
-  border: none;
-  background: transparent;
-  color: var(--color-primary-text);
-  font-size: var(--text-xs);
-  cursor: pointer;
-  text-decoration: underline;
-}
-
-.side-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 var(--space-3) var(--space-6);
-  text-align: center;
-}
-
-.side-empty-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  margin-bottom: 2px;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  color: var(--color-text-muted);
-}
-
-.side-empty-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-}
-
-.side-empty-hint {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.side-foot {
-  flex-shrink: 0;
-  padding: var(--space-2);
-  border-top: 1px solid var(--color-border-light);
-}
-
-.side-link {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: 8px var(--space-2);
-  border: none;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  text-decoration: none;
-  cursor: pointer;
-  transition:
-    background var(--transition-fast),
-    color var(--transition-fast);
-}
-
-.side-link:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-text);
-}
-
-.side-link.danger:hover {
-  background: var(--color-error-bg);
-  color: var(--color-error-text);
-}
-
-/* 窄屏：历史栏变成覆盖式抽屉 */
-.side-backdrop {
-  display: none;
 }
 
 @media (max-width: 1023px) {
-  .side-backdrop {
-    display: block;
-    position: fixed;
-    inset: var(--navbar-height) 0 0 0;
-    z-index: var(--z-backdrop);
-    background: var(--overlay-bg);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--transition-normal);
-  }
-
-  .side-backdrop.show {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .chat-side {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: var(--z-drawer);
-    box-shadow: var(--shadow-overlay);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-side,
-  .side-backdrop {
-    transition: none;
+  .chat-page {
+    /* 移动端地址栏收起/展开时 100vh 不跟着变，输入区会被挤出视口；有 dvh 时优先用。 */
+    height: calc(100vh - var(--navbar-height));
+    height: calc(100dvh - var(--navbar-height));
   }
 }
 
@@ -846,10 +392,9 @@ async function handleClearAllConfirm() {
   justify-content: space-between;
   gap: var(--space-3);
   flex-shrink: 0;
-  /* 页头贴住对话区两侧，不跟消息列对齐。
-     跟列对齐会让收起按钮孤零零地飘在距离侧栏几百像素的地方（消息列是居中的），
-     看起来像没放好；而且收起/展开按钮本来就该紧挨着它控制的那条侧栏。 */
-  padding: var(--space-2) var(--space-4);
+  /* 页头与侧栏品牌同高；桌面端没有顶栏，它就是工作区最上层。 */
+  min-height: var(--navbar-height);
+  padding: 0 var(--space-4);
 }
 
 .bar-left {
@@ -905,10 +450,7 @@ async function handleClearAllConfirm() {
   padding: 0 4px;
 }
 
-.icon-btn:focus-visible,
-.new-chat:focus-visible,
-.session-row:focus-visible,
-.side-link:focus-visible {
+.icon-btn:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
@@ -1051,6 +593,20 @@ async function handleClearAllConfirm() {
   background: var(--color-error-bg);
   color: var(--color-error-text);
   font-size: var(--text-sm);
+}
+
+.error-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.error-retry {
+  color: inherit;
+  border-color: currentColor;
+  height: 28px;
+  font-size: var(--text-xs);
 }
 
 .other-stream-banner {

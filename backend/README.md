@@ -8,11 +8,11 @@
 | -------- | --------------------------------------------------------------------------- |
 | 框架     | FastAPI + Uvicorn（入口 `run.py`）                                          |
 | LLM 编排 | LangChain + LangGraph（`langchain.agents.create_agent`）                    |
-| 对话模型 | DeepSeek `ChatDeepSeek`（默认）或本地 Ollama `ChatOllama`，见 `llm_factory` |
+| 对话模型 | DeepSeek（`ChatOpenAI` Responses API，默认）或本地 Ollama `ChatOllama`，见 `llm_factory` |
 | 嵌入     | 本地 Ollama `bge-m3`（`OllamaEmbeddings`）                                  |
 | 重排序   | `sentence-transformers` `CrossEncoder`，`BAAI/bge-reranker-v2-m3`           |
 | 向量库   | ChromaDB（**3 个 collection**，本地持久化）                                 |
-| 关系库   | SQLite + SQLAlchemy async（**35 张表**，**仅支持 SQLite**）                 |
+| 关系库   | SQLite + SQLAlchemy async（**36 张表**，**仅支持 SQLite**）                 |
 | 认证     | JWT (**HS256**) + bcrypt                                                    |
 | 文档     | pypdf + BeautifulSoup4 + openpyxl（开放数据导入用）                         |
 | 联网搜索 | 可插拔 Provider：博查 / 百度千帆 / SearXNG / DeepSeek Search + Fetch        |
@@ -72,10 +72,10 @@ backend/
     ├── main.py                  # FastAPI app + lifespan + 21 个 router 注册
     ├── config.py                # 全部配置常量（加载 backend/.env）
     ├── database/
-    │   ├── models.py            # 35 个 SQLAlchemy ORM 模型（35 张表）
+    │   ├── models.py            # 36 个 SQLAlchemy ORM 模型（36 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
-    ├── routers/                 # 21 个模块，140 个端点
+    ├── routers/                 # 21 个模块，142 个端点
     │   ├── health.py            # 3
     │   ├── auth.py              # 1
     │   ├── chat.py              # 7（会话 CRUD + SSE 消息流）
@@ -88,7 +88,7 @@ backend/
     │   ├── persona.py           # 2（虚拟馆员人格 + 我的阶段）
     │   ├── community.py         # 5（兴趣图谱 + 学习社群）
     │   ├── space.py             # 8（空间使用分析）
-    │   ├── layout.py            # 3（馆藏布局：楼层几何 / 索书号定位 / 分类册数）
+    │   ├── layout.py            # 3（馆藏布局：示意平面 / 目录优先定位 / 分类册数）
     │   ├── analysis.py          # 4（AI 解读：空间解读 + 个人画像）
     │   ├── special_collection.py# 26（特藏 CRUD/检索 + 知识图谱 + 虚拟策展）
     │   ├── insights.py          # 5（馆藏分析）
@@ -97,7 +97,7 @@ backend/
     │   ├── reading.py           # 1（官网阅读活动档案）
     │   ├── sync_admin.py        # 3（同步管理：配置 / 仪表盘 / 触发）
     │   └── admin.py             # 19（统计 + 图书/用户/借阅/索引/任务管理）
-    ├── services/                # 35 个服务
+    ├── services/                # 37 个服务
     │   ├── llm_factory.py       # 按 LLM_PROVIDER 构建对话模型 + LLMService 单例
     │   ├── agent_service.py     # AgentService：按人格编译 agent 图 + 流式事件 + 读者画像
     │   ├── embedding_service.py # OllamaEmbeddings 单例
@@ -120,7 +120,7 @@ backend/
     │   ├── analysis_service.py     # AI 解读层（事实确定、AI 只写解读 + 缓存 + 回填校验）
     │   ├── reader_profile_service.py  # 个人阅读画像的事实构建（仅本人数据）
     │   ├── space_service.py       # 空间维度：座位/研讨室/门禁解析 + 分布级分析
-    │   ├── layout_service.py      # 馆藏布局：索书号 → 楼层/分类区/书架区间（读 resources/library_layout.json）
+    │   ├── layout_service.py      # 馆藏布局：目录馆藏地优先 → 楼层/书架图元；索书号分类号兜底（读 v5.1 JSON）
     │   ├── lib_data_service.py  # 开放数据：学者库解析 + 确定性三元组生成
     │   ├── lib_book_service.py  # 开放数据：馆藏目录导入 + 借阅需求洞察
     │   └── search/              # 联网搜索 Provider + DeepSeek Fetch
@@ -177,7 +177,7 @@ backend/
 
 ## 数据库模型
 
-### SQLite 表（35 张）
+### SQLite 表（36 张）
 
 **核心业务**
 
@@ -189,7 +189,8 @@ backend/
 | `regulations`             | id, title, content, category, effective_date, is_vectorized, source_url（官网原文；手工条目的依据）                                                                                                                                                              |
 | `knowledge_entries`       | id, title, content, category, source, status, vectorization_version, is_vectorized                                                                                                                                                                               |
 | `chat_sessions`           | id(UUID), user_id(FK), title, created_at, updated_at                                                                                                                                                                                                             |
-| `chat_messages`           | id, session_id(FK), role, content, **tool_steps(JSON)**, **process_steps(JSON)**, **sources(JSON)**, **cards(JSON)**, attachment_name, **reasoning**, reasoning_seconds, created_at。`process_steps` 保存思考与工具的真实交错顺序；旧的 `tools_used` / `retrieved_docs` 已从模型移除（只写不读，且塞的是给模型的原始检索内容），存量库里可能仍残留这两列 |
+| `chat_messages`           | id, session_id(FK), role, content, **tool_steps(JSON)**, **process_steps(JSON)**, **sources(JSON)**, **cards(JSON)**, **attachments(JSON)**, attachment_name, **reasoning**, reasoning_seconds, created_at。`process_steps` 保存思考与工具的真实交错顺序；旧的 `tools_used` / `retrieved_docs` 已从模型移除（只写不读，且塞的是给模型的原始检索内容），存量库里可能仍残留这两列 |
+| `chat_attachments`        | id, owner, session_id(FK), message_id(FK), filename, mime, size, kind(image/document/text), storage_key, sha256, text, created_at。原件在 `ATTACHMENT_STORAGE_DIR`，游客附件只存进程内存 |
 | `borrowing_records`       | id, user_id(FK), book_id(FK), borrowed_at, returned_at, due_date, status                                                                                                                                                                                         |
 | `user_preference_tags`    | id, user_id(FK), tag, weight, source                                                                                                                                                                                                                             |
 | `recommendation_records`  | id, user_id(FK), query_context, keywords_used(JSON), recommended_books(JSON), accepted                                                                                                                                                                           |
@@ -235,7 +236,7 @@ backend/
 
 ## API 端点
 
-共 **140 个端点，分布在 21 个 router** 中。接口风格、分页与异步任务约定见根目录
+共 **142 个端点，分布在 21 个 router** 中。接口风格、分页与异步任务约定见根目录
 [`API_STYLE.md`](../API_STYLE.md)。
 
 ### Health（3）
@@ -252,24 +253,27 @@ backend/
 | ---- | -------------------- | ---- | -------------------------------------------- |
 | POST | `/api/v1/auth/login` | 否   | 登录；`multipart/form-data`，返回 JWT + user |
 
-### Chat（7）
+### Chat（9）
 
-| 方法   | 路径                                          | 认证         | 说明               |
-| ------ | --------------------------------------------- | ------------ | ------------------ |
-| POST   | `/api/v1/chat/sessions`                       | 是           | 创建会话           |
-| GET    | `/api/v1/chat/sessions`                       | 是           | 列出用户会话       |
-| DELETE | `/api/v1/chat/sessions/{session_id}`          | 是           | 删除会话           |
-| DELETE | `/api/v1/chat/sessions`                       | 是           | 删除全部会话       |
-| POST   | `/api/v1/chat/attachments`                    | 可选（游客） | 上传附件并抽取文本 |
-| POST   | `/api/v1/chat/messages`                       | 可选（游客） | 发送消息（SSE 流） |
-| GET    | `/api/v1/chat/sessions/{session_id}/messages` | 是           | 获取历史消息       |
+| 方法   | 路径                                          | 认证         | 说明                   |
+| ------ | --------------------------------------------- | ------------ | ---------------------- |
+| GET    | `/api/v1/chat/capabilities`                   | 否           | 思考 / 图片 / 附件上限 |
+| POST   | `/api/v1/chat/sessions`                       | 是           | 创建会话               |
+| GET    | `/api/v1/chat/sessions`                       | 是           | 列出用户会话           |
+| DELETE | `/api/v1/chat/sessions/{session_id}`          | 是           | 删除会话               |
+| DELETE | `/api/v1/chat/sessions`                       | 是           | 删除全部会话           |
+| POST   | `/api/v1/chat/attachments`                    | 可选（游客） | 上传附件（图片/文档）  |
+| GET    | `/api/v1/chat/attachments/{attachment_id}`    | 是           | 下载本人上传的原件     |
+| POST   | `/api/v1/chat/messages`                       | 可选（游客） | 发送消息（SSE 流）     |
+| GET    | `/api/v1/chat/sessions/{session_id}/messages` | 是           | 获取历史消息           |
 
 `session_id` 必须匹配 `^[A-Za-z0-9_-]{8,64}$`；游客还必须带 `guest-` 前缀。
 
 `POST /chat/messages` 另有三个提问选项：`deep_think`（本轮启用思考模式，命中另一张
-编译好的图）、`web_search`（本轮允许联网搜索）、`attachment_id`（把该附件抽出的文本
-一并注入本轮上下文）。附件抽取与暂存见 `app/services/attachment_service.py`，
-标题生成见 `app/services/chat_title_service.py`。
+编译好的图）、`web_search`（本轮允许联网搜索）、`attachment_ids`（本轮随消息发送的
+附件 id 列表，最多 `MAX_ATTACHMENTS_PER_MESSAGE` 个）。图片以 base64 原生内容块发送，
+文档把抽取出的正文注入上下文；附件抽取、原件存储与归属校验见
+`app/services/attachment_service.py`，标题生成见 `app/services/chat_title_service.py`。
 LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<id>:<sid>`）。
 
 ### Books（6）
@@ -373,6 +377,9 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 > 没有「单个读者画像」端点：`readers` 已经把全部画像一次算出来（`build_profiles`），
 > 取其中一条只是多一次全量计算，没有任何额外信息。
 
+> `/readers` 当前无前端调用点：页面上的读者列表由 `/community/graph` 的节点派生
+> （`InterestGraphPanel`）。端点保留；若要下线，先同步本表与 `check_docs.py`。
+
 ### Special Collections（26）
 
 | 方法   | 路径                                                  | 认证 | Admin | 说明                                            |
@@ -435,13 +442,20 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 ### Layout（3）
 
-| 方法 | 路径                     | 认证 | Admin | 说明                                    |
-| ---- | ------------------------ | ---- | ----- | --------------------------------------- |
-| GET  | `/api/v1/layout/floors`  | 否   | —     | 四层平面几何 + 分类图例（官网公开信息） |
-| GET  | `/api/v1/layout/locate`  | 否   | —     | 索书号 → 楼层 / 分类区 / 书架区间        |
-| GET  | `/api/v1/layout/stats`   | 否   | —     | 各分类区段在馆册数（首次计算后缓存）    |
+| 方法 | 路径                     | 认证 | Admin | 说明                                        |
+| ---- | ------------------------ | ---- | ----- | ------------------------------------------- |
+| GET  | `/api/v1/layout/floors`  | 否   | —     | 四层直角化书架色块 + 分区图元 + 版本说明     |
+| GET  | `/api/v1/layout/locate`  | 否   | —     | 索书号/馆藏地 → 楼层 / 分区 / 目录架号     |
+| GET  | `/api/v1/layout/stats`   | 否   | —     | 各学科区在馆册数（首次计算后缓存）          |
 
-> 布局数据来自 `resources/library_layout.json`，三个端点均公开。
+> 布局数据来自 `resources/library_layout.json`（v5.1 直角化手动描点模型）。  
+> 所有轮廓、图元与中庭吸附到 1px 正交网格；中庭统一为 72×106 的居中矩形，  
+> `openAreas` 是叠加边界而非楼板孔洞。当前只含 v5 主色块与中庭，没有卫生间、  
+> 楼梯、房间号等设施点。接口不会返回书架级 XY；多书架段通过 `feature_ids` /  
+> `anchors` 返回，空分组保留在数据中但不进入图例。`/locate` 的 `shelf_number`  
+> 会按 `features[].shelfStart` / `shelfEnd` 选中具体书架段；例如 46–60 段只返回  
+> 该 feature。定位结果的 `status` / `instruction` 必须如实展示目录、分类兜底或  
+> “仅到楼层”的精度。三个端点均公开。
 
 ### Activities（10）
 
@@ -467,7 +481,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | GET  | `/api/v1/latest-news`              | 可选（游客） | —     | 最新消息列表（默认只返回已发布）     |
 | GET  | `/api/v1/latest-news/{news_id}`    | 可选（游客） | —     | 消息详情（未发布对非管理员返回 404） |
 | GET  | `/api/v1/latest-news/admin/status` | 是           | 是    | 同步运行状态与统计                   |
-| POST | `/api/v1/latest-news/sync`         | 是           | 是    | 管理员手动触发同步                   |
+| POST | `/api/v1/latest-news/sync`         | 是           | 是    | 管理员手动触发同步（202 + task_id，轮询 `/admin/tasks/{id}`） |
 | PUT  | `/api/v1/latest-news/{news_id}`    | 是           | 是    | 编辑 / 发布 / 撤下                   |
 
 > 来源是官网三个栏目（新闻 / 通知公告 / 讲座预告），存入 `latest_news`，`hourly_sync_loop` 按落库配置的间隔自动同步。新消息先为 `pending`，AI 只判断是否适合公开、不改写事实；仅已发布记录进入公开 API 与 `search_latest_news`。
@@ -554,6 +568,8 @@ chat model (llm_factory) + ToolRegistry.get_all()
   （Python 3.10+ 的 asyncio 原语在首次使用时才绑定事件循环，无需懒创建）。
 - `run_stream()` 产出规范化事件：`metadata`、`token`、`tool_call`、`tool_result`、`error`、`done`，
   整体包在 `asyncio.timeout(120)` 内，避免 Provider 挂起长期占用请求。
+  `metadata` 是保留帧：仅回执服务端 `session_id`，没有第二段载荷，前端
+  （`api/chat.js` 的 `HANDLERS`）不注册处理器。
 - `_build_user_context()` 仅在命中推荐/偏好类关键词时拼接读者画像
   （`[读者画像 — 用于个性化推荐]` + `[用户当前问题]`），普通检索类问题不注入，以保持提示精简。
 - **生命周期块每轮都注入**（不同于读者画像）：新生的服务重点对普通提问同样适用。
@@ -615,7 +631,8 @@ model run 维护独立状态：正文分片先经过约 150ms 门控，确认没
 首 token 时间，而不是整段生成时间；断连时已下发的 token 也能按半截回答保存。
 
 思考时长在每个 run 内分别计时：从该 run 首个思考分片到首个回答 token（或工具信号），
-`reasoning_done` 事件回传累计秒数；`done` 再给最终值。不能从本轮首个思考一直算到
+`reasoning_done` 事件回传累计秒数。注意它是 service→route 的内部事件，**不发给前端**；
+客户端的权威值是 `done.reasoning_seconds`。不能从本轮首个思考一直算到
 最终模型结束，否则工具执行与回答生成都会被误算进“已思考 N 秒”。
 
 ### 对话模型工厂（`app/services/llm_factory.py`）
@@ -624,15 +641,17 @@ model run 维护独立状态：正文分片先经过约 150ms 门控，确认没
 
 | 取值               | 实现                              | 说明                                    |
 | ------------------ | --------------------------------- | --------------------------------------- |
-| `deepseek`（默认） | `langchain_deepseek.ChatDeepSeek` | 需要 `DEEPSEEK_API_KEY`，缺失时报错退出 |
+| `deepseek`（默认） | `langchain_openai.ChatOpenAI`（Responses API） | 需要 `DEEPSEEK_API_KEY`，缺失时报错退出 |
 | `ollama`           | `langchain_ollama.ChatOllama`     | 本地离线开发，使用 `OLLAMA_CHAT_MODEL`  |
 
-`ChatDeepSeek` 负责把 `reasoning_content` 在工具调用轮次间回传（DeepSeek 的硬性要求，否则 HTTP 400）。
+DeepSeek 走 `use_responses_api=True`；图片、思考与工具调用都在 Responses 请求里编码。
+`deepseek_responses.py` 只补一条上游未映射的事件：`response.reasoning_text.delta` → 思考内容块。
 `LLMService` 是进程级单例，首次使用时构建。
 
-`DEEPSEEK_THINKING` 默认 `disabled`：开启后 `temperature` 失效，且延迟与成本显著上升。
-`agent_service._extract_text()` 从流式分块中**丢弃** reasoning 块（只取 `type in (None, "text")`），
-它本身不做回传 —— 开启 thinking 时的正确性依赖 `langchain-deepseek` 内部处理。除非已验证工具调用轮次 200，否则保持默认。
+`DEEPSEEK_THINKING` 默认 `enabled`，只决定前端是否显示开关；每轮默认仍传
+`reasoning_effort="none"`，用户手动开启时才使用 `DEEPSEEK_REASONING_EFFORT`
+（`low` / `high` / `max`，默认 `high`）。思考时 `temperature` 失效，延迟与成本上升。
+`agent_service._extract_reasoning()` 负责取思考内容，`_extract_text()` 只取回答，两条通道不能合并。
 
 ### 会话检查点（`checkpoint_service.py`）
 
@@ -893,7 +912,8 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | `DEEPSEEK_API_KEY`                       | 空                                                          | 服务端读取，绝不由浏览器传入                                                               |
 | `DEEPSEEK_BASE_URL`                      | `https://api.deepseek.com`                                  | DeepSeek API 地址                                                                          |
 | `DEEPSEEK_MODEL`                         | `deepseek-flash`                                            | 当前模型名（`deepseek-v4-flash` 已退役）                                                   |
-| `DEEPSEEK_THINKING`                      | `disabled`                                                  | 默认关闭，见上文说明                                                                       |
+| `DEEPSEEK_THINKING`                      | `enabled`                                                   | 是否开放「深度思考」开关；每轮默认仍不思考                                                 |
+| `DEEPSEEK_REASONING_EFFORT`              | `high`                                                      | 手动开启思考时的强度：`low` / `high` / `max`                                               |
 | `DEEPSEEK_MAX_INPUT_CHARS`               | `100000`                                                    | 单次 DeepSeek 请求字符上限                                                                 |
 | `OLLAMA_BASE_URL`                        | `http://127.0.0.1:11434`                                    | Ollama 地址（刻意用 127.0.0.1，避开 Windows 上 localhost 先解析 `::1`）                    |
 | `OLLAMA_CHAT_MODEL`                      | `qwen3.5:4b`                                                | `LLM_PROVIDER=ollama` 时的对话模型                                                         |
@@ -960,7 +980,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1188 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 1304 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```

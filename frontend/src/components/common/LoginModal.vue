@@ -7,7 +7,7 @@
  * 绝不能调 `deleteAllSessions()` —— 那会打端点把该账号的全部云端历史删掉，
  * 每次登录都会清空一次。
  */
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { extractErrorMessage } from '../../api/client'
 import { useAuthStore } from '../../stores/auth'
@@ -29,6 +29,15 @@ const passwordVisible = ref(false)
 const usernameInput = ref(null)
 const error = ref('')
 const loading = ref(false)
+
+// 被守卫拦下时给一句可解释的原因，而不是莫名弹回对话页。
+// reason 只描述账号状态，不带权限细节（后台对非管理员刻意返回 404 而非 403）。
+const loginReason = computed(() => {
+  const reason = String(route.query?.reason || '')
+  if (reason === 'expired') return '登录状态已过期，请重新登录'
+  if (reason === 'required') return '该功能需要登录，登录后会自动返回原页面'
+  return ''
+})
 // 登录请求进行中用户按 Esc / 关闭按钮时，请求仍会返回。此时不能再把已经离开
 // 弹窗的用户按 redirect 拽走。
 let active = true
@@ -97,6 +106,7 @@ async function handleLogin() {
         </span>
         <h2>登录</h2>
         <p class="login-subtitle">馆藏检索 · 规章查询 · 阅读服务</p>
+        <p v-if="loginReason" class="login-reason" role="status">{{ loginReason }}</p>
       </div>
     </template>
     <form class="login-form" :aria-busy="loading" @submit.prevent="handleLogin">
@@ -203,6 +213,13 @@ async function handleLogin() {
   margin-top: var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+}
+
+.login-reason {
+  margin-top: var(--space-2);
+  color: var(--color-info-text);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
 }
 
 .login-form {

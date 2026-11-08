@@ -10,7 +10,11 @@ import * as api from '../api/sync'
 import { extractErrorMessage } from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
 import ChartPanel from '../components/space/SpaceChart.vue'
+import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+import { notify } from '../composables/useNotice'
+import { useAsyncGuard } from '../composables/useAsyncGuard'
 import { beijingDateKey, formatDateTime, formatNumber } from '../utils/format'
+import { CHART_STATUS_COLORS } from '../utils/chartTheme'
 
 const TASK_ICONS = {
   latest_news: 'info',
@@ -34,16 +38,18 @@ const RUN_PAGE_SIZE = 10
 
 const data = ref(null)
 const form = ref({})
+// loading 保留页面自己的 ref：静默轮询（quiet）不碰 loading，而 guard 的
+// loading 只看 pending —— 交给它会让刷新按钮与图标每 8 秒闪一次。
+// 防过期（仪表盘 GET 与保存之间的竞争）交给 useAsyncGuard，error 也由它统一收口。
 const loading = ref(false)
+const { error, run } = useAsyncGuard('无法读取同步状态')
 const saving = ref(false)
-const error = ref('')
-const notice = ref('')
 const triggering = ref('')
 const runFilter = ref('')
 const runLimit = ref(RUN_PAGE_SIZE)
+const pendingTrigger = ref('')
+const triggerError = ref('')
 let pollTimer = null
-let noticeTimer = null
-let loadSeq = 0
 
 const runs = computed(() => data.value?.runs || [])
 const filteredRuns = computed(() =>
@@ -131,37 +137,16 @@ function resetForm() {
   initialSignature.value = formSignature()
 }
 
-function showNotice(message) {
-  notice.value = message
-  if (noticeTimer) window.clearTimeout(noticeTimer)
-  noticeTimer = window.setTimeout(() => {
-    notice.value = ''
-    noticeTimer = null
-  }, 4000)
-}
-
-function dismissNotice() {
-  if (noticeTimer) window.clearTimeout(noticeTimer)
-  noticeTimer = null
-  notice.value = ''
-}
-
 async function load({ quiet = false } = {}) {
-  const ticket = ++loadSeq
   if (!quiet) loading.value = true
-  error.value = ''
-  try {
-    const fresh = await api.getSyncDashboard()
-    if (ticket !== loadSeq) return
-    data.value = fresh
-    // 首次加载失败后，轮询也可能先拿到数据；此时表单仍为空，必须补建。
-    // 已有未保存修改时，刷新只更新状态，不覆盖用户输入。
-    if (Object.keys(form.value).length === 0 || (!quiet && !dirty.value)) resetForm()
-  } catch (e) {
-    if (ticket === loadSeq) error.value = extractErrorMessage(e, '无法读取同步状态')
-  } finally {
-    if (ticket === loadSeq && !quiet) loading.value = false
-  }
+  const fresh = await run(() => api.getSyncDashboard(), { latest: true, latestKey: 'sync-dashboard' })
+  if (!quiet) loading.value = false
+  // undefined = 过期丢弃或失败（失败文案已进 guard 的 error ref）
+  if (!fresh) return
+  data.value = fresh
+  // 首次加载失败后，轮询也可能先拿到数据；此时表单仍为空，必须补建。
+  // 已有未保存修改时，刷新只更新状态，不覆盖用户输入。
+  if (Object.keys(form.value).length === 0 || (!quiet && !dirty.value)) resetForm()
 }
 
 async function saveSettings() {
@@ -174,12 +159,12 @@ async function saveSettings() {
     error.value = '配置尚未加载完成，请稍后重试'
     return
   }
-  // 保存开始后，任何更早发出的 GET 都不能再回写表单。
-  loadSeq += 1
+  // 保存开始后，任何更早发出的 GET 都不能再回写表单：占位 run 顶掉
+  // sync-dashboard 的最新序号，在途 GET 的结果会被判过期丢弃。
+  await run(() => Promise.resolve(null), { latest: true, latestKey: 'sync-dashboard' })
   loading.value = false
   saving.value = true
   error.value = ''
-  notice.value = ''
   try {
     const tasks = editableTasks.value.map((item) => {
       const value = form.value[item.key]
@@ -193,7 +178,7 @@ async function saveSettings() {
     const fresh = await api.updateSyncSettings(tasks)
     data.value = fresh
     resetForm()
-    showNotice('同步配置已保存，下一轮循环或重启后生效')
+    notify('同步配置已保存，下一轮循环或重启后生效')
   } catch (e) {
     error.value = extractErrorMessage(e, '保存同步配置失败')
   } finally {
@@ -201,18 +186,27 @@ async function saveSettings() {
   }
 }
 
-async function triggerTask(task) {
+function requestTrigger(task) {
+  triggerError.value = ''
+  pendingTrigger.value = task
+}
+
+async function confirmTrigger() {
+  const task = pendingTrigger.value
+  if (!task) return
   triggering.value = task
   error.value = ''
-  notice.value = ''
+  triggerError.value = ''
   try {
     await api.triggerSync(task)
-    showNotice('已提交同步任务，运行状态会自动刷新')
+    notify('已提交同步任务，运行状态会自动刷新')
+    // 确认动作成功后才关闭弹窗；失败时错误留在确认框内，可直接重试。
+    pendingTrigger.value = null
     await load({ quiet: true })
   } catch (e) {
     // 409 说明任务仍在跑：先刷新状态，否则按钮会保持可用、用户可以反复撞 409。
     if (e?.response?.status === 409) await load({ quiet: true })
-    error.value = extractErrorMessage(e, '触发同步失败')
+    triggerError.value = extractErrorMessage(e, '触发同步失败')
   } finally {
     triggering.value = ''
   }
@@ -344,9 +338,9 @@ const trendOption = computed(() => {
     days.push(beijingDateKey(new Date(cursor.getTime() - index * 86400000)))
   }
   const series = [
-    { key: 'success', name: '成功', color: '#16a34a' },
-    { key: 'partial', name: '部分失败', color: '#d97706' },
-    { key: 'failed', name: '失败', color: '#dc2626' },
+    { key: 'success', name: '成功', color: CHART_STATUS_COLORS.success },
+    { key: 'partial', name: '部分失败', color: CHART_STATUS_COLORS.partial },
+    { key: 'failed', name: '失败', color: CHART_STATUS_COLORS.failed },
   ]
   return {
     tooltip: { trigger: 'axis' },
@@ -370,7 +364,12 @@ const trendOption = computed(() => {
 
 const statusOption = computed(() => {
   const keys = ['success', 'partial', 'failed', 'running']
-  const colors = ['#16a34a', '#d97706', '#dc2626', '#2563eb']
+  const colors = [
+    CHART_STATUS_COLORS.success,
+    CHART_STATUS_COLORS.partial,
+    CHART_STATUS_COLORS.failed,
+    CHART_STATUS_COLORS.running,
+  ]
   const items = keys
     .map((key, index) => ({
       name: STATUS_LABELS[key],
@@ -408,7 +407,7 @@ const contentOption = computed(() => {
       {
         type: 'bar',
         barMaxWidth: 18,
-        itemStyle: { color: '#2563eb', borderRadius: [0, 4, 4, 0] },
+        itemStyle: { color: CHART_STATUS_COLORS.running, borderRadius: [0, 4, 4, 0] },
         data: [
           counts.knowledge_official,
           counts.regulations_official,
@@ -438,10 +437,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (pollTimer) window.clearInterval(pollTimer)
-  if (noticeTimer) window.clearTimeout(noticeTimer)
   window.removeEventListener('beforeunload', warnBeforeUnload)
   pollTimer = null
-  noticeTimer = null
 })
 </script>
 
@@ -490,17 +487,8 @@ onBeforeUnmount(() => {
       </span>
     </p>
 
-    <div v-if="notice || error" class="sync-toast-stack">
-      <div v-if="notice" class="sync-toast success" role="status">
-        <span class="toast-text">
-          <AppIcon name="check-circle" :size="16" />
-          <span>{{ notice }}</span>
-        </span>
-        <button class="toast-close" type="button" aria-label="关闭提示" @click="dismissNotice">
-          <AppIcon name="x" :size="16" />
-        </button>
-      </div>
-      <div v-if="error" class="sync-toast error" role="alert">
+    <div v-if="error" class="sync-toast-stack">
+      <div class="sync-toast error" role="alert">
         <span class="toast-text">
           <AppIcon name="info" :size="16" />
           <span>{{ error }}</span>
@@ -514,7 +502,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="loading && !data" class="status-msg">正在读取同步状态…</div>
+    <div v-if="loading && !data" class="status-msg" role="status">正在读取同步状态…</div>
 
     <template v-else-if="data">
       <section class="stat-strip" aria-label="同步概览">
@@ -644,7 +632,7 @@ onBeforeUnmount(() => {
               class="btn btn-secondary btn-sm"
               type="button"
               :disabled="!canTrigger(task.key) || task.running"
-              @click="triggerTask(task.key)"
+              @click="requestTrigger(task.key)"
             >
               <AppIcon name="refresh-cw" :size="13" />
               {{ triggerBusy(task.key) ? '提交中…' : task.running ? '运行中…' : '立即同步' }}
@@ -711,7 +699,7 @@ onBeforeUnmount(() => {
                   wechat.last_run?.status === 'running' ||
                   Boolean(triggering)
                 "
-                @click="triggerTask('wechat')"
+                @click="requestTrigger('wechat')"
               >
                 <AppIcon name="refresh-cw" :size="13" />
                 {{ triggerBusy('wechat') ? '提交中…' : '立即同步' }}
@@ -761,7 +749,12 @@ onBeforeUnmount(() => {
             <span class="muted small">最近 {{ filteredRuns.length }} 次</span>
           </div>
         </header>
-        <div v-if="!filteredRuns.length" class="chart-empty">暂无运行记录</div>
+        <div v-if="!filteredRuns.length" class="chart-empty">
+          暂无运行记录
+          <button v-if="runFilter" class="btn btn-secondary btn-sm" type="button" @click="runFilter = ''">
+            清除筛选
+          </button>
+        </div>
         <div v-else class="runs-table-wrap">
           <table class="runs-table" aria-label="同步运行记录">
             <colgroup>
@@ -826,6 +819,15 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </template>
+    <ConfirmDialog
+      :show="!!pendingTrigger"
+      title="立即同步"
+      :message="`确定立即触发「${taskLabel(pendingTrigger)}」同步？该任务会拉取并更新前台可见内容。`"
+      :busy="!!triggering"
+      :error="triggerError"
+      @confirm="confirmTrigger"
+      @cancel="pendingTrigger = null"
+    />
   </div>
 </template>
 
@@ -859,7 +861,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: var(--text-display-md);
   font-weight: var(--weight-regular);
-  line-height: 1.25;
+  line-height: var(--leading-tight);
 }
 
 .mode-pill {
@@ -909,13 +911,8 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-border);
   box-shadow: var(--shadow-overlay);
   font-size: var(--text-sm);
-  line-height: 1.5;
-  animation: toast-in 0.18s ease-out;
-}
-
-.sync-toast.success {
-  background: var(--color-success-bg);
-  color: var(--color-success-text);
+  line-height: var(--leading-normal);
+  animation: toast-in var(--duration-fast) ease-out;
 }
 
 .sync-toast.error {
@@ -989,7 +986,7 @@ onBeforeUnmount(() => {
   background: var(--color-warning-bg);
   color: var(--color-warning-text);
   font-size: var(--text-sm);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .mode-banner svg {
@@ -1116,7 +1113,7 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .task-meta {
@@ -1160,7 +1157,7 @@ onBeforeUnmount(() => {
   background: var(--color-bg-subtle);
   color: var(--color-text);
   font-size: var(--text-xs);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .task-empty {
@@ -1206,7 +1203,7 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--color-error-text);
   font-size: var(--text-xs);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   overflow-wrap: anywhere;
 }
 
@@ -1217,7 +1214,7 @@ onBeforeUnmount(() => {
   background: var(--color-warning-bg);
   color: var(--color-warning-text);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .task-config {
@@ -1517,19 +1514,7 @@ onBeforeUnmount(() => {
 }
 
 .spinning {
-  animation: spin 0.7s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sync-toast {
-    animation: none;
-  }
+  animation: spin var(--duration-spin) linear infinite;
 }
 
 @media (max-width: 1100px) {

@@ -94,7 +94,7 @@ function holdingBadge(item) {
     return { label: '馆藏…', tone: 'badge-info', title: '正在查询在线馆藏' }
   }
   if (state.error) {
-    return { label: '馆藏未知', tone: 'badge-info', title: '在线馆藏查询失败，可在书目详情中重试' }
+    return { label: '馆藏未知', tone: 'badge-info', title: '在线馆藏查询失败，可点击重试', retry: true }
   }
   if (state.total > 0) {
     return {
@@ -125,6 +125,14 @@ function loadOnlineHolding(item) {
     .catch(() => {
       onlineHoldings.value[key] = { loading: false, loaded: true, error: true }
     })
+}
+
+/** 就地重试：先丢掉失败结果，再走一遍现有查询，不跳详情页也不新增 API。 */
+function retryOnlineHolding(item) {
+  const key = item?.marc_no
+  if (!key) return
+  delete onlineHoldings.value[key]
+  loadOnlineHolding(item)
 }
 
 function loadHoldingsForCard(card) {
@@ -326,7 +334,11 @@ function onMapClick(event, item) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
   event.preventDefault()
   event.stopPropagation()
-  router.push({ name: 'layout', query: { call_no: callNo } })
+  // 有馆藏地时一并带上，布局页才能用目录架号而不是只做分类号兜底。
+  const holding = (item.holdings || []).find((row) => row.shelf || row.location)
+  const query = { call_no: callNo }
+  if (holding) query.shelf = [holding.location, holding.shelf].filter(Boolean).join(' ')
+  router.push({ name: 'layout', query })
 }
 
 function onBookClick(event, item) {
@@ -436,13 +448,19 @@ async function submitFeedback(card, item, interested) {
                 <span v-if="item.status" class="badge" :class="statusBadge(item.status)">{{
                   item.status
                 }}</span>
-                <span
-                  v-if="card.mode !== 'location' && holdingBadge(item)"
-                  class="badge"
-                  :class="holdingBadge(item).tone"
-                  :title="holdingBadge(item).title"
-                  >{{ holdingBadge(item).label }}</span
-                >
+                <template v-if="card.mode !== 'location' && holdingBadge(item)">
+                  <span class="badge" :class="holdingBadge(item).tone" :title="holdingBadge(item).title">{{
+                    holdingBadge(item).label
+                  }}</span>
+                  <button
+                    v-if="holdingBadge(item).retry"
+                    type="button"
+                    class="holding-retry"
+                    @click.stop.prevent="retryOnlineHolding(item)"
+                  >
+                    重试
+                  </button>
+                </template>
               </div>
 
               <template v-if="card.mode === 'location'">
@@ -680,6 +698,7 @@ async function submitFeedback(card, item, interested) {
 }
 
 .book-scroll-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -694,6 +713,15 @@ async function submitFeedback(card, item, interested) {
   transition:
     border-color var(--transition-fast),
     color var(--transition-fast);
+}
+
+/* 视觉保持 22px，命中区扩到 38px（对齐 ChatView .row-del 的做法）；
+   按钮位于 .book-group-head 内，祖先链没有 overflow:hidden，不会被裁剪。 */
+.book-scroll-btn::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: var(--radius-full);
 }
 
 .book-scroll-btn:hover {
@@ -760,7 +788,7 @@ async function submitFeedback(card, item, interested) {
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   transition: color var(--transition-fast);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -790,12 +818,31 @@ async function submitFeedback(card, item, interested) {
   margin-top: 1px;
 }
 
+/* 在线馆藏查询失败时在卡片内就地重试，不必跳详情页。 */
+.holding-retry {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-primary-text);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+  cursor: pointer;
+}
+
+.holding-retry:hover {
+  border-color: var(--color-primary-text);
+  background: var(--color-primary-light);
+}
+
 .book-meta {
   margin: 0;
   overflow: hidden;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -808,7 +855,7 @@ async function submitFeedback(card, item, interested) {
   overflow: hidden;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   white-space: nowrap;
 }
 
@@ -859,7 +906,7 @@ async function submitFeedback(card, item, interested) {
   gap: 8px;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .holding-place {
@@ -1005,7 +1052,8 @@ async function submitFeedback(card, item, interested) {
 
 /* 展开/收起时让新增书目淡入并让位移动画收尾，而不是整块列表突然变长。 */
 .book-item-move {
-  transition: transform 180ms ease;
+  /* 180ms 字面量归一到最近的 --duration-normal（200ms，差 20ms）。 */
+  transition: transform var(--duration-normal) ease;
 }
 
 .book-item-enter-active,
@@ -1047,15 +1095,6 @@ async function submitFeedback(card, item, interested) {
 
   .book-item {
     padding: 8px 10px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .book-feedback,
-  .book-item-move,
-  .book-item-enter-active,
-  .book-item-leave-active {
-    transition: none;
   }
 }
 </style>

@@ -12,6 +12,8 @@ import sys
 import uuid
 from datetime import datetime
 
+import pytest
+
 from app.services import latest_news_service as svc
 
 
@@ -291,6 +293,16 @@ class TestArticleHtmlSanitizer:
         assert "https://library.xujc.com/_upload/real.jpg" in html
         assert "data:image" not in html
 
+    def test_image_forces_no_referrer_policy(self):
+        """
+        官网正文允许任意外链图片：清洗后必须强制 no-referrer，
+        不把站内 URL 泄露给图片服务器（与 markdown.js 的图片规则对齐）
+        """
+        raw = "<p>正文</p><img src='https://img.example.com/tracking.png' alt='外链图'>"
+        html = svc._sanitize_article_html(raw, self.BASE)
+        assert 'src="https://img.example.com/tracking.png"' in html
+        assert 'referrerpolicy="no-referrer"' in html
+
     def test_detail_schema_exposes_content_html(self):
         from app.schemas.latest_news import LatestNewsOut
 
@@ -568,3 +580,226 @@ class TestToolCitationNumbering:
         assert marker in output
         assert "[参考 2]" in output, "编号必须接着本轮已有来源排，不能从 1 重新开始"
         assert [item["index"] for item in collector.items] == [1, 2]
+
+
+def _run_async(coro):
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+    return asyncio.run(coro, **kwargs)
+
+
+class TestManualSyncBackgroundTask:
+    """
+    DB-06：手动同步改为后台任务 —— 202 受理、按 task_id 轮询，运行中再触发 409
+    """
+
+    @staticmethod
+    def _fake_run(trigger: str = "manual"):
+        from app.database.models import LatestNewsSyncRun
+        from app.utils.datetimes import now_local_naive
+
+        run = LatestNewsSyncRun(trigger=trigger, status="completed", started_at=now_local_naive())
+        run.id = 1
+        run.fetched, run.added, run.published = 6, 3, 2
+        run.pending, run.rejected = 1, 0
+        return run
+
+    def test_manual_sync_requires_admin(self, client):
+        assert client.post("/api/v1/latest-news/sync").status_code in {401, 403}
+
+    @staticmethod
+    def _allow_online(monkeypatch):
+        """
+        conftest 强制 off；这些用例验证 on 模式下的既有行为，按仓库先例
+        （test_official_content.py）改路由模块的 ONLINE_DATA_ENABLED
+        """
+        from app.routers import latest_news as latest_news_router
+
+        monkeypatch.setattr(latest_news_router, "ONLINE_DATA_ENABLED", True)
+
+    def test_manual_sync_returns_202_with_task_id(self, client, admin, monkeypatch, wait_for_task):
+        from app.services import latest_news_service as svc
+
+        async def fake_sync(session_factory, trigger="manual"):
+            return self._fake_run(trigger)
+
+        self._allow_online(monkeypatch)
+        monkeypatch.setattr(svc, "sync_news", fake_sync)
+        response = client.post("/api/v1/latest-news/sync", headers=admin)
+        assert response.status_code == 202, response.text
+        body = response.json()
+        assert body["task_id"]
+        assert body["location"] == f"/api/v1/admin/tasks/{body['task_id']}"
+        task = wait_for_task(client, admin, body["task_id"])
+        assert task["status"] == "done", task
+        # 同步摘要在任务结果里，计数经 LatestNewsSyncOut 归一
+        assert task["result"]["added"] == 3
+        assert task["result"]["published"] == 2
+
+    def test_manual_sync_is_single_flight(self, client, admin, monkeypatch, wait_for_task):
+        """同一时间只允许一个手动同步；重复触发 409 并带回占用中的 task_id。"""
+        from app.services import latest_news_service as svc
+
+        async def slow_sync(session_factory, trigger="manual"):
+            await asyncio.sleep(0.5)
+            return self._fake_run(trigger)
+
+        self._allow_online(monkeypatch)
+        monkeypatch.setattr(svc, "sync_news", slow_sync)
+        first = client.post("/api/v1/latest-news/sync", headers=admin)
+        assert first.status_code == 202, first.text
+        second = client.post("/api/v1/latest-news/sync", headers=admin)
+        assert second.status_code == 409, second.text
+        assert second.json()["task_id"] == first.json()["task_id"]
+        wait_for_task(client, admin, first.json()["task_id"])
+
+    def test_manual_sync_conflicts_while_a_run_is_in_progress(self, client, admin, monkeypatch):
+        """定时同步或同步面板正在跑（运行记录 running）时同样 409，与改前契约一致。"""
+        from sqlalchemy import delete
+
+        from app.database.models import LatestNewsSyncRun
+        from app.database.session import async_session
+        from app.services import latest_news_service as svc
+        from app.utils.datetimes import now_local_naive
+
+        async def never(session_factory, trigger="manual"):  # pragma: no cover
+            raise AssertionError("运行中不应受理第二次同步")
+
+        self._allow_online(monkeypatch)
+        monkeypatch.setattr(svc, "sync_news", never)
+
+        async def seed_running():
+            async with async_session() as session:
+                session.add(
+                    LatestNewsSyncRun(trigger="scheduled", status="running", started_at=now_local_naive())
+                )
+                await session.commit()
+
+        _run_async(seed_running())
+        try:
+            response = client.post("/api/v1/latest-news/sync", headers=admin)
+            assert response.status_code == 409, response.text
+            assert "正在进行" in response.json()["detail"]
+        finally:
+
+            async def cleanup():
+                async with async_session() as session:
+                    await session.execute(delete(LatestNewsSyncRun))
+                    await session.commit()
+
+            _run_async(cleanup())
+
+
+class TestManualSyncOnlineDataGate:
+    """
+    AGENTS §2 在线数据总开关：off 模式下手动同步端点必须拒绝，不能静默联网
+    """
+
+    def test_off_mode_returns_503_with_fixed_copy(self, client, admin):
+        # conftest 强制 ONLINE_DATA_MODE=off，这里直接测的就是 off 路径
+        response = client.post("/api/v1/latest-news/sync", headers=admin)
+        assert response.status_code == 503, response.text
+        assert response.json()["detail"] == (
+            "在线数据模式已关闭，无法手动同步最新消息；可在配置中将 ONLINE_DATA_MODE 设为 on 后重试"
+        )
+
+    def test_off_mode_does_not_start_a_task(self, client, admin):
+        """
+        503 必须发生在受理之前：off 下不能新增一条注定失败的同步任务
+        """
+        # 任务注册表是进程级的，早前用例可能已经登记过同步任务；
+        # 断言只针对本次请求新增的任务。
+        before = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
+        response = client.post("/api/v1/latest-news/sync", headers=admin)
+        assert response.status_code == 503
+        after = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
+        assert not (after - before), "off 模式的手动同步不应受理任何后台任务"
+
+    def test_on_mode_still_accepts(self, client, admin, monkeypatch, wait_for_task):
+        """
+        on 模式行为逐字节不变：202 受理并按 task_id 出结果
+        """
+        from app.routers import latest_news as latest_news_router
+        from app.services import latest_news_service as svc
+
+        async def fake_sync(session_factory, trigger="manual"):
+            return TestManualSyncBackgroundTask._fake_run(trigger)
+
+        monkeypatch.setattr(latest_news_router, "ONLINE_DATA_ENABLED", True)
+        monkeypatch.setattr(svc, "sync_news", fake_sync)
+        response = client.post("/api/v1/latest-news/sync", headers=admin)
+        assert response.status_code == 202, response.text
+        task = wait_for_task(client, admin, response.json()["task_id"])
+        assert task["status"] == "done", task
+
+
+class TestLatestNewsAudit:
+    """
+    SE-01：管理员更新/发布/撤下要有审计（动作+主键+操作者），不记标题与正文
+    """
+
+    def test_update_publish_and_withdraw_are_audited(self, client, admin, caplog):
+        import logging
+
+        caplog.set_level(logging.INFO, logger="app.audit")
+        news_id = _insert_news("pending", f"审计消息{uuid.uuid4().hex[:8]}")
+        try:
+            published = client.put(
+                f"/api/v1/latest-news/{news_id}", json={"status": "published"}, headers=admin
+            )
+            assert published.status_code == 200, published.text
+            edited = client.put(
+                f"/api/v1/latest-news/{news_id}", json={"summary": "更新后的摘要"}, headers=admin
+            )
+            assert edited.status_code == 200, edited.text
+            withdrawn = client.put(
+                f"/api/v1/latest-news/{news_id}", json={"status": "withdrawn"}, headers=admin
+            )
+            assert withdrawn.status_code == 200, withdrawn.text
+        finally:
+            _delete_news([news_id])
+
+        messages = [record.getMessage() for record in caplog.records]
+        for action in ("latest_news_publish", "latest_news_update", "latest_news_withdraw"):
+            assert any(
+                f"action={action}" in message and f"target={news_id}" in message for message in messages
+            ), messages
+
+
+class TestHourlySyncLoop:
+    """BE-11：循环骨架收口到 `configurable_sync_loop` 后行为仍等价。
+
+    等价清单里属于本服务的两条：启用时以 `trigger="scheduled"` 执行 sync_news，
+    关闭时短轮询等待重新启用；运行记录仍由 sync_news 自己写
+    `latest_news_sync_runs`（record=False，壳不创建 sync_runs 行）。
+    """
+
+    async def test_enabled_round_triggers_scheduled_sync_and_disabled_round_skips(self, monkeypatch):
+        from app.database.session import async_session
+        from app.services import sync_admin_service as sas
+
+        monkeypatch.setattr(sas, "DISABLED_POLL_SECONDS", 0.01)
+        triggers = []
+
+        async def fake_sync_news(session_factory, trigger="manual"):
+            triggers.append(trigger)
+
+        monkeypatch.setattr(svc, "sync_news", fake_sync_news)
+
+        rounds = [
+            {"enabled": True, "interval_hours": 0.00001},
+            {"enabled": False, "interval_hours": 6.0},
+        ]
+
+        async def fake_get_loop_setting(session_factory, task):
+            assert task == "latest_news"
+            if not rounds:
+                # 用 CancelledError 结束循环，与进程关闭时一致
+                raise asyncio.CancelledError
+            return rounds.pop(0)
+
+        monkeypatch.setattr(sas, "get_loop_setting", fake_get_loop_setting)
+
+        with pytest.raises(asyncio.CancelledError):
+            await svc.hourly_sync_loop(async_session)
+
+        assert triggers == ["scheduled"]

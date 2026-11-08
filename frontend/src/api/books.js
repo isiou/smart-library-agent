@@ -7,7 +7,9 @@
 import client from './client'
 
 export async function searchBooks(params = {}) {
-  const { data } = await client.get('/books/search', { params })
+  // 主入口 `GET /books`（关键词与浏览同一端点）；`/books/search` 是兼容别名，
+  // docstring 已承诺新调用方走主入口，未来别名下线前这里必须迁走。
+  const { data } = await client.get('/books', { params })
   return data
 }
 

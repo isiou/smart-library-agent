@@ -72,13 +72,14 @@ async def _search_books_response(
     rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="books_read")
     keyword = (q or "").strip()
     if keyword:
+        offset, limit = page_window(page, size)
         books, total = await bss.search_page(
             session,
             keyword,
             author=author,
             category=category,
-            offset=(page - 1) * size,
-            limit=size,
+            offset=offset,
+            limit=limit,
         )
         return BookSearchResult(
             items=[_to_response(b) for b in books],
@@ -88,25 +89,37 @@ async def _search_books_response(
         )
 
     offset, limit = page_window(page, size)
-    query = select(Book).options(joinedload(Book.location))
+    # 无关键词的浏览（可带 author/category 过滤）拆成两条语句：
+    # 1) 先 COUNT 取总数；2) 再按同样条件取本页 id 后 _load_books。
+    # 不能用 `COUNT(*) OVER()`：窗口函数会让排序无法走 `ix_books_title`，
+    # 45 万行整行进临时排序，且应用每连接固定 `temp_store=MEMORY`
+    # （database/session.py），实测单请求峰值 RSS +119MB、并发 10 约 +1.19GB。
+    # 拆开后本页查询走索引扫描（<1ms）+ COUNT（~2ms），响应体不变。
+    # 不走 search_page —— author 是「作者包含」语义，而关键词检索会跨题名/出版社
+    # 等五个字段匹配，把作者筛选并进关键词会改变结果的含义。
     count_query = select(func.count(Book.id))
-
     if author:
-        query = query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
         count_query = count_query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
     if category:
-        query = query.where(Book.category == category)
         count_query = count_query.where(Book.category == category)
+    total = (await session.execute(count_query)).scalar() or 0
 
-    total_result = await session.execute(count_query)
-    total = total_result.scalar()
-
-    query = query.order_by(Book.title, Book.id).offset(offset).limit(limit)
-    result = await session.execute(query)
-    books = result.unique().scalars().all()
+    id_query = select(Book.id)
+    if author:
+        id_query = id_query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
+    if category:
+        id_query = id_query.where(Book.category == category)
+    ids = (
+        (await session.execute(id_query.order_by(Book.title, Book.id).offset(offset).limit(limit)))
+        .scalars()
+        .all()
+    )
+    books = await bss._load_books(session, list(ids))
 
     return BookSearchResult(
         items=[_to_response(b) for b in books],
+        # COUNT 无条件执行：offset 越界时本页没有行，前端仍要靠 total 算总页数，
+        # 把用户从 ?page=5000 静默拽回第 1 页属于可感知的行为回归。
         total=total,
         page=page,
         size=size,

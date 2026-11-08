@@ -108,12 +108,16 @@ def _preference_parts(preferences: str) -> list[str]:
     支持显式分隔符（、 ，）与作为连接词的「和」。「和」不能当裸分隔符：它是
     「调和分析」「和声学」这类主题词的组成部分，按单字切开就等于去检索用户没问过
     的东西。
+
+    拆词必须设上限：本地路径按词逐个对 45 万行馆藏做 LIKE 全表扫描，在线路径
+    每词发一次 OPAC 请求。上限对齐 `book_search_service._MAX_QUERY_TERMS` 的
+    语义（检索页同样取前 8 个词）。
     """
     normalized = preferences.replace("、", ",").replace("，", ",")
     parts: list[str] = []
     for chunk in normalized.split(","):
         parts.extend(_CONJUNCTION_RE.split(chunk) if "和" in chunk else [chunk])
-    return [p.strip() for p in parts if p.strip()]
+    return [p.strip() for p in parts if p.strip()][:8]
 
 
 def _keywords_from_preferences(preferences: str) -> list[str]:

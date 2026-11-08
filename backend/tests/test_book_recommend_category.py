@@ -35,3 +35,12 @@ def test_category_conditions_cover_legacy_and_prefix():
     """英文种子值与中图法前缀都要出现在条件里。"""
     conditions = book_recommend._category_conditions("文学")
     assert len(conditions) >= 2
+
+
+def test_preference_parts_are_capped_at_eight():
+    """拆词必须设上限：本地路径按词逐个做全表扫描，在线路径每词发一次请求。"""
+    preferences = "、".join(f"主题{i}" for i in range(20))
+    parts = book_recommend._preference_parts(preferences)
+    assert len(parts) == 8
+    assert parts[0] == "主题0"
+    assert parts[-1] == "主题7"

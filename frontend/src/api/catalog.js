@@ -12,7 +12,8 @@ export async function getCatalogConfig() {
 }
 
 export async function searchCatalog(params = {}) {
-  const { data } = await client.get('/catalog/search', { params })
+  // 主入口 `GET /catalog`；`/catalog/search` 是兼容别名，新调用方走主入口。
+  const { data } = await client.get('/catalog', { params })
   return data
 }
 

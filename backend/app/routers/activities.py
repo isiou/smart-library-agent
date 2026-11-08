@@ -32,10 +32,11 @@ from app.schemas.activity import (
     SyncRequest,
     WechatStatusOut,
 )
-from app.schemas.tasks import TaskAcceptedOut
+from app.schemas.tasks import TaskAcceptedOut, TaskConflictOut
 from app.services import activity_service as svc
 from app.services import task_service, wechat
 from app.utils import rate_limit
+from app.utils.audit import audit
 from app.utils.auth import get_current_user, is_admin, require_admin
 from app.utils.datetimes import as_local_aware
 
@@ -124,11 +125,13 @@ async def get_activity(
 @router.post("", response_model=ActivityOut, status_code=201)
 async def create_activity(
     body: ActivityCreate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
     """手动录入活动。手动录入默认直接发布（内容是人写的，不存在抽取错误）。"""
     activity = await svc.create_activity(session, body.model_dump(), user=current_user)
+    audit("activity_create", actor_id=current_user.id, target=activity.id, request=request)
     return _activity_out(activity, include_admin=True)
 
 
@@ -136,6 +139,7 @@ async def create_activity(
 async def update_activity(
     activity_id: int,
     body: ActivityUpdate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
@@ -153,12 +157,14 @@ async def update_activity(
     except ValueError as exc:
         # 时间顺序只有服务层看得见（要与库里已有的另一端比较），所以在这里转成 422。
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit("activity_update", actor_id=current_user.id, target=activity.id, request=request)
     return _activity_out(activity, include_admin=True)
 
 
 @router.delete("/{activity_id}", status_code=200)
 async def delete_activity(
     activity_id: int,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
@@ -166,6 +172,7 @@ async def delete_activity(
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")
     await svc.delete_activity(session, activity)
+    audit("activity_delete", actor_id=current_user.id, target=activity_id, request=request)
     return {"deleted": activity_id}
 
 
@@ -191,7 +198,12 @@ async def _run_activity_import_task(
         return result
 
 
-@router.post("/import-urls", response_model=TaskAcceptedOut, status_code=202)
+@router.post(
+    "/import-urls",
+    response_model=TaskAcceptedOut,
+    status_code=202,
+    responses={409: {"model": TaskConflictOut}},
+)
 async def import_urls(
     request: Request,
     body: ImportUrlsRequest,
@@ -203,7 +215,8 @@ async def import_urls(
     所以重复粘贴同一批不会产生重复活动。抽不到时间/地点的会在任务的
     `needs_review` 里列出。
 
-    一批最多 20 条链接，每条都要抓正文，改由后台任务执行并立即返回 202。
+    一批最多 50 条链接（与 `ImportUrlsRequest.urls` 的上限一致），每条都要抓正文，
+    改由后台任务执行并立即返回 202。
     """
     if not body.urls:
         raise HTTPException(status_code=422, detail="请至少提供一个链接")
@@ -251,6 +264,9 @@ async def sync_wechat(
         logger.exception("wechat sync failed")
         raise HTTPException(status_code=502, detail="公众号同步失败，请检查服务配置或稍后重试") from exc
     ids = [item["id"] for item in result["imported"]]
+    # SE-01：批量同步会改变面向学生的活动目录，成功路径记一条审计；
+    # 只记导入条数，不记公众号文章标题、链接或正文。
+    audit("activity_sync_wechat", actor_id=current_user.id, target=len(ids), request=request)
     if ids and body.refine:
         await svc.schedule_refinement(ids, provider=body.refine_provider)
     return ImportUrlsOut(**result)
@@ -267,7 +283,12 @@ async def _run_activity_refine_task(task_id: str, ids: list[int], limit: int, pr
     return await svc.refine_pending(async_session, limit=limit, provider=provider, progress=progress)
 
 
-@router.post("/refine-batch", response_model=TaskAcceptedOut, status_code=202)
+@router.post(
+    "/refine-batch",
+    response_model=TaskAcceptedOut,
+    status_code=202,
+    responses={409: {"model": TaskConflictOut}},
+)
 async def refine_batch(
     request: Request,
     body: RefineRequest,

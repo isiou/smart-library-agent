@@ -238,7 +238,7 @@ onMounted(() => {
       <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
     </div>
 
-    <div v-if="loading" class="loading-state">
+    <div v-if="loading" class="loading-state" role="status">
       <AppIcon name="loader" :size="18" />
       <span>加载中…</span>
     </div>
@@ -475,7 +475,7 @@ onMounted(() => {
   margin: 0 0 var(--space-1);
   font-size: var(--text-display-md);
   font-weight: var(--weight-regular);
-  line-height: 1.25;
+  line-height: var(--leading-tight);
 }
 
 .rebuild-btn {
@@ -498,7 +498,7 @@ onMounted(() => {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .banner svg {
@@ -702,7 +702,7 @@ onMounted(() => {
   background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 /* 借阅派生用主色标出：它是「重新生成」会替换的那一类 */
@@ -926,7 +926,7 @@ onMounted(() => {
   margin: 0 0 var(--space-4);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 /* 窄屏 */

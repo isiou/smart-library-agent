@@ -79,6 +79,9 @@ class SpecialCollectionSearchOut(BaseModel):
     items: list[SpecialCollectionOut]
     total: int
     page: int
+    # 与统一分页外壳（PageOut）对齐：前端据此换算 totalPages。此前缺这个键，
+    # 特藏检索是唯一一个"响应里有 page/total 却没有 size"的列表端点。
+    size: int = 20
 
 
 class SpecialCollectionImportRequest(BaseModel):

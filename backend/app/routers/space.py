@@ -139,7 +139,13 @@ async def space_refresh(
     _admin=Depends(require_admin),
 ):
     """显式重算。写入操作，因此不放在 GET 里。"""
-    drafts = await svc.analyze_space_usage(session, persist=True)
+    try:
+        drafts = await svc.analyze_space_usage(session, persist=True)
+    except Exception as exc:
+        # 与 `space_insights` 的 GET 分支同一口径：返回 503 + 同一句固定文案，
+        # 异常原文只进日志，不拼进 detail。
+        logger.exception("space analysis refresh failed")
+        raise HTTPException(status_code=503, detail="空间分析暂时不可用，请稍后重试。") from exc
     by_severity: dict[str, int] = {}
     for d in drafts:
         by_severity[d.severity] = by_severity.get(d.severity, 0) + 1

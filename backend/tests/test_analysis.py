@@ -394,12 +394,12 @@ class TestAnalysisApi:
         """
         生成会调用 LLM（3–10 秒且花钱），必须是显式 POST
         """
-        paths = {
-            (getattr(r, "path", ""), tuple(sorted(getattr(r, "methods", []) or [])))
-            for r in __import__("app.main", fromlist=["app"]).app.routes
-        }
-        assert ("/api/v1/analysis/space", ("POST",)) in paths
-        assert ("/api/v1/analysis/reader", ("POST",)) in paths
+        from app.main import app
+
+        paths = app.openapi()["paths"]
+        # 同一路径另有 GET（读取已生成的结果）；生成入口必须是 POST。
+        assert "post" in paths["/api/v1/analysis/space"]
+        assert "post" in paths["/api/v1/analysis/reader"]
 
 
 def test_build_analysis_records_resolved_provider(monkeypatch):

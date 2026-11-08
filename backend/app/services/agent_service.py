@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -15,9 +16,11 @@ from typing import Any
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 
-from app.config import MAX_HISTORY_CHARS
+from app.config import LLM_TOTAL_TIMEOUT_SECONDS, MAX_HISTORY_CHARS
 from app.prompts import CHAT_SYSTEM_PROMPT, TOOL_GUIDANCE
 from app.prompts.context_blocks import (
+    IMAGE_ATTACHMENT_HEADER,
+    IMAGE_ATTACHMENT_NOTE,
     READER_HISTORY_HEADER,
     READER_LINE_DEPARTMENT,
     READER_LINE_IDENTITY,
@@ -62,7 +65,8 @@ def _trim_history(messages: list[dict], limit: int = MAX_HISTORY_CHARS) -> list[
 
 
 # 需要携带读者画像的提问。普通检索类问题（查书、FAQ、规章）不注入，以保持提示精简、
-# 工具参数抽取稳定。
+# 工具参数抽取稳定。「推荐一下/推荐几本/推荐本」这类含「推荐」的问法已被首项子串
+# 命中，不要再加回列表。
 _PERSONALIZATION_KEYWORDS = (
     "推荐",
     "想看",
@@ -72,13 +76,10 @@ _PERSONALIZATION_KEYWORDS = (
     "帮我找",
     "适合我",
     "借什么",
-    "推荐一下",
-    "推荐几本",
     "最近看什么",
     "有什么推荐",
     "读什么",
     "找本书",
-    "推荐本",
     "哪本好",
     "按我的",
     "根据我的",
@@ -118,9 +119,11 @@ def _extract_text(chunk: Any) -> str:
 def _extract_reasoning(chunk: Any) -> str:
     """从流式分片里取出思考内容，与回答文本分开。
 
-    DeepSeek 的思考走 `additional_kwargs["reasoning_content"]`；开了 `output_version`
-    的客户端则可能把它放进 `content` 的 `reasoning` / `thinking` 内容块。两条都认，
-    否则换个 provider 或版本就静默不显示思考过程。
+    三种形态都要认：
+    - Chat Completions 的 `additional_kwargs["reasoning_content"]`；
+    - 统一内容块里的 `reasoning` / `thinking` 直接文本；
+    - Responses API 的 reasoning 块（文本在 `content` 的 `reasoning_text` 子块里）。
+    漏掉任一种都会表现为“深度思考开着但界面没有思考过程”。
     """
     kwargs = getattr(chunk, "additional_kwargs", None)
     if isinstance(kwargs, dict):
@@ -129,20 +132,57 @@ def _extract_reasoning(chunk: Any) -> str:
             return reasoning
 
     content = getattr(chunk, "content", None)
-    if isinstance(content, list):
-        parts = [
-            block.get("text") or ""
-            for block in content
-            if isinstance(block, dict) and block.get("type") in ("reasoning", "thinking")
-        ]
-        return "".join(parts)
-    return ""
+    if not isinstance(content, list):
+        return ""
+
+    parts: list[str] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type in ("reasoning", "thinking"):
+            direct = block.get("text")
+            if isinstance(direct, str):
+                parts.append(direct)
+            for nest_key in ("content", "summary"):
+                nested = block.get(nest_key)
+                if not isinstance(nested, list):
+                    continue
+                parts.extend(
+                    item.get("text") or ""
+                    for item in nested
+                    if isinstance(item, dict)
+                    and item.get("type") in ("reasoning_text", "summary_text", "text")
+                )
+        elif block_type in ("reasoning_text", "summary_text"):
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "".join(parts)
 
 
 # 流式回答的短门控：模型有时会在工具调用轮先写一句过程性正文，再给出
 # `tool_call_chunks`。在第一个正文分片后等一小段时间再放行，可以避免这段文字
 # 进入用户可见的答案；迟到的工具调用另有 token_reset 兜底。
 _STREAM_GATE_SECONDS = 0.15
+
+
+def _build_human_content(content: str, images: list[dict]) -> str | list[dict]:
+    """把图片拼成 Responses 兼容的原生内容块；没有图片时保持纯字符串。"""
+    if not images:
+        return content
+    blocks: list[dict] = [{"type": "text", "text": content}]
+    for item in images:
+        # 每张图前给出文件名，多图时模型才能把说明与具体图片对上。
+        blocks.append({"type": "text", "text": f"[图片附件：{item.get('name') or '图片'}]"})
+        encoded = base64.b64encode(item["data"]).decode("ascii")
+        blocks.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{item['mime']};base64,{encoded}"},
+            }
+        )
+    return blocks
 
 
 def _chunk_has_tool_calls(chunk: Any) -> bool:
@@ -205,9 +245,8 @@ class AgentService:
     async def _get_agent(cls, persona_key: str | None = None, thinking: bool = False):
         """返回（必要时编译）`persona_key` 与思考模式对应的智能体。
 
-        思考模式必须在编译期决定：`thinking` 是通过 `extra_body` 传给
-        `ChatDeepSeek` 的构造参数，运行期改不了。所以「深度思考」开关会命中另一张
-        编译好的图，缓存键必须带上它。
+        思考模式必须在编译期决定：`reasoning_effort` 是 ChatOpenAI 的构造参数，
+        运行期改不了。所以「深度思考」开关会命中另一张编译好的图，缓存键必须带上它。
         """
         key = (persona_key or DEFAULT_PERSONA).strip().lower() or DEFAULT_PERSONA
         if key not in PERSONAS:
@@ -257,7 +296,7 @@ class AgentService:
         use_reader_profile: bool = True,
         deep_think: bool = False,
         web_search: bool = False,
-        attachment: dict | None = None,
+        attachments: list[dict] | None = None,
     ) -> AsyncIterator[dict]:
         """执行智能体，流式产出 `{"type": ..., "data": {...}}` 事件。
 
@@ -275,7 +314,8 @@ class AgentService:
         `use_reader_profile` 控制推荐类提问是否注入已登录读者画像，与对话历史无关。
         `deep_think` 让本轮启用 provider 的思考模式，因而命中另一张编译好的图。
         `web_search` 让本轮允许联网搜索，注入一段授权提示。
-        `attachment` 是 `{"name": ..., "text": ...}`，本轮随问题一起注入的附件正文。
+        `attachments` 是本轮随问题上传的附件：文档带 `text`，图片带 `data` 与
+        `mime`，图片以 base64 内容块随消息发送。
         """
         if not messages:
             yield {"type": "done", "data": {}}
@@ -298,10 +338,17 @@ class AgentService:
         # 重点与毕业班确实不同，普通提问同样适用。
         context_parts: list[str] = []
 
-        # 附件正文放在最前面：它是用户这一轮真正想让你读的材料，
+        # 附件放在最前面：它是用户这一轮真正想让你读的材料，
         # 排在生命周期块与画像之前，避免长上下文把它挤到后面。
-        if attachment and attachment.get("text"):
-            context_parts.append(attachment_block(attachment.get("name"), attachment["text"]))
+        # 图片不抽文字，走 HumanMessage 的原生内容块，这里只说明它们随附。
+        attachment_list = attachments or []
+        images = [item for item in attachment_list if item.get("kind") == "image" and item.get("data")]
+        for item in attachment_list:
+            if item.get("text"):
+                context_parts.append(attachment_block(item.get("name"), item["text"]))
+        if images:
+            names = "、".join(item.get("name") or "图片" for item in images)
+            context_parts.append(f"{IMAGE_ATTACHMENT_HEADER.format(names=names)}\n{IMAGE_ATTACHMENT_NOTE}")
 
         # 联网搜索是逐轮授权：默认提示词不允许模型主动联网，
         # 打开开关时才注入这段授权，并明确要求标注来源。
@@ -328,7 +375,7 @@ class AgentService:
         if context_parts:
             content = "\n\n".join(context_parts) + f"\n\n{USER_QUESTION_MARKER}\n{content}"
 
-        lc_messages.append(HumanMessage(content=content))
+        lc_messages.append(HumanMessage(content=_build_human_content(content, images)))
 
         yield {"type": "metadata", "data": {"status": "processing"}}
 
@@ -385,7 +432,9 @@ class AgentService:
             return started is not None and time.monotonic() - started >= _STREAM_GATE_SECONDS
 
         try:
-            async with asyncio.timeout(120):
+            # 0 表示不额外限制；默认值与 `LLM_TOTAL_TIMEOUT_SECONDS` 同一份配置，
+            # 避免长思考/多工具轮在 120 秒被硬编码截断。
+            async with asyncio.timeout(LLM_TOTAL_TIMEOUT_SECONDS or None):
                 async for event in agent.astream_events(
                     {"messages": lc_messages},
                     config={"configurable": {"thread_id": session_id}},
@@ -563,8 +612,13 @@ class AgentService:
 
     @classmethod
     async def clear_session_state(cls, session_id: str) -> None:
-        """删除某会话持久化的对话状态。"""
-        await cls.initialize()
+        """删除某会话持久化的对话状态。
+
+        不在这里 `await cls.initialize()`：清理只需要 checkpointer 的连接
+        （`CheckpointService.delete_thread` → `get_saver()` 会按需建），拉起整张
+        Agent 图只会让「删会话 / 回合收尾」这条路径背上一次重量级构建，而且
+        初始化失败时清理会被整段跳过（历史残留 → 下一轮重复追加）。
+        """
         try:
             await CheckpointService.delete_thread(session_id)
         except Exception:

@@ -15,7 +15,7 @@ import { useThemeMode } from './useThemeMode'
 /** Naive 主题键 → style.css 令牌。只映射基础色：悬停/按压态由 Naive 自行派生。 */
 const TOKEN_MAP = {
   // Naive 用 primaryColor 同时承担实心按钮底色与小字强调，所以取「实心填充」那一档
-  // （白字压在上面够 4.5:1）。橙色是辅助行动色，不进 Naive 的主题键。
+  // （白字压在上面够 4.5:1）。CTA 与主色同为亮蓝，不需要给它单独建主题键。
   primaryColor: '--color-primary-strong',
   primaryColorSuppl: '--color-primary-strong',
   primaryColorHover: '--color-primary-strong-hover',

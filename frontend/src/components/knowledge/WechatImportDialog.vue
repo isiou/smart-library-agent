@@ -40,9 +40,21 @@ function handleImport() {
 
 <template>
   <ModalShell v-if="show" :show="true" title="导入公众号文章" max-width="560px" @close="emit('close')">
-    <div class="mode-tabs">
-      <button type="button" :class="{ active: mode === 'url' }" @click="mode = 'url'">链接导入</button>
-      <button type="button" :class="{ active: mode === 'content' }" @click="mode = 'content'">
+    <div class="mode-tabs" role="group" aria-label="导入方式">
+      <button
+        type="button"
+        :class="{ active: mode === 'url' }"
+        :aria-pressed="mode === 'url'"
+        @click="mode = 'url'"
+      >
+        链接导入
+      </button>
+      <button
+        type="button"
+        :class="{ active: mode === 'content' }"
+        :aria-pressed="mode === 'content'"
+        @click="mode = 'content'"
+      >
         手动粘贴
       </button>
     </div>
@@ -113,12 +125,16 @@ function handleImport() {
   color: var(--color-text-secondary);
   background: var(--color-inset);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  /* active 态改底色、文字色与字重，font-weight 在现代浏览器可插值，一并保留。 */
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    font-weight var(--transition-fast);
 }
 
 .mode-tabs button.active {
   background: var(--color-primary-strong);
-  color: #fff;
+  color: var(--color-on-primary);
   font-weight: var(--weight-medium);
 }
 </style>

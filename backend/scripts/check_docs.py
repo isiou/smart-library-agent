@@ -84,9 +84,20 @@ def measure() -> dict[str, int]:
             + collected[-2000:]
         )
 
+    # FastAPI 0.162 起 app.routes 保存的是惰性 _IncludedRouter，不再能逐个取 path；
+    # OpenAPI 是框架自己展开后的端点清单，也是对外契约的事实源。
+    openapi_paths = app.openapi()["paths"]
+    http_methods = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+
     return {
         "tools": len(ToolRegistry.get_all()),
-        "endpoints": len([r for r in app.routes if getattr(r, "path", "").startswith("/api/")]),
+        "endpoints": sum(
+            1
+            for path, operations in openapi_paths.items()
+            if path.startswith("/api/")
+            for method in operations
+            if method in http_methods
+        ),
         "tables": len(Base.metadata.tables),
         "routers": len([p for p in (BACKEND / "app/routers").glob("*.py") if p.name != "__init__.py"]),
         "services": len([p for p in (BACKEND / "app/services").glob("*.py") if p.name != "__init__.py"]),

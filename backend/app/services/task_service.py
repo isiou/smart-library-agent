@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
@@ -101,6 +102,9 @@ class TaskBusyError(RuntimeError):
 _tasks: dict[str, TaskRecord] = {}
 _active_by_key: dict[str, str] = {}
 _loaded = False
+# 快照写入串行化：`_run_task` 的写入在线程池里，与事件循环线程上的同步写入
+# 可能同时进行（见 `_persist` docstring）。
+_PERSIST_LOCK = threading.Lock()
 
 
 # 路径与快照
@@ -138,28 +142,35 @@ def _persist() -> None:
 
     直接覆盖会在写到一半时留下截断的 JSON，下一次启动读不出来，于是所有任务
     都“消失”而没有任何报错。写盘失败只记日志：任务本身仍在内存里跑完。
+
+    写盘含 fsync。异步路径（`_run_task`）经 `asyncio.to_thread` 下放本函数，
+    不让 fsync 占住事件循环；同步调用点（`start_task` / `update_progress` /
+    `_settle` / `mark_interrupted`）的调用方契约是同步的（路由与 done 回调都是
+    不 await 的直接调用），仍在调用线程执行。锁保证两类调用不会并发写同一份
+    快照 —— `os.replace` 并发替换同一目标在 Windows 上可能抛共享冲突。
     """
-    path = snapshot_path()
-    payload = {
-        "version": SNAPSHOT_VERSION,
-        "updated_at": now_local_iso(),
-        "tasks": [record.to_dict() for record in _tasks.values()],
-    }
-    tmp_path = ""
-    directory = os.path.dirname(path) or "."
-    try:
-        os.makedirs(directory, exist_ok=True)
-        handle, tmp_path = tempfile.mkstemp(prefix=".background_tasks.", suffix=".tmp", dir=directory)
-        with os.fdopen(handle, "w", encoding="utf-8") as fp:
-            json.dump(payload, fp, ensure_ascii=False)
-            fp.flush()
-            os.fsync(fp.fileno())
-        os.replace(tmp_path, path)
-    except (OSError, TypeError, ValueError):
-        logger.warning("后台任务快照写入失败：%s", path, exc_info=True)
-        if tmp_path:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_path)
+    with _PERSIST_LOCK:
+        path = snapshot_path()
+        payload = {
+            "version": SNAPSHOT_VERSION,
+            "updated_at": now_local_iso(),
+            "tasks": [record.to_dict() for record in _tasks.values()],
+        }
+        tmp_path = ""
+        directory = os.path.dirname(path) or "."
+        try:
+            os.makedirs(directory, exist_ok=True)
+            handle, tmp_path = tempfile.mkstemp(prefix=".background_tasks.", suffix=".tmp", dir=directory)
+            with os.fdopen(handle, "w", encoding="utf-8") as fp:
+                json.dump(payload, fp, ensure_ascii=False)
+                fp.flush()
+                os.fsync(fp.fileno())
+            os.replace(tmp_path, path)
+        except (OSError, TypeError, ValueError):
+            logger.warning("后台任务快照写入失败：%s", path, exc_info=True)
+            if tmp_path:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_path)
 
 
 def _load_from_disk() -> None:
@@ -268,7 +279,8 @@ def start_task(name: str, key: str, coro_factory: TaskFactory) -> TaskRecord:
 async def _run_task(record: TaskRecord, coro_factory: TaskFactory) -> None:
     record.status = RUNNING
     record.started_at = now_local_iso()
-    _persist()
+    # 快照写盘含 fsync，在协程里直接调用会阻塞事件循环，统一下放线程。
+    await asyncio.to_thread(_persist)
     try:
         result = await coro_factory(record.id)
     except asyncio.CancelledError:
@@ -285,7 +297,7 @@ async def _run_task(record: TaskRecord, coro_factory: TaskFactory) -> None:
             _mark(record, DONE, progress=100)
     finally:
         _release(record)
-        _persist()
+        await asyncio.to_thread(_persist)
 
 
 def _mark(record: TaskRecord, status: str, *, progress: int | None = None, error: str | None = None) -> None:

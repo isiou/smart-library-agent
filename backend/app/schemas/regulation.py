@@ -16,6 +16,8 @@ class RegulationResponse(BaseModel):
     effective_date: date | None = None
     source_url: str | None = None
     is_vectorized: bool = False
+    # 内容已保存但语义索引未建立时的可读提示；索引正常为 None。前端不消费该字段。
+    index_warning: str | None = None
     created_at: LocalDatetime
 
     model_config = {"from_attributes": True}

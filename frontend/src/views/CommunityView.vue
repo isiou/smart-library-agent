@@ -14,6 +14,7 @@ import { useAsyncGuard } from '../composables/useAsyncGuard'
 import { useBackgroundTask } from '../composables/useBackgroundTask'
 import { useAuthStore } from '../stores/auth'
 import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+import TaskStatus from '../components/common/TaskStatus.vue'
 import InterestGraphPanel from '../components/community/InterestGraphPanel.vue'
 import { interestTermLabel } from '../utils/displayLabels'
 
@@ -32,6 +33,7 @@ const graphLoading = ref(false)
 
 const { loading, error, run } = useAsyncGuard('操作失败')
 const recomputeTask = useBackgroundTask()
+const { elapsed: recomputeElapsed, statusLabel: recomputeStatusLabel } = recomputeTask
 
 async function loadMine() {
   const data = await run(
@@ -124,8 +126,26 @@ onMounted(async () => {
       </button>
     </header>
 
-    <div v-if="error" class="alert">{{ error }}</div>
-    <p v-if="loading" class="muted">正在计算匹配结果…</p>
+    <TaskStatus
+      :running="recomputeTask.running.value"
+      :status-label="recomputeStatusLabel"
+      :elapsed="recomputeElapsed"
+    />
+
+    <div v-if="error" class="alert" role="alert">
+      {{ error }}
+      <button
+        class="btn btn-secondary btn-sm"
+        type="button"
+        @click="
+          loadMine();
+          loadAll()
+        "
+      >
+        重试
+      </button>
+    </div>
+    <p v-if="loading" class="muted" role="status">正在计算匹配结果…</p>
 
     <section v-if="profileMissing && !me" class="panel">
       <h2>我的兴趣画像</h2>

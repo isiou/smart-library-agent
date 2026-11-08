@@ -13,6 +13,7 @@ import { extractErrorMessage } from '../../api/client'
 
 import * as api from '../../api/specialCollection'
 import AppIcon from '../common/AppIcon.vue'
+import AppSkeleton from '../common/AppSkeleton.vue'
 import BaseModal from '../common/BaseModal.vue'
 import { categoryLabel } from '../../utils/displayLabels'
 import { formatDate } from '../../utils/format'
@@ -207,12 +208,10 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
       </header>
     </template>
 
+    <!-- 骨架走共享 AppSkeleton 的 dh 变体：本组件的 pulse 副本已删除（UX-03），
+         抽屉 Teleport 到 body 后令牌映射来自 .dh-modal。 -->
     <div v-if="loading" class="drawer-body">
-      <div class="sk sk-badge"></div>
-      <div class="sk sk-title"></div>
-      <div class="sk sk-line"></div>
-      <div class="sk sk-line"></div>
-      <div class="sk sk-line short"></div>
+      <AppSkeleton theme="dh" variant="card" :rows="4" label="正在载入档案" />
     </div>
 
     <p v-else-if="error" class="error">{{ error }}</p>
@@ -695,37 +694,6 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 }
 .nav-item:hover {
   border-color: var(--dh-accent);
-}
-.sk {
-  display: block;
-  border-radius: 2px;
-  background: var(--dh-surface-2);
-  animation: sk-pulse 1.2s ease-in-out infinite alternate;
-}
-.sk-badge {
-  width: 58px;
-  height: 18px;
-}
-.sk-title {
-  width: 72%;
-  height: 22px;
-  margin: 14px 0 12px;
-}
-.sk-line {
-  width: 100%;
-  height: 12px;
-  margin-bottom: 9px;
-}
-.sk-line.short {
-  width: 62%;
-}
-@keyframes sk-pulse {
-  from {
-    opacity: 0.55;
-  }
-  to {
-    opacity: 1;
-  }
 }
 .error {
   color: var(--color-error-text);

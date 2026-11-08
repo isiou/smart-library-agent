@@ -49,6 +49,9 @@ os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_TEST_DATA_DIR, "chroma_db")
 os.environ["CHECKPOINT_DB_PATH"] = os.path.join(_TEST_DATA_DIR, "checkpoints.db")
 os.environ["UPLOAD_DIR"] = os.path.join(_TEST_DATA_DIR, "uploads")
 os.makedirs(os.environ["UPLOAD_DIR"], exist_ok=True)
+# 对话附件原件同样必须隔离；默认值会写进 backend/data/attachments，测试因此污染开发目录。
+os.environ["ATTACHMENT_STORAGE_DIR"] = os.path.join(_TEST_DATA_DIR, "attachments")
+os.makedirs(os.environ["ATTACHMENT_STORAGE_DIR"], exist_ok=True)
 
 # 给 SQLite（以及 ChromaDB）一个真的能建文件的临时目录。见 `_TEST_DATA_DIR` 的说明
 os.environ["TEMP"] = _TEST_DATA_DIR

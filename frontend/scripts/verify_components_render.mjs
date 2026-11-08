@@ -21,6 +21,8 @@ if (typeof globalThis.localStorage === 'undefined') {
 }
 
 const STUB = path.resolve('scripts/stubs/specialCollectionApi.mjs')
+const ADMIN_STUB = path.resolve('scripts/stubs/adminApi.mjs')
+const CHAT_STUB = path.resolve('scripts/stubs/chatApi.mjs')
 
 const server = await createServer({
   server: { middlewareMode: true },
@@ -31,6 +33,11 @@ const server = await createServer({
       // 把真实的 API 模块换成打桩实现，这样页面能拿到有数据的分支，真实请求在 Node 里必然失败并走进空状态分支而掩盖要测的 bug
       // 必须匹配整个说明符，只匹配尾部时 Vite 会保留相对前缀并解析出 `../../api/D:/...` 这种畸形路径
       { find: /^.*\/api\/specialCollection$/, replacement: STUB },
+      // 管理仪表盘同理：stub 导出面与 `src/api/admin.js` 一致，数据在 onMounted 里加载而 SSR 不执行
+      { find: /^.*\/api\/admin$/, replacement: ADMIN_STUB },
+      // 对话页同理：ChatView 经 stores/chat 依赖 `src/api/chat.js`，stub 导出面与之一致；
+      // SSR 不执行 onMounted，渲染期间一次请求都不会发起
+      { find: /^.*\/api\/chat$/, replacement: CHAT_STUB },
     ],
   },
 })
@@ -576,6 +583,47 @@ await render(
   {},
   ['space-view', 'ai-panel'],
   await setupRole('admin'),
+)
+
+// 管理仪表盘：默认渲染概览 tab，数据在 onMounted 里加载而 SSR 不执行它，所以只验证
+// 页面骨架与五个页签都能渲染且无未定义绑定抛错（1857 行的巨型 SFC 最怕这种运行时才炸）
+// 依赖 api/admin 的打桩（scripts/stubs/adminApi.mjs）把 axios 客户端挡在模块图外；
+// 不依赖 router 与 Pinia store，无需额外 setup
+await render('管理仪表盘（模板可渲染）', '/src/views/AdminDashboard.vue', {}, [
+  'admin-page',
+  '管理仪表盘',
+  'tab-bar',
+  '概览',
+  '图书管理',
+  '用户管理',
+  '借阅管理',
+  '索引管理',
+])
+
+// 对话页：1172 行 SFC + 会话侧栏 + 输入区 + 人格条 + 两个确认框，store 依赖最重。
+// 数据全部在 onMounted 里加载而 SSR 不执行它，所以渲染的是「游客、空会话列表」
+// 分支：页头标题、侧栏分组骨架与输入区必须能渲染且无未定义绑定抛错。
+// api/chat 走 scripts/stubs/chatApi.mjs 打桩（导出面与真实模块一致），
+// router-link 需要 /memory 路由记录，装一个内存路由。
+await render(
+  '对话页（模板可渲染）',
+  '/src/views/ChatView.vue',
+  {},
+  ['chat-page', 'chat-main', 'session-title', '智能问答', '馆员', '输入问题或检索需求'],
+  async (app) => {
+    installPinia(app)
+    const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/chat', name: 'chat', component: { template: '<div/>' } },
+        { path: '/memory', name: 'memory', component: { template: '<div/>' } },
+      ],
+    })
+    router.push('/chat')
+    await router.isReady()
+    app.use(router)
+  },
 )
 
 if (failed) {

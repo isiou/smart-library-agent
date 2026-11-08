@@ -46,7 +46,6 @@ export function useSpecialGraph({ run, error, notice, askConfirm, syncGraphScope
   const entitySuggestions = ref([])
   let suggestionTimer = null
   let suggestionSeq = 0
-  let graphSeq = 0
   const rebuildTask = useBackgroundTask()
   const reindexTask = useBackgroundTask()
 
@@ -63,15 +62,15 @@ export function useSpecialGraph({ run, error, notice, askConfirm, syncGraphScope
   })
 
   async function loadGraph() {
-    const ticket = ++graphSeq
     graphLoading.value = true
     const params = { limit: edgeLimit.value }
     if (graphTypeFilter.value) params.collection_type = graphTypeFilter.value
     if (predicateFilter.value) params.predicate = predicateFilter.value
     if (keywordFilter.value.trim()) params.keyword = keywordFilter.value.trim()
     else if (subjectFilter.value.trim()) params.subject = subjectFilter.value.trim()
+    // 防过期由 useAsyncGuard 的 latest 语义承担：被更新的调用取代的请求
+    // 在完成时返回 undefined，`if (data)` 就是过期判断，不再自建第二道序号。
     const data = await run(() => api.getGraph(params), { latest: true, latestKey: 'graph' })
-    if (ticket !== graphSeq) return data
     if (data) {
       graph.value = data
       graphFocus.value = data.focus || null
@@ -277,5 +276,9 @@ export function useSpecialGraph({ run, error, notice, askConfirm, syncGraphScope
     doRebuildAll,
     rebuildRunning: rebuildTask.running,
     reindexRunning: reindexTask.running,
+    // TaskStatus 展示用：复用 useBackgroundTask 已轮询到的耗时与状态标签，
+    // 不在视图里另起一份计时。
+    reindexElapsed: reindexTask.elapsed,
+    reindexStatusLabel: reindexTask.statusLabel,
   }
 }

@@ -13,26 +13,26 @@
     "preview": "vite preview",
     "format": "prettier --write \"src/**/*.{js,vue,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{js,vue,css,json}\"",
-    "verify": "node scripts/verify_template_bindings.mjs && node scripts/verify_admin_entry_placement.mjs && node scripts/verify_components_render.mjs && node scripts/verify_graph_styles.mjs && node scripts/verify_graph_model.mjs && node scripts/verify_graph_render.mjs && node scripts/verify_book_search_query.mjs && node scripts/verify_sse.mjs && node scripts/verify_async_guard.mjs && node scripts/verify_borrowing_status.mjs && node scripts/verify_ui_contracts.mjs && node scripts/verify_layout_geometry.mjs"
+    "verify": "node scripts/verify_template_bindings.mjs && node scripts/verify_admin_entry_placement.mjs && node scripts/verify_components_render.mjs && node scripts/verify_graph_styles.mjs && node scripts/verify_graph_model.mjs && node scripts/verify_graph_render.mjs && node scripts/verify_book_search_query.mjs && node scripts/verify_sse.mjs && node scripts/verify_async_guard.mjs && node scripts/verify_borrowing_status.mjs && node scripts/verify_ui_contracts.mjs && node scripts/verify_layout_geometry.mjs && node scripts/verify_contrast.mjs"
   },
   "dependencies": {
     "@antv/g6": "^5.1.1",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
-    "axios": "^1.16.0",
+    "axios": "^1.21.0",
     "echarts": "^6.1.0",
-    "highlight.js": "^11.11.1",
+    "highlight.js": "^11.12.0",
     "markdown-it": "^14.1.1",
     "naive-ui": "^2.45.3",
     "pinia": "^3.0.4",
     "three": "^0.187.0",
-    "vue": "^3.5.32",
+    "vue": "^3.5.45",
     "vue-router": "^4.6.4"
   },
   "devDependencies": {
     "@antv/layout": "^2.0.0",
-    "@vitejs/plugin-vue": "^6.0.6",
-    "prettier": "^3.8.3",
-    "vite": "^8.0.10"
+    "@vitejs/plugin-vue": "^6.0.10",
+    "prettier": "^3.9.10",
+    "vite": "^8.3.6"
   }
 }

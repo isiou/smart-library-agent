@@ -78,7 +78,7 @@ const rendered = computed(() => {
 }
 
 /* 代码块走"白卡片 + 发丝线 + 等宽字"：规范里所有代码面都用同一套表面，
-   不用深色块 —— 深色块会在暖纸底上砸出一个洞，也和全站的分层方式冲突。 */
+   不用深色块 —— 深色块会在 slate 灰底上砸出一个洞，也和全站白卡片分层冲突。 */
 .markdown-body pre {
   margin: 0.75em 0;
   border: 1px solid var(--color-border);
@@ -98,7 +98,8 @@ const rendered = computed(() => {
 }
 
 /* highlight.js 的语义类。库里没有引入官方主题（它们都是蓝紫冷色），
-   这里用本项目的暖色令牌重新上色：赭红=关键字、墨绿=字符串、暖金=数字。 */
+   这里用本项目的语义色令牌重新上色：`--color-accent`=关键字、
+   `--color-success`=字符串、`--color-warning`=数字。 */
 .markdown-body .hljs-comment,
 .markdown-body .hljs-quote {
   color: var(--color-text-muted);

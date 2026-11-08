@@ -75,6 +75,18 @@ class TestGraphFilters:
         for edge in combined["edges"]:
             assert edge["label"] == "发表"
 
+    async def test_unfiltered_total_matches_stats_triples(self, graph_corpus):
+        """无筛选的 total 走 graph_stats 同口径快路径，截断判定必须一致。"""
+        async with async_session() as session:
+            stats = await scs.graph_stats(session)
+            small = await scs.load_graph(session, limit=5)
+            full = await scs.load_graph(session, limit=stats["triples"] + 1)
+        # fixture（加上演示数据）的活跃非自环三元组必然多于 5 条
+        assert small["triple_count"] == 5
+        assert small["truncated"] is True
+        assert full["triple_count"] == stats["triples"]
+        assert full["truncated"] is False
+
     async def test_nonexistent_predicate_returns_empty_not_error(self):
         async with async_session() as session:
             result = await scs.load_graph(session, predicate="这个关系不存在", limit=10)
@@ -307,7 +319,7 @@ class TestReindexEndpoint:
     def test_endpoint_is_registered(self, client):
         from app.main import app
 
-        paths = {getattr(route, "path", "") for route in app.routes}
+        paths = set(app.openapi()["paths"])
         assert "/api/v1/special-collections/reindex" in paths
 
     def test_guest_is_rejected(self, client):

@@ -1,8 +1,10 @@
 """基于 ChromaDB 的检索增强（RAG）。
 
 嵌入由 Ollama 的 `bge-m3` 提供，重排由本地 CrossEncoder 提供。ChromaDB 客户端是
-同步的，调用方必须经 `app.utils.executors.run_rag` 的专用线程池调用，否则会占住
-默认执行器并拖慢登录与上传。
+同步的：多集合检索入口 `retrieve_multi` 是 async，内部把嵌入与 Chroma 查询经
+`app.utils.executors.run_rag` 下放专用线程池、把重排经 `run_rerank` 下放独立的
+单线程重排池；其余同步入口（`query_collection`、索引写入）的调用方必须经
+`run_rag` 调用，否则会占住默认执行器并拖慢登录与上传。
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from app.config import (
 from app.database.chroma import get_or_create_collection
 from app.services.embedding_service import EmbeddingService
 from app.services.reranker_service import RerankerService, degrade_by_original_order
+from app.utils.executors import run_rag, run_rerank
 
 
 logger = logging.getLogger(__name__)
@@ -129,7 +132,7 @@ class RAGService:
         ]
 
     @staticmethod
-    def retrieve_multi(
+    async def retrieve_multi(
         query: str,
         collection_names: list[str],
         top_k: int | None = None,
@@ -138,18 +141,23 @@ class RAGService:
 
         多集合检索必须共用一次嵌入、联合重排：逐集合各嵌一次会让每个政策类提问
         付两遍嵌入 + 两遍重排的代价，`scope="all"` 就是为此存在的。
+
+        参数与返回结构保持不变；只是内部改为分池执行：嵌入与 Chroma 查询经
+        `run_rag`，重排经 `run_rerank`（独立单线程池）。重排是纯 CPU 密集
+        （本地 CrossEncoder，8 候选约 1.4s），与多为等待 Ollama 网络的 Chroma
+        查询共用 RAG 池时，并发对话会互相排队 —— 拆开后互不挤占。
         """
         if top_k is None:
             top_k = RAG_TOP_K
 
         # 先算嵌入，再复用给每个 collection。
-        query_embedding = RAGService._embed_query(query)
+        query_embedding = await run_rag(RAGService._embed_query, query)
 
         per_collection: list[list[tuple[str, dict]]] = []
         failed: list[str] = []
         for name in collection_names:
             try:
-                docs, metas = RAGService._query_one(name, query_embedding, top_k)
+                docs, metas = await run_rag(RAGService._query_one, name, query_embedding, top_k)
             except Exception as e:
                 logger.warning("Vector search failed for collection %s: %s", name, e)
                 failed.append(name)
@@ -181,10 +189,14 @@ class RAGService:
         metadatas = [meta for _, meta in candidates]
 
         # 交叉编码器在 CPU 上约 180ms/候选（8 条约 1.4s），因此候选数由
-        # RAG_RERANK_MAX_CANDIDATES 限住，也可以整个关掉。
+        # RAG_RERANK_MAX_CANDIDATES 限住，也可以整个关掉。重排经 run_rerank
+        # 落在独立的单线程重排池上，RAG 池线程在它计算期间保持空闲给 Chroma 查询。
         if RAG_RERANK_ENABLED:
-            reranked = RerankerService.rerank_with_indices(query, documents, RAG_RERANK_TOP_K)
+            reranked = await run_rerank(
+                RerankerService.rerank_with_indices, query, documents, RAG_RERANK_TOP_K
+            )
         else:
+            # 降级只是列表切片，留在事件循环上做，不值得再付一次线程切换。
             reranked = degrade_by_original_order(documents, RAG_RERANK_TOP_K)
 
         context_parts: list[str] = []

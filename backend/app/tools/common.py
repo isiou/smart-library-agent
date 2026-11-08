@@ -10,6 +10,7 @@ from sqlalchemy import or_
 
 from app.config import BOOK_DATA_SOURCE
 from app.utils.context import get_cards_collector
+from app.utils.sql import like_pattern
 
 
 # 借阅状态 -> 中文标签，与 models.Book 的 CheckConstraint 取值一致。
@@ -72,13 +73,6 @@ def format_location(location, call_no: str | None = None) -> str:
     if not parts:
         return f"按索书号 {call_no} 排架" if call_no else "未知"
     return " ".join(parts)
-
-
-def like_pattern(value: str) -> str:
-    """构造已转义的 `%value%` LIKE 模式。"""
-    from app.utils.sql import escape_like
-
-    return f"%{escape_like(value)}%"
 
 
 def keyword_conditions(columns, query: str) -> list:

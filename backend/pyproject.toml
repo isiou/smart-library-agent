@@ -6,6 +6,9 @@ requires-python = ">=3.12"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# pytest-asyncio 1.x 要求显式声明异步 fixture 的 loop scope；保持此前的
+# function 作用域，避免升级后静默改变 fixture 的事件循环复用方式。
+asyncio_default_fixture_loop_scope = "function"
 # Keep pytest from picking up the vendored/third-party trees.
 norecursedirs = [".venv", "data", "uploads", "log", "__pycache__"]
 

@@ -6,14 +6,16 @@
  * 翻译成 `NConfigProvider` 的主题覆盖，管理端面板里按需使用的 Naive 组件
  * （如 `NDataTable`）与页面其余部分共用同一套颜色与圆角。
  * 刻意不挂 `NGlobalStyle` —— body 底色与字号仍由 style.css 负责，
- * 两处都管必然漂移。Message / Dialog Provider 先行挂好，供后续
- * `useMessage()` / `useDialog()` 直接使用。
+ * 两处都管必然漂移。全局轻提示走自写的 `useNotice` + NoticeHost；
+ * `NMessageProvider` / `NDialogProvider` 已移除 —— 全仓没有 useMessage /
+ * useDialog 的消费者，挂载只会留下两条死 Provider。
  */
-import { NConfigProvider, NDialogProvider, NMessageProvider, dateZhCN, zhCN } from 'naive-ui'
+import { NConfigProvider, dateZhCN, zhCN } from 'naive-ui'
 import { onMounted } from 'vue'
 import { useNaiveTheme } from './composables/useNaiveTheme'
 import { startThemeSync } from './composables/useThemeMode'
 import AppLayout from './components/layout/AppLayout.vue'
+import NoticeHost from './components/common/NoticeHost.vue'
 import { fatalError } from './utils/appError'
 
 const { theme, overrides } = useNaiveTheme()
@@ -37,11 +39,10 @@ function reload() {
         <a class="btn btn-secondary" href="/">回到首页</a>
       </div>
     </div>
-    <n-message-provider v-else>
-      <n-dialog-provider>
-        <AppLayout />
-      </n-dialog-provider>
-    </n-message-provider>
+    <template v-else>
+      <AppLayout />
+      <NoticeHost />
+    </template>
   </n-config-provider>
 </template>
 

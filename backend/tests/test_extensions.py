@@ -442,6 +442,35 @@ class TestPromotionPrompts:
         assert "索书号：I247.5/1" in block
         assert "借阅次数：7" in block
 
+    async def test_book_context_finds_title_via_search_page(self):
+        """题名 ≥3 字走 search_page（FTS/扫描）路径，命中结果必须是题名包含检索词的书。"""
+        from app.database.models import Book
+        from app.database.session import async_session
+        from app.services.promotion_service import _book_context
+
+        async with async_session() as session:
+            book = Book(title="推广上下文测试书名", author="测试作者", status="available")
+            session.add(book)
+            await session.commit()
+            book_id = book.id
+        try:
+            async with async_session() as session:
+                facts, _borrows = await _book_context(session, "推广上下文测试书名")
+            assert facts["found"] is True
+            assert facts["title"] == "推广上下文测试书名"
+        finally:
+            async with async_session() as session:
+                await session.delete(await session.get(Book, book_id))
+                await session.commit()
+
+    async def test_book_context_reports_missing_title(self):
+        from app.database.session import async_session
+        from app.services.promotion_service import _book_context
+
+        async with async_session() as session:
+            facts, _borrows = await _book_context(session, "绝不存在的书名xyz")
+        assert facts == {"title": "绝不存在的书名xyz", "found": False}
+
 
 class TestPromotionToolResponse:
     def test_returns_generated_content_to_the_model(self):

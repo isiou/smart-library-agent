@@ -94,8 +94,7 @@ async def _warm_runtime() -> None:
     try:
 
         def _import_chat_runtime() -> None:
-            # 这两个 import 在首次对话时本来会阻塞事件循环约 1.5 秒，放到线程里预热。
-            import langchain_deepseek  # noqa: F401
+            # 这些 import 在首次对话时本来会阻塞事件循环约 1.5 秒，放到线程里预热。
             from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver  # noqa: F401
 
             from app.services.llm_factory import LLMService
@@ -113,8 +112,19 @@ async def _warm_runtime() -> None:
 def track_background_task(coro) -> asyncio.Task:
     """登记一个后台协程，进程关闭时会被取消；返回任务便于调用方挂完成回调。"""
     task = asyncio.create_task(coro)
+
+    def _log_task_result(done: asyncio.Task) -> None:
+        _background_tasks.discard(done)
+        # 各协程内部通常已自捕异常；这里是兜底，防止新增协程忘了 try
+        # 时异常只在 GC 时打一句 "Task exception was never retrieved"。
+        if done.cancelled():
+            return
+        exc = done.exception()
+        if exc is not None:
+            logger.error("background task failed: %r", exc, exc_info=exc)
+
     _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+    task.add_done_callback(_log_task_result)
     return task
 
 
@@ -157,7 +167,7 @@ async def lifespan(app: FastAPI):
     # 在后台启动重排模型的下载/加载。就绪之前重排降级为按分数排序，
     # 而且它永远不阻塞请求。
     RerankerService.warm_up_async()
-    # 嵌入模型与对话运行时的 import 会拉起 torch / langchain_deepseek。
+    # 嵌入模型与对话运行时的 import 会拉起 torch / LangChain。
     # 放到后台线程里预热，避免首条检索或首条对话承担冷导入；不阻塞启动。
     track_background_task(_warm_runtime())
 

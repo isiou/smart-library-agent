@@ -9,9 +9,12 @@
  */
 import { clearSession, getToken } from '../utils/session'
 
-export async function handleUnauthorized(requestToken) {
+export async function handleUnauthorized(requestToken, { reason } = {}) {
   // 旧请求的 401 不能清掉换号后刚刚建立的新会话。
   if (requestToken && getToken() && requestToken !== getToken()) return
+  // 区分两种 401 的文案：本地本来就没有 token（如游客点开了需要登录的引用），
+  // 说「过期」是语义错误；只有"曾经登录、凭据失效"才叫过期。
+  const hadToken = Boolean(getToken())
   clearSession()
 
   try {
@@ -35,7 +38,11 @@ export async function handleUnauthorized(requestToken) {
     const { default: router } = await import('../router')
     // `?login=1` 才是真正拉起登录框的入口；裸 `/login` 只是跳回 /chat，用户看不到任何东西。
     const current = router.currentRoute.value
-    const query = { login: '1' }
+    // reason 由调用方显式指定优先（如改密后的主动登出）；否则按"是否持有过
+    // token"区分：无 token → required（该功能需要登录），有 token → expired。
+    // 只描述账号状态，不泄露后端权限细节。
+    const finalReason = reason || (hadToken ? 'expired' : 'required')
+    const query = { login: '1', reason: finalReason }
     if (current.path !== '/chat') query.redirect = current.fullPath
     if (current.path !== '/chat') {
       await router.push({ path: '/chat', query })

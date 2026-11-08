@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.routers.chat import _tool_step_summary
+from app.routers.chat import _tool_result_status, _tool_step_summary
 
 
 @pytest.mark.parametrize(
@@ -36,6 +36,12 @@ from app.routers.chat import _tool_step_summary
         ("在线目录拒绝了本次请求", "在线目录拒绝请求"),
         ("在线目录返回了无法识别的响应", "在线目录响应异常"),
         ("在线目录检索失败：检索词过长", "在线目录检索失败"),
+        # catalog_service 空/坏响应的四条逐字文案（search/get_holdings/get_detail），
+        # 此前不在失败正则里，被过程时间线记成“已完成”
+        ("在线目录没有返回检索数据", "在线目录暂不可用"),
+        ("在线目录没有返回馆藏数据", "在线目录暂不可用"),
+        ("在线目录没有返回书目数据", "在线目录暂不可用"),
+        ("在线目录返回了无法解析的检索结果", "在线目录响应异常"),
     ],
 )
 def test_negative_shapes(content: str, expected: str):
@@ -68,6 +74,22 @@ def test_catalog_hit_is_not_a_failure():
     """
     content = "在线目录命中 13 条，显示前 2 条：\n- 《数据库系统概论》\n- 《分布式数据库系统概论》"
     assert _tool_step_summary(content) == "找到 2 条结果"
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        # 每个“在线目录 …”摘要都必须被 `_tool_result_status` 记为 failed，
+        # 否则过程时间线会显示“已完成”
+        "在线目录暂不可用",
+        "在线目录响应超时",
+        "在线目录拒绝请求",
+        "在线目录响应异常",
+        "在线目录检索失败",
+    ],
+)
+def test_catalog_summaries_map_to_failed_status(summary: str):
+    assert _tool_result_status(summary) == "failed"
 
 
 def test_result_count_from_leading_dashes():

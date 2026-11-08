@@ -9,14 +9,10 @@ import { useAsyncGuard } from '../useAsyncGuard'
 import { useBackgroundTask } from '../useBackgroundTask'
 import { scrollBehavior } from '../../utils/motion'
 import { TYPE_COLORS as GRAPH_TYPE_COLORS, colorOf as graphColorOf } from '../../utils/graphModel'
+import { COLLECTION_TYPE_COLORS } from '../../utils/chartTheme'
 
 // 类型 -> 颜色。类别色与图谱节点色分开：前者用于资源卡片，后者与 GraphCanvas 共用同一份。
-const COLLECTION_TYPE_COLORS = {
-  minnan: '#c0392b',
-  hongshu: '#2e7d32',
-  language: '#1565c0',
-  other: '#6b7280',
-}
+// 两份色值都登记在 chartTheme.js，这里只做合并。
 const TYPE_COLORS = { ...COLLECTION_TYPE_COLORS, ...GRAPH_TYPE_COLORS }
 
 function colorOf(kind) {

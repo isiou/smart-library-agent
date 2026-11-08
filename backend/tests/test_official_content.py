@@ -273,3 +273,49 @@ async def test_new_regulation_commits_before_embedding(monkeypatch):
         async with async_session() as session:
             await session.execute(delete(Regulation).where(Regulation.source_url == url))
             await session.commit()
+
+
+class TestSyncLoopMonths:
+    """BE-11：循环壳把本轮读到的 setting 传给回调，months 语义与收口前一致。"""
+
+    async def test_months_comes_from_setting_with_default_fallback(self, monkeypatch):
+        import asyncio
+
+        import pytest
+
+        from app.database.session import async_session
+        from app.services import official_content_service as ocs
+        from app.services import sync_admin_service as sas
+
+        monkeypatch.setattr(sas, "DISABLED_POLL_SECONDS", 0.01)
+        seen = []
+
+        async def fake_sync_all(session, *, months=ocs.OFFICIAL_CONTENT_MONTHS):
+            seen.append(months)
+            return {
+                "guides": {"created": 0, "updated": 0, "skipped": 0, "failed": 0},
+                "regulations": {"created": 0, "updated": 0, "skipped": 0, "failed": 0},
+                "reading": {"created": 0, "updated": 0, "skipped": 0, "failed": 0},
+            }
+
+        monkeypatch.setattr(ocs, "sync_all", fake_sync_all)
+
+        rounds = [
+            {"enabled": True, "interval_hours": 0.00001, "months": 7},
+            # 配置里没有有效 months 时回退环境默认值
+            {"enabled": True, "interval_hours": 0.00001, "months": None},
+        ]
+
+        async def fake_get_loop_setting(session_factory, task):
+            assert task == "official_content"
+            if not rounds:
+                # 用 CancelledError 结束循环，与进程关闭时一致
+                raise asyncio.CancelledError
+            return rounds.pop(0)
+
+        monkeypatch.setattr(sas, "get_loop_setting", fake_get_loop_setting)
+
+        with pytest.raises(asyncio.CancelledError):
+            await ocs.sync_loop(async_session)
+
+        assert seen == [7, ocs.OFFICIAL_CONTENT_MONTHS]

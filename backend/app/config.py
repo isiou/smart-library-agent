@@ -65,6 +65,8 @@ _PROJECT_DIR = os.path.dirname(_APP_DIR)  # backend/ 目录
 _DATA_DIR = os.path.join(_PROJECT_DIR, "data")
 
 SQLITE_DB_PATH = os.path.join(_DATA_DIR, "library.db")
+# 上传原文件的本地副本目录。后续接 OSS 时只替换存储实现，元数据仍落数据库。
+ATTACHMENT_STORAGE_DIR = os.getenv("ATTACHMENT_STORAGE_DIR", os.path.join(_DATA_DIR, "attachments"))
 # 可覆盖，便于测试与 CI 指向临时目录。
 # 回归绊线：向量库必须有独立开关。没有它时 `pytest` 会直接读写生产的
 # `data/chroma_db`（一个 `POST /special-collections/reindex` 用例真的往线上
@@ -169,17 +171,30 @@ DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
 
-# 思考模式。DeepSeek 默认开启（effort=high），但带 `tools` 的请求要求每一轮都
-# 回传 `reasoning_content`，否则返回 HTTP 400。本 Agent 每轮都发 tools，所以
-# 默认关闭思考：既避开这一类失败，也缩短首 token 时间、降低成本。注意思考
-# 开启时 `temperature` 会被忽略。
-# 设 DEEPSEEK_THINKING=enabled 可重新打开。
-DEEPSEEK_THINKING = _env_str("DEEPSEEK_THINKING", "disabled", allowed=("enabled", "disabled"))
+# 深度思考开关是否开放。它只决定“前端是否显示开关、后端是否接受 deep_think”；
+# 每条消息默认仍然不思考，用户在对话页手动开启。disabled 时前端隐藏并强制关闭。
+# 开启后的推理强度由 DEEPSEEK_REASONING_EFFORT 决定。
+DEEPSEEK_THINKING = _env_str("DEEPSEEK_THINKING", "enabled", allowed=("enabled", "disabled"))
+DEEPSEEK_REASONING_EFFORT = _env_str("DEEPSEEK_REASONING_EFFORT", "high", allowed=("low", "high", "max"))
 
 DEEPSEEK_MAX_INPUT_CHARS = _env_num("DEEPSEEK_MAX_INPUT_CHARS", int, "100000", minimum=1000)
 OLLAMA_MAX_INPUT_CHARS = _env_num("OLLAMA_MAX_INPUT_CHARS", int, "6000", minimum=500)
 # 历史消息字符预算：只统计历史，不含当前问题、附件、RAG 与系统上下文。
 MAX_HISTORY_CHARS = _env_num("MAX_HISTORY_CHARS", int, "24000", minimum=1000)
+
+# 对话附件：单文件上限、消息内文件数量与所有附件原始字节总和。
+# base64 后体积约为原始的 4/3；总和封顶 30 MB 仍在 DeepSeek 48 MiB 请求体以内。
+MAX_ATTACHMENT_BYTES = _env_num(
+    "MAX_ATTACHMENT_BYTES", int, str(10 * 1024 * 1024), minimum=1024, maximum=64 * 1024 * 1024
+)
+MAX_ATTACHMENT_TOTAL_BYTES = _env_num(
+    "MAX_ATTACHMENT_TOTAL_BYTES",
+    int,
+    str(30 * 1024 * 1024),
+    minimum=1024,
+    maximum=64 * 1024 * 1024,
+)
+MAX_ATTACHMENTS_PER_MESSAGE = _env_num("MAX_ATTACHMENTS_PER_MESSAGE", int, "4", minimum=1, maximum=8)
 
 # 文档处理（统一流水线）
 
@@ -188,7 +203,9 @@ MAX_HISTORY_CHARS = _env_num("MAX_HISTORY_CHARS", int, "24000", minimum=1000)
 # 想改用本地模型就设 REFINE_PROVIDER=ollama。
 REFINE_PROVIDER = _env_str("REFINE_PROVIDER", "deepseek", allowed=("deepseek", "ollama"))
 
-DOC_LARGE_THRESHOLD_CHARS = 60000  # 本地模型直接拒收的上限（截断上限另见 OLLAMA_MAX_INPUT_CHARS）
+DOC_LARGE_THRESHOLD_CHARS = _env_num(
+    "DOC_LARGE_THRESHOLD_CHARS", int, "60000", minimum=1000, maximum=1000000
+)  # 本地模型直接拒收的上限（截断上限另见 OLLAMA_MAX_INPUT_CHARS）
 
 # knowledge_entries 的向量化版本：0 = 旧的分块向量（一条内容多个向量），
 # 1 = 现在的单向量方案。分块索引仍以 "0" 写入 Chroma 元数据。
@@ -271,8 +288,14 @@ RERANKER_RETRY_COOLDOWN_SECONDS = _env_num("RERANKER_RETRY_COOLDOWN_SECONDS", fl
 
 # RAG（检索增强生成）
 
-DEFAULT_CHUNK_SIZE = 500
-DEFAULT_CHUNK_OVERLAP = 100
+DEFAULT_CHUNK_SIZE = _env_num("DEFAULT_CHUNK_SIZE", int, "500", minimum=100, maximum=4000)
+DEFAULT_CHUNK_OVERLAP = _env_num("DEFAULT_CHUNK_OVERLAP", int, "100", minimum=0, maximum=1000)
+# chunker 是惰性导入，配错的组合要到第一次真正切文档才会被 langchain 校验出来，
+# 报错还是它的文案、看不出变量名。与 TRUSTED_PROXY_IPS 同款 fail-fast：启动即指出。
+if DEFAULT_CHUNK_OVERLAP >= DEFAULT_CHUNK_SIZE:
+    raise ValueError(
+        f"DEFAULT_CHUNK_OVERLAP ({DEFAULT_CHUNK_OVERLAP}) must be < DEFAULT_CHUNK_SIZE ({DEFAULT_CHUNK_SIZE})"
+    )
 RAG_TOP_K = _env_num("RAG_TOP_K", int, "10", minimum=1, maximum=100)
 RAG_RERANK_TOP_K = _env_num("RAG_RERANK_TOP_K", int, "5", minimum=1, maximum=100)
 
@@ -423,7 +446,10 @@ WECHAT_APP_SECRET = os.getenv("WECHAT_APP_SECRET", "").strip()
 
 # 认证（JWT）
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 天
+# 7 天；改大有效期会让已泄露 token 活得更久。
+ACCESS_TOKEN_EXPIRE_MINUTES = _env_num(
+    "ACCESS_TOKEN_EXPIRE_MINUTES", int, str(60 * 24 * 7), minimum=1, maximum=43200
+)
 
 # 绝不允许用来签 token 的密钥。这些值出现在本仓库的 git 历史里
 # （docker-compose.yml、backend/.env.example），因此已是公开信息：
@@ -567,3 +593,4 @@ def ensure_directories() -> None:
     os.makedirs(_DATA_DIR, exist_ok=True)
     os.makedirs(CHROMA_PERSIST_DIR, exist_ok=True)
     os.makedirs(UPLOAD_DIR, exist_ok=True)
+    os.makedirs(ATTACHMENT_STORAGE_DIR, exist_ok=True)

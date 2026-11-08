@@ -3,6 +3,7 @@
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.datetimes import LocalDatetime
+from app.schemas.pagination import PageOut
 
 
 # 知识库分类与来源的唯一取值。库里存的就是界面显示的中文，前后端不再做二次映射。
@@ -97,6 +98,9 @@ class KnowledgeEntryResponse(BaseModel):
     source: str
     source_url: str | None = None
     is_vectorized: bool
+    # 内容已保存但语义索引未建立时的可读提示；索引正常为 None。只给管理与排查用，
+    # 前端不消费该字段，新增它不影响既有调用方。
+    index_warning: str | None = None
     # 处理状态：processing（PDF 抽取中）/ completed / failed。前端要靠它区分
     # 「处理中」与「处理失败」，只看 content 是否为空会把失败永远显示成处理中。
     status: str = "completed"
@@ -104,6 +108,10 @@ class KnowledgeEntryResponse(BaseModel):
     updated_at: LocalDatetime
 
     model_config = {"from_attributes": True}
+
+
+class KnowledgeListOut(PageOut[KnowledgeEntryResponse]):
+    """知识库列表分页；`items/total/page/size` 与统一分页模型一致。"""
 
 
 class KnowledgeStatsOut(BaseModel):

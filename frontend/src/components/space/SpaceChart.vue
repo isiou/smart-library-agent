@@ -7,6 +7,7 @@
  */
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { readChartPalette } from '../../utils/chartTheme'
+import { prefersReducedMotion } from '../../utils/motion'
 
 const props = defineProps({
   option: { type: Object, required: true },
@@ -42,7 +43,10 @@ function readTheme() {
 
 function render() {
   if (!chart) return
-  chart.setOption(props.option, true)
+  // reduced 时关掉 ECharts 的插值动画（装饰性），数据与坐标轴照常渲染；
+  // 非 reduced 时原样传 option，不覆盖视图自己设置的动画配置。
+  const option = prefersReducedMotion() ? { ...props.option, animation: false } : props.option
+  chart.setOption(option, true)
 }
 
 onMounted(async () => {

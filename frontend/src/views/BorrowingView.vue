@@ -57,6 +57,7 @@ onMounted(() => {
     <div v-else-if="store.records.length === 0" class="empty-state">
       <AppIcon name="book-open" :size="36" />
       <p>暂无借阅记录</p>
+      <router-link class="btn btn-secondary btn-sm" to="/books">去馆藏检索</router-link>
     </div>
 
     <div v-else class="records-table" role="table" aria-label="借阅记录">

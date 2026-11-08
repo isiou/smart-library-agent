@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import config
@@ -57,6 +58,10 @@ EDITABLE_TASKS = {item["key"] for item in TASKS}
 
 # 关闭的任务用短轮询等待面板重新启用；启用后仍按配置间隔执行。
 DISABLED_POLL_SECONDS = 60
+
+# 两张同步运行记录表各自保留的最新行数（DB-13）：运行记录只增不删会慢慢拖慢
+# 面板的 list_runs 聚合，启动时裁剪一次即可；测试把这个值改小来验证裁剪逻辑。
+_MAX_SYNC_RUN_ROWS = 1000
 
 # 触发请求先占用任务名，避免面板连点在同一轮运行记录创建前重复排程。
 _starting: set[str] = set()
@@ -226,6 +231,68 @@ async def execute_recorded(session_factory, task: str, trigger: str, work) -> in
     return run_id
 
 
+async def configurable_sync_loop(
+    session_factory,
+    task: str,
+    work: Callable[[dict], Awaitable[object]],
+    *,
+    record: bool = True,
+    log: logging.Logger | None = None,
+) -> None:
+    """后台同步循环的统一壳（BE-11）：读配置 → 启用时执行 → 异常记日志 → 按配置睡眠。
+
+    三处循环（latest_news / catalog_highlights / official_content）共用这个骨架，
+    各自只提供执行回调。行为约定：
+
+    - 每轮循环**先**读一次 `get_loop_setting`（数据库覆盖环境变量），因此面板改配置
+      在下一轮生效；读取失败时由它回退环境变量，循环不会停。
+    - `work` 收到本轮读到的 setting（official_content 的 months 语义依赖这一次读取）。
+    - `record=True`：`work` 返回 `(status, summary)`，由壳经 `execute_recorded`
+      写 `sync_runs` 运行记录；`record=False`（latest_news）：`work` 自己落
+      `latest_news_sync_runs`，返回值被忽略，壳只负责 await。
+    - 首轮没有任何前置睡眠 —— 「启动立即执行一次」的语义由此保留。
+    - 任务关闭时按 `DISABLED_POLL_SECONDS` 短轮询等待重新启用；启用时睡
+      `interval_hours`（同样不低于该下限）。
+    - `CancelledError` 原样重抛（进程关闭时任务要能被取消）；其他异常记日志后
+      继续下一轮，互斥锁与运行记录写入都留在 `work` 内部，壳不吞它们的语义。
+    """
+    if task not in TASK_KEYS:
+        raise ValueError(f"unknown sync task: {task}")
+    loop_logger = log or logger
+    while True:
+        setting = await get_loop_setting(session_factory, task)
+        try:
+            if setting["enabled"]:
+                if record:
+                    # 用默认参数绑定本轮 setting：闭包按引用捕获会触发 B023
+                    await execute_recorded(session_factory, task, "scheduled", lambda s=setting: work(s))
+                else:
+                    await work(setting)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            loop_logger.exception("Scheduled %s sync failed", task)
+        seconds = setting["interval_hours"] * 3600 if setting["enabled"] else DISABLED_POLL_SECONDS
+        await asyncio.sleep(max(seconds, DISABLED_POLL_SECONDS))
+
+
+async def prune_run_history(session: AsyncSession, keep: int | None = None) -> int:
+    """两张同步运行记录表各只保留最新 `keep` 条，返回删除的总行数。
+
+    运行记录是只追加的诊断数据（DB-13），面板只读最近几十条；保留最近 1000 条
+    足够回溯，又不会让表无界增长。放在启动收口链上，单进程只在启动时执行一次。
+    """
+    if keep is None:
+        keep = _MAX_SYNC_RUN_ROWS
+    removed = 0
+    for table in (SyncRun.__table__, LatestNewsSyncRun.__table__):
+        newest = select(table.c.id).order_by(table.c.id.desc()).limit(keep)
+        result = await session.execute(delete(table).where(table.c.id.not_in(newest)))
+        removed += result.rowcount or 0
+    await session.commit()
+    return removed
+
+
 async def mark_interrupted_runs(session: AsyncSession) -> int:
     """进程重启后，上一进程遗留的 running 记录不能永远挡住触发按钮。"""
     now = now_local_naive()
@@ -240,6 +307,15 @@ async def mark_interrupted_runs(session: AsyncSession) -> int:
         .values(status="failed", finished_at=now, error="进程重启时任务未完成")
     )
     await session.commit()
+    # 历史裁剪是附带维护，不是启动的前置条件：失败只告警，不能让上面的收尾
+    # 白做或挡住应用启动。
+    try:
+        removed = await prune_run_history(session)
+    except Exception:
+        logger.warning("同步运行记录裁剪失败；本轮跳过（DB-13）", exc_info=True)
+    else:
+        if removed:
+            logger.info("Pruned %d old sync run rows", removed)
     return generic.rowcount or 0
 
 

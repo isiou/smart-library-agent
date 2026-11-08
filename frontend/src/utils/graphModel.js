@@ -11,21 +11,16 @@
  * 验证脚本会继续跑它并且全绿，看起来像覆盖了图谱逻辑，实际测的是一段没人调用的代码。
  * 所以布局与渲染代码不得回到本模块。
  */
+// 守卫脚本用 Node 原生 ESM 直接导入本文件，不会像 Vite 那样补全后缀；
+// 这里必须写全 .js，否则 verify_graph_model.mjs 会 ERR_MODULE_NOT_FOUND。
+import { GRAPH_TYPE_COLORS } from './chartTheme.js'
 
 /** 一次参与渲染的节点数上限。 */
 export const BUDGET_CHOICES = [30, 60, 100, 150]
 export const DEFAULT_BUDGET = 30
 
-export const TYPE_COLORS = {
-  person: '#c0392b',
-  place: '#2e7d32',
-  org: '#1565c0',
-  work: '#8e44ad',
-  event: '#d68910',
-  time: '#00838f',
-  keyword: '#7c3aed',
-  concept: '#6b7280',
-}
+/** 节点类型色统一登记在 chartTheme.js，这里保留兼容导出供画布与视图取用。 */
+export const TYPE_COLORS = GRAPH_TYPE_COLORS
 
 export const TYPE_LABELS = {
   person: '人物',

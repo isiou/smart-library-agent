@@ -1,6 +1,6 @@
 """记忆端点：读者画像、推荐反馈、记忆清除与按借阅重建。"""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +20,7 @@ from app.schemas.memory import (
     RecommendationFeedbackRequest,
 )
 from app.services import interest_graph_service as igs
-from app.services.memory_store import reset_user_memory
+from app.services.memory_store import reset_user_memory, upsert_preference_tag
 from app.services.reader_profile_service import rebuild_borrowing_tags
 from app.services.recommendation_feedback_service import record_recommendation_feedback
 from app.utils.audit import audit
@@ -101,6 +101,7 @@ async def get_profile(
 @router.patch("/profile/visibility", response_model=ProfileVisibility)
 async def update_profile_visibility(
     body: ProfileVisibilityUpdate,
+    request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -114,6 +115,7 @@ async def update_profile_visibility(
         "profile_visibility_update",
         actor_id=current_user.id,
         target=current_user.id,
+        request=request,
         detail=f"{body.profile_visibility}/affiliation={body.show_affiliation}",
     )
     return ProfileVisibility(
@@ -142,8 +144,6 @@ async def recommendation_feedback(
 
     # 用户表示感兴趣时给偏好标签加权
     if body.interested:
-        from app.services.memory_store import upsert_preference_tag
-
         await upsert_preference_tag(current_user.id, title_clean, source="feedback", delta=2)
     return {
         "status": "recorded",

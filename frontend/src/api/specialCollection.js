@@ -65,6 +65,28 @@ export async function getEntitySuggestions(q, limit = 10) {
   return data
 }
 
+// ---- 实体别名管理（管理员）----
+// 「别名 → 规范名」的人工映射；规则能推导的简繁/敬称差异由后端读时对齐处理，
+// 不需要登记。登记重复别名返回 409，别名与规范名归一化后相同或成环返回 422。
+
+export async function listEntityAliases(q = '') {
+  const params = {}
+  const keyword = String(q || '').trim()
+  if (keyword) params.q = keyword
+  const { data } = await client.get('/special-collections/graph/aliases', { params })
+  return data
+}
+
+export async function createEntityAlias(body) {
+  const { data } = await client.post('/special-collections/graph/aliases', body)
+  return data
+}
+
+export async function deleteEntityAlias(aliasId) {
+  const { data } = await client.delete(`/special-collections/graph/aliases/${aliasId}`)
+  return data
+}
+
 export async function getGraphStats() {
   const { data } = await client.get('/special-collections/graph/stats')
   return data

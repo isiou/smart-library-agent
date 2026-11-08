@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Book, BorrowingRecord, ReadingPromotion
 from app.prompts.promotion_prompt import PROMPTS, SYSTEM
+from app.services import book_search_service
 from app.services.document_service import generate_text
 from app.utils.executors import run_llm
 from app.utils.sql import escape_like
@@ -34,6 +35,9 @@ KIND_RECOMMENDATION = "recommendation"  # 荐书文案 / 书单导读
 KIND_ACTIVITY = "activity"  # 阅读活动策划
 
 KINDS = (KIND_REVIEW, KIND_RECOMMENDATION, KIND_ACTIVITY)
+
+# FTS5 trigram 对不足 3 字的查询不生效，与 book_search_service._FTS_MIN_CHARS 同一口径。
+_FTS_MIN_CHARS = 3
 
 
 @dataclass
@@ -55,11 +59,27 @@ class PromotionResult:
 
 
 async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, int]:
-    """取该题名的真实馆藏事实，外加它的借阅次数。"""
-    result = await session.execute(
-        select(Book).where(Book.title.ilike(f"%{escape_like(book_title.strip())}%", escape="\\")).limit(1)
-    )
-    book = result.scalar_one_or_none()
+    """取该题名的真实馆藏事实，外加它的借阅次数。
+
+    题名 ≥3 字时优先走 `book_search_service.search_page()` 的 FTS 路径：45 万行
+    上的 `ILIKE '%题名%'` 是全表扫描（实测上百毫秒），FTS 只要几毫秒。FTS 命中里
+    只接受题名确实包含检索词的条目 —— search_page 跨 5 个字段匹配，作者命中的
+    书会把别人的书目事实当成这个「书名」喂给写作模型；没有题名命中（或题名
+    不足 3 字、FTS 未就绪）时保留原 ILIKE 兜底，行为与之前一致（同样 LIMIT 1）。
+    """
+    stripped = (book_title or "").strip()
+    book = None
+    if len(stripped) >= _FTS_MIN_CHARS:
+        # 取前几个 FTS 候选里题名包含检索词的第一个；窗口取小值即可，
+        # 前几个都没有题名命中时 ILIKE 兜底也找不到。
+        matches, _total = await book_search_service.search_page(session, stripped, limit=5)
+        lowered = stripped.lower()
+        book = next((item for item in matches if lowered in (item.title or "").lower()), None)
+    if book is None:
+        result = await session.execute(
+            select(Book).where(Book.title.ilike(f"%{escape_like(stripped)}%", escape="\\")).limit(1)
+        )
+        book = result.scalar_one_or_none()
     if book is None:
         return {"title": book_title, "found": False}, 0
 

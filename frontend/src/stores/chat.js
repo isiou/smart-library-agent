@@ -46,9 +46,19 @@ export const useChatStore = defineStore('chat', () => {
   // 用户打开「联网搜索」通常是想连续追问几轮，每题都要重新点一次才是真的烦。
   const deepThink = ref(false)
   const webSearch = ref(false)
-  // 已上传并抽取好的附件（服务端返回 {id, name, chars, preview}）
-  const pendingAttachment = ref(null)
-  const attachmentBusy = ref(false)
+  // 后端能力开关：深度学习是否开放、是否支持图片、单条消息附件上限。
+  // 默认关闭，等能力端点返回后再决定是否显示入口。
+  const capabilities = ref({
+    thinking_enabled: false,
+    reasoning_effort: null,
+    image_input: false,
+    max_attachments: 4,
+  })
+  // 已上传、待随下一条消息发出的附件（服务端返回 {id,name,mime,size,kind,chars,preview}）
+  const pendingAttachments = ref([])
+  // 正在上传的数量；只要有一个在传就不允许发送，避免消息丢附件。
+  const attachmentUploading = ref(0)
+  const attachmentBusy = computed(() => attachmentUploading.value > 0)
   const attachmentError = ref('')
 
   // 每个会话一份流式状态 —— 切换会话时不会丢
@@ -206,6 +216,21 @@ export const useChatStore = defineStore('chat', () => {
     })
   }
 
+  function _clearPendingAttachments() {
+    pendingAttachments.value = []
+    attachmentError.value = ''
+  }
+
+  /** 图片预览转成 data URL：消息气泡在会话切换后重新挂载时仍然可用，没有撤销时机问题。 */
+  function _imagePreview(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+      reader.onerror = () => resolve('')
+      reader.readAsDataURL(file)
+    })
+  }
+
   function startNewChat() {
     // 先保存已经收到的半截回答，再中止流。`catch`/`finally` 在 identityEpoch
     // 自增后会提前返回；不在这里快照，用户切回原会话会只剩自己的提问，
@@ -225,17 +250,14 @@ export const useChatStore = defineStore('chat', () => {
     _guestId = ''
     // 附件只对「接下来这一条消息」有效，新对话不应把上一段对话的文件带过去。
     identityEpoch += 1
-    attachmentSeq += 1
-    pendingAttachment.value = null
-    attachmentBusy.value = false
-    attachmentError.value = ''
+    _clearPendingAttachments()
+    attachmentUploading.value = 0
   }
 
   const sessionsLoading = ref(false)
   const sessionsError = ref('')
   let sessionsSeq = 0
   let identityEpoch = 0
-  let attachmentSeq = 0
 
   /** 续聊后把会话移到「今天」并置顶；侧栏按 updated_at 分组，不能只改标题。 */
   function _markSessionUsed(sid) {
@@ -244,6 +266,16 @@ export const useChatStore = defineStore('chat', () => {
     if (!target) return
     target.updated_at = new Date().toISOString()
     sessions.value = [target, ...sessions.value.filter((s) => s.id !== sid)]
+  }
+
+  async function loadCapabilities() {
+    try {
+      const data = await chatApi.getCapabilities()
+      capabilities.value = { ...capabilities.value, ...data }
+      if (!capabilities.value.thinking_enabled) deepThink.value = false
+    } catch {
+      // 能力端点不可用时保持默认关闭：不显示深度思考/图片入口，文字对话仍可用。
+    }
   }
 
   async function loadSessions() {
@@ -336,7 +368,6 @@ export const useChatStore = defineStore('chat', () => {
       abortController.value = null
     }
     identityEpoch += 1
-    attachmentSeq += 1
     sessionsSeq += 1
     historySeq += 1
     sessions.value = []
@@ -352,9 +383,8 @@ export const useChatStore = defineStore('chat', () => {
     errorSessionId.value = null
     // 附件是「随下一条消息发出」的短命状态，换号时必须一起清掉。
     // 服务端还会按归属再校验一次，前端清理只负责不让下一位用户看到文件卡片。
-    pendingAttachment.value = null
-    attachmentBusy.value = false
-    attachmentError.value = ''
+    _clearPendingAttachments()
+    attachmentUploading.value = 0
     _guestId = ''
   }
 
@@ -386,47 +416,87 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /**
-   * 上传附件并抽取文本。
+   * 上传多个附件；单个失败不影响其他文件。
    *
    * 抽取在服务端做（PDF 用 pypdf，DOCX 走手写 OOXML 解析 —— python-docx 未装、依赖是锁定的），
-   * 前端只拿到可预览的纯文本与字数。这样浏览器不必引入 PDF 解析库，格式支持也与后端保持一致。
+   * 图片保留原件并由后端转成模型可读的内容块。前端只拿到元数据与本地预览。
    */
-  async function attachFile(file) {
+  async function attachFiles(files) {
+    const list = Array.from(files || [])
+    if (!list.length) return
     // 游客在上传前可能还没有会话：先落一个本地 guest 会话 id，发送时继续使用它。
     if (!authStore.isAuthenticated && !currentSessionId.value) {
       currentSessionId.value = _guestSessionId()
     }
     const ownerSession = authStore.isAuthenticated ? null : currentSessionId.value
     const epoch = identityEpoch
-    const seq = ++attachmentSeq
-    attachmentBusy.value = true
-    attachmentError.value = ''
-    try {
-      const data = await chatApi.uploadAttachment(file, ownerSession)
-      // 上传期间换号 / 登出 / 新建会话 / 又被另一次上传取代：
-      // 这份附件已经不属于当前上下文，直接丢弃。
-      if (
-        epoch !== identityEpoch ||
-        seq !== attachmentSeq ||
-        (!authStore.isAuthenticated && currentSessionId.value !== ownerSession)
-      ) {
-        return
-      }
-      pendingAttachment.value = data
-    } catch (e) {
-      if (epoch === identityEpoch) {
-        // 保留上一个已就绪的附件：第二次上传失败不应把它也丢掉。
-        attachmentError.value = extractErrorMessage(e, '无法读取该附件')
-      }
-    } finally {
-      // 只允许最新一次上传解除忙碌状态；否则旧上传迟到时会把新上传的锁清掉，
-      // 用户可能在附件尚未就绪时发出消息。
-      if (seq === attachmentSeq) attachmentBusy.value = false
+    const limit = capabilities.value.max_attachments || 4
+    const free = Math.max(0, limit - pendingAttachments.value.length - attachmentUploading.value)
+    if (free <= 0) {
+      attachmentError.value = `一条消息最多带 ${limit} 个附件`
+      return
     }
+    const accepted = list.slice(0, free)
+    if (accepted.length < list.length) {
+      attachmentError.value = `一条消息最多带 ${limit} 个附件`
+    } else {
+      attachmentError.value = ''
+    }
+
+    attachmentUploading.value += accepted.length
+    await Promise.allSettled(
+      accepted.map(async (file) => {
+        try {
+          const data = await chatApi.uploadAttachment(file, ownerSession)
+          // 上传期间换号 / 登出 / 新建会话：这份附件已经不属于当前上下文，直接丢弃。
+          if (
+            epoch !== identityEpoch ||
+            (!authStore.isAuthenticated && currentSessionId.value !== ownerSession)
+          ) {
+            return
+          }
+          if (pendingAttachments.value.some((item) => item.id === data.id)) return
+          if (pendingAttachments.value.length >= limit) {
+            attachmentError.value = `一条消息最多带 ${limit} 个附件`
+            return
+          }
+          // FileReader 是异步的；读图期间用户可能新建对话或换号，读完必须再核对
+          // 一次身份代次，否则这张预览会把上一段对话的附件带进新会话。
+          const previewUrl = data.kind === 'image' ? await _imagePreview(file) : ''
+          if (
+            epoch !== identityEpoch ||
+            (!authStore.isAuthenticated && currentSessionId.value !== ownerSession)
+          ) {
+            return
+          }
+          pendingAttachments.value.push({
+            ...data,
+            // 图片用本地 data URL 预览，不再从服务端取一遍；发送后由气泡接管。
+            previewUrl,
+          })
+        } catch (e) {
+          if (epoch === identityEpoch) {
+            attachmentError.value = extractErrorMessage(e, `无法读取 ${file.name}`)
+          }
+        } finally {
+          attachmentUploading.value = Math.max(0, attachmentUploading.value - 1)
+        }
+      }),
+    )
   }
 
-  function clearAttachment() {
-    pendingAttachment.value = null
+  /** 移除一个待发送附件；不传 id 时清空整排。 */
+  function clearAttachment(id = null) {
+    if (id === null || id === undefined) {
+      _clearPendingAttachments()
+      return
+    }
+    const index = pendingAttachments.value.findIndex((item) => item.id === id)
+    if (index >= 0) pendingAttachments.value.splice(index, 1)
+    attachmentError.value = ''
+  }
+
+  function clearAttachmentError() {
     attachmentError.value = ''
   }
 
@@ -455,8 +525,9 @@ export const useChatStore = defineStore('chat', () => {
     const sid = currentSessionId.value
     const epoch = identityEpoch
     _touchSessionCache(sid)
-    // 附件只对这一条消息有效，先把引用取出来，随后清空界面上的附件条
-    const attachment = pendingAttachment.value
+    // 附件只对这一条消息有效，先把引用取出来，随后清空界面上的附件条。
+    // 本地预览 URL 交给消息气泡接管，不能在这里撤销。
+    const attachments = [...pendingAttachments.value]
 
     // 错误归属也要一起清：只清 `error` 不清 `errorSessionId` 时，零产出等分支
     // 写入的新错误会挂到上一次出错的旧会话名下，当前会话的横幅反而不显示。
@@ -479,10 +550,22 @@ export const useChatStore = defineStore('chat', () => {
       clientId: localMessageId(),
       role: 'user',
       content,
-      attachment_name: attachment?.name || null,
+      attachment_name: attachments.length === 1 ? attachments[0].name : null,
+      attachments: attachments.map(({ id, name, mime, size, kind, downloadable, previewUrl }) => ({
+        id,
+        name,
+        mime,
+        size,
+        kind,
+        downloadable,
+        // 登录用户的图片可从服务端按 id 取回，消息里不再长期保留一份 base64；
+        // 游客没有下载端点，只能保留本地预览。
+        previewUrl: downloadable ? '' : previewUrl,
+      })),
     })
-    // 附件是「随这条消息发出」的，发出去就从输入区移除
-    pendingAttachment.value = null
+    // 附件是「随这条消息发出」的，发出去就从输入区移除；预览 URL 由消息接管。
+    pendingAttachments.value = []
+    attachmentError.value = ''
     // 用户消息已入列，输入框可以安全清空；创建会话失败时不会走到这里。
     onAccepted?.()
 
@@ -498,7 +581,7 @@ export const useChatStore = defineStore('chat', () => {
         useReaderProfile: useReaderProfile.value,
         deepThink: deepThink.value,
         webSearch: webSearch.value,
-        attachmentId: attachment?.id || undefined,
+        attachmentIds: attachments.length ? attachments.map((item) => item.id) : undefined,
         onToken: (data) => {
           // 首个回答 token = 思考结束。停表并锁定时长（服务端的值到达前先用它，
           // 保证「已思考（用时 N 秒）」在流式过程中就显示出来）。
@@ -742,17 +825,21 @@ export const useChatStore = defineStore('chat', () => {
     useReaderProfile,
     deepThink,
     webSearch,
-    pendingAttachment,
+    capabilities,
+    pendingAttachments,
+    attachmentUploading,
     attachmentBusy,
     attachmentError,
-    attachFile,
+    attachFiles,
     clearAttachment,
+    clearAttachmentError,
     persona,
     error,
     errorSessionId,
     historyLoading,
     currentMessages,
     startNewChat,
+    loadCapabilities,
     loadSessions,
     loadHistory,
     deleteSession,

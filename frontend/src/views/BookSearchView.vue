@@ -12,6 +12,7 @@ import CatalogHighlights from '../components/books/CatalogHighlights.vue'
 import { readSearchQuery, hasSearchQuery, buildSearchQuery } from '../utils/bookSearchQuery'
 import { bookStatusMeta, holdingStatusBadge } from '../utils/displayLabels'
 import { shelfText } from '../utils/format'
+import { buildHoldingLocateQuery } from '../utils/layoutLocate'
 import { isImeEnter } from '../utils/keyboard'
 import { scrollBehavior } from '../utils/motion'
 import { safeExternalUrl } from '../utils/url'
@@ -37,6 +38,19 @@ const highlightsLoading = ref(false)
 const totalBooks = ref(null)
 
 const isOnline = computed(() => store.isOnline)
+// 能力协商（CT-07）：分类入口 / 浏览全部 / 馆藏统计是否可用，以后端
+// `/catalog/config` 的 `supports_*` 字段为准（db 模式同样返回该字段）。
+// 后端恒有 `supports_* = not online`，与旧的 `!isOnline` 推导逐处等价；
+// config 未取回或字段缺失（旧后端）时回退原推导，不改变两种模式的显隐。
+const supportsCategories = computed(() =>
+  store.config ? (store.config.supports_categories ?? !isOnline.value) : !isOnline.value,
+)
+const supportsBrowseAll = computed(() =>
+  store.config ? (store.config.supports_browse_all ?? !isOnline.value) : !isOnline.value,
+)
+const supportsStats = computed(() =>
+  store.config ? (store.config.supports_stats ?? !isOnline.value) : !isOnline.value,
+)
 const highlightGroups = computed(() => highlights.value?.groups || [])
 const highlightsSyncedAt = computed(() => highlights.value?.latest_synced_at || '')
 const highlightsStale = computed(() => Boolean(highlights.value?.stale))
@@ -87,6 +101,10 @@ function closeBookDetail() {
   detailBook.value = null
   detailLoading.value = false
   detailError.value = ''
+}
+
+function holdingLocateQuery(holding) {
+  return buildHoldingLocateQuery(holding, detailBook.value?.call_no)
 }
 
 /**
@@ -221,10 +239,12 @@ onMounted(async () => {
   const configPromise = store.loadConfig()
   loadHighlights()
   await configPromise
-  if (!isOnline.value) {
+  if (supportsCategories.value) {
     // 分类取值来自后端：真实馆藏的 category 是中图法类目（`I 文学` 等），
     // 前端硬编码的英文分类只命中 22 册种子书，会让「关键词 + 分类」恒为 0 条。
     store.loadCategories()
+  }
+  if (supportsStats.value) {
     booksApi
       .getBookStats()
       .then((data) => {
@@ -395,11 +415,11 @@ function countOf(c) {
           </p>
           <h1 class="landing-title">馆藏检索</h1>
           <p class="landing-sub">{{ landingSubtitle }}</p>
-          <p v-if="collectionSize && !isOnline" class="landing-sub landing-sub--count">
+          <p v-if="collectionSize && supportsStats" class="landing-sub landing-sub--count">
             当前馆藏数：{{ collectionSize.toLocaleString() }} 册
           </p>
           <p v-if="store.configError" class="muted small">{{ store.configError }}</p>
-          <p v-if="!isOnline && store.categoriesError" class="muted small">
+          <p v-if="supportsCategories && store.categoriesError" class="muted small">
             分类暂时不可用，仍可按关键词检索
           </p>
         </div>
@@ -455,7 +475,7 @@ function countOf(c) {
         @search="searchHighlight"
       />
 
-      <div v-if="!isOnline && store.categories.length" class="landing-block">
+      <div v-if="supportsCategories && store.categories.length" class="landing-block">
         <p class="landing-block-title">按分类浏览</p>
         <div class="chip-row">
           <button
@@ -471,7 +491,7 @@ function countOf(c) {
         </div>
       </div>
 
-      <div v-if="!isOnline" class="landing-block">
+      <div v-if="supportsBrowseAll" class="landing-block">
         <button type="button" class="btn btn-secondary" @click="browseAll">浏览全部馆藏</button>
       </div>
     </div>
@@ -488,7 +508,7 @@ function countOf(c) {
       </div>
 
       <div class="search-bar">
-        <select v-if="isOnline" v-model="field" class="form-select" style="width: auto" aria-label="检索字段">
+        <select v-if="isOnline" v-model="field" class="form-select form-select--inline" aria-label="检索字段">
           <option v-for="item in fieldOptions" :key="item.code" :value="item.code">
             {{ item.label }}
           </option>
@@ -504,8 +524,7 @@ function countOf(c) {
         <select
           v-if="!isOnline"
           v-model="category"
-          class="form-select"
-          style="width: auto"
+          class="form-select form-select--inline"
           aria-label="按分类筛选"
         >
           <option value="">全部分类</option>
@@ -529,7 +548,7 @@ function countOf(c) {
         </div>
         <span class="sr-only">搜索中…</span>
       </div>
-      <div v-else-if="store.error" class="status-msg error">
+      <div v-else-if="store.error" class="status-msg error" role="alert">
         <span>{{ store.error }}</span>
         <button class="btn btn-secondary" style="margin-top: 8px" @click="runSearch">重试</button>
       </div>
@@ -694,9 +713,20 @@ function countOf(c) {
                 {{ holding.location || '馆藏地未知' }}
                 <template v-if="holding.shelf"> · {{ holding.shelf }}</template>
               </span>
-              <span class="badge" :class="holdingStatusBadge(holding.status)">
-                {{ holding.status || '状态未知' }}
-              </span>
+              <div class="holding-side">
+                <span class="badge" :class="holdingStatusBadge(holding.status)">
+                  {{ holding.status || '状态未知' }}
+                </span>
+                <router-link
+                  v-if="holdingLocateQuery(holding)"
+                  class="detail-locate"
+                  :to="{ name: 'layout', query: holdingLocateQuery(holding) }"
+                  :aria-label="`定位 ${holding.location || ''} ${holding.shelf || ''}`.trim()"
+                >
+                  <AppIcon name="target" :size="12" />
+                  定位
+                </router-link>
+              </div>
             </div>
             <div class="holding-meta">
               <span v-if="holding.call_no">索书号 {{ holding.call_no }}</span>
@@ -730,7 +760,7 @@ function countOf(c) {
   width: 100%;
   min-height: calc(100vh - var(--navbar-height));
   padding: var(--space-5) var(--space-5) var(--space-8);
-  /* 顶部一层极淡的暖光，往下落回纸底。中间不要经过纯白 —— 会在页面上留出
+  /* 顶部一层极淡的主色晕染，往下落回画布底色。中间不要经过纯白 —— 会在页面上留出
      一条白色的横带，看起来像两页拼在一起。 */
   background: linear-gradient(180deg, var(--color-primary-light) 0, var(--color-bg) 420px);
 }
@@ -759,7 +789,7 @@ function countOf(c) {
   padding: var(--space-6) var(--space-6) var(--space-8);
   border: 0;
   background: transparent;
-  animation: hero-in 0.45s ease both;
+  animation: hero-in var(--duration-slow) ease both;
 }
 
 .eyebrow-dot {
@@ -771,7 +801,7 @@ function countOf(c) {
   background: var(--color-success);
   box-shadow: 0 0 0 4px var(--color-success-bg);
   vertical-align: 1px;
-  animation: dot-pulse 2.4s ease-in-out infinite;
+  animation: dot-pulse var(--duration-ambient-slow) ease-in-out infinite;
 }
 
 .landing-head {
@@ -844,7 +874,7 @@ function countOf(c) {
   color: var(--color-error-text);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .search-alert svg {
@@ -871,7 +901,7 @@ function countOf(c) {
 .landing-input {
   flex: 1;
   min-width: 0;
-  padding: var(--space-2) 28px var(--space-2) 0;
+  padding: var(--space-2) var(--space-7) var(--space-2) 0;
   border: none;
   background: transparent;
   color: var(--color-text);
@@ -1061,6 +1091,11 @@ function countOf(c) {
   font-size: var(--text-sm);
 }
 
+/* 下拉宽度随选项内容自适应（UX-20：替代内联 style="width: auto"）。 */
+.form-select--inline {
+  width: auto;
+}
+
 .search-bar .form-input {
   border-color: transparent;
   background: transparent;
@@ -1111,7 +1146,7 @@ function countOf(c) {
     var(--color-bg-subtle) 70%
   );
   background-size: 200% 100%;
-  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+  animation: skeleton-shimmer var(--duration-spin) ease-in-out infinite;
 }
 
 .skeleton-line.wide {
@@ -1136,7 +1171,7 @@ function countOf(c) {
   border-radius: var(--radius-lg);
   padding: var(--space-5);
   cursor: pointer;
-  animation: card-rise 0.36s ease both;
+  animation: card-rise var(--duration-slow) ease both;
   animation-delay: var(--card-delay, 0ms);
   transition:
     transform var(--transition-fast),
@@ -1278,7 +1313,7 @@ function countOf(c) {
   border-top: 1px solid var(--color-border-light);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
   white-space: pre-line;
 }
 
@@ -1313,14 +1348,44 @@ function countOf(c) {
 
 .holding-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
   font-size: var(--text-sm);
 }
 
+.holding-side {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.detail-locate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.detail-locate:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
+}
+
 .holding-place {
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .holding-meta {
@@ -1369,7 +1434,7 @@ function countOf(c) {
 .book-desc {
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  line-height: 1.6;
+  line-height: var(--leading-body);
   margin-bottom: var(--space-3);
 }
 
@@ -1421,28 +1486,6 @@ function countOf(c) {
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .landing-hero,
-  .eyebrow-dot,
-  .book-card,
-  .skeleton-line {
-    animation: none;
-  }
-
-  .landing-submit,
-  .bs-chip,
-  .book-card {
-    transition: none;
-  }
-
-  .landing-submit:hover,
-  .bs-chip:hover,
-  .book-card:hover,
-  .book-card:focus-visible {
-    transform: none;
   }
 }
 

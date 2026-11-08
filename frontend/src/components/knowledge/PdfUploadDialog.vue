@@ -1,7 +1,8 @@
 <script setup>
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed, onBeforeUnmount } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 import ModalShell from '../common/ModalShell.vue'
+import ConfirmDialog from '../common/ConfirmDialog.vue'
 import { KNOWLEDGE_CATEGORIES } from '../../utils/knowledgeMeta'
 
 const props = defineProps({
@@ -18,12 +19,54 @@ const refine = ref(true)
 // DeepSeek 密钥保存在后端环境变量（DEEPSEEK_API_KEY）里，从不下发到浏览器。
 const refineProvider = ref(localStorage.getItem('refine_provider') || '')
 
+// 整理是分钟级长任务：弹窗里只给「已处理秒数」，不编造百分比（后端无进度字段）。
+const elapsed = ref(0)
+let elapsedTimer = null
+watch(
+  () => props.uploading,
+  (busy) => {
+    if (busy) {
+      elapsed.value = 0
+      if (elapsedTimer) clearInterval(elapsedTimer)
+      elapsedTimer = setInterval(() => {
+        elapsed.value += 1
+      }, 1000)
+    } else if (elapsedTimer) {
+      clearInterval(elapsedTimer)
+      elapsedTimer = null
+    }
+  },
+)
+onBeforeUnmount(() => {
+  if (elapsedTimer) clearInterval(elapsedTimer)
+  elapsedTimer = null
+})
+
+/**
+ * Esc / X 关闭的唯一入口：上传进行中不直接关，先确认。
+ * 不确认就关的话，后端可能已在落盘建条目，用户却看不到任何结果，
+ * 误以为失败而重传会造出重复条目。
+ */
+const showCloseConfirm = ref(false)
+function requestClose() {
+  if (props.uploading) {
+    showCloseConfirm.value = true
+    return
+  }
+  emit('close')
+}
+function confirmClose() {
+  showCloseConfirm.value = false
+  emit('close')
+}
+
 watch(
   () => props.show,
   (val) => {
     if (val) {
       file.value = null
       localError.value = ''
+      showCloseConfirm.value = false
     }
   },
 )
@@ -83,10 +126,16 @@ function onDrop(e) {
 </script>
 
 <template>
-  <ModalShell v-if="show" :show="true" title="上传 PDF 文档" max-width="560px" @close="emit('close')">
+  <ModalShell
+    v-if="show"
+    :show="true"
+    title="上传 PDF 文档"
+    max-width="560px"
+    @close="requestClose"
+  >
     <div class="panel-top">
       <AppIcon name="upload-cloud" :size="28" class="panel-icon" />
-      <p class="panel-desc">支持 PDF 格式，最大 50 MB</p>
+      <p class="panel-desc">支持 PDF 格式，最大 {{ MAX_PDF_MB }} MB</p>
     </div>
 
     <!-- 拖拽上传区 -->
@@ -176,13 +225,30 @@ function onDrop(e) {
       </span>
     </p>
 
+    <!-- 长任务只报已耗时（后端无进度字段，不编造百分比），并告知可以先走、
+         结果稍后出现在列表 —— 否则用户面对无限「处理中…」只能干等或误判失败。 -->
+    <p v-if="uploading" class="upload-elapsed" role="status">
+      <AppIcon name="loader" :size="14" />
+      已处理 {{ elapsed }} 秒。可以先关闭窗口，整理完成后条目会出现在列表中。
+    </p>
+
     <template #footer>
-      <button class="btn btn-secondary" :disabled="uploading" @click="emit('close')">取消</button>
+      <button class="btn btn-secondary" :disabled="uploading" @click="requestClose">取消</button>
       <button class="btn btn-primary upload-btn" :disabled="!file || uploading" @click="handleUpload">
         <AppIcon v-if="uploading" name="loader" :size="16" />
         {{ uploading ? '处理中…' : '开始上传' }}
       </button>
     </template>
+
+    <!-- 上传进行中按 Esc / 点 X：不直接关，先确认（BaseModal 支持叠层，确认框在上）。 -->
+    <ConfirmDialog
+      :show="showCloseConfirm"
+      title="正在上传"
+      message="文件仍在上传与整理中。现在关闭窗口吗？上传与整理会在后台继续，完成后条目会出现在列表中。"
+      confirm-label="关闭窗口"
+      @confirm="confirmClose"
+      @cancel="showCloseConfirm = false"
+    />
   </ModalShell>
 </template>
 
@@ -214,7 +280,11 @@ function onDrop(e) {
   padding: var(--space-8) var(--space-6);
   text-align: center;
   cursor: pointer;
-  transition: all 0.2s ease;
+  /* has-file 态会改 padding，hover 改边框与底色 —— 三者都在过渡里。 */
+  transition:
+    background var(--duration-normal) ease,
+    border-color var(--duration-normal) ease,
+    padding var(--duration-normal) ease;
   background: var(--color-inset);
   margin-bottom: var(--space-4);
 }
@@ -352,7 +422,7 @@ function onDrop(e) {
   border-radius: var(--radius-lg);
   background: var(--color-border);
   position: relative;
-  transition: background 0.2s;
+  transition: background var(--duration-normal);
   flex-shrink: 0;
 }
 
@@ -368,7 +438,7 @@ function onDrop(e) {
   height: 16px;
   border-radius: 50%;
   background: var(--color-thumb);
-  transition: transform 0.2s;
+  transition: transform var(--duration-normal);
 }
 
 .toggle-row.active .toggle-thumb {
@@ -406,7 +476,10 @@ function onDrop(e) {
   border: 1px solid var(--color-border);
   cursor: pointer;
   font-size: var(--text-sm);
-  transition: all var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .provider-option.active {
@@ -447,6 +520,18 @@ function onDrop(e) {
   gap: 6px;
   min-width: 120px;
   justify-content: center;
+}
+
+/* 长任务已耗时提示：与全局 notice-banner 同一套视觉语言，但不占错误位 */
+.upload-elapsed {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
+  font-size: var(--text-sm);
 }
 
 @media (max-width: 560px) {

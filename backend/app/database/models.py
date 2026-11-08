@@ -155,7 +155,9 @@ class KnowledgeEntry(Base):
     status = Column(String(20), default="completed")  # 取值：processing / completed / failed
     vectorization_version = Column(Integer, default=0)  # 0=旧格式(chunk), 1=新格式(单向量)
     created_at = Column(DateTime, default=now_local_naive)
-    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
+    # 知识库列表每次请求都按 updated_at 倒序分页（knowledge.py 列表），
+    # 无索引时每条列表请求都是一次全表排序，所以这列必须是索引列。
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive, index=True)
 
 
 # 对话会话
@@ -170,7 +172,9 @@ class ChatSession(Base):
     user_id = Column(Integer, ForeignKey("users.id"), index=True)
     title = Column(String(200))
     created_at = Column(DateTime, default=now_local_naive)
-    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
+    # 会话列表每次请求都按 updated_at 倒序（chat.py 会话列表），必须走索引而不是
+    # 每次请求都全表排序。
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive, index=True)
 
     user = relationship("User", back_populates="sessions")
     messages = relationship(
@@ -208,12 +212,38 @@ class ChatMessage(Base):
     # 这条用户消息携带的附件名。只存名字：附件正文是「随这一次提问注入」的，
     # 会话历史里回放整篇正文既浪费又可能早已过期（进程内暂存有 TTL）。
     attachment_name = Column(String(200))
+    # 多附件摘要：[{id,name,mime,size,kind}]。attachment_name 保留给旧消息回放。
+    attachments = Column(JSON)
     # 助手消息的思考内容与耗时（「已思考（用时 N 秒）」）。开着「深度思考」才有。
     reasoning = Column(Text)
     reasoning_seconds = Column(Integer)
     created_at = Column(DateTime, default=now_local_naive)
 
     session = relationship("ChatSession", back_populates="messages")
+    attachment_rows = relationship("ChatAttachment", back_populates="message", cascade="all, delete-orphan")
+
+
+class ChatAttachment(Base):
+    """上传附件的元数据；原文件在本地存储，后续可替换成 OSS 实现。"""
+
+    __tablename__ = "chat_attachments"
+
+    id = Column(String(64), primary_key=True)
+    # owner 形如 user:<id>；游客附件只走进程内存，不写这张表。
+    owner = Column(String(128), nullable=False, index=True)
+    session_id = Column(String(36), ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True)
+    message_id = Column(Integer, ForeignKey("chat_messages.id", ondelete="CASCADE"), index=True)
+    filename = Column(String(255), nullable=False)
+    mime = Column(String(128), nullable=False)
+    size = Column(Integer, nullable=False)
+    # image / document / text：图片走模型原生内容块，文档走抽取文本。
+    kind = Column(String(16), nullable=False)
+    storage_key = Column(String(512), nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    text = Column(Text)
+    created_at = Column(DateTime, default=now_local_naive)
+
+    message = relationship("ChatMessage", back_populates="attachment_rows")
 
 
 # 借阅记录
@@ -647,7 +677,7 @@ class SeatReservation(Base):
 class StudyRoomReservation(Base):
     """研讨室预约记录。
 
-    数据源 `study_rooms`：工作表「签到记录」，17,430 条。
+    数据源 `study_rooms`：工作表「签到记录」，17,429 条。
     导入注意：首行是合并单元格伪表头（值「预约记录」），真实表头在其下一行。
     """
 
@@ -667,7 +697,7 @@ class StudyRoomReservation(Base):
 class GateAccess(Base):
     """门禁刷卡明细（每次刷卡一行）。
 
-    数据源 `gate_accesses`：168,068 行。
+    数据源 `gate_accesses`：源文件 168,068 行，导入 165,656 行。
     这是唯一带真实时间戳的空间数据集（精确到毫秒），人流分析全部基于它。
     """
 
@@ -685,7 +715,7 @@ class GateAccess(Base):
 class GateVisitCount(Base):
     """门禁入馆人次（每人一条累计值）。
 
-    数据源 `gate_visits`：56,817 行。
+    数据源 `gate_visits`：源文件 56,817 名读者，导入 40,000 行（其余行在源文件里是空的）。
     与 `GateAccess` 的区别：这是累计到馆次数的汇总表，没有时间维度，
     因此只能用来识别重度使用者与院系分布，不能做时段分析。
     """

@@ -13,7 +13,7 @@ import { useRoute, useRouter } from 'vue-router'
 import * as api from '../api/specialCollection'
 import AppIcon from '../components/common/AppIcon.vue'
 import { extractErrorMessage } from '../api/client'
-import { exhibitionStatusLabel } from '../utils/displayLabels'
+import { EXHIBITION_STATUS } from '../utils/displayLabels'
 import { scrollBehavior } from '../utils/motion'
 import { safeExternalUrl } from '../utils/url'
 import { useAuthStore } from '../stores/auth'
@@ -96,8 +96,12 @@ const position = computed(() => {
   }
 })
 
+/** 已知状态（draft/published/archived，白名单见 displayLabels.EXHIBITION_STATUS）
+ * 返回对应文案；空值或未知非空取值返回空串，由模板不渲染徽章 ——
+ * 未知状态不能冒充任何具体状态（也不回显原始枚举值）冒充馆方口径。 */
 function statusLabel(status) {
-  return exhibitionStatusLabel(status) || '已发布'
+  const key = String(status || '').trim()
+  return EXHIBITION_STATUS[key] || ''
 }
 
 async function load(id) {
@@ -125,6 +129,11 @@ async function load(id) {
 
 function backToCuration() {
   router.push({ name: 'special', query: { tab: 'curation' } })
+}
+
+/** 游客的登录入口：沿用 `/chat?login=1` 拉起登录框的既有路径，登录成功按 redirect 回本页。 */
+function goLogin() {
+  router.push({ name: 'chat', query: { login: '1', redirect: route.fullPath } })
 }
 
 function backToSpecial() {
@@ -209,10 +218,19 @@ function openExhibition(row) {
       <button class="btn btn-secondary btn-sm" type="button" @click="backToCuration">
         <AppIcon name="arrow-left" :size="13" /> 返回策展
       </button>
-      <span v-if="exhibition" class="exh-status">{{ statusLabel(exhibition.status) }}</span>
+      <div class="exh-top-side">
+        <span v-if="exhibition && statusLabel(exhibition.status)" class="exh-status">
+          {{ statusLabel(exhibition.status) }}
+        </span>
+        <!-- 独立展厅没有应用顶栏，游客的登录入口放在页头行；主题化样式，不用蓝色 CTA。 -->
+        <button v-if="!auth.isAuthenticated" class="exh-login" type="button" @click="goLogin">登录</button>
+      </div>
     </header>
 
-    <p v-if="error" class="exh-error" role="alert">{{ error }}</p>
+    <p v-if="error" class="exh-error" role="alert">
+      {{ error }}
+      <button class="exh-error-link" type="button" @click="load(route.params.id)">重试</button>
+    </p>
     <p v-else-if="loading" class="exh-loading">正在载入展览…</p>
 
     <template v-else-if="exhibition">
@@ -393,7 +411,7 @@ function openExhibition(row) {
 .exhibition-page {
   /* dh 色板正典在 style.css（亮暗两套），本页直接使用。 */
   min-height: 100vh;
-  padding: 24px 36px 48px;
+  padding: var(--space-6) var(--space-9) var(--space-12);
   color: var(--dh-ink);
   background: var(--dh-paper);
 }
@@ -402,9 +420,15 @@ function openExhibition(row) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   max-width: 1160px;
-  margin: 0 auto 16px;
+  margin: 0 auto var(--space-4);
+}
+
+.exh-top-side {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .exh-status {
@@ -414,11 +438,27 @@ function openExhibition(row) {
   font-size: var(--text-xs);
 }
 
+/* 登录入口与本页其它可点小件（章节按钮 / 标签 chip）同一副面孔：细边框 + 暖纸底，
+   悬停取赭红强调色；不使用全局 btn-cta —— 蓝色与 DH 主题冲突。 */
+.exh-login {
+  padding: 3px 12px;
+  border: 1px solid var(--dh-line);
+  background: var(--dh-surface);
+  color: var(--dh-ink-soft);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.exh-login:hover {
+  border-color: var(--dh-accent);
+  color: var(--dh-accent);
+}
+
 .exh-hero {
   max-width: 1160px;
   min-height: 360px;
-  margin: 0 auto 28px;
-  border: 1px solid rgb(247 241 229 / 10%);
+  margin: 0 auto var(--space-7);
+  border: 1px solid var(--dh-text-warm-10);
   color: var(--dh-text-warm);
   display: flex;
   align-items: flex-end;
@@ -427,11 +467,11 @@ function openExhibition(row) {
 .exh-hero-inner {
   width: 100%;
   max-width: 900px;
-  padding: 52px 48px 42px;
+  padding: var(--space-13) var(--space-12) 42px;
 }
 
 .exh-kicker {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
   color: var(--dh-border-warm);
   font-size: var(--text-xs);
   letter-spacing: 0.18em;
@@ -451,27 +491,27 @@ function openExhibition(row) {
 }
 
 .exh-subtitle {
-  margin: 12px 0 0;
-  color: rgb(247 241 229 / 86%);
+  margin: var(--space-3) 0 0;
+  color: color-mix(in srgb, var(--dh-text-warm) 86%, transparent);
   font-size: var(--text-body-md);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
 }
 
 .exh-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 18px;
+  gap: var(--space-2) 18px;
   margin: 18px 0 0;
-  color: rgb(247 241 229 / 62%);
+  color: var(--dh-text-warm-62);
   font-size: var(--text-xs);
 }
 
 .exh-statement {
   max-width: 76ch;
-  margin: 20px 0 0;
-  padding-top: 16px;
-  border-top: 1px solid rgb(247 241 229 / 18%);
-  color: rgb(247 241 229 / 78%);
+  margin: var(--space-5) 0 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--dh-text-warm-18);
+  color: color-mix(in srgb, var(--dh-text-warm) 78%, transparent);
   font-size: var(--text-sm);
   line-height: 1.8;
 }
@@ -486,7 +526,7 @@ function openExhibition(row) {
 
 .exh-lede {
   max-width: 900px;
-  padding: 4px 0 8px;
+  padding: var(--space-1) 0 var(--space-2);
 }
 
 .exh-lede h2 {
@@ -509,7 +549,7 @@ function openExhibition(row) {
   z-index: var(--z-menu);
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 10px 0;
   background: var(--dh-paper);
   border-bottom: 1px solid var(--dh-line);
@@ -518,8 +558,8 @@ function openExhibition(row) {
 .exh-nav button {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
+  gap: var(--space-2);
+  padding: 7px var(--space-3);
   border: 1px solid var(--dh-line);
   background: var(--dh-surface);
   color: var(--dh-ink-soft);
@@ -560,11 +600,11 @@ function openExhibition(row) {
   color: var(--dh-accent);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 
 .exh-section-head h2 {
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-1);
   font-family: var(--font-serif);
   font-size: 1.5rem;
   font-weight: var(--weight-semibold);
@@ -607,7 +647,7 @@ function openExhibition(row) {
 }
 
 .exh-badge {
-  padding: 2px 8px;
+  padding: 2px var(--space-2);
   border: 1px solid var(--dh-line);
   color: var(--dh-ink-soft);
   font-size: var(--text-2xs);
@@ -621,7 +661,7 @@ function openExhibition(row) {
   margin: 0 0 6px;
   font-family: var(--font-serif);
   font-size: 1.12rem;
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -655,7 +695,7 @@ function openExhibition(row) {
   gap: 10px;
   /* 钉底：说明行数不同时按钮行仍贴卡片底部 */
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: var(--space-3);
   border-top: 1px solid var(--dh-line);
 }
 
@@ -672,8 +712,8 @@ function openExhibition(row) {
 .exh-aside {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 16px;
-  padding-top: 8px;
+  gap: var(--space-4);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--dh-line);
 }
 
@@ -691,7 +731,7 @@ function openExhibition(row) {
 }
 
 .exh-chip {
-  padding: 4px 9px;
+  padding: var(--space-1) 9px;
   border: 1px solid var(--dh-line);
   background: var(--dh-surface);
   color: var(--dh-ink-soft);
@@ -717,15 +757,15 @@ function openExhibition(row) {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .exh-sources li {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .exh-source-kind {
@@ -746,8 +786,8 @@ function openExhibition(row) {
 
 .exh-footer {
   max-width: 1160px;
-  margin: 36px auto 0;
-  padding-top: 16px;
+  margin: var(--space-9) auto 0;
+  padding-top: var(--space-4);
   border-top: 1px solid var(--dh-line);
   display: flex;
   align-items: center;
@@ -758,14 +798,14 @@ function openExhibition(row) {
 
 .exh-pager {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .exh-error,
 .exh-loading {
   max-width: 1160px;
-  margin: 48px auto;
+  margin: var(--space-12) auto;
   color: var(--dh-ink-soft);
   text-align: center;
 }
@@ -776,10 +816,10 @@ function openExhibition(row) {
 
 @media (max-width: 767px) {
   .exhibition-page {
-    padding: 16px 16px 32px;
+    padding: var(--space-4) var(--space-4) var(--space-8);
   }
   .exh-hero-inner {
-    padding: 34px 22px 28px;
+    padding: 34px 22px var(--space-7);
   }
   .exh-stop-grid {
     grid-template-columns: 1fr;

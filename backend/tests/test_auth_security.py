@@ -65,6 +65,29 @@ class TestOptionalAuth:
         assert response.status_code == 401
 
 
+class TestLoginResponse:
+    def test_login_response_includes_full_name(self, client):
+        """CT-08：前端 displayName 优先 full_name，登录响应必须带回且与库中一致。"""
+        import sqlite3
+
+        from app.config import sqlite_file_path
+
+        response = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
+        assert response.status_code == 200
+        user = response.json()["user"]
+        assert user["username"] == "admin"
+
+        con = sqlite3.connect(sqlite_file_path())
+        try:
+            row = con.execute("SELECT full_name FROM users WHERE username = 'admin'").fetchone()
+        finally:
+            con.close()
+        assert row is not None
+        # 与库中一致且非空：空值会让前端的 full_name 分支形同虚设
+        assert user["full_name"] == row[0]
+        assert user["full_name"]
+
+
 class TestSecretKeyValidation:
     @pytest.mark.parametrize("key", sorted(_COMPROMISED_SECRET_KEYS))
     def test_known_committed_keys_are_rejected(self, key):

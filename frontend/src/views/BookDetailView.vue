@@ -8,6 +8,7 @@ import { extractErrorMessage } from '../api/client'
 import AppIcon from '../components/common/AppIcon.vue'
 import { bookStatusMeta, holdingStatusBadge } from '../utils/displayLabels'
 import { shelfText as formatShelfText } from '../utils/format'
+import { buildHoldingLocateQuery } from '../utils/layoutLocate'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,16 +23,22 @@ const isOnline = computed(() => route.query.source === 'opac')
 /**
  * 平面图定位参数。
  *
- * 线上模式优先带馆藏地原文（如「四楼嘉庚新书45架」）：布局页能用它定位到具体架号，
- * 只有索书号时只能到分类区间。两者都给，让布局页自己决定降级到哪一级。
+ * 线上模式优先带馆藏地原文（如「三楼嘉庚新书022架」）：布局页能用它给出目录楼层/架号，
+ * 只有索书号时只能按分类号做示意兜底。两者都给，让布局页按目录优先规则决定精度。
  */
 const locateQuery = computed(() => {
-  const callNo = (book.value?.call_no || '').trim()
-  if (!callNo) return null
   const holding = (book.value?.holdings || []).find((item) => item.shelf || item.location)
-  const shelfText = holding ? `${holding.location || ''} ${holding.shelf || ''}`.trim() : ''
-  return shelfText ? { call_no: callNo, shelf: shelfText } : { call_no: callNo }
+  return buildHoldingLocateQuery(holding, book.value?.call_no)
 })
+
+/** 线上复本逐条定位；location 提供楼层，shelf 提供具体架号。 */
+function holdingLocateQuery(holding) {
+  return buildHoldingLocateQuery(holding, book.value?.call_no)
+}
+
+const showGlobalLocate = computed(
+  () => Boolean(locateQuery.value) && (!isOnline.value || !book.value?.holdings?.length),
+)
 
 const availability = computed(() => {
   const value = book.value
@@ -122,7 +129,7 @@ function goBack() {
         <span v-else class="badge" :class="bookStatusMeta(book.status).badge">
           {{ bookStatusMeta(book.status).label }}
         </span>
-        <router-link v-if="locateQuery" class="locate-link" :to="{ name: 'layout', query: locateQuery }">
+        <router-link v-if="showGlobalLocate" class="locate-link" :to="{ name: 'layout', query: locateQuery }">
           <AppIcon name="layers" :size="14" />
           在平面图上定位
         </router-link>
@@ -153,6 +160,15 @@ function goBack() {
               <span class="badge" :class="holdingStatusBadge(holding.status)">
                 {{ holding.status || '状态未知' }}
               </span>
+              <router-link
+                v-if="holdingLocateQuery(holding)"
+                class="locate-link holding-locate"
+                :to="{ name: 'layout', query: holdingLocateQuery(holding) }"
+                :aria-label="`定位 ${holding.location || ''} ${holding.shelf || ''}`.trim()"
+              >
+                <AppIcon name="target" :size="13" />
+                定位
+              </router-link>
             </div>
             <div class="holding-meta">
               <span v-if="holding.call_no">索书号 {{ holding.call_no }}</span>
@@ -268,14 +284,14 @@ h2 {
 .detail-list dt {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
 }
 
 .detail-list dd {
   margin: 0;
   color: var(--color-text);
   font-size: var(--text-sm);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
   overflow-wrap: anywhere;
 }
 
@@ -319,6 +335,10 @@ h2 {
 .holding-place {
   color: var(--color-text);
   font-size: var(--text-sm);
+}
+
+.holding-locate {
+  padding: 2px 8px;
 }
 
 .holding-meta {

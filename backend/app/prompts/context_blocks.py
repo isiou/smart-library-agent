@@ -7,6 +7,11 @@
 
 ATTACHMENT_HEADER = "[用户上传的文件：{name}]"
 ATTACHMENT_FALLBACK_NAME = "附件"
+IMAGE_ATTACHMENT_HEADER = "[用户上传的图片：{names}]"
+IMAGE_ATTACHMENT_NOTE = (
+    "图片随本轮问题一并提供。请依据图片中真实可见的内容作答；"
+    "看不清或图片未包含的信息要明确说明，不得凭文件名或常识补造。"
+)
 
 WEB_SEARCH_GRANT = """
 [本轮允许联网搜索]

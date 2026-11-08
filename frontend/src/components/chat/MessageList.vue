@@ -5,11 +5,23 @@
  * 唯一不显然的地方是滚动策略：流式回答时自动跟到底部，但用户往上滚去读历史后
  * 就不再抢滚动条 —— 距底部 80px 以内才继续跟随（`followStream`）。
  * 不这么做的话，回答越长越会把用户正在读的那一段顶走。
+ *
+ * 自动跟随滚动是功能，不是动效：减少动态效果时只是不再「自动」跟随、跳转也不再
+ * 平滑滚（见 `motion.scrollBehavior()`），手动滚动、点击目录跳转、用户发消息后的
+ * 强制到底都照常工作，绝不把整个滚动关掉。
  */
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import ChatBubble from './ChatBubble.vue'
 import AppIcon from '../common/AppIcon.vue'
-import { scrollBehavior } from '../../utils/motion'
+import * as motion from '../../utils/motion'
+
+// `utils/motion.js` 会统一导出 `prefersReducedMotion()`；另一批次落地导出前，
+// 先用等价的 matchMedia 判断兜底，避免依赖导出时序。落地后删掉这段兜底即可。
+function prefersReducedMotion() {
+  if (typeof motion.prefersReducedMotion === 'function') return motion.prefersReducedMotion()
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
 
 defineEmits(['send'])
 
@@ -62,7 +74,12 @@ function outlineLabel(message) {
     .replace(/\s+/g, ' ')
     .trim()
   if (text) return text.length > 42 ? `${text.slice(0, 42)}…` : text
-  return message?.attachment_name ? `附件：${message.attachment_name}` : '（空提问）'
+  const attachmentName = message?.attachments?.[0]?.name || message?.attachment_name
+  if (attachmentName) {
+    const extra = message.attachments?.length > 1 ? ` 等 ${message.attachments.length} 个文件` : ''
+    return `附件：${attachmentName}${extra}`
+  }
+  return '（空提问）'
 }
 
 const outlineItems = computed(() =>
@@ -132,7 +149,7 @@ function jumpToMessage(anchor) {
   nextTick(() => {
     const target = listRef.value?.querySelector(`[data-message-anchor="${anchor}"]`)
     if (!target) return
-    target.scrollIntoView({ behavior: scrollBehavior(), block: 'start', inline: 'nearest' })
+    target.scrollIntoView({ behavior: motion.scrollBehavior(), block: 'start', inline: 'nearest' })
   })
 }
 
@@ -279,11 +296,12 @@ watch(
   },
 )
 
-// 只用一个 watcher 跟随流式内容（正文、工具调用、步骤）
+// 只用一个 watcher 跟随流式内容（正文、工具调用、步骤）。减少动态效果时不再
+// 自动把视口拽到底，由用户自己滚动；其余滚动入口（发消息、切会话、点目录）不受影响。
 watch(
   () => [props.streamText, props.streamReasoning, props.toolCalls],
   () => {
-    if (followStream.value) scrollToBottom(false)
+    if (followStream.value && !prefersReducedMotion()) scrollToBottom(false)
   },
   { deep: true },
 )
@@ -306,9 +324,6 @@ onUnmounted(() => {
     <div class="message-list" ref="listRef" :aria-busy="isStreaming" @scroll="onScroll">
       <p class="sr-only" aria-live="polite">{{ liveAnnouncement }}</p>
       <div v-if="historyLoading" class="loading-row">
-        <div class="loading-avatar">
-          <AppIcon name="loader" :size="18" />
-        </div>
         <span class="muted small">正在读取会话…</span>
       </div>
 
@@ -351,10 +366,9 @@ onUnmounted(() => {
 
       <!-- 已开始流式，但还什么都没收到 -->
       <div v-if="showLoading()" class="loading-row">
-        <div class="loading-avatar">
-          <AppIcon name="bot" :size="18" />
+        <div class="loading-dots" role="status" aria-label="正在生成回答">
+          <span></span><span></span><span></span>
         </div>
-        <div class="loading-dots"><span></span><span></span><span></span></div>
       </div>
 
       <div v-if="isStreaming && !showLoading()">
@@ -509,7 +523,7 @@ onUnmounted(() => {
   transform: translate(8px, -50%);
   transition:
     opacity 240ms ease,
-    transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform var(--duration-slow) var(--ease-enter);
 }
 
 .outline-dock.is-open .outline-panel {
@@ -578,16 +592,9 @@ onUnmounted(() => {
   background: var(--color-primary);
 }
 
-@media (max-width: 1099px) {
+@media (max-width: 1100px) {
   .outline-dock {
     display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .outline-panel,
-  .rail-mark {
-    transition: none;
   }
 }
 
@@ -617,37 +624,22 @@ onUnmounted(() => {
   animation: fadeIn var(--transition-normal) ease;
 }
 
-.loading-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-full);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  color: var(--color-text-muted);
-}
-
-/* 三点占位条：与用户气泡、附件卡片同一个软底色 `--color-bg-subtle`。
-   对话区是白底，只有软底才和纯文本的回答划清界限（见 AGENTS.md §4）。 */
+/* 等待态只留三点呼吸，不加头像、不套气泡底：与参考图一致，
+   读者看到的是「回答还在路上」，而不是另一个带图标的气泡。 */
 .loading-dots {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 10px 16px;
-  background: var(--color-bg-subtle);
-  border-radius: var(--radius-lg);
-  border-bottom-left-radius: var(--radius-sm);
+  gap: 5px;
+  padding: 10px 2px;
 }
 
 .loading-dots span {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--color-primary-strong);
-  animation: dotWave 1.2s ease-in-out infinite both;
+  background: var(--color-text-muted);
+  /* 等待波动是循环类环境动画，走 ambient 档（见 style.css 动效节奏）。 */
+  animation: dotPulse var(--duration-ambient) ease-in-out infinite both;
 }
 
 .loading-dots span:nth-child(1) {
@@ -662,17 +654,17 @@ onUnmounted(() => {
   animation-delay: 0s;
 }
 
-@keyframes dotWave {
+@keyframes dotPulse {
   0%,
   60%,
   100% {
-    transform: translateY(0);
-    opacity: 0.4;
+    opacity: 0.25;
+    transform: scale(0.8);
   }
 
   30% {
-    transform: translateY(-6px);
-    opacity: 1;
+    opacity: 0.95;
+    transform: scale(1);
   }
 }
 
@@ -686,7 +678,7 @@ onUnmounted(() => {
   max-width: 760px;
   min-height: 100%;
   margin: auto;
-  padding: clamp(28px, 6vh, 64px) 20px;
+  padding: clamp(var(--space-7), 6vh, 64px) 20px;
 }
 
 .welcome-icon {
@@ -709,7 +701,7 @@ onUnmounted(() => {
   font-size: var(--text-base);
   max-width: 46ch;
   margin: 0 auto var(--space-6);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
 }
 
 .welcome-hints {
@@ -738,16 +730,19 @@ onUnmounted(() => {
   justify-content: center;
   max-width: 100%;
   padding: 8px 14px;
-  border: 1px solid var(--color-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
-  background: var(--color-surface);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   text-align: center;
   overflow-wrap: anywhere;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .hint-chip:focus-visible {
@@ -756,7 +751,7 @@ onUnmounted(() => {
 }
 
 .hint-chip:hover {
-  border-color: var(--color-primary-text);
+  border-color: transparent;
   color: var(--color-primary-text);
   background: var(--color-primary-light);
 }
@@ -771,7 +766,7 @@ onUnmounted(() => {
   }
 
   .welcome {
-    padding: 28px 8px;
+    padding: var(--space-7) 8px;
   }
 
   .welcome-hints {
@@ -793,15 +788,15 @@ onUnmounted(() => {
   width: fit-content;
   margin: 0 auto var(--space-3);
   padding: 4px 12px;
-  border: 1px solid var(--color-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
-  background: var(--color-surface);
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
 
 .load-earlier:hover {
   color: var(--color-text);
-  border-color: var(--color-text-muted);
+  background: var(--color-inset);
 }
 </style>

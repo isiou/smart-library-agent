@@ -264,11 +264,16 @@ class TestRefineApi:
         """
         from app.main import app
 
+        # FastAPI 0.162 的 app.routes 是惰性 _IncludedRouter，不再直接暴露子路由；
+        # 端点清单以 OpenAPI 为准（与 check_docs.py 使用同一事实源）。
         methods: dict[str, set[str]] = {}
-        for route in app.routes:
-            path = getattr(route, "path", "")
+        for path, operations in app.openapi()["paths"].items():
             if "refine" in path:
-                methods.setdefault(path, set()).update(getattr(route, "methods", []) or [])
+                methods[path] = {
+                    method.upper()
+                    for method in operations
+                    if method in {"get", "post", "put", "patch", "delete"}
+                }
         assert methods, "没有找到 refine 端点"
         for path, verbs in methods.items():
             assert "GET" not in verbs, f"{path} 不应支持 GET"

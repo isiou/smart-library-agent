@@ -194,6 +194,10 @@ def _sanitize_article_html(raw_html: str, base_url: str) -> str:
                     attrs[attr] = value
             attrs["loading"] = "lazy"
             attrs["decoding"] = "async"
+            # 官网正文允许任意外链图片：强制 no-referrer，避免把站内 URL 泄露给
+            # 图片服务器（跟踪像素 / Referer 泄露）。与前端 markdown.js 的图片
+            # 渲染规则对齐。
+            attrs["referrerpolicy"] = "no-referrer"
             tag.attrs = attrs
             continue
 
@@ -502,13 +506,14 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 now = now_local_naive()
                 for item in fresh:
                     session.add(LatestNews(**item, last_seen_at=now, status="pending"))
-                for item in listed:
-                    if item["source_url"] in existing:
-                        await session.execute(
-                            LatestNews.__table__.update()
-                            .where(LatestNews.source_url == item["source_url"])
-                            .values(last_seen_at=now)
-                        )
+                if existing:
+                    # 已存在条目只续 `last_seen_at`：`existing` 正是 listed 里已入库的
+                    # 那部分 URL，合并成一条 IN 更新，不再逐行各发一次 UPDATE 往返。
+                    await session.execute(
+                        LatestNews.__table__.update()
+                        .where(LatestNews.source_url.in_(existing))
+                        .values(last_seen_at=now)
+                    )
                 run.added = len(fresh)
                 await session.commit()
             run.published, run.rejected = await review_pending(session, limit=20)
@@ -540,20 +545,18 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
 
 
 async def hourly_sync_loop(session_factory) -> None:
-    """启动时立刻同步一次，之后按落库配置的间隔执行；关闭时短暂轮询等待启用。"""
-    from app.services.sync_admin_service import DISABLED_POLL_SECONDS, get_loop_setting
+    """启动时立刻同步一次，之后按落库配置的间隔执行；关闭时短暂轮询等待启用。
 
-    while True:
-        setting = await get_loop_setting(session_factory, "latest_news")
-        try:
-            if setting["enabled"]:
-                await sync_news(session_factory, trigger="scheduled")
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Scheduled latest news sync failed")
-        seconds = setting["interval_hours"] * 3600 if setting["enabled"] else DISABLED_POLL_SECONDS
-        await asyncio.sleep(max(seconds, DISABLED_POLL_SECONDS))
+    循环骨架（读配置 → 启用时执行 → 异常记日志 → 按配置睡眠）收口到
+    `configurable_sync_loop`（BE-11），本服务只提供执行回调。运行记录由
+    `sync_news` 自己写 `latest_news_sync_runs`，不走壳的 `sync_runs` 记录。
+    """
+    from app.services.sync_admin_service import configurable_sync_loop
+
+    async def _work(_setting: dict) -> None:
+        await sync_news(session_factory, trigger="scheduled")
+
+    await configurable_sync_loop(session_factory, "latest_news", _work, record=False, log=logger)
 
 
 async def list_news(

@@ -16,10 +16,14 @@ DeepSeek 并计费，所以必须限流。
 from __future__ import annotations
 
 import ipaddress
+import logging
 import time
 from collections import defaultdict, deque
 
 from fastapi import HTTPException, Request, status
+
+
+logger = logging.getLogger(__name__)
 
 
 # (窗口秒数, 窗口内最大请求数)
@@ -148,6 +152,14 @@ def check(
     if len(bucket) >= cap:
         retry_after = max(1, int(window - (now - bucket[0])) + 1)
         action = "登录尝试" if scope.startswith("login") else "请求"
+        # 只记 scope 与是否登录，不记 IP/账号等可识别信息；这是线上判断
+        # 「点不动是限流还是故障」的唯一信号，此前 429 完全无痕。
+        logger.warning(
+            "rate limited scope=%s authed=%s retry_after=%ss",
+            scope,
+            user is not None,
+            retry_after,
+        )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(f"{action}过于频繁：{window // 60} 分钟内最多 {cap} 次，请 {retry_after} 秒后再试。"),

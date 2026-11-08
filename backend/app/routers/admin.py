@@ -10,10 +10,11 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import ONLINE_DATA_ENABLED
 from app.database.models import (
     Book,
     BorrowingRecord,
@@ -24,6 +25,7 @@ from app.database.models import (
 )
 from app.database.session import async_session, get_session
 from app.schemas.admin import (
+    AdminStatsOut,
     BookAdminListResponse,
     BookAdminResponse,
     BookCreate,
@@ -40,14 +42,14 @@ from app.schemas.admin import (
     UserCreate,
     UserUpdate,
 )
-from app.schemas.tasks import BackgroundTaskOut, TaskAcceptedOut
+from app.schemas.tasks import BackgroundTaskOut, TaskAcceptedOut, TaskConflictOut
+from app.services import book_search_service as bss
 from app.services import index_admin_service as index_admin
 from app.services import task_service
 from app.services.catalog_highlight_service import sync_all
 from app.utils.audit import audit
 from app.utils.auth import get_password_hash, require_admin
 from app.utils.pagination import page_window
-from app.utils.sql import escape_like
 
 
 logger = logging.getLogger(__name__)
@@ -66,7 +68,7 @@ def _book_integrity_error(exc: IntegrityError) -> HTTPException:
 # 统计概览
 
 
-@router.get("/stats")
+@router.get("/stats", response_model=AdminStatsOut)
 async def get_stats(session: AsyncSession = Depends(get_session), _admin=Depends(require_admin)):
     """概览统计：图书 / 规章 / 知识条目 / 会话 / 用户 / 在借数量。需管理员；只读。"""
     total_books = (await session.execute(select(func.count(Book.id)))).scalar()
@@ -105,6 +107,7 @@ async def index_status(
 @router.post("/indexes/rebuild-all", response_model=IndexJobOut)
 async def rebuild_all_indexes(
     body: IndexRebuildAllRequest,
+    request: Request,
     _admin=Depends(require_admin),
 ):
     """先清空目标集合，再在后台重建；`include_special` 决定是否清空特藏。"""
@@ -114,23 +117,41 @@ async def rebuild_all_indexes(
     if body.include_special:
         keys.append(index_admin.SPECIAL)
     try:
-        return index_admin.start_rebuild(keys, purge=True)
+        job = index_admin.start_rebuild(keys, purge=True)
     except index_admin.IndexJobBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # 清空并重建是不可撤销的破坏性动作：留下"谁在什么时候触发了哪些集合"。
+    audit(
+        "admin_indexes_rebuild_all",
+        actor_id=_admin.id,
+        target=job["id"],
+        request=request,
+        detail=f"collections={','.join(keys)} purge=true",
+    )
+    return job
 
 
 @router.post("/indexes/{collection}/rebuild", response_model=IndexJobOut)
 async def rebuild_index(
     collection: str,
+    request: Request,
     _admin=Depends(require_admin),
 ):
     """逐条安全替换一个集合的索引，不清空集合；特藏包含归档条目。"""
     try:
-        return index_admin.start_rebuild([collection], purge=False)
+        job = index_admin.start_rebuild([collection], purge=False)
     except index_admin.IndexJobBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit(
+        "admin_indexes_rebuild",
+        actor_id=_admin.id,
+        target=job["id"],
+        request=request,
+        detail=f"collection={collection} purge=false",
+    )
+    return job
 
 
 @router.get("/indexes/jobs/{job_id}", response_model=IndexJobOut)
@@ -147,14 +168,23 @@ async def index_job(
 
 @router.post("/indexes/clean-orphans", response_model=IndexCleanResult)
 async def clean_orphan_vectors(
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
     """删除数据库里已不存在的条目对应的向量；归档特藏不算孤儿。"""
     try:
-        return await index_admin.clean_orphan_vectors(session)
+        result = await index_admin.clean_orphan_vectors(session)
     except index_admin.IndexJobBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit(
+        "admin_indexes_clean_orphans",
+        actor_id=_admin.id,
+        target=result["deleted"],
+        request=request,
+        detail=f"deleted={result['deleted']}",
+    )
+    return result
 
 
 # 热门与推荐快照
@@ -168,13 +198,26 @@ async def _run_catalog_highlights_refresh(task_id: str) -> list[dict]:
         return [row.model_dump(mode="json") for row in results]
 
 
-@router.post("/catalog/highlights/refresh", response_model=TaskAcceptedOut, status_code=202)
-async def refresh_catalog_highlights(_admin=Depends(require_admin)):
+@router.post(
+    "/catalog/highlights/refresh",
+    response_model=TaskAcceptedOut,
+    status_code=202,
+    responses={409: {"model": TaskConflictOut}},
+)
+async def refresh_catalog_highlights(request: Request, _admin=Depends(require_admin)):
     """立即重新抓取 OPAC 热门榜与图书馆官网书单；单组失败会保留旧快照。
 
     抓取要访问十几个外部页面，几秒到几十秒不等，改为后台任务并返回 202；
     每组的 success / error 结果在任务结果里（`result` 是组结果数组）。
     """
+    # 热门榜与书单快照只来自 OPAC 与官网抓取；off 模式下该同步已被配置层关闭
+    # （CATALOG_HIGHLIGHTS_SYNC_ENABLED 随 ONLINE_DATA_MODE 强制为 0），
+    # 受理只会得到一次空跑任务。与同步面板 trigger_task 的闸同语义补上。
+    if not ONLINE_DATA_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="在线数据模式已关闭，无法刷新热门榜与书单；可在配置中将 ONLINE_DATA_MODE 设为 on 后重试",
+        )
     try:
         record = task_service.start_task(
             "刷新热门与书单",
@@ -183,6 +226,13 @@ async def refresh_catalog_highlights(_admin=Depends(require_admin)):
         )
     except task_service.TaskBusyError as exc:
         return JSONResponse(status_code=409, content=exc.payload())
+    # 这次刷新会覆盖面向读者的首页快照，属于对外可见的写操作，记一条审计。
+    audit(
+        "admin_catalog_highlights_refresh",
+        actor_id=_admin.id,
+        target=record.id,
+        request=request,
+    )
     return task_service.accepted(record)
 
 
@@ -218,23 +268,22 @@ async def list_books(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """图书分页列表（按 id 倒序，最新在前）。需管理员；只读。"""
+    """图书分页列表。需管理员；只读。
+
+    空 `q` 按 id 倒序（最新在前）；有关键词时与公开检索共用
+    `book_search_service.search_page()`（≥3 字单关键词走 FTS5 trigram，其余走
+    一次扫描同时取总数与本页），按 `title, id` 排序 —— 原来的五个 LIKE 在
+    COUNT 与页查询上各扫一遍全表，45 万行实测 219ms，FTS 路径是个位数毫秒。
+    """
+    keyword = q.strip()
+    if keyword:
+        offset, limit = page_window(page, size)
+        books, total = await bss.search_page(session, keyword, offset=offset, limit=limit)
+        return BookAdminListResponse(items=list(books), total=total, page=page, size=size)
+
     offset, limit = page_window(page, size)
-    query = select(Book)
-    count_query = select(func.count(Book.id))
-    if q.strip():
-        pattern = f"%{escape_like(q.strip())}%"
-        condition = or_(
-            Book.title.like(pattern, escape="\\"),
-            Book.author.like(pattern, escape="\\"),
-            Book.isbn.like(pattern, escape="\\"),
-            Book.call_no.like(pattern, escape="\\"),
-            Book.marc_no.like(pattern, escape="\\"),
-        )
-        query = query.where(condition)
-        count_query = count_query.where(condition)
-    total = (await session.execute(count_query)).scalar() or 0
-    result = await session.execute(query.order_by(Book.id.desc()).offset(offset).limit(limit))
+    total = (await session.execute(select(func.count(Book.id)))).scalar() or 0
+    result = await session.execute(select(Book).order_by(Book.id.desc()).offset(offset).limit(limit))
     return BookAdminListResponse(items=list(result.scalars().all()), total=total, page=page, size=size)
 
 
@@ -489,7 +538,7 @@ async def return_book(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """办理还书，记录不存在时 404、已归还时 400。需管理员。
+    """办理还书，记录不存在时 404、已归还时 409。需管理员。
 
     副作用：写 `returned_at`，状态改为 `returned` 或 `returned_late`
     （按东八区当天与应还日期比较）；该书没有其他在借记录时把 `Book.status`
@@ -500,7 +549,8 @@ async def return_book(
     if not record:
         raise HTTPException(status_code=404, detail="借阅记录不存在")
     if record.status not in {"borrowed", "overdue"}:
-        raise HTTPException(status_code=400, detail="该图书当前不在借出状态")
+        # 409 而不是 400：请求本身合法，冲突的是资源当前状态（API_STYLE 的口径）。
+        raise HTTPException(status_code=409, detail="该图书当前不在借出状态")
 
     from app.utils.datetimes import now_local_naive
 

@@ -1,7 +1,7 @@
 /**
  * 图书检索页的状态：结果、分页、分类与数据源。
  *
- * db 模式走 `GET /books/search`，online 模式走 `GET /catalog/search`。
+ * db 模式走 `GET /books`，online 模式走 `GET /catalog`（均为主入口，`/search` 是兼容别名）。
  * 单册详情由视图按需直取（本地 `/books/{id}` 或在线 `/catalog/books/{marc_no}`），
  * 不在 store 里长期保存 —— 详情抽屉一次一取，没有跨页复用的需求。
  */
@@ -31,7 +31,9 @@ export const useBookStore = defineStore('books', () => {
     if (configLoaded.value) return config.value
     try {
       config.value = await catalogApi.getCatalogConfig()
-      source.value = config.value.source === 'online' ? 'online' : 'db'
+      // 能力协商以后端的 `online` 布尔为准（/catalog/config 在 db 模式同样返回）；
+      // `source` 仍保留，供需要显示「在线/本地馆藏目录」文案的场景使用。
+      source.value = config.value.online ? 'online' : 'db'
       configError.value = ''
       // 只有成功才记住：一次瞬时失败若也置真，整个会话都会错误地走 db 分支。
       configLoaded.value = true

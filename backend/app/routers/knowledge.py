@@ -6,8 +6,11 @@ import logging
 import os
 import re
 import uuid
+from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from ollama import ResponseError
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +28,7 @@ from app.schemas.knowledge import (
     KnowledgeEntryCreate,
     KnowledgeEntryResponse,
     KnowledgeEntryUpdate,
+    KnowledgeListOut,
     KnowledgeStatsOut,
     WechatImportRequest,
     normalize_knowledge_category,
@@ -35,7 +39,8 @@ from app.services.document_service import DocumentService
 from app.services.knowledge_vector_service import vectorize_entry as _vectorize_entry
 from app.services.rag_service import RAGService
 from app.utils import rate_limit
-from app.utils.auth import get_current_user, get_optional_user, require_admin
+from app.utils.audit import audit
+from app.utils.auth import require_admin
 from app.utils.executors import run_llm
 from app.utils.pagination import page_window
 from app.utils.sql import escape_like
@@ -45,6 +50,28 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
 
 _STALE_PDF_MESSAGE = "处理失败：服务重启前未能完成，请重新上传。"
+# 内容已入库但语义索引未建立时的统一提示：出现在条目响应的 index_warning 字段。
+# 文案固定、不带异常细节 —— 异常文本可能携带类型、URL 或内部路径，见 _index_error_category。
+_INDEX_WARNING = "语义索引暂未建立：内容已保存，请稍后在管理页重建索引。"
+# “重建全部”按批取整行的大小。特藏重建同款分批（special_collection_service.reindex_items）。
+_REINDEX_BATCH_SIZE = 50
+
+
+def _index_error_category(exc: BaseException) -> str:
+    """把向量化异常折算成响应体里的短类别文案。
+
+    原始异常只进日志（exc_info=True）；按异常类型分类，不按异常消息文本匹配。
+    """
+    if isinstance(exc, (httpx.HTTPError, TimeoutError, ConnectionError, ResponseError)):
+        # Ollama 连不上、超时或返回错误响应，最终都落到这几类。
+        return "嵌入服务不可用"
+    return "向量库写入失败"
+
+
+def _entry_response(entry: KnowledgeEntry, *, index_warning: str | None = None) -> KnowledgeEntryResponse:
+    payload = KnowledgeEntryResponse.model_validate(entry)
+    payload.index_warning = index_warning
+    return payload
 
 
 async def recover_stale_pdf_entries() -> int:
@@ -71,7 +98,7 @@ async def recover_stale_pdf_entries() -> int:
 # 条目增删改查
 
 
-@router.get("")
+@router.get("", response_model=KnowledgeListOut)
 async def list_entries(
     # 必须有上界：否则 `size=-1` 会以 `LIMIT -1` 传到 SQLAlchemy，而 SQLite 把
     # 它当成「不限量」，整张表连同每行的 PDF/公众号全文 `content` 一起返回。
@@ -81,8 +108,11 @@ async def list_entries(
     category: str = "",
     source: str = "",
     session: AsyncSession = Depends(get_session),
-    current_user=Depends(get_current_user),
+    _admin=Depends(require_admin),
 ):
+    # 可见性口径（用户裁定，2026-11 终版）：知识库正文与板块**仅管理员可直接
+    # 查看**；所有用户（含游客）只能通过智能助手检索获取内容（工具层直查
+    # ChromaDB，不经本端点，见 app/tools/knowledge_search.py）。
     offset, limit = page_window(page, size)
     query = select(KnowledgeEntry)
     count_query = select(func.count(KnowledgeEntry.id))
@@ -121,11 +151,12 @@ async def list_entries(
     result = await session.execute(query)
     entries = result.scalars().all()
 
-    return {
-        "items": [KnowledgeEntryResponse.model_validate(e) for e in entries],
-        "total": total,
-        "page": page,
-    }
+    return KnowledgeListOut(
+        items=[KnowledgeEntryResponse.model_validate(e) for e in entries],
+        total=total,
+        page=page,
+        size=size,
+    )
 
 
 @router.get("/stats", response_model=KnowledgeStatsOut)
@@ -160,9 +191,17 @@ async def knowledge_stats(
 async def get_entry(
     entry_id: int,
     session: AsyncSession = Depends(get_session),
-    _current_user=Depends(get_optional_user),
+    _admin=Depends(require_admin),
 ):
-    """读取单条知识库来源，供对话引用链接查看原文。"""
+    """读取单条知识库条目；**仅管理员**。
+
+    可见性口径（用户裁定，2026-11 终版）：知识库正文与板块仅管理员可直接查看，
+    游客与普通用户只能通过智能助手检索获取内容。因此这里用 `require_admin`
+    而非 `get_current_user`——普通登录用户会得到 403 而不是 401，前端拦截器
+    只对 401 触发全局登出，403 留在原页面展示权限提示，不会把人踢下线。
+    匿名请求仍为 401（`require_admin` 内部先过登录），前端据此提示"该功能
+    需要登录"。对话侧检索见 `app/tools/knowledge_search.py`（对所有人开放）。
+    """
     entry = await session.get(KnowledgeEntry, entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="知识条目不存在")
@@ -172,6 +211,7 @@ async def get_entry(
 @router.post("", response_model=KnowledgeEntryResponse, status_code=201)
 async def create_entry(
     body: KnowledgeEntryCreate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
@@ -186,20 +226,25 @@ async def create_entry(
     session.add(entry)
     await session.commit()
     await session.refresh(entry)
+    audit("knowledge_create", actor_id=_admin.id, target=entry.id, request=request)
+
+    # 嵌入是最长 120s 的网络调用；先收口 refresh 留下的读事务，不让 WAL 快照
+    # 被钉住（对齐 reindex_entry 的做法）。
+    await session.commit()
 
     try:
         written, _ = await asyncio.to_thread(_vectorize_entry, entry)
-    except Exception as e:
-        # 条目建好了，索引没建成。如实报告，不能在没有向量的情况下报
-        # is_vectorized=True。
-        logger.warning("Vectorization failed for entry %s: %s", entry.id, e)
+    except Exception:
+        # 条目建好了，索引没建成。内容本身已入库，按 201 返回并在 index_warning
+        # 说明；如实报告，不能在没有向量的情况下报 is_vectorized=True。
+        logger.warning("Vectorization failed for entry %s", entry.id, exc_info=True)
         entry.is_vectorized = False
         await session.commit()
         # `updated_at` 由库里的 `onupdate` 维护，提交后 SQLAlchemy 无法
         # 预知该值，属性因此过期；序列化前重新加载，否则 pydantic 会在 async
         # greenlet 之外触发懒加载并抛 MissingGreenlet。
         await session.refresh(entry)
-        return KnowledgeEntryResponse.model_validate(entry)
+        return _entry_response(entry, index_warning=_INDEX_WARNING)
 
     entry.is_vectorized = written > 0
     await session.commit()
@@ -211,6 +256,7 @@ async def create_entry(
 async def update_entry(
     entry_id: int,
     body: KnowledgeEntryUpdate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
@@ -228,19 +274,24 @@ async def update_entry(
 
     await session.commit()
     await session.refresh(entry)
+    audit("knowledge_update", actor_id=_admin.id, target=entry.id, request=request)
+
+    # 嵌入是最长 120s 的网络调用；先收口 refresh 留下的读事务，不让 WAL 快照
+    # 被钉住（对齐 reindex_entry 的做法）。
+    await session.commit()
 
     try:
         # replace_entry_vectors 先算嵌入再删旧向量，所以这里失败时原有向量分毫未动，
         # 不会出现「条目从检索中消失，而 API 返回 200」。
         written, _ = await asyncio.to_thread(_vectorize_entry, entry)
-    except Exception as e:
+    except Exception:
+        # 内容保存不因索引失败而撤回：与其他成功路径同一契约，返回 200 +
+        # is_vectorized=False + index_warning，由管理员稍后显式重建。
+        logger.warning("Re-vectorization failed for entry %s", entry.id, exc_info=True)
         entry.is_vectorized = False
         await session.commit()
-        logger.warning("Re-vectorization failed for entry %s: %s", entry.id, e)
-        raise HTTPException(
-            status_code=500,
-            detail="内容已保存，但重建语义索引失败。原有索引未被破坏，请稍后重试。",
-        ) from e
+        await session.refresh(entry)
+        return _entry_response(entry, index_warning=_INDEX_WARNING)
 
     entry.is_vectorized = written > 0
     await session.commit()
@@ -251,6 +302,7 @@ async def update_entry(
 @router.delete("/{entry_id}")
 async def delete_entry(
     entry_id: int,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
@@ -259,14 +311,26 @@ async def delete_entry(
     if not entry:
         raise HTTPException(status_code=404, detail="条目不存在")
 
+    # 顺序很重要：先把「已索引」标记降下来并提交，再删向量。
+    # 反过来（先删向量）如果随后 commit 失败，库里会留下「行还在、标记仍是
+    # is_vectorized=True、向量已经没了」的静默丢失 —— 检索永远查不到它，而
+    # 所有地方都显示它已索引。降标记后失败，最坏只是孤儿向量，且已被标记出来。
+    entry.is_vectorized = False
+    await session.commit()
+
     try:
         deleted_vectors = await asyncio.to_thread(RAGService.delete_entry_vectors, entry_id)
     except Exception as e:
         logger.exception("Failed to delete vectors for knowledge entry %s", entry_id)
         raise HTTPException(status_code=500, detail="删除语义索引失败，请稍后重试。") from e
 
-    await session.delete(entry)
+    # 提交后上面的 `entry` 已过期（expire_on_commit）；再取一次拿到可直接删除的
+    # 实例，避免在 async 会话里对过期属性触发隐式加载（MissingGreenlet）。
+    entry = await session.get(KnowledgeEntry, entry_id)
+    if entry is not None:
+        await session.delete(entry)
     await session.commit()
+    audit("knowledge_delete", actor_id=_admin.id, target=entry_id, request=request)
     return {"deleted": True, "deleted_vectors": deleted_vectors}
 
 
@@ -288,6 +352,10 @@ async def upload_pdf(
     `refine_provider` 默认取服务端的 `REFINE_PROVIDER`；DeepSeek API key 只从
     环境变量读，绝不从请求里取。
     """
+    # 上传解析是纯 CPU 活（分块读取 + pypdf 读页数 + 抽取），即使调用方是管理员
+    # 也要有独立配额：一个合法身份连续上传就能把工作线程池打满。
+    # 与 AI 整理的费用配额分开计，否则「整理几次」会把上传额度一起吃掉。
+    rate_limit.check(request, _admin, limit=rate_limit.READ_LIMIT, scope="upload")
     if refine:
         rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
@@ -315,16 +383,15 @@ async def upload_pdf(
 
     # 保存文件
 
-    import aiofiles
-
     # 清洗客户端传来的文件名：它既写进 `title`，也用于磁盘上的文件名。
     # os.path.basename 已经能挡住目录穿越，这里再剥掉控制字符并限制长度。
     raw_name = os.path.basename(file.filename or "upload.pdf")
     raw_name = re.sub(r"[\x00-\x1f\x7f]", "", raw_name)[:120]
     safe_filename = f"{uuid.uuid4().hex}_{raw_name}"
     file_path = os.path.join(UPLOAD_DIR, safe_filename)
-    async with aiofiles.open(file_path, "wb") as f:
-        await f.write(content)
+    # 写盘放到线程：这是全项目唯一的异步文件写入点，为它保留 aiofiles 依赖
+    # 不值得，一次 to_thread 的粒度已经足够。
+    await asyncio.to_thread(Path(file_path).write_bytes, content)
 
     # 页数在启动后台流水线前检查：200 页的解析是分钟级 CPU 占用，等任务开始
     # 才失败会让客户端先拿到 202、再在状态轮询里看到一个迟到的 failed。
@@ -373,6 +440,9 @@ async def upload_pdf(
                 refine_provider,
             )
         )
+        # PDF 上传建出的条目同样算一次 create 审计；放在任务登记之后，
+        # 回滚路径（任务登记失败）不会留下一条没落库的审计。
+        audit("knowledge_create", actor_id=_admin.id, target=entry_id, request=request)
     except Exception as e:
         # 回滚这次只做了一半的上传：删掉已保存的文件与占位行，
         # 既不漏文件，也不留下查不到的 status='processing' 条目。
@@ -603,9 +673,12 @@ async def _process_pdf_task(
 @router.post("/import-wechat")
 async def import_wechat(
     body: WechatImportRequest,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    # 抓正文同样会出站并做整页解析，按上传同口径限流。
+    rate_limit.check(request, _admin, limit=rate_limit.READ_LIMIT, scope="upload")
     if body.url:
         try:
             text = await asyncio.to_thread(DocumentService.scrape_wechat_url, body.url)
@@ -642,22 +715,24 @@ async def import_wechat(
     session.add(entry)
     await session.commit()
     await session.refresh(entry)
+    audit("knowledge_create", actor_id=_admin.id, target=entry.id, request=request)
+
+    # 嵌入是最长 120s 的网络调用；先收口 refresh 留下的读事务，不让 WAL 快照
+    # 被钉住（对齐 reindex_entry 的做法）。
+    await session.commit()
 
     try:
         # 先嵌入再报成功：嵌入失败时条目仍会留在知识库列表里，必须同时把它标成
         # 未向量化，否则用户看到的是一条永远检索不到却没有异常说明的记录。
         written, _ = await asyncio.to_thread(_vectorize_entry, entry)
-    except Exception as e:
+    except Exception:
+        # 内容本身已入库，按 200 返回并在 index_warning 说明，与 create/update
+        # 同一契约；异常细节只进日志，不进响应体。
+        logger.warning("WeChat import embedding failed for entry %s", entry.id, exc_info=True)
         entry.is_vectorized = False
         await session.commit()
-        logger.warning("WeChat import embedding failed for entry %s: %s", entry.id, e)
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                f"内容已保存为条目 {entry.id}，但建立向量索引失败：{e}。"
-                "条目当前不会被检索到，请稍后使用“重建索引”重试。"
-            ),
-        ) from e
+        await session.refresh(entry)
+        return _entry_response(entry, index_warning=_INDEX_WARNING)
 
     entry.is_vectorized = written > 0
     await session.commit()
@@ -688,7 +763,8 @@ async def reindex_entry(
         entry.is_vectorized = False
         await session.commit()
         logger.exception("Reindex failed for knowledge entry %s", entry.id)
-        raise HTTPException(status_code=500, detail="重建语义索引失败，请稍后重试。") from e
+        # 嵌入后端不可用属于「依赖不可用」，503 而不是 500；文案固定，不透传异常细节。
+        raise HTTPException(status_code=503, detail="重建语义索引失败，请稍后重试。") from e
 
     entry.is_vectorized = written > 0
     await session.commit()
@@ -714,46 +790,58 @@ async def reindex_all(
     一条都索引不了时返回非 2xx；部分成功返回 200，但带上明确的 `failed` 计数与逐条
     错误，调用方不会把它误当成一次干净的重建。
     """
-    result = await session.execute(select(KnowledgeEntry))
-    entries = result.scalars().all()
-    # 一次读事务不能跨每一条的嵌入；先结束，再逐条短事务回写。
-    await session.commit()
+    # 只先取 id，再按批取整行：一次 select 全表会把全部条目正文（含 PDF/公众号
+    # 全文）一次性读进内存；分批后峰值只与批大小有关（对齐特藏 reindex_items）。
+    entry_ids = list((await session.execute(select(KnowledgeEntry.id))).scalars().all())
+    total = len(entry_ids)
 
     indexed = 0
     skipped: list[int] = []
     errors: list[dict] = []
 
-    for entry in entries:
-        if session.in_transaction():
-            await session.commit()
-        try:
-            written, version = await asyncio.to_thread(_vectorize_entry, entry, upgrade=upgrade)
-        except Exception as e:
-            errors.append({"entry_id": entry.id, "error": str(e)})
-            continue
-        if written == 0:
-            skipped.append(entry.id)
-            entry.is_vectorized = False
-            continue
-        entry.is_vectorized = True
-        # 版本号在事件循环线程上回写：`_vectorize_entry` 在工作线程里跑，
-        # 而 `entry` 是绑在这个会话上的 ORM 对象。
-        entry.vectorization_version = version
-        indexed += 1
+    for batch_start in range(0, total, _REINDEX_BATCH_SIZE):
+        batch_ids = entry_ids[batch_start : batch_start + _REINDEX_BATCH_SIZE]
+        batch_entries = (
+            (await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id.in_(batch_ids))))
+            .scalars()
+            .all()
+        )
+        # 一次读事务不能跨每一条的嵌入；先结束，再逐条短事务回写。
+        await session.commit()
 
-    await session.commit()
+        for entry in batch_entries:
+            if session.in_transaction():
+                await session.commit()
+            try:
+                written, version = await asyncio.to_thread(_vectorize_entry, entry, upgrade=upgrade)
+            except Exception as e:
+                # 原始异常只进日志；响应体里的 errors[] 只带短类别文案。
+                logger.warning("Reindex-all failed for entry %s", entry.id, exc_info=True)
+                errors.append({"entry_id": entry.id, "error": _index_error_category(e)})
+                continue
+            if written == 0:
+                skipped.append(entry.id)
+                entry.is_vectorized = False
+                continue
+            entry.is_vectorized = True
+            # 版本号在事件循环线程上回写：`_vectorize_entry` 在工作线程里跑，
+            # 而 `entry` 是绑在这个会话上的 ORM 对象。
+            entry.vectorization_version = version
+            indexed += 1
 
-    if indexed == 0 and entries:
+        await session.commit()
+
+    if indexed == 0 and total:
         raise HTTPException(
             status_code=503,
             detail=(
-                f"全部 {len(entries)} 个条目都未能建立索引（{len(errors)} 个错误），"
+                f"全部 {total} 个条目都未能建立索引（{len(errors)} 个错误），"
                 "原有索引保持不变。请确认 Ollama 与 bge-m3 可用后重试。"
             ),
         )
 
     return {
-        "total": len(entries),
+        "total": total,
         "indexed": indexed,
         "skipped_empty": skipped,
         "errors": errors,

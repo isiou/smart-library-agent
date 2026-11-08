@@ -38,7 +38,7 @@ frontend/.start_installed
 
 # 图书馆开放数据（大赛附件，约 107 MB 原始数据 + 导入产物）
 # 原始数据不入库：体量大、含读者行为记录，且需按 .env 指向的路径单独获取。
-lib-data/
+lib-data/*
 
 # IDE / AI 工具目录（本地配置，不入库）
 .vscode/
@@ -51,8 +51,14 @@ backend/chroma_probe_*/
 backend/hfprobe_*/
 backend/scripts/.tmp/
 
+backend/.ptmp/
+
+
 # environment
 .env
 
 # pip 安装临时元数据目录（Windows 上会出现在 backend/ 根目录）
+backend/pip-*/
+pip-install-*/
 pip-metadata-*/
+pip-unpack-*/

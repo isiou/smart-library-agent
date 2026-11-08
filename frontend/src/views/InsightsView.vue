@@ -227,9 +227,10 @@ onMounted(load)
         <AppIcon name="info" :size="15" />
         <span>{{ error }}</span>
       </span>
+      <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
     </div>
 
-    <div v-if="loading && !report" class="state-card">
+    <div v-if="loading && !report" class="state-card" role="status">
       <AppIcon name="loader" :size="18" />
       <span>正在读取分析快照…</span>
     </div>
@@ -517,9 +518,9 @@ onMounted(load)
       </div>
     </template>
 
-    <div v-else-if="!error" class="state-card">
-      <AppIcon name="info" :size="18" />
-      <span>暂无分析快照，请点击「重新分析」生成</span>
+    <div v-else-if="!error" class="empty-state">
+      <AppIcon name="info" :size="36" />
+      <p>暂无分析快照，请点击「重新分析」生成</p>
     </div>
   </div>
 </template>
@@ -666,7 +667,7 @@ onMounted(load)
   margin: 0 0 var(--space-3);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 /* 供需缺口 */
@@ -817,7 +818,7 @@ onMounted(load)
 .insight-title {
   margin: 0 0 6px;
   font-weight: var(--weight-semibold);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .sample-list {
@@ -958,7 +959,7 @@ onMounted(load)
   margin: 0 0 var(--space-2);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .method-note:last-child {
@@ -976,7 +977,7 @@ onMounted(load)
   margin: var(--space-3) 0 0;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .empty-note {

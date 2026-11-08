@@ -6,6 +6,10 @@ import { useAuthStore } from '../stores/auth'
 import AppIcon from '../components/common/AppIcon.vue'
 import BaseModal from '../components/common/BaseModal.vue'
 import PagerBar from '../components/common/PagerBar.vue'
+import TaskStatus from '../components/common/TaskStatus.vue'
+import { notify } from '../composables/useNotice'
+import { useAsyncGuard } from '../composables/useAsyncGuard'
+import { useBackgroundTask } from '../composables/useBackgroundTask'
 import { NEWS_STATUS, categoryLabel } from '../utils/displayLabels'
 import { formatDate, formatDateTime } from '../utils/format'
 import { scrollBehavior } from '../utils/motion'
@@ -32,10 +36,7 @@ const query = ref('')
 const items = ref([])
 const total = ref(0)
 const status = ref(null)
-const loading = ref(false)
 const syncing = ref(false)
-const error = ref('')
-const notice = ref('')
 const editingId = ref(null)
 const saving = ref(false)
 const statusSavingIds = ref([])
@@ -44,39 +45,49 @@ const page = ref(1)
 const pageSize = 20
 const editForm = ref({})
 
+// 列表与同步状态是两个数据集、两条防过期线（原实现共享一个 loadSeq）。
+// 状态请求用独立 guard 实例：它由列表收口后追加发出，旧实现里它不碰
+// loading 也不进错误横幅 —— 共用主 guard 会让 loading 在状态请求期间重新点亮。
+const { loading, error, run: runList } = useAsyncGuard('消息加载失败，请稍后重试。')
+const { run: runStatus } = useAsyncGuard()
+
 async function load() {
-  const ticket = ++loadSeq
-  loading.value = true
-  error.value = ''
-  try {
-    const result = await newsApi.listLatestNews({
-      category: activeCategory.value,
-      q: query.value.trim(),
-      status: activeStatus.value,
-      includeUnpublished: isAdmin.value,
-      page: page.value,
-      size: pageSize,
-    })
-    if (ticket !== loadSeq) return
-    items.value = result.items
-    total.value = result.total
-    // 同步状态是附加信息，不能阻塞列表收口；慢请求会让整页停在「正在加载」。
-    if (isAdmin.value) loadStatus(ticket)
-    else status.value = null
-  } catch (e) {
-    if (ticket === loadSeq) error.value = extractErrorMessage(e, '消息加载失败，请稍后重试。')
-  } finally {
-    if (ticket === loadSeq) loading.value = false
-  }
+  const result = await runList(
+    () =>
+      newsApi.listLatestNews({
+        category: activeCategory.value,
+        q: query.value.trim(),
+        status: activeStatus.value,
+        includeUnpublished: isAdmin.value,
+        page: page.value,
+        size: pageSize,
+      }),
+    { latest: true, latestKey: 'latest-news-list' },
+  )
+  // undefined = 过期丢弃或失败（失败文案已进 guard 的 error ref）
+  if (!result) return
+  items.value = result.items
+  total.value = result.total
+  // 同步状态是附加信息，不能阻塞列表收口；慢请求会让整页停在「正在加载」。
+  if (isAdmin.value) loadStatus()
+  else status.value = null
 }
 
-async function loadStatus(ticket) {
-  try {
-    const nextStatus = await newsApi.getLatestNewsStatus()
-    if (ticket === loadSeq) status.value = nextStatus
-  } catch {
-    if (ticket === loadSeq) status.value = null
-  }
+async function loadStatus() {
+  // 状态拉取失败按「无状态」处理（返回 null），不进错误横幅；undefined 只剩
+  // 「过期丢弃」一种含义，不能覆盖新请求已写入的状态。
+  const nextStatus = await runStatus(
+    async () => {
+      try {
+        return await newsApi.getLatestNewsStatus()
+      } catch {
+        return null
+      }
+    },
+    { latest: true, latestKey: 'latest-news-status' },
+  )
+  if (nextStatus === undefined) return
+  status.value = nextStatus
 }
 
 /** 撤下 / 改状态后当前页可能已经空了，回退一页再取。 */
@@ -88,7 +99,6 @@ async function reloadKeepingPage() {
   }
 }
 
-let loadSeq = 0
 let searchTimer
 watch([activeCategory, activeStatus, query], () => {
   page.value = 1
@@ -107,16 +117,33 @@ onMounted(load)
 // 卸载要清掉待触发的防抖：否则离开本页后它照样会发一次列表请求
 onUnmounted(() => clearTimeout(searchTimer))
 
+// 手动同步是后台任务：提交立即返回 202，整轮抓取 + AI 审核按 task_id 轮询。
+// start() 到终态才 resolve，`syncing` 因此覆盖整个后台执行期，按钮不会提前恢复。
+const syncTask = useBackgroundTask()
+const { elapsed: syncTaskElapsed, statusLabel: syncTaskStatusLabel } = syncTask
+
 async function sync() {
+  if (syncing.value) return
   syncing.value = true
-  notice.value = ''
   error.value = ''
   try {
-    const run = await newsApi.syncLatestNews()
-    notice.value = `${run.status === 'partial' ? '部分同步完成' : '同步完成'}：检查 ${run.fetched} 条，新增 ${run.added} 条，审核通过 ${run.published} 条，待审核 ${run.pending} 条。${run.error || ''}`
-    await load()
-  } catch (e) {
-    error.value = extractErrorMessage(e, '同步失败，请检查网络或服务日志。')
+    await syncTask.start(() => newsApi.syncLatestNews(), {
+      onDone: async (res) => {
+        notify(
+          `${res?.status === 'partial' ? '部分同步完成' : '同步完成'}：检查 ${res?.fetched ?? 0} 条，新增 ${res?.added ?? 0} 条，审核通过 ${res?.published ?? 0} 条，待审核 ${res?.pending ?? 0} 条。${res?.error || ''}`,
+        )
+        await load()
+      },
+      onError: (err) => {
+        if (err?.response?.status === 409) {
+          // 同步面板 / 定时任务正在跑（detail 无 task_id）：瞬时冲突，轻提示即可。
+          // 同 key 任务在跑的 409 带 task_id，useBackgroundTask 已转投轮询，不会到这里。
+          notify(extractErrorMessage(err, '同步失败，请检查网络或服务日志。'), 'error')
+        } else {
+          error.value = extractErrorMessage(err, '同步失败，请检查网络或服务日志。')
+        }
+      },
+    })
   } finally {
     syncing.value = false
   }
@@ -157,7 +184,7 @@ async function saveEdit(item, statusValue) {
     if (statusValue) payload.status = statusValue
     await newsApi.updateLatestNews(item.id, payload)
     editingId.value = null
-    notice.value = statusValue === 'published' ? '消息已发布' : '消息已保存。'
+    notify(statusValue === 'published' ? '消息已发布' : '消息已保存。')
     await reloadKeepingPage()
   } catch (e) {
     error.value = extractErrorMessage(e, '保存失败，请重试。')
@@ -172,7 +199,7 @@ async function setStatus(item, nextStatus) {
   error.value = ''
   try {
     await newsApi.updateLatestNews(item.id, { status: nextStatus })
-    notice.value = nextStatus === 'published' ? '消息已发布' : '消息已撤下'
+    notify(nextStatus === 'published' ? '消息已发布' : '消息已撤下')
     await reloadKeepingPage()
   } catch (e) {
     error.value = extractErrorMessage(e, '状态更新失败')
@@ -202,6 +229,12 @@ function pageChange(next) {
       </button>
     </header>
 
+    <TaskStatus
+      :running="syncTask.running.value"
+      :status-label="syncTaskStatusLabel"
+      :elapsed="syncTaskElapsed"
+    />
+
     <section v-if="isAdmin && status" class="stat-strip" aria-label="同步与审核状态">
       <div class="item">
         <span class="value">{{ status.published }}</span>
@@ -226,18 +259,15 @@ function pageChange(next) {
       </div>
     </section>
 
-    <div v-if="notice" class="notice-banner success" role="status">
-      <span class="banner-text">
-        <AppIcon name="check-circle" :size="15" />
-        <span>{{ notice }}</span>
-      </span>
-    </div>
     <div v-if="error" class="notice-banner error" role="alert">
       <span class="banner-text">
         <AppIcon name="info" :size="15" />
         <span>{{ error }}</span>
       </span>
-      <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
+      <span class="banner-actions">
+        <button class="btn btn-secondary btn-sm" type="button" @click="load">重试</button>
+        <button class="btn btn-ghost btn-sm" type="button" @click="error = ''">关闭</button>
+      </span>
     </div>
 
     <section class="list-toolbar">
@@ -263,19 +293,20 @@ function pageChange(next) {
       </label>
     </section>
 
-    <div v-if="loading" class="state-card">
+    <div v-if="loading" class="state-card" role="status">
       <AppIcon name="loader" :size="18" />
       <span>正在加载最新消息…</span>
     </div>
-    <div v-else-if="!items.length" class="state-card empty-state">
-      <span class="empty-icon">
-        <AppIcon name="calendar" :size="22" />
-      </span>
-      <strong>{{ isAdmin ? '当前没有匹配的消息' : '暂时没有已发布的消息' }}</strong>
-      <span>{{ isAdmin ? '可尝试更换栏目或关键词' : '新消息发布后会显示在这里' }}</span>
+    <div v-else-if="!items.length" class="empty-state">
+      <AppIcon name="calendar" :size="36" />
+      <p>{{ isAdmin ? '当前没有匹配的消息' : '暂时没有已发布的消息' }}</p>
+      <span class="muted small">{{ isAdmin ? '可尝试更换栏目或关键词' : '新消息发布后会显示在这里' }}</span>
     </div>
 
-    <section v-else class="news-list" aria-live="polite">
+    <!-- 列表容器不加 aria-live：切换栏目/翻页会整列重渲染，读屏会把所有卡片正文念一遍。
+         只播报结果条数，作为筛选与翻页的唯一读屏反馈。 -->
+    <section v-else class="news-list">
+      <p class="sr-only" role="status" aria-live="polite">共 {{ total }} 条消息</p>
       <article v-for="item in items" :key="item.id" class="news-card">
         <div class="card-topline">
           <span class="category-badge" :class="`category-${item.category}`">{{
@@ -428,7 +459,7 @@ function pageChange(next) {
   margin: 0 0 var(--space-1);
   font-size: var(--text-display-md);
   font-weight: var(--weight-regular);
-  line-height: 1.25;
+  line-height: var(--leading-tight);
 }
 
 .news-list {
@@ -481,6 +512,13 @@ function pageChange(next) {
   font-weight: var(--weight-semibold);
 }
 
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
 .category-notice {
   color: var(--color-warning-text);
   background: var(--color-warning-bg);
@@ -516,7 +554,7 @@ function pageChange(next) {
   overflow: hidden;
   margin: 0;
   color: var(--color-text-muted);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
   white-space: pre-line;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -526,7 +564,7 @@ function pageChange(next) {
   margin: var(--space-2) 0 0;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .card-footer {
@@ -744,21 +782,6 @@ function pageChange(next) {
   background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
-}
-
-.empty-state strong {
-  color: var(--color-text);
-  font-size: var(--text-base);
-}
-
-.empty-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  color: var(--color-primary-text);
 }
 
 @media (max-width: 640px) {

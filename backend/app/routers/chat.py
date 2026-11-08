@@ -6,17 +6,25 @@ import logging
 import re
 import time
 import uuid
+from urllib.parse import quote
 
 import anyio
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import (
+    DEEPSEEK_REASONING_EFFORT,
+    MAX_ATTACHMENT_BYTES,
+    MAX_ATTACHMENT_TOTAL_BYTES,
+    MAX_ATTACHMENTS_PER_MESSAGE,
+)
 from app.database.models import ChatMessage, ChatSession, User
 from app.database.session import get_session
 from app.schemas.chat import (
     AttachmentResponse,
+    ChatCapabilities,
     MessageRequest,
     MessageResponse,
     SessionCreate,
@@ -24,6 +32,7 @@ from app.schemas.chat import (
 )
 from app.services import attachment_service, chat_title_service
 from app.services.agent_service import AgentService
+from app.services.llm_factory import thinking_available, vision_available
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user
 from app.utils.context import (
@@ -43,21 +52,35 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
+
+@router.get("/capabilities", response_model=ChatCapabilities)
+async def chat_capabilities():
+    """对话页需要的输入能力；前端据此决定是否显示深度思考与图片入口。"""
+    thinking = thinking_available()
+    return ChatCapabilities(
+        thinking_enabled=thinking,
+        reasoning_effort=DEEPSEEK_REASONING_EFFORT if thinking else None,
+        image_input=vision_available(),
+        max_attachments=MAX_ATTACHMENTS_PER_MESSAGE,
+    )
+
+
 # 有界的、无结构的 id：不含路径分隔符与空白，长度也封顶。
 _VALID_SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 # 前端生成的游客 id 形如 `guest-<random>`；强制这个前缀可以避免未登录调用方
 # 拿真实会话的 UUID 当自己的会话 id。
 _GUEST_SESSION_ID = re.compile(r"^guest-[A-Za-z0-9_-]{4,58}$")
 # 只匹配真正的目录错误；成功的检索文本以“在线目录命中 N 条”开头，不能误判。
+# “没有返回 …数据”与“返回了无法解析的检索结果”来自 catalog_service 的
+# 空响应/坏响应分支，漏了它们会把四种真实失败当成“已完成”记进过程时间线。
+# 注意交替项必须逐字接在前缀“在线目录”之后：“无法解析”藏在“返回了 …的”中间，
+# 单独作为一个交替项永远匹配不上。
 _CATALOG_FAILURE_RE = re.compile(
-    r"^在线目录(?:暂时不可用|请求超时|拒绝了本次请求|返回了无法识别的响应|检索失败)"
+    r"^在线目录(?:暂时不可用|请求超时|拒绝了本次请求|返回了无法(?:识别|解析)的|检索失败|没有返回)"
 )
 
 #: 回放给模型的历史消息条数上限。没有它，每一轮都会把整段会话无界重发。
 MAX_HISTORY_MESSAGES = 40
-
-#: 单个附件的原始字节上限。抽取后的文本另有 `attachment_service.MAX_ATTACHMENT_CHARS` 上限。
-MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 
 def _checkpoint_thread_id(session_id: str, user: User | None) -> str:
@@ -174,7 +197,8 @@ def _tool_step_summary(content: str) -> str:
             return "在线目录响应超时"
         if "拒绝" in head:
             return "在线目录拒绝请求"
-        if "无法识别" in head:
+        # “无法识别”与“无法解析”都是响应格式坏了，不是服务不在
+        if "无法识别" in head or "无法解析" in head:
             return "在线目录响应异常"
         return "在线目录暂不可用"
     if re.match(
@@ -279,14 +303,27 @@ async def delete_session(
     chat_session = result.scalar_one_or_none()
     if not chat_session:
         raise HTTPException(status_code=404, detail="会话不存在")
-    await db.delete(chat_session)
+    attachment_keys = await attachment_service.storage_keys_for_sessions(db, [session_id])
+    # 与 `delete_all_sessions` 同一口径：按主键两条 Core DELETE，绕开 ORM 级联
+    # 加载（`db.delete(会话)` 会先把该会话的全部消息 SELECT 回来再逐条删）。
+    # 必须先删消息：chat_messages.session_id 的外键没有 DB 级 ondelete。
+    await db.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
+    await db.execute(
+        delete(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
+    )
     await db.commit()
+    await asyncio.to_thread(attachment_service.delete_files, attachment_keys)
     # 连会话的 checkpoint 一起删掉，否则线程会残留，之后复用同一 id 的会话
-    # 会从过期状态继续。
+    # 会从过期状态继续。清理失败只记日志：它不影响本次删除的结果语义，
+    # 但异常原文要进日志，否则残留线程的表现（下一轮重复追加历史）无从排查。
     try:
         await AgentService.clear_session_state(_checkpoint_thread_id(session_id, current_user))
     except Exception:
-        logger.warning("Could not clear checkpoint for deleted session %s", session_id)
+        logger.warning(
+            "Could not clear checkpoint for deleted session %s",
+            session_id,
+            exc_info=True,
+        )
     return {"deleted": True}
 
 
@@ -296,22 +333,30 @@ async def delete_all_sessions(
     current_user: User = Depends(get_current_user),
 ):
     """删除当前用户的全部会话（破坏性操作，需显式触发）。"""
-    result = await db.execute(select(ChatSession).where(ChatSession.user_id == current_user.id))
-    sessions = result.scalars().all()
-    for s in sessions:
-        await db.delete(s)
+    # 只收集 id，不加载 ORM 对象：`db.delete(session)` 会按级联先把每个会话的全部
+    # 消息（含 reasoning / process_steps / cards 大 JSON）SELECT 回来再逐条 DELETE，
+    # 会话一多就是成百上千次往返。改为两条 Core 批量 DELETE 绕开级联加载。
+    result = await db.execute(select(ChatSession.id).where(ChatSession.user_id == current_user.id))
+    session_ids = list(result.scalars().all())
+    attachment_keys = await attachment_service.storage_keys_for_sessions(db, session_ids)
+    if session_ids:
+        # 必须先删消息：chat_messages.session_id 的外键没有 DB 级 ondelete，
+        # 先删会话会撞外键（或留下孤儿消息）。
+        await db.execute(delete(ChatMessage).where(ChatMessage.session_id.in_(session_ids)))
+        await db.execute(delete(ChatSession).where(ChatSession.id.in_(session_ids)))
     await db.commit()
+    await asyncio.to_thread(attachment_service.delete_files, attachment_keys)
 
     failed = 0
-    for s in sessions:
+    for session_id in session_ids:
         try:
-            await AgentService.clear_session_state(_checkpoint_thread_id(s.id, current_user))
+            await AgentService.clear_session_state(_checkpoint_thread_id(session_id, current_user))
         except Exception:
             failed += 1
     if failed:
         # 上报而不是静默吞掉：残留的线程会让下一轮把历史重复追加。
-        logger.warning("Could not clear %d/%d session checkpoints", failed, len(sessions))
-    return {"deleted": True, "count": len(sessions), "checkpoints_failed": failed}
+        logger.warning("Could not clear %d/%d session checkpoints", failed, len(session_ids))
+    return {"deleted": True, "count": len(session_ids), "checkpoints_failed": failed}
 
 
 @router.post("/attachments", response_model=AttachmentResponse)
@@ -319,16 +364,17 @@ async def upload_attachment(
     request: Request,
     file: UploadFile = File(...),
     session_id: str | None = Form(default=None),
+    db: AsyncSession = Depends(get_session),
     current_user: User | None = Depends(get_optional_user),
 ):
-    """上传附件并抽取纯文本。
+    """上传附件：图片保留原件，文档抽取纯文本，元数据按归属保存。
 
     与对话一致地对游客开放，因此同样受限流约束 —— 解析 PDF 是 CPU 活，
     不限流的话匿名调用方可以拿它打满 CPU。抽取本身走 `asyncio.to_thread`，
     它是同步的 CPU 密集操作，直接在事件循环里跑会卡住所有并发请求。
 
-    附件按上传者归属：登录用户绑定账号，游客绑定校验过的会话 id。
-    发送时归属不符会按「无附件」处理，避免换号后读到上一位用户的文件。
+    附件按上传者归属：登录用户绑定账号并落库，游客绑定校验过的会话 id，
+    只存在进程内存里。发送时归属不符按附件缺失处理，避免换号后读到上一位用户的文件。
     """
     rate_limit.check(request, current_user)
 
@@ -345,15 +391,59 @@ async def upload_attachment(
         raise HTTPException(status_code=413, detail=f"文件过大，上限 {limit_mb} MB")
 
     try:
-        text = await asyncio.to_thread(attachment_service.extract_text, file.filename or "", data)
+        prepared = await asyncio.to_thread(attachment_service.prepare, file.filename or "", data)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception:
-        logger.exception("附件抽取失败: %s", file.filename)
+        logger.exception("附件解析失败: %s", file.filename)
         raise HTTPException(status_code=422, detail="这个文件无法解析") from None
 
+    if prepared["kind"] == "image" and not vision_available():
+        raise HTTPException(
+            status_code=422,
+            detail="当前对话模型不支持读取图片，请改用文本、PDF 或 Word 文件",
+        )
+
     owner = _attachment_owner(current_user, session_id)
-    return attachment_service.put(file.filename or "附件", text, owner=owner)
+    try:
+        saved = await attachment_service.save_upload(
+            db,
+            prepared=prepared,
+            data=data,
+            owner=owner,
+            user_id=current_user.id if current_user is not None else None,
+            # 登录用户的待发附件在发送时才知道归属会话；上传阶段不接客户端传的 id，
+            # 避免把附件行挂到别人的会话上（或留下指向不存在会话的外键）。
+            session_id=session_id if current_user is None else None,
+        )
+    except Exception:
+        logger.exception("附件保存失败: %s", file.filename)
+        raise HTTPException(status_code=500, detail="附件保存失败，请稍后重试") from None
+
+    await attachment_service.cleanup_orphans(db)
+    return saved
+
+
+@router.get("/attachments/{attachment_id}")
+async def download_attachment(
+    attachment_id: str,
+    db: AsyncSession = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """下载本人上传的附件原件；非所有者与不存在的 id 统一返回 404。"""
+    record = await attachment_service.get_for_download(db, attachment_id, user_id=current_user.id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="附件不存在")
+    filename = quote(record["name"] or "附件")
+    return Response(
+        content=record["data"],
+        media_type=record["mime"],
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/messages")
@@ -382,15 +472,36 @@ async def send_message(
             detail="游客会话必须以 guest- 开头",
         )
 
-    # 附件在这里解析一次，之后整轮都用这份文本。id 不存在（过期或伪造）时按
-    # 「没有附件」处理并明确告知前端，而不是静默丢掉 —— 用户会以为文件传上去了。
-    # 必须在写用户消息之前取，那条记录要带上附件名。
-    attachment = attachment_service.get(
-        body.attachment_id,
-        owner=_attachment_owner(current_user, body.session_id),
-    )
-    if body.attachment_id and attachment is None:
-        logger.info("附件 %s 不存在、已过期或不属于当前用户，本轮按无附件处理", body.attachment_id)
+    # 功能开关在路由层强制一次：前端隐藏入口只是体验，客户端仍可伪造请求。
+    if body.deep_think and not thinking_available():
+        raise HTTPException(status_code=422, detail="深度思考未启用")
+
+    requested_ids = list(dict.fromkeys(body.attachment_ids))
+    if len(requested_ids) > MAX_ATTACHMENTS_PER_MESSAGE:
+        raise HTTPException(
+            status_code=422,
+            detail=f"一条消息最多带 {MAX_ATTACHMENTS_PER_MESSAGE} 个附件",
+        )
+
+    # 附件必须归属匹配且尚未被别的消息消费；缺任何一个都明确报错，
+    # 不能静默按「无附件」回答 —— 用户会以为文件已经传上去了。
+    try:
+        attachments = await attachment_service.load_for_send(
+            db,
+            requested_ids,
+            owner=_attachment_owner(current_user, body.session_id),
+            user_id=current_user.id if current_user is not None else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if len(attachments) != len(requested_ids):
+        raise HTTPException(status_code=422, detail="附件已过期或不属于当前用户，请重新上传")
+    total_bytes = sum(item.get("size") or 0 for item in attachments)
+    if total_bytes > MAX_ATTACHMENT_TOTAL_BYTES:
+        limit_mb = MAX_ATTACHMENT_TOTAL_BYTES // 1024 // 1024
+        raise HTTPException(status_code=413, detail=f"附件合计过大，上限 {limit_mb} MB")
+
+    attachment_summaries = [attachment_service.summarize(item) for item in attachments]
 
     if not is_guest:
         result = await db.execute(
@@ -407,11 +518,18 @@ async def send_message(
             session_id=body.session_id,
             role="user",
             content=body.content,
-            attachment_name=attachment["name"] if attachment else None,
+            # 单附件时同时写旧字段，保证没有 `attachments` 的旧消息回放仍一致；
+            # 多附件只靠结构化列表，不要把所有名字拼成一条长字符串。
+            attachment_name=attachment_summaries[0]["name"] if len(attachment_summaries) == 1 else None,
+            attachments=attachment_summaries or None,
         )
         db.add(user_msg)
-
         chat_session.updated_at = now_local_naive()
+        await db.flush()
+        if attachments:
+            await attachment_service.bind_to_message(
+                db, attachments, message_id=user_msg.id, session_id=body.session_id
+            )
 
         await db.commit()
 
@@ -430,6 +548,12 @@ async def send_message(
         await db.commit()
     else:
         chat_history = [{"role": "user", "content": body.content}]
+        if attachments:
+            # 游客记录只存在于内存中；本轮的文本与图片字节已经取到，发送后即消费，
+            # 防止同一附件被后续消息重复使用。
+            await attachment_service.bind_to_message(
+                db, attachments, message_id=0, session_id=body.session_id
+            )
 
     thread_id = _checkpoint_thread_id(body.session_id, current_user)
 
@@ -545,7 +669,7 @@ async def send_message(
                 use_reader_profile=body.use_reader_profile,
                 deep_think=body.deep_think,
                 web_search=body.web_search,
-                attachment=attachment,
+                attachments=attachments,
             ):
                 etype = event.get("type", "")
                 data = event.get("data", {})
@@ -736,10 +860,15 @@ async def send_message(
 @router.get("/sessions/{session_id}/messages", response_model=list[MessageResponse])
 async def get_messages(
     session_id: str,
+    limit: int | None = Query(default=None, ge=1, le=500),
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """读取某会话的消息历史；需要认证且必须是会话所有者。"""
+    """读取某会话的消息历史；需要认证且必须是会话所有者。
+
+    默认返回全量消息并按时间正序（原契约不变）；传 `limit` 时只取最近 N 条，
+    返回顺序仍是时间正序 —— 调用方裁剪响应体时回放逻辑不用跟着改。
+    """
     result = await db.execute(
         select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
     )
@@ -750,12 +879,17 @@ async def get_messages(
     # `created_at` 由默认值生成，只有秒级精度：同一秒内写入的
     # 用户消息与助手消息必须再按主键定序，否则回放顺序会随机颠倒。
     # 历史窗口查询（上面）用的正是同一条 (created_at, id) 次序。
-    result = await db.execute(
-        select(ChatMessage)
-        .where(ChatMessage.session_id == session_id)
-        .order_by(ChatMessage.created_at, ChatMessage.id)
-    )
-    messages = result.scalars().all()
+    query = select(ChatMessage).where(ChatMessage.session_id == session_id)
+    if limit is None:
+        query = query.order_by(ChatMessage.created_at, ChatMessage.id)
+    else:
+        # 倒序取最近 N 条再在 Python 里反转：SQL 里直接正序 + limit 只能拿到
+        # 最早 N 条，而不是最新 N 条。
+        query = query.order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(limit)
+    result = await db.execute(query)
+    messages = list(result.scalars().all())
+    if limit is not None:
+        messages.reverse()
     return [
         MessageResponse(
             id=m.id,
@@ -767,6 +901,7 @@ async def get_messages(
             sources=m.sources,
             cards=m.cards,
             attachment_name=m.attachment_name,
+            attachments=m.attachments,
             reasoning=m.reasoning,
             reasoning_seconds=m.reasoning_seconds,
             created_at=as_local_iso(m.created_at) or "",

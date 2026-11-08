@@ -1,43 +1,51 @@
 <script setup>
 /**
- * 馆藏布局的三维场景。
+ * 馆藏布局的三维示意场景（v5.1 直角化手动描点）。
  *
- * 视觉语言取自地铁站剖切模型：白色体块浮在深底上、正交视角、只靠轮廓线与色块
- * 表达层次，不用投影。这样做的原因不只是好看 —— 读者要回答的是「这本书在哪一层、
- * 哪个区、怎么走过去」，轴测视角能同时给出楼层关系与平面位置，平面图给不了前者。
+ * 每层有独立长宽比、正交楼层轮廓、书架色块与统一中庭矩形。
+ * v5.1 只包含书架色块与中庭，没有卫生间、楼梯、房间号等设施点；
+ * 中庭是叠加边界，不是楼板孔洞，因此楼板始终连续。
+ * 一个分区可能由多个离散书架段组成，定位时必须逐个标出，不能求平均中心。
  *
- * 数据全部来自 `floorGeometry.js` 的换算，本组件只负责画和交互：
- * 布局改了不动这里，改 `resources/library_layout.json`。
- *
- * 四层几何一次建好、切楼层只改 group.visible：重建整馆会把用户转过的相机姿态
- * 一起清掉，而且每次切楼层都要重新生成几百个书架格子。显隐切换要求三件事同步
- * 跟着走 —— 标签投影、拾取目标、相机取景包围盒，否则会选到看不见的那一层。
+ * 四层几何一次建好、切楼层只改 group.visible：重建整馆会把用户转过的相机
+ * 姿态一起清掉。显隐切换要求标签投影、拾取目标、相机取景包围盒三处同步
+ * 按可见层过滤。
  */
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { FLOOR_GAP, SHELF_DEPTH, SHELF_HEIGHT, SLAB_THICKNESS, shelfSlots } from './floorGeometry'
+import {
+  FLOOR_GAP,
+  PLAN_WIDTH,
+  SLAB_THICKNESS,
+  outlinePoints,
+  planBounds,
+  planHeight,
+  polygonArea,
+  polygonToPlan,
+  uvToPlan,
+} from './floorGeometry'
+import { LAYOUT_SCENE_COLORS as SCENE } from '../../utils/chartTheme'
+import { prefersReducedMotion } from '../../utils/motion'
 
 const props = defineProps({
-  /** 四层平面数据（来自 /api/v1/layout/floors）。 */
+  /** 四层 v5.1 平面（来自 /api/v1/layout/floors 的 floors）。 */
   floors: { type: Array, default: () => [] },
   /** 当前楼层；整馆视角下用来强调其中一层。 */
   activeLevel: { type: Number, default: 2 },
-  /** `floor` 只看一层；`building` 四层竖向爆开。 */
+  /** `floor` 只看一层；`building` 四层竖向展开。 */
   mode: { type: String, default: 'floor' },
-  /** 图例：key → 颜色与名称。 */
-  legend: { type: Array, default: () => [] },
-  /** 定位结果：要高亮的区块、书架区间与架号。 */
+  /** 定位/选中结果：书架段 ids、锚点与状态。 */
   highlight: { type: Object, default: null },
-  /** 分类区在馆册数：key → 册数，只用于悬停提示。 */
+  /** 分区在馆册数：zone id → 册数，用于悬停提示。 */
   zoneCounts: { type: Object, default: () => ({}) },
   /** 'iso' 轴测 | 'top' 俯视。 */
   viewAngle: { type: String, default: 'iso' },
-  /** 递增即把相机拉回当前预设视角（页面上的「重置视角」）。 */
+  /** 递增即把相机拉回当前预设视角。 */
   resetSignal: { type: Number, default: 0 },
 })
 
-const emit = defineEmits(['select-block', 'select-shelf'])
+const emit = defineEmits(['select-feature'])
 
 const rootRef = ref(null)
 const canvasHost = ref(null)
@@ -51,53 +59,43 @@ let camera = null
 let controls = null
 let frame = 0
 let observer = null
-/** 四层一次性建好：{ level, group, picks, slabMaterial }。 */
 let floorGroups = []
-/** 标签：{ el, position, kind, parent } */
 let labels = []
 let raycaster = null
 let pointer = null
 let downPoint = null
-let highlighted = new Set()
-/** 悬停光罩是独立 Mesh，不碰材质系统 —— 定位高亮与呼吸动画都在改材质颜色。 */
-let hoverBox = null
+let hoverGroup = null
 let hoverKey = ''
+let locatorGroup = null
+let locatorLabel = null
+let locatorMaterial = null
 let viewAngleState = props.viewAngle === 'top' ? 'top' : 'iso'
 
-const BG = 0x17181a
-const EDGE = 0x2b2c2e
+const BG = SCENE.bg
+const EDGE = SCENE.edge
+const reducedMotion = prefersReducedMotion()
 
-/** 功能区设施：kind → 强调色；洗手间/楼梯/电梯仍是灰色路标。 */
-const SPECIAL_AMENITY = {
-  reading: 0xd9a441,
-  service: 0x2f6b9c,
-  exhibition: 0x1a7a59,
+/** 整馆视角只保留楼层名与定位标签，避免四层书架段文字叠成一片。 */
+const BUILDING_LABEL_KINDS = new Set(['floor', 'locator'])
+
+/** 标签遮挡时保留优先级更高的一类，先排定位与楼层，再排分区。 */
+const LABEL_PRIORITY = { locator: 0, floor: 1, compass: 2, open: 3, zone: 4 }
+
+const TYPE_LABEL = {
+  'collection-shelf': '分类书架区',
+  'periodical-shelf': '期刊架',
+  'new-arrivals-display': '新书展示架',
+  'study-zone': '备考空间',
+  'shelf-cluster': '中庭书架组',
+  'furniture-cluster': '中庭设施',
+  'room-label': '房间',
+  toilet: '卫生间',
+  circulation: '楼梯/出入口',
+  'service-point': '服务点',
 }
 
-/** 整馆视角要收起的标签：四层房间号与分区字母叠在一起会糊成一片。 */
-const COMPACT_LABEL_KINDS = new Set(['room', 'amenity', 'special', 'zone', 'compass'])
-
-function colorOf(key) {
-  const item = props.legend.find((entry) => entry.key === key)
-  return item?.color || '#8f8b81'
-}
-
-function labelOf(key) {
-  const item = props.legend.find((entry) => entry.key === key)
-  return item?.label || key
-}
-
-/**
- * 分区标签副行：短类名 + 本段架号。
- * 图例 key 本身已是短名（现刊/外文）时不重复；年份开头的长标题截断后
- * 只剩「2019-20…」，没有辨识度，不如只留架号。
- */
-function zoneSub(block, range) {
-  const head = labelOf(block.legend)
-    .split(/[、,，]/)[0]
-    .trim()
-  if (head === block.legend || head.length > 7 || /^\d/.test(head)) return range
-  return `${head} · ${range}`
+function formatCount(value) {
+  return value >= 10000 ? `${(value / 10000).toFixed(1)} 万册` : `${value} 册`
 }
 
 function zoneCount(key) {
@@ -105,11 +103,33 @@ function zoneCount(key) {
   return typeof value === 'number' ? value : null
 }
 
-function formatCount(value) {
-  return value >= 10000 ? `${(value / 10000).toFixed(1)} 万册` : `${value} 册`
+function zoneOpacity(type) {
+  if (type === 'new-arrivals-display') return 0.78
+  if (type === 'study-zone') return 0.24
+  if (type === 'shelf-cluster') return 0.5
+  if (type === 'furniture-cluster') return 0.38
+  if (type === 'periodical-shelf' || type === 'collection-shelf') return 0.66
+  return 0.5
 }
 
-/** 平面点数组 → THREE.Shape。用 (x, -y) 是为了旋转后 y 轴朝北。 */
+function featureDepth(type) {
+  if (type === 'new-arrivals-display') return 3.4
+  if (type === 'study-zone') return 1.8
+  if (type === 'shelf-cluster') return 1.6
+  if (type === 'furniture-cluster') return 1
+  return 2.4
+}
+
+function featureLabel(feature, zone) {
+  if (zone) return zone.short_label || zone.label
+  if (feature.type === 'service-point') return '签到点'
+  return null
+}
+
+function isSpecialFeature(feature) {
+  return feature.type === 'new-arrivals-display' || feature.type === 'study-zone'
+}
+
 function shapeFrom(points) {
   const shape = new THREE.Shape()
   points.forEach(([x, y], index) => {
@@ -120,223 +140,301 @@ function shapeFrom(points) {
   return shape
 }
 
-/** 挤出体统一绕 X 轴转 -90°，让平面落在 XZ、挤出方向朝上。 */
 function extrude(shape, depth, material) {
   const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false })
   geometry.rotateX(-Math.PI / 2)
   return new THREE.Mesh(geometry, material)
 }
 
-/** 标签是 HTML 而不是贴图：文字始终清晰，也不受相机角度影响。 */
-function addLabel(text, position, kind, parent) {
-  const el = document.createElement('span')
-  el.className = `map-label map-label--${kind}`
-  el.textContent = text
-  labelHost.value?.appendChild(el)
-  labels.push({ el, position, kind, parent })
+function flatGeometry(shape) {
+  const geometry = new THREE.ShapeGeometry(shape)
+  geometry.rotateX(-Math.PI / 2)
+  return geometry
 }
 
-/** 方位徽标按东南西北分色，四个方向一眼能分开。 */
+function closedLine(points, y) {
+  const vertices = [...points, points[0]].map(([x, z]) => new THREE.Vector3(x, y, z))
+  return new THREE.BufferGeometry().setFromPoints(vertices)
+}
+
+function disposeObject(object) {
+  object.traverse((node) => {
+    node.geometry?.dispose()
+    if (Array.isArray(node.material)) node.material.forEach((material) => material.dispose())
+    else node.material?.dispose()
+  })
+}
+
+function addLabel(text, position, kind, parent, options = {}) {
+  const el = document.createElement('span')
+  el.className = `map-label map-label--${kind}`
+  if (options.className) el.classList.add(options.className)
+  if (options.color) {
+    const dot = document.createElement('i')
+    dot.className = 'map-label__dot'
+    dot.style.background = options.color
+    el.appendChild(dot)
+  }
+  const body = document.createElement('b')
+  body.textContent = text
+  el.appendChild(body)
+  labelHost.value?.appendChild(el)
+  const rect = el.getBoundingClientRect()
+  labels.push({
+    el,
+    position,
+    kind,
+    parent,
+    featureId: options.featureId || null,
+    width: rect.width,
+    height: rect.height,
+    dim: false,
+  })
+}
+
 function addCompassLabel(text, position, dir, parent) {
   const el = document.createElement('span')
   el.className = `map-label map-label--compass compass--${dir}`
   el.textContent = text
   labelHost.value?.appendChild(el)
-  labels.push({ el, position, kind: 'compass', parent })
+  const rect = el.getBoundingClientRect()
+  labels.push({
+    el,
+    position,
+    kind: 'compass',
+    parent,
+    width: rect.width,
+    height: rect.height,
+    dim: false,
+  })
 }
 
-/**
- * 分区标签：主行是图例字母，副行是短类名 + 这一段自己的架号范围。
- * 同一图例常被切成好几块（如二楼 F 分成 43-45 / 46-60 / 61-71），
- * 副行必须用 block.shelves 而不是图例的全区间，否则每块都写着「43-71」。
- */
-function addZoneLabel(block, sub, position, parent) {
-  const el = document.createElement('span')
-  el.className = `map-label map-label--zone${block.legend === '少儿' ? ' is-special' : ''}`
-  const main = document.createElement('b')
-  main.textContent = block.legend
-  el.appendChild(main)
-  if (sub) {
-    const small = document.createElement('small')
-    small.textContent = sub
-    el.appendChild(small)
+function facilityGeometry(feature) {
+  if (feature.type === 'toilet') return { radius: 7.5, height: 3, opacity: 0.78, color: feature.color }
+  if (feature.type === 'room-label') return { radius: 4.5, height: 1.2, opacity: 0.42, color: feature.color }
+  if (feature.type === 'service-point') {
+    return { radius: 8.5, height: 4, opacity: 0.9, color: SCENE.amenity.service }
   }
-  labelHost.value?.appendChild(el)
-  labels.push({ el, position, kind: 'zone', parent })
+  return { radius: 7, height: 2.6, opacity: 0.72, color: feature.color }
+}
+
+function buildFeature(floor, floorEntry, feature, zone, group, picks) {
+  const anchor = uvToPlan(feature.anchor_uv, floor)
+  const points = feature.polygon_uv ? polygonToPlan(feature.polygon_uv, floor) : []
+  const area = points.length >= 3 ? polygonArea(points) : 0
+  const color = new THREE.Color(feature.color || SCENE.neutral)
+
+  if (points.length >= 3 && area > 1) {
+    const opacity = zoneOpacity(feature.type)
+    const depth = featureDepth(feature.type)
+    const material = new THREE.MeshStandardMaterial({
+      color,
+      transparent: true,
+      opacity,
+      roughness: 0.86,
+      metalness: 0,
+      side: THREE.DoubleSide,
+    })
+    const mesh = extrude(shapeFrom(points), depth, material)
+    mesh.position.y = SLAB_THICKNESS + 0.25
+    const outlineColor = color.clone().multiplyScalar(0.7)
+    const outline = new THREE.Line(
+      closedLine(points, SLAB_THICKNESS + 0.25 + depth + 0.45),
+      new THREE.LineBasicMaterial({ color: outlineColor, transparent: true, opacity: 0.78 }),
+    )
+    mesh.userData = { kind: 'feature', feature, zone, floor: floor.level }
+    group.add(mesh)
+    group.add(outline)
+    picks.push(mesh)
+
+    const entry = {
+      mesh,
+      outline,
+      feature,
+      zone,
+      floor: floor.level,
+      baseColor: color.clone(),
+      baseOpacity: opacity,
+      baseOutlineColor: outlineColor.clone(),
+      baseOutlineOpacity: 0.78,
+    }
+    floorEntry.featureEntries.push(entry)
+
+    const text = featureLabel(feature, zone)
+    if (text && area >= 3000 && anchor) {
+      addLabel(text, new THREE.Vector3(anchor[0], SLAB_THICKNESS + depth + 9, anchor[1]), 'zone', group, {
+        color: feature.color,
+        className: isSpecialFeature(feature) ? 'is-special' : '',
+        featureId: feature.id,
+      })
+    }
+    return entry
+  }
+
+  if (!anchor) return null
+  const facility = facilityGeometry(feature)
+  const material = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(facility.color || feature.color || SCENE.neutral),
+    transparent: true,
+    opacity: facility.opacity,
+    roughness: 0.8,
+    metalness: 0,
+  })
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(facility.radius, facility.radius, facility.height, 20),
+    material,
+  )
+  mesh.position.set(anchor[0], SLAB_THICKNESS + facility.height / 2 + 0.4, anchor[1])
+  mesh.userData = { kind: 'feature', feature, zone, floor: floor.level }
+  group.add(mesh)
+  picks.push(mesh)
+
+  const entry = {
+    mesh,
+    outline: null,
+    feature,
+    zone,
+    floor: floor.level,
+    baseColor: material.color.clone(),
+    baseOpacity: facility.opacity,
+    baseOutlineColor: null,
+    baseOutlineOpacity: 0,
+    facility,
+  }
+  floorEntry.featureEntries.push(entry)
+  return entry
 }
 
 function buildFloor(floor) {
   const group = new THREE.Group()
   const picks = []
   const slabMaterial = new THREE.MeshStandardMaterial({
-    color: 0xf4f2ec,
+    color: SCENE.slab,
     roughness: 0.92,
     metalness: 0,
   })
+  const outline = outlinePoints(floor.footprint_uv, floor)
+  const entry = { level: floor.level, group, picks, slabMaterial, featureEntries: [] }
+  if (outline.length < 3) return entry
 
-  const outline = shapeFrom(floor.outline)
-  const atrium = shapeFrom(floor.atrium)
-  outline.holes.push(new THREE.Path(atrium.getPoints()))
-  const slab = extrude(outline, SLAB_THICKNESS, slabMaterial)
+  group.name = `XUJC-F${floor.level}`
+  const slab = extrude(shapeFrom(outline), SLAB_THICKNESS, slabMaterial)
   group.add(slab)
-
-  // 轮廓线：模型的"建筑感"几乎全靠这条深色描边，比加投影便宜也更清楚。
-  const edges = new THREE.LineSegments(
-    new THREE.EdgesGeometry(slab.geometry, 25),
-    new THREE.LineBasicMaterial({ color: EDGE, transparent: true, opacity: 0.9 }),
+  group.add(
+    new THREE.LineSegments(
+      new THREE.EdgesGeometry(slab.geometry, 25),
+      new THREE.LineBasicMaterial({ color: EDGE, transparent: true, opacity: 0.9 }),
+    ),
   )
-  group.add(edges)
 
-  // 分类色块：贴在地面上，标出「这一类书占哪一块」。
-  for (const block of floor.blocks) {
-    const [x1, y1, x2, y2] = block.rect
-    const width = x2 - x1
-    const depth = y2 - y1
-    const patch = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, depth),
+  for (const area of floor.open_areas || []) {
+    const points = polygonToPlan(area.polygon_uv, floor)
+    if (points.length < 3 || polygonArea(points) < 1) continue
+    const fill = new THREE.Mesh(
+      flatGeometry(shapeFrom(points)),
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(colorOf(block.legend)),
+        color: SCENE.openFill,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.16,
         depthWrite: false,
+        side: THREE.DoubleSide,
       }),
     )
-    patch.rotation.x = -Math.PI / 2
-    patch.position.set(x1 + width / 2, SLAB_THICKNESS + 0.6, y1 + depth / 2)
-    patch.userData = { kind: 'block', block }
-    group.add(patch)
-    picks.push(patch)
-  }
-
-  // 书架：一格一个方块。架号是定位的最小单位，所以必须逐个可见。
-  const shelfGeometry = new THREE.BoxGeometry(1, 1, 1)
-  for (const block of floor.blocks) {
-    const color = new THREE.Color(colorOf(block.legend))
-    for (const slot of shelfSlots(block)) {
-      const mesh = new THREE.Mesh(
-        shelfGeometry,
-        new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: 0.02 }),
+    fill.position.y = SLAB_THICKNESS + 0.7
+    fill.renderOrder = 1
+    group.add(fill)
+    const line = new THREE.Line(
+      closedLine(points, SLAB_THICKNESS + 1.05),
+      new THREE.LineDashedMaterial({
+        color: SCENE.openEdge,
+        transparent: true,
+        opacity: 0.82,
+        dashSize: 16,
+        gapSize: 10,
+      }),
+    )
+    line.computeLineDistances()
+    group.add(line)
+    const bounds = planBounds(points)
+    if (bounds) {
+      addLabel(
+        area.label,
+        new THREE.Vector3(bounds.centerX, SLAB_THICKNESS + 16, bounds.centerY + 62),
+        'open',
+        group,
       )
-      const length = slot.horizontal ? slot.length : SHELF_DEPTH
-      const depth = slot.horizontal ? SHELF_DEPTH : slot.length
-      mesh.scale.set(length, SHELF_HEIGHT, depth)
-      mesh.position.set(slot.x, SLAB_THICKNESS + SHELF_HEIGHT / 2, slot.y)
-      mesh.userData = {
-        kind: 'shelf',
-        number: slot.number,
-        block,
-        floor: floor.level,
-        baseColor: color.clone(),
-      }
-      group.add(mesh)
-      picks.push(mesh)
     }
   }
 
-  // 设施：普通路标是小灰盘；功能区加彩色台面 + 外圈，轴测视角下也能一眼认出。
-  for (const amenity of floor.amenities || []) {
-    const [x, y] = amenity.at
-    const special = SPECIAL_AMENITY[amenity.kind]
-    const radius = special ? 16 : 9
-    const disc = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius, radius, special ? 7 : 3, 24),
-      new THREE.MeshStandardMaterial({
-        color: special ?? 0x8f8b81,
-        roughness: 0.86,
-        metalness: 0.04,
-      }),
-    )
-    disc.position.set(x, SLAB_THICKNESS + (special ? 3.5 : 1.5), y)
-    group.add(disc)
-    if (special) {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(radius + 4, radius + 7, 32),
-        new THREE.MeshBasicMaterial({
-          color: special,
-          transparent: true,
-          opacity: 0.72,
-          side: THREE.DoubleSide,
-        }),
-      )
-      ring.rotation.x = -Math.PI / 2
-      ring.position.set(x, SLAB_THICKNESS + 7.6, y)
-      group.add(ring)
-    }
+  const zoneById = new Map((floor.zones || []).map((zone) => [zone.id, zone]))
+  for (const feature of floor.features || []) {
+    const zone = feature.semantic_zone_id ? zoneById.get(feature.semantic_zone_id) || null : null
+    buildFeature(floor, entry, feature, zone, group, picks)
+  }
+
+  const bounds = planBounds(outline)
+  if (bounds) {
     addLabel(
-      amenity.label,
-      new THREE.Vector3(x, SLAB_THICKNESS + (special ? 26 : 16), y),
-      special ? 'special' : 'amenity',
+      `${floor.level}F · ${floor.name}`,
+      new THREE.Vector3(bounds.centerX, SLAB_THICKNESS + 128, bounds.centerY),
+      'floor',
       group,
     )
   }
 
-  for (const room of floor.rooms || []) {
-    const [x, y] = room.at
-    addLabel(room.label, new THREE.Vector3(x, SLAB_THICKNESS + 8, y), 'room', group)
-  }
-
-  // 分区字母 + 短类名 + 本段架号；太窄的条带只留字母，免得文字挤出色块。
-  for (const block of floor.blocks) {
-    const [x1, y1, x2, y2] = block.rect
-    const from = Math.min(block.shelves[0], block.shelves[1])
-    const to = Math.max(block.shelves[0], block.shelves[1])
-    const range = from === to ? `${from} 架` : `${from}–${to} 架`
-    const roomy = x2 - x1 >= 110 && y2 - y1 >= 62
-    addZoneLabel(
-      block,
-      roomy ? zoneSub(block, range) : '',
-      new THREE.Vector3((x1 + x2) / 2, SLAB_THICKNESS + 34, (y1 + y2) / 2),
-      group,
-    )
-  }
-
-  addLabel(floor.name, new THREE.Vector3(500, SLAB_THICKNESS + 74, 400), 'floor', group)
-  // 方位徽标贴在模型四周：官方图的东区在上、西区在下、北区在左、南区在右。
-  // 四个词随模型一起转，始终贴着对应的那一侧。
+  const height = planHeight(floor)
   const compass = [
-    ['东区', 500, 12, 'east'],
-    ['西区', 500, 748, 'west'],
-    ['北区', 16, 380, 'north'],
-    ['南区', 984, 380, 'south'],
+    ['东区', PLAN_WIDTH / 2, -26, 'east'],
+    ['西区', PLAN_WIDTH / 2, height + 26, 'west'],
+    ['北区', -30, height / 2, 'north'],
+    ['南区', PLAN_WIDTH + 30, height / 2, 'south'],
   ]
   for (const [text, x, y, dir] of compass) {
-    addCompassLabel(text, new THREE.Vector3(x, SLAB_THICKNESS + 4, y), dir, group)
+    addCompassLabel(text, new THREE.Vector3(x, SLAB_THICKNESS + 6, y), dir, group)
   }
-  return { level: floor.level, group, picks, slabMaterial }
+  return entry
+}
+
+function clearHoverOverlay() {
+  if (hoverGroup) {
+    hoverGroup.parent?.remove(hoverGroup)
+    disposeObject(hoverGroup)
+    hoverGroup = null
+  }
 }
 
 function clearHover() {
-  if (hoverBox) hoverBox.visible = false
+  clearHoverOverlay()
   hoverKey = ''
   tooltipRef.value?.classList.remove('is-visible')
 }
 
+function clearLocator() {
+  if (locatorGroup) {
+    locatorGroup.parent?.remove(locatorGroup)
+    disposeObject(locatorGroup)
+    locatorGroup = null
+  }
+  locatorMaterial = null
+  if (locatorLabel) {
+    locatorLabel.el.remove()
+    labels = labels.filter((item) => item !== locatorLabel)
+    locatorLabel = null
+  }
+}
+
 function clearScene() {
+  clearHover()
+  clearLocator()
   for (const entry of floorGroups) {
     scene.remove(entry.group)
-    entry.group.traverse((node) => {
-      if (node.geometry) node.geometry.dispose()
-      if (node.material) {
-        if (Array.isArray(node.material)) node.material.forEach((m) => m.dispose())
-        else node.material.dispose()
-      }
-    })
+    disposeObject(entry.group)
   }
   floorGroups = []
   for (const label of labels) label.el.remove()
   labels = []
-  if (hoverBox) {
-    scene.remove(hoverBox)
-    hoverBox.traverse((node) => {
-      node.geometry?.dispose()
-      node.material?.dispose()
-    })
-    hoverBox = null
-  }
-  clearHover()
 }
 
-/** 当前真正显示出来的层；拾取、标签、取景都必须以它为准。 */
 function visibleEntries() {
   return props.mode === 'building'
     ? floorGroups
@@ -355,7 +453,6 @@ function buildAll() {
   updateView(true)
 }
 
-/** 楼层/整馆切换只改显隐与层高，不重建几何，也不动相机姿态。 */
 function updateView(initial = false) {
   if (!floorGroups.length) return
   const levels = floorGroups.map((entry) => entry.level).sort((a, b) => a - b)
@@ -364,21 +461,16 @@ function updateView(initial = false) {
     entry.group.visible = shown.has(entry.level)
     entry.group.position.y = props.mode === 'building' ? levels.indexOf(entry.level) * FLOOR_GAP : 0
     const emphasis = props.mode === 'building' ? entry.level === props.activeLevel : true
-    entry.slabMaterial.color.setHex(emphasis ? 0xf4f2ec : 0xd9d7d0)
+    entry.slabMaterial.color.setHex(emphasis ? SCENE.slab : SCENE.slabDim)
   }
   clearHover()
+  updateLocator()
   if (initial) frameCamera(viewAngleState)
   else fitFrustum()
+  // 页面隐藏或 rAF 被节流时也要立刻收掉隐藏层标签；否则首帧会把四层标签叠在一起。
+  projectLabels()
 }
 
-/**
- * 相机取景。
- *
- * 正交相机的可见范围由 frustum 决定，不是由距离决定，所以「把模型框满」
- * 必须把模型的包围盒投影到相机空间去算，不能拿平面宽高直接当 frustum ——
- * 轴测视角下深度的投影高度往往比宽度还大，按宽度算会把楼层切掉一半。
- * 包围盒只统计可见层：隐藏的楼层不该把单层视图撑小。
- */
 function fitFrustum() {
   if (!camera || !floorGroups.length) return
   const entries = visibleEntries()
@@ -408,7 +500,6 @@ function fitFrustum() {
   let halfW = ((maxX - minX) / 2) * pad
   let halfH = ((maxY - minY) / 2) * pad
   const aspect = (canvasHost.value?.clientWidth || 1) / (canvasHost.value?.clientHeight || 1)
-  // 画布比例与模型比例不一致时，撑开较小的一边，保证两边都装得下。
   if (halfW / halfH < aspect) halfW = halfH * aspect
   else halfH = halfW / aspect
 
@@ -416,20 +507,14 @@ function fitFrustum() {
   camera.right = halfW
   camera.top = halfH
   camera.bottom = -halfH
-  // 包围盒中心不一定在原点：沿相机的右/上方向平移，把内容挪到正中。
   const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)
   const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1)
-  const shiftRight = (minX + maxX) / 2
-  const shiftUp = (minY + maxY) / 2
-  camera.position.addScaledVector(right, shiftRight).addScaledVector(up, shiftUp)
-  // target 必须一起平移：只挪相机会让 OrbitControls 下一帧把视线重新指向旧 target，
-  // 视角被悄悄转走，反复切换楼层后模型会越漂越小。
-  controls?.target.addScaledVector(right, shiftRight).addScaledVector(up, shiftUp)
+  camera.position.addScaledVector(right, (minX + maxX) / 2).addScaledVector(up, (minY + maxY) / 2)
+  controls?.target.addScaledVector(right, (minX + maxX) / 2).addScaledVector(up, (minY + maxY) / 2)
   camera.updateProjectionMatrix()
   camera.updateMatrixWorld(true)
 }
 
-/** 回到预设视角：轴测看楼层关系，俯视看平面分区。 */
 function frameCamera(preset = viewAngleState) {
   if (!camera || !floorGroups.length) return
   const entries = visibleEntries()
@@ -444,7 +529,6 @@ function frameCamera(preset = viewAngleState) {
 
   controls.minPolarAngle = preset === 'top' ? 0 : 0.18
   if (preset === 'top') {
-    // 完全正上方会让 lookAt 退化，给 Z 一点微小偏移。
     camera.position.set(center.x, center.y + span * 1.7, center.z + span * 0.001)
   } else {
     camera.position.set(center.x + span * 0.7, center.y + span * 1.32, center.z + span * 1.0)
@@ -455,60 +539,151 @@ function frameCamera(preset = viewAngleState) {
   fitFrustum()
 }
 
-/** 高亮：命中的书架提亮并轻微上浮，色块加深。 */
 function applyHighlight() {
   const target = props.highlight
-  const blocks = new Set(target?.blocks || [])
-  const from = target?.shelves?.from ?? null
-  const to = target?.shelves?.to ?? null
-  const shelf = target?.shelf ?? null
-  highlighted = new Set()
-
+  const wanted = new Set(target?.featureIds || [])
+  const focusId = target?.focusFeatureId || null
+  for (const label of labels) {
+    if (label.kind === 'zone') label.dim = Boolean(target && wanted.size) && !wanted.has(label.featureId)
+  }
   for (const entry of floorGroups) {
-    entry.group.traverse((node) => {
-      const data = node.userData
-      if (!data) return
-      if (data.kind === 'shelf') {
-        const inRange = from !== null && data.number >= from && data.number <= to
-        const isExact = shelf !== null && data.number === shelf
-        const on = blocks.has(data.block.id) && (inRange || isExact || from === null)
-        const material = node.material
-        if (on) {
-          material.color.copy(data.baseColor)
-          material.emissive = new THREE.Color(colorOf(data.block.legend))
-          material.emissiveIntensity = isExact ? 1.2 : 0.85
-          // 命中段整体拔高一截：轴测视角下，高度差比亮度差更容易一眼看到，
-          // 也不会因为色块本身颜色偏浅而看不出高亮。
-          const pop = isExact ? 1.9 : 1.35
-          node.scale.y = SHELF_HEIGHT * pop
-          node.position.y = SLAB_THICKNESS + (SHELF_HEIGHT * pop) / 2
-          highlighted.add(node)
-        } else {
-          // 有定位时把无关书架压暗，让目标从一片彩色里跳出来；
-          // 没有定位时恢复原色，整层仍是完整的分类图。
-          const dim = target ? 0.42 : 1
-          material.color.copy(data.baseColor).multiplyScalar(dim)
-          material.emissiveIntensity = 0
-          material.emissive = new THREE.Color(0x000000)
-          node.scale.y = SHELF_HEIGHT
-          node.position.y = SLAB_THICKNESS + SHELF_HEIGHT / 2
+    for (const item of entry.featureEntries) {
+      const on = wanted.has(item.feature.id)
+      if (!target || !wanted.size) {
+        item.mesh.material.color.copy(item.baseColor)
+        item.mesh.material.opacity = item.baseOpacity
+        if (item.outline) {
+          item.outline.material.color.copy(item.baseOutlineColor)
+          item.outline.material.opacity = item.baseOutlineOpacity
+        }
+        continue
+      }
+      if (on) {
+        item.mesh.material.color.copy(item.baseColor)
+        item.mesh.material.opacity = Math.min(0.9, item.baseOpacity + 0.18)
+        if (item.outline) {
+          item.outline.material.color.setHex(SCENE.hoverEdge)
+          item.outline.material.opacity = item.feature.id === focusId ? 1 : 0.92
+        }
+      } else {
+        item.mesh.material.color.copy(item.baseColor).multiplyScalar(0.82)
+        item.mesh.material.opacity = Math.max(0.05, item.baseOpacity * 0.24)
+        if (item.outline) {
+          item.outline.material.color.copy(item.baseOutlineColor)
+          item.outline.material.opacity = item.baseOutlineOpacity * 0.24
         }
       }
-      if (data.kind === 'block') {
-        if (!target) node.material.opacity = 0.22
-        else node.material.opacity = blocks.has(data.block.id) ? 0.42 : 0.08
-      }
-    })
+    }
   }
+  updateLocator()
+  projectLabels()
 }
 
-/** 高亮呼吸：靠 emissiveIntensity 做，不动几何，开销可以忽略。 */
-function pulse(time) {
-  if (!highlighted.size) return
-  const k = 0.75 + Math.sin(time / 420) * 0.35
-  for (const node of highlighted) {
-    node.material.emissiveIntensity = node.material.emissiveIntensity > 0.9 ? 1.15 * k : 0.55 * k
+function locatorText(target, count, floorOnly) {
+  const shelfLike = ['collection-shelf', 'periodical-shelf', 'new-arrivals-display', 'study-zone'].includes(
+    target.featureType,
+  )
+  const prefix =
+    target.status === 'legacy_class_fallback'
+      ? '分类推断'
+      : target.status === 'staff_assisted'
+        ? '服务台协助'
+        : target.status === 'selected-zone'
+          ? '分区'
+          : target.status === 'selected-feature'
+            ? shelfLike
+              ? '书架段'
+              : '图元'
+            : '目录'
+  const floorText = target.floor != null ? `${target.floor}F` : ''
+  const zoneText = target.zoneLabel ? ` · ${target.zoneLabel}` : ''
+  const rackText = target.rackLabel ? ` · ${target.rackLabel}` : ''
+  const countText = count > 1 ? ` · ${count} 段` : ''
+  const suffixParts = []
+  if (target.status === 'legacy_class_fallback') suffixParts.push('示意')
+  if (floorOnly) suffixParts.push('仅楼层')
+  const suffix = suffixParts.length ? `（${suffixParts.join(' · ')}）` : ''
+  return `${prefix}${floorText ? ` · ${floorText}` : ''}${zoneText}${rackText}${countText}${suffix}`
+}
+
+function updateLocator() {
+  clearLocator()
+  const target = props.highlight
+  if (props.mode !== 'floor' || !target) return
+  if (target.floor != null && target.floor !== props.activeLevel) return
+
+  const floor = props.floors.find((item) => item.level === props.activeLevel)
+  const entry = floorGroups.find((item) => item.level === props.activeLevel && item.group.visible)
+  if (!floor || !entry) return
+
+  const anchors = (target.anchors || [])
+    .map((anchor) => ({ ...anchor, point: uvToPlan(anchor.anchorUV, floor) }))
+    .filter((anchor) => anchor.point)
+  const floorOnly = !anchors.length
+  const floorOutline = outlinePoints(floor.footprint_uv, floor)
+  const floorBounds = floorOnly ? planBounds(floorOutline) : null
+  if (floorOnly && !floorBounds) return
+
+  const marker = new THREE.Group()
+  locatorMaterial = new THREE.MeshBasicMaterial({
+    color: SCENE.hoverEdge,
+    transparent: true,
+    opacity: 0.92,
+    depthTest: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  if (floorOnly) {
+    // 只到楼层时不能在地板中央放一个“假架位”圆点：改为整层轮廓描边。
+    const line = new THREE.Line(closedLine(floorOutline, SLAB_THICKNESS + 4.2), locatorMaterial)
+    line.renderOrder = 9
+    marker.add(line)
+  } else {
+    for (const anchor of anchors) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(24, 33, 48), locatorMaterial)
+      ring.rotation.x = -Math.PI / 2
+      ring.position.set(anchor.point[0], SLAB_THICKNESS + 4.2, anchor.point[1])
+      ring.renderOrder = 9
+      marker.add(ring)
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(5.5, 24), locatorMaterial)
+      dot.rotation.x = -Math.PI / 2
+      dot.position.set(anchor.point[0], SLAB_THICKNESS + 4.3, anchor.point[1])
+      dot.renderOrder = 9
+      marker.add(dot)
+    }
+
+    const [anchorX, anchorY] = anchors[0].point
+    const poleHeight = 76
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, poleHeight, 8), locatorMaterial)
+    pole.position.set(anchorX, SLAB_THICKNESS + poleHeight / 2, anchorY)
+    pole.renderOrder = 9
+    marker.add(pole)
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(3.6, 16, 12), locatorMaterial)
+    cap.position.set(anchorX, SLAB_THICKNESS + poleHeight, anchorY)
+    cap.renderOrder = 9
+    marker.add(cap)
   }
+  entry.group.add(marker)
+  locatorGroup = marker
+
+  const anchorX = floorOnly ? floorBounds.centerX : anchors[0].point[0]
+  const anchorY = floorOnly ? floorBounds.centerY : anchors[0].point[1]
+  const labelY = floorOnly ? SLAB_THICKNESS + 18 : SLAB_THICKNESS + 76 + 15
+  const el = document.createElement('span')
+  el.className = 'map-label map-label--locator'
+  el.textContent = locatorText(target, floorOnly ? 0 : anchors.length, floorOnly)
+  labelHost.value?.appendChild(el)
+  const rect = el.getBoundingClientRect()
+  locatorLabel = {
+    el,
+    position: new THREE.Vector3(anchorX, labelY, anchorY),
+    kind: 'locator',
+    parent: entry.group,
+    width: rect.width,
+    height: rect.height,
+    dim: false,
+  }
+  labels.push(locatorLabel)
 }
 
 function projectLabels() {
@@ -516,10 +691,16 @@ function projectLabels() {
   const width = canvasHost.value?.clientWidth || 1
   const height = canvasHost.value?.clientHeight || 1
   const vector = new THREE.Vector3()
+  const projected = []
+  const highlightOn =
+    props.mode === 'floor' &&
+    props.highlight &&
+    (props.highlight.floor == null || props.highlight.floor === props.activeLevel)
   for (const label of labels) {
-    // 隐藏层的标签必须一起收掉，否则四层的房间号会浮在同一块画布上。
     const hidden =
-      !label.parent?.visible || (props.mode === 'building' && COMPACT_LABEL_KINDS.has(label.kind))
+      !label.parent?.visible ||
+      (props.mode === 'building' && !BUILDING_LABEL_KINDS.has(label.kind)) ||
+      (highlightOn && ['floor', 'zone', 'open'].includes(label.kind))
     if (hidden) {
       label.el.style.opacity = '0'
       continue
@@ -527,43 +708,156 @@ function projectLabels() {
     vector.copy(label.position)
     label.parent?.localToWorld(vector)
     vector.project(camera)
-    const x = (vector.x * 0.5 + 0.5) * width
-    const y = (-vector.y * 0.5 + 0.5) * height
-    const visible = vector.z < 1
+    if (vector.z >= 1) {
+      label.el.style.opacity = '0'
+      continue
+    }
+    projected.push({
+      label,
+      x: (vector.x * 0.5 + 0.5) * width,
+      y: (-vector.y * 0.5 + 0.5) * height,
+    })
+  }
+
+  // 同一区域内有多个书架段时标签会自然靠得很近。按优先级保留楼层/罗盘/开敞区，
+  // 再让书架段标签避开已占用的矩形；被挤掉的标签隐藏，靠色块与图例仍可辨认。
+  projected.sort((a, b) => (LABEL_PRIORITY[a.label.kind] ?? 5) - (LABEL_PRIORITY[b.label.kind] ?? 5))
+  const zoneRects = projected
+    .filter((item) => item.label.kind === 'zone')
+    .map(({ label, x, y }) => {
+      const w = label.width || label.el.offsetWidth || 40
+      const h = label.height || label.el.offsetHeight || 18
+      return { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 }
+    })
+  const occupied = []
+  for (const item of projected) {
+    const { label, x, y } = item
+    const w = label.width || label.el.offsetWidth || 40
+    const h = label.height || label.el.offsetHeight || 18
+    const rect = { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 }
+    let blocked = false
+    if (label.kind === 'zone') {
+      blocked = occupied.some(
+        (area) =>
+          rect.left < area.right &&
+          rect.right > area.left &&
+          rect.top < area.bottom &&
+          rect.bottom > area.top,
+      )
+    } else if (label.kind === 'floor') {
+      // 楼层名让位于分区名：短标签更具体，楼层仍由页签标示。
+      blocked = zoneRects.some(
+        (area) =>
+          rect.left < area.right &&
+          rect.right > area.left &&
+          rect.top < area.bottom &&
+          rect.bottom > area.top,
+      )
+    }
+    if (!blocked) occupied.push(rect)
     label.el.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`
-    label.el.style.opacity = visible ? '1' : '0'
+    label.el.style.opacity = blocked ? '0' : label.dim ? '0.28' : '1'
   }
 }
 
-/** 悬停光罩用独立 Mesh：定位高亮正在改材质，不能再往上叠一层颜色。 */
-function ensureHoverBox() {
-  if (hoverBox) return hoverBox
-  const geometry = new THREE.BoxGeometry(1, 1, 1)
-  hoverBox = new THREE.Mesh(
-    geometry,
-    new THREE.MeshBasicMaterial({
-      color: 0xffe6a3,
-      transparent: true,
-      opacity: 0.28,
-      depthWrite: false,
-    }),
-  )
-  // 薄板在轴测下只是一片淡色，加一圈亮黄描边才看得出「悬停在这里」。
-  hoverBox.add(
-    new THREE.LineSegments(
-      new THREE.EdgesGeometry(geometry),
-      new THREE.LineBasicMaterial({
-        color: 0xffd166,
+function tooltipFor(data) {
+  const { feature, zone } = data
+  const title = feature.label
+  const label = zone?.short_label || zone?.label || ''
+  const subject =
+    zone?.subject && zone.subject !== label && zone.subject !== zone.label && zone.subject !== '用户新增分组'
+      ? ` · ${zone.subject}`
+      : ''
+  const where = zone ? `${label}${subject}` : TYPE_LABEL[feature.type] || '图元'
+  const count = zone ? zoneCount(zone.id) : null
+  return { title, where, meta: count !== null && count > 0 ? `在馆约 ${formatCount(count)}` : '' }
+}
+
+function buildHoverOverlay(data) {
+  clearHoverOverlay()
+  const floor = props.floors.find((item) => item.level === data.floor)
+  const entry = floorGroups.find((item) => item.level === data.floor)
+  if (!floor || !entry) return
+  const group = new THREE.Group()
+  const points = data.feature.polygon_uv ? polygonToPlan(data.feature.polygon_uv, floor) : []
+  if (points.length >= 3) {
+    const fill = new THREE.Mesh(
+      flatGeometry(shapeFrom(points)),
+      new THREE.MeshBasicMaterial({
+        color: SCENE.hoverFill,
+        transparent: true,
+        opacity: 0.18,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    )
+    fill.position.y = SLAB_THICKNESS + 4.1
+    group.add(fill)
+    group.add(
+      new THREE.Line(
+        closedLine(points, SLAB_THICKNESS + 4.4),
+        new THREE.LineBasicMaterial({
+          color: SCENE.hoverEdge,
+          transparent: true,
+          opacity: 0.95,
+          depthTest: false,
+        }),
+      ),
+    )
+  } else {
+    const anchor = uvToPlan(data.feature.anchor_uv, floor)
+    if (!anchor) return
+    const radius = (data.facility?.radius || 7) + 7
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(radius, radius + 4, 36),
+      new THREE.MeshBasicMaterial({
+        color: SCENE.hoverEdge,
         transparent: true,
         opacity: 0.95,
-        depthWrite: false,
+        depthTest: false,
+        side: THREE.DoubleSide,
       }),
-    ),
-  )
-  hoverBox.visible = false
-  hoverBox.renderOrder = 6
-  scene.add(hoverBox)
-  return hoverBox
+    )
+    ring.rotation.x = -Math.PI / 2
+    ring.position.set(anchor[0], SLAB_THICKNESS + 3.6, anchor[1])
+    group.add(ring)
+  }
+  group.renderOrder = 7
+  entry.group.add(group)
+  hoverGroup = group
+}
+
+function showHover(data, clientX, clientY) {
+  const key = `${data.floor}:${data.feature.id}`
+  if (key !== hoverKey) {
+    hoverKey = key
+    buildHoverOverlay(data)
+    const tip = tooltipRef.value
+    if (tip) {
+      const info = tooltipFor(data)
+      const title = document.createElement('strong')
+      title.textContent = info.title
+      const where = document.createElement('span')
+      where.className = 'map-tooltip__where'
+      where.textContent = info.where
+      if (info.meta) {
+        const meta = document.createElement('span')
+        meta.className = 'map-tooltip__meta'
+        meta.textContent = info.meta
+        tip.replaceChildren(title, where, meta)
+      } else {
+        tip.replaceChildren(title, where)
+      }
+    }
+  }
+
+  const tip = tooltipRef.value
+  if (!tip) return
+  const rect = rootRef.value.getBoundingClientRect()
+  const x = Math.max(8, Math.min(clientX - rect.left + 14, rect.width - 270))
+  const y = Math.max(8, Math.min(clientY - rect.top + 14, rect.height - 110))
+  tip.style.transform = `translate(${x}px, ${y}px)`
+  tip.classList.add('is-visible')
 }
 
 function pickAt(clientX, clientY) {
@@ -574,77 +868,17 @@ function pickAt(clientX, clientY) {
   raycaster.setFromCamera(pointer, camera)
   const targets = visibleEntries().flatMap((entry) => entry.picks)
   const hits = raycaster.intersectObjects(targets, false)
-  return hits.length ? hits[0].object : null
-}
-
-function tooltipFor(data) {
-  const key = data.block.legend
-  const from = Math.min(data.block.shelves[0], data.block.shelves[1])
-  const to = Math.max(data.block.shelves[0], data.block.shelves[1])
-  const range = from === to ? `${from} 架` : `${from}–${to} 架`
-  const count = zoneCount(key)
-  return {
-    title: labelOf(key),
-    where:
-      data.kind === 'shelf'
-        ? `${data.floor}F · 第 ${data.number} 架（属 ${range} 区段）`
-        : `本段书架 ${range}`,
-    meta: count === null ? '' : `该区在馆约 ${formatCount(count)}`,
-  }
-}
-
-function showHover(object, clientX, clientY) {
-  const data = object.userData
-  const box = ensureHoverBox()
-  object.getWorldPosition(box.position)
-  if (data.kind === 'shelf') {
-    box.scale.set(object.scale.x * 1.1, object.scale.y * 1.1, object.scale.z * 1.1)
-  } else {
-    const [x1, y1, x2, y2] = data.block.rect
-    box.scale.set((x2 - x1) * 1.02, 6, (y2 - y1) * 1.02)
-    box.position.y += 1.5
-  }
-  box.visible = true
-
-  const tip = tooltipRef.value
-  if (!tip) return
-  const key = data.kind === 'shelf' ? `s:${data.block.id}:${data.number}` : `b:${data.block.id}`
-  if (key !== hoverKey) {
-    hoverKey = key
-    const info = tooltipFor(data)
-    const title = document.createElement('strong')
-    title.textContent = info.title
-    const where = document.createElement('span')
-    where.className = 'map-tooltip__where'
-    where.textContent = info.where
-    const nodes = [title, where]
-    if (info.meta) {
-      const meta = document.createElement('span')
-      meta.className = 'map-tooltip__meta'
-      meta.textContent = info.meta
-      nodes.push(meta)
-    }
-    tip.replaceChildren(...nodes)
-  }
-  const rect = rootRef.value.getBoundingClientRect()
-  const x = Math.max(8, Math.min(clientX - rect.left + 14, rect.width - 240))
-  const y = Math.max(8, Math.min(clientY - rect.top + 14, rect.height - 96))
-  tip.style.transform = `translate(${x}px, ${y}px)`
-  tip.classList.add('is-visible')
+  return hits.length ? hits[0].object.userData : null
 }
 
 function onPointerMove(event) {
-  // 正在拖拽旋转时不要弹提示，光标下不断换对象会闪成一片。
   if (event.buttons !== 0) {
     clearHover()
     return
   }
-  const object = pickAt(event.clientX, event.clientY)
-  if (!object) {
-    clearHover()
-    return
-  }
-  showHover(object, event.clientX, event.clientY)
+  const data = pickAt(event.clientX, event.clientY)
+  if (!data) clearHover()
+  else showHover(data, event.clientX, event.clientY)
 }
 
 function onPointerLeave() {
@@ -657,7 +891,6 @@ function onResize() {
   const height = canvasHost.value.clientHeight
   if (!width || !height) return
   renderer.setSize(width, height, false)
-  // 只重算 frustum，不重置相机姿态：用户转过的角度不该因为窗口变化被清掉。
   fitFrustum()
 }
 
@@ -666,23 +899,21 @@ function onPointerDown(event) {
 }
 
 function onPointerUp(event) {
-  // 拖拽旋转后不该触发选中：位移超过 4px 一律当作"在转视角"。
   if (!downPoint) return
   const moved = Math.hypot(event.clientX - downPoint.x, event.clientY - downPoint.y)
   downPoint = null
   if (moved > 4) return
-
-  const object = pickAt(event.clientX, event.clientY)
-  if (!object) return
-  const data = object.userData
-  if (data.kind === 'shelf') emit('select-shelf', data)
-  else if (data.kind === 'block') emit('select-block', data.block)
+  const data = pickAt(event.clientX, event.clientY)
+  if (!data) return
+  emit('select-feature', { feature: data.feature, zone: data.zone, floor: data.floor })
 }
 
 function animate(time) {
   frame = requestAnimationFrame(animate)
   controls?.update()
-  pulse(time)
+  if (!reducedMotion && locatorMaterial) {
+    locatorMaterial.opacity = 0.74 + Math.sin(time / 420) * 0.18
+  }
   projectLabels()
   renderer?.render(scene, camera)
 }
@@ -691,20 +922,16 @@ onMounted(() => {
   if (!canvasHost.value) return
   scene = new THREE.Scene()
   scene.background = new THREE.Color(BG)
-
   camera = new THREE.OrthographicCamera(-600, 600, 400, -400, 0.1, 5000)
-
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
   canvasHost.value.appendChild(renderer.domElement)
 
-  // 三点光：环境光打底、主光从东南上方来、补光压暗部。不用阴影 ——
-  // 参考图的空间感来自体块与描边，投影会把浅色模型糊成一片。
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x2a2a28, 1.15))
-  const key = new THREE.DirectionalLight(0xffffff, 1.55)
+  scene.add(new THREE.HemisphereLight(SCENE.light, SCENE.hemiGround, 1.15))
+  const key = new THREE.DirectionalLight(SCENE.light, 1.55)
   key.position.set(700, 1100, 900)
   scene.add(key)
-  const fill = new THREE.DirectionalLight(0xffffff, 0.45)
+  const fill = new THREE.DirectionalLight(SCENE.light, 0.45)
   fill.position.set(-600, 400, -500)
   scene.add(fill)
 
@@ -719,15 +946,12 @@ onMounted(() => {
 
   raycaster = new THREE.Raycaster()
   pointer = new THREE.Vector2()
-
   observer = new ResizeObserver(onResize)
   observer.observe(canvasHost.value)
-
   renderer.domElement.addEventListener('pointerdown', onPointerDown)
   renderer.domElement.addEventListener('pointerup', onPointerUp)
   renderer.domElement.addEventListener('pointermove', onPointerMove)
   renderer.domElement.addEventListener('pointerleave', onPointerLeave)
-
   ready.value = true
   buildAll()
   onResize()
@@ -748,7 +972,23 @@ onBeforeUnmount(() => {
   scene = null
 })
 
-// 数据换了才重建几何；楼层与整馆切换只走 updateView，相机姿态保持不变。
+/**
+ * 三维场景对读屏的替代文本：canvas 内容读屏不可见，必须由容器声明它"是什么"。
+ * 只给定位结果与楼层/视角这类确定信息，不虚构分区明细（那需要 sr-only 清单，
+ * 收益低于成本，本轮不做）。与 GraphCanvas 的 role="img" + aria-label 同一范式。
+ */
+const sceneLabel = computed(() => {
+  if (props.mode === 'building') {
+    return `整馆三维布局，共 ${props.floors.length} 层`
+  }
+  const floor = props.floors.find((item) => item.level === props.activeLevel)
+  const parts = [floor?.name ? `${floor.name}平面布局` : `第 ${props.activeLevel} 层平面布局`]
+  const hl = props.highlight
+  if (hl?.zoneLabel) parts.push(`当前定位 ${hl.zoneLabel}`)
+  if (hl?.rackLabel) parts.push(`目录架号 ${hl.rackLabel}`)
+  return parts.join('，')
+})
+
 watch(() => props.floors, buildAll, { deep: false })
 watch(
   () => [props.activeLevel, props.mode],
@@ -769,7 +1009,7 @@ watch(() => props.highlight, applyHighlight, { deep: true })
 </script>
 
 <template>
-  <div ref="rootRef" class="map-scene">
+  <div ref="rootRef" class="map-scene" role="img" :aria-label="sceneLabel">
     <div ref="canvasHost" class="map-canvas"></div>
     <div ref="labelHost" class="map-labels" aria-hidden="true"></div>
     <div ref="tooltipRef" class="map-tooltip" role="tooltip"></div>
@@ -826,18 +1066,18 @@ watch(() => props.highlight, applyHighlight, { deep: true })
   z-index: 4;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 148px;
-  max-width: 220px;
-  padding: 8px 10px;
+  gap: 3px;
+  min-width: 150px;
+  max-width: 260px;
+  padding: 9px 11px;
   border: 1px solid rgb(255 255 255 / 12%);
-  border-radius: 8px;
-  background: rgb(28 29 31 / 93%);
+  border-radius: var(--radius-md);
+  background: rgb(28 29 31 / 94%);
   color: var(--dh-text-scene);
   box-shadow: 0 4px 16px rgb(0 0 0 / 28%);
   pointer-events: none;
   opacity: 0;
-  transition: opacity 100ms linear;
+  transition: opacity var(--duration-fast) linear;
 }
 
 .map-tooltip.is-visible {
@@ -846,7 +1086,7 @@ watch(() => props.highlight, applyHighlight, { deep: true })
 </style>
 
 <style>
-/* 标签是运行时插进 DOM 的，拿不到 scoped 的 data-v 属性，所以写成全局 + 前缀限定。 */
+/* 标签由运行时插入 DOM，拿不到 scoped 的 data-v 属性。 */
 .map-label {
   position: absolute;
   top: 0;
@@ -856,60 +1096,94 @@ watch(() => props.highlight, applyHighlight, { deep: true })
   white-space: nowrap;
   pointer-events: none;
   -webkit-font-smoothing: antialiased;
-  transition: opacity 120ms linear;
+  /* 首帧默认不可见；projectLabels() 会给可见标签写 inline opacity:1，
+     这样即使 rAF 被节流或截图发生在首帧之前，也不会把标签堆在画布左上角。 */
+  opacity: 0;
+  transition: opacity var(--duration-fast) linear;
 }
 
-/* 分类标签：细字重 + 淡副行，避免两行粗字压在色块上显得臃肿。 */
+.map-label b {
+  font-weight: var(--weight-medium);
+}
+
+.map-label__dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
 .map-label--zone {
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
-  gap: 2px;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  color: var(--dh-scene-label);
-  text-shadow: 0 0 4px rgb(255 255 255 / 60%);
-}
-
-.map-label--zone b {
-  font-weight: 500;
-}
-
-.map-label--zone small {
-  font-size: 9px;
-  font-weight: 400;
-  letter-spacing: 0.01em;
-  opacity: 0.78;
-  /* 主行的白描边是为了压住书架，副行在浅色块上不需要 —— 叠上去会把小字冲得发虚。 */
-  text-shadow: none;
-}
-
-/* 少儿这类没有分类号的功能区：细琥珀描边，不再用实心色块。 */
-.map-label--zone.is-special b {
-  padding: 0 6px;
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid rgb(27 28 30 / 12%);
   border-radius: 999px;
-  background: rgb(217 164 65 / 18%);
-  box-shadow: inset 0 0 0 1px rgb(217 164 65 / 55%);
+  background: rgb(255 255 255 / 86%);
+  color: var(--dh-scene-label);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.01em;
+  box-shadow: 0 1px 3px rgb(27 28 30 / 12%);
+}
+
+.map-label--zone.is-special {
+  border-color: rgb(217 164 65 / 55%);
+  background: rgb(255 248 232 / 94%);
   color: var(--dh-scene-badge);
-  text-shadow: none;
+}
+
+.map-label--open {
+  padding: 1px 7px;
+  border: 1px dashed rgb(107 97 83 / 48%);
+  border-radius: 999px;
+  color: var(--dh-scene-room);
+  font-size: 10px;
+  letter-spacing: 0.04em;
 }
 
 .map-label--floor {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: var(--weight-medium);
   letter-spacing: 0.16em;
-  color: var(--dh-text-scene-muted);
+  color: var(--dh-scene-label);
+  text-shadow: 0 0 6px rgb(255 255 255 / 76%);
 }
 
-/* 四方徽标贴在楼板外沿：细底 + 细边，四色区分方向但不再做成厚胶囊。 */
+.map-label--locator {
+  z-index: 3;
+  padding: 5px 11px;
+  border: 1px solid rgb(27 28 30 / 16%);
+  border-radius: 999px;
+  background: var(--dh-accent-gold);
+  color: #1b1c1e;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.01em;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 35%);
+}
+
+.map-label--locator::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  background: inherit;
+  border-right: 1px solid rgb(27 28 30 / 16%);
+  border-bottom: 1px solid rgb(27 28 30 / 16%);
+  transform: translateX(-50%) rotate(45deg);
+}
+
 .map-label--compass {
   padding: 2px 8px;
   border: 1px solid rgb(255 255 255 / 12%);
   border-radius: 999px;
   background: rgb(23 24 26 / 62%);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
   letter-spacing: 0.06em;
   color: var(--dh-text-scene-muted);
 }
@@ -934,35 +1208,16 @@ watch(() => props.highlight, applyHighlight, { deep: true })
   border-color: rgb(219 161 154 / 38%);
 }
 
-/* 功能区（备考联盟区、中日文化交流中心、西侧展区）：轻底 + 细边。 */
-.map-label--special {
-  padding: 1px 7px;
-  border: 1px solid rgb(255 255 255 / 10%);
-  border-radius: 999px;
-  background: rgb(23 24 26 / 62%);
-  color: var(--dh-scene-special);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-
-.map-label--room,
-.map-label--amenity {
-  font-size: 9px;
-  font-weight: 400;
-  color: var(--dh-scene-room);
-  letter-spacing: 0.04em;
-}
-
 .map-tooltip strong {
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
   letter-spacing: 0.01em;
 }
 
 .map-tooltip__where,
 .map-tooltip__meta {
-  font-size: 10px;
+  font-size: var(--text-2xs);
+  line-height: 1.55;
   color: var(--dh-scene-tooltip);
 }
 

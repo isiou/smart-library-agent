@@ -238,10 +238,19 @@ class TestResultSerialization:
         assert isinstance(task["result"]["at"], str)
         json.dumps(task, ensure_ascii=False)
 
-        with open(task_service.snapshot_path(), encoding="utf-8") as fp:
-            stored = json.load(fp)
-        saved = next(item for item in stored["tasks"] if item["id"] == record.id)
-        assert saved["result"]["rows"] == [{"id": 1}]
+        # 终态快照经 to_thread 落盘：内存已到终态时，文件可能还差最后一次写入，
+        # 轮询到快照追上内存为止（写入在 `_run_task` 返回前发起，只会晚几十毫秒）。
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 5.0
+        saved = None
+        while loop.time() < deadline:
+            with open(task_service.snapshot_path(), encoding="utf-8") as fp:
+                stored = json.load(fp)
+            saved = next((item for item in stored["tasks"] if item["id"] == record.id), None)
+            if saved is not None and saved.get("result", {}).get("rows") == [{"id": 1}]:
+                break
+            await asyncio.sleep(0.01)
+        assert saved is not None and saved["result"]["rows"] == [{"id": 1}]
 
 
 class TestTaskEndpoints:

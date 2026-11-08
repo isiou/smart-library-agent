@@ -328,14 +328,11 @@ async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
                 vectors["missing_entries"],
                 vectors["orphan_vectors"],
             )
+        # 只在扫描失败时给出说明；公开/归档拆分与缺索引数字已在卡片的其他列呈现，
+        # 不再拼一段重复文案。
         note = ""
         if scan_error:
             note = f"索引集合读取失败：{scan_error}"
-        elif key == SPECIAL:
-            # 公开/归档拆分已经在卡片右侧给出，不再重复一行说明。
-            note = ""
-        elif vectors["missing_entries"]:
-            note = ""
 
         collections.append(
             {

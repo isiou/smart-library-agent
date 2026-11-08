@@ -311,3 +311,67 @@ class TestCurationCandidateVisibility:
             finally:
                 await session.delete(archived)
                 await session.commit()
+
+
+class TestCurationFailureLogging:
+    def test_failure_is_logged_once_by_task_service(
+        self, client, login_headers, fake_curation, wait_for_task, caplog, monkeypatch
+    ):
+        """BE-15：协程不再记 `curation failed`，同一异常只由 `_run_task` 记一次。"""
+        import logging
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("模型不可用")
+
+        monkeypatch.setattr(scs, "generate_text", boom)
+        caplog.set_level(logging.DEBUG, logger="app.routers.special_collection")
+        admin_headers = login_headers(client, "admin")
+        response = client.post(
+            "/api/v1/special-collections/exhibitions",
+            json={"theme": "失败测试", "description": "触发失败"},
+            headers=admin_headers,
+        )
+        assert response.status_code == 202, response.text
+        task = wait_for_task(client, admin_headers, response.json()["task_id"])
+        assert task["status"] == "failed", task
+        # 任务记录里的 error 是协程转换后的可读文案
+        assert "策展生成失败" in (task["error"] or "")
+        assert "curation failed" not in caplog.text
+
+
+class TestCurationAudit:
+    def test_exhibition_writes_are_audited(self, client, login_headers, fake_curation, wait_for_task, caplog):
+        """SE-01：展览创建 / 更新 / 发布 / 删除成功路径各记一条审计，只记主键不记叙事。"""
+        import logging
+
+        caplog.set_level(logging.INFO, logger="app.audit")
+        admin_headers = login_headers(client, "admin")
+        created = _create_exhibition(
+            client, admin_headers, wait_for_task, theme="审计主题", description="审计说明"
+        )
+        exhibition_id = created["id"]
+
+        updated = client.put(
+            f"/api/v1/special-collections/exhibitions/{exhibition_id}",
+            json={"title": "审计展线（改）"},
+            headers=admin_headers,
+        )
+        assert updated.status_code == 200, updated.text
+        published = client.patch(
+            f"/api/v1/special-collections/exhibitions/{exhibition_id}/status",
+            json={"status": "published"},
+            headers=admin_headers,
+        )
+        assert published.status_code == 200, published.text
+        deleted = client.delete(
+            f"/api/v1/special-collections/exhibitions/{exhibition_id}", headers=admin_headers
+        )
+        assert deleted.status_code == 200, deleted.text
+
+        messages = [record.getMessage() for record in caplog.records]
+        for action in ("exhibition_create", "exhibition_update", "exhibition_publish", "exhibition_delete"):
+            matching = [msg for msg in messages if f"action={action}" in msg]
+            assert matching, f"缺少 {action} 审计记录"
+            message = matching[-1]
+            assert f"target={exhibition_id}" in message
+            assert "actor_id=-" not in message
