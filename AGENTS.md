@@ -483,8 +483,9 @@ cd backend && .venv/Scripts/python.exe pull_models.py
 ### 参考来源与引用
 
 - **RAG 引用（`sources` 事件）**：`search_knowledge_base` 把引用元数据发布到  
-  `app/utils/context.py` 里请求级的 `SourcesCollector` —— 工具只能向模型返回字符串，  
-  没有别的通道把结构化引用交回 HTTP 处理器。chat 路由在每次 `tool_result` 后、来源  
+  `app/utils/context.py` 里请求级的 `SourcesCollector` —— 工具通常向模型返回文本，
+  网页图片工具可额外返回多模态内容块，但结构化引用没有别的通道交回 HTTP 处理器。  
+  chat 路由在每次 `tool_result` 后、来源  
   数量变化时提前发一次 `sources`，收尾再发最终一次，确保流式回答期间  
   `citationCount` 已经有值；只在结束时发会让前端在整个流式期间剥掉 `[参考 N]`，  
   回答结束后角标才突然出现。**失败路径也必须发 `sources`**，否则“检索成功但回答  
