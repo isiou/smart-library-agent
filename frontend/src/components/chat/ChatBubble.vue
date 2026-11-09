@@ -7,6 +7,7 @@ import ChatProcess from './ChatProcess.vue'
 import ChatAttachments from './ChatAttachments.vue'
 import BookResultCards from './BookResultCards.vue'
 import ChoiceFormCard from './ChoiceFormCard.vue'
+import WebImageCards from './WebImageCards.vue'
 import { useChatStore } from '../../stores/chat'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel, collectionLabel, sourceLabel } from '../../utils/displayLabels'
@@ -101,6 +102,17 @@ watch(
 onBeforeUnmount(() => clearTimeout(streamTimer))
 
 const displayContent = computed(() => (props.isStreaming ? renderedStreamText.value : props.message.content))
+
+// 图片已由模型用同源地址写进正文时，不再在卡片画廊重复展示。
+const webImageCards = computed(() =>
+  (cards.value || [])
+    .filter((card) => card?.kind === 'web_images' && card.items?.length)
+    .map((card) => ({
+      ...card,
+      items: card.items.filter((item) => !item.path || !displayContent.value.includes(item.path)),
+    }))
+    .filter((card) => card.items.length),
+)
 
 const BOOK_TOOL_NAMES = new Set([
   'search_books',
@@ -309,6 +321,9 @@ function onAnswerClick(event) {
         :error="formError"
         @submit="submitForm(card, $event)"
       />
+
+      <!-- 网页图片：缓存失败或未被正文引用时仍以画廊兜底展示。 -->
+      <WebImageCards v-if="!isUser && webImageCards.length" :cards="webImageCards" />
 
       <!-- 书目卡片：字段来自工具发布的结构化结果，推荐反馈内嵌在每条书目里。
            旧消息没有 `cards` 时退回下方按正文书名解析的反馈块。 -->

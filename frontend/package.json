@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "format": "prettier --write \"src/**/*.{js,vue,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{js,vue,css,json}\"",
-    "verify": "node scripts/verify_template_bindings.mjs && node scripts/verify_admin_entry_placement.mjs && node scripts/verify_components_render.mjs && node scripts/verify_graph_styles.mjs && node scripts/verify_graph_model.mjs && node scripts/verify_graph_render.mjs && node scripts/verify_book_search_query.mjs && node scripts/verify_session_groups.mjs && node scripts/verify_sse.mjs && node scripts/verify_async_guard.mjs && node scripts/verify_borrowing_status.mjs && node scripts/verify_ui_contracts.mjs && node scripts/verify_layout_geometry.mjs && node scripts/verify_contrast.mjs"
+    "verify": "node scripts/verify_template_bindings.mjs && node scripts/verify_admin_entry_placement.mjs && node scripts/verify_components_render.mjs && node scripts/verify_graph_styles.mjs && node scripts/verify_graph_model.mjs && node scripts/verify_graph_render.mjs && node scripts/verify_book_search_query.mjs && node scripts/verify_session_groups.mjs && node scripts/verify_mermaid_blocks.mjs && node scripts/verify_sse.mjs && node scripts/verify_async_guard.mjs && node scripts/verify_borrowing_status.mjs && node scripts/verify_ui_contracts.mjs && node scripts/verify_layout_geometry.mjs && node scripts/verify_contrast.mjs"
   },
   "dependencies": {
     "@antv/g6": "^5.1.1",
@@ -23,6 +23,7 @@
     "echarts": "^6.1.0",
     "highlight.js": "^11.12.0",
     "markdown-it": "^14.1.1",
+    "mermaid": "^12.3.0",
     "naive-ui": "^2.45.3",
     "pinia": "^3.0.4",
     "three": "^0.187.0",

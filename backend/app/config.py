@@ -67,6 +67,8 @@ _DATA_DIR = os.path.join(_PROJECT_DIR, "data")
 SQLITE_DB_PATH = os.path.join(_DATA_DIR, "library.db")
 # 上传原文件的本地副本目录。后续接 OSS 时只替换存储实现，元数据仍落数据库。
 ATTACHMENT_STORAGE_DIR = os.getenv("ATTACHMENT_STORAGE_DIR", os.path.join(_DATA_DIR, "attachments"))
+# 网页图片缓存：按内容哈希存放，由同源端点读取；可覆盖以适配测试或迁移。
+WEB_IMAGE_CACHE_DIR = os.getenv("WEB_IMAGE_CACHE_DIR", os.path.join(_DATA_DIR, "web_images"))
 # 可覆盖，便于测试与 CI 指向临时目录。
 # 回归绊线：向量库必须有独立开关。没有它时 `pytest` 会直接读写生产的
 # `data/chroma_db`（一个 `POST /special-collections/reindex` 用例真的往线上

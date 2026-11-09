@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 import anyio
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +36,7 @@ from app.schemas.chat import (
 from app.services import attachment_service, chat_title_service
 from app.services.agent_service import AgentService
 from app.services.llm_factory import thinking_available, vision_available
+from app.services.web_image_service import image_file as web_image_file
 from app.utils import rate_limit
 from app.utils.auth import get_current_user, get_optional_user
 from app.utils.context import (
@@ -65,6 +66,25 @@ async def chat_capabilities():
         reasoning_effort=DEEPSEEK_REASONING_EFFORT if thinking else None,
         image_input=vision_available(),
         max_attachments=MAX_ATTACHMENTS_PER_MESSAGE,
+    )
+
+
+@router.get("/web-images/{image_id}")
+async def get_web_image(image_id: str):
+    """读取网页图片缓存；地址只接受内容哈希，不接收任意 URL。"""
+    found = web_image_file(image_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="图片不存在")
+    path, media_type = found
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "public, max-age=604800, immutable",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+            "Referrer-Policy": "no-referrer",
+        },
     )
 
 

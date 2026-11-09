@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
-import { renderMarkdown, renderStreaming } from '../../utils/markdown'
+import MermaidDiagram from './MermaidDiagram.vue'
+import { renderMarkdown, renderStreaming, splitMermaidBlocks } from '../../utils/markdown'
 
 const props = defineProps({
   text: { type: String, default: '' },
@@ -11,17 +12,30 @@ const props = defineProps({
   citationCount: { type: Number, default: null },
 })
 
-const rendered = computed(() => {
-  const options = { citations: props.citations, citationCount: props.citationCount }
-  return props.isStreaming
-    ? renderStreaming(props.text, options)
-    : { html: renderMarkdown(props.text, options), buffer: '' }
-})
+const options = computed(() => ({ citations: props.citations, citationCount: props.citationCount }))
+const rendered = computed(() =>
+  props.isStreaming
+    ? renderStreaming(props.text, options.value)
+    : { html: renderMarkdown(props.text, options.value), buffer: '' },
+)
+const blocks = computed(() => (props.isStreaming ? [] : splitMermaidBlocks(props.text)))
+
+function renderBlock(text) {
+  return renderMarkdown(text, options.value)
+}
 </script>
 
 <template>
-  <div class="markdown-body" v-html="rendered.html"></div>
-  <pre v-if="rendered.buffer" class="stream-buffer">{{ rendered.buffer }}</pre>
+  <template v-if="isStreaming">
+    <div class="markdown-body" v-html="rendered.html"></div>
+    <pre v-if="rendered.buffer" class="stream-buffer">{{ rendered.buffer }}</pre>
+  </template>
+  <template v-else>
+    <template v-for="(block, index) in blocks" :key="index">
+      <MermaidDiagram v-if="block.type === 'mermaid'" :code="block.text" />
+      <div v-else class="markdown-body" v-html="renderBlock(block.text)"></div>
+    </template>
+  </template>
 </template>
 
 <style>

@@ -75,7 +75,7 @@ backend/
     │   ├── models.py            # 38 个 SQLAlchemy ORM 模型（38 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
-    ├── routers/                 # 21 个模块，155 个端点
+    ├── routers/                 # 21 个模块，156 个端点
     │   ├── health.py            # 3
     │   ├── auth.py              # 3（登录 / 当前资料 / 更新资料）
     │   ├── chat.py              # 12（会话 CRUD + 置顶/重命名/批量操作 + SSE 消息流）
@@ -97,7 +97,7 @@ backend/
     │   ├── reading.py           # 1（官网阅读活动档案）
     │   ├── sync_admin.py        # 3（同步管理：配置 / 仪表盘 / 触发）
     │   └── admin.py             # 19（统计 + 图书/用户/借阅/索引/任务管理）
-    ├── services/                # 37 个服务
+    ├── services/                # 38 个服务
     │   ├── llm_factory.py       # 按 LLM_PROVIDER 构建对话模型 + LLMService 单例
     │   ├── agent_service.py     # AgentService：按人格编译 agent 图 + 流式事件 + 读者画像
     │   ├── embedding_service.py # OllamaEmbeddings 单例
@@ -239,7 +239,7 @@ backend/
 
 ## API 端点
 
-共 **155 个端点，分布在 21 个 router** 中。接口风格、分页与异步任务约定见根目录
+共 **156 个端点，分布在 21 个 router** 中。接口风格、分页与异步任务约定见根目录
 [`API_STYLE.md`](../API_STYLE.md)。
 
 ### Health（3）
@@ -272,6 +272,7 @@ backend/
 | DELETE | `/api/v1/chat/sessions`                       | 是           | 删除全部会话           |
 | POST   | `/api/v1/chat/attachments`                    | 可选（游客） | 上传附件（图片/文档）  |
 | GET    | `/api/v1/chat/attachments/{attachment_id}`    | 是           | 下载本人上传的原件     |
+| GET    | `/api/v1/chat/web-images/{image_id}`          | 否           | 读取网页图片缓存（内容哈希地址） |
 | POST   | `/api/v1/chat/messages`                       | 可选（游客） | 发送消息（SSE 流）     |
 | GET    | `/api/v1/chat/sessions/{session_id}/messages` | 是           | 获取历史消息           |
 
@@ -591,7 +592,8 @@ chat model (llm_factory) + ToolRegistry.get_all()
 
 ### RAG 引用溯源（`sources` 事件）
 
-工具只能向模型返回字符串，没有别的通道把结构化引用交回 HTTP 处理器。因此：
+工具通常向模型返回文本；`fetch_web_page` 还可以返回多模态图片内容块，但结构化引用
+没有别的通道交回 HTTP 处理器。因此：
 
 1. 路由在 `POST /chat/messages` 中创建一个请求级 `SourcesCollector`，放入 `app/utils/context.py` 的 ContextVar；
 2. `search_knowledge_base` / `search_special_collections` / `search_latest_news` 检索后调用
@@ -629,6 +631,13 @@ chat model (llm_factory) + ToolRegistry.get_all()
    请求 `/api/v1/catalog/books/{marc_no}/holdings`，显示“馆藏 N / 无馆藏 / 馆藏未知”。
    横向书架只预取首屏两张，其余滚动到附近再查；不要为了卡片在检索/推荐工具里逐条
    抓取馆藏，那会把一次检索变成 N 次外部请求。
+
+网页图片卡片是另一种 `cards` 分组：`fetch_web_page` 从公开页面提取图片，经
+`web_image_service` 做 SSRF、类型与大小校验后落到 `WEB_IMAGE_CACHE_DIR`，再发布
+`{kind: "web_images", mode: "page", items: [...]}`。卡片只保存同源缓存路径与来源页，
+不保存远程 URL 或 base64；`GET /api/v1/chat/web-images/{image_id}` 按内容哈希读取。
+同一轮内，符合条件的少量图片还会作为多模态内容块随工具输出交给模型；工具摘要只
+取文本块，不能把 base64 带进 `tool_steps` 或 SSE。
 
 在线荐书使用 `sort_field="cata_date"` 并排除期刊/报纸。OPAC 的“相关度”对宽泛中文词
 排序很差（“计算机”首页是 2001 年的图书馆学报告与期刊），不能用于荐书；`search_books`
@@ -1013,7 +1022,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1336 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 1342 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```

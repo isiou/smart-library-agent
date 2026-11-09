@@ -185,6 +185,25 @@ def _build_human_content(content: str, images: list[dict]) -> str | list[dict]:
     return blocks
 
 
+def _tool_output_text(output: Any) -> str:
+    """从工具文本/多模态内容块中取文本，绝不让图片 base64 进入摘要。"""
+    if isinstance(output, dict) and "content" in output:
+        content = output["content"]
+    else:
+        content = getattr(output, "content", output)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") in ("text", "input_text"):
+                text = block.get("text")
+                if isinstance(text, str) and text:
+                    parts.append(text)
+        return "\n".join(parts)
+    return str(content)
+
+
 def _chunk_has_tool_calls(chunk: Any) -> bool:
     """判断流式分片是否已经携带工具调用信号。"""
     if not chunk:
@@ -454,7 +473,7 @@ class AgentService:
 
                     elif kind == "on_tool_end":
                         output = event.get("data", {}).get("output", "")
-                        result_str = str(output.content) if hasattr(output, "content") else str(output)
+                        result_str = _tool_output_text(output)
                         yield {
                             "type": "tool_result",
                             "data": {

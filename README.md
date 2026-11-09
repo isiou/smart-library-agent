@@ -323,7 +323,7 @@ npm ci --allow-remote=all && npm run dev
 
 ## API 端点
 
-共 155 个端点，分布在 21 个路由模块中。
+共 156 个端点，分布在 21 个路由模块中。
 
 | 前缀                          | 端点数  | 认证                         | Admin        |
 | ----------------------------- | ------- | ---------------------------- | ------------ |
@@ -473,7 +473,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1336 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 1342 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -507,14 +507,14 @@ ai-library-ollama/
 │   │   ├── lib_data.py          # lib-data/ 目录布局的唯一来源
 │   │   ├── database/            # session / models / chroma
 │   │   ├── routers/             # 21 个路由模块
-│   │   ├── services/            # 37 个服务模块
+│   │   ├── services/            # 38 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
 │   │   ├── tools/               # 29 个 LangChain @tool（+ common / registry / arguments）
 │   │   ├── schemas/             # 22 个 Pydantic v2 模块
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 78 个离线 pytest 模块
+│   ├── tests/                   # 79 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/

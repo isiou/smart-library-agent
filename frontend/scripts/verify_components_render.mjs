@@ -378,6 +378,35 @@ await render(
   ['提交建模需求'],
 )
 
+await render(
+  '流程图：SSR 保留源码与容器',
+  '/src/components/chat/MermaidDiagram.vue',
+  { code: 'graph TD\n  A[咨询] --> B[查看详情]' },
+  ['mermaid-figure', '查看图表源码', 'graph TD', 'B[查看详情]'],
+)
+
+await render(
+  '网页图片卡片：缩略图、说明与来源',
+  '/src/components/chat/WebImageCards.vue',
+  {
+    cards: [
+      {
+        kind: 'web_images',
+        mode: 'page',
+        items: [
+          {
+            id: 'a'.repeat(64),
+            path: `/api/v1/chat/web-images/${'a'.repeat(64)}`,
+            alt: '图书馆中庭',
+            source_url: 'https://example.com/library',
+          },
+        ],
+      },
+    ],
+  },
+  ['web-images', '图书馆中庭', '原网页', '查看图片：图书馆中庭'],
+)
+
 // 过程时间线展开态要渲染工具步骤，折叠动画的钩子不能破坏 SSR
 await render(
   '对话过程：展开的工具步骤',

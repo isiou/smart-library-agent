@@ -263,6 +263,13 @@ frontend/
 > **交互表单**：`cards` 中 `kind="form"` 的条目由 `ChoiceFormCard.vue` 渲染。只有
 > 最新一条非流式助手消息上的表单可操作；提交时组件把选择组织成一条普通用户消息，
 > 再走 `sendMessage()`。历史消息中的表单只读，避免刷新后重复提交。
+>
+> **网页图片**：`kind="web_images"` 的条目由 `WebImageCards.vue` 渲染；图片地址只能
+> 是后端同源缓存 `/api/v1/chat/web-images/*`，Markdown 正文中的外部图片会退化为
+> 文本，避免热链与跟踪。未被正文引用的图片由画廊兜底展示。
+>
+> **Mermaid**：已闭合的 ` ```mermaid ` 围栏由 `MermaidDiagram.vue` 懒加载渲染；主题
+> 跟随 `themechange` 重绘，失败时保留源码。流式过程中仍按代码块显示，结束后再渲染图表。
 
 ## 对话页布局（`ChatView.vue`）
 

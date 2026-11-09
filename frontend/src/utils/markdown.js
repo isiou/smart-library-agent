@@ -82,9 +82,17 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return self.renderToken(tokens, idx, options)
 }
 
+const WEB_IMAGE_RE = /^\/api\/v1\/chat\/web-images\/[a-f0-9]{64}$/
+
 const defaultImage = md.renderer.rules.image
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
   const token = tokens[idx]
+  const src = token.attrGet('src') || ''
+  // 外部图片不直接进入正文：避免热链、跨站追踪与模型幻觉地址。
+  // 网页图片只允许工具缓存后的同源地址；其余图片退化为 alt 文本。
+  if (!WEB_IMAGE_RE.test(src)) {
+    return md.utils.escapeHtml(token.content || token.attrGet('alt') || '')
+  }
   token.attrSet('referrerpolicy', 'no-referrer')
   token.attrSet('loading', 'lazy')
   return defaultImage ? defaultImage(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
@@ -171,6 +179,27 @@ md.renderer.rules.citation = (tokens, idx) => {
 export function renderMarkdown(text, { citations = false, citationCount = null } = {}) {
   if (!text) return ''
   return md.render(text, { citations, citationCount })
+}
+
+/**
+ * 把完整的 Markdown 拆成普通段落与 mermaid 图表块。
+ *
+ * 只识别已闭合的 ```mermaid 围栏；流式未闭合的围栏仍由 `renderStreaming`
+ * 缓冲，不在这里渲染半张图。其他语言的代码块留在普通段落里。
+ */
+export function splitMermaidBlocks(text) {
+  if (!text) return []
+  const blocks = []
+  const pattern = /(^|\n)```mermaid[^\n]*\n([\s\S]*?)\n```(?=\n|$)/g
+  let cursor = 0
+  for (const match of text.matchAll(pattern)) {
+    const before = text.slice(cursor, match.index)
+    if (before) blocks.push({ type: 'markdown', text: before })
+    blocks.push({ type: 'mermaid', text: match[2] })
+    cursor = match.index + match[0].length
+  }
+  if (cursor < text.length) blocks.push({ type: 'markdown', text: text.slice(cursor) })
+  return blocks
 }
 
 /**

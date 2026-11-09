@@ -49,7 +49,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>29 个工具 · 155 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>29 个工具 · 156 个 API]
 
         DB[(SQLite<br>data/library.db)]
         CK[(会话检查点<br>data/checkpoints.db)]
@@ -307,7 +307,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-默认不注册 `/docs`；在 `.env` 设 `ENABLE_API_DOCS=true` 并重启后访问 <http://127.0.0.1:8000/docs>（Swagger，155 个端点，21 个 router）。
+默认不注册 `/docs`；在 `.env` 设 `ENABLE_API_DOCS=true` 并重启后访问 <http://127.0.0.1:8000/docs>（Swagger，156 个端点，21 个 router）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -633,7 +633,7 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1336 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 1342 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 
