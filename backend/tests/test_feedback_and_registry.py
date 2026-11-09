@@ -67,6 +67,7 @@ class TestToolRegistry:
 
         assert names == {
             "get_current_datetime",
+            "ask_user",
             "search_books",
             "get_book_detail",
             "get_book_location",

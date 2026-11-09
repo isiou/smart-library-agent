@@ -356,6 +356,7 @@ onUnmounted(() => {
         v-for="(msg, idx) in visibleMessages"
         :key="msg.id || msg.clientId || idx"
         :message="msg"
+        :form-active="idx === visibleMessages.length - 1 && !isStreaming"
         :data-message-anchor="msg.role === 'user' ? messageAnchor(msg) : undefined"
       />
 

@@ -32,6 +32,7 @@ class ToolRegistry:
     def initialize_defaults(cls) -> None:
         """注册默认工具集；按工具名建键，重复调用无副作用。"""
         from app.tools.activity import get_activity_detail_tool, list_activities
+        from app.tools.ask_user import ask_user_tool
         from app.tools.book_detail import book_detail_tool
         from app.tools.book_highlights import get_book_highlights_tool
         from app.tools.book_location import book_location_tool
@@ -72,6 +73,7 @@ class ToolRegistry:
         )
         for tool in (
             get_current_datetime_tool,
+            ask_user_tool,
             *book_tools,
             get_book_highlights_tool,
             search_knowledge_base,

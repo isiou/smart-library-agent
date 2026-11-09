@@ -141,11 +141,12 @@ backend/
     │   ├── special_prompt.py    # 特藏三元组抽取与 AI 策展
     │   ├── news_prompt.py       # 最新消息审核
     │   └── title_prompt.py      # 会话标题
-    ├── tools/                   # 28 个 LangChain @tool（+ common/registry/arguments）
-    │   ├── registry.py          # ToolRegistry（注册 28 个工具）
+    ├── tools/                   # 29 个 LangChain @tool（+ common/registry/arguments）
+    │   ├── registry.py          # ToolRegistry（注册 29 个工具）
     │   ├── arguments.py         # 工具入参清理与限界
     │   ├── common.py            # 图书工具的公共分发、编号匹配与架位格式化
     │   ├── utility_tools.py     # get_current_datetime
+    │   ├── ask_user.py          # ask_user（需求确认表单，return_direct）
     │   ├── book_search.py       # search_books（含索书号/记录号）
     │   ├── book_detail.py       # get_book_detail（支持 marc_no）
     │   ├── book_location.py     # get_book_location（编号优先，书名回退）
@@ -633,7 +634,20 @@ chat model (llm_factory) + ToolRegistry.get_all()
 排序很差（“计算机”首页是 2001 年的图书馆学报告与期刊），不能用于荐书；`search_books`
 仍按用户检索意图使用相关度。
 
-卡片只覆盖书目类工具。FAQ、规章与纯文本回答保持 Markdown，不把全部工具结果卡片化。
+书目卡片只覆盖书目类工具；FAQ、规章与纯文本回答保持 Markdown，不把全部工具结果卡片化。
+
+### 交互表单卡片
+
+`ask_user` 用于需求存在真实歧义、必须由读者在有限选项中决定的场景。工具参数由
+Pydantic 校验：最多 3 个问题、每题 2–6 个选项，标题与选项都有长度上限；通过
+`CardCollector.publish("form", "ask", ...)` 发布，字段由工具生成，模型不能直接拼 HTML。
+
+`ask_user` 使用 `return_direct=True`：工具执行后直接结束本轮图，不允许模型在读者未
+选择前继续猜测。路由仍按正常回合收口标题与卡片，表单轮允许没有正文；`form` 卡片随
+`chat_messages.cards` 落库，刷新后由前端回放。
+
+前端提交时按固定模板把答案组织成一条普通用户消息，再调用现有 `sendMessage()`；
+只有最新一条助手消息上的表单可操作，后续出现用户消息后自动禁用，不新增恢复端点。
 
 ### 最终回答流式与思考计时
 
@@ -999,7 +1013,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1330 个测试，全部离线运行
+.venv/Scripts/python.exe -m pytest -q                  # 1336 个测试，全部离线运行
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```

@@ -6,6 +6,8 @@ import MarkdownContent from './MarkdownContent.vue'
 import ChatProcess from './ChatProcess.vue'
 import ChatAttachments from './ChatAttachments.vue'
 import BookResultCards from './BookResultCards.vue'
+import ChoiceFormCard from './ChoiceFormCard.vue'
+import { useChatStore } from '../../stores/chat'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel, collectionLabel, sourceLabel } from '../../utils/displayLabels'
 import { scrollBehavior } from '../../utils/motion'
@@ -22,9 +24,12 @@ const props = defineProps({
   // 流式中的思考时长与过程时间线；历史消息走 `message.reasoning`。
   streamReasoningSeconds: { type: Number, default: null },
   streamSteps: { type: Array, default: () => [] },
+  /** 是否允许这张消息里的表单提交；只有最新一条非流式助手消息为 true。 */
+  formActive: { type: Boolean, default: false },
 })
 
 const bubbleRootRef = ref(null)
+const chatStore = useChatStore()
 
 const isUser = computed(() => props.message.role === 'user')
 const sources = computed(() => props.message.sources || props.ragSources)
@@ -53,6 +58,12 @@ const attachments = computed(() => {
 // 新消息带结构化卡片；流式中用 store 的实时卡片，历史消息来自 API 的 `cards`。
 const cards = computed(() => props.message.cards || props.streamCards || [])
 const hasCards = computed(() => cards.value.some((card) => card?.items?.length > 0))
+const formCards = computed(() =>
+  (cards.value || []).filter((card) => card?.kind === 'form' && card.items?.[0]).map((card) => card.items[0]),
+)
+const formBusy = ref(false)
+const formError = ref('')
+const submittedFormIds = ref(new Set())
 const internalSources = computed(() => (sources.value || []).filter((s) => s.collection !== 'web'))
 const externalSources = computed(() => (sources.value || []).filter((s) => s.collection === 'web'))
 const historyToolCalls = computed(() =>
@@ -211,6 +222,24 @@ async function handleFeedback(bookTitle, interested) {
   }
 }
 
+async function submitForm(card, message) {
+  if (formBusy.value || !props.formActive) return
+  formBusy.value = true
+  formError.value = ''
+  try {
+    const result = await chatStore.sendMessage(message)
+    if (result === false) {
+      formError.value = '发送失败，请稍后重试'
+      return
+    }
+    const next = new Set(submittedFormIds.value)
+    next.add(card.id)
+    submittedFormIds.value = next
+  } finally {
+    formBusy.value = false
+  }
+}
+
 // 语音播报：浏览器原生 TTS，零密钥。按能力检测隐藏入口，不支持时不显示朗读按钮。
 const { ttsSupported, speaking, speak, stopSpeaking } = useSpeech()
 
@@ -269,6 +298,17 @@ function onAnswerClick(event) {
           :citation-count="sources ? sources.length : 0"
         />
       </div>
+
+      <!-- 需求确认表单：由工具发布，提交后组织成一条普通用户消息继续对话。 -->
+      <ChoiceFormCard
+        v-for="card in formCards"
+        :key="card.id"
+        :card="card"
+        :active="formActive && !submittedFormIds.has(card.id)"
+        :busy="formBusy"
+        :error="formError"
+        @submit="submitForm(card, $event)"
+      />
 
       <!-- 书目卡片：字段来自工具发布的结构化结果，推荐反馈内嵌在每条书目里。
            旧消息没有 `cards` 时退回下方按正文书名解析的反馈块。 -->

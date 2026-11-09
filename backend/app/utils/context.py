@@ -105,6 +105,7 @@ def get_sources_collector() -> SourcesCollector | None:
 
 #: 单轮对话最多保留的卡片组与每组条目数，防止工具被反复调用时无限增长。
 _MAX_CARDS = 4
+_MAX_TOTAL_CARDS = 6
 _MAX_ITEMS_PER_CARD = 12
 
 
@@ -162,6 +163,20 @@ class CardCollector:
                 continue
             seen.add(identity)
             card["items"].append(item)
+
+    def publish(self, kind: str, mode: str, items: list[dict]) -> bool:
+        """发布非书目类卡片；同一 (kind, mode) 只保留第一组。
+
+        表单与网页图片的字段由各自工具校验，不能复用书目按 title/id 去重的逻辑。
+        """
+        if not items:
+            return False
+        if any(card["kind"] == kind and card["mode"] == mode for card in self._cards):
+            return False
+        if len(self._cards) >= _MAX_TOTAL_CARDS:
+            return False
+        self._cards.append({"kind": kind, "mode": mode, "items": [dict(item) for item in items]})
+        return True
 
     @property
     def items(self) -> list[dict]:

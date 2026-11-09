@@ -13,7 +13,7 @@
 | 层       | 技术                                                                                                    |
 | -------- | ------------------------------------------------------------------------------------------------------- |
 | 对话模型 | `deepseek-flash`（DeepSeek API，默认）／`qwen3.5:4b`（Ollama，可选）                                    |
-| LLM 编排 | LangChain + LangGraph（ReAct Agent，28 个工具）                                                         |
+| LLM 编排 | LangChain + LangGraph（ReAct Agent，29 个工具）                                                         |
 | 向量化   | `bge-m3`（Ollama 本地嵌入）                                                                             |
 | 重排     | `bge-reranker-v2-m3`（本地 CrossEncoder）                                                               |
 | 向量库   | ChromaDB（嵌入式持久化，3 个 collection）                                                               |
@@ -116,7 +116,7 @@ npm ci --allow-remote=all && npm run dev
 
 ### 智能对话
 
-- 自然语言图书检索、规章查询、借阅咨询、热门/馆员推荐、读者账户与学习社群，共 28 个工具（见下文）。
+- 自然语言图书检索、规章查询、借阅咨询、热门/馆员推荐、读者账户与学习社群，共 29 个工具（见下文）。
 - **SSE 流式通信**：前端使用原生 `fetch` 与 `AbortController`，支持精确中断。
 - **三个提问开关**（位于输入框内，与页头“设置”中的长期偏好分开）：
   - **深度思考**：本轮启用模型推理，命中另一张编译好的图；
@@ -473,7 +473,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1330 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 1336 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -509,12 +509,12 @@ ai-library-ollama/
 │   │   ├── routers/             # 21 个路由模块
 │   │   ├── services/            # 37 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
-│   │   ├── tools/               # 28 个 LangChain @tool（+ common / registry / arguments）
+│   │   ├── tools/               # 29 个 LangChain @tool（+ common / registry / arguments）
 │   │   ├── schemas/             # 22 个 Pydantic v2 模块
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 76 个离线 pytest 模块
+│   ├── tests/                   # 78 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/

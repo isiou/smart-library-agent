@@ -314,7 +314,6 @@ await render(
   [
     'book-results',
     '候选书目',
-    '正文推荐已置顶',
     '馆藏位置',
     '检索结果',
     '三体',
@@ -342,6 +341,41 @@ await render(
   [],
   setupRouter,
   ['book-results'],
+)
+
+// 交互表单：模型只提供 schema，组件负责可操作态、必填控件与提交文案
+const choiceCard = {
+  id: 'form-demo',
+  title: '图书馆建模需求',
+  description: '请选择使用场景',
+  questions: [
+    {
+      id: 'scene',
+      label: '使用场景',
+      type: 'single',
+      required: true,
+      options: [
+        { value: 'book', label: '图书定位' },
+        { value: 'nav', label: '室内导航' },
+      ],
+    },
+  ],
+  submit_label: '提交建模需求',
+  submit_prefix: '请据此继续完善模型和定位数据。',
+}
+await render(
+  '对话选择表单：可操作态',
+  '/src/components/chat/ChoiceFormCard.vue',
+  { card: choiceCard, active: true },
+  ['choice-form', '图书馆建模需求', '使用场景', '图书定位', '提交建模需求', 'type="radio"'],
+)
+await render(
+  '对话选择表单：历史禁用态',
+  '/src/components/chat/ChoiceFormCard.vue',
+  { card: choiceCard, active: false },
+  ['choice-form', '这条表单已提交或会话已继续'],
+  null,
+  ['提交建模需求'],
 )
 
 // 过程时间线展开态要渲染工具步骤，折叠动画的钩子不能破坏 SSR
@@ -386,7 +420,7 @@ await render(
   '对话书目卡片：横向书架展示全部候选',
   '/src/components/chat/BookResultCards.vue',
   { cards: manyCards },
-  ['左右拖动', '候选项9', 'book-carousel-nav', 'aria-label="向后浏览书目"'],
+  ['候选项9', 'book-carousel-nav', 'aria-label="向后浏览书目"'],
   setupRouter,
   ['展开其余'],
 )

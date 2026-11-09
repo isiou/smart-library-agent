@@ -11,6 +11,7 @@
 
 export const TOOL_META = {
   get_current_datetime: { icon: 'clock', label: '查询当前时间', progress: '正在确认北京时间' },
+  ask_user: { icon: 'message-circle', label: '确认需求选项', progress: '正在整理需要确认的选项' },
   search_books: { icon: 'search', label: '检索馆藏图书', progress: '正在图书馆目录中查找' },
   get_book_detail: { icon: 'file-text', label: '查询图书详情', progress: '正在核对书目信息' },
   get_book_location: { icon: 'map-pin', label: '查询馆藏位置', progress: '正在查找书架与馆藏状态' },

@@ -243,7 +243,7 @@ frontend/
 | `token`       | `{ text }`                                                       | LLM 输出 token                           |
 | `tool_call`   | `{ tool, args, status }`                                         | 工具调用开始                             |
 | `tool_result` | `{ tool, status, summary }`                                      | 工具调用结束（不回传工具原始返回）       |
-| `cards`       | `{ items: [{kind, mode, items: [...]}] }`                        | 书目/馆藏卡片（**在 `done` 之前**）      |
+| `cards`       | `{ items: [{kind, mode, items: [...]}] }`                        | 书目/表单卡片（**在 `done` 之前**）      |
 | `sources`     | `{ items: [{index, title, score, entry_id, source, category}] }` | RAG 命中时（**在 `done` 之前**）         |
 | `reasoning`   | `{ text }`                                                       | 思考内容（开了「深度思考」才有）         |
 | `title`       | `{ session_id, title }`                                          | 首轮的模型标题就绪（**在 `done` 之前**） |
@@ -259,6 +259,10 @@ frontend/
 > **持久化**：卡片与引用分别写入 `chat_messages.cards` / `chat_messages.sources`，
 > `GET /chat/sessions/{id}/messages` 会把它们放进每条消息的对应字段，所以历史消息
 > 无需重放 SSE 也能显示卡片与引用。
+>
+> **交互表单**：`cards` 中 `kind="form"` 的条目由 `ChoiceFormCard.vue` 渲染。只有
+> 最新一条非流式助手消息上的表单可操作；提交时组件把选择组织成一条普通用户消息，
+> 再走 `sendMessage()`。历史消息中的表单只读，避免刷新后重复提交。
 
 ## 对话页布局（`ChatView.vue`）
 
