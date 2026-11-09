@@ -379,37 +379,75 @@ function setFeedbackRef(key, el) {
 
 <template>
   <section v-if="groups.length" ref="rootRef" class="book-results" aria-label="书目结果">
-    <section v-for="card in groups" :key="card.mode" class="book-group" :class="`book-group--${card.mode}`"
-      :data-mode="card.mode">
+    <section
+      v-for="card in groups"
+      :key="card.mode"
+      class="book-group"
+      :class="`book-group--${card.mode}`"
+      :data-mode="card.mode"
+    >
       <header class="book-group-head">
         <AppIcon :name="modeMeta(card.mode).icon" :size="14" />
         <span class="book-group-label">{{ modeMeta(card.mode).label }}</span>
         <span class="book-group-count">{{ card.items.length }} {{ modeMeta(card.mode).unit }}</span>
         <div v-if="card.mode !== 'location' && card.items.length > 2" class="book-carousel-nav">
-          <button type="button" class="book-scroll-btn" aria-label="向前浏览书目" @click="scrollBooks($event, -1)">
+          <button
+            type="button"
+            class="book-scroll-btn"
+            aria-label="向前浏览书目"
+            @click="scrollBooks($event, -1)"
+          >
             <AppIcon name="arrow-left" :size="13" />
           </button>
-          <button type="button" class="book-scroll-btn" aria-label="向后浏览书目" @click="scrollBooks($event, 1)">
+          <button
+            type="button"
+            class="book-scroll-btn"
+            aria-label="向后浏览书目"
+            @click="scrollBooks($event, 1)"
+          >
             <AppIcon name="arrow-right" :size="13" />
           </button>
         </div>
       </header>
 
-      <div class="book-track" :class="{
-        'book-track--carousel': card.mode !== 'location',
-        'is-dragging': dragState.active && dragState.mode === card.mode,
-      }" :tabindex="card.mode === 'location' ? undefined : 0" @scroll="loadOnlineHoldingsAround($event, card)"
-        @pointerdown="onCarouselPointerDown($event, card)" @pointermove="onCarouselPointerMove($event, card)"
-        @pointerup="finishCarouselDrag($event, card)" @pointercancel="finishCarouselDrag($event, card)"
-        @pointerleave="leaveCarousel($event, card)" @click.capture="onCarouselClick">
-        <TransitionGroup name="book-item" tag="ul" class="book-list"
-          :class="{ 'book-list--carousel': card.mode !== 'location' }">
-          <li v-for="item in visibleItems(card)" :key="itemKey(card, item)" class="book-item" :class="{
-            'has-feedback': feedbackGiven[itemKey(card, item)] !== undefined,
-          }">
+      <div
+        class="book-track"
+        :class="{
+          'book-track--carousel': card.mode !== 'location',
+          'is-dragging': dragState.active && dragState.mode === card.mode,
+        }"
+        :tabindex="card.mode === 'location' ? undefined : 0"
+        @scroll="loadOnlineHoldingsAround($event, card)"
+        @pointerdown="onCarouselPointerDown($event, card)"
+        @pointermove="onCarouselPointerMove($event, card)"
+        @pointerup="finishCarouselDrag($event, card)"
+        @pointercancel="finishCarouselDrag($event, card)"
+        @pointerleave="leaveCarousel($event, card)"
+        @click.capture="onCarouselClick"
+      >
+        <TransitionGroup
+          name="book-item"
+          tag="ul"
+          class="book-list"
+          :class="{ 'book-list--carousel': card.mode !== 'location' }"
+        >
+          <li
+            v-for="item in visibleItems(card)"
+            :key="itemKey(card, item)"
+            class="book-item"
+            :class="{
+              'has-feedback': feedbackGiven[itemKey(card, item)] !== undefined,
+            }"
+          >
             <div class="book-main">
-              <a class="book-link-area" :class="{ 'book-link': detailHref(item) }" :href="detailHref(item) || undefined"
-                draggable="false" :aria-label="detailLabel(item)" @click="onBookClick($event, item)">
+              <a
+                class="book-link-area"
+                :class="{ 'book-link': detailHref(item) }"
+                :href="detailHref(item) || undefined"
+                draggable="false"
+                :aria-label="detailLabel(item)"
+                @click="onBookClick($event, item)"
+              >
                 <div class="book-head">
                   <span class="book-title" :title="item.title">《{{ item.title }}》</span>
                   <span v-if="item.status" class="badge" :class="statusBadge(item.status)">{{
@@ -440,8 +478,11 @@ function setFeedbackRef(key, el) {
 
               <div v-if="card.mode === 'location'" class="book-holdings">
                 <template v-if="item.holdings && item.holdings.length">
-                  <div v-for="(holding, holdingIndex) in item.holdings"
-                    :key="`${holdingPlace(holding)}:${holding.barcode || holdingIndex}`" class="holding-row">
+                  <div
+                    v-for="(holding, holdingIndex) in item.holdings"
+                    :key="`${holdingPlace(holding)}:${holding.barcode || holdingIndex}`"
+                    class="holding-row"
+                  >
                     <span class="holding-place">{{ holdingPlace(holding) || '馆藏地未知' }}</span>
                     <span v-if="holding.status" class="badge" :class="statusBadge(holding.status)">{{
                       holding.status
@@ -457,7 +498,12 @@ function setFeedbackRef(key, el) {
                   <span class="holding-place">{{ item.location || '暂无复本记录' }}</span>
                   <span v-if="item.call_no" class="holding-call">索书号 {{ item.call_no }}</span>
                 </div>
-                <button v-if="item.call_no" type="button" class="holding-map-hint" @click="onMapClick($event, item)">
+                <button
+                  v-if="item.call_no"
+                  type="button"
+                  class="holding-map-hint"
+                  @click="onMapClick($event, item)"
+                >
                   <AppIcon name="layers" :size="12" />
                   查看平面图
                 </button>
@@ -465,8 +511,13 @@ function setFeedbackRef(key, el) {
             </div>
 
             <div v-if="card.mode !== 'location'" class="book-bottom">
-              <a class="book-facts" :href="detailHref(item) || undefined" :aria-label="detailLabel(item)"
-                draggable="false" @click="onBookClick($event, item)">
+              <a
+                class="book-facts"
+                :href="detailHref(item) || undefined"
+                :aria-label="detailLabel(item)"
+                draggable="false"
+                @click="onBookClick($event, item)"
+              >
                 <span class="book-field-label">索书号</span>
                 <span class="book-fact--call" :title="item.call_no || undefined">{{
                   item.call_no || '—'
@@ -476,33 +527,55 @@ function setFeedbackRef(key, el) {
                 </span>
               </a>
 
-              <button v-if="holdingBadge(item)?.retry" type="button" class="holding-retry"
-                @click="retryOnlineHolding(item)">
+              <button
+                v-if="holdingBadge(item)?.retry"
+                type="button"
+                class="holding-retry"
+                @click="retryOnlineHolding(item)"
+              >
                 重试馆藏
               </button>
 
               <div v-if="card.mode === 'recommend'" class="book-feedback">
-                <span v-if="feedbackGiven[itemKey(card, item)] !== undefined"
-                  :ref="(el) => setFeedbackRef(itemKey(card, item), el)" class="feedback-done" role="status"
-                  tabindex="-1">
+                <span
+                  v-if="feedbackGiven[itemKey(card, item)] !== undefined"
+                  :ref="(el) => setFeedbackRef(itemKey(card, item), el)"
+                  class="feedback-done"
+                  role="status"
+                  tabindex="-1"
+                >
                   <AppIcon name="check" :size="12" />
                   已记录 · {{ feedbackGiven[itemKey(card, item)] ? '感兴趣' : '不感兴趣' }}
                 </span>
                 <template v-else>
-                  <button type="button" class="feedback-btn"
+                  <button
+                    type="button"
+                    class="feedback-btn"
                     :class="{ active: feedbackGiven[itemKey(card, item)] === true }"
-                    :aria-pressed="feedbackGiven[itemKey(card, item)] === true" :disabled="!feedbackEnabled ||
+                    :aria-pressed="feedbackGiven[itemKey(card, item)] === true"
+                    :disabled="
+                      !feedbackEnabled ||
                       feedbackGiven[itemKey(card, item)] !== undefined ||
                       feedbackPending[itemKey(card, item)]
-                      " :title="feedbackEnabled ? '' : '回答完成后可反馈'" @click="submitFeedback(card, item, true)">
+                    "
+                    :title="feedbackEnabled ? '' : '回答完成后可反馈'"
+                    @click="submitFeedback(card, item, true)"
+                  >
                     感兴趣
                   </button>
-                  <button type="button" class="feedback-btn feedback-btn-no"
+                  <button
+                    type="button"
+                    class="feedback-btn feedback-btn-no"
                     :class="{ active: feedbackGiven[itemKey(card, item)] === false }"
-                    :aria-pressed="feedbackGiven[itemKey(card, item)] === false" :disabled="!feedbackEnabled ||
+                    :aria-pressed="feedbackGiven[itemKey(card, item)] === false"
+                    :disabled="
+                      !feedbackEnabled ||
                       feedbackGiven[itemKey(card, item)] !== undefined ||
                       feedbackPending[itemKey(card, item)]
-                      " :title="feedbackEnabled ? '' : '回答完成后可反馈'" @click="submitFeedback(card, item, false)">
+                    "
+                    :title="feedbackEnabled ? '' : '回答完成后可反馈'"
+                    @click="submitFeedback(card, item, false)"
+                  >
                     不感兴趣
                   </button>
                 </template>
@@ -512,9 +585,13 @@ function setFeedbackRef(key, el) {
         </TransitionGroup>
       </div>
 
-      <button v-if="hiddenCount(card) > 0" type="button" class="book-more"
+      <button
+        v-if="hiddenCount(card) > 0"
+        type="button"
+        class="book-more"
         :aria-expanded="expandedGroups[card.mode] === true"
-        @click="expandedGroups[card.mode] = !expandedGroups[card.mode]">
+        @click="expandedGroups[card.mode] = !expandedGroups[card.mode]"
+      >
         {{ expandedGroups[card.mode] ? '收起书目' : `展开其余 ${hiddenCount(card)} 本` }}
       </button>
     </section>
@@ -613,7 +690,7 @@ function setFeedbackRef(key, el) {
   gap: 6px;
 }
 
-.book-list--carousel>.book-item {
+.book-list--carousel > .book-item {
   flex: 0 0 calc(50% - 3px);
   scroll-snap-align: start;
 }
@@ -692,7 +769,7 @@ function setFeedbackRef(key, el) {
   background: transparent;
 }
 
-.book-group--location .book-item+.book-item {
+.book-group--location .book-item + .book-item {
   border-top: 1px solid var(--color-border-light);
 }
 
@@ -1061,7 +1138,7 @@ function setFeedbackRef(key, el) {
     gap: 6px;
   }
 
-  .book-list--carousel>.book-item {
+  .book-list--carousel > .book-item {
     flex-basis: 100%;
   }
 
