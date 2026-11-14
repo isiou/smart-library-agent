@@ -1,14 +1,4 @@
-"""图书馆官网内容同步：服务指南、读者规章与阅读活动档案。
-
-只在 `ONLINE_DATA_MODE=on` 时由后台任务或 CLI 调用。列表页与详情页都是 WebPlus 的
-服务端 HTML，没有公开 API；同步按“列表 → 详情”的顺序抓取，并以官网 URL 做幂等键。
-
-刻意不做的事：
-- 不把文章发布日期写成活动开始时间；
-- 不覆盖管理员手工编辑过的知识/规章；
-- 不抓取微信公众号正文，只保留外链；
-- 单条页面失败不中断整轮同步。
-"""
+"""图书馆官网内容同步：服务指南、读者规章与阅读活动档案。"""
 
 from __future__ import annotations
 
@@ -148,6 +138,7 @@ def parse_list_items(html: str, base_url: str) -> list[dict]:
 
 
 def parse_page_count(html: str) -> int:
+    """从列表页页码文本里解析总页数。"""
     match = re.search(r"页码\s*\d+\s*/\s*(\d+)", BeautifulSoup(html or "", "html.parser").get_text(" "))
     return int(match.group(1)) if match else 1
 
@@ -220,16 +211,17 @@ def _render_text(node) -> str:
 
 
 def summarize(text: str) -> str:
+    """压缩空白并截断为摘要。"""
     compact = re.sub(r"\s+", " ", text or "").strip()
     return compact[:SUMMARY_CHARS]
 
 
 async def _fetch(client: httpx.AsyncClient, url: str) -> str | None:
+    """抓取单页 HTML，重定向与错误一律按失败返回 None。"""
     try:
         response = await client.get(url)
         if 300 <= response.status_code < 400:
-            # client 是 `follow_redirects=False`：3xx 不再跟随（见 sync_all 的
-            # 注释）。把重定向当成失败上报，否则会把跳转页的正文当文章入库。
+            # 3xx 按失败上报，避免把跳转页正文当文章入库。
             logger.warning("Official content %s returned redirect %s", url, response.status_code)
             return None
         if response.status_code >= 400:
@@ -247,19 +239,7 @@ _ALLOWED_FETCH_HOST = (urlsplit(BASE_URL).hostname or "").lower()
 
 
 def _is_allowed_fetch_url(url: str) -> bool:
-    """出站抓取的地址是否仍在官网主机上。
-
-    同步流程会"跟随列表页里的链接"再抓一次正文（`parse_list_items` →
-    `_fetch_article`），而 href 是上游页面的内容，`_absolute()` 只做 urljoin、
-    不校验主机。缺这道校验时，列表页里一条站外链接（内网服务、云元数据地址）
-    会被后端原样 GET，抓回的正文再经 `upsert()` 落进 `regulations` /
-    `knowledge_entries`；这两张表分别有匿名可读的 `GET /regulations/{id}` 与
-    `GET /knowledge/{id}`，于是形成"读内网 → 落库 → 公开读回"的外带链。
-
-    `latest_news_service._official_url()` 对同一类抓取已有 host+scheme 校验，
-    这里补齐 host 维度；刻意不断言 `/page.htm` 后缀 —— 本模块还要抓
-    `list.htm` 列表页与 `zt_7935` 之类的栏目页。
-    """
+    """校验出站抓取地址仍在官网主机上，防止列表页外链把请求带进内网。"""
     parsed = urlsplit((url or "").strip())
     if parsed.scheme.lower() not in _ALLOWED_FETCH_SCHEMES:
         return False
@@ -267,6 +247,7 @@ def _is_allowed_fetch_url(url: str) -> bool:
 
 
 async def _fetch_article(client: httpx.AsyncClient, url: str) -> str:
+    """校验主机后抓取文章正文，站外地址直接跳过。"""
     if not _is_allowed_fetch_url(url):
         # 只记主机名：URL 本身是上游内容，可能带控制字符，不适合直接进日志。
         logger.warning(
@@ -283,6 +264,7 @@ def _existing_title_set(titles: list[str]) -> set[str]:
 
 
 async def _index_knowledge(entry: KnowledgeEntry, session: AsyncSession) -> None:
+    """在事务外为知识条目建索引并回写标记。"""
     try:
         written, version = await asyncio.to_thread(vectorize_entry, entry, upgrade=True)
         entry.is_vectorized = written > 0
@@ -295,6 +277,7 @@ async def _index_knowledge(entry: KnowledgeEntry, session: AsyncSession) -> None
 
 
 async def _index_regulation(regulation: Regulation, session: AsyncSession) -> None:
+    """在事务外为规章建单向量索引并回写标记。"""
     try:
         written = await asyncio.to_thread(
             RAGService.replace_entry_vectors,
@@ -358,8 +341,7 @@ async def sync_service_guides(session: AsyncSession, client: httpx.AsyncClient) 
             is_vectorized=False,
         )
         session.add(entry)
-        # 先提交拿到 id 并释放 SQLite 写锁，再把嵌入放到事务外。
-        # `expire_on_commit=False`，提交后仍可直接读标量属性。
+        # 先提交拿到 id 并释放写锁，嵌入放在事务外。
         await session.commit()
         await _index_knowledge(entry, session)
         existing_titles.add(normalize_title(title))
@@ -557,9 +539,7 @@ async def sync_all(session: AsyncSession, *, months: int = OFFICIAL_CONTENT_MONT
     async with _sync_lock:
         headers = {"User-Agent": USER_AGENT, "Accept": "text/html"}
         result = {}
-        # `follow_redirects=False`：抓取目标已由 `_is_allowed_fetch_url` 限定在
-        # 官网主机，一旦允许跟随跳转，官网某个页面上的 302 就能把请求带到内网，
-        # 前面那道校验等于被绕过。`_fetch` 把 3xx 当失败上报。
+        # 禁止跟随重定向，否则官网页面上的 302 能绕过主机校验把请求带到内网。
         async with httpx.AsyncClient(timeout=25, follow_redirects=False, headers=headers) as client:
             sections = (
                 ("guides", lambda: sync_service_guides(session, client)),
@@ -583,8 +563,7 @@ async def sync_loop(session_factory) -> None:
     from app.services.sync_admin_service import configurable_sync_loop
 
     async def _work(setting: dict) -> tuple[str, dict]:
-        # months 必须取本轮循环读到的配置：壳保证传进来的就是执行前读取的那一份，
-        # 数据库覆盖环境变量的语义与改配置下一轮生效都依赖这一点。
+        # months 取本轮循环读到的配置，保证改配置下一轮生效。
         months = setting["months"] or OFFICIAL_CONTENT_MONTHS
         async with session_factory() as session:
             result = await sync_all(session, months=months)

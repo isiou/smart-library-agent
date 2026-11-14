@@ -1,14 +1,4 @@
-"""学生个人阅读画像。
-
-画像的事实来源只有该登录用户自己的行为：借阅记录、偏好标签、推荐反馈。
-这不是偷懒，而是数据边界决定的 —— 开放数据里的读者标识是匿名占位值，
-与登录用户无法关联（实测 `seat_reservations.student_id` 与 `users.username`
-JOIN 命中 0 条）。所以「你常去的座位区」这类结论在本项目里做不到，
-服务里也绝不引入空间数据。
-
-性能：全部用 SQL 聚合，且每条查询都按 `user_id` 过滤（该列有索引）。
-单用户 120 条借阅的记录量下，整组查询在毫秒级。
-"""
+"""学生个人阅读画像，事实只来自该用户本人的借阅、偏好与推荐反馈。"""
 
 from __future__ import annotations
 
@@ -29,23 +19,16 @@ DRIFT_DELTA = 0.12
 # 覆盖率低于此值时画像不足以支撑结论，要如实说明。
 MIN_BORROWINGS_FOR_PROFILE = 5
 
-# 「由借阅派生」的偏好标签的来源标记。重新生成只替换这一来源，
-# 见 `rebuild_borrowing_tags`。
+# 「由借阅派生」标签的来源标记，重新生成只替换这一来源。
 BORROWING_TAG_SOURCE = "borrowing"
 # 借阅派生标签最多保留几个类目。超过这个数量的类目都是长尾，放上去只是噪音。
 BORROWING_TAG_LIMIT = 6
-# 标签权重 = 该类目借阅次数 + 这个基数。
-# 与演示数据生成器（`scripts/generate_demo_data.py`）共用同一约定，
-# 这样播种出来的标签和运行时重建出来的标签形态一致。
+# 标签权重 = 类目借阅次数 + 基数，与演示数据生成器共用同一约定。
 BORROWING_TAG_BASE = 40
 
 
 def tags_from_category_counts(counts: dict[str, int]) -> list[dict]:
-    """按「类目 → 借阅次数」推导偏好标签。
-
-    取借阅次数最多的前 `BORROWING_TAG_LIMIT` 个类目，权重封顶 100。
-    排序在同次数时按类目名升序，保证同一份借阅记录每次重建结果完全一致。
-    """
+    """按「类目 → 借阅次数」推导偏好标签，同次数按类目名排序保证结果确定。"""
     ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:BORROWING_TAG_LIMIT]
     return [
         {
@@ -59,16 +42,7 @@ def tags_from_category_counts(counts: dict[str, int]) -> list[dict]:
 
 
 async def rebuild_borrowing_tags(session: AsyncSession, user_id: int) -> dict:
-    """按借阅记录重建该用户「由借阅派生」的偏好标签。
-
-    只替换 `borrowing` 来源的标签。`chat`（对话记忆工具）与 `feedback`
-    （推荐反馈）是用户直接表达的信号，一次重算不该把它们抹掉 —— 否则用户点了
-    「重新生成」会连自己聊出来的偏好一起丢。
-
-    已由其它来源存在的同名标签跳过不覆盖：那个偏好本来就已经记下了，
-    再写一遍会让 `(user_id, tag)` 的唯一约束报错，或者把别人的来源标记改错。
-    返回体里把跳过的数量如实报出来。
-    """
+    """按借阅记录重建该用户「由借阅派生」的偏好标签，只替换 `borrowing` 来源。"""
     mix = await _category_mix(session, user_id)
     derived = tags_from_category_counts({row["category"]: row["count"] for row in mix})
 
@@ -106,6 +80,7 @@ async def rebuild_borrowing_tags(session: AsyncSession, user_id: int) -> dict:
 
 
 async def _category_mix(session: AsyncSession, user_id: int) -> list[dict]:
+    """按类目聚合该用户的借阅次数与占比。"""
     rows = (
         await session.execute(
             select(Book.category, func.count(BorrowingRecord.id))
@@ -120,6 +95,7 @@ async def _category_mix(session: AsyncSession, user_id: int) -> list[dict]:
 
 
 async def _by_hour(session: AsyncSession, user_id: int) -> list[dict]:
+    """按小时聚合该用户的借阅次数。"""
     hour = func.strftime("%H", BorrowingRecord.borrowed_at)
     rows = (
         await session.execute(
@@ -136,7 +112,7 @@ async def _by_hour(session: AsyncSession, user_id: int) -> list[dict]:
 
 
 async def _by_weekday(session: AsyncSession, user_id: int) -> list[dict]:
-    """SQLite 的 %w 里 0=周日 … 6=周六。"""
+    """按星期聚合借阅次数，SQLite 的 %w 里 0=周日。"""
     dow = func.strftime("%w", BorrowingRecord.borrowed_at)
     rows = (
         await session.execute(
@@ -161,11 +137,7 @@ async def _by_weekday(session: AsyncSession, user_id: int) -> list[dict]:
 
 
 async def _drift(session: AsyncSession, user_id: int) -> dict:
-    """对比阅读历史的前半段与后半段。
-
-    兴趣漂移是画像里少数真正有意思的结论之一，而它必须按时间把记录切成两段，不能
-    只做一次整体聚合。
-    """
+    """对比阅读历史前后两半段的类目占比，找出兴趣漂移。"""
     times = (
         (
             await session.execute(
@@ -232,12 +204,7 @@ async def _drift(session: AsyncSession, user_id: int) -> dict:
 
 
 def _derived(borrowing: dict, category_mix: list[dict]) -> dict:
-    """模型本来会自己算的百分比与比率，这里先算好。
-
-    不预先算，模型照样会推导出来（而且是对的），但引用回填校验会把每个推导值标成
-    「事实里没有」，真正编造的数字就被埋在噪声里。把显而易见的聚合先算好，这道绊线
-    才有意义。
-    """
+    """预先算好常见百分比与比率，避免引用回填校验把合法推导标成编造。"""
     total = borrowing.get("total") or 0
     status = borrowing.get("status_mix") or {}
     timeout = sum(v for k, v in status.items() if "超时" in k)
@@ -261,10 +228,7 @@ def _derived(borrowing: dict, category_mix: list[dict]) -> dict:
 
 
 async def build_reader_facts(session: AsyncSession, user: User) -> dict:
-    """组装画像写作所依据的确定性事实。
-
-    这里每个数字都来自 SQL；消费它的大模型不做任何计算。
-    """
+    """组装画像写作所依据的确定性事实，每个数字都来自 SQL。"""
     user_id = user.id
 
     total = (
@@ -371,9 +335,7 @@ async def build_reader_facts(session: AsyncSession, user: User) -> dict:
             "acceptance_rate": round(rec_accepted / rec_total, 4) if rec_total else 0.0,
         },
         "scope_note": ("画像仅基于本人借阅、偏好与推荐反馈，不包含任何到馆、座位或研讨室数据。"),
-        # 这里不要放时间戳：`analysis_service.fingerprint` 会对整个 payload
-        # 取哈希，任何易变字段都会让缓存键每次都变，于是每个请求都白付一次 LLM 往返。
-        # 生成时间记在 AiAnalysis 行上。
+        # 不放时间戳等易变字段，否则指纹缓存键每次都变、白付 LLM 往返。
         "derived": {
             **_derived(borrowing, category_mix),
             "evening_share": round(

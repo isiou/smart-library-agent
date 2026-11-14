@@ -1,10 +1,4 @@
-"""全系统时间基准：UTC+8 北京时间。
-
-SQLite 的 DateTime 列不保留时区，因此数据库统一存北京时间墙钟（naive）。
-对外 API 一律用 `as_local_iso()` 附加 `+08:00`；前端固定按 Asia/Shanghai 展示。
-活动起止、最新消息运行记录、空间与借阅业务时间本来就是北京时间，不要再叠加时区
-转换；系统元数据（created_at / updated_at 等）也由这里统一生成。
-"""
+"""全系统时间基准：UTC+8 北京时间，数据库统一存 naive 墙钟，对外字符串一律附加 `+08:00`。"""
 
 from datetime import datetime, timedelta, timezone
 
@@ -18,21 +12,33 @@ def now_local_naive() -> datetime:
 
 
 def normalize_local_naive(value: datetime | None) -> datetime | None:
-    """把带时区的时间换算成北京时间墙钟；naive 值视为已经是北京时间。"""
+    """把带时区的时间换算成北京时间墙钟；naive 值视为已经是北京时间。
+
+    Args:
+        value: 待换算的时间，None 原样返回。
+    """
     if value is None or value.tzinfo is None:
         return value
     return value.astimezone(BEIJING_TZ).replace(tzinfo=None)
 
 
 def as_local_aware(value: datetime | None) -> datetime | None:
-    """给北京时间墙钟附加 +08:00；用于 Pydantic 的 datetime 字段。"""
+    """给北京时间墙钟附加 +08:00，用于 Pydantic 的 datetime 字段。
+
+    Args:
+        value: 北京时间墙钟或带时区的时间，None 原样返回。
+    """
     if value is None:
         return None
     return value.replace(tzinfo=BEIJING_TZ) if value.tzinfo is None else value.astimezone(BEIJING_TZ)
 
 
 def as_local_iso(value: datetime | None) -> str | None:
-    """输出带 +08:00 的 ISO 时间；所有对外的 datetime 字符串都经这里。"""
+    """输出带 +08:00 的 ISO 时间，所有对外的 datetime 字符串都经这里。
+
+    Args:
+        value: 待输出的时间，None 返回 None。
+    """
     aware = as_local_aware(value)
     return aware.isoformat() if aware else None
 

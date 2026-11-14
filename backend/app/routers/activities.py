@@ -1,14 +1,4 @@
-"""活动中心 API。
-
-权限模型：学生只读，管理员可写。
-
-* 读取用 `get_current_user`（需登录）—— 活动面向校内，与图书、规章一致；
-* 写入用 `require_admin`。
-
-有一处刻意的不对称：`include_unpublished` 只对管理员生效。
-学生传这个参数不会看到草稿 —— 否则一个查询参数就能绕过发布流程，
-把未核对的活动（时间地点是正则抽的，可能抽错）直接暴露出去。
-"""
+"""活动中心端点，读取需登录、写入仅管理员。"""
 
 from __future__ import annotations
 
@@ -46,11 +36,7 @@ router = APIRouter(prefix="/api/v1/activities", tags=["activities"])
 
 
 def _activity_out(activity, *, include_admin: bool) -> ActivityOut:
-    """活动响应；非管理员去掉 AI 整理的内部字段。
-
-    `refine_notes` 可能写着上游供应商异常，`field_*` 是 AI 抽取的过程数据。
-    前端虽然对非管理员隐藏了它们，但直接调 API 的客户端会照样收到。
-    """
+    """构造活动响应，非管理员去掉 AI 整理的内部字段。"""
     out = ActivityOut.model_validate(activity)
     # 全系统时间现在都以北京时间为准，活动时间与元数据统一附加 +08:00。
     out.start_at = as_local_aware(out.start_at)
@@ -78,7 +64,16 @@ async def list_activities(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_current_user),
 ):
-    """活动目录。默认只返回已发布的活动，按时间排序。"""
+    """活动目录。默认只返回已发布的活动，按时间排序。
+
+    Args:
+        when: 时间范围
+        kind: 类别
+        q: 检索词
+        include_unpublished: 是否包含未发布条目
+        page: 页码，从 1 开始
+        size: 每页条数
+    """
     admin = is_admin(current_user)
     items, total = await svc.list_activities(
         session,
@@ -112,11 +107,10 @@ async def get_activity(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_current_user),
 ):
+    """获取活动详情，未发布活动对非管理员按不存在处理。"""
     activity = await svc.get_activity(session, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")
-    # 草稿与已取消的活动对学生表现为「不存在」，而不是 403 ——
-    # 403 会泄露「这里有一个你无权看的东西」。
     if activity.status != "published" and not is_admin(current_user):
         raise HTTPException(status_code=404, detail="活动不存在")
     return _activity_out(activity, include_admin=is_admin(current_user))
@@ -129,7 +123,7 @@ async def create_activity(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
-    """手动录入活动。手动录入默认直接发布（内容是人写的，不存在抽取错误）。"""
+    """手动录入活动，默认直接发布。"""
     activity = await svc.create_activity(session, body.model_dump(), user=current_user)
     audit("activity_create", actor_id=current_user.id, target=activity.id, request=request)
     return _activity_out(activity, include_admin=True)
@@ -143,12 +137,11 @@ async def update_activity(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
+    """更新活动字段，显式 null 表示清空。"""
     activity = await svc.get_activity(session, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")
     try:
-        # 显式 null 表示「清空该字段」（时间、地点等）；必填字段不接受 null，
-        # 否则会把 NOT NULL 列写成 NULL 并在提交时变成 500。
         data = body.model_dump(exclude_unset=True)
         for key in ("title", "status", "kind", "all_day"):
             if data.get(key) is None:
@@ -168,6 +161,7 @@ async def delete_activity(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
+    """删除活动。"""
     activity = await svc.get_activity(session, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")
@@ -186,8 +180,6 @@ async def _run_activity_import_task(
 ) -> dict:
     """批量粘贴导入的后台执行：抓正文、入草稿，再按需排队 AI 整理。"""
     async with async_session() as session:
-        # 请求 session 在响应发出后就关闭了，后台任务必须重新取用户行，
-        # 不能把请求里那个 ORM 对象带进来（属性一旦过期就 DetachedInstanceError）。
         user = await session.get(User, user_id) if user_id else None
         result = await svc.import_from_urls(session, urls, user=user, kind=kind)
         task_service.update_progress(task_id, 80)
@@ -209,15 +201,7 @@ async def import_urls(
     body: ImportUrlsRequest,
     current_user=Depends(require_admin),
 ):
-    """批量粘贴公众号链接导入。
-
-    不需要任何凭据 —— 这是默认的同步路径。已导入过的链接会被跳过，
-    所以重复粘贴同一批不会产生重复活动。抽不到时间/地点的会在任务的
-    `needs_review` 里列出。
-
-    一批最多 50 条链接（与 `ImportUrlsRequest.urls` 的上限一致），每条都要抓正文，
-    改由后台任务执行并立即返回 202。
-    """
+    """批量粘贴公众号链接导入，后台执行并立即返回 202。"""
     if not body.urls:
         raise HTTPException(status_code=422, detail="请至少提供一个链接")
     if body.refine:
@@ -249,11 +233,7 @@ async def sync_wechat(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
-    """走微信公众号 API 批量同步。
-
-    未配置凭据时返回 503 加可操作的提示（去配凭据，或用批量粘贴），
-    而不是一个语焉不详的 500。
-    """
+    """通过微信公众号 API 批量同步活动。"""
     if body.refine:
         rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
@@ -264,8 +244,6 @@ async def sync_wechat(
         logger.exception("wechat sync failed")
         raise HTTPException(status_code=502, detail="公众号同步失败，请检查服务配置或稍后重试") from exc
     ids = [item["id"] for item in result["imported"]]
-    # SE-01：批量同步会改变面向学生的活动目录，成功路径记一条审计；
-    # 只记导入条数，不记公众号文章标题、链接或正文。
     audit("activity_sync_wechat", actor_id=current_user.id, target=len(ids), request=request)
     if ids and body.refine:
         await svc.schedule_refinement(ids, provider=body.refine_provider)
@@ -294,12 +272,7 @@ async def refine_batch(
     body: RefineRequest,
     current_user=Depends(require_admin),
 ):
-    """批量 AI 整理。不传 ids 时整理所有待整理的（pending / failed）。
-
-    这是显式 POST：会真实调用 LLM，按条数计费，不能随页面加载自动触发。
-    一张活动 8–20 秒，批量整理往往是几分钟，所以改为后台任务并返回 202；
-    成功/失败条数与“哪些字段追溯不到出处”都在任务结果里。
-    """
+    """批量 AI 整理活动；不传 ids 时整理全部待整理项。"""
     rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         record = task_service.start_task(
@@ -320,11 +293,7 @@ async def refine_one(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
-    """AI 整理单条活动：重排正文 + 抽取时间/地点/主办 + 回填校验依据。
-
-    抽出的字段若追溯不到原文出处，活动会被自动降级为草稿 ——
-    一个编造的时间不能未经人工核对就展示给学生。
-    """
+    """AI 整理单条活动，字段追溯不到出处时自动降级为草稿。"""
     rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     activity = await svc.get_activity(session, activity_id)
     if activity is None:

@@ -1,6 +1,4 @@
-"""
-存量库迁移守卫：给已有表补列必须走 `_run_migrations`
-"""
+"""存量库迁移守卫：给已有表补列必须走 `_run_migrations`"""
 # 回归绊线：`Base.metadata.create_all` 只创建缺失的表，表已存在时什么都不做，“模型有列、`_run_migrations` 没补”是存量库首次写入即失败的根因
 
 from __future__ import annotations

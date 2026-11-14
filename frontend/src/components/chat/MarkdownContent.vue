@@ -18,11 +18,16 @@ const rendered = computed(() =>
     ? renderStreaming(props.text, options.value)
     : { html: renderMarkdown(props.text, options.value), buffer: '' },
 )
-const blocks = computed(() => (props.isStreaming ? [] : splitMermaidBlocks(props.text)))
-
-function renderBlock(text) {
-  return renderMarkdown(text, options.value)
-}
+// 非流式时把每个 block 的渲染结果缓存进 computed：组件重渲染不再对每个
+// block 重新跑一遍 markdown-it 与高亮，长回答多代码块时开销才不会放大。
+const blocks = computed(() =>
+  props.isStreaming
+    ? []
+    : splitMermaidBlocks(props.text).map((block) => ({
+        ...block,
+        html: block.type === 'mermaid' ? '' : renderMarkdown(block.text, options.value),
+      })),
+)
 </script>
 
 <template>
@@ -33,7 +38,7 @@ function renderBlock(text) {
   <template v-else>
     <template v-for="(block, index) in blocks" :key="index">
       <MermaidDiagram v-if="block.type === 'mermaid'" :code="block.text" />
-      <div v-else class="markdown-body" v-html="renderBlock(block.text)"></div>
+      <div v-else class="markdown-body" v-html="block.html"></div>
     </template>
   </template>
 </template>

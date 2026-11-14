@@ -1,17 +1,4 @@
-"""对话与 AI 解读端点的内存滑动窗口限流。
-
-`POST /chat/messages` 对游客开放是刻意的产品设计，但每条消息都会真实调用
-DeepSeek 并计费，所以必须限流。
-
-设计选择：
-  - 内存滑动窗口，不引入依赖。本项目明确单进程运行（SQLite 单写者 + 嵌入式
-    ChromaDB，多 worker 会互相争用，见 `DEPLOY.md`），所以进程内计数是准确的。
-    改成多进程时必须换成 Redis 之类的共享存储，否则每个 worker 各有一套配额。
-  - 游客按 IP，登录用户按账号。游客的 `session_id` 由客户端自带、可以随手换，
-    拿它当限流键等于没限流；按账号则同一个人换 IP 也照样受限。
-  - 只限昂贵的操作。生成类端点计数，列表、删除这类不花钱的操作不限。
-  - 超限返回 429 + `Retry-After`，让客户端知道等多久，而不是一个笼统的 500。
-"""
+"""对话与 AI 解读端点的内存滑动窗口限流：游客按 IP、登录用户按账号，超限返回 429 + `Retry-After`，内存计数以单进程为前提。"""
 
 from __future__ import annotations
 
@@ -27,14 +14,12 @@ logger = logging.getLogger(__name__)
 
 
 # (窗口秒数, 窗口内最大请求数)
-GUEST_LIMIT = (600, 20)  # 游客：10 分钟 20 条
-USER_LIMIT = (600, 60)  # 登录用户：10 分钟 60 条
-# AI 解读层：一次生成 3–10 秒且按成功请求计费。缓存命中不收钱，但调用方无法
-# 事先知道会不会命中，所以每次 POST 都记一次额度（10 分钟 6 次足够反复核对）。
-ANALYSIS_LIMIT = (600, 6)  # 10 分钟 6 次
-# 管理端的付费 AI 操作（批量整理、AI 策展、PDF 整理、官网同步审核）：
-# 单次请求可能触发多条模型调用，这里限制的是「请求」而不是条数。
-ADMIN_AI_LIMIT = (600, 30)  # 10 分钟 30 次
+GUEST_LIMIT = (600, 20)
+USER_LIMIT = (600, 60)
+# AI 解读按成功请求计费且无法预知缓存命中，每次 POST 都记一次额度。
+ANALYSIS_LIMIT = (600, 6)
+# 管理端付费 AI 操作：单次请求可能触发多条模型调用，限制的是请求数。
+ADMIN_AI_LIMIT = (600, 30)
 # 登录：单 IP 与 IP + 用户名分开计数，后者用于阻止针对单个账号的慢速爆破。
 LOGIN_IP_LIMIT = (600, 120)
 LOGIN_ACCOUNT_LIMIT = (600, 10)
@@ -71,14 +56,20 @@ def reset() -> None:
 
 
 def client_ip(request: Request) -> str:
-    """返回审计用的客户端地址；与游客限流共用同一套可信代理解析。"""
+    """返回审计用的客户端地址，与游客限流共用同一套可信代理解析。
+
+    Args:
+        request: 当前请求。
+    """
     return _guest_ip(request)
 
 
 def identity_for(request: Request, user) -> str:
-    """登录用户按账号限流，游客按 IP 限流。
+    """登录用户按账号限流，游客按 IP 限流，不用客户端可随意更换的 `session_id`。
 
-    游客不能用 `session_id` 限流：它由客户端自带、可以随手更换，等于没限流。
+    Args:
+        request: 当前请求。
+        user: 登录用户，None 表示游客。
     """
     if user is not None:
         return f"user:{user.id}"
@@ -87,16 +78,7 @@ def identity_for(request: Request, user) -> str:
 
 
 def _guest_ip(request: Request) -> str:
-    """解析游客 IP，且不轻信可伪造的转发头。
-
-    只有对端地址命中 `TRUSTED_PROXY_IPS`（解析为 `TRUSTED_PROXY_NETWORKS`）时
-    才看 `X-Forwarded-For`。链从右往左走，取第一个不属于受信代理的地址——
-    代理是追加写，右侧的地址最近可信。
-
-    不能直接用 `request.client.host`：放在反向代理后面时它是代理地址，于是所有
-    游客共用一个桶，配额变成全站配额。链里出现无法解析的值时回退到对端地址，
-    失败时收紧而不是放宽。`TRUSTED_PROXY_IPS` 留空即完全忽略转发头。
-    """
+    """解析游客 IP：仅当对端命中受信代理才读 `X-Forwarded-For`，从右往左取第一个非代理地址，遇无法解析的值回退对端地址。"""
     from app.config import TRUSTED_PROXY_NETWORKS
 
     peer = request.client.host if request.client else "unknown"
@@ -128,15 +110,17 @@ def check(
     scope: str = "chat",
     identity: str | None = None,
 ) -> None:
-    """调用方用尽窗口时抛 429。
+    """记一次请求到配额桶，用尽窗口时抛 429；保持同步使读写计数不与其它请求交错。
 
-    故意保持同步：读计数与写计数之间没有 `await`，检查不会与同一事件循环上的
-    其他请求交错。
+    Args:
+        request: 当前请求。
+        user: 登录用户，None 表示游客。
+        limit: (窗口秒数, 上限) 元组，不给时沿用对话额度。
+        scope: 配额桶名，对话与 AI 解读等不同成本分开计数。
+        identity: 自定义限流键，用于 IP + 账号这类组合键场景。
 
-    `scope` 决定计入哪个独立配额桶：对话与 AI 解读是两个不同的成本，
-    共用一个桶会让「聊得多的人点不动生成按钮」这种耦合凭空出现。
-    `limit` 不给时沿用对话的额度（游客按 IP、登录用户按账号）。
-    `identity` 用于登录这类需要「IP + 账号」组合键的场景；不传时沿用默认主体。
+    Raises:
+        HTTPException: 429，窗口配额用尽。
     """
     window, cap = limit or (GUEST_LIMIT if user is None else USER_LIMIT)
     now = time.monotonic()
@@ -152,8 +136,7 @@ def check(
     if len(bucket) >= cap:
         retry_after = max(1, int(window - (now - bucket[0])) + 1)
         action = "登录尝试" if scope.startswith("login") else "请求"
-        # 只记 scope 与是否登录，不记 IP/账号等可识别信息；这是线上判断
-        # 「点不动是限流还是故障」的唯一信号，此前 429 完全无痕。
+        # 只记 scope 与是否登录，不记 IP/账号等可识别信息。
         logger.warning(
             "rate limited scope=%s authed=%s retry_after=%ss",
             scope,
@@ -170,10 +153,14 @@ def check(
 
 
 def current_usage(request: Request, user) -> dict:
-    """给定主体在当前窗口里已用掉的额度。
+    """返回给定主体在当前窗口里已用掉的额度，只读不记账。
 
-    只读，不记账。目前没有端点把它发给客户端 —— 429 的 `Retry-After` 头已经覆盖了
-    客户端需要知道的信息；这个函数用于排障与测试断言窗口行为。
+    Args:
+        request: 当前请求。
+        user: 登录用户，None 表示游客。
+
+    Returns:
+        含 limit、used、window_seconds、remaining 的字典。
     """
     window, limit = GUEST_LIMIT if user is None else USER_LIMIT
     now = time.monotonic()

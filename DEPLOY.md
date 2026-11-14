@@ -49,7 +49,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>29 个工具 · 156 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>31 个工具 · 156 个 API]
 
         DB[(SQLite<br>data/library.db)]
         CK[(会话检查点<br>data/checkpoints.db)]
@@ -494,14 +494,19 @@ cd backend
 
 ## 联网搜索 provider 对比
 
-| Provider   | 费用 / 额度                                                        | 申请地址                               |
-| ---------- | ------------------------------------------------------------------ | -------------------------------------- |
-| `bocha`    | 1000 次 / 3 个月试用                                               | <https://open.bochaai.com/>            |
-| `baidu`    | 100 次 / 天                                                        | <https://cloud.baidu.com/doc/qianfan/> |
-| `searxng`  | 自建免费                                                           | 需自行部署，非必需                     |
-| `deepseek` | 5 元 / 1000 次成功请求（Search / Fetch 分别计费，账号级 QPS 各 5） | <https://platform.deepseek.com/>       |
+| Provider   | 费用 / 额度                                                        | 大陆部署与适用范围                                                  |
+| ---------- | ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| `bocha`    | 按量计费；具体价格与试用额度以控制台为准                           | 国内搜索 API；适合网页搜索                                          |
+| `baidu`    | 千帆百度搜索官方文档当前列出每月 1500 次免费额度，之后按量计费     | 大陆云服务；标准版支持网页、图片等模态；项目图片搜索使用此 Provider |
+| `searxng`  | 自建免费，另计服务器与运维成本                                     | 适合有大陆可达自建实例的部署                                        |
+| `deepseek` | 5 元 / 1000 次成功请求（Search / Fetch 分别计费，账号级 QPS 各 5） | 使用前确认部署机能访问对应 API 域名；不作为图片搜索 Provider        |
 
 未配置凭据时，联网搜索与网页抓取工具会返回明确提示，**不会抛异常或静默失败**。
+
+中国大陆部署建议优先使用百度千帆或博查的官方 API；图片搜索固定使用百度千帆图片模态，
+复用 `BAIDU_API_KEY`，不依赖境外图片搜索站点。百度千帆标准版支持将 `image` 资源类型
+加入 `resource_type_filter`；网页图片仍由后端安全缓存后通过同源地址提供。实际可用性
+仍取决于部署机到服务域名的网络、账号权限和额度，首次上线前应在目标网络环境验证。
 
 ## Nginx 反向代理（可选）
 
@@ -633,7 +638,7 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1342 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 1362 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 

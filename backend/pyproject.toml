@@ -11,6 +11,19 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # Keep pytest from picking up the vendored/third-party trees.
 norecursedirs = [".venv", "data", "uploads", "log", "__pycache__"]
+# 并行跑：套件按文件分发，每个 worker 是独立进程、有独立 PID，
+# `tests/conftest.py` 据此隔离数据库与向量库目录（`data/.pytest/p<PID>/`），
+# 因此 worker 之间不共享状态（已连续 8 次全量验证：1362 用例 0 失败）。
+# 实测：串行 173 s → 8 进程 36–47 s（平均 41 s，约 4×）。
+# 为什么固定 8 而不是 `-n auto`：本机 20 逻辑核，`auto` 会起 20 个 worker，
+# 每个 worker 都要独立播种一次数据库并 import 一遍 app.main，
+# 启动开销与内存占用反而让总耗时回升（实测 auto ≈ 47–54 s，8 进程 ≈ 36–47 s）。
+# 为什么用 `--dist loadfile`：按文件分发保证同一文件内的用例不被拆到不同 worker，
+# `test_space.py` 依赖 lib-data 的真实 xlsx/csv，整文件在一个 worker 里跑才稳定。
+addopts = "-n 8 --dist loadfile"
+# 单个用例的兜底上限：没有 timeout 时，一个挂起的用例会阻塞整轮。
+# 300 s 远高于实测最慢的 8 s，只用来兜住真正卡死的情况。
+timeout = 300
 
 [tool.ruff]
 target-version = "py312"

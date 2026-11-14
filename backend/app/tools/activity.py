@@ -1,11 +1,4 @@
-"""活动查询工具。
-
-把活动中心暴露给 Agent，使读者可以在对话里问「最近有什么活动」「有没有讲座」。
-
-只返回已发布的活动。草稿是抓取导入后待管理员核对的，时间地点可能抽错 ——
-如果助手能把草稿念给学生听，那「抓取内容先入草稿」这道防线就形同虚设。
-这个工具是学生视角的入口，所以必须与页面的可见性规则完全一致。
-"""
+"""活动查询工具：把活动中心暴露给 Agent，只返回已发布的活动。"""
 
 from __future__ import annotations
 
@@ -42,6 +35,7 @@ def _when_label(start: datetime | None, end: datetime | None, now: datetime) -> 
 
 
 def _format(activity, now: datetime) -> str:
+    """把单条活动格式化为多行展示文本。"""
     parts = [f"【{activity.title}】"]
     parts.append(f"   类型：{activity.kind or '其他'}")
 
@@ -72,9 +66,12 @@ async def list_activities(when: str = "upcoming", keyword: str = "", limit: int 
     参数与可选：`when` 可取 `upcoming`、`ongoing`、`past` 或 `all`，默认 `upcoming`；`keyword` 为可选筛选词；`limit` 为返回条数，范围 1–10，默认 5。
     返回值：返回活动标题、时间、地点、主办与报名信息；只包含已发布活动。
     失败与边界：未登录时提示登录后使用（活动目录 REST 端点同样要求登录，两条入口的口径一致）。查不到不代表不存在，草稿可能尚未发布；不要补充未发布内容或编造报名链接。参数无效时说明可选值。
+    Args:
+        when: 时间范围
+        keyword: 关键词
+        limit: 返回条数上限
     """
-    # 活动目录 REST 端点要求登录；工具曾经对游客放行，同一份数据两套权限。
-    # 与 get_activity_detail 的未登录文案保持同一句式。
+    # 与活动目录 REST 端点同一口径：必须登录。
     if current_user_id.get() is None:
         return "活动目录查询需要登录后使用。"
 
@@ -124,6 +121,7 @@ async def list_activities(when: str = "upcoming", keyword: str = "", limit: int 
 
 
 def _activity_datetime(value) -> str:
+    """把活动时间格式化为北京时间字符串，缺失时给兜底文字。"""
     aware = as_local_aware(value)
     return aware.strftime("%Y-%m-%d %H:%M") if aware else "时间待定"
 
@@ -173,6 +171,3 @@ async def get_activity_detail(activity_id: int) -> str:
     lines.append("")
     lines.append("活动时间、地点与报名要求以本详情和活动中心原文为准。")
     return "\n".join(lines)
-
-
-get_activity_detail_tool = get_activity_detail

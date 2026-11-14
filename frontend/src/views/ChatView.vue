@@ -636,7 +636,7 @@ async function selectSession(id) {
   justify-content: space-between;
   gap: var(--space-2);
   margin: 0 max(var(--space-4), calc((100% - var(--chat-column)) / 2)) var(--space-2);
-  padding: 8px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-primary-light);
   color: var(--color-primary-text);
@@ -652,7 +652,7 @@ async function selectSession(id) {
 .other-stream-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   flex-shrink: 0;
 }
 

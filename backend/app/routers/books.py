@@ -26,12 +26,7 @@ router = APIRouter(prefix="/api/v1/books", tags=["books"])
 
 
 def _to_response(book: Book) -> BookResponse:
-    """序列化图书，并给出可用的架位。
-
-    导入的馆藏（45 万行）没有 `Location` 行，所以响应里的 `shelf_address`
-    取自索书号 —— 中文图书馆按索书号排架，索书号就是架位。规则与
-    `app/tools/common.format_location` 一致；没有它，整批真实馆藏的架位都显示为空。
-    """
+    """序列化图书，架位缺失时回退为索书号。"""
     location = None
     if book.location:
         location = LocationResponse(
@@ -69,6 +64,7 @@ async def _search_books_response(
     session: AsyncSession,
     current_user,
 ) -> BookSearchResult:
+    """馆藏检索与无关键词浏览的共用实现。"""
     rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="books_read")
     keyword = (q or "").strip()
     if keyword:
@@ -89,14 +85,6 @@ async def _search_books_response(
         )
 
     offset, limit = page_window(page, size)
-    # 无关键词的浏览（可带 author/category 过滤）拆成两条语句：
-    # 1) 先 COUNT 取总数；2) 再按同样条件取本页 id 后 _load_books。
-    # 不能用 `COUNT(*) OVER()`：窗口函数会让排序无法走 `ix_books_title`，
-    # 45 万行整行进临时排序，且应用每连接固定 `temp_store=MEMORY`
-    # （database/session.py），实测单请求峰值 RSS +119MB、并发 10 约 +1.19GB。
-    # 拆开后本页查询走索引扫描（<1ms）+ COUNT（~2ms），响应体不变。
-    # 不走 search_page —— author 是「作者包含」语义，而关键词检索会跨题名/出版社
-    # 等五个字段匹配，把作者筛选并进关键词会改变结果的含义。
     count_query = select(func.count(Book.id))
     if author:
         count_query = count_query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
@@ -118,8 +106,6 @@ async def _search_books_response(
 
     return BookSearchResult(
         items=[_to_response(b) for b in books],
-        # COUNT 无条件执行：offset 越界时本页没有行，前端仍要靠 total 算总页数，
-        # 把用户从 ?page=5000 静默拽回第 1 页属于可感知的行为回归。
         total=total,
         page=page,
         size=size,
@@ -141,9 +127,14 @@ async def browse_books(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """馆藏书目集合查询（REST 风格）：过滤与分页都通过查询参数表达。
+    """馆藏书目集合查询，过滤与分页走查询参数。
 
-    `/search` 是历史兼容别名，行为与这里一致。
+    Args:
+        q: 检索词
+        author: 责任者
+        category: 分类名
+        page: 页码，从 1 开始
+        size: 每页条数
     """
     return await _search_books_response(
         request=request,
@@ -172,7 +163,15 @@ async def search_books(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """馆藏检索的兼容别名；新调用方请使用 `GET /api/v1/books`。"""
+    """馆藏检索的兼容别名；新调用方请使用 `GET /api/v1/books`。
+
+    Args:
+        q: 检索词
+        author: 责任者
+        category: 分类名
+        page: 页码，从 1 开始
+        size: 每页条数
+    """
     return await _search_books_response(
         request=request,
         q=q,
@@ -191,18 +190,7 @@ async def list_categories(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """馆藏分类及其册数，按册数降序。
-
-    分类取值必须由后端提供。硬编码英文分类（`fiction` / `science` / …）与 45 万册
-    导入馆藏的中图法类目对不上，于是「关键词 + 分类」这个最自然的组合恒为 0 条：
-
-        q=文学                            -> 6,752
-        q=文学 AND category=fiction       -> 0      （按英文分类筛选的组合）
-        q=文学 AND category=I 文学         -> 5,863
-
-    注意：本路由必须声明在 `/{book_id}` 之前，否则 FastAPI 会先匹配到
-    `/{book_id}` 并试图把 `"categories"` 解析成 int，返回 422。
-    """
+    """馆藏分类及其册数，按册数降序。"""
     rows = (
         await session.execute(
             select(Book.category, func.count(Book.id))
@@ -220,10 +208,7 @@ async def get_book_stats(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """全馆册数与已分类册数，供检索首页展示与口径核对。
-
-    必须声明在 `/{book_id}` 之前，否则 FastAPI 会把 `stats` 当成整数 id。
-    """
+    """全馆册数与已分类册数。"""
     total = (await session.execute(select(func.count(Book.id)))).scalar() or 0
     categorized = (
         await session.execute(
@@ -239,6 +224,7 @@ async def get_book(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
+    """图书详情。"""
     result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))
     book = result.unique().scalar_one_or_none()
     if not book:
@@ -253,11 +239,7 @@ async def get_book_location(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """图书的位置信息。
-
-    没有 `Location` 行（导入的整批馆藏都是这样）时返回一条带索书号的合成记录，
-    而不是 404：前端总得显示点什么，而索书号确实就是这本书所在的位置。
-    """
+    """图书的位置信息，无架位记录时回退为索书号。"""
     result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))
     book = result.unique().scalar_one_or_none()
     if not book:

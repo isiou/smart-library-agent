@@ -1,10 +1,4 @@
-"""空间维度 API（大赛四大维度之一：空间）。
-
-数据来自图书馆开放数据的 4 份空间类数据集，全部是历史快照，不是实时数据。
-这一边界由对话工具与文档说明；页面不再展示长段数据说明。
-
-权限：读取需登录（与特藏一致），重算需管理员。
-"""
+"""空间使用分析端点，读取需登录、重算需管理员。"""
 
 from __future__ import annotations
 
@@ -43,15 +37,12 @@ router = APIRouter(prefix="/api/v1/space", tags=["space"])
 
 
 def _counts(rows) -> list[CountItem]:
+    """把分组计数行转成响应项。"""
     return [CountItem(label=str(label), count=int(count)) for label, count in rows if label]
 
 
 def _thresholds_payload() -> dict:
-    """七个判定阈值的统一载荷。
-
-    `/space/insights`、`/space/thresholds`、`/space/refresh` 三处必须给出
-    同一份阈值：只暴露其中几个，使用者就无法复核其余结论是怎么来的。
-    """
+    """七个判定阈值的统一载荷。"""
     return {
         "peak_hour_ratio": svc.PEAK_HOUR_RATIO,
         "quiet_hour_ratio": svc.QUIET_HOUR_RATIO,
@@ -64,6 +55,7 @@ def _thresholds_payload() -> dict:
 
 
 async def _date_range(session: AsyncSession, column) -> dict:
+    """取日期列的最小最大值。"""
     row = (await session.execute(select(func.min(column), func.max(column)).where(column.is_not(None)))).one()
     lo, hi = row
     return {"from": str(lo) if lo else None, "to": str(hi) if hi else None}
@@ -74,6 +66,7 @@ async def space_overview(
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
+    """空间使用分析概览计数。"""
     counts = await svc.overview_counts(session)
     insights = (await session.execute(select(func.count(SpaceInsight.id)))).scalar() or 0
     return SpaceOverviewOut(**counts, insights=insights)
@@ -91,12 +84,10 @@ async def space_insights(
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
-    """空间洞察列表。
+    """空间使用分析结论列表，默认读快照。
 
-    默认读快照；`refresh=true` 会在不落库的前提下重算一份（GET 不写库）。
-    重算要对五份空间数据集做全表聚合，因此额外要求管理员 ——
-    一个查询参数不该让任意登录用户发起昂贵计算。
-    要真正更新快照请用 `POST /space/refresh`。
+    Args:
+        refresh: 只重算不落库，且仅管理员可用。
     """
     if refresh and not is_admin(_user):
         raise HTTPException(
@@ -138,12 +129,10 @@ async def space_refresh(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """显式重算。写入操作，因此不放在 GET 里。"""
+    """显式重算空间使用分析并落库。"""
     try:
         drafts = await svc.analyze_space_usage(session, persist=True)
     except Exception as exc:
-        # 与 `space_insights` 的 GET 分支同一口径：返回 503 + 同一句固定文案，
-        # 异常原文只进日志，不拼进 detail。
         logger.exception("space analysis refresh failed")
         raise HTTPException(status_code=503, detail="空间分析暂时不可用，请稍后重试。") from exc
     by_severity: dict[str, int] = {}
@@ -248,8 +237,6 @@ async def gate_flow(
         by_hour=[CountItem(label=f"{h['hour']}:00", count=h["count"]) for h in by_hour],
         by_gate=_counts([(g["gate"], g["count"]) for g in by_gate]),
         by_department=_counts([(d["department"], d["count"]) for d in dept["listed"]]),
-        # 明细是截断的。不把覆盖率一起返回，使用者会以为差额是数据缺失
-        # （AI 解读会把截断读成缺失）。前端据此显示「前 N / 共 M 个院系」。
         department_coverage=DepartmentCoverageOut(
             distinct_departments=dept["distinct_departments"],
             listed_departments=dept["listed_departments"],
@@ -269,11 +256,7 @@ async def top_readers_by_department(
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
-    """院系到馆总量（来自入馆人次表）。
-
-    注意：这是院系级汇总，不是个人排行 —— 读者标识是匿名占位值，
-    任何「个人借阅/到馆排行」都会是错的。
-    """
+    """院系级到馆总量汇总，非个人排行。"""
     rows = (
         await session.execute(
             select(GateVisitCount.department, func.sum(GateVisitCount.visit_count))

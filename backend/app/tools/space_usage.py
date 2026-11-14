@@ -1,12 +1,4 @@
-"""空间维度智能体工具（大赛四大维度之一：空间）。
-
-把空间使用分析暴露给 Agent，使「空间」这一维度在对话中可被演示：
-可以问「图书馆什么时候人最多」「哪个区域座位最紧张」「研讨室够用吗」。
-
-只产出分布级结论。开放数据里的读者标识是匿名化占位值
-（56,817 行只有 5,183 个唯一 ID，78.1% 对应多个院系），所以任何
-「某位读者」的结论都是错的，工具也绝不返回个人信息。
-"""
+"""空间使用分析工具：向 Agent 暴露分布级结论，绝不返回个人信息。"""
 
 from __future__ import annotations
 
@@ -29,9 +21,6 @@ _KIND_LABELS = {
     "timeout_rate": "使用纪律",
     "room_utilization": "研讨室利用",
     "gate_flow": "到馆频次",
-    # docstring 里列出了 `exam_prep`，映射表却漏了它，于是模型按文档筛选出来的
-    # 那条结论会渲染成英文 key「[exam_prep]」。这条正是备考专区的依据
-    # （63.5% 的备考学生登记过不止一次），不该以未翻译的形式出现在回答里。
     "exam_prep": "备考群体",
 }
 
@@ -59,14 +48,13 @@ async def get_space_utilization(kind: str = "") -> str:
     try:
         async with async_session() as session:
             counts = await svc.overview_counts(session)
-            # 与 /space/insights 一样优先读已落库快照；只有快照不存在时才
-            # 只读重算一次。POST /space/refresh 才允许替换快照。
+            # 优先读已落库快照，快照不存在才只读重算；替换快照只走 POST /space/refresh。
             drafts = await svc.load_persisted_insights(session)
             if not drafts:
                 drafts = await svc.analyze_space_usage(session, persist=False)
     except Exception:
         logger.exception("space analysis failed")
-        return "空间分析暂时不可用，请稍后重试。"
+        return "空间使用分析暂时不可用，请稍后重试。"
 
     if not counts.get("gate") and not counts.get("seats"):
         return "空间数据尚未导入。请联系管理员完成空间数据导入后再查询。"
@@ -94,6 +82,3 @@ async def get_space_utilization(kind: str = "") -> str:
         "③ 给出建议时区分「数据支持的结论」与「建议动作」。"
     )
     return "\n".join(lines)
-
-
-get_space_utilization_tool = get_space_utilization

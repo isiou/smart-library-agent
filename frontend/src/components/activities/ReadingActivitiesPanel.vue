@@ -479,7 +479,7 @@ defineExpose({ reload: load })
 }
 
 .shelf-count small {
-  margin-left: 4px;
+  margin-left: var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
@@ -501,7 +501,7 @@ defineExpose({ reload: load })
 .shelf-action {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   margin-top: var(--space-2);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
@@ -634,7 +634,7 @@ defineExpose({ reload: load })
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
-  padding-bottom: 8px;
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -657,7 +657,7 @@ defineExpose({ reload: load })
   gap: var(--space-4);
   align-items: start;
   margin: 0 calc(-1 * var(--space-2));
-  padding: 16px var(--space-2);
+  padding: var(--space-4) var(--space-2);
   border-bottom: 1px solid var(--color-border-light);
   color: inherit;
   text-decoration: none;
@@ -722,7 +722,7 @@ defineExpose({ reload: load })
 .archive-source {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
@@ -818,7 +818,7 @@ defineExpose({ reload: load })
   .archive-open {
     grid-column: 2 / 3;
     grid-row: 2;
-    padding-top: 4px;
+    padding-top: var(--space-1);
   }
 
   .archive-copy p {

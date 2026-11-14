@@ -1,6 +1,4 @@
-"""
-最终回答流式行为的回归测试
-"""
+"""最终回答的流式行为：首 token、工具轮撤回与思考时长。"""
 
 from __future__ import annotations
 
@@ -14,9 +12,7 @@ from app.services.agent_service import AgentService
 
 
 class _Chunk:
-    """
-    最小流式分片：只暴露回答、思考与工具调用三个信号
-    """
+    """最小流式分片：只暴露回答、思考与工具调用三个信号。"""
 
     def __init__(self, content: str = "", reasoning: str | None = None, tool: bool = False):
         self.content = content
@@ -25,11 +21,14 @@ class _Chunk:
 
 
 class _FakeAgent:
+    """按延迟回放事件的 Agent 替身。"""
+
     def __init__(self, events: list[tuple[float, dict]], state: dict):
         self.events = events
         self.state = state
 
     async def astream_events(self, *args, **kwargs):
+        """按预设延迟逐个发出事件。"""
         for delay, event in self.events:
             if delay:
                 await asyncio.sleep(delay)
@@ -39,13 +38,17 @@ class _FakeAgent:
 
 
 def _install_agent(monkeypatch, events: list[tuple[float, dict]], state: dict) -> None:
+    """把假 Agent 安装进 AgentService。"""
+
     async def fake_get_agent(cls, persona_key=None, thinking=False):
+        """返回假 Agent 的工厂桩。"""
         return _FakeAgent(events, state)
 
     monkeypatch.setattr(AgentService, "_get_agent", classmethod(fake_get_agent))
 
 
 async def _collect(events: list[tuple[float, dict]], state: dict) -> tuple[list[dict], float]:
+    """收集 run_stream 事件并记录首 token 时间。"""
     emitted = []
     started = time.monotonic()
     async for event in AgentService.run_stream([{"role": "user", "content": "测试问题"}]):
@@ -56,9 +59,7 @@ async def _collect(events: list[tuple[float, dict]], state: dict) -> tuple[list[
 
 
 async def test_final_answer_starts_before_model_end(monkeypatch):
-    """
-    首 token 必须在 end 事件之前出现，不能等整段回答完成才下发
-    """
+    """首 token 在模型 end 事件之前下发。"""
     state = {}
     _install_agent(
         monkeypatch,
@@ -83,9 +84,7 @@ async def test_final_answer_starts_before_model_end(monkeypatch):
 
 
 async def test_tool_round_text_is_retracted_before_final_answer(monkeypatch):
-    """
-    工具轮先流出的过程文字必须通过 token_reset 撤回，不能进入最终答案
-    """
+    """工具轮的过程文字经 token_reset 撤回，不进最终答案。"""
     state = {}
     _install_agent(
         monkeypatch,
@@ -159,9 +158,7 @@ async def test_tool_round_text_is_retracted_before_final_answer(monkeypatch):
 
 
 async def test_reasoning_seconds_excludes_answer_generation(monkeypatch):
-    """
-    思考时长只算思考段，不把最终回答生成时间算进去
-    """
+    """思考时长只计思考段，不含回答生成时间。"""
     state = {}
     _install_agent(
         monkeypatch,
@@ -183,14 +180,12 @@ async def test_reasoning_seconds_excludes_answer_generation(monkeypatch):
 
     emitted, _ = await _collect([], state)
     done = next(e for e in emitted if e["type"] == "done")
-    # 思考约 0.6 秒，回答生成约 1.2 秒；旧实现会报 2 秒，新实现约 1 秒
+    # 思考约 0.6 秒、回答生成约 1.2 秒，时长应取整为 1 秒
     assert done["data"]["reasoning_seconds"] == 1
 
 
 async def test_end_only_answer_is_still_emitted(monkeypatch):
-    """
-    有些 provider 不给流分片，只在 end 给完整文本；不能静默丢掉
-    """
+    """只在 end 给出完整文本回答时也要下发。"""
     state = {}
     _install_agent(
         monkeypatch,
@@ -213,13 +208,12 @@ async def test_end_only_answer_is_still_emitted(monkeypatch):
 
 
 def test_route_forwards_token_reset_and_sources_before_tokens(client, monkeypatch):
-    """
-    路由要提前发 sources，并把 token_reset 转发给前端；最终 full_response 不含前缀
-    """
+    """路由提前发 sources 并转发 token_reset，full_response 不含前缀。"""
     from app.routers import chat as chat_router
     from app.utils.context import get_sources_collector
 
     async def fake_run_stream(messages, **kwargs):
+        """发出来源、撤回与最终答案的流式桩。"""
         collector = get_sources_collector()
         assert collector is not None
         collector.add(
@@ -241,6 +235,7 @@ def test_route_forwards_token_reset_and_sources_before_tokens(client, monkeypatc
         yield {"type": "done", "data": {"reasoning_seconds": None}}
 
     async def fake_clear(cls, session_id):
+        """checkpoint 清理桩。"""
         return None
 
     monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))

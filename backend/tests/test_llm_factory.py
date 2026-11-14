@@ -1,9 +1,4 @@
-"""
-对话模型工厂的 Provider 选择与配置错误，缺密钥时必须大声失败
-
-DeepSeek 走 ChatOpenAI 的 Responses API；思考是模型构造参数，普通请求固定
-`reasoning_effort="none"`，只有深度思考模型才使用配置的 effort。
-"""
+"""对话模型工厂的 Provider 选择与配置错误，缺密钥时必须大声失败。"""
 
 import pytest
 

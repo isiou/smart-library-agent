@@ -1,8 +1,4 @@
-"""
-最新消息栏目的同步与 AI 审核发布
-"""
-# 回归绊线：`LatestNewsSyncOut` 漏了 `from_attributes` 时 `/admin/status` 直接 500
-# 回归绊线：`generate_text` 是模块级函数，写成 `DocumentService.generate_text` 会让审核永远失败而同步本身“成功”，异常被 `review_pending` 吞成一行 warning
+"""最新消息栏目的同步与 AI 审核发布。"""
 
 from __future__ import annotations
 
@@ -488,8 +484,8 @@ class TestToolContract:
         栏目参数写错要给模型一句可读提示，而不是抛异常中断整轮对话
         """
         code = self._tool_code()
-        assert "栏目参数无效" in code
-        assert "可选" in code
+        assert "参数错误" in code
+        assert "`category` 可取" in code
 
 
 class TestToolKeywordFallback:
@@ -706,8 +702,7 @@ class TestManualSyncOnlineDataGate:
         """
         503 必须发生在受理之前：off 下不能新增一条注定失败的同步任务
         """
-        # 任务注册表是进程级的，早前用例可能已经登记过同步任务；
-        # 断言只针对本次请求新增的任务。
+        # 任务注册表是进程级的，断言只针对本次请求新增的任务。
         before = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
         response = client.post("/api/v1/latest-news/sync", headers=admin)
         assert response.status_code == 503
@@ -766,12 +761,7 @@ class TestLatestNewsAudit:
 
 
 class TestHourlySyncLoop:
-    """BE-11：循环骨架收口到 `configurable_sync_loop` 后行为仍等价。
-
-    等价清单里属于本服务的两条：启用时以 `trigger="scheduled"` 执行 sync_news，
-    关闭时短轮询等待重新启用；运行记录仍由 sync_news 自己写
-    `latest_news_sync_runs`（record=False，壳不创建 sync_runs 行）。
-    """
+    """BE-11：循环骨架收口到 `configurable_sync_loop` 后行为仍等价。"""
 
     async def test_enabled_round_triggers_scheduled_sync_and_disabled_round_skips(self, monkeypatch):
         from app.database.session import async_session

@@ -14,6 +14,7 @@ import { storeToRefs } from 'pinia'
 import AppIcon from '../common/AppIcon.vue'
 import { useChatStore } from '../../stores/chat'
 import { useSpeech } from '../../composables/useSpeech'
+import { notify } from '../../composables/useNotice'
 import { isImeEnter } from '../../utils/keyboard'
 import { attachmentIconName, attachmentMetaLabel } from '../../utils/attachmentMeta'
 
@@ -27,6 +28,7 @@ const emit = defineEmits(['send'])
 
 const store = useChatStore()
 const {
+  currentSessionId,
   deepThink,
   webSearch,
   capabilities,
@@ -35,6 +37,7 @@ const {
   attachmentBusy,
   attachmentError,
   isStreaming,
+  streamingSessionId,
   sendLock,
 } = storeToRefs(store)
 
@@ -47,6 +50,19 @@ const inputBlocked = computed(() => props.disabled)
 const sendBlocked = computed(
   () => props.disabled || isStreaming.value || sendLock.value || attachmentBusy.value,
 )
+
+// 流式中的发送键不可用，title 要说清是谁在生成：本会话与另一会话的口径不同，
+// 后者与 ChatView 的 other-stream-banner（「另一会话正在生成回答…」）保持一致。
+const sendTitle = computed(() => {
+  if (attachmentBusy.value) return '附件读取中'
+  if (isStreaming.value) {
+    return streamingSessionId.value && streamingSessionId.value !== currentSessionId.value
+      ? '另一会话正在生成回答，完成后可在此发送'
+      : '当前正在生成回答，请稍候'
+  }
+  if (inputBlocked.value) return '历史加载中，请稍候'
+  return '发送'
+})
 
 const attachmentLimit = computed(() => capabilities.value.max_attachments || 4)
 const attachmentAtLimit = computed(
@@ -98,6 +114,33 @@ function autoResize() {
 }
 
 watch(input, () => nextTick(autoResize))
+
+// maxlength=8000 由浏览器静默执行：粘贴超长文本会被无声截断。
+// 粘贴前用剪贴板内容精确判断是否会截断；键入类插入在已到上限时也一律视为被丢弃。
+// 提示走全局 useNotice，同一轮触发只在 1 秒内提示一次，避免连续粘贴刷屏。
+const MAX_INPUT_LENGTH = 8000
+let truncateNoticeAt = 0
+
+function noticeTruncated() {
+  const now = Date.now()
+  if (now - truncateNoticeAt < 1000) return
+  truncateNoticeAt = now
+  notify('输入最长 8000 字，超出部分已截断', 'warning')
+}
+
+function onPaste(event) {
+  const text = event.clipboardData?.getData('text') ?? ''
+  if (!text) return
+  const el = textareaRef.value
+  const selected = el ? el.selectionEnd - el.selectionStart : 0
+  const incoming = text.replace(/\r\n/g, '\n').length
+  if (input.value.length - selected + incoming > MAX_INPUT_LENGTH) noticeTruncated()
+}
+
+function onBeforeInput(event) {
+  if (!event.inputType?.startsWith('insert')) return
+  if (input.value.length >= MAX_INPUT_LENGTH && event.data) noticeTruncated()
+}
 
 function handleSend() {
   const text = input.value.trim()
@@ -185,6 +228,8 @@ async function onFileChange(event) {
         placeholder="输入问题或检索需求"
         aria-label="输入问题或检索需求"
         :disabled="inputBlocked"
+        @paste="onPaste"
+        @beforeinput="onBeforeInput"
         @keydown="onKeydown"
       />
 
@@ -270,15 +315,7 @@ async function onFileChange(event) {
             type="button"
             aria-label="发送"
             :disabled="sendBlocked || !input.trim()"
-            :title="
-              attachmentBusy
-                ? '附件读取中'
-                : isStreaming
-                  ? '当前正在生成回答，请稍候'
-                  : inputBlocked
-                    ? '历史加载中，请稍候'
-                    : '发送'
-            "
+            :title="sendTitle"
             @click="handleSend"
           >
             <AppIcon name="send" :size="18" />
@@ -341,7 +378,7 @@ async function onFileChange(event) {
 .composer-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   flex-shrink: 0;
   margin-left: auto;
 }
@@ -450,7 +487,7 @@ async function onFileChange(event) {
   flex-shrink: 0;
 }
 
-/* 视觉保持 18px，命中区扩到 34px（对齐 ChatView .row-del 的做法）；
+/* 视觉保持 18px，命中区扩到 34px（与书目卡片的删除按钮同一做法）；
    祖先链上没有 overflow:hidden，不会被裁剪。 */
 .attach-del::before {
   content: '';
@@ -461,7 +498,9 @@ async function onFileChange(event) {
 
 .attach-del:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  /* 与 .feedback-btn-no.active 同款：错误底色上的前景用 --color-error-text，
+     亮色下 --color-error 只有 4.4:1，达不到 4.5:1。 */
+  color: var(--color-error-text);
 }
 
 .pill {

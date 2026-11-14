@@ -1,7 +1,4 @@
-"""馆藏布局 v5.1：直角化手动描点、目录优先定位与数据完整性。
-
-这一层没有数据库依赖；API 用例只覆盖公开端点与缓存行为。
-"""
+"""馆藏布局 v5.1：直角化手动描点、目录优先定位与数据完整性。"""
 
 from __future__ import annotations
 
@@ -18,7 +15,7 @@ def _ring_is_orthogonal(ring: list[list[float]]) -> bool:
     return True
 
 
-# ---------- 分类号 ----------
+# 分类号
 
 
 @pytest.mark.parametrize(
@@ -46,7 +43,7 @@ def test_parse_call_number_handles_empty() -> None:
     assert svc.parse_class("123/456") is None
 
 
-# ---------- 馆藏地 ----------
+# 馆藏地
 
 
 @pytest.mark.parametrize(
@@ -82,7 +79,7 @@ def test_parse_rack_number(text: str | None, expected: int | None) -> None:
     assert svc.parse_rack_number(text) == expected
 
 
-# ---------- 定位链路 ----------
+# 定位链路
 
 
 def test_exact_catalogue_location_wins_over_class_fallback() -> None:
@@ -197,7 +194,7 @@ def test_without_any_location_information() -> None:
     assert result["status"] == "unresolved"
 
 
-# ---------- 数据完整性 ----------
+# 数据完整性
 
 
 def test_floors_payload_shape() -> None:
@@ -328,7 +325,7 @@ def test_geometry_audit_passed() -> None:
     )
 
 
-# ---------- API ----------
+# API
 
 
 def test_layout_floors_endpoint(client) -> None:

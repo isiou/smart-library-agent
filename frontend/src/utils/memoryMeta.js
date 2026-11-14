@@ -10,6 +10,7 @@ export const MEMORY_KINDS = [
 
 export const MEMORY_KIND_MAP = Object.fromEntries(MEMORY_KINDS.map((item) => [item.value, item]))
 
+/** 记忆类型的中文标签；未知类型原样返回。 */
 export function memoryKindLabel(kind) {
   return MEMORY_KIND_MAP[kind]?.label || kind || '记忆'
 }

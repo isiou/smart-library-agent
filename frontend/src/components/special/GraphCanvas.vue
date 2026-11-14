@@ -805,7 +805,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
 .tools {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .budget {
@@ -814,7 +814,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   gap: 5px;
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
-  margin-right: 4px;
+  margin-right: var(--space-1);
 }
 
 .budget select {
@@ -854,7 +854,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   z-index: 6;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 5px 10px;
   border: 1px solid var(--dh-line);
   border-radius: var(--dh-radius);
@@ -891,7 +891,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
 .canvas-empty p {
   margin: 0;
   font-size: var(--text-sm);
-  line-height: 1.7;
+  line-height: var(--leading-loose);
   max-width: 420px;
 }
 
@@ -909,13 +909,13 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   gap: 10px;
   font-size: var(--text-2xs);
   color: var(--color-text-secondary);
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 
 .legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .legend i {
@@ -946,7 +946,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-right: 24px;
+  padding-right: var(--space-6);
   margin: 0 0 4px;
   font-size: var(--text-md);
 }
@@ -984,7 +984,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .keyboard-columns h5 {
@@ -1005,7 +1005,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
   padding: 5px 6px;
   border: none;

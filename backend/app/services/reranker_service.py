@@ -1,15 +1,4 @@
-"""本地 CrossEncoder 重排服务：为 RAG 检索结果做重排。
-
-加载只在后台进行：模型是数 GB 的 HuggingFace 下载，任何在请求路径上同步加载的做法，
-都会让一次冷启动、慢下载或坏下载无限期挂住所有并发 RAG 请求。因此：
-
-  - 加载永远跑在工作线程上，请求本身不承担下载；
-  - 请求对进行中的加载最多等 `RERANKER_WAIT_SECONDS`；
-  - 连续失败由 `RERANKER_RETRY_COOLDOWN_SECONDS` 限流；
-  - 模型就绪前，重排降级为按原顺序排序。
-
-回归绊线：不要在检索或任何请求路径上内联加载模型，也不要配无界的 `Event.wait()`。
-"""
+"""本地 CrossEncoder 重排服务：为 RAG 检索结果做重排。"""
 
 from __future__ import annotations
 
@@ -28,14 +17,6 @@ from app.config import (
 
 
 logger = logging.getLogger(__name__)
-
-# HF_HOME / HF_ENDPOINT 由 `app/config.py` 发布到环境变量，不在本模块设置。
-# 回归绊线：这两个变量必须在 `huggingface_hub` 被导入之前设置好，因为它在自身 import
-# 时读一次并固化进 `constants.HF_HUB_CACHE`，之后再设完全无效。本模块在 lifespan 里
-# 导入，晚于 `import app.main` 的模块级导入链把 `huggingface_hub` 拉进来的时刻，
-# 设在这里会让缓存冻结到不可写的 ~/.cache/huggingface，重排报 WinError 5，
-# 而 RAG 静默降级为按分数排序。config.py 是任何代码最早导入的模块，
-# 因此它是唯一安全的位置；完整说明见那里。
 
 
 def resolve_reranker_device(configured: str, cuda_available: bool) -> str:
@@ -64,6 +45,8 @@ def _model_device(model) -> str:
 
 
 class RerankerService:
+    """重排模型的后台加载与推理入口。"""
+
     _model = None
     _loading = False
     _ready = threading.Event()  # 每次加载尝试结束（成功或失败）都会 set
@@ -75,11 +58,7 @@ class RerankerService:
 
     @classmethod
     def _load_model(cls) -> None:
-        """加载模型：写入 `cls._model` 或抛异常。
-
-        纯加载器，生命周期标志由 `_load_worker` 处理，因此测试可以替换它而
-        不破坏服务的状态机。
-        """
+        """加载模型：写入 `cls._model` 或抛异常。"""
         from sentence_transformers import CrossEncoder
 
         cuda_available = False if RERANKER_DEVICE == "cpu" else _cuda_available()
@@ -91,8 +70,7 @@ class RerankerService:
         except Exception:
             if device != "cuda":
                 raise
-            # 显卡驱动、显存不足或 CUDA wheel 不匹配都可能让加载失败；
-            # 回退 CPU 比让整条 RAG 持续降级更可控。
+            # CUDA 加载失败时回退 CPU，避免整条 RAG 持续降级。
             logger.exception("Reranker failed to load on CUDA; retrying on CPU")
             cls._model = CrossEncoder(RERANKER_MODEL, device="cpu")
 
@@ -125,10 +103,7 @@ class RerankerService:
 
     @classmethod
     def _start_load(cls, wait_seconds: float = 0.0) -> bool:
-        """确保加载在进行中，短暂等待后报告是否就绪。
-
-        只有模型真的可用才返回 True。
-        """
+        """确保加载在进行中，短暂等待后报告模型是否真的可用。"""
         if cls._model is not None:
             return True
 
@@ -157,10 +132,7 @@ class RerankerService:
 
     @classmethod
     def load_blocking(cls, timeout: float | None = None) -> bool:
-        """加载并等待完成 —— 供安装脚本使用，绝不要放在请求路径上。
-
-        冷下载是数 GB 级的，所以默认一直等到结束（HuggingFace 客户端会自己打印进度）。
-        """
+        """加载并等待完成，供安装脚本使用，绝不要放在请求路径上。"""
         if cls._start_load(wait_seconds=0.0):
             return True
         cls._ready.wait(timeout=timeout)
@@ -168,6 +140,7 @@ class RerankerService:
 
     @classmethod
     def is_ready(cls) -> bool:
+        """模型已加载时返回 True。"""
         return cls._model is not None
 
     # 推理
@@ -176,10 +149,15 @@ class RerankerService:
     def rerank_with_indices(
         cls, query: str, documents: list[str], top_k: int = RAG_RERANK_TOP_K
     ) -> list[tuple[str, float, int]]:
-        """重排文档，返回 `(doc, score, original_index)` 元组。
+        """重排文档，模型不可用时降级为按原顺序的合成分数。
 
-        `original_index` 让调用方把重排后的文档映射回它的 metadata。模型不可用时
-        退回递减的合成分数，保证检索永远有结果返回。
+        Args:
+            query: 检索词
+            documents: 文档列表
+            top_k: 返回前 K 条
+
+        Returns:
+            `(doc, score, original_index)` 元组列表，`original_index` 用于映射回 metadata。
         """
         cls._start_load(wait_seconds=RERANKER_WAIT_SECONDS)
 
@@ -201,8 +179,7 @@ class RerankerService:
 def degrade_by_original_order(documents: list[str], top_k: int) -> list[tuple[str, float, int]]:
     """重排不可用时的降级排序：保持向量检索顺序，给出递减的合成相关度。
 
-    两种情况下走这里：配置关闭了重排（`RAG_RERANK_ENABLED=0`），或模型尚未加载
-    / 加载失败 / 预测抛异常。合成分数只用于前端排序展示（1.0、0.9、0.8 …），
-    不代表任何模型置信度；调用方不要把它当作可比较的相似度。
+    Returns:
+        `(doc, score, original_index)` 元组列表，合成分数仅用于排序展示，不代表模型置信度。
     """
     return [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(documents[:top_k])]

@@ -1,16 +1,4 @@
-"""对话附件：图片保留原件，文档抽取纯文本，元数据落库。
-
-图片走 DeepSeek 多模态原生内容块，必须保留原始字节；PDF / DOCX / 文本类只把
-抽取出的文字注入模型。原始文件写入 `ATTACHMENT_STORAGE_DIR`，由
-`attachment_storage` 的接口统一读写，后续接 OSS 时不需要改调用方。
-
-登录用户的附件元数据写入 `chat_attachments`，可跨刷新保留；游客会话不落库，
-附件只存在于进程内存中，随这条消息消费或到期淘汰。
-
-DOCX 为什么手写解析：本仓库刻意少引直接依赖，而 `python-docx` 只为「读正文文字」这一个
-需求引入一个不小的依赖并不划算。代价是只取正文，表格、页眉页脚、批注不保证覆盖 ——
-附件是给模型看的辅助材料，不是版式还原。
-"""
+"""对话附件：图片保留原件，文档抽取纯文本，元数据落库。"""
 
 from __future__ import annotations
 
@@ -47,11 +35,9 @@ MAX_PDF_PAGES = 200
 _MAX_DOCX_XML_BYTES = 20 * 1024 * 1024
 # 游客附件暂存的数量上限（超出时淘汰最旧的）。
 MAX_ATTACHMENTS = 32
-# 游客附件的全局字节上限。游客附件保留原始字节（图片要发给模型），
-# 只按条数限制会让 32 个 10 MB 文件常驻内存，形成一个匿名内存放大器。
+# 游客附件的全局字节上限，防止原始字节常驻内存形成匿名内存放大器。
 MAX_GUEST_BYTES = 64 * 1024 * 1024
-# 单个 owner 同时最多保留的待发附件数；与单条消息上限保持一致，
-# 否则配置成 5 个时第 5 个上传会把第 1 个静默挤掉。
+# 单个 owner 的待发附件上限，与单条消息上限一致，避免新上传静默挤掉旧附件。
 MAX_ATTACHMENTS_PER_OWNER = MAX_ATTACHMENTS_PER_MESSAGE
 # 全局淘汰时保护新建不足 60 秒的条目。
 _NEW_ENTRY_GRACE_SECONDS = 60.0
@@ -112,11 +98,7 @@ def _decode_text(data: bytes) -> str:
 
 
 def _extract_docx(data: bytes) -> str:
-    """从 `.docx` 取正文文字（只读 `word/document.xml`）。
-
-    解压后按上限读取：压缩包能把 10 MB 展开成几 GB（zip bomb），而附件对游客开放。
-    `ZipInfo.file_size` 只是中央目录里的声明值，真正的边界是带上限的 `read()`。
-    """
+    """从 `.docx` 取正文文字，带上限读取防 zip bomb。"""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             info = archive.getinfo("word/document.xml")
@@ -186,10 +168,7 @@ def extract_text(filename: str, data: bytes) -> str:
 
 
 def prepare(filename: str, data: bytes) -> dict:
-    """在写存储与数据库之前完成格式判定与文本抽取。
-
-    这是同步 CPU 操作，路由必须放进 `asyncio.to_thread`。
-    """
+    """在写存储与数据库之前完成格式判定与文本抽取，路由须经 `asyncio.to_thread` 调用。"""
     suffix = _suffix(filename)
     name = _safe_name(filename)
     if suffix not in ALLOWED_SUFFIXES:
@@ -232,11 +211,7 @@ def _guest_bytes() -> int:
 
 
 def _sweep_guests(now: float, *, incoming: int = 0) -> None:
-    """淘汰过期与超量的游客附件。每次写入前调用一次即可。
-
-    超过全局字节上限时先淘汰过了保护期的旧条目；全部都在保护期内时
-    退回全局最旧，保证新附件总能放入。
-    """
+    """淘汰过期与超量的游客附件，每次写入前调用。"""
     for key in [k for k, v in _GUEST_STORE.items() if now - v["created_at"] > ATTACHMENT_TTL_SECONDS]:
         _GUEST_STORE.pop(key, None)
     while len(_GUEST_STORE) >= MAX_ATTACHMENTS or _guest_bytes() + incoming > MAX_GUEST_BYTES:
@@ -328,6 +303,7 @@ async def save_upload(
 
 
 def _guest_records(ids: list[str], owner: str) -> list[dict]:
+    """按归属取出未过期的游客附件记录。"""
     now = time.time()
     records = []
     for attachment_id in ids:
@@ -348,10 +324,7 @@ async def load_for_send(
     owner: str,
     user_id: int | None,
 ) -> list[dict]:
-    """取出待发送的附件；只返回归属匹配且尚未绑定消息的记录。
-
-    图片会带上原始字节（模型需要 base64），文档带上抽取好的正文。
-    """
+    """取出待发送的附件，只返回归属匹配且尚未绑定消息的记录。"""
     ordered = list(dict.fromkeys(ids))
     if not ordered:
         return []

@@ -1,11 +1,4 @@
-"""馆藏管理智能体接口（Tier 2.7）。
-
-赛题方向「（三）1 馆藏管理智能体：智能采购建议、自动盘点」。
-
-「破损检测」需要 RFID/图像硬件，本系统没有，因此这里做的是数据侧盘点：
-用借阅与馆藏数据发现采购缺口、闲置复本与编目重复。这些是图书馆实际用来做
-采购与剔旧决策的指标，全部基于库内已有数据，不依赖任何新硬件。
-"""
+"""馆藏分析端点：采购缺口、闲置复本与编目重复。"""
 
 import logging
 
@@ -30,6 +23,7 @@ router = APIRouter(prefix="/api/v1/insights", tags=["insights"])
 
 
 def _report(insights: list[cis.Insight], generated_at: str | None = None) -> InsightReportOut:
+    """把分析结果组装成报告响应。"""
     counts: dict[str, int] = {}
     for insight in insights:
         counts[insight.kind] = counts.get(insight.kind, 0) + 1
@@ -51,14 +45,10 @@ async def collection_report(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """馆藏分析报告（采购建议 / 闲置盘点 / 编目重复）。
+    """馆藏分析报告，默认只读上次快照。
 
-    默认只读上次的快照，此时 `kind` 可以指向任意已落库的类别，包括开放数据导入
-    写入的 `category_gap` 与 `borrowed_hot`。
-
-    `refresh=true` 只在不落库的前提下重算（GET 不写库），此时 `kind` 会下传给服务层
-    收窄聚合查询，且必须归本服务负责 —— 否则返回 422，而不是静默给一份少了那一类的
-    报告。要真正更新快照请调用 POST /insights/collection/refresh。
+    Args:
+        kind: 类别过滤；refresh 时仅限本服务自有类别，否则返回 422。
     """
     if refresh and kind and kind not in cis.OWNED_KINDS:
         raise HTTPException(
@@ -75,8 +65,6 @@ async def collection_report(
             insights = await cis.run_analysis(session, persist=False, kinds=(kind,) if kind else None)
         else:
             rows = await cis.load_persisted(session)
-            # `generated_at` 是快照生成时间，不是本次请求时间；读快照时取行的
-            # 最大 created_at，否则一周前的快照会显示成“刚刚生成”。
             newest = max((row.created_at for row in rows), default=None)
             generated_at = as_local_iso(newest) if newest else None
             insights = [
@@ -127,13 +115,10 @@ async def refresh_collection(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """显式触发一次分析并落库。
+    """显式触发一次馆藏分析并落库。
 
-    `kind` 是真的限定：被排除的类别既不执行聚合查询，也不被删除重建，
-    因此只刷新 `purchase` 不会顺带覆盖闲置与编目结论。
-
-    `category_gap` / `borrowed_hot` 不归本服务（它们来自开放数据导入），
-    传进来会得到 422 —— 否则调用方以为按类别刷新了，实际那一类被静默丢掉。
+    Args:
+        kind: 限定重算与替换的类别；非本服务自有类别返回 422。
     """
     if kind and kind not in cis.OWNED_KINDS:
         raise HTTPException(
@@ -147,8 +132,6 @@ async def refresh_collection(
     try:
         insights = await cis.run_analysis(session, persist=True, kinds=(kind,) if kind else None)
     except Exception as exc:
-        # 与上方 GET 分支同一口径：分析失败是「依赖不可用」，返回 503 + 固定文案，
-        # 异常原文只进日志（含 SQL 与表结构细节），不拼进 detail。
         logger.exception("collection analysis refresh failed")
         raise HTTPException(status_code=503, detail="馆藏分析暂时不可用，请稍后重试。") from exc
     return _report(insights)
@@ -158,11 +141,7 @@ async def refresh_collection(
 async def thresholds(
     _admin=Depends(require_admin),
 ):
-    """当前使用的判定阈值 —— 让结论可解释、可复核。
-
-    只列出本服务真正使用的阈值。`category_gap_ratio` 不在其中：本服务不产出
-    `category_gap`，那条归开放数据导入 `lib_book_service` 所有。
-    """
+    """当前使用的判定阈值，供复核结论。"""
     return {
         "idle_days": cis.IDLE_DAYS,
         "active_days": cis.ACTIVE_DAYS,

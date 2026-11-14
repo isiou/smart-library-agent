@@ -1,4 +1,4 @@
-"""知识库条目与公众号导入的接口模型。"""
+"""知识库条目与公众号导入的请求与响应模型。"""
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -7,7 +7,6 @@ from app.schemas.pagination import PageOut
 
 
 # 知识库分类与来源的唯一取值。库里存的就是界面显示的中文，前后端不再做二次映射。
-# 旧数据里的英文代码与 `feq` 拼写通过别名在下一次启动时迁移；新写入直接归一化。
 KNOWLEDGE_CATEGORIES = ("通用资料", "常见问题", "图书馆公告", "规章制度")
 CATEGORY_ALIASES = {
     "general": "通用资料",
@@ -45,6 +44,8 @@ def normalize_knowledge_source(value: str) -> str:
 
 
 class KnowledgeEntryCreate(BaseModel):
+    """新建知识条目的请求体。"""
+
     title: str = Field(..., min_length=1)
     content: str
     category: str = "通用资料"
@@ -70,6 +71,8 @@ class KnowledgeEntryCreate(BaseModel):
 
 
 class KnowledgeEntryUpdate(BaseModel):
+    """更新知识条目的请求体，未提交字段保持原值。"""
+
     title: str | None = Field(None, min_length=1)
     content: str | None = None
     category: str | None = None
@@ -91,6 +94,8 @@ class KnowledgeEntryUpdate(BaseModel):
 
 
 class KnowledgeEntryResponse(BaseModel):
+    """一条知识库条目的响应结构。"""
+
     id: int
     title: str
     content: str
@@ -98,11 +103,9 @@ class KnowledgeEntryResponse(BaseModel):
     source: str
     source_url: str | None = None
     is_vectorized: bool
-    # 内容已保存但语义索引未建立时的可读提示；索引正常为 None。只给管理与排查用，
-    # 前端不消费该字段，新增它不影响既有调用方。
+    # 内容已保存但语义索引未建立时的可读提示；索引正常为 None。前端不消费该字段。
     index_warning: str | None = None
-    # 处理状态：processing（PDF 抽取中）/ completed / failed。前端要靠它区分
-    # 「处理中」与「处理失败」，只看 content 是否为空会把失败永远显示成处理中。
+    # 处理状态：processing（PDF 抽取中）/ completed / failed。
     status: str = "completed"
     created_at: LocalDatetime
     updated_at: LocalDatetime
@@ -115,6 +118,8 @@ class KnowledgeListOut(PageOut[KnowledgeEntryResponse]):
 
 
 class KnowledgeStatsOut(BaseModel):
+    """知识库总览统计。"""
+
     total: int
     indexed: int
     unindexed: int
@@ -122,6 +127,8 @@ class KnowledgeStatsOut(BaseModel):
 
 
 class WechatImportRequest(BaseModel):
+    """公众号链接或粘贴正文的导入请求体。"""
+
     url: str | None = None
     title: str | None = None
     content: str | None = None

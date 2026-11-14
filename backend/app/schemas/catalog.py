@@ -50,18 +50,24 @@ class CatalogBook(BaseModel):
 
 
 class CatalogFacetItem(BaseModel):
+    """一个分面取值及其命中数。"""
+
     code: str
     name: str
     count: int
 
 
 class CatalogFacet(BaseModel):
+    """一组检索分面。"""
+
     id: str
     label: str
     items: list[CatalogFacetItem] = Field(default_factory=list)
 
 
 class CatalogSearchResult(BaseModel):
+    """在线检索的分页结果。"""
+
     items: list[CatalogBook] = Field(default_factory=list)
     total: int = 0
     page: int = 1
@@ -70,6 +76,8 @@ class CatalogSearchResult(BaseModel):
 
 
 class CatalogConfig(BaseModel):
+    """当前数据源与前端可用的检索选项。"""
+
     source: str
     online: bool
     label: str
@@ -82,6 +90,8 @@ class CatalogConfig(BaseModel):
 
 
 class CatalogHighlightItem(BaseModel):
+    """热门榜或书单里的一条条目。"""
+
     source: str
     kind: str
     rank: int
@@ -100,6 +110,8 @@ class CatalogHighlightItem(BaseModel):
 
 
 class CatalogHighlightGroup(BaseModel):
+    """一个热门榜或书单栏目。"""
+
     source: str
     kind: str
     label: str
@@ -110,12 +122,16 @@ class CatalogHighlightGroup(BaseModel):
 
 
 class CatalogHighlightsResponse(BaseModel):
+    """热门榜与书单的快照响应。"""
+
     groups: list[CatalogHighlightGroup] = Field(default_factory=list)
     latest_synced_at: str | None = None
     stale: bool = False
 
 
 class CatalogHighlightSyncResult(BaseModel):
+    """一个栏目抓取同步的结果。"""
+
     source: str
     kind: str
     status: str

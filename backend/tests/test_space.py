@@ -1,6 +1,4 @@
-"""
-空间使用分析在解析器、洞察构建与 API 三层的测试
-"""
+"""空间使用分析在解析器、洞察构建与 API 三层的测试。"""
 
 from __future__ import annotations
 
@@ -13,7 +11,6 @@ from app.services import space_service as svc
 
 
 #: 空间类数据集在磁盘上的位置只从 `app.lib_data` 取
-#: 回归绊线：这里自己 rglob 匹配中文文件名时，目录一改成 ASCII 就全部匹配不到、静默变成 skip
 SPACE_FILES_ON_DISK = (
     "seat_reservations",
     "study_rooms",

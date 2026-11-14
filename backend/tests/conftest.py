@@ -1,7 +1,5 @@
-"""
-测试套件共用的 fixture、替身与离线环境隔离
-"""
-# 回归绊线：环境隔离必须在任何模块 import `app.config` 之前完成，否则 `REFINE_PROVIDER`、`DATABASE_URL`、`CHROMA_PERSIST_DIR` 与 `LATEST_NEWS_SYNC_ENABLED` 会沿用 `backend/.env`，测试将调用真实计费 API、读写生产库与向量库，lifespan 还会抓取三个官网栏目
+"""测试套件共用的 fixture、替身与离线环境隔离。"""
+# 环境隔离必须先于任何 `app.config` 导入完成。
 
 import os
 import shutil
@@ -9,11 +7,7 @@ import shutil
 
 _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# `backend/data/` 已 gitignore、与项目同盘、且确认可写
-# 不能用 `tempfile.mkdtemp()`：本机操作系统临时目录不可用，而 ChromaDB 的 Rust 绑定自己开 SQLite 句柄、无法告知 `temp_store=MEMORY`（应用自身的引擎可以，这也是 `library.db` 不受影响的原因）
-# 临时目录不可用时新建向量库会报 `InternalError: error returned from database: (code: 14) unable to open database file`，同理重定向 `TEMP` / `TMP`
-# 目录按进程唯一化（PID）：一个真实测试运行与 `check_docs.py` 的 `pytest --collect-only` 子进程都会 import 本文件，共用固定目录时后启动者会在导入期把前者正在用的库 `rmtree` 掉（Windows 上删除失败还被 `ignore_errors` 静默吞掉）
-# PID 命名让两者互不干涉，`_cleanup_test_data_dir` 在退出时清掉本进程的那份
+# 测试目录放 backend/data/ 下并按 PID 唯一化；系统临时目录在本机不可用。
 _TEST_DATA_DIR = os.path.join(_BACKEND_DIR, "data", ".pytest", f"p{os.getpid()}")
 
 shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
@@ -23,8 +17,7 @@ os.makedirs(_TEST_DATA_DIR, exist_ok=True)
 os.environ["ONLINE_DATA_MODE"] = "off"
 os.environ.setdefault("LLM_PROVIDER", "ollama")
 os.environ.setdefault("SEARCH_PROVIDER", "none")
-# Fetch 没有 `SEARCH_PROVIDER` 门控，本机 .env 有 `DEEPSEEK_API_KEY` 时误调 `fetch_web_page` 会真实调用付费 API
-# 测试进程一律关闭
+# Fetch 没有 `SEARCH_PROVIDER` 门控，测试进程一律关闭。
 os.environ.setdefault("DEEPSEEK_FETCH_ENABLED", "0")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 # 生产默认关闭 API 文档；测试仍需要 /openapi.json 校验响应模型
@@ -35,12 +28,10 @@ os.environ.setdefault("REFINE_PROVIDER", "ollama")
 os.environ.setdefault("LATEST_NEWS_SYNC_ENABLED", "0")
 os.environ["CATALOG_HIGHLIGHTS_SYNC_ENABLED"] = "0"
 os.environ["OFFICIAL_CONTENT_SYNC_ENABLED"] = "0"
-# 图书工具默认走本地库，开发者的 `backend/.env` 可能为了联调设成 online，测试跟着它走就会请求真实 OPAC，既慢又不稳定
-# 在线分支由用例显式 monkeypatch
+# 强制本地库，在线分支由用例显式 monkeypatch。
 os.environ["BOOK_DATA_SOURCE"] = "db"
 
-# 隔离的数据库与向量库一律强制覆盖，不给外部环境变量留余地
-# 回归绊线：这里原本用 `setdefault`，shell 里导出过 `DATABASE_URL`（`DEPLOY.md` 正是这样教运维的）的机器上整个套件会读写生产库与向量库，重建索引的用例真的往线上集合写向量
+# 隔离的数据库与向量库一律强制覆盖，不给外部环境变量留余地。
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(_TEST_DATA_DIR, "library.db").replace(
     "\\", "/"
 )
@@ -75,9 +66,7 @@ if _BACKEND_DIR not in sys.path:
 
 
 def _run_async(coro):
-    """
-    在独立事件循环里执行一次异步入口，Windows 上改用 SelectorEventLoop 以支持多次 `asyncio.run()`
-    """
+    """在独立事件循环里执行一次异步入口，Windows 上用 SelectorEventLoop。"""
     kwargs = {}
     if sys.platform == "win32":
         kwargs["loop_factory"] = asyncio.SelectorEventLoop
@@ -89,10 +78,8 @@ def _run_async(coro):
 
 @pytest.fixture(scope="session", autouse=True)
 def _seeded_database():
-    """
-    按会话播种一次性测试库，套件依赖 `student1` 账号登录
-    """
-    # 回归绊线：“库没播种也能跑”只是开发者的 `data/library.db` 恰好已播种，套件因此在悄悄写生产库
+    """按会话播种一次性测试库，套件依赖 `student1` 账号登录。"""
+    # 测试库必须显式播种，不依赖开发者本地库的状态。
     from seed_data import seed
 
     _run_async(seed())
@@ -125,8 +112,6 @@ GRAPH_ITEMS = (
 )
 
 #: `(条目序号, 主语, 谓词, 宾语, 主语类型, 宾语类型)`
-#: 两条不变量都靠这份数据成立：1) “厦门大学嘉庚学院”作主语时是 `org`、作宾语时是 `concept`，真实数据就是这个形态；2) 谓词只有规范化写法（`normalize_predicate` 不动它们），且 `top_subjects` 里唯一的 person 主体是“林伯强”
-#: 回归绊线：同一实体给出两种类型时，图谱会裂成两个节点并静默断成两簇
 GRAPH_TRIPLES = (
     (0, "图书馆", "所属机构为", "厦门大学嘉庚学院", "org", "concept"),
     (0, "厦门大学嘉庚学院", "位于", "漳州", "org", "place"),
@@ -232,7 +217,6 @@ SPACE_ROOMS = (
 )
 
 #: `(读者标识, 刷卡时间, 通道, 院系)`，院系一律非空
-#: “院系明细之和小于总量”是 `limit` 截断造成的，不是数据缺失
 SPACE_GATE_ACCESSES = (
     ("R0001", (2024, 12, 2, 8, 15), "1号通道", "计算机系"),
     ("R0002", (2024, 12, 2, 8, 40), "1号通道", "计算机系"),

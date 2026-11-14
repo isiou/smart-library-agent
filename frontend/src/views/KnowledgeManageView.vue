@@ -395,15 +395,25 @@ async function handleBatchReindex() {
   batchReindexing.value = false
 }
 
-const pdfPollInterval = ref(null)
+// 每个 `entry_id` 一份独立 timer：连传多个 PDF 时各跟各的状态，互不干扰。
+const pdfPollTimers = new Map()
+
+/** 停掉单个条目的状态轮询；只清自己的 timer，不动其他条目的。 */
+function stopPdfPoll(entryId) {
+  const timer = pdfPollTimers.get(entryId)
+  if (timer !== undefined) {
+    clearInterval(timer)
+    pdfPollTimers.delete(entryId)
+  }
+}
 
 onMounted(loadEntries)
 
 onUnmounted(() => {
-  if (pdfPollInterval.value) {
-    clearInterval(pdfPollInterval.value)
-    pdfPollInterval.value = null
+  for (const timer of pdfPollTimers.values()) {
+    clearInterval(timer)
   }
+  pdfPollTimers.clear()
 })
 
 function openPdfUpload() {
@@ -423,26 +433,30 @@ async function handlePdfUpload(file, category, refine, refineProvider) {
     notify('PDF 已提交，正在后台整理，完成后条目会出现在列表中')
     // 按 `entry_id` 轮询后端的处理状态，而不是拉整张列表、靠「有没有正文为空的
     // PDF」去猜：猜错时要么一直转圈，要么提前停下，而用户看到的是同一条条目。
+    // 同一条目已在跟进就不重复开；不同条目各开各的 timer，不再由第二次上传
+    // 杀掉第一次的跟进。
     const entryId = upload?.entry_id
-    if (pdfPollInterval.value) clearInterval(pdfPollInterval.value)
-    if (entryId) {
+    if (entryId && !pdfPollTimers.has(entryId)) {
       let pollCount = 0
-      pdfPollInterval.value = setInterval(async () => {
+      const timer = setInterval(async () => {
         pollCount++
         try {
           const state = await knowledgeApi.getPdfStatus(entryId)
           if (state.status !== 'processing' || pollCount > 40) {
-            clearInterval(pdfPollInterval.value)
-            pdfPollInterval.value = null
+            stopPdfPoll(entryId)
+            if (pollCount > 40) {
+              notify('PDF 整理时间较长，已停止跟进，可稍后刷新列表确认结果')
+            }
             await loadEntries()
           }
         } catch {
           if (pollCount > 40) {
-            clearInterval(pdfPollInterval.value)
-            pdfPollInterval.value = null
+            stopPdfPoll(entryId)
+            notify('PDF 整理时间较长，已停止跟进，可稍后刷新列表确认结果')
           }
         }
       }, 3000)
+      pdfPollTimers.set(entryId, timer)
     }
   } catch (e) {
     // 上传超时可能已经在服务端落盘并建好条目，笼统的「请稍后重试」会诱导重复导入；
@@ -883,13 +897,8 @@ function entryFailed(entry) {
 .state-card {
   display: grid;
   place-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 220px;
-  padding: var(--space-6);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
 }
 
 .state-card strong {
@@ -932,7 +941,7 @@ function entryFailed(entry) {
 .detail-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   color: var(--color-primary-text);
   font-size: var(--text-xs);
   text-decoration: none;

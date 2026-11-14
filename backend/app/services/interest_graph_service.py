@@ -1,16 +1,4 @@
-"""兴趣图谱与学习社群匹配（Tier 1.2）。
-
-输入是库里已有的三样东西：`UserPreferenceTag(tag, weight, source)`、每位读者的
-借阅历史（可推出主题类目）与历史推荐关键词。本服务用现有的 `bge-m3` 嵌入把它们
-变成每人的兴趣向量 —— 不新增模型、不新增向量库、不新增依赖。
-
-数据访问是 async；`bge-m3` 嵌入本身是同步 API，必须经 `run_rag` 的专用线程池执行。
-`build_graph` 是 O(读者数²) 的纯 Python 余弦计算，调用方必须同样下放到线程，
-不能压在事件循环上。
-
-相似度是 1024 维向量上的普通余弦。语料只有几十位读者，手写循环比为这点计算引入
-numpy/scipy 更划算。
-"""
+"""兴趣图谱与学习社群匹配。"""
 
 from __future__ import annotations
 
@@ -45,17 +33,13 @@ MIN_AFFINITY = 0.35
 MAX_COMMUNITIES = 8
 # 图谱只给出现频次最高的主题建节点；其余长尾词不画，避免读者被拉成一圈散点。
 MAX_THEME_NODES = 24
-# 每位读者最多保留这么多个相近读者。63 位读者两两组合有 1953 对，
-# 阈值 0.6 几乎筛不掉人 —— 不设上限就是一张完全图，任何力导向布局都会糊成一团。
+# 每位读者最多保留的相近读者数，防止同好边退化成完全图。
 PEER_TOP_K = 3
 # 同好边的最低余弦相似度。
 MIN_PEER_SIMILARITY = 0.6
 # 构建画像文本时每位读者取用的兴趣词上限。
 MAX_TERMS_PER_USER = 12
-# 兴趣画像与社群是派生数据，构建一次要嵌入全部读者（实测约 0.8 秒）。
-# 页面每次打开都会请求两次，没有快照缓存时等于把同一份嵌入算两遍。
-# 5 分钟内复用同一份快照；过期后先返回旧快照并在后台刷新，避免每 5 分钟
-# 让第一个打开页面的读者承担一次完整重算。
+# 快照 TTL：过期后先返回旧快照并后台刷新，避免请求承担完整重算。
 SNAPSHOT_TTL_SECONDS = 300
 # 后台刷新失败后的冷却时间，避免 Ollama 挂住时每个请求都再排一次刷新。
 SNAPSHOT_RETRY_SECONDS = 30.0
@@ -70,6 +54,8 @@ _refresh_task: asyncio.Task | None = None
 
 @dataclass
 class InterestProfile:
+    """一位读者的兴趣画像与嵌入向量。"""
+
     user_id: int
     username: str
     full_name: str | None
@@ -85,6 +71,7 @@ class InterestProfile:
 
     @property
     def display_name(self) -> str:
+        """显示名，优先真实姓名。"""
         return self.full_name or self.username
 
     @property
@@ -97,11 +84,7 @@ class InterestProfile:
         return seen[:MAX_TERMS_PER_USER]
 
     def profile_text(self) -> str:
-        """真正送去嵌入的文本。
-
-        带标签（'偏好:' / '借阅类目:'）而不是一串裸词，让嵌入把意图（喜欢什么）与行为
-        （读了什么）分开。带上院系/专业是因为在高校图书馆里学科兴趣与两者高度相关。
-        """
+        """拼出送去嵌入的画像文本，意图与行为带标签区分。"""
         parts: list[str] = []
         if self.department:
             parts.append(f"院系:{self.department}")
@@ -116,6 +99,7 @@ class InterestProfile:
         return "；".join(parts)
 
     def to_dict(self, *, include_vector: bool = False) -> dict:
+        """转成可序列化字典。"""
         data = {
             "user_id": self.user_id,
             "username": self.username,
@@ -135,6 +119,8 @@ class InterestProfile:
 
 @dataclass
 class Community:
+    """一个以主题锚定的兴趣社群。"""
+
     name: str
     theme: str
     keywords: list[str]
@@ -148,6 +134,7 @@ class Community:
         viewer_id: int | None = None,
         include_affiliation: bool = True,
     ) -> dict:
+        """按可见性过滤成员后输出社群字典。"""
         members = []
         for uid, aff in self.members:
             if visible_ids is not None and uid not in visible_ids:
@@ -205,12 +192,7 @@ def _centroid(vectors: list[list[float]]) -> list[float] | None:
 
 
 async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[InterestProfile]:
-    """按标签、借阅历史与历史检索为每位读者构建兴趣画像。
-
-    四个来源的读取都只取用到的列，借阅类目计数下推到 SQL —— 开放数据导入后
-    `borrowing_records` 是数万行，逐行读进 Python 会让每一次社群查询都重演一遍
-    全表搬运。
-    """
+    """按标签、借阅历史与历史检索为每位读者构建兴趣画像。"""
     user_rows = (
         await session.execute(
             select(
@@ -300,8 +282,7 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
     if embed:
         texts = [p.profile_text() for p in profiles]
         try:
-            # bge-m3 嵌入是同步的，一批可能耗时数秒，绝不能跑在事件循环上
-            # （与访问 ChromaDB 同一条规则）。
+            # bge-m3 嵌入是同步的，必须经 run_rag 下放，不能跑在事件循环上。
             embedder = EmbeddingService.get_instance()
 
             def _embed() -> list[list[float]]:
@@ -328,6 +309,7 @@ def term_overlap(a: InterestProfile, b: InterestProfile) -> float:
 
 
 def similarity(a: InterestProfile, b: InterestProfile) -> float:
+    """优先用向量余弦，无向量时退回兴趣词重合度。"""
     if a.vector and b.vector:
         return cosine(a.vector, b.vector)
     return term_overlap(a, b)
@@ -340,11 +322,13 @@ def match_peers(
     limit: int = 5,
     include_private: bool = False,
 ) -> list[dict]:
-    """学习伙伴撮合：返回与 `me` 最相似的读者，并给出理由。
+    """学习伙伴撮合：返回与 `me` 最相似的读者，空画像不参与。
 
-    没有兴趣证据的读者不参与撮合：空画像的嵌入向量来自空文本，和其它读者的
-    余弦相似度仍可能很高，直接用会给出「无共同标签却 74% 相似」的假推荐。
-    `private` 用户默认不参与他人撮合；管理员可用 `include_private=True` 审查全量。
+    Args:
+        me: 当前读者画像。
+        others: 候选读者画像列表。
+        limit: 最多返回的相近读者数。
+        include_private: 管理员审查全量时包含 private 读者。
     """
     if not me.terms:
         return []
@@ -384,12 +368,7 @@ def build_communities(
     min_affinity: float = MIN_AFFINITY,
     max_communities: int = MAX_COMMUNITIES,
 ) -> list[Community]:
-    """把读者聚成兴趣社群。
-
-    刻意做成可解释的聚类而不是黑箱：每个社群锚定在一个具体、叫得出名字的主题上
-    （被至少 `min_size` 位读者共同拥有的标签或借阅类目），成员资格由与该主题质心的
-    余弦相似度决定。社群要能对外说明依据，k-means 那种任意 k 的簇心做不到这一点。
-    """
+    """把读者聚成可解释的兴趣社群：锚定共同主题，按与质心的余弦相似度接纳成员。"""
     counts: Counter = Counter()
     for profile in profiles:
         for term in profile.terms:
@@ -438,13 +417,7 @@ def build_communities(
 
 
 def build_graph(profiles: list[InterestProfile], communities: list[Community]) -> dict:
-    """前端兴趣分析所需的邻接数据。
-
-    节点是读者与高频兴趣主题；边是「读者 → 有兴趣」与「读者 ↔ 读者」（相似度高于
-    下限，且每人最多保留 `PEER_TOP_K` 条）。同好边必须限流：读者只有几十人时，
-    阈值 0.6 往往留下接近完全图的边集，力导向布局必然糊成一团。主题只给
-    `MAX_THEME_NODES` 个建节点，兴趣边也只许指向这些节点，避免出现指向不存在节点的悬空边。
-    """
+    """构建前端兴趣分析的邻接数据：读者与主题节点、兴趣边与限流的同好边。"""
     member_of = {uid: community.theme for community in communities for uid, _ in community.members}
     theme_counts: Counter = Counter()
     for profile in profiles:
@@ -489,8 +462,7 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
             seen_interest.add((source, target))
             edges.append({"source": source, "target": target, "kind": "interest"})
 
-    # 先算全部达标分数，再按分数从高到低做全局贪心：只有两端都还没满 K 条时才连边。
-    # 不能只让每人主动挑 K 个 —— 合并后同一个人可能被别人选中很多次，度数照样失控。
+    # 按分数全局贪心连边，两端都未满 PEER_TOP_K 才保留，防止度数失控。
     scores: dict[tuple[int, int], float] = {}
     for i, a in enumerate(profiles):
         if not a.terms:
@@ -599,13 +571,7 @@ def _schedule_snapshot_refresh() -> None:
 async def load_snapshot(
     session: AsyncSession, *, force: bool = False
 ) -> tuple[list[InterestProfile], list[Community]]:
-    """带 TTL 的画像与社群快照。
-
-    缓存已过期时先返回旧快照并触发后台刷新；没有缓存或显式 force 时才在
-    当前请求里同步构建。无锁：冷缓存下两个并发请求最多各算一次，结果一致；
-    加锁会让原语绑定到首个使用它的事件循环，而测试与脚本会在不同 loop 里
-    调用，反而引入 RuntimeError。
-    """
+    """带 TTL 的画像与社群快照，过期先返回旧值并后台刷新，force 时同步重建。"""
     global _snapshot_cache, _snapshot_generation
 
     now = time.monotonic()

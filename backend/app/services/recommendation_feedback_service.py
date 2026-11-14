@@ -16,9 +16,7 @@ logger = logging.getLogger(__name__)
 RECENT_RECORDS_LIMIT = 20
 
 
-# 短于这个长度的书名本身不足以指认一本书：单字反馈（如「书」）会命中
-# 「如何阅读一本书」这类长题名，而调用方取最近 20 条记录里的第一个命中，
-# 于是更新错误的推荐记录。
+# 短于两字的书名不足以指认一本书，避免单字反馈命中不相干的长题名。
 _MIN_TITLE_LEN = 2
 
 # 不携带身份信息的装饰：书名号与分隔符。
@@ -30,14 +28,11 @@ def _normalize_title(title: str) -> str:
 
 
 def title_matches_feedback(book_title: str, stored_title: str) -> bool:
-    """用户反馈的书名是否命中推荐列表里的某个题名。
+    """判断反馈书名是否命中推荐题名：剥装饰后按前缀匹配，较短一侧至少两字。
 
-    单纯的包含判断两个方向都太松，所以：
-
-      - 先剥掉装饰，反馈「活着」才能命中库里的「《活着》」；
-      - 部分匹配必须是前缀，因为题名习惯从前面缩写（「三体」对应
-        「三体Ⅱ·黑暗森林」），裸子串匹配会让单字反馈命中不相干的长题名；
-      - 较短的一侧至少要有两个字。
+    Args:
+        book_title: 用户反馈的书名。
+        stored_title: 推荐记录里存储的题名。
     """
     bt = _normalize_title(book_title)
     st = _normalize_title(stored_title)
@@ -70,9 +65,12 @@ async def apply_recommendation_feedback(
     book_title: str,
     interested: bool,
 ) -> bool:
-    """在最近 N 条记录里给命中且最新的那条推荐置上 accepted。
+    """在最近 N 条推荐记录里给命中且最新的一条置上 accepted，更新到行时返回 True。
 
-    更新到行时返回 True。
+    Args:
+        user_id: 用户 ID
+        book_title: 书名
+        interested: 读者是否感兴趣
     """
     bt = (book_title or "").strip()
     if not bt:
@@ -108,11 +106,12 @@ async def record_recommendation_feedback(
     book_title: str,
     interested: bool,
 ) -> bool:
-    """记录反馈，并返回它是否命中了已有推荐。
+    """记录反馈并返回是否命中已有推荐，未命中时落一条轻量兜底记录。
 
-    前端反馈可能来自解析出的推荐文本或更早的消息，因此未必存在对应的
-    RecommendationRecord。这种情况下把用户明确的信号存进一条轻量兜底记录，而不是把
-    这次点击当成错误。
+    Args:
+        user_id: 用户 ID
+        book_title: 书名
+        interested: 读者是否感兴趣
     """
     matched = await apply_recommendation_feedback(
         session,

@@ -186,12 +186,6 @@ export function useSpecialItems({
     scrollToItems()
   }
 
-  async function goToPage(delta) {
-    page.value = Math.max(1, page.value + delta)
-    await loadItems()
-    scrollToItems()
-  }
-
   /** 869 页靠点「下一页」是走不完的 —— 必须能直接跳到某一页。 */
   async function jumpToPage(value) {
     const target = Number(value)
@@ -550,15 +544,12 @@ export function useSpecialItems({
     selectedIds,
     batchBusy,
     detailItemId,
-    selectedItems,
-    selectedActiveCount,
-    selectedArchivedCount,
-    pageAllSelected,
-    someSelected,
-    detailIndex,
     detailPrev,
     detailNext,
-    totalPages,
+    pageAllSelected,
+    someSelected,
+    selectedActiveCount,
+    selectedArchivedCount,
     colorOf,
     keywordsOf,
     paperCountOf,
@@ -569,10 +560,8 @@ export function useSpecialItems({
     loadItems,
     applyFilters,
     resetFilters,
-    goToPage,
     jumpToPage,
     changeSize,
-    scrollToItems,
     startCreateResource,
     startEditResource,
     closeResourceDialog,
@@ -580,19 +569,14 @@ export function useSpecialItems({
     toggleSelect,
     toggleSelectAll,
     clearSelection,
-    runBatch,
-    doBatchStatus,
-    doBatchDelete,
     confirmBatchArchive,
     confirmBatchRestore,
     confirmBatchDelete,
     extractResource,
     removeResource,
-    doRemoveResource,
     viewResource,
     archiveResource,
     restoreResource,
-    doSetItemStatus,
     runSemantic,
     clearSemantic,
     openDetail,

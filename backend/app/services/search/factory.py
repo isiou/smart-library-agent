@@ -23,11 +23,7 @@ _PROVIDERS: dict[str, type[SearchProvider]] = {
 
 
 def get_search_provider() -> SearchProvider | None:
-    """返回当前配置的 Provider；未启用或未配置凭据时返回 None。
-
-    返回 None（而不是抛异常）使工具能给出可操作的配置提示，
-    而不是让整轮对话失败。
-    """
+    """返回当前配置的 Provider，未启用或未配置凭据时返回 None。"""
     if SEARCH_PROVIDER in ("none", "off", "disabled", ""):
         return None
 

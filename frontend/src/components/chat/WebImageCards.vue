@@ -115,7 +115,7 @@ function sourceHref(item) {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   margin: 0;
 }
 
@@ -145,7 +145,10 @@ function sourceHref(item) {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
-  color: var(--color-text-faint);
+  /* 图标带 role="img" 与 aria-label，是「加载失败」这一事实的可视载体，
+     不能用 --color-text-faint（该令牌只承载禁用态与非信息性装饰，
+     在浅底上只有 2.4:1）。 */
+  color: var(--color-text-muted);
 }
 
 .web-image-item figcaption {
@@ -190,6 +193,11 @@ function sourceHref(item) {
 
 .web-image-large-meta a {
   color: var(--color-primary-text);
+}
+
+/* 外链悬停下划线：全局 a:hover 统一用文字色后，这条链接需要自己的可点反馈。 */
+.web-image-large-meta a:hover {
+  text-decoration: underline;
 }
 
 @media (max-width: 560px) {

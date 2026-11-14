@@ -31,13 +31,13 @@ export async function deleteSession(sessionId) {
   return data
 }
 
-/** 重命名或置顶单条会话。 */
+// 重命名或置顶单条会话。
 export async function updateSession(sessionId, body) {
   const { data } = await client.patch(`/chat/sessions/${sessionId}`, body)
   return data
 }
 
-/** 批量置顶 / 取消置顶。 */
+// 批量置顶 / 取消置顶。
 export async function pinSessions(sessionIds, pinned) {
   const { data } = await client.post('/chat/sessions/batch-pin', {
     session_ids: sessionIds,
@@ -46,7 +46,7 @@ export async function pinSessions(sessionIds, pinned) {
   return data
 }
 
-/** 批量删除会话。 */
+// 批量删除会话。
 export async function deleteSessions(sessionIds) {
   const { data } = await client.post('/chat/sessions/batch-delete', {
     session_ids: sessionIds,
@@ -59,13 +59,13 @@ export async function getMessages(sessionId) {
   return data
 }
 
-/**
- * 上传附件并取回抽取好的纯文本。
- *
- * 抽取在服务端做（PDF / DOCX / 纯文本），前端只拿到 `{id, name, chars, preview}`。
- * 用 `FormData` 让浏览器自己带 boundary —— 手写 `Content-Type: multipart/form-data`
- * 会漏掉 boundary，服务端直接解析失败。
- */
+// 上传附件并取回抽取好的纯文本。
+//
+// 抽取在服务端做（PDF / DOCX / 纯文本），前端只拿到元数据与预览：
+// `{id, name, mime, size, kind, chars, preview, downloadable}`
+// （与后端 `AttachmentResponse` 对齐；`downloadable` 表示可凭 id 取回原件）。
+// 用 `FormData` 让浏览器自己带 boundary —— 手写 `Content-Type: multipart/form-data`
+// 会漏掉 boundary，服务端直接解析失败。
 export async function uploadAttachment(file, sessionId) {
   const form = new FormData()
   form.append('file', file)

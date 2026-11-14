@@ -1,15 +1,4 @@
-"""阅读推广智能体（Tier 1.1）。
-
-对应赛题方向「（三）1 阅读推广智能体：自动生成书评、策划阅读活动」与
-「（四）2 AIGC 阅读推广内容创作（书评、荐书视频、播客等）」。
-
-生成能力本身很便宜——`document_service.generate_text` 已经能调用 DeepSeek/Ollama。
-这一层负责的是把馆藏事实喂给生成过程：先取书目元数据与借阅热度，再让模型基于
-真实馆藏写作，而不是凭空编书。
-
-底层 LLM 调用是同步阻塞的，本模块用 `app.utils.executors.run_llm` 下放到 LLM
-专用线程池，所以 `run_generate` 对外是协程。
-"""
+"""阅读推广智能体：基于真实馆藏事实生成推广内容。"""
 
 from __future__ import annotations
 
@@ -24,7 +13,7 @@ from app.prompts.promotion_prompt import PROMPTS, SYSTEM
 from app.services import book_search_service
 from app.services.document_service import generate_text
 from app.utils.executors import run_llm
-from app.utils.sql import escape_like
+from app.utils.sql import like_pattern
 
 
 logger = logging.getLogger(__name__)
@@ -42,6 +31,8 @@ _FTS_MIN_CHARS = 3
 
 @dataclass
 class PromotionResult:
+    """一次阅读推广生成的产物。"""
+
     kind: str
     title: str
     content: str
@@ -49,6 +40,7 @@ class PromotionResult:
     provider: str
 
     def to_dict(self) -> dict:
+        """转成可序列化字典。"""
         return {
             "kind": self.kind,
             "title": self.title,
@@ -59,25 +51,17 @@ class PromotionResult:
 
 
 async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, int]:
-    """取该题名的真实馆藏事实，外加它的借阅次数。
-
-    题名 ≥3 字时优先走 `book_search_service.search_page()` 的 FTS 路径：45 万行
-    上的 `ILIKE '%题名%'` 是全表扫描（实测上百毫秒），FTS 只要几毫秒。FTS 命中里
-    只接受题名确实包含检索词的条目 —— search_page 跨 5 个字段匹配，作者命中的
-    书会把别人的书目事实当成这个「书名」喂给写作模型；没有题名命中（或题名
-    不足 3 字、FTS 未就绪）时保留原 ILIKE 兜底，行为与之前一致（同样 LIMIT 1）。
-    """
+    """取该题名的真实馆藏事实与借阅次数。"""
     stripped = (book_title or "").strip()
     book = None
     if len(stripped) >= _FTS_MIN_CHARS:
-        # 取前几个 FTS 候选里题名包含检索词的第一个；窗口取小值即可，
-        # 前几个都没有题名命中时 ILIKE 兜底也找不到。
+        # 只取题名包含检索词的候选，窗口取小值即可。
         matches, _total = await book_search_service.search_page(session, stripped, limit=5)
         lowered = stripped.lower()
         book = next((item for item in matches if lowered in (item.title or "").lower()), None)
     if book is None:
         result = await session.execute(
-            select(Book).where(Book.title.ilike(f"%{escape_like(stripped)}%", escape="\\")).limit(1)
+            select(Book).where(Book.title.ilike(like_pattern(stripped), escape="\\")).limit(1)
         )
         book = result.scalar_one_or_none()
     if book is None:
@@ -105,6 +89,7 @@ async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, i
 
 
 def _render_book_block(book: dict, borrows: int) -> str:
+    """把馆藏事实渲染成提示词里的书目块。"""
     if not book.get("found"):
         return (
             f"书名：{book['title']}\n"
@@ -134,7 +119,18 @@ async def run_generate(
     provider: str = "",
     extra: str = "",
 ) -> PromotionResult:
-    """基于真实馆藏数据生成一份推广产物。"""
+    """基于真实馆藏数据生成一份推广产物。
+
+    Args:
+        session: 数据库会话，等待 LLM 前会先结束读事务。
+        book_title: 目标书名。
+        kind: 产出类型，取 `KINDS` 之一。
+        provider: LLM provider，留空用默认配置。
+        extra: 补充写作要求。
+
+    Raises:
+        ValueError: kind 不在支持范围内。
+    """
     kind = (kind or KIND_REVIEW).strip().lower()
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
@@ -172,6 +168,7 @@ async def save_promotion(
     *,
     user_id: int | None = None,
 ) -> ReadingPromotion:
+    """把生成产物落库并返回刷新后的行。"""
     row = ReadingPromotion(
         kind=result.kind,
         book_title=result.book_title,

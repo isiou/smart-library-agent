@@ -57,10 +57,12 @@ _VALID_KINDS = (
 
 
 def _normalize_kind(kind: str) -> str:
+    """把榜单别名归一为内部 kind，未知取值返回空串。"""
     return _KIND_ALIASES.get((kind or "").strip().lower(), "")
 
 
 def _display_title(title: str) -> str:
+    """给书名补上《》，空题名给兜底文字。"""
     text = (title or "").strip()
     if not text:
         return "（无题名）"
@@ -68,12 +70,14 @@ def _display_title(title: str) -> str:
 
 
 def _format_time(value: str | None) -> str:
+    """把快照时间格式化为分钟精度的展示文本。"""
     if not value:
         return "未知"
     return value.replace("T", " ")[:16]
 
 
 def _format_item(index: int, item, *, with_group: bool = False, group_label: str = "") -> str:
+    """按条目类型（图书/文章/检索词）格式化一行展示文本。"""
     prefix = f"{index}. "
     if with_group and group_label:
         prefix = f"{index}. [{group_label}] "
@@ -94,13 +98,13 @@ async def get_book_highlights(kind: str = "borrow", limit: int = 5) -> str:
     """
     工具作用：查询图书馆热门榜单、馆员推荐与专题书单。
     使用条件：读者询问最近热门、借阅榜、收藏榜、评分榜、热门检索词，或馆员推荐与专题书单时调用。按读者专业或借阅历史做个性化推荐时改用 `recommend_books`；查具体馆藏位置时改用 `get_book_location`。
-    参数与可选：`kind` 可取 `borrow`、`score`、`favorite`、`view`、`search`、`curated` 或 `new_books`，也可以传具体书单名，默认 `borrow`；`limit` 为返回条数，范围 1–10，默认 5。新书到馆使用 `new_books`。
+    参数与可选：`kind` 可取 `borrow`、`score`、`favorite`、`view`、`search`、`curated`、`new_books`，或具体书单名（`borrow_ranking`、`meet_book`、`topic_list`、`award`、`seasonal`、`scan_read`），默认 `borrow`；`limit` 为返回条数，范围 1–10，默认 5。新书到馆使用 `new_books`。
     返回值：返回榜单或书单中的题名、作者、索书号、指标与书目记录号；文章类条目给出发布日期。
-    失败与边界：读取最近一次同步快照，可能滞后于 OPAC；热门不等于个性化推荐，不承诺本地可借状态。参数无效时说明可选值，不返回空内容。
+    失败与边界：读取最近一次同步快照，可能滞后于 OPAC；热门不等于个性化推荐，不承诺本地可借状态。参数无效时说明可取值，不返回空内容。
     """
     normalized = _normalize_kind(kind)
     if not normalized:
-        return f"参数错误：`kind` 可选 {_VALID_KINDS}。"
+        return f"参数错误：`kind` 可取 {_VALID_KINDS}。"
     limit = clamp_int(limit, default=5, minimum=1, maximum=10)
 
     async with async_session() as session:
@@ -136,6 +140,3 @@ async def get_book_highlights(kind: str = "borrow", limit: int = 5) -> str:
     lines = [f"{spec.label}（{spec.description}，快照 {_format_time(synced_at)}）："]
     lines.extend(_format_item(index, item) for index, item in enumerate(items, 1))
     return "\n".join(lines)
-
-
-get_book_highlights_tool = get_book_highlights

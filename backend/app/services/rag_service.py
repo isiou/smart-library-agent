@@ -1,11 +1,4 @@
-"""基于 ChromaDB 的检索增强（RAG）。
-
-嵌入由 Ollama 的 `bge-m3` 提供，重排由本地 CrossEncoder 提供。ChromaDB 客户端是
-同步的：多集合检索入口 `retrieve_multi` 是 async，内部把嵌入与 Chroma 查询经
-`app.utils.executors.run_rag` 下放专用线程池、把重排经 `run_rerank` 下放独立的
-单线程重排池；其余同步入口（`query_collection`、索引写入）的调用方必须经
-`run_rag` 调用，否则会占住默认执行器并拖慢登录与上传。
-"""
+"""基于 ChromaDB 的检索增强（RAG）。"""
 
 from __future__ import annotations
 
@@ -32,10 +25,7 @@ logger = logging.getLogger(__name__)
 KNOWLEDGE_COLLECTION = "knowledge_entries"
 REGULATIONS_COLLECTION = "regulations"
 
-# Chroma 的 PersistentClient 是按单进程设计的；同一进程内多个入口（索引任务、
-# 单条重建、特藏编辑、删除）仍可能同时写同一个 collection，触发 metadata segment
-# 损坏。写操作共用一把进程级可重入锁；嵌入/LLM 调用留在锁外，不能把网络延迟
-# 变成全局写串行。
+# Chroma 写操作共用进程级可重入锁，嵌入等网络调用留在锁外。
 _WRITE_LOCK = threading.RLock()
 
 
@@ -50,6 +40,8 @@ def _safe_int(value: object) -> int | None:
 
 
 class RAGService:
+    """向量库访问的统一入口：检索、索引写入与删除。"""
+
     @staticmethod
     def _embed_query(query: str) -> list[float]:
         """查询嵌入；一次瞬时失败（常见是 Ollama 502）重试一次。"""
@@ -80,12 +72,7 @@ class RAGService:
 
     @staticmethod
     def l2_distance_to_cosine(distance: float | None) -> float | None:
-        """把 Chroma 的平方欧氏距离换算成余弦相似度。
-
-        集合是用 `get_or_create_collection(name)` 建的，没有指定 `hnsw:space`，
-        所以距离是默认的 L2（平方欧氏）。bge-m3 的输出已经是单位向量（实测模长
-        1.0000），于是 d = 2 - 2·cos，即 cos = 1 - d/2。
-        """
+        """把 Chroma 默认的平方欧氏距离换算成余弦相似度（单位向量下 cos = 1 - d/2）。"""
         if distance is None:
             return None
         return round(1.0 - float(distance) / 2.0, 3)
@@ -98,10 +85,16 @@ class RAGService:
         *,
         where: dict | None = None,
     ) -> list[tuple[str, dict, float | None]]:
-        """单集合语义检索，返回 (正文, 元数据, 余弦相似度)。
+        """单集合语义检索，调用方必须经 `run_rag` 下放线程池。
 
-        向量库访问统一走 `RAGService`：Chroma 是同步 API，调用方必须经
-        `run_rag`（写入路径除外），否则阻塞事件循环。
+        Args:
+            collection_name: 集合名。
+            query: 检索查询。
+            top_k: 最多返回条数。
+            where: Chroma 元数据过滤条件。
+
+        Returns:
+            (正文, 元数据, 余弦相似度) 元组列表。
         """
         if not (query or "").strip():
             return []
@@ -136,19 +129,24 @@ class RAGService:
         query: str,
         collection_names: list[str],
         top_k: int | None = None,
+        rerank_top_k: int | None = None,
     ) -> dict:
         """用一次嵌入检索多个 collection，再统一重排。
 
-        多集合检索必须共用一次嵌入、联合重排：逐集合各嵌一次会让每个政策类提问
-        付两遍嵌入 + 两遍重排的代价，`scope="all"` 就是为此存在的。
+        Args:
+            query: 检索查询。
+            collection_names: 参与检索的集合名列表。
+            top_k: 每集合的候选召回数，默认 `RAG_TOP_K`。
+            rerank_top_k: 重排后的返回条数，默认 `RAG_RERANK_TOP_K`。
 
-        参数与返回结构保持不变；只是内部改为分池执行：嵌入与 Chroma 查询经
-        `run_rag`，重排经 `run_rerank`（独立单线程池）。重排是纯 CPU 密集
-        （本地 CrossEncoder，8 候选约 1.4s），与多为等待 Ollama 网络的 Chroma
-        查询共用 RAG 池时，并发对话会互相排队 —— 拆开后互不挤占。
+        Returns:
+            含 `context` 与 `sources` 的字典；全部集合失败时另带
+            `error="vector_search_failed"`，与空命中区分。
         """
         if top_k is None:
             top_k = RAG_TOP_K
+        if rerank_top_k is None:
+            rerank_top_k = RAG_RERANK_TOP_K
 
         # 先算嵌入，再复用给每个 collection。
         query_embedding = await run_rag(RAGService._embed_query, query)
@@ -166,16 +164,14 @@ class RAGService:
                 [(doc, {**meta, "_collection": name}) for doc, meta in zip(docs, metas, strict=False)]
             )
 
-        # 全部集合失败与「检索成功但没有命中」必须区分：前者是服务不可用，
-        # 不能让工具把它答成「馆内没有相关规定」。
+        # 全部集合失败是服务不可用，必须与空命中区分，不能答成「馆内没有相关规定」。
         if collection_names and len(failed) == len(collection_names):
             return {"context": "", "sources": [], "error": "vector_search_failed"}
 
         if not per_collection:
             return {"context": "", "sources": []}
 
-        # 截断之前先轮转交错，避免截断总是饿死某一个 collection
-        # （否则规章制度会独自占满所有名额）。
+        # 截断前先轮转交错，避免某一个 collection 独占全部名额。
         candidates: list[tuple[str, dict]] = []
         for i in range(max(len(group) for group in per_collection)):
             for group in per_collection:
@@ -188,16 +184,12 @@ class RAGService:
         documents = [doc for doc, _ in candidates]
         metadatas = [meta for _, meta in candidates]
 
-        # 交叉编码器在 CPU 上约 180ms/候选（8 条约 1.4s），因此候选数由
-        # RAG_RERANK_MAX_CANDIDATES 限住，也可以整个关掉。重排经 run_rerank
-        # 落在独立的单线程重排池上，RAG 池线程在它计算期间保持空闲给 Chroma 查询。
+        # 候选数由 RAG_RERANK_MAX_CANDIDATES 限住；重排经 run_rerank 走独立单线程池。
         if RAG_RERANK_ENABLED:
-            reranked = await run_rerank(
-                RerankerService.rerank_with_indices, query, documents, RAG_RERANK_TOP_K
-            )
+            reranked = await run_rerank(RerankerService.rerank_with_indices, query, documents, rerank_top_k)
         else:
             # 降级只是列表切片，留在事件循环上做，不值得再付一次线程切换。
-            reranked = degrade_by_original_order(documents, RAG_RERANK_TOP_K)
+            reranked = degrade_by_original_order(documents, rerank_top_k)
 
         context_parts: list[str] = []
         sources: list[dict] = []
@@ -210,8 +202,7 @@ class RAGService:
                     "score": round(float(score), 3),
                     "entry_id": _safe_int(meta.get("entry_id")),
                     "collection": meta.get("_collection", ""),
-                    # `title` 让界面能给出可读的引用标签；更早写入、还没带这个字段的
-                    # 向量自然为空串。
+                    # `title` 供界面展示可读引用标签，旧向量没有该字段时为空串。
                     "title": (meta.get("title") or "").strip(),
                     "source": meta.get("source", ""),
                     "category": meta.get("category", ""),
@@ -236,23 +227,27 @@ class RAGService:
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
     ) -> int:
-        """替换某个条目的向量，先算嵌入再删旧向量。
+        """替换某个条目的向量：先算嵌入再删旧向量，是单条重新索引的唯一入口。
 
-        这是单条（重新）索引的唯一安全路径。反过来（先删后嵌）是一个静默数据丢失
-        缺陷：删除成功而嵌入失败时（Ollama 挂掉、超时、输入超限），条目已从检索中
-        消失，而数据库里仍然写着 `is_vectorized = True`、API 仍然返回 200。
+        Args:
+            entry_id: 条目 id。
+            content: 条目正文。
+            title: 标题，会拼进向量正文。
+            category: 分类标签。
+            source: 来源标签。
+            collection_name: 目标集合名。
+            chunked: 为 True 时分块写入多个向量。
+            chunk_size: 分块大小，None 用默认。
+            chunk_overlap: 分块重叠，None 用默认。
 
-        失败的就是嵌入这一步，所以它必须最先跑：一旦抛错，原有向量分毫未动，调用方
-        能报出真实错误且索引依然干净。
-
-        返回写入的向量数（内容为空时返回 0）。
+        Returns:
+            写入的向量数，内容为空时返回 0。
         """
         content = (content or "").strip()
         src = (source or "").strip() or "unknown"
         collection = get_or_create_collection(collection_name)
 
-        # 内容为空也是一次真实的替换：留着旧向量会让已删除/已清空的文本在行被编辑后
-        # 依然可被检索到。
+        # 内容为空也要删旧向量，避免已清空的文本仍可被检索。
         if not content:
             RAGService.delete_entry_vectors(entry_id, collection_name)
             return 0
@@ -296,8 +291,7 @@ class RAGService:
         # 先跑会失败的那一步：它抛错时什么都还没被破坏
         embeddings = EmbeddingService.get_instance().embed_batch(documents)
 
-        # 新向量先用全新 ID 写入，旧 ID 留到最后再删：Chroma 写入可能失败，保留旧向量
-        # 直到新批次被接受，才不会出现索引空档。
+        # 新向量用全新 ID 先写入、旧 ID 最后删，避免 Chroma 写入失败留下索引空档。
         with _WRITE_LOCK:
             old_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
             try:
@@ -312,39 +306,10 @@ class RAGService:
                 try:
                     collection.delete(ids=list(old_ids))
                 except Exception:
-                    # 新向量已经生效，这里仍要把清理失败抛出去：调用方能据此报告问题，
-                    # 同时保留一份可检索的替代。
+                    # 新向量已生效，清理失败仍要抛出，同时保留可检索的替代。
                     logger.exception("Could not remove superseded vectors for entry %s", entry_id)
                     raise
         return len(documents)
-
-    @staticmethod
-    def embed_and_store(
-        texts: list[str],
-        metadatas: list[dict],
-        title: str = "",
-        collection_name: str = KNOWLEDGE_COLLECTION,
-    ) -> None:
-        """嵌入并写入若干文本，不触碰已有向量。
-
-        给建库播种这类「还没有索引」的路径用（`seed_data.py`）。重新索引一个
-        已存在的条目必须走 `replace_entry_vectors`：这里的写法在嵌入失败时不会
-        毁掉旧索引，但那正是唯一入口存在的理由。
-        """
-        if not texts:
-            return
-
-        enriched_texts = [f"[{title}]\n{t}" for t in texts] if title else texts
-        embeddings = EmbeddingService.get_instance().embed_batch(enriched_texts)
-
-        ids = [f"{collection_name}_{meta.get('entry_id', '')}_{uuid.uuid4().hex[:8]}" for meta in metadatas]
-        with _WRITE_LOCK:
-            get_or_create_collection(collection_name).add(
-                ids=ids,
-                embeddings=embeddings,
-                documents=enriched_texts,
-                metadatas=metadatas,
-            )
 
     @staticmethod
     def delete_entry_vectors(entry_id: int, collection_name: str = KNOWLEDGE_COLLECTION) -> int:

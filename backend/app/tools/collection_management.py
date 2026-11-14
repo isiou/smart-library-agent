@@ -1,8 +1,4 @@
-"""馆藏分析工具（Tier 2）。
-
-把馆藏分析（采购建议 / 数据侧盘点）暴露给 Agent，读者或馆员可以直接问
-「哪些书该补充复本」「馆藏有什么问题」。
-"""
+"""馆藏分析工具：把采购建议、闲置复本与编目重复的结论暴露给 Agent。"""
 
 from __future__ import annotations
 
@@ -46,9 +42,7 @@ async def get_collection_insights(kind: str = "") -> str:
 
     try:
         async with async_session() as session:
-            # 默认读取最近一次分析快照：GET /insights/collection 已经确立了
-            # 「快照优先」的语义，对话工具没有必要为同一批 SQL 聚合再算一遍。
-            # 快照缺少本工具负责的类别（或缺少调用方指定的类别）时才只读重算。
+            # 快照优先：缺少所需类别时才只读重算，不为对话重复跑同一批 SQL 聚合。
             insights = [i for i in await cis.load_persisted(session) if i.kind in _KIND_LABELS]
             if not insights or (want and not any(i.kind == want for i in insights)):
                 insights = await cis.run_analysis(session, persist=False, kinds=(want,) if want else None)
@@ -72,6 +66,3 @@ async def get_collection_insights(kind: str = "") -> str:
         "并说明这些指标基于借阅记录，不包含馆内阅览与破损情况。"
     )
     return "\n".join(lines)
-
-
-get_collection_insights_tool = get_collection_insights

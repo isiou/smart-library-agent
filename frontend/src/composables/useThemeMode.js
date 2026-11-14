@@ -115,6 +115,7 @@ export function startThemeSync() {
   apply()
 }
 
+/** 当前主题模式、解析后的明暗值、三档选项与切换方法。 */
 export function useThemeMode() {
   return {
     mode,

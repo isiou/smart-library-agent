@@ -66,8 +66,8 @@ const emit = defineEmits(['toggle-sidebar'])
 .hamburger {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px;
+  gap: var(--space-1);
+  padding: var(--space-1);
   border: none;
   background: transparent;
   cursor: pointer;

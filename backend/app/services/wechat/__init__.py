@@ -1,14 +1,4 @@
-"""公众号 Provider 工厂。
-
-与 `app/services/search/` 同构：由 `WECHAT_SYNC_PROVIDER` 选择实现，
-未配置凭据时降级到 `none` 并给出可操作的提示，绝不抛异常。
-
-  - `WECHAT_SYNC_PROVIDER=api`：微信官方 API，需 `WECHAT_APP_ID` / `WECHAT_APP_SECRET`
-  - `WECHAT_SYNC_PROVIDER=none`：默认，此时「批量导入链接」仍然可用
-
-默认是 `none` 而不是 `api`：没有凭据时选 `api` 只会得到一个必然失败的路径，
-而 `none` 会明确告诉管理员「去配凭据，或者用批量粘贴」—— 后者零凭据可用。
-"""
+"""公众号 Provider 工厂。"""
 
 from __future__ import annotations
 
@@ -28,13 +18,21 @@ class _NullProvider(WechatProvider):
 
     @classmethod
     def is_configured(cls) -> bool:
+        """无凭据 Provider，始终返回 False。"""
         return False
 
     async def fetch_articles(self, account: str, limit: int) -> list[WechatArticle]:
+        """无凭据，直接抛 `WechatProviderError`。
+
+        Args:
+            account: 公众号原始 ID。
+            limit: 最多拉取的文章数。
+        """
         raise WechatProviderError(self.configuration_hint())
 
     @classmethod
     def configuration_hint(cls) -> str:
+        """未启用时展示给管理员的提示。"""
         return (
             "未启用公众号同步；可改用批量导入，或在 backend/.env 配置 "
             "WECHAT_APP_ID、WECHAT_APP_SECRET 并设 WECHAT_SYNC_PROVIDER=api"
@@ -48,11 +46,7 @@ _PROVIDERS: dict[str, type[WechatProvider]] = {
 
 
 def get_provider() -> WechatProvider:
-    """返回当前配置的 Provider。
-
-    所请求的 Provider 缺凭据时退回 `none`，调用方因此总能拿到一个能自我解释的对象，
-    而不是在 import 时吃到异常。
-    """
+    """返回当前配置的 Provider，缺凭据时退回 `none`。"""
     cls = _PROVIDERS.get((WECHAT_SYNC_PROVIDER or "none").strip().lower(), _NullProvider)
     if cls is not _NullProvider and not cls.is_configured():
         return _NullProvider()

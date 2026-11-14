@@ -159,6 +159,23 @@ watch(outlineOpen, async (open) => {
   scrollActiveOutlineIntoView()
 })
 
+/**
+ * 展开更早的消息：新内容从顶部插入，按插入前后的 scrollHeight 差值补偿 scrollTop，
+ * 否则正在读的那条气泡会被整体顶走。补偿只改滚动位置，不碰 followStream ——
+ * 用户当前在上滑位置时，既有「不抢滚动」的预期不受影响。
+ */
+function loadEarlier() {
+  const before = listRef.value?.scrollHeight || 0
+  visibleCount.value += RENDER_BATCH
+  nextTick(() => {
+    const el = listRef.value
+    if (!el) return
+    const delta = el.scrollHeight - before
+    if (delta > 0) el.scrollTop += delta
+    scheduleActiveOutline()
+  })
+}
+
 const suggestedQuestions = ref([])
 const SUGGESTION_COUNT = 4
 const SUGGESTIONS = {
@@ -335,6 +352,7 @@ onUnmounted(() => {
               v-for="question in row"
               :key="question"
               class="hint-chip"
+              type="button"
               @click="$emit('send', question)"
             >
               {{ question }}
@@ -347,7 +365,7 @@ onUnmounted(() => {
         v-if="visibleMessages.length < messages.length"
         type="button"
         class="load-earlier"
-        @click="visibleCount += RENDER_BATCH"
+        @click="loadEarlier"
       >
         显示更早的 {{ messages.length - visibleMessages.length }} 条
       </button>
@@ -390,7 +408,8 @@ onUnmounted(() => {
       @focusin="outlineOpen = true"
       @focusout="onOutlineFocusOut"
     >
-      <nav class="outline-rail" aria-hidden="true" @click="outlineOpen = true">
+      <!-- 纯装饰轨：aria-hidden 元素不挂交互，展开由外层 dock 的 mouseenter/focusin 覆盖 -->
+      <nav class="outline-rail" aria-hidden="true">
         <span
           v-for="item in outlineItems"
           :key="item.anchor"
@@ -470,7 +489,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   width: 34px;
   max-height: calc(100% - 40px);
   overflow-y: auto;
@@ -508,7 +527,7 @@ onUnmounted(() => {
   flex-direction: column;
   width: 216px;
   max-height: calc(100% - 40px);
-  padding: 8px;
+  padding: var(--space-2);
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -544,7 +563,7 @@ onUnmounted(() => {
 .outline-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
   padding: 7px 8px;
   border: 0;
@@ -674,7 +693,7 @@ onUnmounted(() => {
   max-width: 760px;
   min-height: 100%;
   margin: auto;
-  padding: clamp(var(--space-7), 6vh, 64px) 20px;
+  padding: clamp(var(--space-7), 6vh, 64px) var(--space-5);
 }
 
 .welcome-icon {
@@ -704,7 +723,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   max-width: 100%;
   margin: 4px auto 0;
   font-size: var(--text-sm);
@@ -716,7 +735,7 @@ onUnmounted(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   max-width: 100%;
 }
 
@@ -762,7 +781,7 @@ onUnmounted(() => {
   }
 
   .welcome {
-    padding: var(--space-7) 8px;
+    padding: var(--space-7) var(--space-2);
   }
 
   .welcome-hints {

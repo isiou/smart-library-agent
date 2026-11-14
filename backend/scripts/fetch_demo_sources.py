@@ -1,24 +1,4 @@
-"""从 Wikidata 抓取真实的闽南语料，缓存成本地 fixture。
-
-`seed_demo.py` 需要一批真实的闽南地方文献与语言文化资料 —— 编造出来的条目
-在演示里经不起追问。Wikidata 是 CC0（可商用、可再分发），是少数几个既真实
-又能在许可上放心用的来源。
-
-抓取与播种分成两个脚本是刻意的：
-
-- 这一步需要联网，可能因网络或许可变化而失败。
-- `seed_demo.py` 只读本地 fixture，因此离线可复现，CI 里也能跑。
-
-不硬编码 QID 的理由：
-
-手写 `wd:Q68744` 这种编号看起来利落，但写错时 SPARQL 不会报错，只会返回空，
-于是得到一份空 fixture 而毫无察觉。这里一律先用 `wbsearchentities` 按名称
-查实体，查不到就明确报错退出，而不是产出一份空文件。
-
-用法：
-    .venv/Scripts/python.exe scripts/fetch_demo_sources.py
-    .venv/Scripts/python.exe scripts/fetch_demo_sources.py --out data/demo_sources.json
-"""
+"""从 Wikidata 抓取真实闽南语料，缓存为本地 fixture 供离线播种。"""
 
 from __future__ import annotations
 
@@ -45,8 +25,7 @@ WD_SPARQL = "https://query.wikidata.org/sparql"
 # 这些是「种子实体」：先按名字查到 QID，再用它们做 SPARQL 的锚点。
 SEED_ENTITIES: dict[str, list[str]] = {
     "cities": ["厦门", "泉州", "漳州", "闽南"],
-    # 「厦门大学嘉庚学院」这条线：学院本体 + 它所属的厦大体系 + 校主创办的集美学校。
-    # 加了这一组，图谱里就能从学院走到厦大、再走到陈嘉庚与集美。
+    # 学院线：学院本体 + 厦大体系 + 校主创办的集美学校。
     "institutions": [
         "厦门大学嘉庚学院",
         "厦门大学",
@@ -66,9 +45,7 @@ SEED_ENTITIES: dict[str, list[str]] = {
         "闽南红砖建筑",
         "福建土楼",
     ],
-    # 厦门大学与集美学村已移到 institutions 组 —— 同一个实体出现在两组会产生
-    # 重复的 qid，写库时会互相覆盖（同一个 source_url 认作同一条）。
-    # `test_qids_are_unique` 会拦下这种重复。
+    # 同一实体不得出现在两组，重复 qid 写库时会互相覆盖。
     "places": ["鼓浪屿", "开元寺", "清源山", "东山岛", "云水谣"],
     "people": ["郑成功", "陈嘉庚", "林语堂", "李光前", "黄奕住", "辜鸿铭", "林巧稚"],
 }
@@ -127,10 +104,7 @@ def sparql(query: str) -> list[dict]:
 
 
 def fetch_related(qids: list[str], limit: int = 40) -> list[dict]:
-    """取这些实体所辖/所属的地点与建筑 —— 这是「闽南地方文献」的骨架。
-
-    用 `P131`（所在行政实体）向下展开一层，再取这些实体的实例类型。
-    """
+    """按 `P131` 向下展开一层，取所辖地点与建筑。"""
     if not qids:
         return []
     values = " ".join(f"wd:{qid}" for qid in qids)
@@ -164,11 +138,7 @@ LIMIT {limit}
 
 
 def fetch_relations(qids: list[str]) -> dict[str, dict]:
-    """取每个实体的 `P131`（所在行政实体）与 `P31`（性质）—— 用来生成真实的关系。
-
-    没有这一步，知识图谱里的中文部分就只能靠编造「A 位于 B」这类断言。
-    而 `P131` 在 Wikidata 里就是「位于」，取回来的是数据里真实存在的关系。
-    """
+    """取每个实体的 `P131`（位于）与 `P31`（性质）关系。"""
     if not qids:
         return {}
     values = " ".join(f"wd:{qid}" for qid in qids)
@@ -196,6 +166,7 @@ SELECT ?item ?parentLabel ?typeLabel WHERE {{
 
 
 def build(out_path: pathlib.Path) -> int:
+    """抓取实体、地点与关系并写入 fixture 文件。"""
     fixture: dict = {
         "source": "Wikidata",
         "license": "CC0-1.0",
@@ -227,11 +198,7 @@ def build(out_path: pathlib.Path) -> int:
     roots = [e["qid"] for e in fixture["groups"].get("cities", []) if e.get("qid")]
     if roots:
         print(f"[related] 以 {len(roots)} 个闽南城市为根展开下级地点…")
-        # 排除已经显式列出的实体。
-        # 自动展开是「厦门市下辖的一切」，其中必然包含显式列在 institutions 里的
-        # 厦门大学、集美学村。同一个 qid 出现在两组里会生成两条 source_url 相同的行，
-        # 写库时后写的覆盖先写的 —— 数据不会错，但条目归属会变得不确定。
-        # `test_qids_are_unique` 把这条约束锁住。
+        # 排除显式列出的实体，避免跨组重复 qid。
         listed = {
             e["qid"]
             for group, items in fixture["groups"].items()
@@ -272,6 +239,7 @@ def build(out_path: pathlib.Path) -> int:
 
 
 def main() -> int:
+    """解析参数并执行抓取。"""
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description="从 Wikidata 抓取闽南演示语料并缓存到本地")
     parser.add_argument(

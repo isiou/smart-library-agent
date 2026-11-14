@@ -898,7 +898,9 @@ onMounted(() => {
 
 .item-action.danger:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  /* 错误底色上的前景用 --color-error-text：亮色下 --color-error 只有 4.4:1，
+     达不到 4.5:1。与 .tag-remove:hover / .attach-del:hover 同款。 */
+  color: var(--color-error-text);
 }
 
 .memory-content {
@@ -951,7 +953,7 @@ onMounted(() => {
 .active-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   margin-left: auto;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
@@ -1099,7 +1101,7 @@ onMounted(() => {
 .ghost-action {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 4px 8px;
   border: 0;
   border-radius: var(--radius-sm);

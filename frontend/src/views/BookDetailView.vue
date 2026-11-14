@@ -223,7 +223,7 @@ function goBack() {
 }
 
 h1 {
-  margin: 4px 0 var(--space-4);
+  margin: var(--space-1) 0 var(--space-4);
   color: var(--color-text);
   font-size: var(--text-display-sm);
   font-weight: var(--weight-regular);
@@ -347,7 +347,7 @@ h2 {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }

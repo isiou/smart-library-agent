@@ -1,8 +1,4 @@
-"""图书工具的共享辅助函数。
-
-`BOOK_DATA_SOURCE` 分发、借阅状态中文标签与架位格式化统一收在这里，四个图书工具
-因此共享同一套说法，而不是各写一份。
-"""
+"""图书工具的共享辅助函数：数据源分发、借阅状态标签、架位格式化与书目卡片条目。"""
 
 from __future__ import annotations
 
@@ -22,22 +18,30 @@ STATUS_LABELS: dict[str, str] = {
 
 
 def status_label(status: str | None) -> str:
-    """把借阅状态转成中文标签，未知取值原样返回。"""
+    """把借阅状态转成中文标签，未知取值原样返回。
+
+    Args:
+        status: 借阅状态取值。
+    """
     if not status:
         return "未知"
     return STATUS_LABELS.get(status, status)
 
 
 def is_online_mode() -> bool:
-    """图书数据是否取自 OPAC 书目接口。"""
+    """图书数据是否取自 OPAC 书目端点。"""
     return BOOK_DATA_SOURCE == "online"
 
 
 def publish_books_card(mode: str, items: list[dict]) -> bool:
-    """把结构化书目交给本轮对话的卡片收集器，返回是否真的发布。
+    """把结构化书目交给本轮对话的卡片收集器。
 
-    `mode` 取 `recommend`、`search` 或 `location`；不在对话请求里（脚本或测试直接调用工具）
-    时没有收集器，工具照常只返回文本。
+    Args:
+        mode: 卡片模式，取 `recommend`、`search` 或 `location`。
+        items: 书目卡片条目列表。
+
+    Returns:
+        是否真的发布；不在对话请求内或条目为空时为 False。
     """
     collector = get_cards_collector()
     if collector is None or not items:
@@ -47,14 +51,11 @@ def publish_books_card(mode: str, items: list[dict]) -> bool:
 
 
 def format_location(location, call_no: str | None = None) -> str:
-    """渲染一本书的架位。
+    """渲染一本书的架位，没有架位行时按索书号排架兜底。
 
-    库里有两个形态的图书，因此有两种结果：
-
-    - 有 `Location` 行（播种的 22 本演示图书）-> `3F B区 B-12号书架`。
-    - 没有 `Location` 但有索书号 —— 导入的整批馆藏（45.3 万条）都是这样。中文
-      图书馆按索书号排架，所以索书号本身就是架位；对它返回「位置未录入」会让
-      `get_book_location` 对每一本真实馆藏都失效。
+    Args:
+        location: 架位行，可为 None。
+        call_no: 索书号，无架位时用作兜底。
     """
     if location is None:
         if call_no:
@@ -73,25 +74,22 @@ def format_location(location, call_no: str | None = None) -> str:
 
 
 def keyword_conditions(columns, query: str) -> list:
-    """把空格分隔的关键词转成 AND 条件；每个词可在任一给定列命中。
+    """把空格分隔的关键词转成 AND 条件，每个词可在任一给定列命中。
 
-    提示词要求模型把书名标点替换为空格（如「三体 黑暗森林」）。如果整串只做一个
-    `LIKE '%三体 黑暗森林%'`，它不会命中《三体Ⅱ·黑暗森林》—— 口头约定与实现就
-    不一致。拆词后按 AND 组合，既能跨「书名/作者」字段匹配，也保留了每个词必须
-    出现的约束。
+    Args:
+        columns: 候选检索列。
+        query: 空格分隔的关键词。
     """
     terms = [term for term in (query or "").split() if term]
     return [or_(*(column.like(like_pattern(term), escape="\\") for column in columns)) for term in terms]
 
 
 def identifier_conditions(marc_no: str = "", call_no: str = "") -> list:
-    """馆藏自有编号（书目记录号与索书号）的精确匹配条件。
+    """馆藏自有编号（书目记录号与索书号）的精确匹配条件，两个都没给时返回空列表。
 
-    这两列都由开放数据导入在本机填充（45.3 万条记录带 `marc_no` 与 `call_no`），
-    所以它们是最精确的检索入口，远好于按书名模糊匹配 —— 图书工具只按书名匹配时
-    等于否认了这两个编号在本地可用。
-
-    两个编号都没给时返回空列表。
+    Args:
+        marc_no: 书目记录号。
+        call_no: 索书号。
     """
     from app.database.models import Book
 
@@ -104,7 +102,11 @@ def identifier_conditions(marc_no: str = "", call_no: str = "") -> list:
 
 
 def local_card_items(books: list) -> list[dict]:
-    """本地馆藏的书目卡片条目；检索与架位工具共用，避免字段漂移。"""
+    """本地馆藏的书目卡片条目，检索与架位工具共用。
+
+    Args:
+        books: 本地 Book 行列表。
+    """
     return [
         {
             "book_id": b.id,
@@ -126,7 +128,11 @@ def local_card_items(books: list) -> list[dict]:
 
 
 def online_card_items(books: list) -> list[dict]:
-    """在线 OPAC 的书目卡片条目；检索与推荐工具共用，字段与本地卡片对齐。"""
+    """在线 OPAC 的书目卡片条目，字段与本地卡片对齐。
+
+    Args:
+        books: 在线书目结果列表。
+    """
     return [
         {
             "book_id": None,

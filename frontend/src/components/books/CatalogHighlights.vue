@@ -280,7 +280,7 @@ function itemCtaIcon(item) {
 .highlights-more {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   color: var(--color-primary-text);
   font-size: var(--text-sm);
   text-decoration: none;
@@ -496,7 +496,7 @@ function itemCtaIcon(item) {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 4px;
+  gap: var(--space-1);
   color: var(--color-primary-text);
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
@@ -556,7 +556,7 @@ function itemCtaIcon(item) {
   .highlight-tabs {
     flex-wrap: nowrap;
     overflow-x: auto;
-    padding-bottom: 4px;
+    padding-bottom: var(--space-1);
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
     mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);

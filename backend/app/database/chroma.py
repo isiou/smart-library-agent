@@ -1,9 +1,4 @@
-"""ChromaDB 客户端与集合清单。
-
-客户端是同步 API，调用方必须经 `app.utils.executors.run_rag` 的专用线程池调用，
-否则会占住默认执行器并拖慢登录与上传。进程内只保留一个客户端实例，关闭动作由
-`_client_lock` 保护。
-"""
+"""ChromaDB 客户端与集合清单：客户端是同步 API，调用方必须经 `run_rag` 专用线程池，进程内只保留一个实例。"""
 
 from __future__ import annotations
 
@@ -42,21 +37,20 @@ def get_chroma_client() -> chromadb.PersistentClient:
 
 
 def get_or_create_collection(name: str):
-    """按名字取集合，不存在时创建。"""
+    """按名字取集合，不存在时创建。
+
+    Args:
+        name: 集合名，取自 `COLLECTIONS`。
+    """
     client = get_chroma_client()
     return client.get_or_create_collection(name=name)
 
 
-# 会被 `init_chromadb` 预创建的集合。检索只走 knowledge_entries / regulations /
-# special_collections，所以只有这三个值得在启动时建出来。
-#
-# 回归绊线：集合清单必须与真实读写方一致。`book_info` 与 `faq` 既没有写入方也
-# 没有读取方，不要把空集合再加回来（磁盘残留目录由单独的清理步骤删除，这里不动）。
+# 会被 `init_chromadb` 预创建的集合，清单必须与真实读写方一致，目前只有这三个。
 COLLECTIONS = {
     "knowledge_entries": "通用知识库",
     "regulations": "规章制度",
-    # 特藏：闽南地方文献、红树学人档案、语言文化资料。
-    # 独立于 knowledge_entries——检索按集合限定，特藏查询不该被通用条目稀释，反之亦然。
+    # 特藏独立于 knowledge_entries：检索按集合限定，避免与通用条目互相稀释。
     "special_collections": "特藏数字人文资源",
 }
 

@@ -1,6 +1,4 @@
-"""
-RAG 参考来源收集的守卫
-"""
+"""RAG 参考来源收集的守卫"""
 # 回归绊线：agent 任务内部对收集器的修改必须能让创建它的 HTTP 处理器看到，否则不会报错，只是引用列表静默变空
 
 import asyncio
@@ -197,7 +195,7 @@ class TestToolPublishesSources:
         from app.tools import knowledge_search
 
         output = await knowledge_search.search_knowledge_base.ainvoke({"query": "q", "scope": "bogus"})
-        assert "scope 参数无效" in output
+        assert "参数错误" in output and "`scope` 可取" in output
 
     @pytest.mark.asyncio
     async def test_empty_result_does_not_add_sources(self, monkeypatch):
@@ -518,8 +516,7 @@ class TestRouterIntegration:
 
     @staticmethod
     def _stub_agent(monkeypatch, published_sources):
-        # 回归绊线：桩函数签名必须是 `**kwargs`，路由会持续新增参数（`use_reader_profile` 就是这么加进来的），固定签名的桩每加一个参数就抛 `TypeError`，而它被路由的 `except Exception` 吞成失败帧
-        # 下面三条用例因此会一直在断言失败分支却照样通过，“`sources` 早于 `done`”这条前端引用面板赖以工作的约定就没人守了
+        # 桩签名必须是 `**kwargs`，路由新增参数时才不会失效。
         async def fake_run_stream(messages, **kwargs):
             # 与 `search_knowledge_base` 的做法一致：在 agent 执行期间取到收集器，把引用发布进去
             collector = get_sources_collector()
@@ -712,7 +709,7 @@ class TestGlobalCitationNumbering:
 
         calls = {"n": 0}
 
-        async def fake_retrieve_multi(query, collections, top_k=None):
+        async def fake_retrieve_multi(query, collections, top_k=None, rerank_top_k=None):
             calls["n"] += 1
             return {
                 "context": f"[参考 1] (相关度: 0.90)\n第 {calls['n']} 次检索的内容",
@@ -773,7 +770,7 @@ class TestGlobalCitationNumbering:
             ]
         )
 
-        async def fake_retrieve_multi(query, collections, top_k=None):
+        async def fake_retrieve_multi(query, collections, top_k=None, rerank_top_k=None):
             return {
                 "context": "[参考 1] A\n[参考 2] B\n[参考 3] C",
                 "sources": [
@@ -808,9 +805,6 @@ class TestRerankRunsOnDedicatedPool:
     """
     DB-09：重排与 Chroma 查询分池 —— Chroma 查询留在 rag 池，重排独占 rerank 池
     """
-
-    # 回归绊线：两者曾共用 RAG 池（4 线程），重排是 CPU 密集（8 候选约 1.4s），
-    # 并发对话时 Chroma 查询要排在重排的 CPU 计算后面互相排队
 
     @staticmethod
     def _patch_with_recording(monkeypatch, *, record_rerank_thread=None, record_query_thread=None):

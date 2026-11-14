@@ -88,8 +88,7 @@ client.interceptors.response.use(
  * 下限 60s 覆盖慢网下的小文件握手；再按约 256 KB/s 的保守上行速度追加。
  * 50 MB 得到 260s，10 MB 得到 100s。
  *
- * @param {number} bytes 文件字节数。
- * @returns {number} 毫秒。
+ * 参数 `bytes` 是文件字节数，返回毫秒数。
  */
 export function uploadTimeoutForSize(bytes) {
   const size = Number(bytes) || 0
@@ -126,11 +125,9 @@ export function detailText(detail) {
  *
  * 顺序：422/detail → `error.message` → `fallback`。
  *
- * @param {unknown} error axios 错误、`Error`，或任意值。
- * @param {string} [fallback='请求失败'] 兜底文案。
- * @param {string} [timeoutFallback='请求超时，请稍后重试'] 超时专用文案；上传类调用
- *   需要它，因为超时与普通读超时的后果不同（服务端可能已经落盘）。
- * @returns {string} 可直接渲染的错误文案。
+ * 参数 `error` 是 axios 错误、`Error` 或任意值；`fallback` 是兜底文案；
+ * `timeoutFallback` 是超时专用文案，上传类调用需要它，因为超时后服务端可能已经落盘。
+ * 返回可直接渲染的错误文案。
  */
 export function extractErrorMessage(error, fallback = '请求失败', timeoutFallback = '请求超时，请稍后重试') {
   const status = error?.response?.status

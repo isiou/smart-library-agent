@@ -1,8 +1,4 @@
-"""
-语义检索的 ID 类型与归档、索引可见性
-"""
-# 回归绊线：Chroma 返回的 `entry_id` 是字符串而 SQLite 主键是整型，直接 `in` 比较会让 `/semantic` 永远返回空
-# 回归绊线：归档与内容已变更但尚未重建索引的条目旧向量仍留在 Chroma，路由与 Agent 工具都必须回到 SQLite 过滤
+"""语义检索的 ID 类型与归档、索引可见性。"""
 
 from __future__ import annotations
 
@@ -85,7 +81,7 @@ class TestSemanticVisibility:
                 },
             ]
             monkeypatch.setattr(scs, "retrieve_special", lambda *args, **kwargs: hits)
-            output = await search_special_collections.ainvoke({"query": "测试", "top_k": 5})
+            output = await search_special_collections.ainvoke({"query": "测试", "limit": 5})
             assert "图谱语料：嘉庚沿革" in output
             assert "归档工具条目" not in output
         finally:

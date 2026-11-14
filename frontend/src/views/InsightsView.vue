@@ -2,7 +2,7 @@
 /**
  * 馆藏分析（Tier 2.7）。
  *
- * 赛题方向「（三）1 馆藏管理智能体：智能采购建议、自动盘点」。
+ * 对应赛题方向「（三）1 馆藏分析：智能采购建议与自动盘点」。
  * 本页做数据侧盘点：采购缺口、长期闲置、编目重复，以及开放数据导入提供的
  * 结构性缺口与热门借阅。页面只读快照，重新分析必须由按钮显式触发。
  *
@@ -560,7 +560,7 @@ onMounted(load)
 .filter-hint {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   margin: 0 0 0 auto;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
@@ -831,7 +831,7 @@ onMounted(load)
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   margin: var(--space-3) 0 0;
   padding: 0;
 }
@@ -890,7 +890,7 @@ onMounted(load)
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -991,17 +991,13 @@ onMounted(load)
   text-align: center;
 }
 
+/* 加载占位块：横排（图标 + 文案同行）。外壳属性见 style.css 的 .state-card。 */
 .state-card {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
   min-height: 220px;
-  padding: var(--space-6);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
 }
 
 @media (max-width: 900px) {

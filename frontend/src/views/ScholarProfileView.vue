@@ -897,6 +897,12 @@ function openGraph(name, mode = 'subject') {
   cursor: pointer;
 }
 
+/* 文字按钮的悬停反馈：与本页 .sch-error-link 同款下划线，
+   让「清除」这类纯文字按钮看起来可点。 */
+.link-btn:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 1023px) {
   .sch-columns {
     grid-template-columns: 1fr;

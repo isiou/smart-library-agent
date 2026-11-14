@@ -1,19 +1,4 @@
-"""进程内长任务注册表：状态、单飞 key、进度与重启收尾。
-
-七个长耗时端点（图谱重建、关系重抽、AI 策展、活动导入与批量整理、社群重算、
-热门快照刷新）不再让请求等到底：端点返回 202 + `task_id`，执行搬到后台任务里，
-管理员通过 `GET /api/v1/admin/tasks/{task_id}` 查状态。
-
-三条约束：
-
-1. 注册表在内存：本项目单进程（SQLite 单写者 + 嵌入式 Chroma），跨进程共享需要
-   另一套存储，而任务本身也不可迁移（协程活在当前事件循环里）。
-2. 同一 key 单飞：重复触发返回 409，响应体带占住 key 的 `task_id`；不同 key 并行。
-   单飞针对的是同一个业务对象（例如同一个 item 的重抽），不是全局限一个任务 ——
-   把所有长任务串成一条队列会让互不相关的操作互相阻塞。
-3. 快照只用于重启收尾：`data/background_tasks.json` 记最近 100 条任务，启动时把
-   pending/running 改成 interrupted。任务结果不会被重放，也不会自动重启。
-"""
+"""进程内长任务注册表：状态、单飞 key、进度与重启收尾。"""
 
 from __future__ import annotations
 
@@ -83,6 +68,7 @@ class TaskRecord:
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
+        """转成可序列化字典。"""
         return asdict(self)
 
 
@@ -102,8 +88,7 @@ class TaskBusyError(RuntimeError):
 _tasks: dict[str, TaskRecord] = {}
 _active_by_key: dict[str, str] = {}
 _loaded = False
-# 快照写入串行化：`_run_task` 的写入在线程池里，与事件循环线程上的同步写入
-# 可能同时进行（见 `_persist` docstring）。
+# 快照写入串行化：线程池与事件循环两类调用可能同时写盘。
 _PERSIST_LOCK = threading.Lock()
 
 
@@ -111,11 +96,7 @@ _PERSIST_LOCK = threading.Lock()
 
 
 def snapshot_path() -> str:
-    """快照落在 SQLite 文件所在目录，默认即 `backend/data/background_tasks.json`。
-
-    跟着 `DATABASE_URL` 走而不是硬编码 `data/`：测试与多实例各自指向不同的库，
-    共用一份快照会让一个进程启动时把另一个进程正在跑的任务改成 interrupted。
-    """
+    """快照落在 SQLite 文件所在目录，默认即 `backend/data/background_tasks.json`。"""
     return os.path.join(os.path.dirname(sqlite_file_path()), "background_tasks.json")
 
 
@@ -127,28 +108,14 @@ def _fallback(value: Any) -> Any:
 
 
 def _jsonable(value: Any) -> Any:
-    """把任务结果归一成可写进快照的纯数据。
-
-    端点可能返回 Pydantic 模型、日期或 ORM 对象；让一个字段的类型问题毁掉
-    整条任务记录（连同已完成的业务写入）代价更大，所以非原生类型降级为字符串。
-    """
+    """把任务结果归一成可写进快照的纯数据，非原生类型降级为字符串。"""
     if value is None:
         return None
     return json.loads(json.dumps(value, ensure_ascii=False, default=_fallback))
 
 
 def _persist() -> None:
-    """原子写快照：先写同目录临时文件，再 `os.replace` 覆盖。
-
-    直接覆盖会在写到一半时留下截断的 JSON，下一次启动读不出来，于是所有任务
-    都“消失”而没有任何报错。写盘失败只记日志：任务本身仍在内存里跑完。
-
-    写盘含 fsync。异步路径（`_run_task`）经 `asyncio.to_thread` 下放本函数，
-    不让 fsync 占住事件循环；同步调用点（`start_task` / `update_progress` /
-    `_settle` / `mark_interrupted`）的调用方契约是同步的（路由与 done 回调都是
-    不 await 的直接调用），仍在调用线程执行。锁保证两类调用不会并发写同一份
-    快照 —— `os.replace` 并发替换同一目标在 Windows 上可能抛共享冲突。
-    """
+    """原子写快照：先写同目录临时文件，再 `os.replace` 覆盖。"""
     with _PERSIST_LOCK:
         path = snapshot_path()
         payload = {
@@ -174,6 +141,7 @@ def _persist() -> None:
 
 
 def _load_from_disk() -> None:
+    """启动时读入快照，坏快照只记日志不挡启动。"""
     path = snapshot_path()
     try:
         with open(path, encoding="utf-8") as fp:
@@ -202,11 +170,7 @@ def _ensure_loaded() -> None:
 
 
 def _trim() -> None:
-    """只保留最近 100 条；运行中的任务不淘汰，否则它的进度会无处可写。
-
-    跳过活动任务后必须继续向后找可淘汰项，不能只看前 `excess` 个：
-    前几条都在运行时，表会一直超过上限。
-    """
+    """只保留最近 100 条，运行中的任务不淘汰。"""
     excess = len(_tasks) - TASK_LIMIT
     if excess <= 0:
         return
@@ -223,6 +187,7 @@ def _trim() -> None:
 
 
 def get_task(task_id: str) -> dict[str, Any] | None:
+    """按 id 返回任务状态字典，不存在时返回 None。"""
     _ensure_loaded()
     record = _tasks.get(task_id)
     return record.to_dict() if record else None
@@ -250,11 +215,15 @@ def accepted(record: TaskRecord) -> dict[str, str]:
 
 
 def start_task(name: str, key: str, coro_factory: TaskFactory) -> TaskRecord:
-    """登记并启动一个后台任务；同一 key 正在运行则抛 `TaskBusyError`。
+    """登记并启动一个后台任务，同一 key 正在运行则抛 `TaskBusyError`。
 
-    `coro_factory` 接收任务 id（用于 `update_progress`），返回协程。
-    任务通过 `app.main.track_background_task` 登记，进程关闭时会被取消，
-    取消路径同样会把状态落成 interrupted。
+    Args:
+        name: 任务展示名。
+        key: 单飞 key，同一业务对象共用。
+        coro_factory: 接收任务 id、返回协程的工厂。
+
+    Raises:
+        TaskBusyError: 同一 key 已有任务在运行。
     """
     _ensure_loaded()
     busy_id = _active_by_key.get(key)
@@ -277,6 +246,7 @@ def start_task(name: str, key: str, coro_factory: TaskFactory) -> TaskRecord:
 
 
 async def _run_task(record: TaskRecord, coro_factory: TaskFactory) -> None:
+    """执行任务协程并把状态与结果落到快照。"""
     record.status = RUNNING
     record.started_at = now_local_iso()
     # 快照写盘含 fsync，在协程里直接调用会阻塞事件循环，统一下放线程。
@@ -290,8 +260,7 @@ async def _run_task(record: TaskRecord, coro_factory: TaskFactory) -> None:
         logger.exception("后台任务失败：%s（%s）", record.name, record.key)
         _mark(record, FAILED, error=_short_error(exc))
     else:
-        # 已被 `mark_interrupted()` 判死的记录不因协程晚一步返回而改成 done：
-        # 那次判定是“进程已重启”的结论，协程的返回值不再有人等。
+        # 已被 mark_interrupted 判死的记录不因协程晚返回而改成 done。
         if record.status == RUNNING:
             record.result = _jsonable(result)
             _mark(record, DONE, progress=100)
@@ -301,6 +270,7 @@ async def _run_task(record: TaskRecord, coro_factory: TaskFactory) -> None:
 
 
 def _mark(record: TaskRecord, status: str, *, progress: int | None = None, error: str | None = None) -> None:
+    """更新状态与进度，终态记录不再改动。"""
     if record.status in TERMINAL_STATUSES:
         return
     record.status = status
@@ -333,11 +303,7 @@ def _short_error(exc: BaseException) -> str:
 
 
 def update_progress(task_id: str, progress: int) -> dict[str, Any] | None:
-    """更新进度（0–100）。终态任务不再接受更新。
-
-    快照按 5% 步进落盘：逐条任务的回调可能有上千次，每次写盘没有意义；
-    终态由 `_run_task` 的 finally 统一落盘。
-    """
+    """更新进度（0–100），终态任务不再接受更新，快照按 5% 步进落盘。"""
     _ensure_loaded()
     record = _tasks.get(task_id)
     if record is None or record.status not in ACTIVE_STATUSES:
@@ -355,10 +321,7 @@ def update_progress(task_id: str, progress: int) -> dict[str, Any] | None:
 
 
 def mark_interrupted() -> int:
-    """启动时把上一次进程留下的 pending/running 全部标为中断，返回改动条数。
-
-    没有这一步，面板会永远显示“运行中”，并且同一 key 的下一次触发一直 409。
-    """
+    """启动时把上一次进程留下的 pending/running 全部标为中断，返回改动条数。"""
     _ensure_loaded()
     changed = 0
     finished_at = now_local_iso()

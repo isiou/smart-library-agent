@@ -1,9 +1,4 @@
-"""同步管理：落库配置、运行记录、任务触发与仪表盘聚合。
-
-配置生效顺序是数据库覆盖环境变量；后台循环每轮重新读取，因此面板修改会在
-下一轮生效。最新消息继续使用自己的 `latest_news_sync_runs`，其余任务写入
-`sync_runs`，面板读取时统一成同一种运行记录。
-"""
+"""同步管理：落库配置、运行记录、任务触发与仪表盘聚合。"""
 
 from __future__ import annotations
 
@@ -59,8 +54,7 @@ EDITABLE_TASKS = {item["key"] for item in TASKS}
 # 关闭的任务用短轮询等待面板重新启用；启用后仍按配置间隔执行。
 DISABLED_POLL_SECONDS = 60
 
-# 两张同步运行记录表各自保留的最新行数（DB-13）：运行记录只增不删会慢慢拖慢
-# 面板的 list_runs 聚合，启动时裁剪一次即可；测试把这个值改小来验证裁剪逻辑。
+# 两张运行记录表各自保留的最新行数，启动时裁剪一次，防止无界增长。
 _MAX_SYNC_RUN_ROWS = 1000
 
 # 触发请求先占用任务名，避免面板连点在同一轮运行记录创建前重复排程。
@@ -178,6 +172,13 @@ async def save_settings(session: AsyncSession, updates: list[dict], username: st
 
 
 async def record_run_start(session_factory, task: str, trigger: str) -> int:
+    """创建一条 running 运行记录并返回其 id。
+
+    Args:
+        session_factory: 会话工厂
+        task: 任务名
+        trigger: 触发方式
+    """
     async with session_factory() as session:
         run = SyncRun(
             task=task,
@@ -198,6 +199,15 @@ async def record_run_finish(
     summary: dict,
     error: str | None = None,
 ) -> None:
+    """回写运行记录的终态、摘要与错误。
+
+    Args:
+        session_factory: 会话工厂
+        run_id: 运行记录 ID
+        status: 状态值
+        summary: 摘要文本
+        error: 错误信息
+    """
     async with session_factory() as session:
         run = await session.get(SyncRun, run_id)
         if run is None:
@@ -210,7 +220,14 @@ async def record_run_finish(
 
 
 async def execute_recorded(session_factory, task: str, trigger: str, work) -> int | None:
-    """执行一次同步并记录结果；工作函数返回 `(status, summary)`。"""
+    """执行一次同步并记录结果；工作函数返回 `(status, summary)`。
+
+    Args:
+        session_factory: 会话工厂
+        task: 任务名
+        trigger: 触发方式
+        work: 待处理项
+    """
     try:
         run_id = await record_run_start(session_factory, task, trigger)
     except Exception:
@@ -239,22 +256,14 @@ async def configurable_sync_loop(
     record: bool = True,
     log: logging.Logger | None = None,
 ) -> None:
-    """后台同步循环的统一壳（BE-11）：读配置 → 启用时执行 → 异常记日志 → 按配置睡眠。
+    """后台同步循环的统一壳：读配置 → 启用时执行 → 异常记日志 → 按配置睡眠。
 
-    三处循环（latest_news / catalog_highlights / official_content）共用这个骨架，
-    各自只提供执行回调。行为约定：
-
-    - 每轮循环**先**读一次 `get_loop_setting`（数据库覆盖环境变量），因此面板改配置
-      在下一轮生效；读取失败时由它回退环境变量，循环不会停。
-    - `work` 收到本轮读到的 setting（official_content 的 months 语义依赖这一次读取）。
-    - `record=True`：`work` 返回 `(status, summary)`，由壳经 `execute_recorded`
-      写 `sync_runs` 运行记录；`record=False`（latest_news）：`work` 自己落
-      `latest_news_sync_runs`，返回值被忽略，壳只负责 await。
-    - 首轮没有任何前置睡眠 —— 「启动立即执行一次」的语义由此保留。
-    - 任务关闭时按 `DISABLED_POLL_SECONDS` 短轮询等待重新启用；启用时睡
-      `interval_hours`（同样不低于该下限）。
-    - `CancelledError` 原样重抛（进程关闭时任务要能被取消）；其他异常记日志后
-      继续下一轮，互斥锁与运行记录写入都留在 `work` 内部，壳不吞它们的语义。
+    Args:
+        session_factory: 会话工厂。
+        task: 同步任务 key。
+        work: 执行回调，接收本轮读到的 setting。
+        record: 为 True 时壳写 sync_runs 且 work 返回 (status, summary)；为 False 时 work 自行落记录。
+        log: 日志器，缺省用本模块 logger。
     """
     if task not in TASK_KEYS:
         raise ValueError(f"unknown sync task: {task}")
@@ -277,11 +286,7 @@ async def configurable_sync_loop(
 
 
 async def prune_run_history(session: AsyncSession, keep: int | None = None) -> int:
-    """两张同步运行记录表各只保留最新 `keep` 条，返回删除的总行数。
-
-    运行记录是只追加的诊断数据（DB-13），面板只读最近几十条；保留最近 1000 条
-    足够回溯，又不会让表无界增长。放在启动收口链上，单进程只在启动时执行一次。
-    """
+    """两张同步运行记录表各只保留最新 `keep` 条，返回删除的总行数。"""
     if keep is None:
         keep = _MAX_SYNC_RUN_ROWS
     removed = 0
@@ -294,7 +299,7 @@ async def prune_run_history(session: AsyncSession, keep: int | None = None) -> i
 
 
 async def mark_interrupted_runs(session: AsyncSession) -> int:
-    """进程重启后，上一进程遗留的 running 记录不能永远挡住触发按钮。"""
+    """进程重启后把遗留的 running 记录标为失败，并顺带裁剪运行历史。"""
     now = now_local_naive()
     generic = await session.execute(
         update(SyncRun)
@@ -307,8 +312,7 @@ async def mark_interrupted_runs(session: AsyncSession) -> int:
         .values(status="failed", finished_at=now, error="进程重启时任务未完成")
     )
     await session.commit()
-    # 历史裁剪是附带维护，不是启动的前置条件：失败只告警，不能让上面的收尾
-    # 白做或挡住应用启动。
+    # 历史裁剪是附带维护，失败只告警，不挡启动。
     try:
         removed = await prune_run_history(session)
     except Exception:
@@ -392,6 +396,7 @@ def _normalise_generic(row: SyncRun) -> dict:
 
 
 async def latest_run(session: AsyncSession, task: str) -> dict | None:
+    """读取某任务最新一条运行记录并归一成面板形状。"""
     if task == "latest_news":
         row = await session.scalar(select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(1))
         return _normalise_latest(row) if row else None
@@ -402,6 +407,7 @@ async def latest_run(session: AsyncSession, task: str) -> dict | None:
 
 
 async def list_runs(session: AsyncSession, limit: int = 40) -> list[dict]:
+    """合并两张表的运行记录并按时间倒序返回。"""
     generic = list(
         (await session.execute(select(SyncRun).order_by(SyncRun.id.desc()).limit(limit))).scalars()
     )
@@ -419,6 +425,7 @@ async def list_runs(session: AsyncSession, limit: int = 40) -> list[dict]:
 
 
 async def _content_counts(session: AsyncSession) -> dict:
+    """聚合仪表盘展示的内容总量与官网来源计数。"""
     knowledge_total = await session.scalar(select(func.count()).select_from(KnowledgeEntry)) or 0
     knowledge_official = (
         await session.scalar(
@@ -491,33 +498,23 @@ async def _content_counts(session: AsyncSession) -> dict:
 
 async def _is_running(session: AsyncSession, task: str) -> bool:
     """只查运行记录；触发前的进程内占位由 `trigger_task` 单独判断。"""
+    # latest_news 用独立表；两分支查询形状一致：running 且 6 小时内开始，取最新一条。
     if task == "latest_news":
-        stale_before = now_local_naive() - timedelta(hours=6)
-        row = await session.scalar(
-            select(LatestNewsSyncRun)
-            .where(
-                LatestNewsSyncRun.status == "running",
-                LatestNewsSyncRun.started_at >= stale_before,
-            )
-            .order_by(LatestNewsSyncRun.id.desc())
-            .limit(1)
-        )
+        model, filters = LatestNewsSyncRun, []
     else:
-        stale_before = now_local_naive() - timedelta(hours=6)
-        row = await session.scalar(
-            select(SyncRun)
-            .where(
-                SyncRun.task == task,
-                SyncRun.status == "running",
-                SyncRun.started_at >= stale_before,
-            )
-            .order_by(SyncRun.id.desc())
-            .limit(1)
-        )
+        model, filters = SyncRun, [SyncRun.task == task]
+    stale_before = now_local_naive() - timedelta(hours=6)
+    row = await session.scalar(
+        select(model)
+        .where(model.status == "running", model.started_at >= stale_before, *filters)
+        .order_by(model.id.desc())
+        .limit(1)
+    )
     return row is not None
 
 
 async def dashboard(session: AsyncSession) -> dict:
+    """聚合同步面板的配置、运行记录与内容计数。"""
     from app.services.wechat import provider_status
 
     tasks = []
@@ -559,6 +556,7 @@ async def dashboard(session: AsyncSession) -> dict:
 
 
 async def _run_generic(task: str, run_id: int, user_id: int | None) -> None:
+    """执行手动同步任务并回写运行记录。"""
     from app.database.session import async_session
 
     try:

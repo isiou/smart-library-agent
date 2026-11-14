@@ -1,9 +1,4 @@
-"""数据库会话与建表/迁移。
-
-只支持 SQLite：`DATABASE_URL` 必须是 `sqlite+aiosqlite://`，其他方言在 import
-时直接失败，而不是静默降级。SQLite 是单写者，所以连接池用 `NullPool`——
-每个会话各自持有一条短连接，避免一个句柄被多个任务共享。
-"""
+"""数据库会话与建表/迁移：只支持 SQLite，单写者语义下用 `NullPool` 避免句柄被多任务共享。"""
 
 from __future__ import annotations
 
@@ -25,14 +20,10 @@ from app.utils.datetimes import now_local_naive
 
 logger = logging.getLogger(__name__)
 
-# 数据库时间语义版本：
-# 0 = 旧库（系统元数据 UTC / 业务时间混合）
-# 1 = 全库北京时间墙钟
+# 数据库时间语义版本：0 = 旧库 UTC/业务时间混合，1 = 全库北京时间墙钟。
 BEIJING_TIME_USER_VERSION = 1
 
-# 只迁移确定为 UTC 的系统时间列。以下列明确是业务本地时间，不能加 8 小时：
-# activities.start_at/end_at、latest_news_sync_runs.*、latest_news.reviewed_at/
-# last_seen_at、borrowed_at/returned_at、空间数据里的 accessed_at 等。
+# 只迁移确定为 UTC 的系统时间列；活动起止、借阅、空间等业务本地时间列不能加 8 小时。
 _BEIJING_SHIFT_COLUMNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("users", ("created_at",)),
     ("books", ("created_at", "updated_at")),
@@ -121,33 +112,12 @@ engine = create_async_engine(
 
 @event.listens_for(engine.sync_engine, "connect")
 def _set_sqlite_pragma(dbapi_connection, connection_record):
-    """逐连接的 SQLite 设置。五条 PRAGMA 一条都不能删。
-
-    `foreign_keys`：SQLite 默认不强制外键，且按连接生效。
-
-    `temp_store=MEMORY`：把 SQLite 的临时 b-tree 放在内存里，而不是系统临时目录下的
-    文件。缺了它，大事务（批量导入开放数据时实测约 1.5 万行一次提交）会在临时目录
-    不可用或只读的机器上失败并报 `sqlite3.OperationalError: unable to open database
-    file`——错误信息指向数据库文件，真实原因却在临时存储。洞察类查询的排序与分组
-    也一并受益。
-
-    `journal_mode=WAL`：默认的 rollback-journal 模式下一个写者会阻塞所有读者。
-    一次重写入会让不相干的请求报 `database is locked`，连只需要
-    `SELECT ... FROM users` 的登录都失败——馆藏分析把库锁死时就是这样
-    （见 `collection_insight_service`）。WAL 允许读者与单个写者并发，慢写入只拖慢自己。
-
-    `busy_timeout=15000`：等锁最多 15 秒，而不是 Python 默认的 5 秒——
-    对一个还没写完的写入来说 5 秒太短。
-
-    `synchronous=NORMAL`：WAL 的推荐搭配。既保住应用崩溃（本项目现实中的失败模式）
-    下的持久性，又省掉每次提交的 fsync。
-    """
+    """逐连接的 SQLite 设置，五条 PRAGMA 一条都不能删（各自作用见 `AGENTS.md` 的数据库一节）。"""
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA temp_store=MEMORY")
     cursor.execute("PRAGMA busy_timeout=15000")
-    # journal_mode 会持久化在数据库文件里；逐连接设置无害，还让新库在首次连接时
-    # 就采用它。
+    # journal_mode 持久化在数据库文件里；逐连接设置无害，还让新库首次连接即采用。
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA synchronous=NORMAL")
     cursor.close()
@@ -157,14 +127,11 @@ async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit
 
 
 async def _run_migrations(conn) -> None:
-    """给存量表补缺失的列与索引。
-
-    轻量迁移替代品，必须保留：用户手上存在建表更早的 SQLite 库，而
-    `create_all` 只创建缺失的表，既不加列也不补索引。
-    """
+    """给存量表补缺失的列与索引，`create_all` 只建缺失的表、不会给已有表加列。"""
     from sqlalchemy import inspect
 
     async def get_column_names(table_name: str) -> set[str]:
+        """读取指定表的列名集合。"""
         columns = await conn.run_sync(lambda sync_conn: inspect(sync_conn).get_columns(table_name))
         return {c["name"] for c in columns}
 
@@ -187,8 +154,7 @@ async def _run_migrations(conn) -> None:
         await conn.execute(text("ALTER TABLE regulations ADD COLUMN is_vectorized BOOLEAN DEFAULT 0"))
     if "source_url" not in regs_cols:
         await conn.execute(text("ALTER TABLE regulations ADD COLUMN source_url VARCHAR(1000)"))
-    # 规章分类收敛：不单列「开放时间」「会员制度」，存量行归入服务指南。
-    # 幂等；前端筛选与新建表单也只保留 borrowing / conduct / service。
+    # 规章分类幂等收敛为 borrowing / conduct / service，存量 hours/membership 并入服务指南。
     await conn.execute(
         text("UPDATE regulations SET category = 'service' WHERE category IN ('hours', 'membership')")
     )
@@ -203,8 +169,7 @@ async def _run_migrations(conn) -> None:
             text("ALTER TABLE knowledge_entries ADD COLUMN vectorization_version INTEGER DEFAULT 0")
         )
 
-    # 知识库分类与来源统一为界面直接显示的中文值，前端不再做英文→中文的二次映射。
-    # 旧库里的英文代码与 `feq` 拼写在这里幂等迁移；新写入由 Pydantic 归一化。
+    # 旧英文代码与 `feq` 拼写幂等迁移为界面显示的中文值；新写入由 Pydantic 归一化。
     from app.schemas.knowledge import CATEGORY_ALIASES, SOURCE_ALIASES
 
     for legacy, canonical in CATEGORY_ALIASES.items():
@@ -243,10 +208,7 @@ async def _run_migrations(conn) -> None:
     if "process_steps" not in messages_cols:
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN process_steps JSON"))
 
-    # chat_sessions: `user_id` 是建表之后才加进模型的列（ChatSession.user_id，带 index）。
-    # `create_all` 只建缺失的表、绝不给已有表补列，所以早于该变更的存量库会在首次写入
-    # 会话时报 `table chat_sessions has no column named user_id`。这一列是索引列，
-    # 索引同样要补，否则存量库按用户查会话会退化成全表扫描。
+    # `user_id` 是建表后加的列：存量库要补列与索引，否则首次写入会话失败或退化为全表扫描。
     sessions_cols = await get_column_names("chat_sessions")
     if "user_id" not in sessions_cols:
         await conn.execute(text("ALTER TABLE chat_sessions ADD COLUMN user_id INTEGER"))
@@ -254,9 +216,7 @@ async def _run_migrations(conn) -> None:
         await conn.execute(text("ALTER TABLE chat_sessions ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT 0"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chat_sessions_user_id ON chat_sessions (user_id)"))
 
-    # books: 图书馆开放数据导入需要书目记录号与索书号。
-    # marc_no 是导入的幂等键，因此需要唯一索引；存量行全为 NULL，SQLite 允许
-    # 唯一索引中存在多个 NULL，所以无需回填。
+    # `marc_no` 是导入幂等键，需唯一索引；SQLite 允许多个 NULL，存量行无需回填。
     books_cols = await get_column_names("books")
     if "marc_no" not in books_cols:
         await conn.execute(text("ALTER TABLE books ADD COLUMN marc_no VARCHAR(64)"))
@@ -265,8 +225,7 @@ async def _run_migrations(conn) -> None:
         await conn.execute(text("ALTER TABLE books ADD COLUMN call_no VARCHAR(64)"))
     await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_books_call_no ON books (call_no)"))
 
-    # 馆藏检索：FTS5 trigram 索引 + 就绪标记。FTS5 不可用时只保留标记表，
-    # 搜索服务会自动回退到两段扫描；启动不能因为缺少 FTS5 而失败。
+    # FTS5 trigram 索引与就绪标记；FTS5 不可用时只留标记表，搜索自动回退，启动不能失败。
     await conn.execute(
         text(
             "CREATE TABLE IF NOT EXISTS search_index_state ("
@@ -325,30 +284,17 @@ async def _run_migrations(conn) -> None:
     except OperationalError:
         logger.warning("SQLite FTS5 unavailable; books search will use scan fallback")
 
-    # borrowing_records 上 `book_id` 的索引。
-    #
-    # `create_all` 只建缺失的表，不会给已有表补索引，所以存量库必须在这里补。
-    # 回归绊线：缺了它时实测过——`collection_insight_service._idle_counts` 在
-    # 453,255 册馆藏上做
-    # `NOT EXISTS(... WHERE borrowing_records.book_id = books.id)`，而
-    # `borrowing_records` 只有 user_id 索引，QUERY PLAN 是
-    # `SCAN books (453,255 行) / CORRELATED SCALAR SUBQUERY / SCAN borrowing_records`。
-    #   1) 无索引：单条 38.87 秒、两条 76 秒
-    #   2) 有索引：0.09 秒（快约 457 倍），且索引构建只花 0.01 秒
-    # 这条路径是对话工具 `collection_insights` 每轮都会走的，所以它同时也是一处
-    # 「一次提问阻塞数据库 99 秒」的根因。
+    # 补 `borrowing_records.book_id` 索引；缺了它馆藏分析的 NOT EXISTS 关联子查询会全表扫描。
     await conn.execute(
         text("CREATE INDEX IF NOT EXISTS ix_borrowing_records_book_id ON borrowing_records (book_id)")
     )
 
-    # latest_news: 最新消息正文的结构化 HTML。旧行没有这一列时先补空，
-    # 之后由同步流程按需回填；不回填也能退回 content 纯文本。
+    # 最新消息正文的结构化 HTML；旧行补空列后由同步流程按需回填，可退回 content 纯文本。
     latest_news_cols = await get_column_names("latest_news")
     if "content_html" not in latest_news_cols:
         await conn.execute(text("ALTER TABLE latest_news ADD COLUMN content_html TEXT"))
 
-    # 特藏条目的清理/归档列。`create_all` 不会给已有表加列，缺了这一段，
-    # 存量库在清理脚本第一次写归档状态时就会失败。
+    # 特藏条目的清理/归档列；不补列时存量库首次写归档状态会失败。
     special_cols = await get_column_names("special_collection_items")
     for column, ddl in (
         ("content_archive", "TEXT"),
@@ -358,8 +304,7 @@ async def _run_migrations(conn) -> None:
         if column not in special_cols:
             await conn.execute(text(f"ALTER TABLE special_collection_items ADD COLUMN {column} {ddl}"))
 
-    # 策展：语义化描述、章节/标签/图谱节点/版式、状态与更新时间。
-    # 存量行必须默认为 published —— 它们本来就在页面上展示，升级后不能集体消失。
+    # 策展相关列；存量行必须默认 published，升级后不能集体消失。
     exhibition_cols = await get_column_names("exhibitions")
     if exhibition_cols:
         for column, ddl in (
@@ -385,12 +330,7 @@ async def _run_migrations(conn) -> None:
     if stop_cols and "section_index" not in stop_cols:
         await conn.execute(text("ALTER TABLE exhibition_stops ADD COLUMN section_index INTEGER DEFAULT 0"))
 
-    # activities: AI 整理所需的列。
-    #
-    # 这一组必须走迁移：`activities` 表早已建出来，而
-    # `Base.metadata.create_all` 只创建缺失的表，绝不会给已有表加列。
-    # 缺了这一段，任何存量库都会在第一次插入活动时撞上
-    # `table activities has no column named content_raw`。
+    # AI 整理所需的列；activities 表早已建出，必须走迁移补列。
     activities_cols = await get_column_names("activities")
     if activities_cols:
         for column, ddl in (
@@ -408,35 +348,23 @@ async def _run_migrations(conn) -> None:
         await conn.execute(
             text("CREATE INDEX IF NOT EXISTS ix_activities_refine_status ON activities (refine_status)")
         )
-        # 进程重启会中断后台整理；不能把 running 永久留在「整理中」。
-        # 必须放在补列之后：存量 activities 表可能还没有 refine_status。
+        # 进程重启后 running 整理必须标 failed；放在补列之后，旧表可能还没有 refine_status。
         await conn.execute(
             text("UPDATE activities SET refine_status = 'failed' WHERE refine_status = 'running'")
         )
 
-    # 检索与馆藏分析路径补的索引。`create_all` 只建缺失的表，已有表上的新索引必须走这里，
-    # 否则老库上的这些查询会一直做全表扫描（`books.title` 被编目重复的 GROUP BY 与
-    # 关联计数用到；`knowledge_triples.predicate` 是图谱筛选下推 SQL 的过滤列）。
+    # 检索与馆藏分析路径的索引；已有表上的新索引必须走这里，否则老库一直全表扫描。
     for ddl in (
         "CREATE INDEX IF NOT EXISTS ix_books_title ON books (title)",
         "CREATE INDEX IF NOT EXISTS ix_books_location_id ON books (location_id)",
         "CREATE INDEX IF NOT EXISTS ix_knowledge_triples_predicate ON knowledge_triples (predicate)",
-        # 列表端点每次请求都按 updated_at 倒序分页（chat.py 会话列表、knowledge.py
-        # 列表）；模型上的 index=True 只对新库生效，存量库不补的话每条列表请求
-        # 都是一次全表排序。
+        # 列表端点按 updated_at 倒序分页；模型 index=True 只对新库生效，存量库必须在这里补。
         "CREATE INDEX IF NOT EXISTS ix_chat_sessions_updated_at ON chat_sessions (updated_at)",
         "CREATE INDEX IF NOT EXISTS ix_knowledge_entries_updated_at ON knowledge_entries (updated_at)",
     ):
         await conn.execute(text(ddl))
 
-    # `special_collection_items.source_url` 上只有带导入标记的行需要唯一
-    # （`libdata:scholar:<姓名>` / `demo:…`）：它们既是出处也是导入的幂等键。
-    # 管理端手工录入的来源链接不在此列 —— 同一天然页可能对应多个条目，全局唯一会把
-    # 合法的管理操作变成 IntegrityError。所以这里建的是部分唯一索引。
-    #
-    # 回归绊线：早期版本建过同名但无 WHERE 的全局唯一索引，而
-    # `CREATE ... IF NOT EXISTS` 不会替换已存在的索引，老库会一直保留更严的约束。
-    # 必须先按 sqlite_master 里的定义判断，必要时 DROP 再重建。
+    # 只有带导入标记的行需要 source_url 唯一（幂等键），故建部分唯一索引；IF NOT EXISTS 不替换旧索引，先查定义必要时 DROP 重建。
     marker_filter = "source_url LIKE 'libdata:scholar:%' OR source_url LIKE 'demo:%'"
     index_def = (
         await conn.execute(
@@ -450,8 +378,7 @@ async def _run_migrations(conn) -> None:
         await conn.execute(text("DROP INDEX ix_special_collection_items_source_url"))
         index_def = None
 
-    # 建之前先查历史重复：直接建唯一索引撞上有重复的库时，应用会在启动阶段失败，
-    # 而且报错只说索引建不起来，不说哪几条重复。这里报出清单并跳过，让管理员清理后重启。
+    # 建唯一索引前先查历史重复：有重复时报出清单并跳过，避免启动阶段失败。
     duplicated = (
         await conn.execute(
             text(
@@ -476,8 +403,7 @@ async def _run_migrations(conn) -> None:
             )
         )
 
-    # 一次性把旧库里的 UTC 系统元数据迁到北京时间墙钟。放在所有补列之后，
-    # 这样旧库新增的时间列也已经存在。业务本地时间列不在迁移表里。
+    # 一次性把 UTC 系统元数据迁到北京时间墙钟；放在所有补列之后，业务本地时间列不在迁移表里。
     version = int((await conn.execute(text("PRAGMA user_version"))).scalar() or 0)
     if version < BEIJING_TIME_USER_VERSION:
         for table, columns in _BEIJING_SHIFT_COLUMNS:
@@ -494,9 +420,7 @@ async def _run_migrations(conn) -> None:
 
         latest_columns = await get_column_names("latest_news")
         if "updated_at" in latest_columns:
-            # updated_at 历史上混有两种写法：默认值是 UTC，管理员编辑是本地墙钟。
-            # 只把「+8 后与 last_seen_at 基本重合」的 UTC 行迁移过去；
-            # 已经是本地时间的行保持不动。
+            # updated_at 存有 UTC 与本地墙钟混合值；只迁移 +8 后与 last_seen_at 基本重合的 UTC 行。
             if "last_seen_at" in latest_columns:
                 condition = (
                     "last_seen_at IS NULL OR "
@@ -521,8 +445,7 @@ async def init_database() -> None:
     """建缺失的表，然后给存量表补列、索引与时间语义迁移。"""
     from app.database.models import Base
 
-    # 备份是同步 sqlite3 整库复制，不能在事件循环上执行；它也只发生在
-    # 首次时间语义迁移，之后的启动只做一次轻量版本检查。
+    # 备份是同步整库复制，必须下放到线程；只发生在首次时间语义迁移。
     await asyncio.to_thread(_backup_before_beijing_migration)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

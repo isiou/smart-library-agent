@@ -28,8 +28,10 @@ export const TOOL_META = {
   },
   search_latest_news: { icon: 'calendar', label: '查询图书馆最新消息', progress: '正在查找最新消息与通知' },
   get_latest_news_detail: { icon: 'newspaper', label: '读取消息详情', progress: '正在读取官网消息全文' },
-  search_books_online: { icon: 'external-link', label: '补充网络书目', progress: '正在查询公开网络信息' },
-  fetch_web_page: { icon: 'file-text', label: '读取网页正文', progress: '正在读取网页内容' },
+  search_web: { icon: 'external-link', label: '联网搜索', progress: '正在搜索网络信息' },
+  fetch_web_page: { icon: 'file-text', label: '读取网页与图片', progress: '正在读取网页和图片' },
+  search_web_images: { icon: 'image', label: '搜索网页图片', progress: '正在搜索并整理图片' },
+  get_library_workflow: { icon: 'layers', label: '展示找书流程', progress: '正在整理图书馆服务流程' },
   remember_user_preference: { icon: 'plus', label: '更新阅读偏好', progress: '正在保存你的阅读偏好' },
   log_recommendation_feedback: {
     icon: 'check-circle',
@@ -66,6 +68,8 @@ const LEGACY_TOOL_ALIASES = new Map([
   ['special_collection_search', 'search_special_collections'],
   ['collection_insights', 'get_collection_insights'],
   ['space_utilization', 'get_space_utilization'],
+  ['search_books_online', 'search_web'],
+  ['show_library_workflow', 'get_library_workflow'],
 ])
 
 /** 取某个工具的展示元数据；历史消息里的旧工具名也映射到当前元数据。 */

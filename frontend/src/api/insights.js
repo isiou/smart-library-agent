@@ -9,14 +9,12 @@ import client from './client'
 
 // Tier 2.7 馆藏分析
 
-/**
- * 读取馆藏分析报告。
- *
- * 默认不触发重算：一次全量分析要写库，并在 books 表上做聚合；长时间持锁会把
- * 登录等无关请求一起拖死（database is locked）。不能因为「打开了页面」就隐式执行。
- * 回归绊线：默认 `refresh:true` 会让每次打开页面都跑一次全量分析。
- * 「重新分析」按钮走 refreshCollection()。
- */
+// 读取馆藏分析报告。
+//
+// 默认不触发重算：一次全量分析要写库，并在 books 表上做聚合；长时间持锁会把
+// 登录等无关请求一起拖死（database is locked）。不能因为「打开了页面」就隐式执行。
+// 回归绊线：默认 `refresh:true` 会让每次打开页面都跑一次全量分析。
+// 「重新分析」按钮走 refreshCollection()。
 export async function getCollectionReport(params = {}) {
   const { data } = await client.get('/insights/collection', {
     params: { refresh: false, ...params },
@@ -37,7 +35,7 @@ export async function getThresholds() {
   return data
 }
 
-/** 馆藏与流通总量：只读标量聚合，用于分析页概览。 */
+// 馆藏与流通总量：只读标量聚合，用于分析页概览。
 export async function getCollectionOverview() {
   const { data } = await client.get('/insights/collection/overview')
   return data

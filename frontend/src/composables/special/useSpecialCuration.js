@@ -129,6 +129,5 @@ export function useSpecialCuration({ auth, router, run, error, notice, askConfir
     makeExhibition,
     setExhibitionStatus,
     removeExhibition,
-    doRemoveExhibition,
   }
 }

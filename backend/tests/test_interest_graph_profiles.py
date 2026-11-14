@@ -1,6 +1,4 @@
-"""
-`build_profiles` 的类目计数读取路径与借阅频次顺序
-"""
+"""`build_profiles` 的类目计数读取路径与借阅频次顺序"""
 # 回归绊线：分组写错不会报错，只会让读得最多的类目不再是第一位，图谱看着正常而结论是错的
 
 from __future__ import annotations

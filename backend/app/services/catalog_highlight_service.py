@@ -1,9 +1,4 @@
-"""从 OPAC 热门榜与图书馆官网书单同步热门/推荐快照。
-
-OPAC 提供借阅、评分、收藏、浏览与检索词榜单；官网提供馆员书单与推广文章。
-两处都是静态 HTML，解析选择器集中在本模块，页面结构变化时只需要修这里。
-同步失败不会清空旧快照；每个 `(source, kind)` 的成功/失败状态单独记录。
-"""
+"""从 OPAC 热门榜与图书馆官网书单同步热门/推荐快照。"""
 
 from __future__ import annotations
 
@@ -54,6 +49,8 @@ _sync_lock = asyncio.Lock()
 
 @dataclass(frozen=True)
 class HighlightGroupSpec:
+    """一个热门/推荐组的来源与抓取地址。"""
+
     source: str
     kind: str
     label: str
@@ -257,6 +254,7 @@ def _item(
 
 
 def _parse_opac_table(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any]]:
+    """解析 OPAC 榜单表格为条目列表。"""
     soup = BeautifulSoup(html or "", "html.parser")
     table = soup.select_one("table.table_line") or soup.select_one("table")
     if table is None:
@@ -321,6 +319,7 @@ def _parse_opac_table(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any
 
 
 def _parse_hot_searches(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any]]:
+    """解析热门检索词表格。"""
     soup = BeautifulSoup(html or "", "html.parser")
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -350,6 +349,7 @@ def _parse_hot_searches(html: str, spec: HighlightGroupSpec) -> list[dict[str, A
 
 
 def _parse_library_home(html: str) -> dict[str, list[dict[str, Any]]]:
+    """解析官网首页各 tab 的书单卡片。"""
     soup = BeautifulSoup(html or "", "html.parser")
     parsed: dict[str, list[dict[str, Any]]] = {}
     for spec in LIBRARY_TAB_SPECS:
@@ -400,8 +400,7 @@ def _parse_library_home(html: str) -> dict[str, list[dict[str, Any]]]:
                     call_no=call_no,
                     cover_url=cover,
                     source_url=_absolute(_LIBRARY_BASE, href),
-                    # 码上看书等卡片可能没有 OPAC 记录号，但仍有索书号/出版社；
-                    # 只有既无编号又无书目元数据的才是纯文章（如遇见Book的推文）。
+                    # 有记录号或书目元数据的才算图书，其余按纯文章处理。
                     item_type="book" if is_book else "article",
                     extra={"tab": spec.tab_id, "list_url": spec.more_url},
                 )
@@ -411,6 +410,7 @@ def _parse_library_home(html: str) -> dict[str, list[dict[str, Any]]]:
 
 
 def _parse_new_books(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any]]:
+    """解析新书快报列表页。"""
     soup = BeautifulSoup(html or "", "html.parser")
     rows: list[dict[str, Any]] = []
     for li in soup.select("ul.NUDT-list05 li"):
@@ -438,6 +438,7 @@ def _parse_new_books(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any]
 
 
 async def _fetch(url: str) -> str:
+    """抓取榜单页面 HTML，失败抛 CatalogHighlightError。"""
     try:
         async with httpx.AsyncClient(timeout=OPAC_TIMEOUT_SECONDS, follow_redirects=True) as client:
             response = await client.get(url, headers=_HEADERS)
@@ -464,6 +465,7 @@ async def _record_sync(
     item_count: int,
     error: str,
 ) -> None:
+    """按 (source, kind) 记录单组同步状态。"""
     result = await session.execute(
         select(CatalogHighlightSync).where(
             CatalogHighlightSync.source == spec.source,
@@ -486,6 +488,7 @@ async def _replace_group(
     spec: HighlightGroupSpec,
     rows: list[dict[str, Any]],
 ) -> None:
+    """整体替换单组快照条目。"""
     synced_at = _sync_time()
     try:
         await session.execute(

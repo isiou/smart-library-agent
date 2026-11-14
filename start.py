@@ -56,6 +56,7 @@ def docs_enabled() -> bool:
 
 
 def parse_args() -> argparse.Namespace:
+    """解析命令行参数。"""
     parser = argparse.ArgumentParser(
         description="一键启动（检查环境 -> 装依赖 -> 建数据 -> 起前后端）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -115,8 +116,6 @@ def check_environment(args: argparse.Namespace) -> bool:
     if L.ollama_running():
         models = L.ollama_models()
         L.ok(f"Ollama 在跑，已有模型 {len(models)} 个")
-        # bge-reranker-v2-m3 是 HuggingFace CrossEncoder，不是 Ollama 模型；
-        # 它不会出现在 /api/tags 里，不能并进这一步检查。
         missing = [m for m in ("bge-m3",) if not any(m in x for x in models)]
         if missing:
             L.warn(f"缺模型：{', '.join(missing)} —— 语义检索会降级")
@@ -140,6 +139,7 @@ def marker(path: Path) -> Path:
 
 
 def ensure_backend_deps() -> bool:
+    """创建虚拟环境并安装后端依赖，依赖未变化时跳过。"""
     L.step("后端依赖")
     venv = L.venv_python()
 
@@ -160,8 +160,7 @@ def ensure_backend_deps() -> bool:
         L.fail(f"找不到 {requirements}")
         return False
 
-    # 用一个标记文件跳过重复安装 —— `pip install` 每次都要解析全部依赖，
-    # 在演示现场等它一分钟毫无意义。依赖或约束变了就重装。
+    # 依赖或约束变化时才重装。
     stamp = marker(BACKEND)
     constraint_mtime = constraints.stat().st_mtime_ns if constraints.exists() else 0
     fingerprint = f"{requirements.stat().st_mtime_ns}:{constraint_mtime}"
@@ -188,6 +187,7 @@ def ensure_backend_deps() -> bool:
 
 
 def ensure_frontend_deps() -> bool:
+    """按锁文件安装前端依赖，未变化时跳过。"""
     L.step("前端依赖")
     node_modules = FRONTEND / "node_modules"
     lock = FRONTEND / "package-lock.json"
@@ -208,9 +208,6 @@ def ensure_frontend_deps() -> bool:
         return True
 
     L.info("npm ci（按锁文件安装，与 CI 同一套版本）")
-    # **必须加 --allow-remote=all**：npm 12 的 allow-remote 默认是 none，
-    # 而本仓库锁文件里的 resolved 指向 registry.npmmirror.com，与配置的 registry
-    # 不同源，不加会被拒（EALLOWREMOTE）。见 AGENTS.md。
     result = L.run_script(
         [npm, "ci", "--allow-remote=all"],
         cwd=FRONTEND,
@@ -229,6 +226,7 @@ def ensure_frontend_deps() -> bool:
 
 
 def ensure_data(args: argparse.Namespace) -> bool:
+    """核对数据库完整性，缺失或不完整时运行幂等初始化。"""
     L.step("演示数据")
     db_path = L.sqlite_path()
 
@@ -309,6 +307,7 @@ def ensure_data(args: argparse.Namespace) -> bool:
 
 
 def start_frontend() -> L.Service | None:
+    """启动 Vite 开发服务器；端口已被占用时返回 None。"""
     if L.any_http_ok(L.local_urls(FRONTEND_DEFAULT_PORT)):
         L.warn(f"端口 {FRONTEND_DEFAULT_PORT} 上已经有前端在跑，不再启动新的")
         return None
@@ -323,10 +322,7 @@ def start_frontend() -> L.Service | None:
     log_path = log_dir / "start_frontend.log"
     handle = log_path.open("w", encoding="utf-8", errors="replace", newline="")
 
-    # `--host 127.0.0.1`：Vite 默认绑 `localhost`，而本机 localhost 解析到 IPv6 的
-    # `::1` —— 地址不确定，脚本只能盲等。实测就卡在这里：前端明明跑着，
-    # 检查 `127.0.0.1:5173` 却一直连不上，白等 180 秒后报「没就绪」。
-    # 显式指定 IPv4；不带值的 `--host` 会监听所有网卡，那是不必要的暴露。
+    # 显式绑 IPv4，避免 localhost 解析到 ::1 导致就绪检查连不上。
     proc = subprocess.Popen(
         [npm, "run", "dev", "--", "--host", "127.0.0.1"],
         cwd=str(FRONTEND),
@@ -342,11 +338,7 @@ def start_frontend() -> L.Service | None:
 
 
 def run_checks() -> bool:
-    """按 AGENTS.md §9 的提交前清单逐条跑守卫。任何一步失败即停。
-
-    仓库没有 CI，而这些守卫都曾被人忘记跑过（`ruff check` 与 `ruff format` 一度
-    同时是红的）。把清单收成一条命令，是让「跑一遍」比「不跑」更省事的唯一办法。
-    """
+    """按 AGENTS.md 的提交前清单逐条跑守卫，任何一步失败即停。"""
     venv = L.venv_python()
     npm = shutil.which("npm")
     if not venv.exists():
@@ -385,6 +377,7 @@ def run_checks() -> bool:
 
 
 def main() -> int:
+    """执行一键启动流程，返回进程退出码。"""
     L.setup_console()
     args = parse_args()
 
@@ -466,6 +459,7 @@ def main() -> int:
 
 
 def report(backend_base: str, args: argparse.Namespace) -> None:
+    """打印访问地址、演示账号与演示动线建议。"""
     L.title("已启动")
     print()
     if not args.backend_only:

@@ -636,17 +636,23 @@ function pageChange(next) {
   text-decoration: none;
 }
 
+/* 外链悬停：与本页 .read-more 同款下划线。全局 a:hover 已统一用文字色，
+   链接本身没有下划线时必须自己给出可点反馈。 */
+.original-link:hover {
+  text-decoration: underline;
+}
+
 .article-view {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .article-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
@@ -755,7 +761,7 @@ function pageChange(next) {
 .edit-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .edit-form {
@@ -791,24 +797,20 @@ function pageChange(next) {
 .edit-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .edit-actions {
   justify-content: flex-end;
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
+/* 加载占位块：竖排（图标在上、文案在下）。外壳属性见 style.css 的 .state-card。 */
 .state-card {
   display: grid;
   place-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 210px;
-  padding: var(--space-6);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
 }
 
 @media (max-width: 640px) {

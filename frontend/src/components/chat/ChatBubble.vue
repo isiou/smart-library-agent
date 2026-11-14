@@ -8,6 +8,7 @@ import ChatAttachments from './ChatAttachments.vue'
 import BookResultCards from './BookResultCards.vue'
 import ChoiceFormCard from './ChoiceFormCard.vue'
 import WebImageCards from './WebImageCards.vue'
+import LibraryWorkflowCard from './LibraryWorkflowCard.vue'
 import { useChatStore } from '../../stores/chat'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel, collectionLabel, sourceLabel } from '../../utils/displayLabels'
@@ -119,10 +120,11 @@ const BOOK_TOOL_NAMES = new Set([
   'recommend_books',
   'get_book_detail',
   'get_book_location',
-  'search_books_online',
   'get_book_highlights',
-  // 历史消息仍可能记录旧工具名，保留兼容
+  // 历史消息仍可能记录旧工具名，保留兼容（search_books_online 曾是书目类工具，
+  // 改名 search_web 后已是通用联网搜索，不再参与失败书目步骤的补足抑制）
   'get_popular_books',
+  'search_books_online',
 ])
 const FAILED_SUMMARY_RE = /^(在线目录|本次未能完成)/
 const EMPTY_SUMMARY_RE = /^(没有找到匹配内容|未找到|没有找到|暂时没有|暂未|未发现|目前没有)/
@@ -176,6 +178,23 @@ const processActive = computed(() => {
 const processSeconds = computed(() =>
   props.isStreaming ? props.streamReasoningSeconds : (props.message.reasoning_seconds ?? null),
 )
+
+/**
+ * 时间线的手动展开态（true / false / null，null 跟随自动层）：
+ * 流式中读写 store 的流状态（消息对象还不存在），done 后随消息对象落位，
+ * 组件重挂时从同一字段恢复 —— 手动展开不会被回答完成的瞬间收掉。
+ * 字段是纯本地 UI 状态，不进任何保存 payload。
+ */
+const processManualOpen = computed({
+  get() {
+    if (props.isStreaming) return chatStore.streamToolStepsOpen
+    return props.message.toolStepsOpen ?? null
+  },
+  set(value) {
+    if (props.isStreaming) chatStore.setStreamToolStepsOpen(value)
+    else props.message.toolStepsOpen = value
+  },
+})
 
 const recommendedBooks = computed(() => {
   // 有结构化卡片时反馈在卡片内，正文书名解析只服务没有 `cards` 的旧消息。
@@ -291,6 +310,8 @@ function onAnswerClick(event) {
         v-if="!isUser && processSteps.length"
         :steps="processSteps"
         :active="processActive"
+        :auto-open="isStreaming"
+        v-model:manual-open="processManualOpen"
         :seconds="processSeconds"
         :citation-count="sources ? sources.length : 0"
       />
@@ -311,7 +332,8 @@ function onAnswerClick(event) {
         />
       </div>
 
-      <!-- 需求确认表单：由工具发布，提交后组织成一条普通用户消息继续对话。 -->
+      <!-- 需求确认表单：由工具发布，提交后组织成一条普通用户消息继续对话。
+           它就是本轮的终点，立即展示；其余工具卡片等回答结束才渲染。 -->
       <ChoiceFormCard
         v-for="card in formCards"
         :key="card.id"
@@ -322,12 +344,17 @@ function onAnswerClick(event) {
         @submit="submitForm(card, $event)"
       />
 
+      <!-- 工具卡片（网页图片、流程卡、书目卡）在正文回答结束前不渲染：
+           思考或调用工具阶段就把卡片挂出来，会把未完成的回答提前剧透，
+           也让版面在流式过程中反复跳动。`cards` 帧照常先到，只是等 `done` 后再显示。 -->
       <!-- 网页图片：缓存失败或未被正文引用时仍以画廊兜底展示。 -->
-      <WebImageCards v-if="!isUser && webImageCards.length" :cards="webImageCards" />
+      <WebImageCards v-if="!isUser && !isStreaming && webImageCards.length" :cards="webImageCards" />
+
+      <LibraryWorkflowCard v-if="!isUser && !isStreaming && hasCards" :cards="cards" />
 
       <!-- 书目卡片：字段来自工具发布的结构化结果，推荐反馈内嵌在每条书目里。
            旧消息没有 `cards` 时退回下方按正文书名解析的反馈块。 -->
-      <BookResultCards v-if="!isUser && hasCards" :cards="cards" :feedback-enabled="!isStreaming" />
+      <BookResultCards v-if="!isUser && !isStreaming && hasCards" :cards="cards" />
 
       <!-- 播报这条回答：浏览器原生 TTS，不支持的浏览器隐藏入口。 -->
       <div v-if="!isUser && !isStreaming && ttsSupported && message.content" class="bubble-actions">
@@ -503,7 +530,7 @@ function onAnswerClick(event) {
   width: fit-content;
   max-width: min(78%, 640px);
   align-items: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 /* 助手消息是纯文本，用户消息才有气泡。
@@ -565,7 +592,7 @@ function onAnswerClick(event) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .rec-book-title {
@@ -582,7 +609,7 @@ function onAnswerClick(event) {
 .btn-feedback {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 24px;
   padding: 0 9px;
   border-radius: var(--radius-full);
@@ -621,7 +648,7 @@ function onAnswerClick(event) {
 .feedback-done {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 24px;
   padding: 0 9px;
   border-radius: var(--radius-full);
@@ -677,7 +704,7 @@ function onAnswerClick(event) {
 }
 
 .sources-list {
-  margin-top: 8px;
+  margin-top: var(--space-2);
   display: flex;
   flex-direction: column;
   gap: 10px;

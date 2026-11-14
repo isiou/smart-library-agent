@@ -16,9 +16,8 @@ import { ref } from 'vue'
 import { extractErrorMessage } from '../api/client'
 
 /**
- * @param {string} [fallback='加载失败'] 错误对象里没有任何可展示信息时的兜底文案。
- * @returns {{ loading: import('vue').Ref<boolean>, error: import('vue').Ref<string>,
- *   run: <T>(fn: () => Promise<T>, opts?: { latest?: boolean, latestKey?: string }) => Promise<T|undefined> }}
+ * 参数 `fallback` 是错误对象里没有任何可展示信息时的兜底文案。
+ * 返回 `loading`、`error` 与 `run`；`run` 失败时返回 `undefined`，不重新抛出。
  */
 export function useAsyncGuard(fallback = '加载失败') {
   const loading = ref(false)

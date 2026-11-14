@@ -122,7 +122,7 @@ function showReindexAllNotice(result) {
   }
 }
 
-// --- 管理员：表单处理 ---
+// 管理员：表单处理
 
 function openNewForm() {
   editingReg.value = null
@@ -473,7 +473,7 @@ async function handleReindexOne(reg) {
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .act-btn {
@@ -504,7 +504,9 @@ async function handleReindexOne(reg) {
 }
 .act-del:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  /* 错误底色上的前景用 --color-error-text：亮色下 --color-error 只有 4.4:1，
+     达不到 4.5:1。与 .tag-remove:hover / .attach-del:hover 同款。 */
+  color: var(--color-error-text);
 }
 
 .reg-content {
@@ -518,7 +520,7 @@ async function handleReindexOne(reg) {
 .reg-source-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   margin-bottom: var(--space-3);
   color: var(--color-primary-text);
   font-size: var(--text-sm);
@@ -557,6 +559,6 @@ async function handleReindexOne(reg) {
   border-radius: 50%;
   animation: spin var(--duration-spin) linear infinite;
   vertical-align: middle;
-  margin-right: 4px;
+  margin-right: var(--space-1);
 }
 </style>

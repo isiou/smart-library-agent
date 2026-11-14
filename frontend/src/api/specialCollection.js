@@ -33,7 +33,7 @@ export async function updateItem(id, body) {
   return data
 }
 
-/** 管理员归档 / 恢复一条特藏资料。 */
+// 管理员归档 / 恢复一条特藏资料。
 export async function updateItemStatus(id, status, reason = '') {
   const { data } = await client.patch(`/special-collections/${id}/status`, { status, reason })
   return data
@@ -56,7 +56,8 @@ export async function getEntitySuggestions(q, limit = 10) {
   return data
 }
 
-// ---- 实体别名管理（管理员）----
+// 实体别名管理（管理员）
+//
 // 「别名 → 规范名」的人工映射；规则能推导的简繁/敬称差异由后端读时对齐处理，
 // 不需要登记。登记重复别名返回 409，别名与规范名归一化后相同或成环返回 422。
 
@@ -105,13 +106,11 @@ export async function rebuildGraph(collectionType = '') {
   return data
 }
 
-/**
- * 为特藏建立向量索引。
- *
- * 导入只写 SQLite 行、`is_vectorized` 保持 False —— 索引不会自动建立。
- * 默认只重建公开可见的活跃条目，归档向量保持原样；显式 include_archived
- * 才处理归档。嵌入失败不会删掉已有向量（`replace_entry_vectors` 先算后删）。
- */
+// 为特藏建立向量索引。
+//
+// 导入只写 SQLite 行、`is_vectorized` 保持 False —— 索引不会自动建立。
+// 默认只重建公开可见的活跃条目，归档向量保持原样；显式 include_archived
+// 才处理归档。嵌入失败不会删掉已有向量（`replace_entry_vectors` 先算后删）。
 export async function reindexSpecial({ limit = null, force = false, includeArchived = false } = {}) {
   const params = {}
   if (limit) params.limit = limit

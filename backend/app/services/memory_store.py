@@ -55,16 +55,7 @@ def _matches_query_filter(value: dict[str, Any] | None, query_filter: dict[str, 
 
 
 class LibraryMemoryStore(BaseStore):
-    """基于 SQLAlchemy 的 LangGraph Store，承载跨会话的长期记忆。
-
-    命名空间约定：
-
-      - ("users", "{user_id}", "profile") 用户画像摘要
-      - ("users", "{user_id}", "preferences") 带权重的偏好标签
-      - ("users", "{user_id}", "borrowing") 借阅历史摘要
-      - ("users", "{user_id}", "interests") 从对话中抽取的兴趣
-      - ("users", "{user_id}", "context") 用户自行保存的持久上下文
-    """
+    """基于 SQLAlchemy 的 LangGraph Store，承载跨会话的长期记忆。"""
 
     async def aput(
         self,
@@ -75,6 +66,14 @@ class LibraryMemoryStore(BaseStore):
         *,
         ttl: float | None = None,
     ) -> None:
+        """写入或更新一条记忆。
+
+        Args:
+            namespace: 命名空间
+            key: 键名
+            value: 值
+            index: 索引位置
+        """
         user_id = _user_id_from_namespace(namespace)
         if user_id is None:
             raise ValueError("LibraryMemoryStore namespaces must start with ('users', user_id)")
@@ -120,6 +119,7 @@ class LibraryMemoryStore(BaseStore):
                 await session.commit()
 
     async def aget(self, namespace: tuple[str, ...], key: str) -> Item | None:
+        """读取一条记忆；preferences 命名空间从标签表现算。"""
         user_id = _user_id_from_namespace(namespace)
         if user_id is None:
             return None
@@ -149,6 +149,7 @@ class LibraryMemoryStore(BaseStore):
             )
 
     async def _aget_preferences(self, session, user_id: int, key: str) -> Item | None:
+        """从标签表现算偏好条目。"""
         result = await session.execute(select(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id))
         tags = result.scalars().all()
         if not tags:
@@ -161,6 +162,7 @@ class LibraryMemoryStore(BaseStore):
         )
 
     async def adelete(self, namespace: tuple[str, ...], key: str) -> None:
+        """删除一条记忆。"""
         user_id = _user_id_from_namespace(namespace)
         if user_id is None:
             return
@@ -186,6 +188,7 @@ class LibraryMemoryStore(BaseStore):
         query: str | None = None,
         **kwargs,
     ) -> list[Item]:
+        """按命名空间检索记忆列表。"""
         user_id = _user_id_from_namespace(namespace)
         ns_str = _namespace_to_str(namespace)
         async with async_session() as session:
@@ -222,9 +225,11 @@ class LibraryMemoryStore(BaseStore):
             ]
 
     async def abatch(self, ops: Iterable[Op]) -> list[Result]:
+        """未实现，改用单独的异步方法。"""
         raise NotImplementedError("Use individual async methods (aput, aget, asearch, etc.)")
 
     def batch(self, ops: Iterable[Op]) -> list[Result]:
+        """未实现，改用单独的异步方法。"""
         raise NotImplementedError("Use individual async methods (aput, aget, asearch, etc.)")
 
     async def alist_namespaces(
@@ -260,7 +265,14 @@ class LibraryMemoryStore(BaseStore):
 
 # 供 chat 路由管理记忆的辅助函数
 async def upsert_preference_tag(user_id: int, tag: str, source: str = "chat", delta: int = 1):
-    """偏好标签的权重自增，不存在则新建。"""
+    """偏好标签的权重自增，不存在则新建。
+
+    Args:
+        user_id: 用户 ID
+        tag: 标签
+        source: 来源标识
+        delta: 增量值
+    """
     async with async_session() as session:
         result = await session.execute(
             select(UserPreferenceTag).where(
@@ -328,8 +340,7 @@ async def get_user_profile_text(user_id: int) -> str:
             tag_str = ", ".join(f"{t.tag}" for t in tags)
             parts.append(f"偏好标签: {tag_str}")
 
-        # 用户自己维护的记忆：只注入启用的条目，置顶优先，限制条数与长度，
-        # 避免长期记忆把每轮上下文撑大。
+        # 只注入启用条目，置顶优先，限制条数与长度，避免撑大每轮上下文。
         item_result = await session.execute(
             select(UserMemoryItem)
             .where(UserMemoryItem.user_id == user_id, UserMemoryItem.active.is_(True))

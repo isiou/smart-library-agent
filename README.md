@@ -13,14 +13,14 @@
 | 层       | 技术                                                                                                    |
 | -------- | ------------------------------------------------------------------------------------------------------- |
 | 对话模型 | `deepseek-flash`（DeepSeek API，默认）／`qwen3.5:4b`（Ollama，可选）                                    |
-| LLM 编排 | LangChain + LangGraph（ReAct Agent，29 个工具）                                                         |
+| LLM 编排 | LangChain + LangGraph（ReAct Agent，31 个工具）                                                         |
 | 向量化   | `bge-m3`（Ollama 本地嵌入）                                                                             |
 | 重排     | `bge-reranker-v2-m3`（本地 CrossEncoder）                                                               |
 | 向量库   | ChromaDB（嵌入式持久化，3 个 collection）                                                               |
 | 业务库   | SQLite + SQLAlchemy async（38 张表，仅支持 SQLite）                                                     |
 | 后端框架 | FastAPI + Uvicorn（Python 3.12+）                                                                       |
 | 认证     | JWT (HS256) + bcrypt                                                                                    |
-| 联网搜索 | 可插拔 Provider：博查／百度千帆／SearXNG／DeepSeek 官方 Search；DeepSeek Fetch 抓取正文（均不需要容器） |
+| 联网搜索 | 可插拔 Provider：大陆部署可选博查／百度千帆；图片搜索使用百度千帆图片模态；网页抓取复用 DeepSeek Fetch |
 | 前端框架 | Vue 3 + Vite + Pinia + Vue Router（20 个页面）                                                          |
 
 ---
@@ -116,7 +116,8 @@ npm ci --allow-remote=all && npm run dev
 
 ### 智能对话
 
-- 自然语言图书检索、规章查询、借阅咨询、热门/馆员推荐、读者账户与学习社群，共 29 个工具（见下文）。
+- 自然语言图书检索、规章查询、借阅咨询、热门/馆员推荐、读者账户与学习社群，共 31 个工具（见下文）。
+- 歧义需求可用选择表单生成结构化补充消息；找书流程用可操作步骤卡；网页图片可搜索或从抓取页面提取，并显示可核对的来源。
 - **SSE 流式通信**：前端使用原生 `fetch` 与 `AbortController`，支持精确中断。
 - **三个提问开关**（位于输入框内，与页头“设置”中的长期偏好分开）：
   - **深度思考**：本轮启用模型推理，命中另一张编译好的图；
@@ -146,7 +147,7 @@ npm ci --allow-remote=all && npm run dev
 | 4   | `get_book_location`             | 图书物理位置（编号优先，书名回退并说明）         |
 | 5   | `recommend_books`               | 馆藏推荐（类别/关键词）                          |
 | 6   | `search_knowledge_base`         | 知识库与规章检索，由 `scope` 参数限定集合        |
-| 7   | `search_books_online`           | 联网搜索（可插拔 Provider）                      |
+| 7   | `search_web`                    | 联网搜索（可插拔 Provider）                      |
 | 8   | `fetch_web_page`                | 读取网页 Markdown 正文（DeepSeek Fetch）         |
 | 9   | `remember_user_preference`      | 记录偏好到长期记忆                               |
 | 10  | `log_recommendation_feedback`   | 记录推荐反馈                                     |
@@ -168,6 +169,9 @@ npm ci --allow-remote=all && npm run dev
 | 26  | `get_scholar_profile`           | 红树学人的论文、机构与同机构学者                 |
 | 27  | `list_special_exhibitions`      | 已发布的特藏数字展览                             |
 | 28  | `get_special_exhibition_detail` | 已发布特藏展览的叙事、章节与展项                 |
+| 29  | `ask_user`                      | 需求歧义时展示选项表单并组织提交消息             |
+| 30  | `search_web_images`             | 百度千帆图片搜索与来源卡片                       |
+| 31  | `get_library_workflow`          | 展示可操作的找书流程卡                           |
 
 #### 虚拟馆员人格
 
@@ -473,7 +477,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1342 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 1362 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -509,7 +513,7 @@ ai-library-ollama/
 │   │   ├── routers/             # 21 个路由模块
 │   │   ├── services/            # 38 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
-│   │   ├── tools/               # 29 个 LangChain @tool（+ common / registry / arguments）
+│   │   ├── tools/               # 31 个 LangChain @tool（+ common / registry / arguments）
 │   │   ├── schemas/             # 22 个 Pydantic v2 模块
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）

@@ -419,7 +419,7 @@ function navTarget(item) {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 8px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   margin: 1px var(--space-3);
   border-radius: var(--radius-md);
   color: var(--color-nav-text-muted);

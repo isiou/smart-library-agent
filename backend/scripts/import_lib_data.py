@@ -1,35 +1,4 @@
-"""图书馆开放数据导入 CLI。
-
-用法（在 `backend/` 下运行）：
-
-先看规模，不写数据库：
-
-    .venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars --dry-run
-
-正式导入（默认每个学人至少 5 篇论文）：
-
-    .venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars
-
-换门槛、并只导入前 N 位学人（先小规模验证）：
-
-    .venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars --min-papers 20 --limit 50
-
-同时建立向量索引（慢：要调 bge-m3，建议配合 --limit）：
-
-    .venv/Scripts/python.exe scripts/import_lib_data.py --dataset scholars --embed --limit 200
-
-全量：馆藏目录 -> 借阅需求 -> 空间 -> 学者库（顺序有依赖，不要打乱）：
-
-    .venv/Scripts/python.exe scripts/import_lib_data.py --dataset all
-
-设计要点：
-
-- 幂等：以 `libdata:scholar:<规范名>` 为外部键，重跑是更新不是重复插入。
-- 分批提交：默认每 200 位学人提交一次，失败只影响当前批次。
-- 控制台进度只输出 ASCII：本机控制台是 GBK，中文会变乱码；
-  详细日志走 logging，需要中文报告时看日志或数据库。
-- `--dry-run` 不写任何东西，只报告规模与样例，便于先确认解析是否正确。
-"""
+"""图书馆开放数据导入 CLI：学人/馆藏/借阅需求/空间数据集，幂等，支持 dry-run。"""
 
 from __future__ import annotations
 
@@ -48,28 +17,26 @@ if str(BACKEND) not in sys.path:
 from app import lib_data  # noqa: E402
 
 
-# 数据集路径只从 `app.lib_data` 取：这里以前硬编码一份、`lib_book_service`
-# 又硬编码一份，目录一改名就有一半代码读不到数据，而且不报错。
+# 数据集路径只从 `app.lib_data` 取，不另行硬编码。
 DEFAULT_LIB_DATA = lib_data.DEFAULT_LIB_DATA_DIR
 SCHOLARS_XLSX = lib_data.DATASETS["scholars"]
 CATALOG_CSV = lib_data.DATASETS["catalog"]
 
-# 空间维度（大赛四大维度之一）。备考联盟文件有两张表：「预约登记」是超集，
-# Sheet1 是它的严格子集（只多一列学期代码），所以只导前者 —— 两张都导会重复计数。
+# 备考联盟只导「预约登记」超集表，避免与 Sheet1 重复计数。
 SEAT_CSV = lib_data.DATASETS["seat_reservations"]
 ROOM_XLSX = lib_data.DATASETS["study_rooms"]
 GATE_XLSX = lib_data.DATASETS["gate_accesses"]
 VISIT_XLSX = lib_data.DATASETS["gate_visits"]
 EXAM_XLSX = lib_data.DATASETS["exam_prep"]
 
-# 空间类数据集统一按「整表替换」导入（见 space_service._replace_dataset）。
-# 已知边界：入馆人次表只覆盖 56,817 名读者中的 40,000 人，其余行在源文件里是空的。
+# 空间类数据集统一按整表替换导入。
 SPACE_FILES = tuple(
     (name.replace("_", " "), lib_data.DATASETS[name]) for name in lib_data.SPACE_DATASET_NAMES
 )
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """构建命令行参数解析器。"""
     parser = argparse.ArgumentParser(
         description="Import library open data into the AI library system.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -123,6 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def report_distribution(scholars, *, top: int) -> None:
+    """打印学人论文数分布与头部样例。"""
     print(f"  scholars (>= min-papers): {len(scholars):,}")
     if not scholars:
         return
@@ -137,15 +105,12 @@ def report_distribution(scholars, *, top: int) -> None:
 
 
 def _missing(args: argparse.Namespace, names: tuple[str, ...]) -> list[pathlib.Path]:
-    """数据集预检唯一入口：`app/lib_data.py::missing_datasets()`。
-
-    这里以前自写一份 `exists()` 逐个探测，与 `lib_data.py` 的路径表分叉 ——
-    目录一改名就只有一边知道。
-    """
+    """数据集预检，统一走 `lib_data.missing_datasets()`。"""
     return lib_data.missing_datasets(args.lib_data, names)
 
 
 async def run_scholars(args: argparse.Namespace) -> int:
+    """导入学人档案，写库前先做解析校验。"""
     from app.services import lib_data_service as svc
 
     missing = _missing(args, ("scholars",))
@@ -251,8 +216,7 @@ async def run_books(args: argparse.Namespace) -> int:
     print(f"[1/2] reading {path.name} ({path.stat().st_size / 1024 / 1024:.0f} MB) ...")
     started = time.time()
 
-    # 第一遍只算体量很小的类目汇总，不把几十万条 ORM 输入记录留在内存里；
-    # 第二遍才把行流式交给下面的分批事务导入器。
+    # 第一遍只算类目汇总，第二遍才流式交给分批导入器。
     from collections import Counter
 
     classes: Counter = Counter()
@@ -320,11 +284,7 @@ async def run_borrowings(args: argparse.Namespace) -> int:
 
 
 async def run_space(args: argparse.Namespace) -> int:
-    """导入四份空间数据集并产出分布级洞察。
-
-    这里每条结论都是聚合级（楼层 / 区域 / 小时 / 院系）。数据里的读者标识是匿名占位值，
-    因此不产出任何针对个人的结论 —— 见 space_service 的模块 docstring。
-    """
+    """导入五份空间数据集并产出分布级洞察。"""
     from app.database.session import async_session
     from app.services import space_service as space
 
@@ -385,8 +345,7 @@ async def run_space(args: argparse.Namespace) -> int:
         return 0
 
     print("[2/2] importing (full replace per dataset) ...")
-    # 空间表是新增的：与其他数据集不同，本脚本很可能是第一个跑在既有 library.db 上的
-    # 东西，所以必须先确保 schema 存在。init_database() = create_all + 迁移，两者都幂等。
+    # 先确保 schema 存在，init_database 幂等。
     from app.database.session import init_database
 
     await init_database()
@@ -415,6 +374,7 @@ async def run_space(args: argparse.Namespace) -> int:
 
 
 async def main() -> int:
+    """按数据集分发导入任务。"""
     args = build_parser().parse_args()
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
@@ -439,10 +399,7 @@ async def main() -> int:
     if args.dataset == "space":
         return await run_space(args)
     if args.dataset == "all":
-        # 顺序有依赖：
-        # 1) 馆藏目录必须最先 —— 需求分析按类目统计馆藏，先跑它会变成对着空表比较。
-        # 2) 学者库必须留在列表里，放最后是因为它最慢（约 3 分钟）。
-        #    回归绊线：`--dataset all` 一旦漏掉学者库，期望全量导入的人只拿到一份空特藏。
+        # 顺序有依赖：馆藏目录最先，学者库最慢放最后。
         for step in (run_books, run_borrowings, run_space, run_scholars):
             code = await step(args)
             if code != 0:

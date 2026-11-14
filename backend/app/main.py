@@ -49,13 +49,7 @@ logger = logging.getLogger(__name__)
 
 
 def _cors_policy(raw: str) -> dict:
-    """由 `CORS_ORIGINS` 推出中间件参数。
-
-    通配来源与 `allow_credentials` 不能并存：浏览器会直接拒绝「`*` + 允许凭据」的
-    响应，跨域请求全部失败，而报错只出现在浏览器控制台里。本项目的认证是
-    Authorization 头里的 Bearer 令牌，不依赖 Cookie，所以通配时关掉凭据
-    不损失任何功能，也不会把带凭据的跨域请求变成可被任意站点发起的。
-    """
+    """由 `CORS_ORIGINS` 推出中间件参数；通配来源与 `allow_credentials` 不能并存。"""
     origins = [item.strip() for item in raw.split(",") if item.strip()]
     wildcard = "*" in origins
     if wildcard:
@@ -79,11 +73,7 @@ async def _warm_books_fts() -> None:
 
 
 async def _warm_runtime() -> None:
-    """在后台预热嵌入模型、对话运行时与 checkpoint。
-
-    这些操作都会触发重量级 import 或模型加载。放在启动完成之后执行，
-    不阻塞健康检查与静态页面；失败只记日志，离线机器仍可正常浏览。
-    """
+    """在后台预热嵌入模型、对话运行时与 checkpoint，失败只记日志不阻塞启动。"""
     try:
         from app.services.embedding_service import EmbeddingService
 
@@ -110,13 +100,16 @@ async def _warm_runtime() -> None:
 
 
 def track_background_task(coro) -> asyncio.Task:
-    """登记一个后台协程，进程关闭时会被取消；返回任务便于调用方挂完成回调。"""
+    """登记一个后台协程，进程关闭时会被取消。
+
+    Args:
+        coro: 要登记运行的协程。
+    """
     task = asyncio.create_task(coro)
 
     def _log_task_result(done: asyncio.Task) -> None:
+        """任务完成时移出登记表，并兜底记录未捕获异常。"""
         _background_tasks.discard(done)
-        # 各协程内部通常已自捕异常；这里是兜底，防止新增协程忘了 try
-        # 时异常只在 GC 时打一句 "Task exception was never retrieved"。
         if done.cancelled():
             return
         exc = done.exception()
@@ -130,15 +123,18 @@ def track_background_task(coro) -> asyncio.Task:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """应用生命周期：启动初始化与后台任务，关闭时清理资源。
+
+    Args:
+        app: 装配完成的 FastAPI 应用（本函数未使用）。
+    """
     assert_safe_bind(HOST, ALLOW_INSECURE_DEPLOYMENT)
     if not ENABLE_API_DOCS:
         logger.info("API docs disabled; set ENABLE_API_DOCS=true for local demo")
     logger.warning("演示安全边界：默认管理员口令仅限本机/内网；当前未启用 TLS")
 
     ensure_directories()
-    # 长任务注册表只有内存状态，上一次进程留下的 pending/running 都已经是死的：
-    # 启动时统一标成 interrupted，否则面板永远显示“运行中”，同一 key 的下一次
-    # 触发会一直 409。
+    # 上一进程遗留的 pending/running 长任务统一标成 interrupted，避免面板假运行中与重复触发 409。
     from app.services.task_service import mark_interrupted as mark_tasks_interrupted
 
     await asyncio.to_thread(mark_tasks_interrupted)
@@ -164,11 +160,9 @@ async def lifespan(app: FastAPI):
 
     logger.info("Chat provider: %s", provider_label())
 
-    # 在后台启动重排模型的下载/加载。就绪之前重排降级为按分数排序，
-    # 而且它永远不阻塞请求。
+    # 后台加载重排模型；就绪前降级为按分数排序，不阻塞请求。
     RerankerService.warm_up_async()
-    # 嵌入模型与对话运行时的 import 会拉起 torch / LangChain。
-    # 放到后台线程里预热，避免首条检索或首条对话承担冷导入；不阻塞启动。
+    # 后台线程预热重量级 import，避免首条检索或首条对话承担冷导入。
     track_background_task(_warm_runtime())
 
     from app.config import BOOK_SEARCH_FTS_ENABLED, ONLINE_DATA_ENABLED
@@ -176,8 +170,7 @@ async def lifespan(app: FastAPI):
     if BOOK_SEARCH_FTS_ENABLED:
         track_background_task(_warm_books_fts())
 
-    # 三个循环在 online 模式下都启动；是否真正执行由每轮读取的落库配置决定。
-    # 这样管理面板启用一个先前关闭的任务时，不必重启进程。
+    # 三个循环在 online 模式下都启动，是否执行由每轮读取的落库配置决定，改配置不必重启。
     if ONLINE_DATA_ENABLED:
         from app.services.catalog_highlight_service import sync_loop as catalog_sync_loop
         from app.services.latest_news_service import hourly_sync_loop
@@ -195,8 +188,7 @@ async def lifespan(app: FastAPI):
     if _background_tasks:
         await asyncio.gather(*_background_tasks, return_exceptions=True)
 
-    # Agent 的 checkpoint 连接必须在这里关掉：否则 aiosqlite 句柄（连同它的 WAL）
-    # 会一直开到进程退出。
+    # checkpoint 连接必须在这里关掉，否则 aiosqlite 句柄会一直开到进程退出。
     await AgentService.shutdown()
     # ChromaDB 是同步 API，关闭动作不能跑在事件循环上。
     await asyncio.to_thread(close_chromadb)
@@ -240,4 +232,5 @@ app.include_router(sync_admin.router)
 
 @app.get("/")
 async def root():
+    """返回服务名与版本，供探活。"""
     return {"service": "AI Library System", "version": "0.1.0"}

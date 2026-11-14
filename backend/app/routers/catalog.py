@@ -36,20 +36,13 @@ router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 _ONLINE_NOTICE = "检索结果来自图书馆 OPAC，实时返回；馆藏状态与复本以详情为准。"
 _LOCAL_NOTICE = "检索结果来自本地馆藏目录。"
 
-# 复本查询的短缓存（DB-15）：对话卡片书架与检索页对每张可见的 OPAC 卡片各发
-# 一次复本请求，同一记录号在一屏内会被反复请求。30 秒的进程内缓存把重复请求
-# 收敛为一次外呼，代价是馆藏状态最长陈旧 30 秒（产品口径已接受）。这只约束
-# HTTP 端点自身：AGENTS 禁止的是在检索/推荐工具里逐条抓馆藏（把一次检索变成
-# N 次外呼并拖慢整轮对话），端点短缓存与那条约束服务同一目标，不冲突。
-# key 是记录号原串（前导零敏感，OPAC 的 marcRecNo 按字符串保存）；只缓存
-# 成功结果，失败不缓存以免把一次抖动放大成 30 秒错误；事件循环单线程访问，
-# 不需要锁。项目单进程，进程重启即空缓存，无一致性问题。
 _HOLDINGS_TTL_SECONDS = 30.0
 _HOLDINGS_CACHE_MAX = 256
 _holdings_cache: dict[str, tuple[float, list]] = {}
 
 
 def _holdings_cache_get(key: str) -> list | None:
+    """读取未过复本缓存。"""
     entry = _holdings_cache.get(key)
     if entry is None:
         return None
@@ -61,15 +54,15 @@ def _holdings_cache_get(key: str) -> list | None:
 
 
 def _holdings_cache_put(key: str, holdings: list) -> None:
+    """写入复本缓存并淘汰最旧条目。"""
     _holdings_cache[key] = (time.monotonic() + _HOLDINGS_TTL_SECONDS, holdings)
-    # 超限淘汰最旧（expires_at 最早的就是最早写入的）。缓存只有几百条，
-    # 线性扫描足够，不值得为此引入 OrderedDict。
     if len(_holdings_cache) > _HOLDINGS_CACHE_MAX:
         oldest = min(_holdings_cache, key=lambda k: _holdings_cache[k][0])
         _holdings_cache.pop(oldest, None)
 
 
 def _ensure_online() -> None:
+    """非在线 OPAC 模式时拒绝请求。"""
     if not is_online_mode():
         raise HTTPException(status_code=409, detail="当前图书数据源不是在线 OPAC")
 
@@ -109,7 +102,13 @@ async def get_catalog_highlights(
     source: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
 ):
-    """热门榜与馆员推荐快照；两种图书数据源下都可用。"""
+    """热门榜与馆员推荐快照；两种图书数据源下都可用。
+
+    Args:
+        limit: 返回条数上限
+        kind: 类别
+        source: 来源标识
+    """
     return await load_highlights(session, limit=limit, kind=kind, source=source)
 
 
@@ -125,6 +124,7 @@ async def _search_catalog_response(
     category: str,
     current_user,
 ):
+    """在线检索的共用实现。"""
     _ensure_online()
     # 登录用户按账号限流；游客仍按 IP，避免校园 NAT 下所有读者共享一个桶。
     rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read")
@@ -157,7 +157,17 @@ async def browse_catalog(
     category: str = Query(default=""),
     current_user=Depends(get_optional_user),
 ):
-    """在线 OPAC 集合查询（REST 风格）；`/search` 是历史兼容别名。"""
+    """在线 OPAC 集合查询（REST 风格）；`/search` 是历史兼容别名。
+
+    Args:
+        q: 检索词
+        field: 检索字段
+        page: 页码，从 1 开始
+        size: 每页条数
+        sort: 排序字段
+        order: 排序方向
+        category: 分类名
+    """
     return await _search_catalog_response(
         request=request,
         q=q,
@@ -183,7 +193,17 @@ async def search_catalog(
     category: str = Query(default=""),
     current_user=Depends(get_optional_user),
 ):
-    """在线 OPAC 检索的兼容别名；新调用方请使用 `GET /api/v1/catalog`。"""
+    """在线 OPAC 检索的兼容别名；新调用方请使用 `GET /api/v1/catalog`。
+
+    Args:
+        q: 检索词
+        field: 检索字段
+        page: 页码，从 1 开始
+        size: 每页条数
+        sort: 排序字段
+        order: 排序方向
+        category: 分类名
+    """
     return await _search_catalog_response(
         request=request,
         q=q,
@@ -203,6 +223,7 @@ async def get_catalog_book(
     marc_no: str,
     current_user=Depends(get_optional_user),
 ):
+    """在线书目详情。"""
     _ensure_online()
     rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read")
     key = (marc_no or "").strip()
@@ -223,6 +244,7 @@ async def get_catalog_holdings(
     marc_no: str,
     current_user=Depends(get_optional_user),
 ):
+    """在线书目的复本馆藏，带短缓存。"""
     _ensure_online()
     rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read")
     key = (marc_no or "").strip()

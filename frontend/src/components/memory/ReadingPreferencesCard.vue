@@ -270,7 +270,11 @@ function save() {
 .category-choice.active {
   border-color: transparent;
   background: var(--color-nav-active);
-  color: var(--color-primary-text);
+  /* 浅蓝药丸上的文字用墨色：与 .nav-item.active（侧栏激活项）、
+     .session-row.active（会话选中）同一套选中语言 —— 规范里激活态
+     统一是「墨字 + 浅蓝药丸」，亮蓝留给主行动点。
+     顺带修掉 --color-primary-text 压在药丸上只有 4.4:1 的问题。 */
+  color: var(--color-nav-text);
 }
 
 .save-btn {

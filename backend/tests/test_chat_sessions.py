@@ -1,6 +1,4 @@
-"""
-会话历史的 limit 读取与「删除全部会话」的批量删除行为
-"""
+"""会话历史的 limit 读取与删除全部会话的批量删除行为。"""
 
 from __future__ import annotations
 
@@ -11,12 +9,14 @@ import pytest
 
 
 def _make_session(client, headers) -> str:
+    """创建空会话并返回 id。"""
     resp = client.post("/api/v1/chat/sessions", json={}, headers=headers)
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
 
 
 def _run_async(coro):
+    """按平台选择事件循环运行协程。"""
     # 与 conftest 同款：Windows 上多次 asyncio.run 需要 SelectorEventLoop
     kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     return asyncio.run(coro, **kwargs)
@@ -29,6 +29,7 @@ def _insert_messages(session_id: str, contents: list[str]) -> None:
     from app.database.session import async_session
 
     async def run() -> None:
+        """批量插入消息的协程。"""
         async with async_session() as session:
             # 同一秒写入的消息靠 (created_at, id) 次序定序，插入顺序即读取顺序
             session.add_all(
@@ -40,8 +41,10 @@ def _insert_messages(session_id: str, contents: list[str]) -> None:
 
 
 class TestMessagesLimit:
+    """历史消息端点的 limit 参数契约。"""
+
     def test_default_returns_all_chronologically(self, client, student):
-        """默认契约不变：全量返回、时间正序。"""
+        """默认全量返回消息并按时间正序。"""
         session_id = _make_session(client, student)
         try:
             _insert_messages(session_id, ["第一条", "第二条", "第三条"])
@@ -68,6 +71,7 @@ class TestMessagesLimit:
 
     @pytest.mark.parametrize("limit", ["0", "501"])
     def test_limit_out_of_range_is_422(self, client, student, limit):
+        """超出范围的 limit 返回 422。"""
         resp = client.get(
             "/api/v1/chat/sessions/nonexistent000/messages",
             params={"limit": limit},
@@ -78,6 +82,8 @@ class TestMessagesLimit:
 
 
 class TestDeleteAllSessions:
+    """删除全部会话与逐会话的 checkpoint 清理。"""
+
     def test_delete_all_removes_messages_and_sessions(self, client, student, monkeypatch):
         """删除全部会话后消息表与会话表都不留该用户的行；checkpoint 清理仍逐会话执行。"""
         from sqlalchemy import select
@@ -89,6 +95,7 @@ class TestDeleteAllSessions:
         cleared: list[str] = []
 
         async def fake_clear(cls, thread_id):
+            """记录 thread_id 的 checkpoint 清理桩。"""
             cleared.append(thread_id)
 
         monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
@@ -111,6 +118,7 @@ class TestDeleteAllSessions:
         assert {tid.split(":")[-1] for tid in cleared} == {first, second}
 
         async def run():
+            """读取剩余消息与会话的协程。"""
             async with async_session() as session:
                 messages = (
                     (

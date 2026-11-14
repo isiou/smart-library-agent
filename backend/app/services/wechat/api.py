@@ -1,21 +1,4 @@
-"""微信公众号官方 API Provider。
-
-实现依据是微信的公开约定：`cgi-bin/token` 取 access_token，
-`cgi-bin/freepublish/batchget` 拉已发布文章列表。本机没有可用的
-AppID/AppSecret，这段代码从未对真实凭据跑通过，不要把它当成已验证的功能。
-
-首次投入使用前确认这四条：
-
-  - 账号是已认证的服务号且具备 `freepublish` 发布权限，订阅号没有；
-  - `access_token` 有效期 7200 秒且受调用频率限制，本模块按过期时间缓存，
-    多进程部署时各自缓存会互相顶掉（与限流同理，本项目约定单进程）；
-  - 返回的文章只有标题、链接与封面，没有正文，所以每篇要再抓一次链接，
-    这里对每条文章调用一次 `DocumentService.scrape_wechat_url`；
-  - 出错时也是 HTTP 200，必须检查 `errcode`，只看状态码会静默拿到空列表。
-
-未配置凭据时 `is_configured()` 返回 False，工厂会选 `none` Provider 并给出配置提示，
-不会走到这里。
-"""
+"""微信公众号官方 API Provider。"""
 
 from __future__ import annotations
 
@@ -38,6 +21,8 @@ _HTTP_TIMEOUT = 20.0
 
 
 class ApiWechatProvider(WechatProvider):
+    """微信官方 API 的公众号 Provider，需已认证服务号凭据。"""
+
     name = "api"
 
     _token: str = ""
@@ -46,10 +31,12 @@ class ApiWechatProvider(WechatProvider):
 
     @classmethod
     def is_configured(cls) -> bool:
+        """AppID 与 AppSecret 齐备时返回 True。"""
         return bool(WECHAT_APP_ID and WECHAT_APP_SECRET)
 
     @classmethod
     def configuration_hint(cls) -> str:
+        """未配置时展示给管理员的提示。"""
         return (
             "未启用公众号同步；可改用批量导入，或在 backend/.env 配置 "
             "WECHAT_APP_ID、WECHAT_APP_SECRET 并设 WECHAT_SYNC_PROVIDER=api"
@@ -85,8 +72,7 @@ class ApiWechatProvider(WechatProvider):
                     resp.raise_for_status()
                     data = resp.json()
             except Exception:
-                # 不保留异常链：httpx 的 HTTPStatusError 文本包含完整 URL，
-                # AppSecret 会因此进入日志与运行记录的 error 字段。
+                # 不保留异常链，避免含 AppSecret 的完整 URL 进入日志。
                 raise WechatProviderError("获取 access_token 失败，请检查网络后重试") from None
 
             # 微信出错时也是 HTTP 200，必须看 errcode。
@@ -103,6 +89,12 @@ class ApiWechatProvider(WechatProvider):
             return cls._token
 
     async def fetch_articles(self, account: str, limit: int) -> list[WechatArticle]:
+        """拉取已发布文章并补抓正文，空结果时重取 token 重试一次。
+
+        Args:
+            account: 公众号原始 ID。
+            limit: 最多拉取的文章数。
+        """
         token = await self._get_token()
         articles = await self._batch_get(token, limit)
 

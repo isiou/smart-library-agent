@@ -102,12 +102,9 @@ function parseAsBeijing(value) {
 /**
  * 格式化日期。
  *
- * @param {string|Date} value ISO 8601 字符串（后端统一格式）。
- * @param {object} [options] 空值文案与输出风格。
- * @param {string} [options.empty='—'] 空值或无法解析时的文案。
- * @param {'iso'|'locale'|'long'} [options.style='iso'] `iso` → `2026-03-05`；
- *   `locale` → `2026/3/5`；`long` → `2026年3月5日`。
- * @returns {string} 渲染后的日期文本。
+ * 参数 `value` 是 ISO 8601 字符串（后端统一格式）；`options` 给出空值文案与输出风格，
+ * 其中 `empty` 是空值或无法解析时的文案，`style` 取 `iso` / `locale` / `long`。
+ * 返回渲染后的日期文本。
  */
 export function formatDate(value, options = {}) {
   const { empty = EMPTY, style = 'iso' } = options
@@ -181,9 +178,8 @@ export function formatNumber(value) {
  * 下限取 1.5% 而不是 4%：粗下限会把「1 篇论文的年份」画得和「3 篇」几乎一样高，
  * 误导比较。
  *
- * @param {number} value 当前项的值。
- * @param {number} max 该系列的最大值。
- * @returns {string} 可直接绑定到 `:style` 的宽度。
+ * 参数 `value` 是当前项的值，`max` 是该系列的最大值；
+ * 返回可直接绑定到 `:style` 的宽度。
  */
 export function barPercent(value, max) {
   const num = Number(value)

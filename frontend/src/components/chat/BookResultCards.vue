@@ -18,8 +18,6 @@ const router = useRouter()
 
 const props = defineProps({
   cards: { type: Array, default: () => [] },
-  // 流式未结束时不给反馈：此时后端尚未收口，推荐记录可能还没落库。
-  feedbackEnabled: { type: Boolean, default: true },
 })
 
 // 三种来源共用同一张书目卡：推荐、普通检索、馆藏位置。检索结果不是推荐，
@@ -345,7 +343,7 @@ function onBookClick(event, item) {
   const href = detailHref(item)
   if (!href) return
   // 保留 Ctrl/Cmd/Shift/中键的原生行为（新标签页打开）；普通左键走 SPA 路由，
-  // 这样浏览器返回能回到原来的对话，而不是整页重载。
+  // 这样浏览器返回能还原到当前对话，而不是整页重载。
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
   event.preventDefault()
   router.push(href)
@@ -554,11 +552,8 @@ function setFeedbackRef(key, el) {
                     :class="{ active: feedbackGiven[itemKey(card, item)] === true }"
                     :aria-pressed="feedbackGiven[itemKey(card, item)] === true"
                     :disabled="
-                      !feedbackEnabled ||
-                      feedbackGiven[itemKey(card, item)] !== undefined ||
-                      feedbackPending[itemKey(card, item)]
+                      feedbackGiven[itemKey(card, item)] !== undefined || feedbackPending[itemKey(card, item)]
                     "
-                    :title="feedbackEnabled ? '' : '回答完成后可反馈'"
                     @click="submitFeedback(card, item, true)"
                   >
                     感兴趣
@@ -569,11 +564,8 @@ function setFeedbackRef(key, el) {
                     :class="{ active: feedbackGiven[itemKey(card, item)] === false }"
                     :aria-pressed="feedbackGiven[itemKey(card, item)] === false"
                     :disabled="
-                      !feedbackEnabled ||
-                      feedbackGiven[itemKey(card, item)] !== undefined ||
-                      feedbackPending[itemKey(card, item)]
+                      feedbackGiven[itemKey(card, item)] !== undefined || feedbackPending[itemKey(card, item)]
                     "
-                    :title="feedbackEnabled ? '' : '回答完成后可反馈'"
                     @click="submitFeedback(card, item, false)"
                   >
                     不感兴趣
@@ -619,7 +611,7 @@ function setFeedbackRef(key, el) {
 .book-group-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
@@ -635,13 +627,6 @@ function setFeedbackRef(key, el) {
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
   opacity: 0.8;
-}
-
-.book-group-hint {
-  margin: 2px 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-2xs);
-  line-height: 1.4;
 }
 
 /* 馆藏位置默认单列，完整展示复本；推荐/检索由 .book-list--carousel
@@ -705,18 +690,9 @@ function setFeedbackRef(key, el) {
   display: none;
 }
 
-.book-drag-hint {
-  margin-left: 6px;
-  color: var(--color-text-muted);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  opacity: 0.8;
-}
-
 .book-carousel-nav {
   display: flex;
-  gap: 4px;
+  gap: var(--space-1);
   margin-left: 6px;
 }
 
@@ -738,7 +714,7 @@ function setFeedbackRef(key, el) {
     color var(--transition-fast);
 }
 
-/* 视觉保持 22px，命中区扩到 38px（对齐 ChatView .row-del 的做法）；
+/* 视觉保持 22px，命中区扩到 38px（与附件删除按钮同一做法）；
    按钮位于 .book-group-head 内，祖先链没有 overflow:hidden，不会被裁剪。 */
 .book-scroll-btn::before {
   content: '';
@@ -756,7 +732,7 @@ function setFeedbackRef(key, el) {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   padding: 10px 12px;
   border-radius: var(--radius-md);
@@ -777,7 +753,7 @@ function setFeedbackRef(key, el) {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   color: inherit;
 }
@@ -786,7 +762,7 @@ function setFeedbackRef(key, el) {
 .book-link-area {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
   color: inherit;
   text-decoration: none;
@@ -809,7 +785,7 @@ function setFeedbackRef(key, el) {
 .book-head {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .book-title {
@@ -907,7 +883,7 @@ function setFeedbackRef(key, el) {
 .book-holdings {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   margin-top: 2px;
 }
 
@@ -915,7 +891,7 @@ function setFeedbackRef(key, el) {
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  gap: 4px;
+  gap: var(--space-1);
   margin-top: 2px;
   padding: 2px 0;
   border: 0;
@@ -926,7 +902,7 @@ function setFeedbackRef(key, el) {
 }
 
 .holding-map-hint:hover {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   text-decoration: underline;
 }
 
@@ -940,7 +916,7 @@ function setFeedbackRef(key, el) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
@@ -970,7 +946,7 @@ function setFeedbackRef(key, el) {
   gap: 6px;
   min-height: 1.8em;
   margin-top: 2px;
-  padding-top: 8px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--color-border-light);
 }
 
@@ -1028,7 +1004,7 @@ function setFeedbackRef(key, el) {
 .feedback-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 24px;
   padding: 0 9px;
   border: 1px solid transparent;
@@ -1069,7 +1045,7 @@ function setFeedbackRef(key, el) {
 .feedback-done {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 24px;
   padding: 0 9px;
   border-radius: var(--radius-full);
@@ -1087,7 +1063,7 @@ function setFeedbackRef(key, el) {
   align-items: center;
   justify-content: center;
   width: 100%;
-  margin-top: 8px;
+  margin-top: var(--space-2);
   padding: 8px 0 0;
   border: 0;
   border-top: 1px solid var(--color-border-light);
@@ -1098,7 +1074,7 @@ function setFeedbackRef(key, el) {
 }
 
 .book-more:hover {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .book-feedback-error {
@@ -1140,10 +1116,6 @@ function setFeedbackRef(key, el) {
 
   .book-list--carousel > .book-item {
     flex-basis: 100%;
-  }
-
-  .book-drag-hint {
-    display: none;
   }
 
   .book-group {

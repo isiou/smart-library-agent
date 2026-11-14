@@ -10,4 +10,10 @@ ruff>=0.15.13
 # ---- Tests ----
 pytest>=8.3
 pytest-asyncio>=0.24
+# 并行执行：`pyproject.toml` 的 addopts 已含 `-n auto --dist loadfile`。
+# 套件按文件分发，每个 worker 进程有独立 PID，`tests/conftest.py` 据此隔离
+# 数据库与向量库目录，因此 worker 之间不共享状态。
+pytest-xdist>=3.6
+# 单用例超时上限：没有它，一个挂起的用例会阻塞整轮（addopts 里已设 300 s）。
+pytest-timeout>=2.3
 pip-audit>=2.9                 # dependency CVE check (optional local gate)

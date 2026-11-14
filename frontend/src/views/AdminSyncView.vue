@@ -863,7 +863,7 @@ onBeforeUnmount(() => {
 .mode-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 3px 8px;
   border-radius: var(--radius-full);
   background: var(--color-success-bg);

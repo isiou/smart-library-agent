@@ -1,6 +1,4 @@
-"""
-`_tool_step_summary` 的判定边界，误判不会报错，只会把成功的检索说成未能完成
-"""
+"""`_tool_step_summary` 的判定边界，误判不会报错，只会把成功的检索说成未能完成"""
 
 from __future__ import annotations
 
@@ -36,12 +34,26 @@ from app.routers.chat import _tool_result_status, _tool_step_summary
         ("在线目录拒绝了本次请求", "在线目录拒绝请求"),
         ("在线目录返回了无法识别的响应", "在线目录响应异常"),
         ("在线目录检索失败：检索词过长", "在线目录检索失败"),
-        # catalog_service 空/坏响应的四条逐字文案（search/get_holdings/get_detail），
-        # 此前不在失败正则里，被过程时间线记成“已完成”
+        # catalog_service 空/坏响应的四条逐字文案。
         ("在线目录没有返回检索数据", "在线目录暂不可用"),
         ("在线目录没有返回馆藏数据", "在线目录暂不可用"),
         ("在线目录没有返回书目数据", "在线目录暂不可用"),
         ("在线目录返回了无法解析的检索结果", "在线目录响应异常"),
+        # 「X暂时不可用，请稍后重试。」是 tool_guard 兜底的主流形态。
+        ("馆藏位置查询暂时不可用，请稍后重试。", "本次未能完成"),
+        ("图书推荐暂时不可用，请稍后重试。", "本次未能完成"),
+        ("知识库检索暂时不可用，请稍后重试；已有资料仍可继续浏览。", "本次未能完成"),
+        ("联网搜索服务暂时不可用，请稍后重试", "本次未能完成"),
+        # 「X失败，请稍后重试。」失败后没有冒号，直接跟标点续行
+        ("阅读活动查询失败，请稍后重试。", "本次未能完成"),
+        ("生成简介失败，请稍后重试。", "本次未能完成"),
+        ("无法读取这张图片：下载失败、图片格式不受支持，或图片站点拒绝了请求。", "本次未能完成"),
+        # 「出错」也是失败词（联网搜索/网页抓取的上游错误提示）
+        ("在线搜索出错 (HTTP 403)：blocked by policy", "本次未能完成"),
+        ("网页抓取服务未启用，请改用馆内资料回答", "本次未能完成"),
+        # 回归绊线：空数据失败：暂时没有 ≠ 暂时没有找到，此前落“已完成”
+        ("暂时没有图书推荐数据。请稍后重试。", "没有找到匹配内容"),
+        ("在线目录暂时没有可取回的推荐数据。请稍后重试。", "没有找到匹配内容"),
     ],
 )
 def test_negative_shapes(content: str, expected: str):
@@ -53,6 +65,8 @@ def test_negative_shapes(content: str, expected: str):
     [
         # 书名本身含“失败”：一次成功的检索不能被说成本次未能完成
         "- 《失败学》\n  作者: 某某\n  简介: 暂无简介",
+        # 书名含“错误”：同理不能被失败词误伤
+        "- 《错误的行为》\n  作者: 理查德·塞勒",
         # 字段值里的“暂无”不是“没有结果”
         "《活着》的详细信息\n  作者: 余华\n  简介: 暂无简介",
         # 成功文本的第二个分句里出现“未找到”
@@ -79,8 +93,7 @@ def test_catalog_hit_is_not_a_failure():
 @pytest.mark.parametrize(
     "summary",
     [
-        # 每个“在线目录 …”摘要都必须被 `_tool_result_status` 记为 failed，
-        # 否则过程时间线会显示“已完成”
+        # 每个“在线目录 …”摘要都必须被记为 failed。
         "在线目录暂不可用",
         "在线目录响应超时",
         "在线目录拒绝请求",
@@ -103,5 +116,25 @@ def test_result_count_from_markdown_links():
     官网新闻与阅读档案的结果是 Markdown 链接，不是书名号
     """
     content = "共找到 2 条：\n- [通知一](https://library.xujc.com/a/page.htm)\n- [通知二](https://library.xujc.com/b/page.htm)"
+
+    assert _tool_step_summary(content) == "找到 2 条结果"
+
+
+def test_result_count_from_numbered_book_items():
+    """
+    特藏检索的条目是「1. 《题名》」编号行，不是短横线行
+    """
+    content = "特藏检索「闽南」共 2 条：\n\n1. 《闽南方言研究》（minnan） [参考 1]\n   摘要：……\n\n2. 《闽南文化概览》（minnan） [参考 2]\n   摘要：……"
+
+    assert _tool_step_summary(content) == "找到 2 条结果"
+
+
+def test_result_count_from_numbered_plain_items():
+    """
+    联网搜索的条目是「1. 标题」编号行，条目内缩进的来源行不能重复计数
+    """
+    content = (
+        "互联网搜索「图书馆」的结果：\n\n1. 第一条结果\n   来源：某站点\n\n2. 第二条结果\n   来源：另一站点"
+    )
 
     assert _tool_step_summary(content) == "找到 2 条结果"

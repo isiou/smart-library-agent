@@ -146,7 +146,7 @@ const routes = [
     // 数字人文展厅的可用宽度与沉浸感是产品体验的一部分，不放在普通内容页框架里。
     meta: { title: '特藏数字人文', standalone: true },
   },
-  // Tier 2.7 馆藏管理智能体（管理员）
+  // Tier 2.7 馆藏分析（管理员）
   {
     path: '/insights',
     name: 'insights',
@@ -161,7 +161,7 @@ const routes = [
     component: () => import('../views/LibraryLayoutView.vue'),
     meta: { title: '馆藏布局' },
   },
-  // 空间维度（大赛四大维度之一；阅读面向所有登录读者）
+  // 空间使用分析（大赛四大维度之一；阅读面向所有登录读者）
   {
     path: '/space',
     name: 'space',

@@ -84,7 +84,7 @@ function goJump() {
 .pager-jump {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .pager-jump input {

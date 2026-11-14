@@ -30,10 +30,12 @@ _MAX_COMMUNITIES = 10
 
 
 def _date_label(value: date | datetime | None) -> str:
+    """日期格式化为 YYYY-MM-DD，缺失时显示未记录。"""
     return value.strftime("%Y-%m-%d") if value else "未记录"
 
 
 def _login_required(action: str) -> str:
+    """生成未登录提示文本。"""
     return f"{action}需要登录后使用。"
 
 
@@ -192,17 +194,19 @@ async def find_reading_peers(limit: int = 5) -> str:
 
 @tool
 @tool_guard("学习社群查询暂时不可用，请稍后重试。")
-async def list_reading_communities() -> str:
+async def list_reading_communities(limit: int = 10) -> str:
     """
     工具作用：列出当前读者可见的阅读兴趣社群与主题。
     使用条件：读者询问“有哪些读书社群”“我属于哪些社群”“想加入阅读小组”时调用。
-    参数与可选：无参数。
+    参数与可选：`limit` 为返回社群数，范围 1–20，默认 10。
     返回值：返回社群名称、主题、关键词、可见成员数量；只有社群成员或管理员可以看到成员名单。
     失败与边界：未登录时提示登录后使用；不展示 private 读者，不展示非成员社群的成员名单，不提供加入或退出操作。
     """
     user_id = current_user_id.get()
     if user_id is None:
         return _login_required("学习社群查询")
+
+    limit = clamp_int(limit, default=_MAX_COMMUNITIES, minimum=1, maximum=20)
 
     is_admin = current_user_role.get() == "admin"
     async with async_session() as session:
@@ -222,7 +226,7 @@ async def list_reading_communities() -> str:
         return "当前还没有可用的阅读社群。可以先补充阅读偏好，系统会在有足够同好时生成社群。"
 
     lines = ["阅读兴趣社群："]
-    for community in communities[:_MAX_COMMUNITIES]:
+    for community in communities[:limit]:
         payload = community.to_dict(
             by_id,
             visible_ids=visible_ids,
@@ -242,9 +246,3 @@ async def list_reading_communities() -> str:
         elif not is_member:
             lines.append("  成员名单仅社群成员可见。")
     return "\n".join(lines)
-
-
-get_my_borrowing_tool = get_my_borrowing
-get_my_reading_profile_tool = get_my_reading_profile
-find_reading_peers_tool = find_reading_peers
-list_reading_communities_tool = list_reading_communities

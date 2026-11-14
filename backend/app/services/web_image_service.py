@@ -1,26 +1,25 @@
-"""网页图片的安全下载与本地缓存。
-
-网页图片是不可信输入：下载前校验协议、主机与 DNS 结果，禁止重定向与代理；
-只接受常见位图格式并限制大小。缓存按内容哈希存放，由同源端点提供给聊天卡片。
-"""
+"""网页图片的安全下载与本地缓存。"""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import ipaddress
+import json
 import os
 import re
 import socket
+import sqlite3
 import time
 from contextlib import suppress
 from dataclasses import dataclass
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from app.config import WEB_IMAGE_CACHE_DIR
+from app.config import WEB_IMAGE_CACHE_DIR, sqlite_file_path
 
 
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
@@ -44,6 +43,8 @@ class WebImageError(RuntimeError):
 
 @dataclass(slots=True)
 class CachedImage:
+    """一张已缓存的网页图片。"""
+
     id: str
     path: str
     mime: str
@@ -81,23 +82,38 @@ def extract_image_urls(markdown: str, page_url: str) -> list[tuple[str, str]]:
 
 
 class _ImageHtmlParser(HTMLParser):
-    """收集 OG/Twitter 图片与正文 img，保持页面出现顺序。"""
+    """收集分享图、正文图及常见懒加载图片，优先保留页面语义图片。"""
 
     def __init__(self) -> None:
         super().__init__()
         self.images: list[tuple[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """从 meta/img/source 标签收集图片地址。"""
         values = {key.lower(): value or "" for key, value in attrs}
         if tag.lower() == "meta":
             name = (values.get("property") or values.get("name") or "").lower()
             content = values.get("content", "").strip()
             if name in {"og:image", "twitter:image"} and content:
                 self.images.append((content, ""))
-        elif tag.lower() == "img":
-            src = values.get("src", "").strip()
-            if src:
-                self.images.append((src, values.get("alt", "").strip()))
+        elif tag.lower() in {"img", "source"}:
+            # 懒加载的真实地址常在 data-src 等属性里，src 可能只是占位图。
+            for key in (
+                "data-original",
+                "data-src",
+                "data-lazy-src",
+                "data-echo",
+                "data-url",
+                "src",
+            ):
+                value = values.get(key, "").strip()
+                if value:
+                    self.images.append((value, values.get("alt", "").strip()))
+            srcset = values.get("data-srcset") or values.get("srcset") or ""
+            for candidate in srcset.split(","):
+                value = candidate.strip().split()
+                if value:
+                    self.images.append((value[0], values.get("alt", "").strip()))
 
 
 async def fetch_html_image_urls(page_url: str) -> list[tuple[str, str]]:
@@ -136,12 +152,13 @@ async def fetch_html_image_urls(page_url: str) -> list[tuple[str, str]]:
             continue
         seen.add(url)
         result.append((url, alt))
-        if len(result) >= MAX_IMAGES_PER_PAGE:
-            break
+    # OG/Twitter 图在 HTML 中通常先于正文图片出现；结果保持 DOM 顺序。
+    result = result[:MAX_IMAGES_PER_PAGE]
     return result
 
 
 async def _assert_public_host(url: str) -> None:
+    """校验协议、主机与 DNS 结果，拒绝非公网地址。"""
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise WebImageError("图片地址不合法")
@@ -166,6 +183,7 @@ async def _assert_public_host(url: str) -> None:
 
 
 def _sniff_mime(data: bytes, declared: str) -> str | None:
+    """按文件头识别图片格式，识别不出时回退声明的 MIME。"""
     declared = (declared or "").split(";", 1)[0].strip().lower()
     if data.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
@@ -179,6 +197,7 @@ def _sniff_mime(data: bytes, declared: str) -> str | None:
 
 
 async def _download(url: str) -> tuple[bytes, str]:
+    """受控下载单张图片并校验格式与大小。"""
     await _assert_public_host(url)
     timeout = httpx.Timeout(10.0, connect=5.0)
     try:
@@ -206,18 +225,61 @@ async def _download(url: str) -> tuple[bytes, str]:
 
 
 def _cleanup_cache(directory: str) -> None:
+    """按小时节流清理过期且未被引用的缓存图片。"""
     global _last_cleanup
     now = time.time()
     if now - _last_cleanup < 3600:
         return
     _last_cleanup = now
+    referenced = _referenced_image_ids()
+    # 数据库读取失败时保留全部缓存，避免已落库卡片指向 404 图片。
+    if referenced is None:
+        return
     try:
         for entry in os.scandir(directory):
-            if entry.is_file() and now - entry.stat().st_mtime > CACHE_TTL_SECONDS:
+            if (
+                entry.is_file()
+                and entry.name.rsplit(".", 1)[0] not in referenced
+                and now - entry.stat().st_mtime > CACHE_TTL_SECONDS
+            ):
                 with suppress(OSError):
                     os.unlink(entry.path)
     except OSError:
         pass
+
+
+def _referenced_image_ids() -> set[str] | None:
+    """查找已持久化卡片引用的缓存图片，数据库不可读时返回 None。"""
+    db_path = sqlite_file_path()
+    if not os.path.isfile(db_path):
+        return set()
+    try:
+        connection = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True, timeout=0.2)
+        try:
+            rows = connection.execute("SELECT cards FROM chat_messages WHERE cards IS NOT NULL")
+            referenced: set[str] = set()
+            for (raw_cards,) in rows:
+                try:
+                    cards = json.loads(raw_cards) if isinstance(raw_cards, str) else raw_cards
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(cards, list):
+                    continue
+                for card in cards:
+                    if not isinstance(card, dict) or card.get("kind") != "web_images":
+                        continue
+                    items = card.get("items")
+                    if not isinstance(items, list):
+                        continue
+                    for item in items:
+                        image_id = item.get("id") if isinstance(item, dict) else None
+                        if isinstance(image_id, str) and _IMAGE_ID_RE.fullmatch(image_id):
+                            referenced.add(image_id)
+            return referenced
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return None
 
 
 async def cache_image(url: str, *, alt: str = "", source_url: str = "") -> CachedImage:
@@ -226,7 +288,7 @@ async def cache_image(url: str, *, alt: str = "", source_url: str = "") -> Cache
     digest = hashlib.sha256(data).hexdigest()
     directory = WEB_IMAGE_CACHE_DIR
     os.makedirs(directory, exist_ok=True)
-    _cleanup_cache(directory)
+    await asyncio.to_thread(_cleanup_cache, directory)
     extension = _IMAGE_TYPES[mime]
     filename = f"{digest}{extension}"
     file_path = os.path.join(directory, filename)

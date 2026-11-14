@@ -266,15 +266,10 @@ export function useSpecialGraph({ run, error, notice, askConfirm, syncGraphScope
     onKeywordInput,
     onSubjectInput,
     clearSubject,
-    suggestionsCleared,
-    suggestEntities,
     loadGraphStats,
     clearGraphScopeFilters,
     reindexAll,
-    doReindex,
     rebuildAll,
-    doRebuildAll,
-    rebuildRunning: rebuildTask.running,
     reindexRunning: reindexTask.running,
     // TaskStatus 展示用：复用 useBackgroundTask 已轮询到的耗时与状态标签，
     // 不在视图里另起一份计时。

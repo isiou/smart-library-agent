@@ -65,6 +65,8 @@ export const useBookStore = defineStore('books', () => {
     loading.value = true
     error.value = null
     try {
+      // db 模式后端不收 field，显式剔除避免字段选择器放开后静默失效
+      const { field, ...dbParams } = params
       const data = isOnline.value
         ? await catalogApi.searchCatalog({
             q: params.q || '',
@@ -74,7 +76,7 @@ export const useBookStore = defineStore('books', () => {
             sort: params.sort || 'relevance',
             order: params.order || 'desc',
           })
-        : await booksApi.searchBooks(params)
+        : await booksApi.searchBooks(dbParams)
       if (ticket !== searchSeq) return
       results.value = data.items
       total.value = data.total

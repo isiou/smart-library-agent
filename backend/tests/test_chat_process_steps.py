@@ -1,15 +1,15 @@
-"""
-思考与工具的交错时间线按 SSE 到达顺序落库，历史回放据此恢复位置
-"""
+"""思考与工具的交错时间线按 SSE 到达顺序落库，历史回放据此恢复位置。"""
 
 from __future__ import annotations
 
 
 async def test_process_steps_preserve_interleaving(client, student, monkeypatch):
+    """process_steps 保留思考与工具的交错顺序。"""
     from app.routers import chat as chat_router
     from app.services import chat_title_service
 
     async def fake_run_stream(messages, **kwargs):
+        """交替发出思考与工具事件的流式桩。"""
         # 签名用 **kwargs：路由以后新增参数时，不能因 TypeError 被吞成失败帧
         yield {"type": "reasoning", "data": {"text": "先判断方向。"}}
         yield {"type": "tool_call", "data": {"tool": "search_books", "args": "人工智能"}}
@@ -27,6 +27,7 @@ async def test_process_steps_preserve_interleaving(client, student, monkeypatch)
         yield {"type": "done", "data": {}}
 
     async def fake_title(content: str) -> str:
+        """返回固定标题的桩。"""
         return "过程顺序验证"
 
     monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
@@ -71,6 +72,7 @@ async def test_process_steps_preserve_interleaving(client, student, monkeypatch)
 
 
 def test_failed_tool_summary_is_marked():
+    """失败类工具结果被标记为 failed。"""
     from app.routers.chat import _tool_result_status
 
     assert _tool_result_status("在线目录检索失败") == "failed"
@@ -80,6 +82,7 @@ def test_failed_tool_summary_is_marked():
 
 
 def test_openapi_exposes_process_steps(client):
+    """MessageResponse 暴露 process_steps 字段。"""
     spec = client.get("/openapi.json").json()
     props = spec["components"]["schemas"]["MessageResponse"]["properties"]
     assert "process_steps" in props

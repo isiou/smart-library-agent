@@ -1,11 +1,4 @@
-"""长期记忆工具。
-
-记忆工具自己落库：没有任何调用方按工具名拦截再代写，因此换一条调用路径也不会
-静默丢数据。
-
-这里没有读取偏好的工具 —— `AgentService._build_user_context` 已经把同一份读者画像
-自动注入每轮对话，模型再调一次只是多一轮检索。
-"""
+"""长期记忆工具：工具自己落库；读者画像已每轮自动注入，故不设读取偏好的工具。"""
 
 from __future__ import annotations
 
@@ -65,7 +58,7 @@ async def log_recommendation_feedback(book_title: str, interested: bool = True) 
 
     book_title = clean_text(book_title, max_chars=120)
     if not book_title:
-        return "参数错误：缺少图书标题。"
+        return "参数错误：请提供书名。"
 
     from app.database.session import async_session
     from app.services.recommendation_feedback_service import (
@@ -83,10 +76,5 @@ async def log_recommendation_feedback(book_title: str, interested: bool = True) 
     if matched:
         return f"已记录反馈：对《{book_title}》{status}。"
 
-    # 没有匹配到 `RecommendationRecord`（反馈可能在推荐之后很久才到来）：
-    # 这条已经单独落库，所以反馈照样被记录。
+    # 未匹配到历史推荐记录时单独存档，反馈同样已落库。
     return f"已记录反馈：对《{book_title}》{status}（未匹配到历史推荐记录，已单独存档）。"
-
-
-remember_user_preference_tool = remember_user_preference
-log_recommendation_feedback_tool = log_recommendation_feedback

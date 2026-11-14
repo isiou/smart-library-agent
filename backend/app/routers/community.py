@@ -1,10 +1,4 @@
-"""兴趣图谱与学习社群接口（Tier 1.2）。
-
-赛题方向「（四）1 AI 驱动的学习社群构建」。
-
-读取接口对所有登录用户开放（读者可以找到学习伙伴、查看自己所属社群）；
-图谱全量视图仅管理员可见，因为其中包含其他读者的院系与兴趣标签。
-"""
+"""兴趣图谱与学习社群端点。"""
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -28,6 +22,7 @@ router = APIRouter(prefix="/api/v1/community", tags=["community"])
 
 
 def _profile_out(profile: igs.InterestProfile, *, include_affiliation: bool = True) -> InterestProfileOut:
+    """构造画像响应，按需隐藏院系专业。"""
     data = profile.to_dict()
     if not include_affiliation:
         data["department"] = None
@@ -48,11 +43,7 @@ async def my_matches(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """学习伙伴撮合：与我兴趣最接近的读者 + 我可能加入的社群。
-
-    `embedded` 为 false 表示嵌入服务不可用，此时匹配退化为标签重叠度，
-    结果仍是可用的，但精度较低。
-    """
+    """学习伙伴撮合与可加入的社群。"""
     limit = max(1, min(limit, 20))
     profiles, communities = await igs.load_snapshot(session)
     admin = is_admin(current_user)
@@ -113,20 +104,13 @@ async def interest_graph(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """兴趣图谱全量视图（管理员）。
-
-    包含所有读者的院系与兴趣标签，因此不对外开放。
-    """
+    """兴趣图谱全量视图，仅管理员。"""
     _profiles, _communities, graph = await igs.load_graph_snapshot(session)
     return InterestGraphOut(**graph)
 
 
 async def _run_community_recompute(task_id: str) -> dict:
-    """重算兴趣画像与社群，并替换社区分组表。
-
-    社群是派生数据：每次分析都从标签与借阅记录重新聚类，而不是累积历史分组，
-    否则读者兴趣变化后旧分组会一直残留。嵌入要逐个读者算一遍，请求里等不起。
-    """
+    """重算兴趣画像与社群，并替换社区分组表。"""
     from sqlalchemy import delete
 
     from app.database.models import CommunityGroup, CommunityMember
@@ -173,11 +157,7 @@ async def _run_community_recompute(task_id: str) -> dict:
     "/recompute", response_model=TaskAcceptedOut, status_code=202, responses={409: {"model": TaskConflictOut}}
 )
 async def recompute(_admin=Depends(require_admin)):
-    """重新计算兴趣图谱与社群（清理旧的社群分组）。
-
-    全量嵌入每一位读者需要数秒到数十秒，改为后台任务并立即返回 202；
-    画像数 / 社群数与嵌入是否可用在任务结果里。同一时间只允许一个重算任务。
-    """
+    """重算兴趣图谱与社群，后台任务执行并返回 202。"""
     try:
         record = task_service.start_task(
             "重算兴趣图谱",
@@ -194,11 +174,7 @@ async def list_readers(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """读者兴趣画像：管理员看全量；其他登录用户只看 public 资料。
-
-    单读者的画像不必另开端点：`build_profiles` 本来就构建全体画像，
-    「按 id 查一个」等于把同一个结果集算一遍再在 Python 里过滤，不省任何开销。
-    """
+    """读者兴趣画像列表，管理员看全量、其他用户只看 public。"""
     profiles, _communities = await igs.load_snapshot(session)
     admin = is_admin(current_user)
     visible = [p for p in profiles if admin or p.profile_visibility == "public"]

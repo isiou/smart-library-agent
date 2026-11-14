@@ -1,8 +1,4 @@
-"""SearXNG 联网搜索 Provider（可选）。
-
-只服务已经自行运行 SearXNG 实例的部署；它不是必需项，
-未配置 `SEARXNG_BASE_URL` 时由工厂返回 None。
-"""
+"""SearXNG 联网搜索 Provider（可选）。"""
 
 from __future__ import annotations
 
@@ -32,25 +28,34 @@ def _map_item(item: dict[str, Any]) -> SearchResult:
 
 
 class SearxngSearchProvider(SearchProvider):
+    """基于自建 SearXNG 实例的搜索 Provider。"""
+
     name = "searxng"
 
     @classmethod
     def is_configured(cls) -> bool:
+        """SearXNG 地址已配置时返回 True。"""
         return bool(SEARXNG_BASE_URL)
 
     @classmethod
     def configuration_hint(cls) -> str:
+        """未配置时展示给管理员的提示。"""
         return "在线搜索未配置：SearXNG 需要可访问的 SEARXNG_BASE_URL。"
 
     async def search(self, query: str, limit: int) -> list[SearchResult]:
+        """执行 SearXNG 搜索，畸形响应降级为空结果。
+
+        Args:
+            query: 检索词。
+            limit: 最多返回的结果条数。
+        """
         body = await request_json(
             f"{SEARXNG_BASE_URL}/search",
             method="GET",
             params={"q": query, "format": "json", "language": "zh-CN"},
         )
 
-        # `results` 可能是显式 null 或非数组：判类型再降级，不能直接交给
-        # build_results（对 None 迭代会抛 TypeError，逃出「降级不抛异常」的约定）。
+        # `results` 可能是 null 或非数组，判类型后降级为空结果，不抛异常。
         entries = body.get("results") if isinstance(body, dict) else None
         if not isinstance(entries, list):
             logger.warning("searxng payload has no usable results array; degrading to empty")

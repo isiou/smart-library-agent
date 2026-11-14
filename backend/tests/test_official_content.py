@@ -1,6 +1,4 @@
-"""
-官网内容接入的解析、环境开关与 API 守卫
-"""
+"""官网内容接入的解析、环境开关与 API 守卫"""
 
 from __future__ import annotations
 
@@ -42,6 +40,7 @@ SAMPLE_ARTICLE = """
 
 
 def test_parse_list_items_and_pagination():
+    """解析官网列表页条目并提取总页数。"""
     items = parse_list_items(SAMPLE_LIST, "https://library.xujc.com/xszl/list.htm")
     assert len(items) == 2
     assert items[0]["title"] == "活动报名丨午间治愈手作"
@@ -51,6 +50,7 @@ def test_parse_list_items_and_pagination():
 
 
 def test_parse_article_preserves_table_rows():
+    """解析文章正文时保留表格行的文本内容。"""
     text = parse_article_text(SAMPLE_ARTICLE)
     assert "活动时间" in text
     assert "读者类型 | 借书总量" in text
@@ -58,16 +58,19 @@ def test_parse_article_preserves_table_rows():
 
 
 def test_title_normalization_only_affects_dedup():
+    """标题归一化只用于去重，去掉前缀并统一小写。"""
     assert normalize_title("活动报名丨周末阅读") == normalize_title("周末阅读")
     assert normalize_title("A B") == "ab"
 
 
 def test_official_source_is_allowed():
+    """知识库来源允许 `图书馆官网`，旧英文代码归一化为中文值。"""
     assert normalize_knowledge_source("图书馆官网") == "图书馆官网"
     assert normalize_knowledge_source("library_official") == "图书馆官网"
 
 
 def test_off_mode_disables_online_capabilities():
+    """off 模式下全部在线数据能力被强制关闭。"""
     from app import config
 
     assert config.ONLINE_DATA_MODE == "off"
@@ -82,6 +85,7 @@ def test_off_mode_disables_online_capabilities():
 
 
 def test_off_mode_overrides_online_settings():
+    """子进程中 off 模式覆盖环境变量里显式开启的在线设置。"""
     env = os.environ.copy()
     env.update(
         {
@@ -114,6 +118,7 @@ def test_off_mode_overrides_online_settings():
 
 
 def test_on_mode_enables_online_capabilities():
+    """子进程中 on 模式下各项在线能力按环境变量生效。"""
     env = os.environ.copy()
     env.update(
         {
@@ -146,6 +151,7 @@ def test_on_mode_enables_online_capabilities():
 
 
 async def test_reading_api_is_disabled_locally(client):
+    """本地模式下阅读活动端点返回未启用与空列表。"""
     response = client.get("/api/v1/reading-activities")
     assert response.status_code == 200
     body = response.json()
@@ -154,6 +160,7 @@ async def test_reading_api_is_disabled_locally(client):
 
 
 async def test_reading_api_filters_and_paginates(client, monkeypatch):
+    """启用后阅读活动端点按专题与关键词过滤并返回专题列表。"""
     from app.database.models import ReadingArticle
     from app.database.session import async_session
     from app.routers import reading as reading_router
@@ -276,9 +283,10 @@ async def test_new_regulation_commits_before_embedding(monkeypatch):
 
 
 class TestSyncLoopMonths:
-    """BE-11：循环壳把本轮读到的 setting 传给回调，months 语义与收口前一致。"""
+    """同步循环把每轮读到的 `months` 设置传给回调，缺失时回退默认值。"""
 
     async def test_months_comes_from_setting_with_default_fallback(self, monkeypatch):
+        """`months` 取自同步设置，无有效值时回退环境默认值。"""
         import asyncio
 
         import pytest

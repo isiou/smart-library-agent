@@ -1,12 +1,4 @@
-"""在线 OPAC 目录服务：检索、书目详情、馆藏复本与字段解析。
-
-数据来自 `OPAC_BASE_URL` 上的 `ajax_search_adv.php`、`item.php` 与
-`ajax_item.php`，只在 `BOOK_DATA_SOURCE=online` 时被工具层和公开目录端点选用。
-接口约定与实测语义见仓库根目录的 `OPAC_API.md`。
-
-OPAC 的 JSON 响应常带 `text/html` 响应头，应用层错误也用 HTTP 200；本模块统一
-把它们收敛成 CatalogError，调用方不需要重复判断响应头或 `err` 字段。
-"""
+"""在线 OPAC 目录服务：检索、书目详情、馆藏复本与字段解析。"""
 
 from __future__ import annotations
 
@@ -80,11 +72,7 @@ def _normalize_title(value: str) -> str:
 
 
 def _title_matches(candidate: str, query: str) -> bool:
-    """题名是否可以作为查询的匹配项。
-
-    前缀匹配是为了让「三体」命中《三体Ⅱ·黑暗森林》，同时避免单字查询把无关的
-    长题名当成同一本书。
-    """
+    """判断题名是否命中查询：剥装饰后按前缀匹配，较短一侧至少两字。"""
     left = _normalize_title(candidate)
     right = _normalize_title(query)
     if not left or not right:
@@ -105,6 +93,7 @@ def _build_search_body(
     sort_type: str,
     filters: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    """组装 ajax_search_adv.php 的检索请求体。"""
     return {
         "searchWords": [
             {
@@ -129,6 +118,7 @@ def _build_search_body(
 
 
 def _parse_search_items(raw_items: Any) -> list[CatalogBook]:
+    """解析检索结果条目，跳过无记录号或无题名的记录。"""
     items: list[CatalogBook] = []
     for raw in raw_items or []:
         if not isinstance(raw, dict):
@@ -159,6 +149,7 @@ def _parse_search_items(raw_items: Any) -> list[CatalogBook]:
 
 
 def _parse_facets(raw_facets: Any) -> list[CatalogFacet]:
+    """解析分面筛选列表。"""
     facets: list[CatalogFacet] = []
     for raw in raw_facets or []:
         if not isinstance(raw, dict):
@@ -207,11 +198,7 @@ def _parse_pub(value: str) -> tuple[str, str]:
 
 
 def _parse_holdings(html: str) -> list[CatalogHolding]:
-    """解析 ajax_item.php 或 item.php 的 #item 馆藏表。
-
-    ajax_item.php 是 5 列，item.php 是 6 列（多「还书位置」）。两者共用同一个表头
-    和 whitetext 行，所以用同一套解析，按实际列数补字段。
-    """
+    """解析 ajax_item.php 或 item.php 的 #item 馆藏表，按实际列数补字段。"""
     soup = BeautifulSoup(html or "", "html.parser")
     holdings: list[CatalogHolding] = []
     for row in soup.select("table#item tr"):
@@ -256,11 +243,7 @@ def _parse_holdings(html: str) -> list[CatalogHolding]:
 
 
 def _parse_item_page(html: str, marc_no: str) -> CatalogBook | None:
-    """解析 item.php 的书目字段；记录不存在时返回 None。
-
-    记录是否存在只看题名，不能用馆藏表里的「请访问厦门大学图书馆……」判断：
-    无复本的有效记录也会输出那句话，用它做哨兵会把整类书目误判成不存在。
-    """
+    """解析 item.php 的书目字段，记录是否存在只看题名是否为空。"""
     soup = BeautifulSoup(html or "", "html.parser")
     page_text = _clean(soup.get_text(" ", strip=True))
 
@@ -325,6 +308,7 @@ def _parse_item_page(html: str, marc_no: str) -> CatalogBook | None:
 
 
 def _attach_holdings(book: CatalogBook, holdings: list[CatalogHolding]) -> CatalogBook:
+    """把馆藏附到书目上并推导状态与架位。"""
     book.holdings = holdings
     book.total_holdings = len(holdings)
     book.available_holdings = sum(1 for item in holdings if "可借" in (item.status or ""))
@@ -345,6 +329,7 @@ async def _request(
     url: str,
     **kwargs: Any,
 ) -> httpx.Response:
+    """发起 OPAC 请求并把传输与状态码错误收敛成 CatalogError。"""
     try:
         response = await client.request(method, url, **kwargs)
     except httpx.TimeoutException as exc:
@@ -362,6 +347,7 @@ async def _request(
 
 
 def _parse_search_response(data: Any, page: int, page_size: int) -> CatalogSearchResult:
+    """校验并解析检索响应，应用层错误收敛成 CatalogError。"""
     if not isinstance(data, dict):
         raise CatalogUnavailableError("在线目录返回了无法识别的响应")
     if data.get("err"):

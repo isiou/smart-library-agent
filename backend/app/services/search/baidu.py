@@ -1,10 +1,4 @@
-"""百度智能云千帆 AI 搜索 Provider。
-
-选用它是因为国内方案里免费额度最高（100 次/天）。
-走千帆 v2 的 `ai_search/web_search` 端点，单个 Bearer API Key 即可。
-
-文档见 https://cloud.baidu.com/doc/qianfan/ 。
-"""
+"""百度智能云千帆 AI 搜索 Provider。"""
 
 from __future__ import annotations
 
@@ -35,17 +29,27 @@ def _map_item(item: dict[str, Any]) -> SearchResult:
 
 
 class BaiduSearchProvider(SearchProvider):
+    """基于百度千帆 `ai_search/web_search` 端点的搜索 Provider。"""
+
     name = "baidu"
 
     @classmethod
     def is_configured(cls) -> bool:
+        """百度 API Key 已配置时返回 True。"""
         return bool(BAIDU_API_KEY)
 
     @classmethod
     def configuration_hint(cls) -> str:
+        """未配置时展示给管理员的提示。"""
         return "在线搜索未配置：请设置 BAIDU_API_KEY（百度智能云千帆 API Key，免费额度 100 次/天）。"
 
     async def search(self, query: str, limit: int) -> list[SearchResult]:
+        """执行百度网页搜索，畸形响应降级为空结果。
+
+        Args:
+            query: 检索词。
+            limit: 最多返回的结果条数。
+        """
         payload = {
             "messages": [{"role": "user", "content": query}],
             "search_source": "baidu_search_v2",

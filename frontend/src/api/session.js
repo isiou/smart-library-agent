@@ -14,7 +14,7 @@ export async function handleUnauthorized(requestToken, { reason } = {}) {
   // 无 token 时发出的请求迟到 401，不能把之后建立的登录态清掉。
   if ((requestToken || '') !== (getToken() || '')) return
   // 区分两种 401 的文案：本地本来就没有 token（如游客点开了需要登录的引用），
-  // 说「过期」是语义错误；只有"曾经登录、凭据失效"才叫过期。
+  // 说「过期」是语义错误；只有已登录态的凭据失效才叫过期。
   const hadToken = Boolean(getToken())
   clearSession()
 

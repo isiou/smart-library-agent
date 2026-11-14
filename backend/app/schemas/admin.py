@@ -1,4 +1,4 @@
-"""管理端书目、用户与借阅的请求/响应模型（含口令字节上限校验）。"""
+"""管理端书目、用户与借阅的请求与响应模型（含口令字节上限校验）。"""
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -6,19 +6,13 @@ from app.schemas.datetimes import LocalDatetimeOptional
 from app.utils.auth import MAX_PASSWORD_BYTES
 
 
-# 系统认得的角色。原先是自由字符串，于是打错一个字母就得到一个「角色名没有意义」的
-# 账号（例如 superadmin 并不是 admin，却也不等于任何受权限保护的类别）。
+# 系统认得的角色。
 ALLOWED_ROLES = ("admin", "student", "teacher")
 BOOK_STATUSES = ("available", "borrowed", "reserved")
 
 
 def _validate_password(v: str) -> str:
-    """拒绝 bcrypt 处理不了的口令长度。
-
-    bcrypt 5.x 在超过 72 字节时抛 `ValueError` 而不是截断，于是登录（与建号）上
-    表现为一个未处理的 500；而且它只在「用户名确实存在」时才崩，等于泄露了账号存在性。
-    这里按字节数校验：中文等非 ASCII 字符每个占 3 字节。
-    """
+    """按 UTF-8 字节数拒绝 bcrypt 处理不了的口令长度。"""
     if len(v.encode("utf-8")) > MAX_PASSWORD_BYTES:
         raise ValueError(
             f"密码过长：不能超过 {MAX_PASSWORD_BYTES} 字节"
@@ -28,6 +22,7 @@ def _validate_password(v: str) -> str:
 
 
 def _validate_role(v: str | None) -> str | None:
+    """校验角色取值，None 表示未提交。"""
     if v is not None and v not in ALLOWED_ROLES:
         raise ValueError(f"role must be one of {', '.join(ALLOWED_ROLES)}")
     return v
@@ -35,10 +30,7 @@ def _validate_role(v: str | None) -> str | None:
 
 # 概览统计
 class AdminStatsOut(BaseModel):
-    """管理端概览的六个计数。
-
-    字段名与 `GET /api/v1/admin/stats` 现有返回键逐字一致，纯声明，不改响应内容。
-    """
+    """管理端概览的六个计数。"""
 
     total_books: int
     total_regulations: int
@@ -50,16 +42,7 @@ class AdminStatsOut(BaseModel):
 
 # 书目管理
 class _BookIdentifierFields(BaseModel):
-    """索书号与书目记录号，创建与更新共用这一段。
-
-    缺了它们，管理端新增的书无法通过 `search_books` 的编号检索命中 ——
-    而那正是 45 万册导入馆藏唯一的精确检索入口。
-
-    `marc_no` 是唯一列，而 SQLite 把空串当作真实值：两条空串会撞唯一索引，
-    两条 NULL 不会。所以空串必须统一归一为 None。
-    回归绊线：这段校验曾只写在 `BookCreate` 上，更新路径
-    PUT /admin/books/{id} 因此能把空串写进唯一列。
-    """
+    """索书号与书目记录号，空串归一为 None 以避开唯一索引冲突。"""
 
     marc_no: str | None = Field(None, max_length=40)
     call_no: str | None = Field(None, max_length=60)
@@ -67,11 +50,14 @@ class _BookIdentifierFields(BaseModel):
     @field_validator("marc_no", "call_no")
     @classmethod
     def blank_to_none(cls, v: str | None) -> str | None:
+        """空白编号归一为 None。"""
         text = (v or "").strip()
         return text or None
 
 
 class BookCreate(_BookIdentifierFields):
+    """新增图书的请求体。"""
+
     title: str = Field(..., min_length=1, max_length=200)
     author: str | None = Field(None, max_length=100)
     isbn: str | None = Field(None, max_length=20)
@@ -84,12 +70,15 @@ class BookCreate(_BookIdentifierFields):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str) -> str:
+        """校验图书状态取值。"""
         if v not in BOOK_STATUSES:
             raise ValueError(f"status must be one of {', '.join(BOOK_STATUSES)}")
         return v
 
 
 class BookUpdate(_BookIdentifierFields):
+    """更新图书的请求体，未提交字段保持原值。"""
+
     title: str | None = Field(None, min_length=1, max_length=200)
     author: str | None = Field(None, max_length=100)
     isbn: str | None = Field(None, max_length=20)
@@ -102,12 +91,15 @@ class BookUpdate(_BookIdentifierFields):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str | None) -> str | None:
+        """校验图书状态取值，允许为空。"""
         if v is not None and v not in BOOK_STATUSES:
             raise ValueError(f"status must be one of {', '.join(BOOK_STATUSES)}")
         return v
 
 
 class BookAdminResponse(BaseModel):
+    """管理端的一条图书响应。"""
+
     id: int
     title: str
     author: str | None = None
@@ -125,6 +117,8 @@ class BookAdminResponse(BaseModel):
 
 
 class BookAdminListResponse(BaseModel):
+    """管理端图书分页列表。"""
+
     items: list[BookAdminResponse] = Field(default_factory=list)
     total: int = 0
     page: int = 1
@@ -132,6 +126,8 @@ class BookAdminListResponse(BaseModel):
 
 
 class LocationAdminResponse(BaseModel):
+    """管理端的一处馆藏架位。"""
+
     id: int
     floor: int
     section: str
@@ -143,6 +139,8 @@ class LocationAdminResponse(BaseModel):
 
 # 用户管理
 class UserCreate(BaseModel):
+    """新建用户的请求体。"""
+
     username: str = Field(..., min_length=3, max_length=50)
     password: str = Field(..., min_length=6)
     full_name: str | None = Field(None, max_length=100)
@@ -156,6 +154,8 @@ class UserCreate(BaseModel):
 
 
 class UserUpdate(BaseModel):
+    """更新用户资料与角色的请求体。"""
+
     full_name: str | None = Field(None, max_length=100)
     role: str | None = None
     department: str | None = Field(None, max_length=100)
@@ -166,6 +166,8 @@ class UserUpdate(BaseModel):
 
 
 class UserAdminResponse(BaseModel):
+    """管理端的一位用户响应，不含密码哈希。"""
+
     id: int
     username: str
     full_name: str | None = None
@@ -179,6 +181,8 @@ class UserAdminResponse(BaseModel):
 
 
 class UserAdminListResponse(BaseModel):
+    """管理端用户分页列表。"""
+
     items: list[UserAdminResponse] = Field(default_factory=list)
     total: int = 0
     page: int = 1
@@ -186,6 +190,8 @@ class UserAdminListResponse(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
+    """管理员重置密码的请求体。"""
+
     new_password: str = Field(..., min_length=6)
 
     _check_password = field_validator("new_password")(_validate_password)
@@ -193,6 +199,8 @@ class ResetPasswordRequest(BaseModel):
 
 # 借阅管理
 class BorrowingAdminResponse(BaseModel):
+    """管理端的一条借阅记录。"""
+
     id: int
     user_name: str | None = None
     book_title: str
@@ -205,6 +213,8 @@ class BorrowingAdminResponse(BaseModel):
 
 
 class BorrowingAdminListResponse(BaseModel):
+    """管理端借阅分页列表。"""
+
     items: list[BorrowingAdminResponse] = Field(default_factory=list)
     total: int = 0
     page: int = 1
@@ -213,6 +223,8 @@ class BorrowingAdminListResponse(BaseModel):
 
 # 索引管理
 class IndexCollectionStatus(BaseModel):
+    """一个向量集合的索引健康状态。"""
+
     key: str
     label: str
     description: str
@@ -239,6 +251,8 @@ class IndexCollectionStatus(BaseModel):
 
 
 class IndexSummary(BaseModel):
+    """全部集合的索引汇总计数。"""
+
     total: int
     indexed: int
     unindexed: int
@@ -248,6 +262,8 @@ class IndexSummary(BaseModel):
 
 
 class IndexJobOut(BaseModel):
+    """一个后台索引任务的状态。"""
+
     id: str
     status: str
     action: str
@@ -265,6 +281,8 @@ class IndexJobOut(BaseModel):
 
 
 class IndexStatusResponse(BaseModel):
+    """索引管理页的完整状态响应。"""
+
     collections: list[IndexCollectionStatus]
     summary: IndexSummary
     active_job: IndexJobOut | None = None
@@ -273,12 +291,16 @@ class IndexStatusResponse(BaseModel):
 
 
 class IndexRebuildAllRequest(BaseModel):
+    """重建全部索引的请求体。"""
+
     include_special: bool = False
     # 防止误触的显式确认；前端确认框会带上这个固定串。
     confirm: str = ""
 
 
 class IndexCleanCollectionResult(BaseModel):
+    """一个集合的孤儿清理结果。"""
+
     key: str
     label: str
     orphan_vectors: int
@@ -288,6 +310,8 @@ class IndexCleanCollectionResult(BaseModel):
 
 
 class IndexCleanResult(BaseModel):
+    """孤儿向量清理的汇总结果。"""
+
     deleted: int
     collections: list[IndexCleanCollectionResult]
     generated_at: str

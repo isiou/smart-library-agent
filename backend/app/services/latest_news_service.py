@@ -19,7 +19,7 @@ from app.prompts.news_prompt import build_review_prompt
 from app.utils.datetimes import now_local_naive
 from app.utils.executors import run_llm
 from app.utils.json_extract import extract_json_array
-from app.utils.sql import escape_like
+from app.utils.sql import like_pattern
 
 
 logger = logging.getLogger(__name__)
@@ -42,8 +42,7 @@ _MAX_HTML = 200000
 # 旧消息没有 content_html 时，每次同步最多回填这么多篇，避免把源站压垮。
 _BACKFILL_LIMIT = 10
 
-# 详情页要保留源网页的段落、表格与图片；其余标签/属性一律剥离。
-# 这里不是通用 HTML 清洗器的替代品，只覆盖官网正文用到的结构。
+# 详情页保留官网正文的段落、表格与图片，其余标签/属性一律剥离。
 _ALLOWED_HTML_TAGS = frozenset(
     {
         "a",
@@ -152,12 +151,7 @@ def _first_srcset_url(value) -> str:
 
 
 def _sanitize_article_html(raw_html: str, base_url: str) -> str:
-    """把官网正文转成可安全 v-html 渲染的结构化 HTML。
-
-    保留 `p` / 标题 / 列表 / `table` / `img` / 链接；删除脚本、事件属性、
-    内联样式与站外协议。图片优先读 `data-src` 等懒加载属性，否则官网页面的
-    占位图会把真实图片全部替换掉。链接和图片的相对地址按文章 URL 补全。
-    """
+    """把官网正文转成可安全 v-html 渲染的结构化 HTML。"""
     soup = BeautifulSoup((raw_html or "")[: _MAX_HTML * 2], "html.parser")
     for comment in soup.find_all(string=lambda text: isinstance(text, Comment)):
         comment.extract()
@@ -194,9 +188,7 @@ def _sanitize_article_html(raw_html: str, base_url: str) -> str:
                     attrs[attr] = value
             attrs["loading"] = "lazy"
             attrs["decoding"] = "async"
-            # 官网正文允许任意外链图片：强制 no-referrer，避免把站内 URL 泄露给
-            # 图片服务器（跟踪像素 / Referer 泄露）。与前端 markdown.js 的图片
-            # 渲染规则对齐。
+            # 外链图片强制 no-referrer，避免站内 URL 经 Referer 泄露，与前端渲染规则对齐。
             attrs["referrerpolicy"] = "no-referrer"
             tag.attrs = attrs
             continue
@@ -251,6 +243,7 @@ def _parse_date(text: str) -> datetime | None:
 
 
 async def _fetch_category(client: httpx.AsyncClient, category: str, list_url: str) -> list[dict]:
+    """抓取一个栏目列表页的文章链接与发布日期。"""
     response = await client.get(list_url)
     response.raise_for_status()
     soup = BeautifulSoup(response.content, "lxml")
@@ -274,6 +267,7 @@ async def _fetch_category(client: httpx.AsyncClient, category: str, list_url: st
 
 
 async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
+    """抓取单篇文章的正文、结构化 HTML 与摘要。"""
     response = await client.get(item["source_url"])
     response.raise_for_status()
     soup = BeautifulSoup(response.content, "lxml")
@@ -297,10 +291,6 @@ async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
 
 def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
     """审核官网内容；模型响应无法解析或模型报错时一律留待审。"""
-    # `generate_text` 是 `document_service` 的模块级函数，不是类方法。
-    # 写成 `DocumentService.generate_text(...)` 会在每次审核时抛 `AttributeError`，
-    # 而 `review_pending` 会吞掉异常并把记录留在 pending ——
-    # 表现成「同步成功但消息永远不出现在页面上」，日志里只有一行 warning。
     from app.services.document_service import generate_text
 
     payload = [
@@ -313,8 +303,7 @@ def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
     ]
     prompt = build_review_prompt(json.dumps(payload, ensure_ascii=False))
     raw = generate_text(prompt, "", temperature=0.0)
-    # 解析不出就抛 ValueError，由 review_pending 捕获后让这批记录继续待审；
-    # {"items": [...]} 这类包装由 extract_json_array 的括号截取兜住。
+    # 解析失败抛 ValueError，由 review_pending 捕获后整批留待审。
     decoded = extract_json_array(raw)
     expected = {i["source_url"] for i in items}
     result = {}
@@ -330,13 +319,12 @@ def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
 
 
 async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, int]:
+    """AI 审核待审消息并发布或驳回，返回 (发布数, 驳回数)。"""
     rows = (
         await session.scalars(
             select(LatestNews)
             .where(LatestNews.status == "pending")
-            # 抓不到正文时只剩下一条题名占位，这种记录绝不自动发布。
-            # 过滤必须下推到 SQL：先 LIMIT 再过滤会让最近 20 条短正文永久占满
-            # 名额，更早的合格记录永远轮不到审核。
+            # 短正文占位记录不自动发布；过滤下推 SQL，避免占满 LIMIT 名额饿死合格记录。
             .where(func.length(func.trim(func.coalesce(LatestNews.content, ""))) >= 30)
             .order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc())
             .limit(limit)
@@ -390,18 +378,7 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
 
 
 def _dedupe_by_url(items: list[dict]) -> list[dict]:
-    """按 `source_url` 去重，栏目取最先出现的那个。
-
-    同一篇文章会同时挂在多个栏目下 —— 实测「信息资源建设指导小组」那一篇出现在
-    最新资讯 / 通知公告 / 讲座信息三个列表里。
-
-    不去重的话，同一个 `source_url` 会被 `session.add()` 两次，commit 时撞上
-    `UNIQUE constraint failed: latest_news.source_url`，整个同步全部失败
-    （不是只丢一条）。
-
-    顺序即 `SOURCES` 的顺序（latest -> notice -> lecture），所以结果是确定的。
-    抽成独立函数是为了能脱离数据库直接测 —— 这个缺陷值得一条回归用例。
-    """
+    """按 `source_url` 去重，栏目取最先出现的那个。"""
     deduped: dict[str, dict] = {}
     for item in items:
         deduped.setdefault(item["source_url"], item)
@@ -409,6 +386,7 @@ def _dedupe_by_url(items: list[dict]) -> list[dict]:
 
 
 async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncRun:
+    """抓取官网栏目、入库新消息并触发 AI 审核，返回本次运行记录。"""
     if _sync_lock.locked():
         raise RuntimeError("最新消息同步正在进行，请稍后再试")
     async with _sync_lock, session_factory() as session:
@@ -416,12 +394,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
         session.add(run)
         await session.commit()
         await session.refresh(run)
-        # 先把 id 取出来。
-        # 下面 `except` 里的 `run.id` 看起来无害，但 `rollback()` 会让 ORM 实例过期，
-        # 之后读任何属性都会触发一次懒加载 —— 那是在同步上下文里发起的 IO，
-        # SQLAlchemy 会抛 `MissingGreenlet`，把真正的异常彻底盖掉。
-        # 实测就是这样：真实错误是 source_url 唯一约束冲突，日志里看到的却是
-        # 「greenlet_spawn has not been called」，完全指不到问题所在。
+        # 先取出 id：rollback 后读 ORM 属性会触发懒加载并抛 MissingGreenlet，盖掉真实异常。
         run_id = run.id
         try:
             async with httpx.AsyncClient(
@@ -444,9 +417,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 if source_errors and not listed:
                     raise RuntimeError("全部官网栏目均同步失败：" + "；".join(source_errors))
 
-                # 跨栏目去重：同一篇文章会同时挂在多个栏目下，不去重会让
-                # commit 撞上 `UNIQUE constraint failed: latest_news.source_url`，
-                # 整个同步全部失败。详见 `_dedupe_by_url` 的说明。
+                # 跨栏目去重，避免同一 source_url 重复入库撞唯一约束。
                 listed = _dedupe_by_url(listed)
 
                 run.fetched = len(listed)
@@ -466,8 +437,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 existing = {row.source_url for row in existing_rows}
                 fresh = [i for i in listed if i["source_url"] not in existing]
 
-                # 只有纯文本的记录没有结构化 HTML，而详情页要显示表格与图片，必须补抓。
-                # 每次有界回填，失败的条目会在下一次同步继续尝试。
+                # 缺结构化 HTML 的旧记录有界补抓，失败条目下次同步再试。
                 for row in [r for r in existing_rows if not r.content_html][:_BACKFILL_LIMIT]:
                     article = {
                         "category": row.category,
@@ -507,8 +477,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 for item in fresh:
                     session.add(LatestNews(**item, last_seen_at=now, status="pending"))
                 if existing:
-                    # 已存在条目只续 `last_seen_at`：`existing` 正是 listed 里已入库的
-                    # 那部分 URL，合并成一条 IN 更新，不再逐行各发一次 UPDATE 往返。
+                    # 已存在条目合并成一条 IN 更新，只续 last_seen_at。
                     await session.execute(
                         LatestNews.__table__.update()
                         .where(LatestNews.source_url.in_(existing))
@@ -530,9 +499,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 run.error = "部分栏目同步失败：" + "；".join(source_errors)[:1800]
         except Exception as exc:
             await session.rollback()
-            # 用先前取出的 `run_id`，不要在这里读 `run.id`。
-            # rollback 会让实例过期，读属性会在同步上下文里触发懒加载并抛
-            # `MissingGreenlet` —— 真正的异常（比如唯一约束冲突）就此丢失。
+            # 用先前取出的 run_id，rollback 后读 run.id 会抛 MissingGreenlet 盖掉真实异常。
             run = await session.get(LatestNewsSyncRun, run_id)
             run.status = "failed"
             run.error = str(exc)[:2000]
@@ -545,12 +512,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
 
 
 async def hourly_sync_loop(session_factory) -> None:
-    """启动时立刻同步一次，之后按落库配置的间隔执行；关闭时短暂轮询等待启用。
-
-    循环骨架（读配置 → 启用时执行 → 异常记日志 → 按配置睡眠）收口到
-    `configurable_sync_loop`（BE-11），本服务只提供执行回调。运行记录由
-    `sync_news` 自己写 `latest_news_sync_runs`，不走壳的 `sync_runs` 记录。
-    """
+    """启动时立刻同步一次，之后按落库配置的间隔执行；关闭时短暂轮询等待启用。"""
     from app.services.sync_admin_service import configurable_sync_loop
 
     async def _work(_setting: dict) -> None:
@@ -568,6 +530,7 @@ async def list_news(
     page: int = 1,
     size: int = 20,
 ):
+    """按栏目、关键词与状态分页查询消息，返回 (行列表, 总数)。"""
     stmt = select(LatestNews)
     count_stmt = select(func.count()).select_from(LatestNews)
     if status:
@@ -577,7 +540,7 @@ async def list_news(
         stmt = stmt.where(LatestNews.category == category)
         count_stmt = count_stmt.where(LatestNews.category == category)
     if q:
-        term = f"%{escape_like(q[:100])}%"
+        term = like_pattern(q[:100])
         where = or_(
             LatestNews.title.ilike(term, escape="\\"),
             LatestNews.summary.ilike(term, escape="\\"),

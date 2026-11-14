@@ -84,7 +84,7 @@ function remove(index) {
 .tag-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 3px 8px;
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
@@ -116,7 +116,9 @@ function remove(index) {
 
 .tag-remove:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  /* 与 .attach-del:hover 同款：错误底色上的前景用 --color-error-text，
+     亮色下 --color-error 只有 4.4:1，达不到 4.5:1。 */
+  color: var(--color-error-text);
 }
 
 .tag-input-row {

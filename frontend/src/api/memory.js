@@ -11,7 +11,7 @@ export async function getProfile() {
   return data
 }
 
-/** 自定义记忆条目。 */
+// 自定义记忆条目。
 export async function listMemoryItems(params = {}) {
   const { data } = await client.get('/memory/items', { params })
   return data
@@ -32,7 +32,7 @@ export async function deleteMemoryItem(itemId) {
   return data
 }
 
-/** 显式阅读偏好。 */
+// 显式阅读偏好。
 export async function getReadingPreferences() {
   const { data } = await client.get('/memory/preferences')
   return data
@@ -43,13 +43,13 @@ export async function updateReadingPreferences(body) {
   return data
 }
 
-/** 更新资料可见性与院系/专业展示开关。 */
+// 更新资料可见性与院系/专业展示开关。
 export async function updateProfileVisibility(payload) {
   const { data } = await client.patch('/memory/profile/visibility', payload)
   return data
 }
 
-/** 按借阅记录重建「由借阅派生」的偏好标签；对话记忆与推荐反馈不受影响。 */
+// 按借阅记录重建「由借阅派生」的偏好标签；对话记忆与推荐反馈不受影响。
 export async function rebuildMemory() {
   const { data } = await client.post('/memory/rebuild')
   return data
@@ -60,7 +60,7 @@ export async function resetMemory() {
   return data
 }
 
-/** 只清除当前用户的推荐记录；偏好标签、对话历史不受影响。 */
+// 只清除当前用户的推荐记录；偏好标签、对话历史不受影响。
 export async function clearRecommendations() {
   const { data } = await client.delete('/memory/recommendations')
   return data

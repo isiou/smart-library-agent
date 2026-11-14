@@ -1,16 +1,4 @@
-"""全生命周期读者服务（Tier 1.3）。
-
-对应赛题方向「（二）3 全生命周期读者服务」：从入学到毕业，提供分阶段的陪伴式服务。
-
-`User.grade` / `department` / `major` 这些列一直都在，但没有任何代码据它们改变行为，
-每个读者拿到的是同一份提示词与同一份工具指引。本模块把这些列变成一个显式阶段，
-连同该阶段的服务重点，渲染成智能体收到的提示词块。
-
-阶段推断刻意接受真实数据里出现的两种写法：
-
-  - 入学年份（"2023"、"23"）：与当前年份做差算出来；
-  - 显式标签（"大一" 到 "大四"、"研一"、"研究生"、"教师"）。
-"""
+"""全生命周期读者服务：把读者阶段渲染成智能体的服务指引块。"""
 
 from __future__ import annotations
 
@@ -41,6 +29,8 @@ UNKNOWN = "unknown"
 
 @dataclass(frozen=True)
 class LifecycleStage:
+    """一个生命周期阶段的服务重点与工具偏好。"""
+
     key: str
     label: str
     # 该阶段读者服务的重点（会渲染进 prompt）
@@ -51,6 +41,7 @@ class LifecycleStage:
     cautions: tuple[str, ...] = field(default=())
 
     def to_dict(self) -> dict:
+        """转成可序列化字典。"""
         return {
             "stage": self.key,
             "label": self.label,
@@ -197,10 +188,7 @@ def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | N
         if label in raw:
             return STAGES[key]
 
-    # 入学年份：2023 / 2023级 / 23
-    # 四位形式先匹配，两位形式必须是独立数字。写成一条交替式 `(20\d{2}|\d{2})` 会先命中
-    # "1980" 里的 "19"，把明显不合理的值（1980）静默变成看似合理的值（2019 → 校友），
-    # 而不是回退成「读者」。
+    # 入学年份：2023 / 2023级 / 23，两位形式必须是独立数字。
     four = re.search(r"(20\d{2})", raw)
     if four:
         enrolled = int(four.group(1))
@@ -230,11 +218,7 @@ def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | N
 def build_lifecycle_block(
     stage: LifecycleStage, *, department: str | None = None, major: str | None = None
 ) -> str:
-    """渲染注入智能体上下文的本阶段服务指引。
-
-    沿用 `agent_service._build_user_context` 里的 `[读者画像 — 用于个性化推荐]`
-    约定：一个系统提示词可以逐字指认的字面标记，后面跟摘要。
-    """
+    """渲染注入智能体上下文的本阶段服务指引。"""
     who = "、".join(p for p in (department, major) if p)
     lines = [LIFECYCLE_HEADER.format(label=stage.label)]
     if who:

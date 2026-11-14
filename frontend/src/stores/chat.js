@@ -62,7 +62,8 @@ export const useChatStore = defineStore('chat', () => {
   const attachmentError = ref('')
 
   // 每个会话一份流式状态 —— 切换会话时不会丢
-  const streamStates = ref({}) // { [sid]: { buffer, toolCalls, sources, callIndex, abortController } }
+  // 字段见 `_ensureStreamState`。
+  const streamStates = ref({})
   const abortController = ref(null)
 
   // 本地消息的稳定 key：服务端消息带 id，而流式产生的消息没有 —— 用下标当 key 会在
@@ -110,6 +111,9 @@ export const useChatStore = defineStore('chat', () => {
         reasoningSeconds: null,
         // 思考与工具调用按发生顺序排成的时间线（见 ChatProcess.vue）。
         steps: [],
+        // 过程时间线的手动展开态（true / false / null）：null 表示跟随自动层。
+        // 纯本地 UI 状态，done 时随消息对象落位（见 onDone），不进任何保存 payload。
+        toolStepsOpen: null,
         // 用户按下「停止生成」时置位：中止与真正的失败要区别对待
         stoppedByUser: false,
       }
@@ -133,6 +137,7 @@ export const useChatStore = defineStore('chat', () => {
     st.reasoningStartedAt = null
     st.reasoningSeconds = null
     st.steps = []
+    st.toolStepsOpen = null
     st.settled = true
   }
 
@@ -170,6 +175,17 @@ export const useChatStore = defineStore('chat', () => {
     const sid = currentSessionId.value
     return sid ? streamStates.value[sid]?.steps || [] : []
   })
+  // 流式过程时间线的手动展开态：null 表示跟随自动层（流式中展开、结束后收起）。
+  const streamToolStepsOpen = computed(() => {
+    const sid = streamingSessionId.value
+    return sid ? (streamStates.value[sid]?.toolStepsOpen ?? null) : null
+  })
+
+  /** 流式期间手动展开 / 收起时间线；done 时随消息对象落位（见 onDone）。 */
+  function setStreamToolStepsOpen(value) {
+    const st = streamStates.value[streamingSessionId.value]
+    if (st) st.toolStepsOpen = value
+  }
 
   const currentMessages = computed(() =>
     currentSessionId.value ? messages.value[currentSessionId.value] || [] : [],
@@ -190,11 +206,10 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /**
-   * 开一个新对话：只清空本地当前会话，不创建服务端会话。
+   * 中断在途流时把已收到的半截回答固化成一条助手消息。
    *
-   * 立刻创建会留下空会话：用户点一下「新对话」又走开，库里就多一条永远没有消息的
-   * 会话；而标题由首轮消息生成，所以它永远等不到标题，侧栏里只剩一排「新对话」。
-   * 真正的会话交给 `sendMessage` 在首次发送时创建（游客也走同一条路径）。
+   * 用户切走或开新对话时，流还在跑：服务端已经落库的内容如果不落到本地消息表，
+   * 切回来看到的就只剩自己的提问。
    */
   function _snapshotInterruptedStream() {
     const sid = streamingSessionId.value
@@ -213,6 +228,8 @@ export const useChatStore = defineStore('chat', () => {
       cards: st.cards,
       reasoning: st.reasoning || null,
       reasoning_seconds: st.reasoningSeconds,
+      // 手动展开态跟随落位：中断前的手动操作不因重挂丢失（纯本地字段）。
+      toolStepsOpen: st.toolStepsOpen,
     })
   }
 
@@ -231,25 +248,42 @@ export const useChatStore = defineStore('chat', () => {
     })
   }
 
+  /**
+   * 开一个新对话：只清空本地当前会话，不创建服务端会话。
+   *
+   * 立刻创建会留下空会话：用户点一下「新对话」又走开，库里就多一条永远没有消息的
+   * 会话；而标题由首轮消息生成，所以它永远等不到标题，侧栏里只剩一排「新对话」。
+   * 真正的会话交给 `sendMessage` 在首次发送时创建（游客也走同一条路径）。
+   */
   function startNewChat() {
+    const streamingSid = streamingSessionId.value
+    const leavingSid = currentSessionId.value
+    // 流属于当前会话（或没有流在跑）：用户放弃这次生成是合理预期。
     // 先保存已经收到的半截回答，再中止流。`catch`/`finally` 在 identityEpoch
     // 自增后会提前返回；不在这里快照，用户切回原会话会只剩自己的提问，
     // 而服务端其实已经保存了半截回答。
-    _snapshotInterruptedStream()
-    // 新对话必须中止在途流并复位三标志：只递增 identityEpoch 会让终帧回调全部
-    // 提前返回，isStreaming 永远停在 true，输入框从此不可用。
-    if (abortController.value) {
-      abortController.value.abort()
-      abortController.value = null
+    if (!streamingSid || streamingSid === leavingSid) {
+      _snapshotInterruptedStream()
+      // 新对话必须中止在途流并复位三标志：只递增 identityEpoch 会让终帧回调全部
+      // 提前返回，isStreaming 永远停在 true，输入框从此不可用。
+      if (abortController.value) {
+        abortController.value.abort()
+        abortController.value = null
+      }
+      isStreaming.value = false
+      streamingSessionId.value = null
+      identityEpoch += 1
     }
+    // 流属于其他会话（other-stream-banner 场景）：新开对话不杀后台生成。
+    // 不 abort、不动 isStreaming / streamingSessionId / identityEpoch，让那条流
+    // 按自己的终结分支正常收尾（终帧落进它自己的会话）；banner 继续显示。
     currentSessionId.value = null
-    isStreaming.value = false
-    streamingSessionId.value = null
     // 游客的临时会话 id 也必须作废：只清 currentSessionId 时，下一次上传附件
     // 会取回同一个 guest-id，新对话直接续上上一段消息。
     _guestId = ''
-    // 附件只对「接下来这一条消息」有效，新对话不应把上一段对话的文件带过去。
-    identityEpoch += 1
+    // 附件只对「接下来这一条消息」有效，新对话不应把上一段对话的文件带过去；
+    // 在途上传也要一并作废（专用计数，见 attachmentEpoch 的注释）。
+    attachmentEpoch += 1
     _clearPendingAttachments()
     attachmentUploading.value = 0
   }
@@ -258,6 +292,10 @@ export const useChatStore = defineStore('chat', () => {
   const sessionsError = ref('')
   let sessionsSeq = 0
   let identityEpoch = 0
+  // 附件有效期单独计数：开启新对话必须让在途上传作废（结果不能落进新对话的待发列表），
+  // 但流属于其他会话时 identityEpoch 不能动 —— 递增会让那条流的终帧回调提前返回，
+  // 半截回答落不进消息列表，isStreaming 也永远复位不了。
+  let attachmentEpoch = 0
 
   /** 续聊后把会话移到「今天」并置顶；侧栏按 updated_at 分组，不能只改标题。 */
   function _markSessionUsed(sid) {
@@ -400,6 +438,7 @@ export const useChatStore = defineStore('chat', () => {
       abortController.value = null
     }
     identityEpoch += 1
+    attachmentEpoch += 1
     sessionsSeq += 1
     historySeq += 1
     sessions.value = []
@@ -434,7 +473,9 @@ export const useChatStore = defineStore('chat', () => {
       currentSessionId.value = _guestSessionId()
     }
     const ownerSession = authStore.isAuthenticated ? null : currentSessionId.value
-    const epoch = identityEpoch
+    // 附件的生命周期只跟「开启新对话 / 清空会话」绑定，用专用计数，
+    // 不受流式回调的 identityEpoch 影响（见 attachmentEpoch 的注释）。
+    const attachEpoch = attachmentEpoch
     const limit = capabilities.value.max_attachments || 4
     const free = Math.max(0, limit - pendingAttachments.value.length - attachmentUploading.value)
     if (free <= 0) {
@@ -455,7 +496,7 @@ export const useChatStore = defineStore('chat', () => {
           const data = await chatApi.uploadAttachment(file, ownerSession)
           // 上传期间换号 / 登出 / 新建会话：这份附件已经不属于当前上下文，直接丢弃。
           if (
-            epoch !== identityEpoch ||
+            attachEpoch !== attachmentEpoch ||
             (!authStore.isAuthenticated && currentSessionId.value !== ownerSession)
           ) {
             return
@@ -469,7 +510,7 @@ export const useChatStore = defineStore('chat', () => {
           // 一次身份代次，否则这张预览会把上一段对话的附件带进新会话。
           const previewUrl = data.kind === 'image' ? await _imagePreview(file) : ''
           if (
-            epoch !== identityEpoch ||
+            attachEpoch !== attachmentEpoch ||
             (!authStore.isAuthenticated && currentSessionId.value !== ownerSession)
           ) {
             return
@@ -480,7 +521,7 @@ export const useChatStore = defineStore('chat', () => {
             previewUrl,
           })
         } catch (e) {
-          if (epoch === identityEpoch) {
+          if (attachEpoch === attachmentEpoch) {
             attachmentError.value = extractErrorMessage(e, `无法读取 ${file.name}`)
           }
         } finally {
@@ -593,12 +634,32 @@ export const useChatStore = defineStore('chat', () => {
           if (st.reasoningStartedAt != null && st.reasoningSeconds == null) {
             st.reasoningSeconds = Math.max(1, Math.round((Date.now() - st.reasoningStartedAt) / 1000))
           }
-          st.buffer += data.text
+          // 服务端帧的 text 字段异常（缺失/非字符串）时不拼进正文，否则会出现字面 "undefined"。
+          st.buffer += data.text || ''
         },
         onTokenReset: (data) => {
           // 工具轮的前缀已经显示过；按后端给出的保留长度撤回，避免它进入最终正文。
           const keep = Number(data?.keep_chars)
-          if (Number.isFinite(keep) && keep >= 0) st.buffer = st.buffer.slice(0, keep)
+          if (!Number.isFinite(keep) || keep < 0) return
+          const removed = st.buffer.slice(keep)
+          st.buffer = st.buffer.slice(0, keep)
+          const note = removed.trim()
+          if (!note) return
+          // 被撤回的正文不直接消失，转成时间线里的轻量条目（type: 'recalled'，
+          // 由 ChatProcess 弱化渲染），用户才不会觉得内容凭空丢了。连续撤回合并成
+          // 一条，超过 120 字截断 —— 过程条只求有迹可循，不承载全文。
+          // 边界：这条目只随本地消息的 process_steps 快照存在，服务端不落库，
+          // 刷新后的历史回放不再显示（服务端的 tool_steps 里没有它）。
+          const last = st.steps[st.steps.length - 1]
+          if (last && last.type === 'recalled') {
+            const merged = last.text + note
+            last.text = merged.length > 120 ? merged.slice(0, 120) + '…' : merged
+          } else {
+            st.steps.push({
+              type: 'recalled',
+              text: note.length > 120 ? note.slice(0, 120) + '…' : note,
+            })
+          }
         },
         onToolResult: (data) => {
           // 匹配该工具名下最近的、仍在 running 的调用。摘要由后端算好随帧下发（单一来源），
@@ -610,13 +671,17 @@ export const useChatStore = defineStore('chat', () => {
             last.status = status
             last.summary = data.summary || ''
           } else {
-            st.toolCalls.push({
+            const entry = {
               tool: data.tool,
               args: '',
               status,
               summary: data.summary || '',
               callIndex: -1,
-            })
+            }
+            st.toolCalls.push(entry)
+            // 防御路径：没有匹配 running 调用的迟到结果也要进时间线，
+            // 否则 toolCalls 与 steps 不同步，流式过程条会少一步。
+            st.steps.push({ type: 'tool', call: entry })
           }
         },
         onCards: (data) => {
@@ -688,6 +753,9 @@ export const useChatStore = defineStore('chat', () => {
               cards: st.cards,
               reasoning: st.reasoning || null,
               reasoning_seconds: st.reasoningSeconds,
+              // 手动展开态随消息落位：流式期间的手动展开 / 收起在重挂后保持，
+              // null（未手动干预）则由组件跟随自动层 —— done 后折叠。
+              toolStepsOpen: st.toolStepsOpen,
             })
           }
           _resetStreamFields(st)
@@ -713,6 +781,8 @@ export const useChatStore = defineStore('chat', () => {
               cards: st.cards,
               reasoning: st.reasoning || null,
               reasoning_seconds: st.reasoningSeconds,
+              // 与 onDone 同口径：手动展开态随消息落位（纯本地字段）。
+              toolStepsOpen: st.toolStepsOpen,
             })
           }
           if (abortController.value && abortController.value.signal === signal) {
@@ -734,12 +804,16 @@ export const useChatStore = defineStore('chat', () => {
       // 用户按下「停止」不是一次失败：保留已经收到的内容，不把 fetch 的英文
       // 异常文本（`The user aborted a request.`）摆到答案里，也不报错误条。
       const stopped = st.stoppedByUser || e?.name === 'AbortError'
-      // 异常路径同样保留半截回答，与 SSE error 分支一致
+      // 异常路径同样保留半截回答，与 SSE error 分支一致。
+      // 中断说明走统一的 extractErrorMessage：原始异常 message 常是英文技术串，
+      // 不该持久化进气泡正文。
       if (st.buffer && messages.value[sid]) {
         messages.value[sid].push({
           clientId: localMessageId(),
           role: 'assistant',
-          content: stopped ? st.buffer + '\n\n[已停止生成]' : st.buffer + '\n\n[响应中断: ' + e.message + ']',
+          content: stopped
+            ? st.buffer + '\n\n[已停止生成]'
+            : st.buffer + '\n\n[响应中断: ' + extractErrorMessage(e, '响应中断，请重试') + ']',
           toolCalls: st.toolCalls.length > 0 ? [...st.toolCalls] : null,
           process_steps: _snapshotProcessSteps(st),
           sources: st.sources,
@@ -748,6 +822,8 @@ export const useChatStore = defineStore('chat', () => {
           // 已经产生的思考内容与耗时同样是这次回答的一部分，丢掉会让过程时间线凭空消失。
           reasoning: st.reasoning || null,
           reasoning_seconds: st.reasoningSeconds,
+          // 手动展开态随消息落位（纯本地字段）。
+          toolStepsOpen: st.toolStepsOpen,
         })
       }
       if (abortController.value && abortController.value.signal === signal) {
@@ -780,6 +856,8 @@ export const useChatStore = defineStore('chat', () => {
             cards: st.cards,
             reasoning: st.reasoning || null,
             reasoning_seconds: st.reasoningSeconds,
+            // 手动展开态随消息落位（纯本地字段）。
+            toolStepsOpen: st.toolStepsOpen,
           })
           error.value = error.value || '响应未正常结束，已保留收到的部分内容'
           errorSessionId.value = sid
@@ -826,6 +904,8 @@ export const useChatStore = defineStore('chat', () => {
     streamReasoning,
     streamReasoningSeconds,
     streamSteps,
+    streamToolStepsOpen,
+    setStreamToolStepsOpen,
     keepContext,
     useReaderProfile,
     deepThink,

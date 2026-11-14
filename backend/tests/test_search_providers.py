@@ -1,6 +1,4 @@
-"""
-搜索 Provider 的响应映射与配置门控，全程走 `httpx.MockTransport`
-"""
+"""搜索 Provider 的响应映射与配置门控，全程走 `httpx.MockTransport`"""
 
 import json
 
@@ -395,10 +393,10 @@ class TestToolIntegration:
     @pytest.mark.asyncio
     async def test_tool_reports_when_unconfigured(self, monkeypatch):
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: None)
-        from app.tools.online_search import search_books_online
+        from app.tools.online_search import search_web
 
         # Agent 调用异步 `@tool` 走的就是 `.ainvoke`
-        message = await search_books_online.ainvoke({"query": "三体"})
+        message = await search_web.ainvoke({"query": "三体"})
         assert "未启用" in message
 
     @pytest.mark.asyncio
@@ -412,9 +410,9 @@ class TestToolIntegration:
                 return [SearchResult(title="《三体》", url="https://x", snippet="s")]
 
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
-        from app.tools.online_search import search_books_online
+        from app.tools.online_search import search_web
 
-        out = await search_books_online.ainvoke({"query": "三体"})
+        out = await search_web.ainvoke({"query": "三体"})
         assert "《三体》" in out and "https://x" in out
 
     @pytest.mark.asyncio
@@ -431,13 +429,13 @@ class TestToolIntegration:
                 ]
 
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
-        from app.tools.online_search import search_books_online
+        from app.tools.online_search import search_web
         from app.utils.context import SourcesCollector, current_sources
 
         collector = SourcesCollector()
         token = current_sources.set(collector)
         try:
-            await search_books_online.ainvoke({"query": "三体"})
+            await search_web.ainvoke({"query": "三体"})
         finally:
             current_sources.reset(token)
 
@@ -466,14 +464,14 @@ class TestToolIntegration:
                 ]
 
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
-        from app.tools.online_search import search_books_online
+        from app.tools.online_search import search_web
         from app.utils.context import SourcesCollector, current_sources
 
         collector = SourcesCollector()
         collector.add([{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}])
         token = current_sources.set(collector)
         try:
-            out = await search_books_online.ainvoke({"query": "三体"})
+            out = await search_web.ainvoke({"query": "三体"})
         finally:
             current_sources.reset(token)
 
@@ -481,18 +479,28 @@ class TestToolIntegration:
         assert "[参考 1]" not in out, "结果编号必须从收集器分配，不能从 1 重新开始"
 
     @pytest.mark.asyncio
-    async def test_tool_returns_provider_error_text(self, monkeypatch):
+    async def test_tool_hides_provider_error_detail(self, monkeypatch):
+        """
+        上游错误文本（含 Provider 原始 message）不得进模型上下文，只留日志
+        """
+
         class FailingProvider:
             name = "fake"
 
             async def search(self, query, limit):
-                raise SearchProviderError("在线搜索请求超时，请稍后重试")
+                raise SearchProviderError("在线搜索出错 (HTTP 401)：Authentication Fails")
 
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FailingProvider())
-        from app.tools.online_search import search_books_online
+        from app.tools.online_search import search_web
 
-        out = await search_books_online.ainvoke({"query": "x"})
-        assert "超时" in out
+        out = await search_web.ainvoke({"query": "x"})
+        assert out == "联网搜索服务暂时不可用，请稍后重试。"
+        # 失败文案不得携带内部/英文标记（AGENTS 工具契约：错误文本不得包含异常类型与配置项）
+        assert "HTTP" not in out
+        assert "code=" not in out
+        assert "DEEPSEEK" not in out
+        assert "Error:" not in out
+        assert "Authentication Fails" not in out
 
     @pytest.mark.asyncio
     async def test_tool_renders_summary_content_and_metadata(self, monkeypatch):
@@ -513,9 +521,9 @@ class TestToolIntegration:
                 ]
 
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
-        from app.tools.online_search import search_books_online
+        from app.tools.online_search import search_web
 
-        out = await search_books_online.ainvoke({"query": "三体"})
+        out = await search_web.ainvoke({"query": "三体"})
         assert "SUMMARY_PRIMARY" in out
         assert "SNIPPET_FALLBACK" not in out
         assert "BODY_CONTENT" in out
@@ -530,9 +538,9 @@ class TestToolIntegration:
                 raise AssertionError("provider should not be called")
 
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: ExplodingProvider())
-        from app.tools.online_search import search_books_online
+        from app.tools.online_search import search_web
 
-        out = await search_books_online.ainvoke({"query": "   "})
+        out = await search_web.ainvoke({"query": "   "})
         assert "请提供" in out
 
 

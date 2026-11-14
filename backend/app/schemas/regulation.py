@@ -1,4 +1,4 @@
-"""规章制度条目的接口模型。"""
+"""规章制度条目的请求与响应模型。"""
 
 from datetime import date
 
@@ -9,6 +9,8 @@ from app.schemas.pagination import PageOut
 
 
 class RegulationResponse(BaseModel):
+    """一条规章的响应结构。"""
+
     id: int
     title: str
     content: str
@@ -24,6 +26,8 @@ class RegulationResponse(BaseModel):
 
 
 class RegulationCreate(BaseModel):
+    """新建规章的请求体。"""
+
     title: str
     content: str
     category: str = "borrowing"
@@ -31,6 +35,8 @@ class RegulationCreate(BaseModel):
 
 
 class RegulationUpdate(BaseModel):
+    """更新规章的请求体，未提交字段保持原值。"""
+
     title: str | None = None
     content: str | None = None
     category: str | None = None

@@ -1124,7 +1124,7 @@ function countOf(c) {
 .book-skeleton {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
   min-height: 220px;
   padding: var(--space-5);
   border: 1px solid var(--color-border-light);
@@ -1194,7 +1194,7 @@ function countOf(c) {
 .card-more {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding-top: var(--space-2);
   font-size: var(--text-sm);
   color: var(--color-primary-text);
@@ -1364,7 +1364,7 @@ function countOf(c) {
 .detail-locate {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 2px 8px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
@@ -1390,7 +1390,7 @@ function countOf(c) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
-  margin-top: 4px;
+  margin-top: var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
@@ -1439,7 +1439,7 @@ function countOf(c) {
 .book-location {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   font-size: var(--text-sm);
   color: var(--color-text);
   padding-top: var(--space-3);

@@ -10,10 +10,16 @@
  *   内部标记），端给用户既难懂又泄露实现。检索到的东西由答案正文下方的「参考来源」承载。
  *
  * 流式与历史回放共用本组件：`steps` 由调用方归一化成
- * `[{type:'reasoning', text}]` / `[{type:'tool', call}]`。折叠规则：进行中自动展开、
- * 回答开始后自动收起、用户手动操作过就不再自动干预。
+ * `[{type:'reasoning', text}]` / `[{type:'tool', call}]`，另有本地的
+ * `[{type:'recalled', text}]`（工具轮撤回的正文，见 store 的 onTokenReset）。
+ *
+ * 展开 / 收起分两层：自动层 —— 流式期间展开、回答结束（done）后收起，
+ * 由 `autoOpen`（未传时退回 `active` 口径）表达；手动层 —— 用户点页眉时把
+ * true / false 写回 `manualOpen`（流式中存 store 流状态，done 后随消息对象落位），
+ * 手动操作优先于自动层：手动展开后 done 不再强制收起，手动收起后流式期间
+ * 也不再自动展开。`manualOpen` 为 null 表示从未手动干预，跟随自动层。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 import { useAutoScroll } from '../../composables/useAutoScroll'
 import { toolMeta } from '../../utils/toolMeta'
@@ -22,17 +28,25 @@ const props = defineProps({
   steps: { type: Array, default: () => [] },
   /** 思考/检索是否仍在进行（回答还没开始）。 */
   active: { type: Boolean, default: false },
+  /** 自动层展开态：流式中为 true，结束后为 false；未传时退回 `active`（旧口径）。 */
+  autoOpen: { type: Boolean, default: null },
+  /** 手动展开态：true / false 优先于自动层，null 表示跟随自动层。 */
+  manualOpen: { type: Boolean, default: null },
   /** 用时（秒）；进行中为 null。 */
   seconds: { type: Number, default: null },
   /** 本轮结构化引用条数，用于摘要里的「参考 N 条」。 */
   citationCount: { type: Number, default: 0 },
 })
 
-const manualOpen = ref(null)
-const open = computed(() => (manualOpen.value !== null ? manualOpen.value : props.active))
+const emit = defineEmits(['update:manualOpen'])
+
+const open = computed(() => {
+  if (props.manualOpen !== null) return props.manualOpen
+  return props.autoOpen === null ? props.active : props.autoOpen
+})
 
 function toggle() {
-  manualOpen.value = !open.value
+  emit('update:manualOpen', !open.value)
 }
 
 // 步骤追加/文字增长时跟随到底部；用户向上翻看时不打断。展开时强制回到底部。
@@ -134,6 +148,7 @@ function onBodyAfterLeave(el) {
           :class="{
             failed: step.type === 'tool' && step.call?.status === 'failed',
             running: step.type === 'tool' && step.call?.status === 'running',
+            recalled: step.type === 'recalled',
           }"
         >
           <span
@@ -144,6 +159,8 @@ function onBodyAfterLeave(el) {
             <span v-else class="process-dot-inner" aria-hidden="true"></span>
           </span>
           <p v-if="step.type === 'reasoning'" class="process-reasoning">{{ step.text }}</p>
+          <!-- 工具轮撤回的正文：弱化成「过程」观感，截断展示，不与工具步骤混淆 -->
+          <p v-else-if="step.type === 'recalled'" class="process-recalled">已撤回：{{ step.text }}</p>
           <div v-else class="process-tool">
             <span class="process-tool-label">{{ toolMeta(step.call.tool).label }}</span>
             <span class="process-tool-summary">{{ toolSummary(step.call) }}</span>
@@ -330,6 +347,30 @@ function onBodyAfterLeave(el) {
   font-size: var(--text-sm);
   line-height: var(--leading-loose);
   /* 思考是模型的原始推理，保留它自己的换行；弱化到次要层级 */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 撤回条目：工具轮接管前已流出的正文。字号与颜色都比思考段再弱一档，
+   圆点改成空心虚线，一眼可辨「这段被收回了」。 */
+.process-step.recalled .process-dot {
+  background: transparent;
+  border: 1px dashed var(--color-border);
+}
+
+.process-step.recalled .process-dot-inner {
+  width: 4px;
+  height: 4px;
+  background: var(--color-text-faint);
+}
+
+.process-recalled {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

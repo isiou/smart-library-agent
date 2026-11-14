@@ -3,8 +3,7 @@
 from app.config import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE
 
 
-# 分隔符按优先级排列：问答与列表边界先于句子边界切分，这样一组问答或一个编号条目
-# 不会被拆散成孤立片段。
+# 分隔符按优先级排列：问答与列表边界先于句子边界，避免拆散一组问答或一个编号条目。
 SEPARATORS = [
     # FAQ / 问答边界（优先级最高）
     r"\n\d+[\.\、\)）]\s",  # 匹配 "1. " / "2、" / "3）"
@@ -30,11 +29,11 @@ SEPARATORS = [
 
 
 def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = DEFAULT_CHUNK_OVERLAP):
-    """按 `SEPARATORS` 构造递归分块器。
+    """按 `SEPARATORS` 构造递归分块器；`langchain_text_splitters` 惰性导入，避免启动时拉起 torch。
 
-    `langchain_text_splitters` 会连带导入 `sentence_transformers` 与 torch，
-    冷启动实测约 5 秒。它只在真正切分文档时才需要，因此在这里惰性导入：
-    服务启动、对话检索与列表页都不该为一次尚未发生的索引重建付这份代价。
+    Args:
+        chunk_size: 目标分块大小。
+        chunk_overlap: 相邻分块的重叠字符数。
     """
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -48,7 +47,13 @@ def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = D
 
 
 def chunk_text(text: str, chunk_size: int | None = None, chunk_overlap: int | None = None) -> list[str]:
-    """切分文本；不传尺寸参数时用配置的默认值。"""
+    """切分文本为分块列表。
+
+    Args:
+        text: 待切分的原文。
+        chunk_size: 目标分块大小，None 用配置默认值。
+        chunk_overlap: 相邻分块重叠字符数，None 用配置默认值。
+    """
     kwargs = {}
     if chunk_size is not None:
         kwargs["chunk_size"] = chunk_size

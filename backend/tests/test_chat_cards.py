@@ -1,6 +1,4 @@
-"""
-对话结构化书目卡片的守卫
-"""
+"""对话结构化书目卡片的守卫"""
 # 回归绊线：卡片字段少一层（工具不发布、路由不发帧、列不存在、响应不暴露）时对话照常回答，只是卡片与反馈整块静默消失
 
 from __future__ import annotations
@@ -546,6 +544,76 @@ class TestCardsSseAndPersistence:
 
         assert "cards" in events
         assert events.index("cards") < events.index("error")
+
+    def test_title_frame_arrives_before_done(self, client, student, monkeypatch):
+        """
+        会话标题帧必须早于 done：前端在 onDone 里写回会话列表，晚到就丢（AGENTS §4）
+        """
+        self._stub_agent(monkeypatch)
+        created = client.post("/api/v1/chat/sessions", json={}, headers=student)
+        assert created.status_code == 201, created.text
+        session_id = created.json()["id"]
+
+        try:
+            response = client.post(
+                "/api/v1/chat/messages",
+                json={"session_id": session_id, "content": "推荐一本书"},
+                headers=student,
+            )
+            assert response.status_code == 200
+            frames = _frames(response.text)
+            events = [name for name, _ in frames]
+
+            assert "title" in events, f"title frame missing; got {events}"
+            assert events.index("title") < events.index("done")
+        finally:
+            client.delete(f"/api/v1/chat/sessions/{session_id}", headers=student)
+
+    def test_sources_frame_survives_stream_error(self, client, monkeypatch):
+        """
+        失败路径也必须发 sources：检索成功但回答失败时引用不能丢（AGENTS §5）
+        """
+        from app.utils.context import get_sources_collector
+
+        async def fake_run_stream(messages, **kwargs):
+            collector = get_sources_collector()
+            assert collector is not None, "router must install a sources collector"
+            collector.add(
+                [
+                    {
+                        "entry_id": 7,
+                        "title": "借阅规则",
+                        "score": 0.9,
+                        "source": "pdf",
+                        "category": "规则",
+                    }
+                ]
+            )
+            yield {
+                "type": "tool_result",
+                "data": {"tool": "search_knowledge_base", "content": "[参考 1] 规则"},
+            }
+            yield {"type": "error", "data": {"detail": "模型调用失败"}}
+
+        async def fake_title(content: str) -> str:
+            return "失败路径来源"
+
+        from app.routers import chat as chat_router
+        from app.services import chat_title_service
+
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
+
+        response = client.post(
+            "/api/v1/chat/messages",
+            json={"session_id": "guest-sources-error-0001", "content": "借阅规则是什么"},
+        )
+        assert response.status_code == 200
+        frames = _frames(response.text)
+        events = [name for name, _ in frames]
+
+        assert "sources" in events, f"sources frame missing on failure path; got {events}"
+        assert events.index("sources") < events.index("error")
 
     def test_cards_are_persisted_and_replayed(self, client, student, monkeypatch):
         self._stub_agent(monkeypatch)

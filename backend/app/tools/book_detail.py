@@ -21,6 +21,7 @@ _MAX_SUGGESTIONS = 3
 
 
 def _format_local_detail(book: Book) -> str:
+    """把本地馆藏详情格式化为多行文本。"""
     parts: list[str] = [
         f"《{book.title}》\n"
         f"  作者: {book.author or '未知'} | 出版社: {book.publisher or '未知'}\n"
@@ -35,6 +36,7 @@ def _format_local_detail(book: Book) -> str:
 
 
 def _format_online_holdings(book) -> list[str]:
+    """格式化在线目录的馆藏复本行，最多展示 5 条。"""
     if not book.holdings:
         return ["  馆藏: 在线目录暂未返回复本记录"]
     lines = [f"  馆藏: 共 {book.total_holdings} 本，可借 {book.available_holdings} 本"]
@@ -54,6 +56,7 @@ def _format_online_holdings(book) -> list[str]:
 
 
 def _format_online_detail(book) -> str:
+    """把在线 OPAC 详情格式化为多行文本。"""
     parts = [
         f"《{book.title}》\n"
         f"  作者: {book.author or '未知'} | 出版社: {book.publisher or '未知'} "
@@ -117,10 +120,10 @@ async def _online_suggestions(book) -> list[str]:
 @tool_guard("图书详情查询暂时不可用，请稍后重试。")
 async def get_book_detail(marc_no: str = "", title: str = "") -> str:
     """
-    工具作用：查询单本图书的详情，并给出有限的同作者或同类馆藏线索。
+    工具作用：查询单本图书的详情，并给出至多 3 条同作者或同类馆藏线索。
     使用条件：读者追问某本书的简介、作者、出版社、馆藏信息或相似读物时调用。只问位置或借阅状态时改用 `get_book_location`；按主题找书时改用 `search_books` 或 `recommend_books`。
     参数与可选：`marc_no` 为书目记录号，优先使用；`title` 为书名，支持模糊匹配。两者至少提供一项。
-    返回值：返回书目详情、馆藏复本，以及少量同作者或同类图书线索。
+    返回值：返回书目详情与馆藏复本；本地模式另附至多 3 条同作者馆藏与 3 条同类图书，在线模式另附至多 3 条同作者与 3 条同类线索。
     失败与边界：在线模式实时查询 OPAC，简介缺失时如实说明，不补充外部资料；不执行预约、委托或借阅操作。
     """
     title = clean_text(title)
@@ -200,6 +203,3 @@ async def get_book_detail(marc_no: str = "", title: str = "") -> str:
                 parts.append("\n".join(lines))
 
     return "\n".join(parts)
-
-
-book_detail_tool = get_book_detail

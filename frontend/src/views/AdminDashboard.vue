@@ -472,7 +472,7 @@ function switchTab(key, event) {
   if (key === 'borrowing' && records.value.length === 0) fetchRecords()
 }
 
-// ---- NDataTable 适配 ----
+// NDataTable 适配
 // 表格数据来自服务端分页：给 pagination 传 itemCount 即进入远程模式，
 // 翻页/跳页由 Naive 的分页条接管（PagerBar 在本页退役）。
 // 动作按钮沿用全局 .btn 类，与管理端其余按钮同一副面孔。
@@ -970,11 +970,6 @@ onMounted(fetchLocations)
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-.sub {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
 }
 
 .admin-page {

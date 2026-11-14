@@ -1,30 +1,4 @@
-"""馆藏分析：从借阅与馆藏数据产出采购、闲置与编目重复洞察（Tier 2.7）。
-
-赛题方向原文是「（三）1 馆藏管理智能体：智能采购建议、自动盘点、破损检测」。
-「破损检测」需要 RFID 或图像硬件，本项目是纯软件系统，因此这里的「盘点」指数据侧
-盘点 —— 用借阅与馆藏数据发现真实的馆藏问题。每一项都是图书馆实际会用来做采购与
-剔旧决策的指标，且全部基于库里已有的数据。
-
-本模块只产出三类洞察（`OWNED_KINDS`）：
-
-  - `purchase`：高需求低供给，窗口内借阅次数达到阈值但复本不足，建议采购；
-  - `idle`：长期零借阅，复本冗余或需要阅读推广介入；
-  - `duplicate`：同书名多记录，编目重复。
-
-需求侧缺口 `category_gap` 与 `borrowed_hot` 不属于本模块，归开放数据导入
-（`lib_book_service`）所有：那两条结论要有真实借阅样本（36,908 条）才成立，而本模块
-只看得到 `borrowing_records` 里的少量种子记录。因此重算只替换 `OWNED_KINDS`，
-不碰导入方的结论。
-
-判定阈值集中在模块常量里，并通过 `GET /api/v1/insights/thresholds` 暴露以便复核。
-
-所有查询只做 SQL 聚合与 JOIN，结果集大小与馆藏规模无关（闲置与重复是标量，
-采购候选不超过 20 本）。
-回归绊线：`books` 导入开放数据后有 453,233 行，把整张表读进 Python（`select(Book)`）
-会实例化 45 万个 ORM 对象、进程内存涨到约 3 GB，且分析期间事务一直打开，
-数据库被锁到连登录的用户查询都报 database is locked。同理，逐条借阅在结果里
-线性找匹配书目是 O(借阅记录数 × 馆藏数)，借阅表增长后就是分钟级。
-"""
+"""馆藏分析：从借阅与馆藏数据产出采购、闲置与编目重复洞察。"""
 
 from __future__ import annotations
 
@@ -49,10 +23,6 @@ LOW_COPIES = 1  # 复本数低于此值视为供给不足
 MAX_PURCHASE_INSIGHTS = 10
 SAMPLE_SIZE = 8
 
-# 本分析器负责（因而在重算时替换）的类别。
-# `category_gap` / `borrowed_hot` 归开放数据导入所有 —— 见 build_insights。
-# `OWNED_KINDS` 从 `KIND_DEFINITIONS` 派生，避免类别归属出现第二份清单。
-
 
 @dataclass(frozen=True)
 class KindDefinition:
@@ -69,9 +39,11 @@ class KindDefinition:
 
     @property
     def source_label(self) -> str:
+        """来源的中文标签。"""
         return "开放数据" if self.source == "open" else "本系统分析"
 
     def to_dict(self) -> dict:
+        """转成可序列化字典。"""
         return {
             "key": self.key,
             "label": self.label,
@@ -142,10 +114,12 @@ OWNED_KINDS = tuple(kind.key for kind in KIND_DEFINITIONS if kind.source == "own
 
 
 def kind_definitions() -> list[dict]:
+    """返回全部类别的展示与归属元数据。"""
     return [kind.to_dict() for kind in KIND_DEFINITIONS]
 
 
 def ownership_note() -> str:
+    """拼出类别归属说明文案。"""
     owned = "、".join(kind.label for kind in KIND_DEFINITIONS if kind.source == "owned")
     imported = "、".join(kind.label for kind in KIND_DEFINITIONS if kind.source == "open")
     return f"{owned}由本系统分析；{imported}来自开放数据导入，重新分析不会改动它们"
@@ -156,6 +130,8 @@ LIMITATION_NOTE = "「自动盘点」仅基于借阅与馆藏数据，不含馆�
 
 @dataclass
 class Insight:
+    """一条馆藏分析洞察。"""
+
     kind: str
     title: str
     detail: str
@@ -163,6 +139,7 @@ class Insight:
     evidence: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
+        """转成可序列化字典。"""
         return {
             "kind": self.kind,
             "title": self.title,
@@ -228,10 +205,7 @@ async def _duplicate_titles(session: AsyncSession) -> tuple[int, list[dict]]:
 
 
 async def _hot_low_supply(session: AsyncSession, window_start: datetime) -> list[dict]:
-    """高需求低供给候选：先按借阅聚合取前 N 本，再补元数据与复本数。
-
-    只有 ≤ MAX_PURCHASE_INSIGHTS 本书会进入第二步，因此是常数级开销。
-    """
+    """高需求低供给候选：先按借阅聚合取前 N 本，再补元数据与复本数。"""
     hot_rows = (
         await session.execute(
             select(BorrowingRecord.book_id, func.count(BorrowingRecord.id).label("n"))
@@ -294,12 +268,7 @@ def build_insights(
     duplicate_groups: int,
     duplicate_sample: list[dict],
 ) -> list[Insight]:
-    """把聚合结果拼成洞察，无数据库访问。
-
-    只做汇总与措辞：所有数字都由调用方（`run_analysis`）用 SQL 聚合算好，
-    这里不查询、不改判阈值。判定阈值见 `GET /api/v1/insights/thresholds`。
-    本函数不产出 `category_gap` —— 那条归开放数据导入所有，见模块 docstring。
-    """
+    """把聚合结果拼成洞察，无数据库访问。"""
     insights: list[Insight] = []
 
     for item in hot_low_supply:
@@ -352,15 +321,6 @@ def build_insights(
             )
         )
 
-    # 这里不产出 `category_gap`：需求侧缺口需要像样的借阅样本，而 `borrowing_records`
-    # 里只有寥寥几条种子记录，对 45 万册馆藏算出的倍率能到 48512× —— 算术正确、
-    # 毫无意义，还会覆盖开放数据导入用 36,908 条真实借阅算出的那几条真实缺口。
-    # `category_gap` / `borrowed_hot` 因此归 `lib_book_service`（导入）所有，
-    # 本分析器只拥有 `purchase` / `idle` / `duplicate`，这三类仅凭关系表就能推导，
-    # `run_analysis` 也只替换自己负责的类别。
-    # 若将来在这里重新加入需求侧分析，必须同时套用
-    # `lib_book_service.build_demand_insights` 的两道闸门：分子下限（MIN_DEMAND_ROWS）
-    # 与分母下限（MIN_HOLDINGS）。
     return insights
 
 
@@ -373,13 +333,12 @@ async def run_analysis(
     persist: bool = True,
     kinds: tuple[str, ...] | None = None,
 ) -> list[Insight]:
-    """分析馆藏，并按 `kinds` 的范围决定是否落库。
+    """分析馆藏，并按 `kinds` 的范围聚合与落库，绝不把馆藏目录读进内存。
 
-    只读聚合值，绝不把馆藏目录读进内存 —— 原因见模块 docstring。
-
-    `kinds` 同时限定聚合查询、洞察构建与落库替换的范围，None 表示全部
-    `OWNED_KINDS`。限定是真的限定：只刷新 `purchase` 不会执行闲置与编目那两条
-    全表聚合，也不会把已落库的 `idle` 结论删掉重建。
+    Args:
+        session: 数据库会话。
+        persist: 是否把结果落库替换。
+        kinds: 计算与替换的类别范围，None 表示全部自有类别。
     """
     owned = tuple(k for k in (kinds if kinds is not None else OWNED_KINDS) if k in OWNED_KINDS)
 
@@ -428,10 +387,7 @@ async def run_analysis(
     if persist and owned:
         from sqlalchemy import delete
 
-        # 只替换本次负责的类别。`category_gap` 与 `borrowed_hot` 来自开放数据导入
-        # （36,908 条真实借阅），必须能在重算后存活。
-        # 回归绊线：这里曾经无条件清表，于是五条真实的采购缺口被换成基于 7 条种子
-        # 借阅算出的荒谬结论 —— 算术正确，毫无意义。
+        # 只替换本次负责的类别，开放数据导入的洞察必须在重算后存活。
         await session.execute(delete(CollectionInsight).where(CollectionInsight.kind.in_(owned)))
         for insight in insights:
             session.add(
@@ -449,6 +405,7 @@ async def run_analysis(
 
 
 async def load_persisted(session: AsyncSession) -> list[CollectionInsight]:
+    """按级别序读取已落库的洞察。"""
     # severity 是字符串列，直接排序走字典序（high 会垫底）；用共享的级别序映射。
     result = await session.execute(
         select(CollectionInsight).order_by(severity_rank(CollectionInsight.severity), CollectionInsight.id)
@@ -457,6 +414,7 @@ async def load_persisted(session: AsyncSession) -> list[CollectionInsight]:
 
 
 async def summary_counts(session: AsyncSession) -> dict:
+    """按类别统计已落库的洞察条数。"""
     rows = (
         await session.execute(
             select(CollectionInsight.kind, func.count(CollectionInsight.id)).group_by(CollectionInsight.kind)
@@ -466,11 +424,7 @@ async def summary_counts(session: AsyncSession) -> dict:
 
 
 async def overview_metrics(session: AsyncSession) -> dict:
-    """馆藏与流通总量，供分析页的概览统计使用。
-
-    只做标量聚合，不产出洞察，也不写库。活跃借阅按去重后的书目计数，
-    与「借阅次数」分开：前者说明有多少种书在被使用，后者说明使用强度。
-    """
+    """馆藏与流通总量的标量聚合，不产出洞察、不写库。"""
     now = now_local_naive()
     window_start = now - timedelta(days=ACTIVE_DAYS)
 

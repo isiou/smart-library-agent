@@ -43,6 +43,7 @@ MAX_MEMORY_ITEMS = 200
 
 
 def _item_out(item: UserMemoryItem) -> MemoryItemOut:
+    """把记忆行转成响应模型。"""
     return MemoryItemOut(
         id=item.id,
         kind=item.kind,
@@ -58,6 +59,7 @@ def _item_out(item: UserMemoryItem) -> MemoryItemOut:
 
 
 async def _owned_item(session: AsyncSession, user: User, item_id: int) -> UserMemoryItem:
+    """按 id 取当前用户的记忆条目。"""
     item = (
         await session.execute(
             select(UserMemoryItem).where(
@@ -308,7 +310,6 @@ async def recommendation_feedback(
         body.interested,
     )
 
-    # 用户表示感兴趣时给偏好标签加权
     if body.interested:
         await upsert_preference_tag(current_user.id, title_clean, source="feedback", delta=2)
     return {
@@ -324,11 +325,7 @@ async def clear_recommendations(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """清除当前用户的推荐记录（含推荐反馈兜底记录）。
-
-    只删自己的 `RecommendationRecord`，不动偏好标签、对话历史或其它用户的数据。
-    学生与管理员使用同一接口；管理员清除的是自己的记录，不会越权清别人的。
-    """
+    """清除当前用户的推荐记录与反馈兜底记录。"""
     result = await session.execute(
         delete(RecommendationRecord).where(RecommendationRecord.user_id == current_user.id)
     )
@@ -350,9 +347,5 @@ async def rebuild_memory(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """按借阅记录重建「由借阅派生」的偏好标签。
-
-    只替换 `borrowing` 来源：`chat`（对话记忆工具）与 `feedback`（推荐反馈）
-    是用户直接表达的信号，一次重算不该把它们抹掉。
-    """
+    """按借阅记录重建偏好标签，只替换 borrowing 来源。"""
     return await rebuild_borrowing_tags(session, current_user.id)

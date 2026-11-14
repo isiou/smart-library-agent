@@ -17,14 +17,17 @@ from app.database.session import get_session
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
-# bcrypt 只看前 72 字节，且 Python 绑定在超长时抛 ValueError（不是截断）。超长密码
-# 必须在入口处拒绝：否则异常会变成 500，而且只对真实存在的用户名抛出，等于一个
-# 账号存在性探针。校验点见 app/schemas/admin.py 对 MAX_PASSWORD_BYTES 的使用。
+# bcrypt 只看前 72 字节且超长抛错，超长密码必须在入口拒绝，避免变成 500 或账号存在性探针。
 MAX_PASSWORD_BYTES = 72
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """近似恒定耗时的密码校验；超长输入不抛异常。"""
+    """近似恒定耗时的密码校验，超长输入不抛异常。
+
+    Args:
+        plain_password: 明文密码。
+        hashed_password: 库里存的 bcrypt 哈希。
+    """
     try:
         return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
     except ValueError:
@@ -33,7 +36,14 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def get_password_hash(password: str) -> str:
-    """生成 bcrypt 哈希；超过 `MAX_PASSWORD_BYTES` 的输入直接抛 `ValueError`。"""
+    """生成 bcrypt 哈希。
+
+    Args:
+        password: 明文密码，字节数不得超过 `MAX_PASSWORD_BYTES`。
+
+    Raises:
+        ValueError: 输入超过字节上限。
+    """
     raw = password.encode("utf-8")
     if len(raw) > MAX_PASSWORD_BYTES:
         raise ValueError(
@@ -44,7 +54,11 @@ def get_password_hash(password: str) -> str:
 
 
 def create_access_token(data: dict):
-    """按配置的有效期签发访问令牌。"""
+    """按配置的有效期签发访问令牌。
+
+    Args:
+        data: 声明载荷，函数额外写入 `exp`。
+    """
     to_encode = data.copy()
     expire = datetime.now(UTC) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode.update({"exp": expire})
@@ -74,11 +88,7 @@ def _decode_token(token: str) -> dict:
 
 
 async def _load_user_from_token(token: str, session: AsyncSession) -> User:
-    """按 token 取用户，并校验 token_version。
-
-    旧 token 没有 `ver` 时按 0 处理，部署后可平滑过渡；改密/重置让版本自增后，
-    旧 token 立即失效。
-    """
+    """按 token 取用户并校验 token_version，旧 token 没有 `ver` 时按 0 处理。"""
     payload = _decode_token(token)
     result = await session.execute(select(User).where(User.username == payload["sub"]))
     user = result.scalar_one_or_none()
@@ -94,7 +104,12 @@ async def _load_user_from_token(token: str, session: AsyncSession) -> User:
 
 
 async def get_current_user(token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_session)):
-    """必需登录的用户依赖。"""
+    """必需登录的用户依赖。
+
+    Args:
+        token: OAuth2 注入的 Bearer 令牌。
+        session: 数据库会话。
+    """
     return await _load_user_from_token(token, session)
 
 
@@ -103,15 +118,18 @@ async def get_optional_user(
     token: str | None = Depends(oauth2_scheme_optional),
     session: AsyncSession = Depends(get_session),
 ) -> User | None:
-    """解析调用方，只有「凭据缺失」才算游客。
+    """解析调用方，只有凭据缺失才算游客，凭据存在但无效一律 401。
 
-    凭据存在但无效或过期一律 401，不能降级为游客。
-    回归绊线：静默降级会让端点（尤其是对话）返回 200 却丢弃用户的全部操作，
-    用户既收不到重新登录的提示，也发现不了自己聊了半天什么都没保存。
+    Args:
+        request: 当前请求，用于识别非 Bearer 的 Authorization 头。
+        token: 可选的 Bearer 令牌。
+        session: 数据库会话。
+
+    Raises:
+        HTTPException: 401，凭据存在但无效或过期。
     """
     if token is None:
-        # OAuth2PasswordBearer(auto_error=False) 对非 Bearer 方案也返回 None；
-        # 有 Authorization 头就说明调用方尝试过认证，必须按坏凭据拒绝。
+        # auto_error=False 对非 Bearer 方案也返回 None；有 Authorization 头就必须按坏凭据拒绝。
         if request.headers.get("Authorization", "").strip():
             raise _credentials_exception()
         return None
@@ -119,7 +137,14 @@ async def get_optional_user(
 
 
 async def require_admin(current_user: User = Depends(get_current_user)):
-    """要求管理员角色的依赖；非管理员返回 403。"""
+    """要求管理员角色的依赖。
+
+    Args:
+        current_user: `get_current_user` 注入的登录用户。
+
+    Raises:
+        HTTPException: 403，非管理员。
+    """
     if current_user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -129,9 +154,9 @@ async def require_admin(current_user: User = Depends(get_current_user)):
 
 
 def is_admin(user) -> bool:
-    """判断传入主体是否管理员，供「同一端点对管理员多给一些数据」的场合使用。
+    """判断主体是否管理员，供同一端点对管理员多给一些数据的场合使用。
 
-    接受 None 与非 User：`get_optional_user` 的游客也要能用同一个判断，两个页面
-    据此决定草稿与未发布内容可见不可见。要求必须登录的端点仍走 `require_admin`。
+    Args:
+        user: 待判断主体，接受 None 与非 User 对象。
     """
     return getattr(user, "role", "") == "admin"

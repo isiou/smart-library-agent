@@ -1,9 +1,4 @@
-"""特藏检索工具（Tier 2.5）。
-
-让 Agent 能在特藏范围内检索（闽南地方文献 / 红树学人档案 / 语言文化资料），
-并与通用知识库、规章制度分开——特藏检索结果应当明确标注来源，因为读者需要知道
-自己看到的是馆藏原件还是通用说明。
-"""
+"""特藏检索与详情工具：检索限定在特藏集合内，结果附参考编号。"""
 
 from __future__ import annotations
 
@@ -25,19 +20,23 @@ logger = logging.getLogger(__name__)
 
 
 @tool
-async def search_special_collections(query: str, collection_type: str = "", top_k: int = 5) -> str:
+async def search_special_collections(query: str, collection_type: str = "", limit: int = 5) -> str:
     """
     工具作用：检索图书馆特藏，包括闽南地方文献、学人档案与语言文化资料。
     使用条件：读者询问地方文献、校史人物、闽南文化、特藏手稿、古籍或档案时调用。通用服务问答与规章改用 `search_knowledge_base`。
-    参数与可选：`query` 为必填检索词；`collection_type` 可选 `minnan`、`hongshu`、`language` 或 `other`，留空表示不限类型；`top_k` 为返回条数，范围 1–10，默认 5。
+    参数与可选：`query` 为必填检索词；`collection_type` 可选 `minnan`、`hongshu`、`language` 或 `other`，留空表示不限类型；`limit` 为返回条数，范围 1–10，默认 5。
     返回值：返回特藏条目摘要、出处与 `[参考 N]` 编号；回答必须说明信息来自特藏。
     失败与边界：特藏持续数字化，未命中时说明并建议到特藏阅览室查阅，不用通用知识补全；检索服务不可用时如实说明。
+    Args:
+        query: 检索词
+        collection_type: 特藏类型
+        limit: 返回条数上限
     """
     query = clean_text(query, max_chars=200)
     if not query:
         return "参数错误：请提供检索词。"
 
-    top_k = clamp_int(top_k, default=5, minimum=1, maximum=10)
+    limit = clamp_int(limit, default=5, minimum=1, maximum=10)
 
     requested_label = clean_text(collection_type, max_chars=40)
     requested_type = requested_label.lower()
@@ -47,12 +46,12 @@ async def search_special_collections(query: str, collection_type: str = "", top_
             "",
         )
         if not requested_type:
-            return "参数错误：`collection_type` 可选 `minnan`、`hongshu`、`language` 或 `other`。"
+            return "参数错误：`collection_type` 可取 `minnan`、`hongshu`、`language` 或 `other`。"
     try:
         hits = await run_rag(
             scs.retrieve_special,
             query,
-            top_k=top_k,
+            top_k=limit,
             collection_type=requested_type or None,
         )
         # 向量库不保存归档/索引状态，必须回到 SQLite 过滤。
@@ -69,8 +68,7 @@ async def search_special_collections(query: str, collection_type: str = "", top_
             "或换用更具体的人物名、地名、文献名检索。"
         )
 
-    # 发布到请求作用域的引用收集器，答案旁才能显示参考来源
-    # （与 `search_knowledge_base` 同一套机制）。
+    # 发布到请求作用域的引用收集器，答案旁才能显示参考来源。
     collector = get_sources_collector()
     refs: list[int] = []
     if collector is not None:
@@ -101,6 +99,7 @@ async def search_special_collections(query: str, collection_type: str = "", top_
 
 
 def _source_ref(title: str, category: str, entry_id: int) -> int | None:
+    """发布单条特藏引用，返回分配到的参考编号。"""
     collector = get_sources_collector()
     if collector is None:
         return None
@@ -120,15 +119,15 @@ def _source_ref(title: str, category: str, entry_id: int) -> int | None:
 
 @tool
 @tool_guard("特藏详情查询暂时不可用，请稍后重试。")
-async def get_special_collection_detail(item_id: int) -> str:
+async def get_special_collection_detail(collection_item_id: int) -> str:
     """
     工具作用：读取一条未归档特藏条目的完整著录信息与正文。
     使用条件：读者从特藏检索结果中选定一条，追问正文、年代、创作者、载体或来源时调用。只需要目录时改用 `search_special_collections`；学人论文档案改用 `get_scholar_profile`。
-    参数与可选：`item_id` 为必填特藏条目编号。
+    参数与可选：`collection_item_id` 为必填特藏条目编号。
     返回值：返回题名、类别、创作者、年代、语种、载体、提要、正文、关键词、公开来源与 `[参考 N]` 编号。
     失败与边界：只返回未归档条目；归档条目不参与公开读取；正文过长时截断；不补充馆藏之外的外部资料。
     """
-    value = clamp_int(item_id, default=0, minimum=1, maximum=2_000_000_000)
+    value = clamp_int(collection_item_id, default=0, minimum=1, maximum=2_000_000_000)
     if not value:
         return "参数错误：请提供有效的特藏条目编号。"
 
@@ -175,15 +174,15 @@ async def get_special_collection_detail(item_id: int) -> str:
 
 @tool
 @tool_guard("学人档案查询暂时不可用，请稍后重试。")
-async def get_scholar_profile(item_id: int) -> str:
+async def get_scholar_profile(scholar_item_id: int) -> str:
     """
     工具作用：读取红树学人档案的论文列表、期刊分布、机构与同机构学人。
     使用条件：读者询问某位学人的论文、研究方向、任职机构或同机构学者时调用。普通特藏正文改用 `get_special_collection_detail`。
-    参数与可选：`item_id` 为必填学人特藏条目编号。
+    参数与可选：`scholar_item_id` 为必填学人特藏条目编号。
     返回值：返回学人姓名、论文数量、年份范围、主要期刊、主要机构、近期论文与同机构学人，并附 `[参考 N]` 编号。
     失败与边界：只返回未归档条目；非学人档案或不存在时明确说明；论文与机构均来自已导入档案，不补充外部资料。
     """
-    value = clamp_int(item_id, default=0, minimum=1, maximum=2_000_000_000)
+    value = clamp_int(scholar_item_id, default=0, minimum=1, maximum=2_000_000_000)
     if not value:
         return "参数错误：请提供有效的学人档案编号。"
 
@@ -336,10 +335,3 @@ async def get_special_exhibition_detail(exhibition_id: int) -> str:
     lines.append("")
     lines.append("展项顺序与展览信息以特藏展厅页面为准。")
     return "\n".join(lines)
-
-
-search_special_collections_tool = search_special_collections
-get_special_collection_detail_tool = get_special_collection_detail
-get_scholar_profile_tool = get_scholar_profile
-list_special_exhibitions_tool = list_special_exhibitions
-get_special_exhibition_detail_tool = get_special_exhibition_detail

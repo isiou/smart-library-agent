@@ -26,8 +26,7 @@ const DEFAULT_TIMEOUT = 30 * 60 * 1000
 
 const STATUS_LABELS = {
   pending: '等待中',
-  // 后端在任务真正开始前写 `pending`，旧版前端自己用 `waiting`。保留别名，
-  // 避免任何仍以 waiting 初始化的调用点显示成空白。
+  // `waiting` 是 `pending` 的兼容别名，避免仍以它初始化的调用点显示成空白。
   waiting: '等待中',
   running: '执行中',
   done: '已完成',
@@ -36,6 +35,7 @@ const STATUS_LABELS = {
   timeout: '超时',
 }
 
+/** 后台长任务：提交后轮询到终态，返回任务快照、运行标志与耗时。 */
 export function useBackgroundTask({ interval = DEFAULT_INTERVAL, timeout = DEFAULT_TIMEOUT } = {}) {
   const task = ref(null)
   const running = ref(false)

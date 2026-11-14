@@ -1,19 +1,11 @@
-"""特藏数字人文接口（Tier 2.5）。
-
-赛题方向「（三）2 数字人文与特藏活化」：特藏整理、知识图谱、AI 辅助策展。
-
-读写权限分开：检索面向所有读者（包括游客，特藏本来就是给读者用的），
-录入、重建图谱与策展生成需要管理员。
-"""
+"""特藏数字人文端点：检索公开，录入、图谱重建与策展仅管理员。"""
 
 import asyncio
 import logging
 import time
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from ollama import ResponseError
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +47,7 @@ from app.utils.audit import audit
 from app.utils.auth import get_optional_user, is_admin, require_admin
 from app.utils.datetimes import as_local_iso, now_local_iso, now_local_naive
 from app.utils.executors import run_rag
+from app.utils.model_errors import is_model_unavailable_error
 from app.utils.pagination import page_window
 from app.utils.sql import escape_like
 
@@ -63,8 +56,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/special-collections", tags=["special-collections"])
 
-# 图谱统计是聚合结果，页面打开与切换 tab 会重复请求；30 秒内的短暂陈旧
-# 可以接受（条目/关系变更后最迟半分钟可见），换来免掉每次 8 个聚合查询。
 _GRAPH_STATS_TTL_SECONDS = 30.0
 _graph_stats_cache: tuple[float, dict] | None = None
 _graph_stats_lock = asyncio.Lock()
@@ -77,20 +68,15 @@ def _invalidate_graph_stats() -> None:
 
 
 def _extract_error_category(exc: BaseException) -> str:
-    """把批量重抽的单条异常折算成任务结果数组里的短类别文案。
-
-    异常文本可能携带异常类名、API URL 或内部路径，不进 HTTP 可见的
-    `errors[].error`；原始异常由调用方 `logger.warning(..., exc_info=True)`
-    落日志。按异常类型分类，不按消息文本匹配（与 knowledge.py
-    `_index_error_category` 同思路，本文件独立维护）。
-    """
-    if isinstance(exc, (httpx.HTTPError, TimeoutError, ConnectionError, ResponseError)):
+    """把批量重抽的单条异常折算成短类别文案。"""
+    if is_model_unavailable_error(exc):
         # 模型 API 连不上、超时或返回错误响应，最终都落到这几类。
         return "模型服务不可用"
     return "三元组抽取失败"
 
 
 async def _triple_counts(session: AsyncSession, item_ids: list[int]) -> dict[int, int]:
+    """统计各条目的三元组数量。"""
     if not item_ids:
         return {}
     rows = (
@@ -109,6 +95,7 @@ def _to_out(
     *,
     include_content: bool = True,
 ) -> SpecialCollectionOut:
+    """构造特藏条目响应。"""
     return SpecialCollectionOut(
         id=item.id,
         title=item.title,
@@ -119,8 +106,6 @@ def _to_out(
         language=item.language,
         carrier=item.carrier,
         description=item.description,
-        # 列表卡片只展示著录信息与提要；学者正文是完整论文列表（最长 2.6 万字），
-        # 把 12 条一起返回等于为首屏传输一份论文库。详情抽屉会再按 id 取全文。
         content=item.content if include_content else None,
         source_url=item.source_url,
         keywords=item.keywords,
@@ -148,18 +133,24 @@ async def search(
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=100),
     include_archived: bool = Query(default=False, description="仅管理员生效：包含清理后归档的条目"),
-    status: str = Query(default="", description="active / archived / all（仅管理员）"),
+    status: str = Query(
+        default="",
+        description="active / archived / all（仅管理员）；active 表示未归档（含 status 为 completed 或未录入的条目）",
+    ),
     include_content: bool = Query(default=False, description="是否在列表里返回完整正文（默认不返回）"),
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """按元数据检索特藏（结构化检索）。
+    """按元数据检索特藏，归档条目默认不出现。
 
-    语义检索走 `/semantic`：两者分开是因为按题名/责任者精确查找与
-    "找找和闽南移民有关的资料"是两种不同的需求。
-
-    归档条目默认不出现。查询参数不能成为绕过归档的入口：非管理员传
-    `include_archived=true` 也不生效。
+    Args:
+        q: 检索词
+        collection_type: 特藏类型
+        page: 页码，从 1 开始
+        size: 每页条数
+        include_archived: 是否包含归档条目
+        status: 状态值
+        include_content: 是否返回正文
     """
     rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
     offset, limit = page_window(page, size)
@@ -201,8 +192,6 @@ async def search(
     )
 
     counts = await _triple_counts(session, [r.id for r in rows])
-    # 传模型对象而不是 `.model_dump()` 的 dict：dict 会绕过 response_model 校验，
-    # 使检索接口与详情接口对同一实体的校验强度不一致。
     return SpecialCollectionSearchOut(
         items=[_to_out(r, counts.get(r.id, 0), include_content=include_content) for r in rows],
         total=total,
@@ -219,11 +208,7 @@ async def semantic_search(
     session: AsyncSession = Depends(get_session),
     _current_user=Depends(get_optional_user),
 ):
-    """特藏语义检索（向量 + 元数据）。
-
-    归档条目的向量可能仍在 Chroma 里（清理脚本不删向量，回滚才能完整恢复），
-    所以这里必须按 SQLite 的当前状态过滤，不能只信向量库返回。
-    """
+    """特藏语义检索，按数据库当前状态过滤命中。"""
     rate_limit.check(request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
     try:
         hits = await run_rag(scs.retrieve_special, q, top_k=top_k)
@@ -255,14 +240,16 @@ async def graph(
     session: AsyncSession = Depends(get_session),
     _current_user=Depends(get_optional_user),
 ):
-    """知识图谱邻接数据（供前端力导向图渲染）。
+    """知识图谱邻接数据；subject 与 keyword 互斥，同时传返回 422。
 
-    图谱有约 40 万条边，而单次响应上限 1000 条（默认 300）—— 浏览器渲染不了更多，
-    「全量显示」本身也不可读。所以 `predicate` / `subject` / `keyword` 是必备的
-    筛选手段，不是可选装饰。
-
-    `subject` 与 `keyword` 二选一：前者是实体自我网络，后者是关键词命中的资料星形。
-    同时传会返回 422，避免调用方误以为两者叠加过滤。
+    Args:
+        collection_type: 特藏类型
+        item_id: 条目 ID
+        predicate: 关系谓词
+        subject: 主语
+        keyword: 关键词
+        limit: 返回条数上限
+        fuse: 是否融合多路结果
     """
     rate_limit.check(request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
     if subject and keyword:
@@ -289,11 +276,7 @@ async def graph_entities(
     session: AsyncSession = Depends(get_session),
     _current_user=Depends(get_optional_user),
 ):
-    """实体候选（按关联度排序），供「聚焦某个学者 / 机构」输入框提示。
-
-    直接在输入框里手打全名是在赌用户记得住简繁与标点；提供候选后，
-    聚焦走的是真实存在的实体名，不再出现「输入厦门大 → 空白图」。
-    """
+    """实体候选，按关联度排序，供聚焦输入框提示。"""
     rate_limit.check(request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
     return [EntitySuggestionOut(**row) for row in await scs.entity_suggestions(session, q, limit=limit)]
 
@@ -304,6 +287,7 @@ async def list_entity_aliases(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """实体别名列表。"""
     query = select(KnowledgeEntityAlias).order_by(KnowledgeEntityAlias.canonical, KnowledgeEntityAlias.alias)
     if q.strip():
         pattern = f"%{escape_like(q.strip())}%"
@@ -372,6 +356,7 @@ async def delete_entity_alias(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """删除一条实体别名。"""
     row = await session.get(KnowledgeEntityAlias, alias_id)
     if row is None:
         raise HTTPException(status_code=404, detail="别名不存在")
@@ -386,6 +371,7 @@ async def graph_stats(
     session: AsyncSession = Depends(get_session),
     _current_user=Depends(get_optional_user),
 ):
+    """图谱聚合统计，带短缓存。"""
     # 与 /graph 一样是匿名可访问的全表聚合；没有限流时可以被反复触发。
     rate_limit.check(request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
     global _graph_stats_cache
@@ -414,6 +400,7 @@ def _public_source_url(value) -> str | None:
 
 
 async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> ExhibitionOut:
+    """构造展线详情，归档藏品只留展项元数据。"""
     rows = (
         await session.execute(
             select(ExhibitionStop, SpecialCollectionItem)
@@ -427,8 +414,6 @@ async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> Exhibiti
     ).all()
     stops = []
     for stop, item in rows:
-        # 归档条目的详情不再对外（保留 item_id 供前端识别展项）；
-        # 展项自己的标题与说明属于策展语料，仍然展示。
         visible = item if item is not None and item.status != scs.ARCHIVED_STATUS else None
         stops.append(
             {
@@ -478,11 +463,7 @@ async def list_exhibitions(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """展线列表。
-
-    公开端只返回已发布展线；草稿与归档的「存在性」本身也不应泄露，
-    所以非管理员传 `include_unpublished` / `status` 都不生效。
-    """
+    """展线列表，公开端只返回已发布展线。"""
     query = select(Exhibition)
     if is_admin(current_user) and include_unpublished:
         if status:
@@ -525,10 +506,7 @@ async def get_exhibition(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """一条展线，展项按动线顺序返回，并带上藏品元数据。
-
-    非管理员读取草稿返回 404 而不是 403：403 会泄露「这条展线存在」。
-    """
+    """一条展线详情，草稿对非管理员按不存在处理。"""
     row = await session.get(Exhibition, exhibition_id)
     if row is None or (not is_admin(current_user) and (row.status or "published") != "published"):
         raise HTTPException(status_code=404, detail="展览不存在")
@@ -549,16 +527,11 @@ async def _run_curation_task(task_id: str, body: CurationRequest, user_id: int |
                 user_id=user_id,
             )
         except Exception as exc:
-            # 不在这里记日志：`task_service._run_task` 会对同一异常记一次
-            # （含完整 traceback），协程再记一遍就是双重日志（BE-15）。
-            # RuntimeError 转换保留 —— 它决定任务记录里 error 字段的文案。
             raise RuntimeError("策展生成失败，请稍后重试。") from exc
 
         if exhibition is None:
             raise ValueError("没有可用于策展的特藏资料，或模型输出无法解析。请先录入特藏资料后重试。")
         task_service.update_progress(task_id, 90)
-        # 审计（SE-01）：创建在后台任务里完成，这里拿得到真实展线主键；
-        # 后台任务没有请求上下文，IP 记为 "-"。只记主键，不记主题与叙事。
         audit("exhibition_create", actor_id=user_id, target=exhibition.id)
         detail = await _exhibition_detail(session, exhibition)
         return detail.model_dump(mode="json")
@@ -575,13 +548,7 @@ async def create_exhibition(
     body: CurationRequest,
     _admin=Depends(require_admin),
 ):
-    """AI 辅助虚拟策展：主题 + 语义化描述 → 完整展线草稿。
-
-    生成一次 8–20 秒且真实计费，改由后台任务执行，端点立即返回 202 + task_id；
-    草稿 id 在任务结果里。同一时间只允许一条策展任务（key=`curation`）。
-    """
-    # require_admin 内部就是登录 + 管理员校验并返回当前用户，无需再挂
-    # get_current_user 拿一份相同对象（CT-13）。
+    """AI 辅助虚拟策展，后台任务执行并返回 202。"""
     rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     if body.collection_type and body.collection_type not in scs.COLLECTION_TYPES:
         raise HTTPException(status_code=422, detail="未知的特藏类别")
@@ -671,8 +638,6 @@ async def update_exhibition_status(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await session.commit()
     await session.refresh(row)
-    # 审计（SE-01）：发布是对外可见的敏感流转，撤下与归档同样入审计；
-    # 动作名直接表达流转方向，不再带 detail。
     status_action = {
         "published": "exhibition_publish",
         "archived": "exhibition_archive",
@@ -706,6 +671,7 @@ async def create_item(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """录入特藏条目并建立索引。"""
     if body.collection_type not in scs.COLLECTION_TYPES:
         raise HTTPException(
             status_code=422,
@@ -749,11 +715,7 @@ async def import_special(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """导入特藏资料：从公众号文章抓取，或直接粘贴正文。
-
-    复用通用知识库的抓取与清洗管线（含 SSRF 校验与非文章内容检测），
-    因为特藏资料的来源形态和普通资料是一样的。
-    """
+    """从公众号文章或粘贴正文导入特藏资料。"""
     if body.url:
         try:
             text = await asyncio.to_thread(DocumentService.scrape_wechat_url, body.url)
@@ -794,8 +756,6 @@ async def import_special(
     await session.commit()
     await session.refresh(item)
     _invalidate_graph_stats()
-    # SE-01：单条导入同样是面向学生的内容写入，与 special_item_create 同型记审计。
-    # 这个端点一次只导一条，target 记新条目主键比恒为 1 的“条数”可回溯。
     audit("special_item_import", actor_id=_admin.id, target=item.id, request=request)
     return {"item_id": item.id, "indexed": written > 0, "chars": len(text)}
 
@@ -808,6 +768,7 @@ async def update_item(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """更新特藏条目并重建索引与关系。"""
     item = (
         await session.execute(select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
     ).scalar_one_or_none()
@@ -860,11 +821,7 @@ async def update_item_status(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """管理员归档 / 恢复特藏资料。
-
-    归档保留正文、三元组与向量：清理脚本与回滚都依赖这一点。恢复只改状态，
-    不重写正文；如果恢复后仍未建立索引，卡片会提示并可通过「重建关系」补齐。
-    """
+    """归档或恢复特藏资料，归档保留正文、三元组与向量。"""
     item = (
         await session.execute(select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
     ).scalar_one_or_none()
@@ -900,6 +857,7 @@ async def delete_item(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """删除特藏条目、向量与三元组。"""
     item = (
         await session.execute(select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
     ).scalar_one_or_none()
@@ -924,13 +882,6 @@ async def delete_item(
             detail="该资料仍被已发布展览引用，请先撤下展览或移除展项后再删除。",
         )
 
-    # 顺序：先把「未索引」标记落库（commit），再删 Chroma 向量，最后删三元组与行。
-    #
-    # 向量删除在 DB 事务之外、不可回滚，标记必须先落地。反过来（先删向量再删行）时，
-    # 若随后的 commit 失败或进程被杀，会留下「行还在、is_vectorized=True、库里零向量」
-    # ——管理页宣称已索引而检索已静默缺失。标记先落地后，最坏情况只剩孤儿向量
-    # （`/admin/indexes/status` 的 orphan_vectors 可见），或「行在且明确标 False」
-    # （重删与重建都能收敛）；注意三元组必须与行同事务删除，保持原子。
     item.is_vectorized = False
     await session.commit()
 
@@ -956,6 +907,7 @@ async def get_item(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
+    """特藏条目详情，归档条目对非管理员按不存在处理。"""
     item = await session.get(SpecialCollectionItem, item_id)
     if item is None or (not is_admin(current_user) and item.status == scs.ARCHIVED_STATUS):
         raise HTTPException(status_code=404, detail="特藏条目不存在")
@@ -969,6 +921,7 @@ async def item_triples(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
+    """特藏条目的三元组列表。"""
     item = await session.get(SpecialCollectionItem, item_id)
     if item is None or (not is_admin(current_user) and item.status == scs.ARCHIVED_STATUS):
         raise HTTPException(status_code=404, detail="特藏条目不存在")
@@ -1003,11 +956,7 @@ async def scholar_profile_endpoint(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """学者的完整档案：论文列表、期刊分布、机构，以及同机构的其他学人。
-
-    论文从 `content` 确定性解析（不是 AI 生成）—— 学人档案的正文每行就是一篇论文。
-    同机构学人来自 `任职于` 三元组，是数据里真实存在的关系。
-    """
+    """学者完整档案：论文列表、期刊分布、机构与同机构学人。"""
     item = await session.get(SpecialCollectionItem, item_id)
     if item is None or (not is_admin(current_user) and item.status == scs.ARCHIVED_STATUS):
         raise HTTPException(status_code=404, detail="特藏条目不存在")
@@ -1045,12 +994,7 @@ async def extract_item(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """对该特藏资料运行知识抽取，重建它的三元组。
-
-    抽取会替换而不是追加，否则重复运行会累积近似重复的关系。
-    这里是付费模型调用（学人档案除外），改由后台任务执行并立即返回 202。
-    条目不存在仍在受理前报 404；同一条目单飞，不同条目可并行。
-    """
+    """对单条特藏运行知识抽取并重建三元组，后台执行返回 202。"""
     item = await session.get(SpecialCollectionItem, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="特藏条目不存在")
@@ -1088,8 +1032,6 @@ async def _run_graph_rebuild_task(task_id: str, collection_type: str | None, lim
                 total_triples += await scs.rebuild_graph_for_item(session, item)
                 ok += 1
             except Exception as exc:
-                # 结果数组只放短类别文案：异常文本可能带类名、URL 或内部路径，
-                # 随任务结果回传给前端等于把内部细节泄出去（BE-03）。
                 logger.warning("triple extraction failed for item %s", item.id, exc_info=True)
                 failed.append({"item_id": item.id, "error": _extract_error_category(exc)})
             # 逐条落进度，管理员能看到还剩多少；分批提交由服务层自己控制。
@@ -1119,14 +1061,7 @@ async def rebuild_graph(
     limit: int = Query(default=500, ge=1, le=2000, description="本次最多处理多少条"),
     _admin=Depends(require_admin),
 ):
-    """批量重建知识图谱（仅活跃条目，逐条处理，失败不中断整批）。
-
-    导入的学人档案走确定性规则；其余条目才调用模型。归档条目不参与重建，
-    避免一次按钮触发上万次付费调用。模型解析失败的条目保留原三元组。
-
-    一批最多 2000 条、每条 8–20 秒，同步等待必然超时，所以改为后台任务：
-    端点返回 202 + task_id，执行结果（成功/失败条数与错误样本）在任务结果里。
-    """
+    """批量重建知识图谱，仅活跃条目、失败不中断整批。"""
     rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         record = task_service.start_task(
@@ -1145,6 +1080,7 @@ async def _run_special_reindex_task(
     force: bool,
     include_archived: bool,
 ) -> dict:
+    """批量重建特藏向量索引的后台执行。"""
     async with async_session() as session:
 
         def progress(done: int, total: int) -> None:
@@ -1172,11 +1108,12 @@ async def reindex_vectors(
     ),
     _admin=Depends(require_admin),
 ):
-    """批量建立特藏向量索引（管理员），返回 202 + task_id。
+    """批量建立特藏向量索引，后台任务执行并返回 202。
 
-    导入不会自动建立索引 —— `import_lib_data.py` 只写 SQLite 行并把
-    `is_vectorized` 置为 False。这个入口负责活跃条目的批量嵌入；归档向量默认
-    保持原样，只有显式传 `include_archived=true` 才处理（“重建全部”清空集合时）。
+    Args:
+        limit: 返回条数上限
+        force: 是否强制执行
+        include_archived: 是否包含归档条目
     """
     try:
         record = task_service.start_task(

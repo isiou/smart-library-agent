@@ -1,15 +1,4 @@
-"""阅读推广智能体工具（Tier 1.1）。
-
-`app.services.promotion_service` 的工具包装，让对话智能体按需生成书评、荐书文案与
-读书会策划。
-
-两条约束：
-
-1) 工具自己开 `async_session`，不取请求作用域的会话。工具跑在智能体的任务图里，
-   不保证与某个路由的会话同处一个任务，跨任务共用会话会带来状态意外。
-2) 生成结果会落库，但没有推广历史端点或页面，所以工具必须把正文返回给模型；
-   只回一句确认的话，用户永远看不到这篇文章。提示词要求模型完整呈现返回正文。
-"""
+"""阅读推广服务的工具包装：工具自开数据库会话，生成正文必须返回给模型完整呈现。"""
 
 from __future__ import annotations
 
@@ -40,9 +29,11 @@ _KIND_LABELS = {
 
 
 def format_promotion_result(result, row_id: int) -> str:
-    """把生成结果整理成工具返回文本；正文必须交给模型呈现给用户。
+    """把生成结果整理成工具返回文本，正文必须完整包含供模型呈现。
 
-    界面没有阅读推广历史列表，所以只返回一句“已生成”会让用户永远看不到正文。
+    Args:
+        result: 生成的推广内容。
+        row_id: 落库后的记录编号。
     """
     label = _KIND_LABELS.get(result.kind, result.kind)
     return (
@@ -83,6 +74,3 @@ async def generate_reading_promotion(book_title: str, kind: str = KIND_REVIEW) -
         return f"生成{_KIND_LABELS.get(kind, '内容')}失败，请稍后重试。"
 
     return format_promotion_result(result, row.id)
-
-
-generate_reading_promotion_tool = generate_reading_promotion

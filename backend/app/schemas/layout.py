@@ -1,8 +1,4 @@
-"""馆藏空间布局 API 模型（v5.1 直角化手动描点几何）。
-
-所有 UV 都是 0..1 的相对坐标，不是米；feature 是图上可见色块，
-不是书架级坐标。`openAreas` 是统一的居中矩形叠加边界，不是楼板孔洞。
-"""
+"""馆藏空间布局的响应模型，UV 为 0..1 相对坐标。"""
 
 from __future__ import annotations
 
@@ -10,6 +6,8 @@ from pydantic import BaseModel, Field
 
 
 class LegendOut(BaseModel):
+    """图例中的一项。"""
+
     key: str
     label: str
     classes: list[str] = Field(default_factory=list)
@@ -19,6 +17,8 @@ class LegendOut(BaseModel):
 
 
 class OpenAreaOut(BaseModel):
+    """一个开敞区叠加边界。"""
+
     id: str
     label: str
     kind: str | None = None
@@ -71,6 +71,8 @@ class FloorOut(BaseModel):
 
 
 class LayoutOut(BaseModel):
+    """四层布局与图例的完整载荷。"""
+
     version: int
     source: str
     source_title: str
@@ -82,12 +84,16 @@ class LayoutOut(BaseModel):
 
 
 class LegendBriefOut(BaseModel):
+    """定位结果引用的精简图例项。"""
+
     key: str
     label: str
     color: str
 
 
 class LocateAnchorOut(BaseModel):
+    """一个 feature 的定位锚点。"""
+
     feature_id: str
     label: str
     anchor_uv: list[float]
@@ -124,12 +130,16 @@ class LocateOut(BaseModel):
 
 
 class ZoneCountOut(BaseModel):
+    """一个学科区的在馆册数。"""
+
     key: str
     count: int
     floor: int
 
 
 class LayoutStatsOut(BaseModel):
+    """各学科区在馆册数统计。"""
+
     total: int
     zones: list[ZoneCountOut] = Field(default_factory=list)
     note: str = ""

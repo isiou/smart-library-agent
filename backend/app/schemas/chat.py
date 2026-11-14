@@ -1,9 +1,11 @@
-"""对话接口模型：会话、消息请求、附件与消息响应。"""
+"""对话端点的模型：会话、消息请求、附件与消息响应。"""
 
 from pydantic import BaseModel, Field, field_validator
 
 
 class SessionCreate(BaseModel):
+    """新建会话的请求体。"""
+
     title: str | None = None
 
 
@@ -25,6 +27,8 @@ class SessionUpdate(BaseModel):
 
 
 class SessionIdsRequest(BaseModel):
+    """批量会话操作的 id 列表。"""
+
     session_ids: list[str] = Field(..., min_length=1, max_length=100)
 
     @field_validator("session_ids")
@@ -43,10 +47,14 @@ class SessionIdsRequest(BaseModel):
 
 
 class PinSessionsRequest(SessionIdsRequest):
+    """批量置顶/取消置顶的请求体。"""
+
     pinned: bool
 
 
 class SessionResponse(BaseModel):
+    """一个会话的响应结构。"""
+
     id: str
     title: str | None
     created_at: str
@@ -57,21 +65,16 @@ class SessionResponse(BaseModel):
 
 
 class MessageRequest(BaseModel):
+    """发送一条对话消息的请求体。"""
+
     session_id: str
     # 有上限，避免一轮请求把任意大的载荷推给模型。
     content: str = Field(..., min_length=1, max_length=8000)
-    # 是否带上此前轮次作为上下文。默认 True 与前端一致：页面一直传
-    # keep_context=true，旧的 False 默认值实际上永远走不到。
     keep_context: bool = True
     # 是否使用读者画像，与是否保留对话历史相互独立。
     use_reader_profile: bool = True
-    # 虚拟馆员人格（Tier 1.4）。未知取值退回默认而不是报错，旧客户端仍然可用。
+    # 虚拟馆员人格。未知取值退回默认而不是报错，旧客户端仍然可用。
     persona: str | None = Field(default=None, max_length=40)
-    # 提问时的三个开关，都由前端输入框给出。
-    #
-    # 深度思考：本轮启用 provider 的思考模式（会显著变慢且更贵，默认关闭）。
-    # 联网搜索：本轮允许模型使用联网搜索补充馆藏与规章之外的信息。
-    # attachment_ids：`POST /chat/attachments` 返回的 id 列表，随本轮消息一并注入。
     deep_think: bool = False
     web_search: bool = False
     attachment_ids: list[str] = Field(default_factory=list, max_length=8)
@@ -101,6 +104,8 @@ class ChatCapabilities(BaseModel):
 
 
 class MessageResponse(BaseModel):
+    """一条历史消息的响应结构。"""
+
     id: int
     session_id: str
     role: str

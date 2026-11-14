@@ -1,9 +1,4 @@
-"""管理端接口：统计概览、图书 / 用户 / 借阅管理。
-
-`/api/v1/admin` 下的每个端点都要求管理员（`Depends(require_admin)`，
-检查 `user.role == "admin"`）。这里的操作直接改动业务数据，其中重置密码与
-还书带有不可撤销的副作用，逐条写在各自的 docstring 里。
-"""
+"""管理端端点：统计概览、索引、图书、用户与借阅管理，全部仅管理员。"""
 
 import asyncio
 import logging
@@ -208,14 +203,7 @@ async def _run_catalog_highlights_refresh(task_id: str) -> list[dict]:
     responses={409: {"model": TaskConflictOut}},
 )
 async def refresh_catalog_highlights(request: Request, _admin=Depends(require_admin)):
-    """立即重新抓取 OPAC 热门榜与图书馆官网书单；单组失败会保留旧快照。
-
-    抓取要访问十几个外部页面，几秒到几十秒不等，改为后台任务并返回 202；
-    每组的 success / error 结果在任务结果里（`result` 是组结果数组）。
-    """
-    # 热门榜与书单快照只来自 OPAC 与官网抓取；off 模式下该同步已被配置层关闭
-    # （CATALOG_HIGHLIGHTS_SYNC_ENABLED 随 ONLINE_DATA_MODE 强制为 0），
-    # 受理只会得到一次空跑任务。与同步面板 trigger_task 的闸同语义补上。
+    """重新抓取 OPAC 热门榜与官网书单，后台任务执行并返回 202。"""
     if not ONLINE_DATA_ENABLED:
         raise HTTPException(
             status_code=503,
@@ -283,12 +271,12 @@ async def list_books(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """图书分页列表。需管理员；只读。
+    """图书分页列表，关键词检索与公开端点共用 `search_page`。
 
-    空 `q` 按 id 倒序（最新在前）；有关键词时与公开检索共用
-    `book_search_service.search_page()`（≥3 字单关键词走 FTS5 trigram，其余走
-    一次扫描同时取总数与本页），按 `title, id` 排序 —— 原来的五个 LIKE 在
-    COUNT 与页查询上各扫一遍全表，45 万行实测 219ms，FTS 路径是个位数毫秒。
+    Args:
+        q: 检索词
+        page: 页码，从 1 开始
+        size: 每页条数
     """
     keyword = q.strip()
     if keyword:
@@ -327,17 +315,11 @@ async def update_book(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """更新图书字段，不存在时 404。需管理员。
-
-    未提交的字段保持原值；提交空串的 `marc_no` / `call_no` 归一为 None 后同样保持原值
-    （`marc_no` 是唯一列，空串会与另一条空串相撞）。
-    """
+    """更新图书字段，未提交字段保持原值。"""
     result = await session.execute(select(Book).where(Book.id == book_id))
     book = result.scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="图书不存在")
-    # 显式 JSON null 默认表示「保持原值」，避免把 NOT NULL 字段写成 null。
-    # `location_id` 是唯一可清空的关联字段：编辑表单清空位置时需要真正置空。
     for k, v in body.model_dump(exclude_unset=True).items():
         if v is None and k != "location_id":
             continue
@@ -357,10 +339,7 @@ async def delete_book(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """删除图书，不存在时 404。需管理员。
-
-    该书存在借阅记录时返回 409 并拒绝删除（不让外键失败变成 500）。
-    """
+    """删除图书，存在借阅记录时返回 409。"""
     result = await session.execute(select(Book).where(Book.id == book_id))
     book = result.scalar_one_or_none()
     if not book:
@@ -443,11 +422,7 @@ async def update_user(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """更新用户资料与角色，不存在时 404。需管理员。
-
-    未提交字段保持原值；资料字段显式传 null 可以清空。这里不能改密码，
-    改密码走 `POST /admin/users/{id}/reset-password`。
-    """
+    """更新用户资料与角色，密码重置走专用端点。"""
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -476,11 +451,7 @@ async def reset_user_password(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """重置指定用户的登录密码，不存在时 404。需管理员。
-
-    副作用：覆盖 `password_hash` 并自增 `token_version`，该用户原密码与
-    已签发的 token 同时失效。
-    """
+    """重置指定用户密码并使其已签发 token 失效。"""
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -553,12 +524,7 @@ async def return_book(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """办理还书，记录不存在时 404、已归还时 409。需管理员。
-
-    副作用：写 `returned_at`，状态改为 `returned` 或 `returned_late`
-    （按东八区当天与应还日期比较）；该书没有其他在借记录时把 `Book.status`
-    置回 `available`。
-    """
+    """办理还书，更新归还状态并在无其他在借时释放图书。"""
     result = await session.execute(select(BorrowingRecord).where(BorrowingRecord.id == record_id))
     record = result.scalar_one_or_none()
     if not record:
@@ -575,8 +541,6 @@ async def return_book(
     else:
         record.status = "returned"
 
-    # 同时把书释放出来：不重置 `Book.status` 时，已归还的书会永远停在 borrowed，
-    # `GET /books/{id}` 也就一直报它不可借。
     book = (await session.execute(select(Book).where(Book.id == record.book_id))).scalar_one_or_none()
     if book is not None:
         # 只有当这本书没有别的在借记录时才清空。

@@ -1,6 +1,4 @@
-"""
-知识库分类归一化与总览端点的守卫
-"""
+"""知识库分类归一化与总览端点的守卫"""
 
 from __future__ import annotations
 
@@ -192,10 +190,7 @@ def _create_entry_via_api(client, admin: dict, marker: str) -> dict:
 
 
 class TestVectorizationContract:
-    """向量化失败的 HTTP 契约：内容写入成功 = 2xx + is_vectorized=false + index_warning。
-
-    显式重建端点失败才是 503 固定文案；异常细节一律只进日志，不进响应体。
-    """
+    """向量化失败的 HTTP 契约：内容写入成功 = 2xx + is_vectorized=false + index_warning。"""
 
     def test_list_returns_pagination_envelope_with_size(self, client, admin):
         response = client.get("/api/v1/knowledge", params={"size": 5}, headers=admin)
@@ -308,13 +303,7 @@ class TestKnowledgeAudit:
 
 
 class TestKnowledgeVisibilityContract:
-    """知识库可见性（用户裁定，2026-11 终版）：仅管理员可直接查看。
-
-    游客与普通用户只能通过智能助手检索获取内容（工具层直查 ChromaDB，
-    见 `tests/test_knowledge_search_gate.py`）。HTTP 端点用 `require_admin`：
-    匿名 401、普通登录用户 403（不是 401——前端拦截器只对 401 触发全局登出，
-    403 留在原页面展示权限提示）。
-    """
+    """知识库可见性：仅管理员可直接查看，游客与普通用户经助手检索获取。"""
 
     def test_detail_and_list_admin_only(self, client, admin, student):
         created = _create_entry_via_api(client, admin, f"可见性契约{uuid.uuid4().hex[:8]}")

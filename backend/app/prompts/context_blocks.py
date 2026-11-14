@@ -1,9 +1,4 @@
-"""每轮注入的上下文块与字面标记。
-
-这些文本与 `CHAT_SYSTEM_PROMPT` / `TOOL_GUIDANCE` 中的字面标记按原文匹配：
-`[读者画像 — 用于个性化推荐]`、`[用户当前问题]`、`[参考 N]`。改动必须同步
-`agent_service`、`lifecycle_service` 与前端对 `tool_steps` 的渲染约定。
-"""
+"""每轮注入的上下文块与字面标记，标记与提示词按原文匹配，改动必须同步相关服务与前端。"""
 
 ATTACHMENT_HEADER = "[用户上传的文件：{name}]"
 ATTACHMENT_FALLBACK_NAME = "附件"
@@ -38,5 +33,10 @@ LIFECYCLE_IDENTITY_PREFIX = "专业背景："
 
 
 def attachment_block(name: str | None, text: str) -> str:
-    """附件正文块；排在本轮上下文最前，避免被长上下文挤到后面。"""
+    """构造附件正文块，排在本轮上下文最前。
+
+    Args:
+        name: 附件文件名，缺失时用兜底名。
+        text: 抽取出的附件正文。
+    """
     return f"{ATTACHMENT_HEADER.format(name=name or ATTACHMENT_FALLBACK_NAME)}\n{text}"

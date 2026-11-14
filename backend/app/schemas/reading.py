@@ -8,6 +8,8 @@ from pydantic import BaseModel
 
 
 class ReadingArticleOut(BaseModel):
+    """一篇阅读活动档案文章。"""
+
     id: int
     project_key: str
     project_label: str
@@ -21,12 +23,16 @@ class ReadingArticleOut(BaseModel):
 
 
 class ReadingProjectOut(BaseModel):
+    """一个专题及其文章数。"""
+
     key: str
     label: str
     count: int
 
 
 class ReadingListOut(BaseModel):
+    """阅读活动档案分页列表。"""
+
     enabled: bool
     items: list[ReadingArticleOut]
     total: int

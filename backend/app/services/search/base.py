@@ -65,11 +65,19 @@ async def request_json(
 ) -> Any:
     """发起一次搜索 / 抓取请求并解析 JSON 响应体。
 
-    四种失败 —— 超时 / 非 2xx 状态码 / 其它传输错误 / 响应体不是 JSON ——
-    统一转成 `SearchProviderError`。HTTP 错误会尽量带上 Provider 返回的
-    `error.message` 与状态码，便于调用方给出可操作提示。
+    Args:
+        url: Provider 端点地址。
+        method: HTTP 方法。
+        json_body: JSON 请求体。
+        params: URL 查询参数。
+        headers: 附加请求头。
+        timeout: 超时秒数。
 
-    返回解析后的 JSON 原值（未必是 dict），响应体形态由各 Provider 自行校验。
+    Returns:
+        解析后的 JSON 原值，未必是 dict，形态由各 Provider 自行校验。
+
+    Raises:
+        SearchProviderError: 超时、非 2xx、传输错误或响应体不是 JSON。
     """
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -104,8 +112,10 @@ def build_results(
 ) -> list[SearchResult]:
     """把 Provider 的原始条目列表映射成 `SearchResult` 列表，最多 `limit` 条。
 
-    非字典条目跳过且不占用配额；先追加再判断上限，凑满 `limit` 立即停止，
-    因此返回值不会超过 `limit`（与各 Provider 原有的循环语义一致）。
+    Args:
+        items: Provider 返回的原始条目。
+        mapper: 单条原始条目到 `SearchResult` 的映射函数。
+        limit: 最多返回的结果条数。
     """
     results: list[SearchResult] = []
     for item in items:
@@ -129,7 +139,12 @@ class SearchProvider(ABC):
 
     @abstractmethod
     async def search(self, query: str, limit: int) -> list[SearchResult]:
-        """执行搜索，返回不超过 `limit` 条结果，失败时抛 `SearchProviderError`。"""
+        """执行搜索，返回不超过 `limit` 条结果，失败时抛 `SearchProviderError`。
+
+        Args:
+            query: 检索词。
+            limit: 最多返回的结果条数。
+        """
 
     @classmethod
     def configuration_hint(cls) -> str:

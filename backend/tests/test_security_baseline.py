@@ -1,6 +1,4 @@
-"""
-Phase 1 安全基线：部署保护、token_version、审计、健康检查与管理员工具门控
-"""
+"""Phase 1 安全基线：部署保护、token_version、审计、健康检查与管理员工具门控"""
 
 from __future__ import annotations
 
@@ -30,12 +28,7 @@ class TestDeploymentGuard:
 
 
 class TestDemoPasswordWarning:
-    """SE-07：非 loopback 绑定被放行后，管理员仍是演示口令必须产生启动告警。
-
-    数据库依赖通过 `lookup` 注入（run.py 不能反向拖上 models/db），这里分别
-    验证演示口令、非演示口令与账号不存在三种取值；最后一条走真实查询路径，
-    依赖会话种子里 admin 就是演示口令。
-    """
+    """SE-07：非 loopback 绑定被放行后，管理员仍是演示口令必须产生启动告警。"""
 
     async def _collect_warnings(self, lookup, caplog) -> list[str]:
         import run as run_module
@@ -100,12 +93,7 @@ class TestRequestIDFilter:
 
 
 class TestExecutorContextPropagation:
-    """专用线程池里的日志必须仍能拿到 request_id。
-
-    `asyncio.to_thread` 会自动复制 contextvars，而 `loop.run_in_executor` 不会 ——
-    不显式拷贝上下文提交，RAG/LLM 池内告警的 request_id 一律是 "-"，按 request_id
-    过滤日志的排查路径对这两类日志全部失效。
-    """
+    """专用线程池里的日志必须仍能拿到 request_id。"""
 
     @staticmethod
     def _probe(seen: dict) -> None:

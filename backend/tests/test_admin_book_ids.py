@@ -1,7 +1,6 @@
-"""
-管理端书目编号从表单到搜索的整条链路
-"""
-# 回归绊线：`BookCreate` / `BookUpdate` 缺 `marc_no` / `call_no` 时，管理后台新建的书永远无法按索书号命中，而索书号是 45 万册导入馆藏唯一支持的精确查找
+"""管理端书目编号从表单到检索的整条链路。"""
+
+# `BookCreate` / `BookUpdate` 必须带 marc_no / call_no，否则新建图书无法按索书号精确命中
 
 from __future__ import annotations
 
@@ -13,12 +12,16 @@ from sqlalchemy import delete
 
 @pytest.fixture
 def admin_headers(client):
+    """管理员登录请求头。"""
     resp = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
 class TestAdminBookIdentifiers:
+    """管理端创建与更新图书的编号字段。"""
+
     def test_create_accepts_and_returns_identifiers(self, client, admin_headers):
+        """创建图书接受并回显 marc_no 与 call_no。"""
         body = {
             "title": "测试编号书",
             "author": "测试",
@@ -36,9 +39,7 @@ class TestAdminBookIdentifiers:
             client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
 
     def test_new_book_is_findable_by_call_no(self, client, admin_headers):
-        """
-        新建的书必须能按索书号检索到
-        """
+        """新建图书可按索书号与记录号检索到。"""
         body = {
             "title": "索书号检索验证书",
             "status": "available",
@@ -65,9 +66,7 @@ class TestAdminBookIdentifiers:
             client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
 
     def test_blank_marc_no_does_not_collide(self, client, admin_headers):
-        """
-        空字符串编号必须转成 NULL，否则两本未编号的书会撞唯一索引
-        """
+        """空字符串编号归一为 NULL，不撞唯一索引。"""
         ids = []
         try:
             for title in ("空编号书甲", "空编号书乙"):
@@ -90,6 +89,7 @@ class TestAdminBookIdentifiers:
                 client.delete(f"/api/v1/admin/books/{book_id}", headers=admin_headers)
 
     def test_update_can_set_identifiers(self, client, admin_headers):
+        """更新端点可为已有图书补录编号。"""
         created = client.post(
             "/api/v1/admin/books",
             json={"title": "待补编号的书", "status": "available"},
@@ -107,9 +107,7 @@ class TestAdminBookIdentifiers:
             client.delete(f"/api/v1/admin/books/{created['id']}", headers=admin_headers)
 
     def test_update_with_null_keeps_existing_identifiers(self, client, admin_headers):
-        """
-        清空字段提交 null 不应把已有编号抹掉（`exclude_none=True` 的语义）
-        """
+        """更新提交 null 不清空已有编号（`exclude_none` 语义）。"""
         created = client.post(
             "/api/v1/admin/books",
             json={
@@ -138,6 +136,7 @@ def test_update_can_clear_book_location(client, admin_headers):
     from app.database.session import async_session
 
     async def create_location() -> int:
+        """创建测试架位并返回 id。"""
         async with async_session() as session:
             location = Location(floor=9, section="测试区", shelf="T-01")
             session.add(location)
@@ -147,6 +146,7 @@ def test_update_can_clear_book_location(client, admin_headers):
             return location_id
 
     async def delete_location(location_id: int) -> None:
+        """删除测试架位。"""
         async with async_session() as session:
             await session.execute(delete(Location).where(Location.id == location_id))
             await session.commit()
@@ -171,14 +171,15 @@ def test_update_can_clear_book_location(client, admin_headers):
 
 
 class TestSeedBookIdentifiers:
-    """
-    种子书必须带编号，否则演示时全显示 N/A
-    """
+    """种子书编号的确定性与唯一性。"""
 
     def test_assignment_is_deterministic_and_unique(self):
+        """编号按书名确定分配且 marc_no 唯一。"""
         from seed_data import assign_book_identifiers
 
         class FakeBook:
+            """只含编号字段的最小图书替身。"""
+
             def __init__(self, title):
                 self.title = title
                 self.call_no = None
@@ -246,10 +247,12 @@ def test_return_keeps_book_borrowed_while_an_overdue_record_exists(client, admin
     book_id = created.json()["id"]
 
     def _run(coro):
+        """按平台选择事件循环运行协程。"""
         kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
         return asyncio.run(coro, **kwargs)
 
     async def _insert() -> tuple[int, int]:
+        """插入 borrowed 与 overdue 两条借阅记录。"""
         async with async_session() as session:
             user_id = (await session.execute(select(User.id).where(User.username == "student1"))).scalar_one()
             borrowed = BorrowingRecord(
@@ -269,6 +272,7 @@ def test_return_keeps_book_borrowed_while_an_overdue_record_exists(client, admin
             return borrowed.id, overdue.id
 
     async def _cleanup() -> None:
+        """清理测试借阅记录与图书。"""
         async with async_session() as session:
             await session.execute(delete(BorrowingRecord).where(BorrowingRecord.book_id == book_id))
             await session.execute(delete(Book).where(Book.id == book_id))

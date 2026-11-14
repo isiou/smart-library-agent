@@ -1,15 +1,4 @@
-"""特藏数字人文（Tier 2.5）：特藏语义检索、知识图谱抽取与 AI 辅助虚拟策展。
-
-三条贯穿全模块的约束：
-
-  - 特藏存在独立的表和独立的 Chroma collection（`special_collections`）里，
-    检索因此被限定在特藏范围内，通用 FAQ 文本不会稀释特藏查询。
-  - 知识图谱以三元组关系化存储，每条边带 `source_span` 以便溯源到原文；这也让编造
-    出来的关系无处藏身。不引入图数据库：语料规模小、SQLite 已是唯一数据库、前端只
-    需要邻接表，多一个运维依赖没有任何收益。
-  - 刻意保持同步阻塞（嵌入 + LLM），调用方用 `run_rag` / `run_llm` 专用线程池
-    下放，不能压在事件循环上。
-"""
+"""特藏语义检索、知识图谱抽取与 AI 辅助虚拟策展。"""
 
 from __future__ import annotations
 
@@ -35,15 +24,13 @@ from app.services.graph_alignment import EntityResolver, canonical_kind, normali
 from app.services.rag_service import RAGService
 from app.utils.executors import run_llm, run_rag
 from app.utils.json_extract import extract_json_array, extract_json_object
-from app.utils.sql import escape_like
+from app.utils.sql import like_pattern
 
 
 logger = logging.getLogger(__name__)
 
 SPECIAL_COLLECTION_CHROMA = "special_collections"
-# 批量索引时 body 的截断长度。学人记录的 content 是完整论文列表
-# （中位 7,067 字符、最长 26,387），整篇嵌入实测仅 ~1 条/秒。
-# 截断后仍保留研究方向的可检索性，成本降至数分之一。
+# 批量索引时正文截断长度，保留研究方向可检索性并降低嵌入成本。
 BULK_EMBED_MAX_CONTENT = 2000
 
 
@@ -60,9 +47,7 @@ COLLECTION_TYPES = {
     TYPE_OTHER: "其他特藏",
 }
 
-# 学人档案的导入幂等键。`hongshu` 是特藏类目，不等于「正文是论文列表」：
-# 人工整理的红树人物条目也属这一类，却是一篇连贯的文章。页面与档案端点只应把
-# 这个前缀的条目当作学人档案，否则文章段落会被当成论文，年份分布也随之失真。
+# 学人档案导入幂等键前缀，仅此前缀条目按学人档案处理，避免把文章段落当论文。
 SCHOLAR_SOURCE_PREFIX = "libdata:scholar:"
 
 
@@ -84,8 +69,7 @@ def public_source_url(value: str | None) -> str | None:
 
 ENTITY_TYPES = ("person", "place", "org", "work", "event", "time", "concept")
 
-# 开放数据的 `doc_types` 是文献类型，不是主题词。把它们放进关键词云，
-# 前十个会有八个是 Article / Review，用户无法据此聚焦任何主题。
+# 文献类型与 Wikidata P31 类型标签不是主题词，排除出关键词云。
 _GENERIC_KEYWORDS = {
     "article",
     "review",
@@ -139,6 +123,8 @@ _GENERIC_KEYWORDS = {
 
 @dataclass
 class Triple:
+    """一条知识三元组及其类型、置信度与原文依据。"""
+
     subject: str
     predicate: str
     object: str
@@ -152,14 +138,11 @@ class Triple:
 
 
 def build_item_text(item: SpecialCollectionItem, *, max_content_chars: int | None = None) -> str:
-    """特藏条目送去嵌入的文本。
+    """构造特藏条目的嵌入文本，元数据前置以主导向量。
 
-    元数据前置而不是后置，让嵌入向量由著录字段主导：查询「红树学人 手稿」应当
-    命中著录数据，即使正文字面从未出现这些词。
-
-    `max_content_chars` 截断正文。批量索引路径会用到它：导入的学人记录 `content`
-    是该学者的完整论文列表，整篇嵌入实测只有 ~1 条/秒（10,417 条约需 2.8 小时）。
-    截到前两千字符仍能保住主题匹配 —— 学者依然能按研究方向被检索到 —— 成本降到零头。
+    Args:
+        item: 特藏条目。
+        max_content_chars: 正文截断长度，None 表示不截断。
     """
     parts = [f"题名：{item.title}"]
     if item.creator:
@@ -181,16 +164,14 @@ def build_item_text(item: SpecialCollectionItem, *, max_content_chars: int | Non
 
 
 def index_item(item: SpecialCollectionItem, *, chunked: bool | None = None) -> int:
-    """（重新）索引单个特藏条目，返回写入的向量数。
+    """（重新）索引单个特藏条目。
 
-    粒度按 `collection_type` 决定（显式传 `chunked` 可覆盖）：
+    Args:
+        item: 特藏条目。
+        chunked: 是否分块；None 时学人档案用单向量加截断，其余类型分块不截断。
 
-      - `hongshu`（学人档案）：单向量 + 正文截断。检索的对象是学者而不是单篇论文，
-        逐篇查询已由知识图谱结构化承担；`content` 是完整论文列表，分块会让每条记录炸出
-        几十个向量 —— 10,417 位学者变成约 667,000 个向量，既慢到无法通过 Ollama 嵌入，
-        也正是它把向量库写坏的：一次大批量 upsert 打进新建集合，就让 metadata segment
-        与 vector segment 失去同步，整个集合不可读。
-      - 其余类型：分块 + 不截断。地方文献之类的长文需要尾部也能被检索到。
+    Returns:
+        写入的向量数。
     """
     if chunked is None:
         chunked = item.collection_type != TYPE_HONGSHU
@@ -216,22 +197,16 @@ async def reindex_items(
 ) -> dict:
     """批量建立特藏条目的向量索引。
 
-    默认只处理公开可见的活跃条目。归档条目（清理后保留的行）的向量仍留在
-    Chroma 供回滚使用，但重建它们只是重复计算：当前库里 10,287 条归档占全部
-    10,497 条的 98%，把它们一起重做会让一次按钮操作从几十秒变成约 25 分钟。
-    只有“重建全部”先清空集合时，才需要 include_archived=True 把归档向量补回。
+    Args:
+        session: 异步数据库会话。
+        limit: 最多处理的条目数，None 表示不限。
+        force: 为 True 时重建已有索引的条目。
+        include_archived: 是否纳入归档条目，仅"重建全部"清空集合后需要。
+        batch_size: 每批读取的条目数。
+        progress: 进度回调，接收 (已完成, 总数)。
 
-    导入只写 SQLite 行，条目落地时 `is_vectorized=False`，索引必须由这里显式建立
-    （不要靠重跑导入代替：那会重新解析 9 MB 表格，只为再生成一遍本来就正确的行）。
-
-    `index_item` 走 `RAGService.replace_entry_vectors`，它在删除旧向量之前先算
-    嵌入，所以嵌入失败不会让条目从检索里消失。
-
-    ChromaDB 与嵌入调用都是同步的，所以每条都在工作线程里跑 —— 在这里阻塞事件循环会
-    拖住所有其他请求。
-
-    批量重建沿用 `index_item` 的类型粒度：学人取单向量 + 截断（避开把向量库写坏），
-    其余类型取分块 + 不截断（长文尾部也能被检索到）。不要对所有条目一律 `chunked=False`。
+    Returns:
+        含 total/indexed/skipped/errors/vectors 的统计字典。
     """
     from sqlalchemy import select as _select
 
@@ -248,9 +223,7 @@ async def reindex_items(
     if limit:
         id_stmt = id_stmt.limit(limit)
 
-    # 只先取 id，再按批取整行。直接 select(SpecialCollectionItem) 会把 1 万条
-    # 学人档案的正文（实测约 17 MB）与归档副本一次性读进内存；分页后峰值只与
-    # batch_size 有关。
+    # 先取 id 再按批取整行，避免一次性把全部正文读进内存。
     item_ids = list((await session.execute(id_stmt)).scalars().all())
     total = len(item_ids)
     stats = {"total": total, "indexed": 0, "skipped": 0, "errors": 0, "vectors": 0}
@@ -304,15 +277,7 @@ def retrieve_special(
     top_k: int = 5,
     collection_type: str | None = None,
 ) -> list[dict]:
-    """只在特藏范围内做语义检索。
-
-    向量库访问经 `RAGService.query_collection`，相关度换算在那里 ——
-    换算错一次的表现是界面上出现负数「相似度」，而不报错。
-
-    这里只能看到 Chroma 的状态，看不到 SQLite 的 `status` / `is_vectorized`。
-    调用方必须用 `filter_active_hits()` 再过滤一次：归档条目与内容已变更但尚未
-    重建索引的条目，其旧向量仍会留在集合里。
-    """
+    """只在特藏范围内做语义检索，调用方须再用 `filter_active_hits()` 过滤。"""
     from app.services.rag_service import RAGService
 
     where = {"category": collection_type} if collection_type in COLLECTION_TYPES else None
@@ -327,8 +292,7 @@ def retrieve_special(
     for position, (doc, meta, score) in enumerate(raw_hits):
         raw_id = meta.get("entry_id")
         item_id = "" if raw_id is None else str(raw_id)
-        # 0 是合法 id，不能用 `or ""` 把它当成缺失；缺 id 的行仍保留，
-        # 但要给一个只用于本次去重的键（路由/工具会把它过滤掉）。
+        # 0 是合法 id 不能当缺失；缺 id 的行给一个仅用于本次去重的键。
         dedupe_key = item_id or f"__missing_{position}"
         hit = {
             "item_id": item_id,
@@ -346,6 +310,7 @@ def retrieve_special(
 
 
 def _coerce_item_id(value) -> int | None:
+    """把命中元数据里的条目编号转成整型，失败返回 None。"""
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -353,11 +318,7 @@ def _coerce_item_id(value) -> int | None:
 
 
 async def filter_active_hits(session: AsyncSession, hits: list[dict]) -> list[dict]:
-    """筛掉 archived、缺失于 SQLite、以及尚未重建索引的向量命中。
-
-    Chroma 的 `entry_id` 是字符串；SQLite 的 `id` 是整型。直接用 `in` 比较会
-    全部落空 —— 这正是 `/semantic` 曾经恒返回 0 条的原因。
-    """
+    """筛掉归档、缺失于 SQLite 以及尚未重建索引的向量命中。"""
     ids = {item_id for hit in hits if (item_id := _coerce_item_id(hit.get("item_id")))}
     if not ids:
         return []
@@ -386,14 +347,7 @@ async def filter_active_hits(session: AsyncSession, hits: list[dict]) -> list[di
 
 # 知识图谱：抽取
 
-# 谓词归一化表。
-# 没有它，LLM 抽取会产生一堆近义谓词（发表于 15、著有 11、年代为 11、收录于 7、
-# 发表期刊为 3、特藏类别为 1、发表论文于 1、发表年份 1），而确定性生成的谓词是规范的
-# （发表 116,844、发表日期 116,841、刊载于 116,840、任职于 50,892）。
-# 结果是图谱筛选下拉框出现 8 个其实是同一类关系的选项。
-# 归一化只作用于 LLM 抽取路径（`_parse_triples`）。开放数据导入的三元组由
-# `lib_data_service.build_triples()` 确定性生成，本来就是规范的，不必也不应改写 ——
-# 改写会让 40 万条已入库数据与文档里的数字对不上。
+# 谓词归一化表，只作用于 LLM 抽取路径；开放数据导入的三元组不改写。
 PREDICATE_ALIASES = {
     # 发表 / 刊载
     "发表于": "发表",
@@ -425,10 +379,7 @@ PREDICATE_ALIASES = {
 
 
 def normalize_predicate(predicate: str) -> str:
-    """把自由填写的谓词映射到规范词表。
-
-    只作用于 LLM 抽取路径；为什么不动确定性导入的三元组，见 `PREDICATE_ALIASES`。
-    """
+    """把自由填写的谓词映射到规范词表，只作用于 LLM 抽取路径。"""
     text = (predicate or "").strip()
     if not text:
         return ""
@@ -440,11 +391,7 @@ def normalize_predicate(predicate: str) -> str:
 
 
 def _parse_triples(raw: str) -> list[Triple] | None:
-    """解析模型的 JSON，容忍代码围栏与多余散文。
-
-    返回 None 表示「模型输出无法解析」，与合法的空数组严格区分：前者必须保留旧三元组，
-    后者才表示本轮确实没有关系。
-    """
+    """解析模型的 JSON，容忍代码围栏与多余散文；无法解析返回 None。"""
     try:
         data = extract_json_array(raw or "")
     except ValueError:
@@ -479,15 +426,12 @@ def _parse_triples(raw: str) -> list[Triple] | None:
 
 
 def _normalize_evidence(text: str) -> str:
+    """压掉全部空白，供依据逐字匹配。"""
     return "".join(str(text or "").split())
 
 
 def _verified_triples(triples: list[Triple], body: str) -> list[Triple]:
-    """只保留依据能逐字在原文中找到的边。
-
-    这是溯源底线：模型可以编造一句看似合理的 evidence，图谱界面却会把它当成
-    「原文依据」。做空白归一化是为了容忍硬换行，不放过整段臆造。
-    """
+    """只保留依据能逐字在原文中找到的边。"""
     normalized_body = _normalize_evidence(body)
     verified: list[Triple] = []
     for triple in triples:
@@ -515,6 +459,7 @@ def extract_triples_for_item(item: SpecialCollectionItem, *, provider: str = "")
 
 
 def _item_institutions(item: SpecialCollectionItem) -> list[str]:
+    """从学人档案关键词里取机构名列表。"""
     keywords = item.keywords
     if isinstance(keywords, str):
         try:
@@ -530,12 +475,7 @@ def _item_institutions(item: SpecialCollectionItem) -> list[str]:
 
 
 def build_scholar_triples_from_item(item: SpecialCollectionItem) -> list[Triple]:
-    """按学人档案的结构化字段确定性重建关系，不调用模型。
-
-    学人档案的正文是 `题名 | 期刊 | 年份`，机构在 `keywords["institutions"]` 里。
-    对它调用 LLM 会把 `发表/刊载于/发表日期/任职于` 改写成 `著有/收录于`，
-    并丢掉没有在正文里逐字出现的机构关系 —— 这正是重抽后学人档案变空的原因。
-    """
+    """按学人档案的结构化字段确定性重建关系，不调用模型。"""
     creator = (item.creator or item.title or "").strip()
     if not creator:
         return []
@@ -579,11 +519,7 @@ async def rebuild_graph_for_item(
     *,
     provider: str = "",
 ) -> int:
-    """替换某条目的三元组，返回入库条数。
-
-    替换而不是追加：重跑抽取若只追加，会不断堆积近重复边，图谱逐渐偏离原文。
-    导入的学人档案走确定性规则，不调用模型；模型解析失败时保留旧三元组。
-    """
+    """替换条目的三元组并返回入库条数；学人档案走确定性规则。"""
     if is_scholar_source(item.source_url):
         triples = build_scholar_triples_from_item(item)
     else:
@@ -630,8 +566,7 @@ _KIND_RANK = {
 
 _CONFIDENCE_RANK = {"high": 3, "medium": 2, "low": 1}
 
-# 策展输入是中文主题，而学人档案的论文题名/期刊是英文。没有这层对照，
-# 「红树林修复」在 `content LIKE '%红树林修复%'` 上一条也命中不了。
+# 中英术语对照，供中文主题匹配英文论文题名与期刊。
 CURATION_TERM_ALIASES = {
     "红树林": "mangrove",
     "红树": "mangrove",
@@ -648,19 +583,13 @@ CURATION_TERM_ALIASES = {
 
 
 def flatten_keywords(value) -> list[str]:
-    """把条目的两种关键词形状摊平成字符串列表。
-
-    手工录入是 `["厦门","闽南"]`，开放数据导入是
-    `{"journals": [...], "institutions": [...], "paper_count": 18}`。
-    后者只取可读字符串，`paper_count` / `source` 这类元数据不是关键词。
-    """
+    """把条目的两种关键词形状摊平成字符串列表，剔除元数据字段。"""
     out: list[str] = []
 
     def walk(node) -> None:
         if isinstance(node, str):
             word = node.strip()
-            # 原生 SQL 取出的 JSON 列是字符串（SQLAlchemy 的 JSON 类型才会解码）。
-            # 不先解析，关键词云会显示成 `["\\u9648\\u5609\\u5e9a"]` 这种原始载荷。
+            # 原生 SQL 取出的 JSON 列是字符串，先解析再摊平。
             if word.startswith(("[", "{")):
                 try:
                     walk(json.loads(word))
@@ -684,20 +613,17 @@ def flatten_keywords(value) -> list[str]:
 
 
 async def _load_resolver(session: AsyncSession) -> EntityResolver:
+    """加载实体别名解析器。"""
     rows = (await session.execute(select(KnowledgeEntityAlias.alias, KnowledgeEntityAlias.canonical))).all()
     return EntityResolver(dict(rows))
 
 
 async def entity_suggestions(session: AsyncSession, query: str, *, limit: int = 10) -> list[dict]:
-    """按关联度给出实体候选，供「聚焦某个学者 / 机构」的输入框提示。
-
-    不能用「先读出全部实体再在 Python 里过滤」：图谱有 40 万条边、5.6 万个实体。
-    这里把 `LIKE` 下推到 SQL，只取前 `limit * 3` 个候选再做别名合并。
-    """
+    """按关联度给出实体候选，LIKE 下推 SQL 并做别名合并。"""
     value = (query or "").strip()
     if not value:
         return []
-    pattern = f"%{escape_like(value)}%"
+    pattern = like_pattern(value)
     active = or_(
         SpecialCollectionItem.status.is_(None),
         SpecialCollectionItem.status != ARCHIVED_STATUS,
@@ -737,12 +663,7 @@ async def entity_suggestions(session: AsyncSession, query: str, *, limit: int = 
 
 
 async def _resolve_subject(session: AsyncSession, resolver: EntityResolver, subject: str) -> tuple[str, bool]:
-    """把用户输入解析到库里的实体名。
-
-    先精确匹配（含简繁/敬称变体）；精确匹配不到时退回 LIKE 候选里关联度最高的
-    那个，并标记 `fuzzy=True`。用户输入「厦门大」时不应得到一张空白图 ——
-    旧实现按 `==` 过滤，输入不完整就静默返回空集。
-    """
+    """把用户输入解析到库里的实体名，精确不中时退回最相关候选并标记 fuzzy。"""
     variants = resolver.variants(subject)
     if not variants:
         return subject, False
@@ -766,8 +687,7 @@ async def _resolve_subject(session: AsyncSession, resolver: EntityResolver, subj
     candidates = await entity_suggestions(session, subject, limit=5)
     if not candidates:
         return resolver.display(subject), False
-    # 输入「厦门大」时，候选里既有厦门大学也有厦门大学嘉庚学院。取最短的前缀
-    # 命中：「厦门大学」是更一般的实体，也更可能是用户想看的那个。
+    # 前缀命中取最短实体名，更一般的实体更可能是目标。
     value = subject.strip()
     prefix_hits = [row for row in candidates if row["name"].startswith(value)]
     if prefix_hits:
@@ -784,13 +704,7 @@ async def _active_entity_exists(
     collection_type: str | None = None,
     item_id: int | None = None,
 ) -> bool:
-    """判断一个名字是否在当前筛选范围内的活跃三元组里作为实体出现。
-
-    关键词与实体同名时，关键词视图只取命中资料里的三元组，边数可能只有实体的
-    十分之一。用户点的是同一个词，却得到两张规模完全不同的图 —— 这里先做一次
-    精确存在性检查，命中后由 `load_graph` 改走实体自我网络。类别/条目筛选必须
-    一起传进来：实体只在别的类别里存在时，切过去会得到一张空图。
-    """
+    """判断名字是否在当前筛选范围的活跃三元组里作为实体出现。"""
     variants = resolver.variants(name)
     if not variants:
         return False
@@ -824,13 +738,7 @@ async def _items_by_keyword(
     collection_type: str | None = None,
     item_id: int | None = None,
 ) -> list[dict]:
-    """关键词命中的条目。
-
-    先按 JSON 树的文本值精确匹配（数组与 dict 两种形状都能覆盖），
-    没有精确命中时退回子串匹配 —— 条目关键词常写成「校主陈嘉庚」，
-    用户从词云里点「陈嘉庚」时应当仍然能命中。
-    `collection_type` / `item_id` 与图谱的其它筛选保持一致；不传时扫描全部活跃条目。
-    """
+    """关键词命中的条目：JSON 树文本值精确匹配，再并入子串命中。"""
     value = (keyword or "").strip()
     if not value:
         return []
@@ -859,10 +767,8 @@ async def _items_by_keyword(
             {"value": value, "archived": ARCHIVED_STATUS, **scope_params},
         )
     ).all()
-    # 精确命中之后仍然要并上子串命中：条目关键词常写成「校主陈嘉庚」，
-    # 只取精确命中会让「陈嘉庚」这个词孤立在一个 Wikidata 条目里，
-    # 而真正有关系的「校主陈嘉庚」资料反而进不了图。
-    pattern = f"%{escape_like(value)}%"
+    # 精确命中后仍并入子串命中，覆盖「校主陈嘉庚」这类复合关键词。
+    pattern = like_pattern(value)
     partial = (
         await session.execute(
             text(
@@ -894,14 +800,7 @@ async def _items_by_keyword(
 async def _entity_kind_overrides(
     session: AsyncSession, resolver: EntityResolver, names: list[str]
 ) -> dict[str, str]:
-    """按实体在**全部活跃资料**里出现过的类型取最具体的一个。
-
-    单次子图可能只抽到一条 `特藏类别为` 边，而那条边的 subject_type 是脏数据
-    （Wikidata 种子把所有主体都标成 place）。只按当前子图判断，陈嘉庚会在
-    「关键词聚焦」里显示成地点、在「实体聚焦」里显示成人物 —— 同一个实体
-    在不同查询下换颜色。这里用全部活跃资料的类型投票稳定身份，代价只有一次 IN 查询。
-    归档资料的脏类型不参与投票：它们不在任何一张图里。
-    """
+    """按实体在全部活跃资料里出现过的类型投票，取最具体的一个稳定身份。"""
     canonical_names = {resolver.canonical(name) for name in names if name}
     if not canonical_names:
         return {}
@@ -914,8 +813,7 @@ async def _entity_kind_overrides(
     if not variants:
         return {}
 
-    # 一次 1000 条边可能带出 2000 个名字、4000 个简繁变体；SQLite 单条语句的
-    # 变量上限是 999，必须分批查。每批 400 留出余量。
+    # SQLite 单条语句变量上限 999，变体按每批 400 分批查询。
     rows: list[tuple[str, str]] = []
     active = or_(
         SpecialCollectionItem.status.is_(None),
@@ -963,11 +861,7 @@ async def _items_mentioning(
     collection_type: str | None = None,
     item_id: int | None = None,
 ) -> list[dict]:
-    """条目标题/责任者直接写着该实体，但可能还没抽到三元组。
-
-    这些条目必须进入 focus 摘要：否则「陈嘉庚在哪些资料里出现」只剩关系表，
-    而实体恰恰可能只出现在著录字段里。`collection_type` / `item_id` 与图谱筛选一致。
-    """
+    """取标题/责任者直接写着该实体的条目，供聚焦摘要使用。"""
     variants = resolver.variants(name)
     if not variants:
         return []
@@ -1015,12 +909,7 @@ def _fuse_edges(
     resolver: EntityResolver,
     kind_overrides: dict[str, str] | None = None,
 ) -> tuple[list[dict], list[dict]]:
-    """把三元组变成对齐后的节点与融合后的边。
-
-    关系融合：同一 (源, 谓词, 目标) 的多条边合并成一条，保留命中的条目、
-    依据与次数。全球疾病负担这类论文有数百位共同作者，`论文—刊载于→LANCET`
-    会重复几百次；不融合时画布上是一叠完全重合的边，筛选计数也会误导。
-    """
+    """把三元组变成对齐后的节点与融合后的边，同端点同谓词的边合并。"""
     best_kind: dict[str, str] = dict(kind_overrides or {})
     resolved_rows: list[tuple[str, str, str, str]] = []
     for triple in triples:
@@ -1112,6 +1001,7 @@ def _fuse_edges(
 
 
 def _edge_between(edges: list[dict], source_id: str, target_id: str, label: str) -> dict | None:
+    """查找指定端点与标签的边。"""
     for edge in edges:
         if edge["source"] == source_id and edge["target"] == target_id and edge["label"] == label:
             return edge
@@ -1126,20 +1016,14 @@ def _keyword_edges(
     resolver: EntityResolver,
     kind_overrides: dict[str, str] | None = None,
 ) -> str:
-    """为关键词画一个星形：关键词 → 各资料的「主体实体」。
-
-    关键词不是三元组里的实体，所以它不会从 `_fuse_edges` 里长出来。
-    但「聚焦关键词后什么都没有」正是用户报告的缺陷 —— 即使一条关系都没抽到，
-    也至少要看到关键词本身，以及它命中的资料主体。
-    """
+    """为关键词画星形图：关键词指向各资料的主体实体。"""
     keyword_name = normalize_entity_name(keyword) or str(keyword).strip()
     node_id = f"keyword:{keyword_name}"
     nodes.setdefault(
         node_id,
         {
             "id": node_id,
-            # 走到这里说明图中没有同名实体；`#` 只是关键词的视觉记号。
-            # 同名实体由 `load_graph` 直接复用，不会再建这个节点。
+            # `#` 只是关键词的视觉记号；同名实体由 `load_graph` 直接复用。
             "label": f"#{keyword_name}",
             "kind": "keyword",
             "degree": 0,
@@ -1207,6 +1091,7 @@ async def _focus_summary(
     truncated: bool,
     fuzzy: bool = False,
 ) -> dict:
+    """汇总聚焦视图的关键词、类别与匹配状态。"""
     keyword_counts: Counter = Counter()
     category_counts: Counter = Counter()
     for item in items:
@@ -1263,23 +1148,7 @@ async def load_graph(
     limit: int = 300,
     fuse: bool = True,
 ) -> dict:
-    """知识图谱可视化所需的邻接数据。
-
-    图谱有约 403k 条边，而单次响应上限 1000（默认 300）—— 浏览器渲染不了更多，
-    「全量展示」本来也读不出来。所以筛选才是功能，不是锦上添花：`predicate` 收窄到一种
-    关系（发表 / 刊载于 / 任职于 …），`subject` 聚焦到一个实体的自我网络，
-    `keyword` 聚焦到一个关键词命中的资料及其主体。
-
-    关键词恰好也是活跃实体时按 `subject` 的自我网络处理（返回 `focus.type=entity`）：
-    同一个词点开后若只有命中资料里的几条边，读者会以为实体关系丢了。
-
-    实体对齐与关系融合都在这里做：名字先按简繁/敬称/别名映射到规范名，再合并
-    同一 (源, 谓词, 目标) 的重复边。`focus` 把「这个实体/关键词在哪些资料里出现、
-    关联了哪些关键词与类别」一并返回 —— 前端不必再拿当前画布里的节点去猜。
-
-    回归绊线：筛选必须下推到 SQL。先把 40 万行读进 Python 再过滤，重演的就是把
-    数据库锁死的那次馆藏分析事故 —— 分析期间连登录查询都失败。
-    """
+    """知识图谱可视化的邻接数据：筛选下推 SQL，做实体对齐与关系融合并返回聚焦摘要。"""
     resolver = await _load_resolver(session)
 
     focus_items: list[dict] = []
@@ -1297,8 +1166,7 @@ async def load_graph(
             collection_type=collection_type,
             item_id=item_id,
         ):
-            # 同名关键词按实体聚焦：关键词视图只含命中资料里的三元组，
-            # 同一个词点开却比实体少一个数量级。切换后 URL 由前端改成 subject。
+            # 同名关键词按实体聚焦，避免关键词视图边数少一个数量级。
             subject = canonical_keyword
             requested_subject = str(keyword)
             focus_note = "关键词对应已有实体，已显示该实体的完整关系"
@@ -1322,8 +1190,7 @@ async def load_graph(
             SpecialCollectionItem.status.is_(None),
             SpecialCollectionItem.status != ARCHIVED_STATUS,
         ),
-        # 自环是抽取噪声（论文的期刊字段等写成题名本身），画出来是一个指回自己的箭头，
-        # 还会让度数翻倍；统计口径与图必须一起排除。
+        # 自环是抽取噪声，图与统计口径一起排除。
         KnowledgeTriple.subject != KnowledgeTriple.object,
     ]
     if item_id is not None:
@@ -1348,14 +1215,10 @@ async def load_graph(
         else:
             conditions.append(KnowledgeTriple.id == -1)
 
-    # 无任何筛选时 conditions 只剩两条基础条件（活跃 + 非自环），total 与
-    # `graph_stats` 的 triples 同口径，可以直接复用它的索引计数快路径。
+    # 无筛选时与 `graph_stats` 同口径，复用其索引计数快路径。
     unfiltered = len(conditions) == 2
     if unfiltered:
-        # 无筛选的 COUNT 是图谱 tab 首屏：JOIN 写法让 SQLite 先扫 40 万行三元组
-        # 再逐行回连条目表（冷缓存实测 ~1.4s，热缓存 ~150ms）；改成
-        # `item_id IN (活跃条目)` 后命中 `ix_knowledge_triples_item_id`，
-        # 实测 ~33ms。带任一筛选时保持原路径（实测 ~2ms）。
+        # 无筛选 COUNT 用 `item_id IN (活跃条目)` 命中索引。
         active_ids = select(SpecialCollectionItem.id).where(conditions[0])
         total = (
             await session.execute(
@@ -1473,8 +1336,7 @@ async def load_graph(
             )
         nodes = sorted(node_map.values(), key=lambda n: n["degree"], reverse=True)
 
-    # 走到这里的关键词都已经确认不是活跃实体；同名实体在入口处就切换成了
-    # 实体自我网络，不会再出现 `#厦门大学嘉庚学院` 与实体节点并列的重复词条。
+    # 此处关键词已确认不是活跃实体，不会与实体节点重复。
     if keyword:
         node_map = {node["id"]: node for node in nodes}
         keyword_node_id = _keyword_edges(keyword, keyword_items, node_map, edges, resolver, kind_overrides)
@@ -1541,6 +1403,7 @@ async def load_graph(
 
 
 async def graph_stats(session: AsyncSession) -> dict:
+    """图谱页头统计：总量、类别、热门学者、谓词与关键词云。"""
     active = or_(
         SpecialCollectionItem.status.is_(None),
         SpecialCollectionItem.status != ARCHIVED_STATUS,
@@ -1555,9 +1418,7 @@ async def graph_stats(session: AsyncSession) -> dict:
             )
         )
     ).scalar() or 0
-    # 用 item_id IN (活跃条目) 而不是 JOIN + status：
-    # 后者在这张 40 万行的表上会让 SQLite 先扫三元组再连接，实测 graph/stats
-    # 稳定耗时约 2 秒；前者走 `ix_knowledge_triples_item_id`，约 30 毫秒。
+    # 用 `item_id IN (活跃条目)` 命中索引，避免 JOIN 全表扫描。
     active_ids = select(SpecialCollectionItem.id).where(active)
     # 图谱不画自环（见 `load_graph`），页头统计不能把自环算进去。
     no_self_loop = KnowledgeTriple.subject != KnowledgeTriple.object
@@ -1580,9 +1441,7 @@ async def graph_stats(session: AsyncSession) -> dict:
         )
     ).all()
 
-    # 这里只能出现人。`subject` 同时也装论文题名（来自 `刊载于` / `发表日期` 边），
-    # 只按 subject 分组会把巨型合作论文顶上来而不是学者 —— 全球疾病负担研究每篇近
-    # 900 位共同作者，会完全淹没榜单。
+    # 热门学者只统计 subject_type=person，排除论文题名。
     subject_rows = (
         await session.execute(
             select(KnowledgeTriple.subject, func.count(KnowledgeTriple.id).label("n"))
@@ -1617,8 +1476,7 @@ async def graph_stats(session: AsyncSession) -> dict:
         )
     ).all()
 
-    # 关键词云。JSON 的两种形状都用 json_tree 摊平；`source` / `paper_count`
-    # 是导入元数据，不是可读关键词。
+    # 关键词云用 json_tree 摊平两种 JSON 形状，排除导入元数据。
     keyword_rows = (
         await session.execute(
             text(
@@ -1639,9 +1497,7 @@ async def graph_stats(session: AsyncSession) -> dict:
         )
     ).all()
     titles = set((await session.execute(select(SpecialCollectionItem.title).where(active))).scalars().all())
-    # 实体关联度是「这个词值不值得点」的最强信号：陈嘉庚在库里连着 7 条关系，
-    # 万寿塔只有 1 条。只按关键词出现次数排序会让无关地名排在核心人物前面。
-    # 关联度用 SQL 分组，不要把全部活跃三元组读进 Python。
+    # 实体关联度用 SQL 分组统计，作为关键词排序信号。
     entity_degree: Counter = Counter()
     for name, count in (
         await session.execute(
@@ -1695,10 +1551,7 @@ async def graph_stats(session: AsyncSession) -> dict:
             kind = (kind or "concept").lower()
             if _KIND_RANK.get(kind, 0) > _KIND_RANK.get(entity_kind.get(name, ""), -1):
                 entity_kind[name] = kind
-    # 学人档案的关键词里混着大量英文期刊名与机构名（LANCET、Xiamen Univ）。
-    # 它们适合做检索字段，但不适合作为「热门关键词」按钮：前十個全是期刊名时，
-    # 读者根本不知道该点哪个。优先展示含中文的主题词；中文词太少时才退回全集。
-    # 出现在条目标题里的词再加分 —— 「校主陈嘉庚」「鼓浪屿」这类词才是读者会点的。
+    # 优先展示含中文的主题词，出现在条目标题里的词加分。
     kind_bonus = {"person": 10, "org": 4, "work": 2, "event": 2}
     scored = [
         (
@@ -1707,8 +1560,7 @@ async def graph_stats(session: AsyncSession) -> dict:
             count
             + (8 if name in titles else 0)
             + min(entity_degree.get(name, 0), 10)
-            # 人物与机构才是读者会主动点开的词条；地点枢纽（厦门市、泉州市）
-            # 关联度高但只是背景，不能把人物挤到后面。
+            # 人物与机构加分，避免地点枢纽把人物挤到后面。
             + kind_bonus.get(entity_kind.get(name, ""), 0),
         )
         for name, count in keyword_rows
@@ -1723,8 +1575,7 @@ async def graph_stats(session: AsyncSession) -> dict:
         "items": total_items,
         "archived": archived_items,
         "triples": total_triples,
-        # 未索引的条数决定管理员要不要去点「建立向量索引」——
-        # 导入只写 SQLite 行，索引必须显式触发，所以这个数字得让人看见。
+        # 未索引条数提示管理员显式建立向量索引。
         "indexed": (
             await session.execute(
                 select(func.count())
@@ -1744,6 +1595,8 @@ async def graph_stats(session: AsyncSession) -> dict:
 
 @dataclass
 class CurationResult:
+    """AI 策展的结构化结果。"""
+
     title: str
     subtitle: str
     period: str
@@ -1759,6 +1612,7 @@ class CurationResult:
 def _render_catalogue(
     items: list[SpecialCollectionItem], relations: dict[int, list[str]] | None = None
 ) -> str:
+    """把候选藏品渲染成给模型的目录文本。"""
     lines = []
     for item in items:
         label = COLLECTION_TYPES.get(item.collection_type or TYPE_OTHER, "特藏")
@@ -1783,11 +1637,7 @@ def _render_catalogue(
 async def _curation_relations(
     session: AsyncSession, item_ids: list[int], *, per_item: int = 4
 ) -> dict[int, list[str]]:
-    """给候选藏品补少量高价值关系，帮助模型建立跨材料的叙事。
-
-    不把整张邻接表塞进提示词：40 万条边既超预算，也会把模型淹没在无差别的
-    「发表 / 刊载于」边里。每位学者取前几条人物—机构、人物—著作关系即可。
-    """
+    """给候选藏品补少量高价值关系，跳过发表类边。"""
     if not item_ids:
         return {}
     rows = (
@@ -1818,14 +1668,7 @@ async def _curation_candidates(
     item_ids: list[int] | None,
     limit: int = 40,
 ) -> list[SpecialCollectionItem]:
-    """为策展挑选候选藏品。
-
-    旧实现直接取 `SELECT ... LIMIT 40` —— 无论用户输入什么主题，模型看到的都是
-    数据库里最早的 40 条，生成的展线自然与意图无关。现在按「显式指定 → 语义检索
-    → 关键词/题名匹配 → 补齐」的顺序取候选。
-
-    语义检索失败不能阻断策展：向量库不可用时仍应能基于结构化检索生成草稿。
-    """
+    """按显式指定、结构化匹配、语义检索、补齐的顺序挑选候选藏品。"""
     active = or_(
         SpecialCollectionItem.status.is_(None),
         SpecialCollectionItem.status != ARCHIVED_STATUS,
@@ -1835,9 +1678,7 @@ async def _curation_candidates(
     scores: dict[int, int] = {}
 
     def remember(value, score: int = 1) -> None:
-        # `retrieve_special` 的 `item_id` 来自 Chroma metadata，是字符串；
-        # 直接混进 IN 查询后，`{item.id: item}` 的整型键就永远匹配不上，
-        # 候选列表会静默变成空。入口处统一转 int。
+        # Chroma 的 item_id 是字符串，统一转 int 并先过 SQLite 活跃集。
         try:
             item_value = int(value)
         except (TypeError, ValueError):
@@ -1862,18 +1703,16 @@ async def _curation_candidates(
 
     query_text = "；".join(part.strip() for part in (theme, description) if part and part.strip())
     if query_text:
-        # 精确/结构化匹配优先于语义检索：学人档案是整篇论文列表，向量相似度
-        # 对「红树林修复」这种主题词常常先命中一堆无关作者，分数却只差零点几。
+        # 结构化匹配优先于语义检索，主题词更可靠。
         terms = [term for term in re.split(r"[\s，,。；;、与和及]+", query_text) if len(term) >= 2][:8]
         for chinese, english in CURATION_TERM_ALIASES.items():
             if chinese in query_text:
                 terms.append(english)
         for term in list(dict.fromkeys(terms)):
-            pattern = f"%{escape_like(term)}%"
+            pattern = like_pattern(term)
             needle = term.lower()
             lowered_content = func.lower(SpecialCollectionItem.content)
-            # 按命中次数排序后再截断。按 id 取前 40 会把 id 靠后的真正红树林学者
-            # 直接排除在候选之外 —— 分数算得再准也没有机会被选中。
+            # 按命中次数排序后再截断，避免按 id 漏掉真正相关的条目。
             occurrences = func.length(lowered_content) - func.length(
                 func.replace(lowered_content, needle, "")
             )
@@ -1900,8 +1739,7 @@ async def _curation_candidates(
                     .limit(80 if needle in {"mangrove", "红树", "红树林"} else 40)
                 )
             ).all()
-            # 主主题词的权重必须高于泛化词：`ecolog` 会在成千上万篇论文里出现，
-            # 与 `mangrove` 同权时，高产但无关的作者会靠数量压过真正的红树林学者。
+            # 主主题词权重高于泛化词，避免高产无关作者靠数量胜出。
             weight = (
                 5
                 if needle in {"mangrove", "红树", "红树林"}
@@ -1916,8 +1754,7 @@ async def _curation_candidates(
                     score += 4
                 if needle in str(row[3] or "").lower():
                     score += 4
-                # 命中次数是最有区分度的信号：真正的红树林学者档案里会出现几十次
-                # mangrove，而只蹭到一篇合作论文的作者只会出现一两次。
+                # 命中次数加分，封顶 20。
                 score += min(content.count(needle), 20)
                 remember(row[0], score=score * weight)
 
@@ -1963,6 +1800,7 @@ async def _curation_candidates(
 
 
 def _sections_from_stops(stops: list[dict]) -> list[dict]:
+    """由展项列表生成默认章节。"""
     if not stops:
         return []
     return [
@@ -1982,6 +1820,7 @@ def _parse_curation(
     allowed_entities: set[str] | None = None,
     stop_count: int = 6,
 ) -> CurationResult | None:
+    """解析模型策展 JSON，过滤编造的藏品编号，失败返回 None。"""
     try:
         data = extract_json_object(raw or "")
     except ValueError:
@@ -2095,6 +1934,7 @@ def _parse_curation(
 
 
 async def _allowed_curation_entities(session: AsyncSession, item_ids: list[int]) -> set[str]:
+    """收集候选资料里出现过的实体规范名。"""
     if not item_ids:
         return set()
     rows = (
@@ -2118,11 +1958,7 @@ async def generate_exhibition(
     provider: str = "",
     user_id: int | None = None,
 ) -> Exhibition | None:
-    """AI 辅助策展：按主题与语义描述挑选藏品，组织章节与参观动线。
-
-    生成的展线先入 `draft`，管理员审核后再发布 —— 模型输出直接对外可见
-    等于把「未经核对的展陈叙述」当成馆方口径。
-    """
+    """AI 辅助策展：按主题挑选藏品、组织展线，结果入草稿待审核。"""
     items = await _curation_candidates(
         session,
         theme=theme,
@@ -2218,11 +2054,7 @@ async def update_exhibition(
     updates: dict,
     stops: list[dict] | None = None,
 ) -> Exhibition:
-    """更新策展元数据；传入 `stops` 时整体替换展项。
-
-    展项是「一个有序集合」，逐条增删需要额外的 id 契约；管理端保存的是整份展线，
-    整体替换更不容易出现顺序错乱与孤儿行。
-    """
+    """更新策展元数据；传入 `stops` 时整体替换展项。"""
     allowed_scalar = {
         "title",
         "subtitle",
@@ -2291,8 +2123,7 @@ async def update_exhibition(
             )
         exhibition.stops = normalized
         if exhibition.sections:
-            # 展项顺序变了，章节里的 stop_orders 必须一起重算，否则「第 2 章」
-            # 仍指向调整前的序号，前端会少显示或多显示展项。
+            # 展项顺序变化时同步重算各章节的 stop_orders。
             for section_index, section in enumerate(exhibition.sections):
                 if isinstance(section, dict):
                     section["stop_orders"] = [
@@ -2309,14 +2140,10 @@ async def update_exhibition(
 
 
 def set_exhibition_status(exhibition: Exhibition, status: str) -> None:
-    """状态流转：draft / published / archived。
-
-    发布前必须有展项：空展线对外可见等于给读者一个空白页面。
-    """
+    """draft / published / archived 状态流转，空展线不能发布。"""
     if status not in {"draft", "published", "archived"}:
         raise ValueError("status 只能是 draft / published / archived")
-    # 只读 JSON 列，不碰 `stop_rows` 关系：异步 session 里的惰性加载会抛
-    # MissingGreenlet，而判断「有没有展项」用 stops 快照就够了。
+    # 只读 JSON 快照，不惰性加载 `stop_rows` 关系。
     if status == "published" and not exhibition.stops:
         raise ValueError("空展线不能发布，请先补充展项")
     exhibition.status = status
@@ -2324,18 +2151,13 @@ def set_exhibition_status(exhibition: Exhibition, status: str) -> None:
 
 # 学者档案
 
-# 学人档案的 content 每行是一篇论文：`题名 | 期刊 | 年份`。
-# 分隔符不统一（有全角竖线、有多余空格），所以两种都认。
+# 学人档案正文每行一篇论文，分隔符兼容半角与全角竖线。
 _PAPER_SPLIT = re.compile(r"\s*[|｜]\s*")
 _YEAR_RE = re.compile(r"(?:19|20)\d{2}")
 
 
 def parse_papers(content: str | None) -> list[dict[str, str]]:
-    """把学人档案的正文解析成论文列表。
-
-    这一层刻意做得宽容：解析不出期刊或年份的行仍然保留题名 ——
-    丢掉一行等于凭空少了一篇论文，而少一个字段比少一篇论文好得多。
-    """
+    """把学人档案正文解析成论文列表，缺字段的行仍保留题名。"""
     papers: list[dict[str, str]] = []
     for line in (content or "").splitlines():
         text = line.strip()
@@ -2371,10 +2193,7 @@ def _top_counts(values: list[str], limit: int) -> list[dict]:
 
 
 async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: int = 12) -> dict | None:
-    """学者的完整档案：论文、期刊、年份分布、机构，以及同机构的其他学人。
-
-    找不到条目返回 None（路由层转 404），不抛异常。
-    """
+    """学者完整档案：论文、期刊、年份、机构与同机构学人；找不到返回 None。"""
     item = await session.get(SpecialCollectionItem, item_id)
     if item is None or not is_scholar_source(item.source_url):
         return None
@@ -2405,8 +2224,7 @@ async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: in
     ]
     org_names = [org["name"] for org in org_relations]
 
-    # 同机构学人：与本人共享任一机构、且本身也是学人档案的其他条目。
-    # 这是数据里真实存在的关系（`任职于` 三元组），不是推测出来的「合作者」。
+    # 同机构学人来自真实的「任职于」三元组，不是推测的合作者。
     peers: list[dict] = []
     if org_names:
         peer_rows = (
@@ -2425,8 +2243,7 @@ async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: in
                     KnowledgeTriple.object.in_(org_names),
                     KnowledgeTriple.item_id != item_id,
                     SpecialCollectionItem.collection_type == "hongshu",
-                    # 只列有论文档案的学人：人工整理的红树人物条目没有 profile，
-                    # 点进去会 404。
+                    # 只列有论文档案的学人，避免点进去 404。
                     SpecialCollectionItem.source_url.like(f"{SCHOLAR_SOURCE_PREFIX}%"),
                     or_(
                         SpecialCollectionItem.status.is_(None),
@@ -2458,9 +2275,7 @@ async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: in
         "venues": _top_counts([p["venue"] for p in papers], 12),
         "orgs": _top_counts([org["name"] for org in org_relations], 12),
         "peers": peers,
-        # 字段必须与 TripleOut 完全对齐：那里 id 是必填的，
-        # 少一个键就抛 ResponseValidationError（HTTP 500），而且只有带真实数据的
-        # 请求才会暴露 —— 单元测试与 schema 键检查都发现不了。
+        # 字段必须与 TripleOut 完全对齐，id 为必填。
         "relations": [
             {
                 "id": triple.id,

@@ -1,13 +1,4 @@
-"""清理红树学人档案：按主题规则裁剪论文、归档无关学人，并支持回滚。
-
-默认 dry-run。确认统计后再加 `--apply`；写库前会自动生成一份独立的 SQLite 备份，
-路径会打印在报告里。回滚：
-
-    .venv/Scripts/python.exe scripts/clean_scholar_archive.py --rollback data/backups/scholar-cleanup-*.db
-
-规则文件默认是 `resources/scholar_cleanup_rules.json`。改规则后重跑仍以
-`content_archive`（首次清理前的原文）为准，所以放宽规则可以从原文恢复。
-"""
+"""清理红树学人档案：按主题规则裁剪论文、归档无关学人，默认 dry-run，支持回滚。"""
 
 from __future__ import annotations
 
@@ -32,6 +23,7 @@ DEFAULT_BACKUP_DIR = BACKEND / "data" / "backups"
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """构建命令行参数解析器。"""
     parser = argparse.ArgumentParser(description="清理红树学人档案中的无关论文")
     parser.add_argument("--rules", default=str(DEFAULT_RULES), help="规则 JSON 路径")
     parser.add_argument("--apply", action="store_true", help="真正写库（默认只统计）")
@@ -54,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def print_summary(summary: dict, *, sample: int) -> None:
+    """打印清理统计与抽样。"""
     print(f"  scanned items : {summary['scanned']:,}")
     print(f"  keep          : {summary['kept']:,}")
     print(f"  trim          : {summary['trimmed']:,}")
@@ -69,6 +62,7 @@ def print_summary(summary: dict, *, sample: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """执行清理或回滚，返回退出码。"""
     args = build_parser().parse_args(argv)
 
     if args.rollback:
@@ -94,8 +88,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         rules.min_kept_papers = args.min_kept
 
-    # 清理脚本可能先于应用启动运行。建表/补列是幂等的，先跑一遍，
-    # 否则存量库会缺 content_archive / archive_reason 两列。
+    # 建表/补列幂等，先跑一遍避免存量库缺列。
     asyncio.run(init_database())
 
     connection = connect_sqlite()

@@ -24,19 +24,12 @@ from app.database.models import (
 )
 from app.database.session import async_session, close_database, init_database
 from app.schemas.knowledge import KNOWLEDGE_CATEGORIES, KNOWLEDGE_SOURCES
-from app.services.document_service import DocumentService
+from app.services.knowledge_vector_service import vectorize_entry
 from app.services.rag_service import RAGService
 from app.utils.auth import get_password_hash
 
 
-# 种子书的中图法类号。
-#
-# 种子书没有编号时全部显示 `N/A`，「按索书号查书」这条链路在示例数据上就走不通，
-# 只有导入的馆藏才有编号。
-#
-# 不按 `category` 派生：种子书的分类是英文 demo 标签（`fiction` / `science`），
-# 粒度远粗于中图法。一对多映射会产出看似合理但错误的号 —— 红楼梦被归到 I267
-# （散文）而不是 I242.4（章回小说），懂图书馆的人一眼能看出。所以逐本精确指定。
+# 种子书逐本指定中图法类号，不按 demo 分类派生。
 CLCN_BY_TITLE = {
     "三体": "I247.55",
     "三体II：黑暗森林": "I247.55",
@@ -64,10 +57,10 @@ CLCN_BY_TITLE = {
 
 
 def assign_book_identifiers(books) -> None:
-    """给每本种子书配索书号与书目记录号。
+    """给每本种子书配索书号与唯一的书目记录号。
 
-    `marc_no` 必须唯一（该列带唯一索引），所以记录号取 `books` 里的位置，而不是
-    由类号派生 —— 否则两本小说会撞上同一个生成的号。
+    Args:
+        books: 种子书对象列表，记录号按列表位置生成。
     """
     for index, book in enumerate(books, start=1):
         base = CLCN_BY_TITLE.get(book.title or "", "Z429")
@@ -76,11 +69,11 @@ def assign_book_identifiers(books) -> None:
 
 
 async def seed():
+    """写入演示种子数据；已有图书时跳过，仅提交用户。"""
     ensure_directories()
     await init_database()
 
     async with async_session() as session:
-        # 先看用户表
         user_count = (await session.execute(select(func.count(User.id)))).scalar()
         if not user_count or user_count == 0:
             print("正在写入测试用户...")
@@ -126,11 +119,9 @@ async def seed():
             session.add_all(users)
             await session.flush()
 
-        # 判断是否已经播种过
         count = (await session.execute(select(func.count(Book.id)))).scalar()
         if count and count > 0:
-            # 先把用户提交掉：这个提前返回曾经在 commit 之前就退出，
-            # 把刚 flush 的测试账号静默回滚了。
+            # 提前返回前先提交，避免回滚刚 flush 的测试账号。
             await session.commit()
             print(f"数据库已有 {count} 册图书，跳过播种。")
             return
@@ -757,8 +748,7 @@ async def seed():
                 source="手动录入",
             ),
         ]
-        # 知识条目的分类与来源只能用后端的固定值；界面直接显示这些字符串。
-        # 种子脚本绕过 API 校验，所以这里自己拦一次 —— `feq` 之类的拼写不能再进库。
+        # 种子脚本绕过 API 校验，分类与来源在此自行拦截。
         invalid_categories = sorted({e.category for e in knowledge_entries} - set(KNOWLEDGE_CATEGORIES))
         invalid_sources = sorted({e.source for e in knowledge_entries} - set(KNOWLEDGE_SOURCES))
         if invalid_categories or invalid_sources:
@@ -880,21 +870,11 @@ async def seed():
         for entry in knowledge_entries:
             if entry.content.strip():
                 try:
-                    chunks = DocumentService.chunk_document(entry.content)
-                    metadatas = [
-                        {
-                            "entry_id": str(entry.id),
-                            "chunk_index": i,
-                            "total_chunks": len(chunks),
-                            "title": entry.title,
-                            "source": entry.source,
-                            "category": entry.category,
-                        }
-                        for i in range(len(chunks))
-                    ]
-                    RAGService.embed_and_store(chunks, metadatas, title=entry.title)
-                    entry.is_vectorized = True
-                    vec_count += 1
+                    written, version = vectorize_entry(entry, upgrade=True)
+                    entry.vectorization_version = version
+                    if written > 0:
+                        entry.is_vectorized = True
+                        vec_count += 1
                 except Exception as e:
                     print(f"  警告：条目「{entry.title}」向量化失败：{e}")
         await session.commit()
@@ -904,25 +884,17 @@ async def seed():
         for reg in regulations:
             if reg.content.strip():
                 try:
-                    chunks = DocumentService.chunk_document(reg.content)
-                    metadatas = [
-                        {
-                            "entry_id": str(reg.id),
-                            "chunk_index": i,
-                            "total_chunks": len(chunks),
-                            "title": reg.title,
-                            "source": "manual",
-                            "category": reg.category,
-                        }
-                        for i in range(len(chunks))
-                    ]
-                    RAGService.embed_and_store(
-                        chunks,
-                        metadatas,
+                    written = RAGService.replace_entry_vectors(
+                        entry_id=reg.id,
+                        content=reg.content,
                         title=reg.title,
+                        category=reg.category,
+                        source="manual",
                         collection_name="regulations",
+                        chunked=False,
                     )
-                    reg.is_vectorized = True
+                    if written > 0:
+                        reg.is_vectorized = True
                 except Exception as e:
                     print(f"  警告：规章「{reg.title}」向量化失败：{e}")
 
@@ -940,6 +912,7 @@ async def seed():
 
 
 async def main():
+    """执行播种并关闭数据库。"""
     try:
         await seed()
     finally:

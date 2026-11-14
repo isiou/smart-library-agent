@@ -1,30 +1,4 @@
-"""生成演示用虚拟读者及其行为数据的纯函数。
-
-这里只有生成逻辑，不是可执行脚本 —— 播种入口是 `scripts/seed_demo.py`，
-它导入这些函数，并自己拥有写库、提交节奏与重置逻辑。
-重置路径必须只有一条：两处各自判断「哪些行算演示数据」迟早会分叉。
-
-数据真实性边界：
-
-- 开放数据里的读者标识是匿名占位值，无法与登录用户关联（实测 JOIN 命中 0 条），
-  所以读者侧数据无法从开放数据派生，只能生成。这里产出的是演示数据，
-  不是真实读者行为，页面上必须如实标注。
-
-可移除性：
-
-- 所有虚拟用户的用户名以 `demo_` 开头。`seed_demo.py --reset` 删除全部 `demo_` 用户，
-  其借阅、偏好、推荐、记忆记录通过外键级联一并清除，不触碰真实的馆藏目录、
-  学者档案与空间数据。
-
-造「模式」而不是纯随机的理由：
-
-- 主修方向：60–75% 的借阅集中在 2–3 个中图法大类，其余分散。
-- 时段偏好：早、午、晚三种作息，影响借阅时间戳。
-- 兴趣漂移：后 1/3 的记录会向另一个方向偏移。
-
-纯随机的借阅记录里没有任何可分析的东西，画像功能会显得毫无价值；
-有上述模式，「AI 阅读画像」才有东西可发现，也才能诚实演示它能做什么、不能做什么。
-"""
+"""生成演示用虚拟读者及其行为数据的纯函数，播种入口是 `seed_demo.py`。"""
 
 from __future__ import annotations
 
@@ -93,6 +67,7 @@ def load_reference(db) -> tuple[list[str], dict[str, list[dict]]]:
 
 
 def weighted_status(rng: random.Random) -> str:
+    """按权重抽取借阅状态。"""
     total = sum(w for _, w in STATUS_WEIGHTS)
     pick = rng.uniform(0, total)
     acc = 0.0
@@ -104,6 +79,13 @@ def weighted_status(rng: random.Random) -> str:
 
 
 def pick_time(rng: random.Random, pattern: str, day: date) -> datetime:
+    """按作息类型在给定日期里抽取借阅时刻。
+
+    Args:
+        rng: 随机数生成器
+        pattern: 匹配模式
+        day: 日期
+    """
     weights = TIME_PATTERNS[pattern]
     hour = rng.choices(range(24), weights=weights, k=1)[0]
     return datetime(day.year, day.month, day.day, hour, rng.randint(0, 59))
@@ -113,6 +95,13 @@ def pick_time(rng: random.Random, pattern: str, day: date) -> datetime:
 
 
 def make_users(rng: random.Random, count: int, departments: list[str]) -> list[dict]:
+    """生成 `demo_` 前缀的虚拟用户。
+
+    Args:
+        rng: 随机数生成器
+        count: 生成条数
+        departments: 院系列表
+    """
     users: list[dict] = []
     seen: set[str] = set()
     for i in range(count):
@@ -137,7 +126,13 @@ def make_users(rng: random.Random, count: int, departments: list[str]) -> list[d
 
 
 def make_profile(rng: random.Random, users: list[dict], pools: dict[str, list[dict]]) -> list[dict]:
-    """给每位用户挂一个人设：主攻类目、时间习惯、漂移目标。"""
+    """给每位用户挂一个人设：主攻类目、时间习惯、漂移目标。
+
+    Args:
+        rng: 随机数生成器
+        users: 用户列表
+        pools: 线程池集合
+    """
     classes = list(pools)
     for user in users:
         primary = rng.sample(classes, k=rng.choice([1, 2, 2, 3]))
@@ -162,7 +157,14 @@ def make_borrowings(
     today: date,
     pools: dict[str, list[dict]],
 ) -> list[dict]:
-    """构造有规律可循的借阅记录：学科侧重、时间习惯、兴趣漂移。"""
+    """构造有规律可循的借阅记录：学科侧重、时间习惯、兴趣漂移。
+
+    Args:
+        rng: 随机数生成器
+        count: 生成条数
+        today: 当天日期
+        pools: 线程池集合
+    """
     persona = user["persona"]
     rows: list[dict] = []
     # 铺开约 30 个月，趋势才看得出来。
@@ -221,12 +223,7 @@ def make_borrowings(
 
 
 def derive_tags(borrowings: list[dict], rng: random.Random) -> list[dict]:
-    """偏好标签由借阅记录本身推导。
-
-    借阅这一半走与运行时重建同一条推导（`tags_from_category_counts`），
-    否则播种出来的标签和用户点「根据借阅数据重新生成」得到的标签形态会分叉。
-    另外两条 `chat` 标签是为了让演示画像不至于全是分类号，仅演示数据需要。
-    """
+    """由借阅记录推导偏好标签，与运行时重建走同一条推导。"""
     counts: dict[str, int] = {}
     for row in borrowings:
         counts[row["category"]] = counts.get(row["category"], 0) + 1

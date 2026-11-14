@@ -1,7 +1,6 @@
-"""
-AI 解读端点必须限流，且与对话、管理端分别分桶
-"""
-# 回归绊线：此前只有 `/chat/messages` 有限流，任何登录账号都能把生成按钮当成脚本目标，一次 3–10 秒地真实计费
+"""AI 解读端点限流，且与对话、管理端分别分桶。"""
+
+# AI 解读真实计费，端点必须限流，防止生成按钮被脚本刷用
 
 from __future__ import annotations
 
@@ -16,15 +15,14 @@ from app.utils import rate_limit
 
 @pytest.fixture(autouse=True)
 def _reset_buckets():
+    """用例前后重置进程内限流桶。"""
     rate_limit.reset()
     yield
     rate_limit.reset()
 
 
 class _Req:
-    """
-    限流测试用的 Request 替身，只暴露 `client` 与 `headers`
-    """
+    """限流测试用的 Request 替身，只暴露 `client` 与 `headers`。"""
 
     def __init__(self):
         self.client = types.SimpleNamespace(host="203.0.113.9")
@@ -32,11 +30,14 @@ class _Req:
 
 
 class _User:
+    """限流测试用的最小用户替身。"""
+
     id = 7
     role = "student"
 
 
 def _facts():
+    """返回最小的读者事实载荷。"""
     return {
         "borrowing": {"total": 12},
         "scope_note": "只含借阅数据",
@@ -45,8 +46,13 @@ def _facts():
 
 
 async def _stub_result(*args, **kwargs):
+    """返回固定解读结果的桩。"""
+
     class _R:
+        """提供 to_dict 的解读结果替身。"""
+
         def to_dict(self):
+            """返回固定的解读载荷。"""
             return {
                 "scope": "reader",
                 "subject_key": "1",
@@ -64,6 +70,7 @@ async def _stub_result(*args, **kwargs):
 
 
 def test_analysis_bucket_is_independent_from_chat():
+    """对话额度用尽后解读额度仍可用。"""
     req = _Req()
 
     for _ in range(rate_limit.USER_LIMIT[1]):
@@ -74,7 +81,10 @@ def test_analysis_bucket_is_independent_from_chat():
 
 
 def test_analysis_endpoint_is_rate_limited(client, student, monkeypatch):
+    """解读端点超配额返回 429 并带 Retry-After。"""
+
     async def fake_facts(session, user):
+        """返回固定读者事实的桩。"""
         return _facts()
 
     monkeypatch.setattr(rps, "build_reader_facts", fake_facts)
@@ -91,9 +101,7 @@ def test_analysis_endpoint_is_rate_limited(client, student, monkeypatch):
 
 
 def test_admin_ai_bucket_is_independent_and_enforced():
-    """
-    管理端付费操作有独立配额桶，且与对话/分析互不挤占
-    """
+    """管理端配额桶独立，超限时返回 429。"""
     req = _Req()
 
     for _ in range(rate_limit.ADMIN_AI_LIMIT[1]):

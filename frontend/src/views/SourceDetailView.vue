@@ -200,6 +200,11 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   color: var(--color-primary-text);
   font-size: var(--text-sm);
 }
+
+/* 外链悬停：给下划线，与 LatestNewsView 的 .original-link 同款。 */
+.original-link:hover {
+  text-decoration: underline;
+}
 @media (max-width: 640px) {
   .source-page {
     padding: 14px;

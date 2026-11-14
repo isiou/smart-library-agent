@@ -10,21 +10,25 @@ from sqlalchemy import select
 
 
 def _run_async(coro):
+    """按平台选择事件循环运行协程。"""
     kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     return asyncio.run(coro, **kwargs)
 
 
 def _create(client, headers, title: str = "测试会话") -> str:
+    """创建测试会话并返回 id。"""
     resp = client.post("/api/v1/chat/sessions", json={"title": title}, headers=headers)
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
 
 
 def _set_updated_at(session_id: str, value: datetime) -> None:
+    """直接改写会话的 updated_at 以构造排序场景。"""
     from app.database.models import ChatSession
     from app.database.session import async_session
 
     async def run() -> None:
+        """写入 updated_at 的协程。"""
         async with async_session() as session:
             row = (
                 await session.execute(select(ChatSession).where(ChatSession.id == session_id))
@@ -36,6 +40,7 @@ def _set_updated_at(session_id: str, value: datetime) -> None:
 
 
 def test_session_list_returns_pinned_field(client, student):
+    """会话列表返回 pinned 字段且默认为 False。"""
     session_id = _create(client, student)
     try:
         resp = client.get("/api/v1/chat/sessions", headers=student)
@@ -47,6 +52,7 @@ def test_session_list_returns_pinned_field(client, student):
 
 
 def test_rename_session_preserves_updated_at(client, student):
+    """重命名去除空白且不改动 updated_at。"""
     session_id = _create(client, student)
     try:
         _set_updated_at(session_id, datetime(2020, 1, 1, 12, 0))
@@ -64,6 +70,7 @@ def test_rename_session_preserves_updated_at(client, student):
 
 
 def test_rename_rejects_empty_title(client, student):
+    """重命名为纯空白标题返回 422。"""
     session_id = _create(client, student)
     try:
         resp = client.patch(
@@ -77,6 +84,7 @@ def test_rename_rejects_empty_title(client, student):
 
 
 def test_pin_moves_session_to_top(client, student):
+    """置顶会话排在未置顶会话之前。"""
     older = _create(client, student, "旧会话")
     newer = _create(client, student, "新会话")
     try:
@@ -94,6 +102,7 @@ def test_pin_moves_session_to_top(client, student):
 
 
 def test_batch_pin_and_delete(client, student):
+    """批量置顶与批量删除作用于指定会话。"""
     first = _create(client, student, "批量一")
     second = _create(client, student, "批量二")
     try:
@@ -126,6 +135,7 @@ def test_batch_pin_and_delete(client, student):
 
 
 def test_cannot_modify_another_users_session(client, student, admin):
+    """他人会话不可被改名、置顶或删除。"""
     session_id = _create(client, student, "学生会话")
     try:
         rename = client.patch(

@@ -19,8 +19,6 @@ from app.utils.executors import shutdown_executors
 
 _startup_logger = logging.getLogger("app.startup")
 
-# 与 seed_data / generate_demo_data / cli.support.admin_token 的演示口令一致；
-# 只用于启动告警的比对，不参与任何校验逻辑。
 _DEMO_ADMIN_USERNAME = "admin"
 _DEMO_ADMIN_PASSWORD = "123456"
 
@@ -63,22 +61,14 @@ def get_log_config():
         "level": "INFO",
     }
 
-    # 第三方库噪声收口：httpx 每次外发请求都打一行 INFO（含完整 URL），一次 OPAC
-    # 检索会带出多条；chromadb / huggingface_hub / PIL 在导入与模型加载期也有输出。
-    # 不收口的话它们全部经 root 落进 10MB×5 的轮转文件，把有效信息（含审计事件）
-    # 挤出保留窗口。只降级别不换 handler：WARNING 仍会传到 root 的两个 handler，
-    # 与应用日志同处可查。
+    # 第三方库噪声收口，避免挤占轮转日志的保留窗口。
     for _noisy in ("chromadb", "httpx", "httpcore", "urllib3", "PIL"):
         custom_log_config["loggers"][_noisy] = {"level": "WARNING"}
     return custom_log_config
 
 
 async def _run_server(server: uvicorn.Server, stop_event: asyncio.Event) -> int:
-    """等待 serve 或 Ctrl+C 中先发生的一个，返回进程退出码。
-
-    只等 `stop_event` 时，uvicorn 因端口占用/lifespan 失败提前返回，进程会
-    永远活着却不再监听；`serve_task` 必须先完成也必须被检查。
-    """
+    """等待 serve 或停止信号中先发生的一个，返回进程退出码。"""
     serve_task = asyncio.create_task(server.serve())
     stop_task = asyncio.create_task(stop_event.wait())
     done, _ = await asyncio.wait({serve_task, stop_task}, return_when=asyncio.FIRST_COMPLETED)
@@ -102,19 +92,13 @@ async def _run_server(server: uvicorn.Server, stop_event: asyncio.Event) -> int:
     if exc is not None:
         raise exc
 
-    # uvicorn 在启动失败（端口占用、lifespan 异常）时可能正常返回而不抛异常；
-    # `started` 为 False 说明它从未开始监听，必须非零退出。
     if serve_task in done and not getattr(server, "started", False):
         return 1
     return 0
 
 
 async def _admin_password_hash(username: str = _DEMO_ADMIN_USERNAME) -> str | None:
-    """查管理员口令哈希；账号不存在或数据库尚未就绪时返回 None。
-
-    models/session 在函数内惰性导入：run.py 是进程入口，模块导入面要保持
-    轻量；也避免部署检查工具（app.utils.deployment）被迫拖上整个应用装配。
-    """
+    """查管理员口令哈希；账号不存在或数据库尚未就绪时返回 None。"""
     from sqlalchemy import select
 
     from app.database.models import User
@@ -130,12 +114,11 @@ async def warn_if_demo_admin_password(
     lookup: Callable[[], Awaitable[str | None]] | None = None,
     log: logging.Logger | None = None,
 ) -> None:
-    """非 loopback 绑定被放行后，核对管理员是否仍是演示口令（SE-07）。
+    """非 loopback 绑定被放行后，管理员仍是演示口令时发出告警，只告警不阻断。
 
-    assert_safe_bind 只能确认“部署者知情”；这里把残余风险讲出来：演示口令一旦
-    仍在，非本机绑定就把整站管理权暴露给同网段。只告警不阻断 —— 管理员可能
-    正要登录改密，启动失败反而挡住补救路径。数据库依赖通过 `lookup` 注入，
-    便于测试；默认实现读不到账号或库未就绪时静默返回（调用方另有兜底日志）。
+    Args:
+        lookup: 口令哈希查询函数，默认读数据库；读不到时静默返回。
+        log: 告警用的 logger，默认启动日志器。
     """
     if lookup is None:
         lookup = _admin_password_hash
@@ -159,8 +142,6 @@ async def main():
     _startup_logger.warning("演示安全边界：默认管理员口令仅限本机/内网；当前未启用 TLS。绑定地址=%s", HOST)
     if not is_loopback_host(HOST):
         _startup_logger.warning("已显式允许非 loopback 绑定：ALLOW_INSECURE_DEPLOYMENT=true")
-        # SE-07：非 loopback 放行意味着演示口令的后果从本机扩大到网络。
-        # 检查失败（库未就绪等）只留调试日志，不阻断启动。
         try:
             await warn_if_demo_admin_password()
         except Exception:
@@ -170,8 +151,6 @@ async def main():
     config = uvicorn.Config("app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config)
     server = uvicorn.Server(config)
 
-    # Ctrl+C 优雅退出：压掉 Python 3.14+ 上 asyncio.run() 产生的
-    # CancelledError → KeyboardInterrupt 链。
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
 
@@ -179,8 +158,6 @@ async def main():
         stop_event.set()
 
     if sys.platform == "win32":
-        # Windows 没有 SIGTERM 语义（taskkill 等直接终止进程，不走信号），
-        # 只注册 Ctrl+C。
         signal.signal(signal.SIGINT, lambda sig, frame: _handle_sigint())
     else:
         # systemd 停止服务默认发 SIGTERM，与 Ctrl+C 走同一收口。
@@ -190,8 +167,6 @@ async def main():
     try:
         exit_code = await _run_server(server, stop_event)
     finally:
-        # 进程级收尾：只取消尚未开始的排队任务；测试里会反复创建 app，不能把
-        # 这个全局池放在 lifespan 里关闭。
         shutdown_executors()
     if exit_code:
         _startup_logger.error("uvicorn exited before a normal shutdown (exit_code=%s)", exit_code)

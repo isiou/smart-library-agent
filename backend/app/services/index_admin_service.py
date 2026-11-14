@@ -1,14 +1,4 @@
-"""索引管理：三类 Chroma 集合的状态、重建任务与孤儿向量清理。
-
-索引管理是唯一允许跨知识库 / 规章 / 特藏统一操作的地方。业务端点仍然负责
-单条与单集合的重建；这里补的是管理员需要的全局视图和破坏性操作。
-
-三条约束：
-
-1. 单集合重建沿用 `replace_entry_vectors` 的「先嵌入、后替换」语义，不先清空；
-2. 「重建全部」才按用户要求先清空目标集合，再由后台任务逐项重建；
-3. 状态里的归档特藏向量是合法保留项，清理孤儿时不能按「不在公开列表」误删。
-"""
+"""索引管理：三类 Chroma 集合的状态、重建任务与孤儿向量清理。"""
 
 from __future__ import annotations
 
@@ -54,8 +44,7 @@ INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
 }
 COLLECTION_KEYS = tuple(INDEX_DEFINITIONS)
 
-# 任务只保存在进程内：本项目本来就是单进程（SQLite 单写者 + 嵌入式 Chroma）。
-# 进程重启后历史任务消失，但索引本身已经落盘；状态页会重新扫描真实集合。
+# 任务只保存在进程内，重启后消失；索引已落盘，状态页重新扫描真实集合。
 _JOBS: dict[str, dict[str, Any]] = {}
 _ACTIVE_JOB_ID: str | None = None
 _JOB_LIMIT = 20
@@ -74,10 +63,6 @@ class IndexJobBusyError(RuntimeError):
     """同一时间只允许一个索引任务，避免两个任务互相删除对方刚写入的向量。"""
 
 
-def _now_iso() -> str:
-    return now_local_iso()
-
-
 def _safe_int(value: Any) -> int | None:
     if value is None or value == "":
         return None
@@ -94,11 +79,7 @@ def _vector_scan(
     expected_ids: set[int],
     public_ids: set[int] | None = None,
 ) -> dict[str, Any]:
-    """同步扫描一个 Chroma 集合；调用方负责放到工作线程。
-
-    `valid_ids` 是数据库里仍存在的行（特藏包含归档行），`expected_ids` 是 SQL
-    标记为已索引的行。孤儿只按「数据库里没有这一行」判断，不能把归档误删。
-    """
+    """同步扫描一个 Chroma 集合，孤儿只按数据库无对应行判断，归档不算孤儿。"""
     collection = get_or_create_collection(collection_name)
     data = collection.get(include=["metadatas"])
     ids = data.get("ids") or []
@@ -150,13 +131,7 @@ def _delete_vector_ids(collection_name: str, ids: list[str], *, chunk_size: int 
 
 
 def _purge_collection(collection_name: str) -> int:
-    """清空集合。
-
-    优先删除并重建 Chroma collection：逐条 `delete(ids=…)` 在大量向量后可能留下
-    无法继续写 metadata 的 compaction 状态（重建知识库时实测会让后续 2 条写入
-    持续报 `Failed to apply logs to the metadata segment`）。数据库行不受影响，
-    重建 collection 是索引管理里唯一能修复该状态的动作。
-    """
+    """清空集合：优先删除并重建 collection，修复逐条删除留下的 compaction 坏状态。"""
     collection = get_or_create_collection(collection_name)
     before = collection.count()
     client = get_chroma_client()
@@ -184,6 +159,7 @@ def _health(total: int, indexed: int, indexable: int, missing: int, orphan: int)
 
 
 async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
+    """按集合统计数据库侧的总量、已索引与合法 id 集合。"""
     if key == KNOWLEDGE:
         total = (await session.execute(select(func.count(KnowledgeEntry.id)))).scalar() or 0
         indexed = (
@@ -260,10 +236,7 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
 
 
 async def collect_status(session: AsyncSession) -> dict[str, Any]:
-    """扫描 SQLite 与 Chroma，返回统一索引状态与最近任务。
-
-    空闲时复用 30 秒缓存；索引任务运行期间跳过缓存，进度与完成状态必须实时。
-    """
+    """扫描 SQLite 与 Chroma 返回统一索引状态，任务运行期间跳过缓存。"""
     global _status_cache
     if _ACTIVE_JOB_ID:
         return await _collect_status_uncached(session)
@@ -328,8 +301,7 @@ async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
                 vectors["missing_entries"],
                 vectors["orphan_vectors"],
             )
-        # 只在扫描失败时给出说明；公开/归档拆分与缺索引数字已在卡片的其他列呈现，
-        # 不再拼一段重复文案。
+        # 只在扫描失败时给出说明，其余数字已在卡片其他列呈现。
         note = ""
         if scan_error:
             note = f"索引集合读取失败：{scan_error}"
@@ -378,7 +350,7 @@ async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
         "summary": summary,
         "active_job": active,
         "last_job": last,
-        "generated_at": _now_iso(),
+        "generated_at": now_local_iso(),
     }
 
 
@@ -403,6 +375,7 @@ def _job_view(job: dict[str, Any]) -> dict[str, Any]:
 
 
 def get_job(job_id: str) -> dict[str, Any] | None:
+    """按 id 返回任务快照，不存在时返回 None。"""
     job = _JOBS.get(job_id)
     return _job_view(job) if job else None
 
@@ -414,10 +387,15 @@ def _trim_jobs() -> None:
 
 
 def start_rebuild(keys: list[str], *, purge: bool = False) -> dict[str, Any]:
-    """启动后台重建任务并立即返回任务快照。
+    """启动后台重建任务并立即返回任务快照，同一时间只允许一个任务。
 
-    后台任务在请求结束后继续运行；前端轮询 `GET /admin/indexes/jobs/{id}`。
-    同一时间只允许一个任务，否则两个任务会互相删除对方的向量。
+    Args:
+        keys: 参与重建的集合 key 列表。
+        purge: 为 True 时先清空目标集合再逐项重建。
+
+    Raises:
+        IndexJobBusyError: 已有索引任务在运行。
+        ValueError: 集合 key 未知。
     """
     global _ACTIVE_JOB_ID
     if _ACTIVE_JOB_ID:
@@ -436,7 +414,7 @@ def start_rebuild(keys: list[str], *, purge: bool = False) -> dict[str, Any]:
         "done": 0,
         "current": "",
         "phase": "准备中",
-        "started_at": _now_iso(),
+        "started_at": now_local_iso(),
         "finished_at": None,
         "results": [],
         "error": None,
@@ -445,8 +423,7 @@ def start_rebuild(keys: list[str], *, purge: bool = False) -> dict[str, Any]:
     _JOBS[job["id"]] = job
     _ACTIVE_JOB_ID = job["id"]
     _trim_jobs()
-    # 通过应用的后台任务登记表创建，shutdown 时才会被取消；否则 purge 后的
-    # 重建会在进程退出时留下「集合已空、行仍标记为已索引」的状态。
+    # 经 track_background_task 登记，避免 purge 后进程退出留下「集合空、行仍标已索引」。
     from app.main import track_background_task
 
     task = track_background_task(_run_rebuild(job, keys, purge))
@@ -480,6 +457,7 @@ async def _index_with_retry(fn, *args):
 
 
 async def _target_total(session: AsyncSession, keys: list[str], *, include_archived: bool) -> int:
+    """统计参与重建的条目总数。"""
     total = 0
     for key in keys:
         if key == KNOWLEDGE:
@@ -500,6 +478,7 @@ async def _target_total(session: AsyncSession, keys: list[str], *, include_archi
 
 
 async def _rebuild_knowledge(session: AsyncSession, job: dict[str, Any], base: int) -> dict[str, Any]:
+    """逐条重建知识库向量并回写索引标记。"""
     entries = (await session.execute(select(KnowledgeEntry).order_by(KnowledgeEntry.id))).scalars().all()
     # 先结束读事务；每条嵌入前都确保没有未提交的写事务跨在网络调用上。
     await session.commit()
@@ -540,8 +519,8 @@ async def _rebuild_knowledge(session: AsyncSession, job: dict[str, Any], base: i
 
 
 def _vectorize_regulation(reg: Regulation) -> int:
-    # 规章正文短，单向量足够；同时规避 Chroma 1.5.9 在连续 chunked add 时的
-    # metadata segment compaction 错误（实测约 17 个 chunk 后触发）。
+    """以单向量重建一条规章。"""
+    # 规章必须单向量：分块 add 会触发 Chroma 的 metadata segment compaction 错误。
     return RAGService.replace_entry_vectors(
         entry_id=reg.id,
         content=reg.content,
@@ -554,6 +533,7 @@ def _vectorize_regulation(reg: Regulation) -> int:
 
 
 async def _rebuild_regulations(session: AsyncSession, job: dict[str, Any], base: int) -> dict[str, Any]:
+    """逐条重建规章向量并回写索引标记。"""
     regulations = (await session.execute(select(Regulation).order_by(Regulation.id))).scalars().all()
     await session.commit()
     indexed = 0
@@ -592,6 +572,7 @@ async def _rebuild_regulations(session: AsyncSession, job: dict[str, Any], base:
 async def _rebuild_special(
     session: AsyncSession, job: dict[str, Any], base: int, *, include_archived: bool
 ) -> dict[str, Any]:
+    """委托特藏服务重建向量并汇总结果。"""
     job["current"] = "特藏数字人文：重建全部条目" if include_archived else "特藏数字人文：重建活跃条目"
 
     def progress(done: int, _total: int) -> None:
@@ -611,13 +592,13 @@ async def _rebuild_special(
 
 
 async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> None:
+    """后台执行重建：可选先清旧向量，再逐集合重建。"""
     _invalidate_status_cache()
     try:
         async with async_session() as session:
             job["phase"] = "清理旧向量" if purge else "重建索引"
             if purge:
-                # 先落「未索引」，再清 Chroma：进程若在重建中途退出，状态页仍能
-                # 如实显示未索引，不会出现「行说已索引、集合却没有向量」。
+                # 先落未索引再清 Chroma，进程中途退出也不会出现「行已索引、集合无向量」。
                 if KNOWLEDGE in keys:
                     await session.execute(update(KnowledgeEntry).values(is_vectorized=False))
                 if REGULATIONS in keys:
@@ -654,7 +635,7 @@ async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> Non
         job["phase"] = "失败"
     finally:
         _invalidate_status_cache()
-        job["finished_at"] = _now_iso()
+        job["finished_at"] = now_local_iso()
         job["current"] = ""
 
 
@@ -706,4 +687,4 @@ async def clean_orphan_vectors(session: AsyncSession) -> dict[str, Any]:
             }
         )
     _invalidate_status_cache()
-    return {"deleted": total_deleted, "collections": results, "generated_at": _now_iso()}
+    return {"deleted": total_deleted, "collections": results, "generated_at": now_local_iso()}

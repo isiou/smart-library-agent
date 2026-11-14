@@ -28,7 +28,14 @@ async def list_reading_activities(
     size: int = Query(default=20, ge=1, le=50),
     session: AsyncSession = Depends(get_session),
 ):
-    """阅读活动档案。local 环境不启用官网内容，返回空列表。"""
+    """阅读活动档案。local 环境不启用官网内容，返回空列表。
+
+    Args:
+        project: 项目标识
+        q: 检索词
+        page: 页码，从 1 开始
+        size: 每页条数
+    """
     if not ONLINE_DATA_ENABLED:
         return ReadingListOut(enabled=False, items=[], total=0, page=page, size=size, projects=[])
 

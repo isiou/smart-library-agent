@@ -12,7 +12,7 @@ from app.database.session import async_session
 from app.tools.arguments import clamp_int, clean_text, tool_guard
 from app.utils.context import get_sources_collector
 from app.utils.datetimes import as_local_aware, now_local_naive
-from app.utils.sql import escape_like
+from app.utils.sql import like_pattern
 
 
 CATEGORY_LABELS = {"latest": "最新资讯", "notice": "通知公告", "lecture": "讲座信息"}
@@ -20,18 +20,23 @@ CATEGORY_LABELS = {"latest": "最新资讯", "notice": "通知公告", "lecture"
 
 @tool
 @tool_guard("最新消息查询暂时不可用，请稍后重试。")
-async def search_latest_news(query: str, category: str = "") -> str:
+async def search_latest_news(query: str, category: str = "", limit: int = 6) -> str:
     """
     工具作用：检索图书馆官网已发布的资讯、通知公告与讲座预告。
     使用条件：读者询问官网新闻、通知公告或官网讲座信息时调用。活动中心的结构化活动与报名由 `list_activities` 负责，阅读活动档案由 `list_reading_activities` 负责；读者笼统询问近期活动或讲座时，先取 `get_current_datetime`，再让三个工具在同一轮并用。新闻与通知不是排期活动。
-    参数与可选：`query` 为可选关键词或读者问题，留空时返回最近消息；`category` 可取 `latest`、`notice` 或 `lecture`，留空时综合检索。
-    返回值：返回已审核发布的官网消息，包含标题、发布日期、原文链接与 `[参考 N]` 编号。
+    参数与可选：`query` 为可选关键词或读者问题，留空时返回最近消息；`category` 可取 `latest`、`notice` 或 `lecture`，留空时综合检索；`limit` 为返回条数，范围 1–20，默认 6。
+    返回值：返回不超过 `limit` 条已审核发布的官网消息，包含标题、发布日期、原文链接与 `[参考 N]` 编号。
     失败与边界：只返回已发布消息；引用时保留原标题与官方链接，不得编造链接或改用栏目页。关键词无命中时会明确标注为最近消息，不伪装成关键词命中。
+    Args:
+        query: 检索词
+        category: 分类名
+        limit: 返回条数上限
     """
     normalized = clean_text(query, max_chars=120)
     category = clean_text(category).lower()
+    limit = clamp_int(limit, default=6, minimum=1, maximum=20)
     if category not in {"", "latest", "notice", "lecture"}:
-        return "栏目参数无效：可选 `latest`、`notice` 或 `lecture`。"
+        return "参数错误：`category` 可取 `latest`、`notice` 或 `lecture`。"
     used_fallback = False
     async with async_session() as session:
         stmt = select(LatestNews).where(LatestNews.status == "published")
@@ -40,19 +45,18 @@ async def search_latest_news(query: str, category: str = "") -> str:
         words = [w.strip("，。？?！!、：:；;（）()\"'") for w in normalized.split()]
         words = [w for w in words if len(w) >= 2]
         if words:
-            # SQLite 的 LIKE 对 ASCII 大小写不敏感；用 OR 组合各词，既能按短语检索，
-            # 又不必把整张表读进 Python。
+            # 各词用 OR 组合下推到 SQL LIKE，避免把整张表读进 Python。
             terms = [
                 or_(
-                    LatestNews.title.ilike(f"%{escape_like(w)}%", escape="\\"),
-                    LatestNews.summary.ilike(f"%{escape_like(w)}%", escape="\\"),
+                    LatestNews.title.ilike(like_pattern(w), escape="\\"),
+                    LatestNews.summary.ilike(like_pattern(w), escape="\\"),
                 )
                 for w in words[:5]
             ]
             stmt = stmt.where(or_(*terms))
         rows = (
             await session.scalars(
-                stmt.order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()).limit(6)
+                stmt.order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()).limit(limit)
             )
         ).all()
         if not rows and words:
@@ -64,7 +68,7 @@ async def search_latest_news(query: str, category: str = "") -> str:
             rows = (
                 await session.scalars(
                     fallback.order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()).limit(
-                        5
+                        limit
                     )
                 )
             ).all()
@@ -159,6 +163,3 @@ async def get_latest_news_detail(news_id: int) -> str:
     lines.append("")
     lines.append("以上内容来自图书馆官网；引用时请保留原标题与原文链接。")
     return "\n".join(lines)
-
-
-get_latest_news_detail_tool = get_latest_news_detail

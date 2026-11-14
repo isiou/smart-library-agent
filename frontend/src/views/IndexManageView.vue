@@ -877,7 +877,7 @@ onMounted(fetchIndexStatus)
 .job-results {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;

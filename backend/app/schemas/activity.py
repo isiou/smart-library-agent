@@ -1,4 +1,4 @@
-"""活动中心的请求/响应模型。"""
+"""活动中心的请求与响应模型。"""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ def _validate_optional_http_url(value: str | None) -> str | None:
 
 
 class ActivityBase(BaseModel):
+    """活动录入的公共字段与校验。"""
+
     title: str = Field(..., min_length=1, max_length=300)
     summary: str | None = Field(None, max_length=500)
     content: str | None = None
@@ -40,16 +42,19 @@ class ActivityBase(BaseModel):
     @field_validator("start_at", "end_at", mode="after")
     @classmethod
     def to_local_wall_clock(cls, v: datetime | None) -> datetime | None:
+        """归一化为北京时间 naive。"""
         return normalize_local_naive(v)
 
     @field_validator("registration_url", "cover_image_url")
     @classmethod
     def valid_optional_url(cls, v: str | None) -> str | None:
+        """校验可选 HTTP URL。"""
         return _validate_optional_http_url(v)
 
     @field_validator("kind")
     @classmethod
     def valid_kind(cls, v: str) -> str:
+        """校验活动类型取值。"""
         if v not in KINDS:
             raise ValueError(f"kind must be one of {', '.join(KINDS)}")
         return v
@@ -57,6 +62,7 @@ class ActivityBase(BaseModel):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str) -> str:
+        """校验活动状态取值。"""
         if v not in STATUSES:
             raise ValueError(f"status must be one of {', '.join(STATUSES)}")
         return v
@@ -72,6 +78,8 @@ class ActivityBase(BaseModel):
 
 
 class ActivityCreate(ActivityBase):
+    """手动录入活动的请求体。"""
+
     pass
 
 
@@ -94,16 +102,19 @@ class ActivityUpdate(BaseModel):
     @field_validator("start_at", "end_at", mode="after")
     @classmethod
     def to_local_wall_clock(cls, v: datetime | None) -> datetime | None:
+        """归一化为北京时间 naive。"""
         return normalize_local_naive(v)
 
     @field_validator("registration_url", "cover_image_url")
     @classmethod
     def valid_optional_url(cls, v: str | None) -> str | None:
+        """校验可选 HTTP URL。"""
         return _validate_optional_http_url(v)
 
     @field_validator("kind")
     @classmethod
     def valid_kind(cls, v: str | None) -> str | None:
+        """校验活动类型取值，允许为空。"""
         if v is not None and v not in KINDS:
             raise ValueError(f"kind must be one of {', '.join(KINDS)}")
         return v
@@ -111,6 +122,7 @@ class ActivityUpdate(BaseModel):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str | None) -> str | None:
+        """校验活动状态取值，允许为空。"""
         if v is not None and v not in STATUSES:
             raise ValueError(f"status must be one of {', '.join(STATUSES)}")
         return v
@@ -118,16 +130,7 @@ class ActivityUpdate(BaseModel):
     @field_validator("end_at")
     @classmethod
     def end_after_start(cls, v: datetime | None, info) -> datetime | None:
-        """结束时间早于开始时间是录入错误，不是合法数据。
-
-        原先这条规则只写在 `ActivityCreate` 上，更新可以写出 `end_at < start_at`。
-        破坏它会让该活动永远进不了「进行中」（`effective_end` 必然小于 `start_at`），
-        反而落进「往期」—— `activity_service._apply_when` 的 ongoing / past
-        互补关系正是以 `end_at >= start_at` 为前提。
-
-        局限：只能比较同一个请求里同时出现的两个字段；只提交 `end_at`
-        （不带 `start_at`）时无从比较，需由路由层对照库中已有的 `start_at`。
-        """
+        """结束时间早于开始时间是录入错误，不是合法数据。"""
         start = info.data.get("start_at")
         if v is not None and start is not None and v < start:
             raise ValueError("end_at 不能早于 start_at")
@@ -135,6 +138,8 @@ class ActivityUpdate(BaseModel):
 
 
 class ActivityOut(BaseModel):
+    """一条活动的完整响应。"""
+
     id: int
     title: str
     summary: str | None = None
@@ -165,17 +170,14 @@ class ActivityOut(BaseModel):
 
 
 class ActivitySummaryOut(ActivityOut):
-    """列表条目：不带 `content` 正文。
-
-    正文是抓取的整篇文章（动辄数千字），一页 20 条等于把整份活动内容
-    传一遍；列表卡片只消费 `summary`。`exclude=True` 让该字段在序列化时
-    整个消失，详情走 `GET /activities/{id}` 取完整条目。
-    """
+    """列表条目，序列化时不带 content 正文。"""
 
     content: str | None = Field(default=None, exclude=True)
 
 
 class ActivityListOut(BaseModel):
+    """活动分页列表。"""
+
     items: list[ActivitySummaryOut] = Field(default_factory=list)
     total: int = 0
     page: int = 1
@@ -184,14 +186,18 @@ class ActivityListOut(BaseModel):
 
 
 class ImportUrlsRequest(BaseModel):
+    """批量粘贴链接导入的请求体。"""
+
     urls: list[str] = Field(default_factory=list, max_length=50)
     kind: str = ""
-    # 导入后是否在后台跑 AI 整理（重排正文 + 重抽字段）。默认开。
+    # 导入后是否在后台跑 AI 整理（整理正文 + 重抽字段）。默认开。
     refine: bool = True
     refine_provider: str = ""
 
 
 class ImportUrlsOut(BaseModel):
+    """批量导入的结果分组。"""
+
     imported: list[dict] = Field(default_factory=list)
     skipped: list[dict] = Field(default_factory=list)
     failed: list[dict] = Field(default_factory=list)
@@ -199,6 +205,8 @@ class ImportUrlsOut(BaseModel):
 
 
 class SyncRequest(BaseModel):
+    """公众号 API 同步的请求体。"""
+
     account: str = ""
     limit: int = Field(10, ge=1, le=50)
     refine: bool = True
@@ -206,6 +214,8 @@ class SyncRequest(BaseModel):
 
 
 class WechatStatusOut(BaseModel):
+    """公众号同步的配置状态。"""
+
     provider: str
     configured: bool
     hint: str = ""
@@ -220,6 +230,8 @@ class RefineRequest(BaseModel):
 
 
 class RefineOut(BaseModel):
+    """AI 整理的结果计数。"""
+
     done: int = 0
     failed: int = 0
     skipped: int = 0

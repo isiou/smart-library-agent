@@ -1,4 +1,4 @@
-"""空间维度 API 模型。"""
+"""空间使用分析的响应模型。"""
 
 from __future__ import annotations
 
@@ -8,19 +8,19 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class SpaceOverviewOut(BaseModel):
-    """空间数据集规模 + 已生成洞察数，用于看板顶部。"""
+    """空间数据集规模与已生成结论数。"""
 
     seats: int = 0
     rooms: int = 0
     gate: int = 0
     readers: int = 0
-    # 备考联盟登记数。必须在这里声明 —— service 返回了它，但 schema 没这个
-    # 字段时 Pydantic 会静默丢弃，概览页就永远看不到（与 by_predicate 同一类 bug）。
     exam: int = 0
     insights: int = 0
 
 
 class SpaceInsightOut(BaseModel):
+    """一条空间使用分析结论。"""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -32,6 +32,8 @@ class SpaceInsightOut(BaseModel):
 
 
 class SpaceInsightReportOut(BaseModel):
+    """空间使用分析结论报告。"""
+
     total: int
     by_severity: dict[str, int] = Field(default_factory=dict)
     items: list[SpaceInsightOut] = Field(default_factory=list)
@@ -39,6 +41,8 @@ class SpaceInsightReportOut(BaseModel):
 
 
 class CountItem(BaseModel):
+    """一个标签及其计数。"""
+
     label: str
     count: int
 
@@ -55,12 +59,16 @@ class SeatUsageOut(BaseModel):
 
 
 class RoomUsageItem(BaseModel):
+    """一间研讨室的使用量。"""
+
     room: str
     bookings: int
     avg_members: float
 
 
 class RoomUsageOut(BaseModel):
+    """研讨室使用分布。"""
+
     total: int = 0
     rooms: list[RoomUsageItem] = Field(default_factory=list)
     by_slot: list[CountItem] = Field(default_factory=list)
@@ -68,12 +76,7 @@ class RoomUsageOut(BaseModel):
 
 
 class DepartmentCoverageOut(BaseModel):
-    """院系明细的覆盖率。
-
-    明细列表是 Top-N，不是全部。不返回覆盖率，使用者（包括 AI 解读）会把
-    「列出之和 < 总数」误判为数据缺失 —— 这个误判真实发生过一次，
-    实际原因是 `limit` 截断，数据本身一条不缺。
-    """
+    """院系明细的覆盖率，明细是 Top-N 截断而非全量。"""
 
     distinct_departments: int = 0
     listed_departments: int = 0

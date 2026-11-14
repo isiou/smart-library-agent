@@ -1,18 +1,4 @@
-"""图书馆开放数据：馆藏目录与借阅需求导入。
-
-`catalog/books.csv`（453,233 册）导入 `Book` 表，`borrowings/borrowings.xlsx`
-（36,908 条）转成需求侧洞察。两者路径都取自 `app.lib_data`（不要在这里拼文件名）。
-
-借阅数据没有日期列，且读者标识是匿名化占位值（见 AGENTS.md 的开放数据一节）。
-写成 `BorrowingRecord` 会同时伪造两件事：借阅时间与借阅人。所以这里只提取聚合需求信号：
-
-  - 分类级需求（按索书号首字母）对馆藏供给，落库为 `CollectionInsight(kind="category_gap")`；
-  - 高频借阅题名，落库为 `CollectionInsight(kind="borrowed_hot")`。
-
-行级 join 不成立、分类级成立：实测借阅索书号与馆藏索书号的交集只有 192 / 23,068（0.8%），
-两份数据来自不同时期的快照。因此能成立的结论是「某个中图法大类需求高于馆藏占比」，
-不能声称「某本书需求高」。两个数据集共用中图法分类体系，所以分布级比较是有效的。
-"""
+"""图书馆开放数据：馆藏目录与借阅需求导入。"""
 
 from __future__ import annotations
 
@@ -63,11 +49,7 @@ _CALLNO_CLASS_RE = re.compile(r"^\s*([A-Za-z])")
 
 
 def classify_callno(call_no: str) -> str | None:
-    """把索书号映射成中图法类目标签，如 `I247.5/628` -> `I 文学`。
-
-    索书号为空或不以字母开头时返回 `None`（部分记录用数字或其它编号体系）—— 这些记录
-    被排除在分类分析之外，而不是塞进一个误导性的「其他」。
-    """
+    """把索书号映射成中图法类目标签，无法识别时返回 None 而不是「其他」。"""
     match = _CALLNO_CLASS_RE.match(call_no or "")
     if not match:
         return None
@@ -78,6 +60,8 @@ def classify_callno(call_no: str) -> str | None:
 
 @dataclass
 class CatalogRow:
+    """馆藏目录 CSV 的一行。"""
+
     marc_no: str
     title: str
     author: str
@@ -89,7 +73,7 @@ class CatalogRow:
 
 
 def iter_catalog_rows(path, *, limit: int | None = None) -> Iterator[CatalogRow]:
-    """流式读取馆藏目录 CSV。文件 80 MB，只能增量读，绝不整体载入。"""
+    """流式读取馆藏目录 CSV，绝不整体载入。"""
     with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
         reader = csv.DictReader(fh)
         yielded = 0
@@ -120,6 +104,8 @@ def iter_catalog_rows(path, *, limit: int | None = None) -> Iterator[CatalogRow]
 
 @dataclass
 class BookImportStats:
+    """馆藏目录导入的计数与错误摘要。"""
+
     rows: int = 0
     created: int = 0
     updated: int = 0
@@ -127,6 +113,7 @@ class BookImportStats:
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        """转成可序列化字典。"""
         return {
             "rows": self.rows,
             "created": self.created,
@@ -144,13 +131,7 @@ async def import_catalog(
     batch_size: int = 1000,
     progress=None,
 ) -> BookImportStats:
-    """把馆藏目录 upsert 进 `books`，以 `marc_no` 为键。
-
-    每批一个 session，与学者库导入同理：有界事务既避开 SQLite 临时存储故障，也让
-    identity map 保持小。
-
-    没有 `marc_no` 的既有图书（播种的演示行）不受影响。
-    """
+    """把馆藏目录 upsert 进 `books`，以 `marc_no` 为键。"""
     stats = BookImportStats()
     buffer: list[CatalogRow] = []
     done = 0
@@ -209,6 +190,8 @@ async def import_catalog(
 
 @dataclass
 class DemandRow:
+    """借阅快照里的一条需求记录。"""
+
     call_no: str
     title: str
 
@@ -238,7 +221,10 @@ def build_demand_insights(
 ) -> list[dict]:
     """把类目级的供需计数转成洞察载荷。
 
-    做成纯函数，阈值与算术才可单测。
+    Args:
+        holdings_by_class: 按分类统计的馆藏量
+        demand_by_class: 按分类统计的借阅需求
+        hot_titles: 热门题名列表
     """
     insights: list[dict] = []
 

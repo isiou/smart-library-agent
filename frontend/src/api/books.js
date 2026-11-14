@@ -18,13 +18,13 @@ export async function listCategories() {
   return data
 }
 
-/** 全馆册数与已分类册数（分类求和会漏掉未分类的馆藏）。 */
+// 全馆册数与已分类册数（分类求和会漏掉未分类的馆藏）。
 export async function getBookStats() {
   const { data } = await client.get('/books/stats')
   return data
 }
 
-/** 单册详情：含架位（`location` / `shelf_address`）与索书号、记录号。 */
+// 单册详情：含架位（`location` / `shelf_address`）与索书号、记录号。
 export async function getBook(id) {
   const { data } = await client.get(`/books/${id}`)
   return data

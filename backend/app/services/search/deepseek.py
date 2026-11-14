@@ -1,10 +1,4 @@
-"""DeepSeek 官方 Search / Fetch API Provider。
-
-文档见 https://api-docs.deepseek.com/zh-cn/guides/search 。
-Search 按 query 返回结构化结果（snippet / summary / 可选 content），
-Fetch 抓取单个网页并以 Markdown 返回正文。两者共用 DeepSeek 凭据，
-按成功请求次数计费，账号级 QPS 各 5。
-"""
+"""DeepSeek 官方 Search / Fetch API Provider。"""
 
 from __future__ import annotations
 
@@ -94,10 +88,12 @@ class DeepSeekSearchProvider(SearchProvider):
 
     @classmethod
     def is_configured(cls) -> bool:
+        """DeepSeek 搜索 API Key 已配置时返回 True。"""
         return bool(DEEPSEEK_SEARCH_API_KEY)
 
     @classmethod
     def configuration_hint(cls) -> str:
+        """未配置时展示给管理员的提示。"""
         return (
             "在线搜索未配置：请设置 DEEPSEEK_API_KEY（或 DEEPSEEK_SEARCH_API_KEY），"
             "并设 SEARCH_PROVIDER=deepseek。文档 "
@@ -105,6 +101,12 @@ class DeepSeekSearchProvider(SearchProvider):
         )
 
     async def search(self, query: str, limit: int) -> list[SearchResult]:
+        """执行 DeepSeek 搜索，畸形响应降级为空结果。
+
+        Args:
+            query: 检索词。
+            limit: 最多返回的结果条数。
+        """
         payload = {
             "query": _normalize_query(query),
             "count": max(1, min(limit, MAX_COUNT)),
@@ -131,7 +133,14 @@ class FetchedPage:
 
 
 def validate_fetch_url(url: str) -> str:
-    """校验 Fetch 的 URL 形状；真正的网络安全策略由 DeepSeek 服务端执行。"""
+    """校验 Fetch 的 URL 形状；真正的网络安全策略由 DeepSeek 服务端执行。
+
+    Args:
+        url: 待校验的网页链接。
+
+    Raises:
+        ValueError: 链接为空、过长、协议非 http/https、缺主机名或含凭据。
+    """
     value = (url or "").strip()
     if not value:
         raise ValueError("请提供要抓取的网页链接")
@@ -153,16 +162,32 @@ def is_fetch_configured() -> bool:
 
 
 def fetch_configuration_hint() -> str:
-    """未配置时给管理员的可操作提示。"""
+    """未配置时给管理员的可操作提示；只进日志与管理端，不给模型。"""
     if not DEEPSEEK_FETCH_ENABLED:
         return "网页抓取已关闭（DEEPSEEK_FETCH_ENABLED=0）。"
     return "网页抓取未配置：请设置 DEEPSEEK_API_KEY（或 DEEPSEEK_SEARCH_API_KEY）。"
 
 
+def fetch_unavailable_message() -> str:
+    """未启用/未配置时返回给模型的固定文案，不携带配置项名。"""
+    if not DEEPSEEK_FETCH_ENABLED:
+        return "网页抓取服务已关闭，请改用馆内资料回答。"
+    return "网页抓取服务未配置，请改用馆内资料回答。"
+
+
 async def fetch_page(url: str) -> FetchedPage:
-    """调用 DeepSeek Fetch API 抓取单页，返回标题与 Markdown 正文。"""
+    """调用 DeepSeek Fetch API 抓取单页，返回标题与 Markdown 正文。
+
+    Args:
+        url: 待抓取的网页链接。
+
+    Raises:
+        SearchProviderError: 抓取未启用或未配置。
+        ValueError: 链接形状不合法。
+    """
     if not is_fetch_configured():
-        raise SearchProviderError(fetch_configuration_hint())
+        logger.warning("deepseek fetch unavailable: %s", fetch_configuration_hint())
+        raise SearchProviderError(fetch_unavailable_message())
     value = validate_fetch_url(url)
     body = await request_json(
         f"{DEEPSEEK_SEARCH_BASE_URL}/v1/tools/fetch",

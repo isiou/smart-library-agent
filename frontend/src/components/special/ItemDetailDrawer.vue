@@ -398,7 +398,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .drawer-head h3 {
   margin: 0;
   font-size: var(--text-body-md);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   /* flex 子项默认 `min-width: auto`，长标题会把关闭按钮挤出可视区。 */
   min-width: 0;
   overflow-wrap: anywhere;
@@ -435,7 +435,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .scholar-entry {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
   margin: 0 0 var(--space-4);
 }
@@ -480,7 +480,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   background: var(--color-warning-bg);
   color: var(--color-warning-text);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 .fields {
   display: grid;
@@ -542,7 +542,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   margin-bottom: var(--space-2);
 }
 .block h4 {
@@ -593,7 +593,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .triple-arrow {
   color: var(--dh-ink-soft);
@@ -617,7 +617,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   margin-top: 3px;
   color: var(--dh-ink-soft);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 .content {
   margin: 0;
@@ -636,7 +636,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   margin-bottom: 3px;
 }
 .content-toggle {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .source-link {
   display: flex;

@@ -1,6 +1,4 @@
-"""
-AI 解读层与阅读画像的离线测试，生成路径以桩函数替代
-"""
+"""AI 解读层与阅读画像的离线测试，生成路径以桩函数替代"""
 
 from __future__ import annotations
 
@@ -8,6 +6,7 @@ import pytest
 
 from app.services import analysis_service as svc
 from app.services import reader_profile_service as rps
+from app.utils.json_extract import try_extract_json_object
 
 
 # 指纹：缓存的正确性完全依赖它
@@ -132,13 +131,13 @@ class TestResultParsing:
         ],
     )
     def test_tolerates_common_wrappers(self, raw):
-        parsed = svc._parse_result(raw)
+        parsed = try_extract_json_object(raw)
         assert isinstance(parsed, dict)
         assert parsed.get("title") == "t"
 
     @pytest.mark.parametrize("raw", ["", "不是 JSON", "[]", "{坏掉的"])
     def test_rejects_non_objects(self, raw):
-        assert svc._parse_result(raw) is None
+        assert try_extract_json_object(raw) is None
 
 
 class TestGenerationFailure:

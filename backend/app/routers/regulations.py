@@ -32,6 +32,7 @@ _INDEX_WARNING = "语义索引暂未建立：内容已保存，请稍后在管�
 
 
 def _regulation_response(regulation: Regulation, *, index_warning: str | None = None) -> RegulationResponse:
+    """构造规章响应并附加索引提示。"""
     payload = RegulationResponse.model_validate(regulation)
     payload.index_warning = index_warning
     return payload
@@ -47,6 +48,7 @@ async def _search_regulations_response(
     session: AsyncSession,
     current_user,
 ) -> RegulationSearchResult:
+    """规章检索的共用实现。"""
     rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="regulations_read")
     offset, limit = page_window(page, size)
     query = select(Regulation)
@@ -88,7 +90,14 @@ async def browse_regulations(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """规章集合查询（REST 风格）；`/search` 是历史兼容别名。"""
+    """规章集合查询（REST 风格）；`/search` 是历史兼容别名。
+
+    Args:
+        q: 检索词
+        category: 分类名
+        page: 页码，从 1 开始
+        size: 每页条数
+    """
     return await _search_regulations_response(
         request=request,
         q=q,
@@ -110,7 +119,14 @@ async def search_regulations(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """规章检索的兼容别名；新调用方请使用 `GET /api/v1/regulations`。"""
+    """规章检索的兼容别名；新调用方请使用 `GET /api/v1/regulations`。
+
+    Args:
+        q: 检索词
+        category: 分类名
+        page: 页码，从 1 开始
+        size: 每页条数
+    """
     return await _search_regulations_response(
         request=request,
         q=q,
@@ -128,6 +144,7 @@ async def get_regulation(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
+    """获取规章详情。"""
     result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
     regulation = result.scalar_one_or_none()
     if not regulation:
@@ -157,8 +174,6 @@ async def create_regulation(
     # 嵌入是最长 120s 的网络调用；先收口 refresh 留下的读事务，不让 WAL 快照被钉住。
     await session.commit()
 
-    # 向量化到 ChromaDB 的 regulations collection。失败就保持 is_vectorized=False，
-    # 不谎报成功；内容本身已入库，按 201 返回并在 index_warning 说明。
     try:
         written = await asyncio.to_thread(
             RAGService.replace_entry_vectors,
@@ -211,17 +226,12 @@ async def update_regulation(
     await session.refresh(regulation)
     audit("regulation_update", actor_id=_admin.id, target=regulation.id, request=request)
 
-    # 只改生效日期等元数据时不要重建向量：嵌入是外部调用，失败会把一次纯元数据
-    # 更新变成 500，也会让离线环境无法编辑日期。正文、题名与分类才影响检索文本。
     if not (body.model_fields_set & {"title", "content", "category"}):
         return RegulationResponse.model_validate(regulation)
 
     # 嵌入是最长 120s 的网络调用；先收口 refresh 留下的读事务，不让 WAL 快照被钉住。
     await session.commit()
 
-    # 重建向量。先嵌入再删除是关键：回归绊线 —— 先删旧向量再嵌入并吞掉嵌入失败时，
-    # 更新失败仍返回 200 且 is_vectorized=true，而该规章一个向量都没有，
-    # 已从检索中静默消失。
     try:
         written = await asyncio.to_thread(
             RAGService.replace_entry_vectors,
@@ -234,8 +244,6 @@ async def update_regulation(
             chunked=False,
         )
     except Exception:
-        # 内容保存不因索引失败而撤回：与知识库 update 同一契约，返回 200 +
-        # is_vectorized=False + index_warning，由管理员稍后显式重建。
         logger.warning("Failed to re-vectorize regulation %s", regulation.id, exc_info=True)
         regulation.is_vectorized = False
         await session.commit()
@@ -261,13 +269,6 @@ async def delete_regulation(
     if not regulation:
         raise HTTPException(status_code=404, detail="规章不存在")
 
-    # 顺序：先把「未索引」标记落库（commit），再删 ChromaDB 向量，最后删 SQL 行。
-    #
-    # 向量删除在 DB 事务之外、不可回滚，所以标记必须先落地。顺序反过来（先删向量
-    # 再删行）时，若随后的 commit 失败或进程被杀，会留下「行还在、is_vectorized=True、
-    # 库里零向量」——管理页宣称已索引，而检索已静默缺失。标记先落地后，最坏情况只剩
-    # 孤儿向量（`/admin/indexes/status` 的 orphan_vectors 可见），或「行在且明确标
-    # False」（重删与重建都能收敛），两种都不会让库里的标记说谎。
     regulation.is_vectorized = False
     await session.commit()
 
@@ -326,10 +327,6 @@ async def reindex_regulation(
 
     reg.is_vectorized = written > 0
     await session.commit()
-    # 不在这里对 written == 0 报 422：`chunked=False` 时 `replace_entry_vectors` 的
-    # documents 恒为 1 个元素、written 恒为 1，唯一能返回 0 的路径是「内容为空」，
-    # 而上面已经用 400 挡掉了。保留一个不可达的错误分支只会让响应契约看起来有两种
-    # 失败口径，反而误导调用方。
     return {"status": "indexed", "regulation_id": regulation_id, "vectors": written}
 
 
@@ -344,8 +341,6 @@ async def reindex_regulations(
     # 先结束读事务；否则整个循环的嵌入都跨在同一个 WAL 快照上。
     await session.commit()
 
-    # 刻意不在开头清空 collection：那样做会在嵌入后端故障时毁掉整个索引，
-    # 却照样返回 200。replace_entry_vectors 是逐条先嵌入再替换该条目的向量。
     indexed = 0
     errors = 0
     for reg in regulations:

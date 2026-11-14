@@ -24,6 +24,7 @@ _LOCATION_CARD_NOTE = "\n\n（以上馆藏位置已由界面以卡片呈现，�
 
 
 def _online_holding_lines(title: str, marc_no: str, holdings: list, call_no: str = "") -> list[str]:
+    """把在线复本馆藏格式化为行列表。"""
     if not holdings:
         fallback = f"，按索书号 {call_no} 排架" if call_no else ""
         return [f"《{title}》（marc_no {marc_no}）暂无在线复本记录{fallback}"]
@@ -45,6 +46,7 @@ def _online_holding_lines(title: str, marc_no: str, holdings: list, call_no: str
 
 
 def _holding_entry(holding) -> dict:
+    """把单条复本转成卡片字段字典。"""
     return {
         "location": holding.location or None,
         "shelf": holding.shelf or None,
@@ -55,6 +57,7 @@ def _holding_entry(holding) -> dict:
 
 
 def _online_card_item(book, holdings: list, call_no: str = "") -> dict:
+    """构造在线书目的位置卡片条目。"""
     first = next((holding for holding in holdings if holding.location or holding.shelf), None)
     place = ""
     if first is not None:
@@ -77,6 +80,7 @@ def _online_card_item(book, holdings: list, call_no: str = "") -> dict:
 
 
 async def _online_location(marc_no: str, title: str, call_no: str) -> tuple[str, list[dict]]:
+    """按编号或书名查在线馆藏位置，返回文本与卡片条目。"""
     from app.services.catalog_service import CatalogError, CatalogService
 
     try:
@@ -110,8 +114,7 @@ async def _online_location(marc_no: str, title: str, call_no: str) -> tuple[str,
             asked = call_no or title or marc_no
             return f"未找到「{asked}」的在线馆藏位置", []
         if not call_no and title:
-            # 题名检索会返回相关结果；只保留题名确实匹配的前几条，避免把同主题
-            # 的其他书当成用户问的那一本。多个关键词按 AND 判断，与检索语义一致。
+            # 题名检索只保留题名确实匹配的前几条，多个关键词按 AND 判断。
             terms = [term.lower() for term in title.split() if term]
             candidates = [
                 item for item in candidates if terms and all(term in item.title.lower() for term in terms)
@@ -142,6 +145,10 @@ async def get_book_location(marc_no: str = "", call_no: str = "", title: str = "
     参数与可选：`marc_no` 为书目记录号，优先使用；`call_no` 为索书号，次之；`title` 为书名，最后使用，多个关键词用空格分隔。三者至少提供一项。
     返回值：返回各复本的位置与借阅状态。没有独立架位时，返回“按索书号排架”。
     失败与边界：在线模式返回 OPAC 实时复本状态；不执行预约、委托或借阅操作，不承诺本地可借数量。
+    Args:
+        marc_no: MARC 记录号
+        call_no: 索书号
+        title: 标题
     """
     marc_no = clean_text(marc_no)
     title = clean_text(title)
@@ -198,6 +205,3 @@ async def get_book_location(marc_no: str = "", call_no: str = "", title: str = "
     if publish_books_card("location", items):
         text += _LOCATION_CARD_NOTE
     return text
-
-
-book_location_tool = get_book_location

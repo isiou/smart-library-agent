@@ -1,25 +1,27 @@
-"""
-初始化 / 启动脚本的共用工具
-"""
+"""初始化 / 启动脚本的共用工具。"""
 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shutil
 import sqlite3
 import subprocess
 import sys
 import time
+import types
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 
 # 路径
-
-# `backend/` 目录：本文件在 `backend/app/cli/` 下
 BACKEND = Path(__file__).resolve().parent.parent.parent
-# 仓库根目录
 ROOT = BACKEND.parent
 VENV_PYTHON = BACKEND / ".venv" / "Scripts" / "python.exe"
 VENV_PYTHON_POSIX = BACKEND / ".venv" / "bin" / "python"
@@ -27,33 +29,23 @@ DATA_DIR = BACKEND / "data"
 
 
 def venv_python() -> Path:
-    """当前平台下虚拟解释器的路径（还不一定存在）。"""
+    """返回当前平台下虚拟解释器的路径。"""
     return VENV_PYTHON if os.name == "nt" else VENV_PYTHON_POSIX
 
 
 def interpreter() -> Path:
-    """该用哪个解释器跑数据脚本。
-
-    优先虚拟环境；没有就退回当前解释器，并让调用方去提示用户 ——
-    `.venv/pyvenv.cfg` 是 `include-system-site-packages = false`，
-    用系统解释器会直接 `ModuleNotFoundError: No module named 'dotenv'`。
-    """
+    """返回可用的 Python 解释器路径，优先项目虚拟环境，不存在时回退当前解释器。"""
     path = venv_python()
     return path if path.exists() else Path(sys.executable)
 
 
-# 配置（惰性）
+# 配置模块
+_config: types.ModuleType | None = None
+_config_failed: bool = False
 
-_config = None
-_config_failed = False
 
-
-def config_module():
-    """尝试导入 `app.config`；不可用（裸解释器缺依赖）时返回 None。
-
-    结果会被缓存，包括失败 —— 脚本里有几十处调用，不该反复重试一个
-    注定失败的导入。
-    """
+def config_module() -> types.ModuleType | None:
+    """尝试导入并返回 `app.config` 模块，失败时记录状态返回 None，后续调用不再重试。"""
     global _config, _config_failed
     if _config is None and not _config_failed:
         try:
@@ -62,29 +54,26 @@ def config_module():
             from app import config as loaded
 
             _config = loaded
-        except Exception:
+        except Exception as exc:  # 配置导入失败需要兜底
+            warn(f"导入 app.config 失败，回退到环境变量：{exc}")
             _config_failed = True
     return _config
 
 
-# 输出
-
-
 def setup_console() -> None:
-    """尽量让控制台能打印中文。
-
-    失败也不报错：打印编码是锦上添花，不该成为脚本跑不起来的原因。
-    """
+    """将标准输出和标准错误重新配置为 UTF-8。"""
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, ValueError, OSError):
-            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
 
-_STEP = {"n": 0}
+# 打印步骤编号
+_STEP: dict[str, int] = {"n": 0}
 
 
+# 打印辅助
 def title(text: str) -> None:
-    """打印一节的大标题。"""
+    """打印带分隔线的标题。"""
     print()
     print("=" * 72)
     print(f"  {text}")
@@ -92,53 +81,60 @@ def title(text: str) -> None:
 
 
 def step(text: str) -> None:
-    """打印带自增编号的步骤行。"""
+    """打印带编号的步骤标题。"""
     _STEP["n"] += 1
     print(f"\n[{_STEP['n']}] {text}")
 
 
 def ok(text: str) -> None:
-    """`[OK]`：这一步成功。"""
+    """打印成功状态。"""
     print(f"    [OK] {text}")
 
 
 def info(text: str) -> None:
-    """缩进的补充说明。"""
+    """打印普通信息。"""
     print(f"         {text}")
 
 
 def warn(text: str) -> None:
-    """`[!!]`：可以继续，但需要用户知道。"""
+    """打印警告信息。"""
     print(f"    [!!] {text}")
 
 
 def fail(text: str) -> None:
-    """`[XX]`：失败。"""
+    """打印失败信息。"""
     print(f"    [XX] {text}")
 
 
 def skipped(text: str) -> None:
-    """`[--]`：已就绪，跳过。"""
+    """打印跳过信息。"""
     print(f"    [--] {text}")
 
 
-def table(headers: list[str], rows: list[list[str]], *, indent: str = "    ") -> None:
-    """打印一张等宽对齐的表格。
+def _cell_text(cell: object) -> str:
+    """把单元格内容转成单行文本。"""
+    return str(cell).replace("\n", " ")
 
-    宽度按内容算，中文按两个字符宽处理（否则中文列会参差不齐）。
-    各脚本原先各写六遍 `print(f"    {'x':<12}...")`，列宽互不相同。
+
+def table(headers: list[str], rows: list[list[str]], *, indent: str = "    ") -> None:
+    """打印一个简单的文本表格，单元格内的换行替换为空格。
+
+    Args:
+        headers: 表头单元格。
+        rows: 表格行，每行单元格数量应与表头一致。
+        indent: 每行前缀缩进。
     """
-    widths = [display_width(h) for h in headers]
+    widths = [display_width(_cell_text(h)) for h in headers]
     for row in rows:
         for i, cell in enumerate(row):
             if i < len(widths):
-                widths[i] = max(widths[i], display_width(str(cell)))
+                widths[i] = max(widths[i], display_width(_cell_text(cell)))
     for cells in (headers, None, *rows):
         if cells is None:
             print(indent + "  ".join("-" * w for w in widths))
             continue
         parts = [
-            str(cell) + " " * (widths[i] - display_width(str(cell)))
+            _cell_text(cell) + " " * (widths[i] - display_width(_cell_text(cell)))
             for i, cell in enumerate(cells)
             if i < len(widths)
         ]
@@ -146,9 +142,7 @@ def table(headers: list[str], rows: list[list[str]], *, indent: str = "    ") ->
 
 
 def display_width(text: str) -> int:
-    """按终端显示宽度计算（East Asian Wide/Fullwidth 记 2）。"""
-    import unicodedata
-
+    """按终端显示宽度计算字符串宽度。"""
     return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
 
 
@@ -162,21 +156,20 @@ class Result:
 
     @property
     def ok(self) -> bool:
-        """退出码为 0。"""
+        """是否成功退出。"""
         return self.code == 0
 
 
 def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """子进程的环境变量。
+    """构造子进程环境变量。
 
-    `PYTHONIOENCODING=utf-8` 是必须的：数据脚本大量打印中文，
-    默认按控制台代码页编码时会在子进程里抛 `UnicodeEncodeError`，
-    而父进程只看到退出码，错误信息还被解码成乱码。
+    Args:
+        extra: 需要覆盖或追加的环境变量。
     """
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
-    # 让脚本不需要 Ollama 也能跑完数据初始化；需要时由调用方覆盖
+    # 让脚本不需要 Ollama 也能跑完数据初始化
     env.setdefault("LLM_PROVIDER", "ollama")
     env.setdefault("SEARCH_PROVIDER", "none")
     # 数据脚本不该在启动时去抓官网并调 LLM 审核
@@ -192,10 +185,12 @@ def run_script(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> Result:
-    """运行一个子进程并实时转发它的输出。
+    """运行一个子进程并等待结束，标准输出与标准错误直接继承父进程。
 
-    实时转发很重要：`import_lib_data.py` 要跑几分钟，全部缓冲到结束才显示的话，
-    用户会以为脚本卡死了。
+    Args:
+        args: 命令及参数，路径会被转换为字符串。
+        cwd: 子进程工作目录，默认为后端目录。
+        env: 子进程环境变量，默认为 `child_env()`。
     """
     cmd = [str(a) for a in args]
     info("$ " + " ".join(_short(c) for c in cmd))
@@ -206,23 +201,21 @@ def run_script(
             cmd,
             cwd=str(cwd or BACKEND),
             env=env or child_env(),
-            stdout=None,
-            stderr=None,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
         )
         proc.wait()
-        return Result(code=proc.returncode or 0, seconds=time.time() - started)
+        code = proc.returncode if proc.returncode is not None else 0
+        return Result(code=code, seconds=time.time() - started)
     except FileNotFoundError as exc:
-        fail(f"找不到可执行文件：{exc}")
+        fail(f"找不到可执行文件: {exc}")
         return Result(code=127, seconds=time.time() - started)
 
 
 def _short(path: str) -> str:
-    """把命令行里的长路径缩短，便于阅读。"""
+    """把命令行里的长路径缩短为相对项目根目录的形式。"""
     for base in (str(BACKEND), str(ROOT)):
-        if path.startswith(base):
+        if path == base:
+            return "."
+        if path.startswith(base + os.sep):
             return "." + path[len(base) :]
     return path
 
@@ -233,23 +226,32 @@ def run_python(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> Result:
-    """用项目解释器跑一个 Python 脚本。"""
+    """用项目解释器运行一个 Python 脚本。
+
+    Args:
+        script: 脚本路径，相对路径基于后端目录解析。
+        *args: 传给脚本的命令行参数。
+        cwd: 子进程工作目录。
+        env: 子进程环境变量。
+    """
     script_path = Path(script)
     if not script_path.is_absolute():
         script_path = BACKEND / script_path
     return run_script([interpreter(), script_path, *args], cwd=cwd, env=env)
 
 
-# 环境探测
-
-
+# 工具函数
 def which(name: str) -> str | None:
-    """在 PATH 上找一个可执行文件。"""
+    """在 PATH 上查找可执行文件。
+
+    Args:
+        name: 可执行文件名。
+    """
     return shutil.which(name)
 
 
 def node_version() -> tuple[int, ...] | None:
-    """本机 node 的三段版本号；没装或取不到返回 None。"""
+    """返回本机 Node.js 的三段版本号，找不到时返回 None。"""
     node = which("node")
     if not node:
         return None
@@ -267,16 +269,18 @@ def node_version() -> tuple[int, ...] | None:
 
 
 def python_version() -> tuple[int, ...]:
-    """当前解释器的三段版本号。"""
+    """返回当前 Python 解释器的三段版本号。"""
     v = sys.version_info
     return (v.major, v.minor, v.micro)
 
 
 def http_ok(url: str, timeout: float = 2.0) -> bool:
-    """有响应就算活着：状态码在 200 到 499 之间即可（401/404 也说明进程在）。"""
-    import urllib.error
-    import urllib.request
+    """检查 URL 是否有 HTTP 响应，2xx 与 4xx 都算有响应，5xx、连接失败或超时不算。
 
+    Args:
+        url: 要检查的 URL。
+        timeout: 超时秒数。
+    """
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             return 200 <= resp.status < 500
@@ -287,10 +291,12 @@ def http_ok(url: str, timeout: float = 2.0) -> bool:
 
 
 def health_ready(url: str, timeout: float = 1.5) -> bool:
-    """就绪探针：只接受 200。`http_ok` 接受 4xx，不能用来判断“这个端口上跑的是本项目”。"""
-    import urllib.error
-    import urllib.request
+    """检查 URL 是否返回 HTTP 200。
 
+    Args:
+        url: 要检查的 URL。
+        timeout: 超时秒数。
+    """
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             return resp.status == 200
@@ -299,16 +305,22 @@ def health_ready(url: str, timeout: float = 1.5) -> bool:
 
 
 def any_http_ok(urls: list[str], timeout: float = 1.5) -> bool:
-    """任一地址有响应就算活着。
+    """任一 URL 有响应即返回 True。
 
-    不能只试 127.0.0.1：Vite 绑 `localhost` 时在本机会解析到 IPv6 的 `::1`，
-    只试 IPv4 会一直等不到——前端明明跑着，脚本却报「没就绪」。
+    Args:
+        urls: 候选 URL 列表。
+        timeout: 每个 URL 的超时秒数。
     """
     return any(http_ok(url, timeout=timeout) for url in urls)
 
 
 def local_urls(port: int, path: str = "/") -> list[str]:
-    """本机访问某个端口的三个候选地址，解析顺序因机器而异，所以逐个试。"""
+    """返回本机访问某个端口的三个候选地址。
+
+    Args:
+        port: 端口号。
+        path: URL 路径。
+    """
     return [
         f"http://127.0.0.1:{port}{path}",
         f"http://[::1]:{port}{path}",
@@ -317,7 +329,7 @@ def local_urls(port: int, path: str = "/") -> list[str]:
 
 
 def ollama_base() -> str:
-    """Ollama 基址；`app.config` 不可用时退回环境变量。"""
+    """返回 Ollama 服务基址。"""
     cfg = config_module()
     if cfg is not None:
         return str(cfg.OLLAMA_BASE_URL).rstrip("/")
@@ -325,29 +337,34 @@ def ollama_base() -> str:
 
 
 def ollama_running() -> bool:
-    """Ollama 服务是否在跑。"""
+    """检查 Ollama 是否在运行。"""
     return http_ok(f"{ollama_base()}/api/tags")
 
 
 def ollama_models() -> list[str]:
-    """Ollama 里已有的模型名。探测失败返回空列表（不是报错）。"""
-    import json
-    import urllib.error
-    import urllib.request
-
+    """返回 Ollama 已安装的模型名称列表。"""
     try:
         with urllib.request.urlopen(f"{ollama_base()}/api/tags", timeout=5) as resp:
             payload = json.loads(resp.read())
-    except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError):
+    except (
+        urllib.error.URLError,
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+        AttributeError,
+    ):
         return []
     return [m.get("name", "") for m in payload.get("models", []) if m.get("name")]
 
 
-# 提问
-
-
+# 交互确认
 def confirm(question: str, *, default: bool = False) -> bool:
-    """交互确认。非交互环境（CI / 管道）下直接返回 default。"""
+    """交互式确认一个问题，非交互环境按默认值处理，Ctrl+C 或输入流结束视为否。
+
+    Args:
+        question: 向用户展示的确认问题。
+        default: 非交互环境或用户直接回车时返回的默认值。
+    """
     if not sys.stdin or not sys.stdin.isatty():
         info(f"{question} -> 非交互环境，按默认处理（{'是' if default else '否'}）")
         return default
@@ -363,7 +380,11 @@ def confirm(question: str, *, default: bool = False) -> bool:
 
 
 def human_seconds(seconds: float) -> str:
-    """把秒数写成 `12.3s` 或 `4m05s`。"""
+    """把秒数写成 `12.3s` 或 `4m05s` 形式。
+
+    Args:
+        seconds: 秒数。
+    """
     if seconds < 60:
         return f"{seconds:.1f}s"
     minutes, rest = divmod(int(seconds), 60)
@@ -371,18 +392,8 @@ def human_seconds(seconds: float) -> str:
 
 
 # 数据库
-
-
 def sqlite_path() -> Path:
-    """当前生效的 SQLite 文件路径。
-
-    不要直接拼 `data/library.db`：引擎读的是 `DATABASE_URL`，它可以被环境变量覆盖
-    （测试、临时库、另一份数据集）。硬编码路径的自检会在被覆盖时去核对另一个文件，
-    然后照样报「全部达标」——这比没有自检更糟，因为它让人以为验证过了。
-
-    唯一事实源是 `app.config.sqlite_file_path()`；这里只做包装，并在
-    裸解释器下退回环境变量。
-    """
+    """返回当前生效的 SQLite 文件路径；不得硬编码 `data/library.db`，裸解释器下退回环境变量解析。"""
     cfg = config_module()
     if cfg is not None:
         return Path(cfg.sqlite_file_path())
@@ -396,11 +407,10 @@ def sqlite_path() -> Path:
 
 
 def connect_sqlite(path: Path | None = None) -> sqlite3.Connection:
-    """按项目约定打开一个原生 sqlite3 连接。
+    """按项目约定打开原生 sqlite3 连接；本环境禁用系统临时目录，`PRAGMA temp_store=MEMORY` 不能省。
 
-    `PRAGMA temp_store=MEMORY` 不能省：本环境禁用系统临时目录，
-    缺了它，大表 `GROUP BY` / 大批量插入事务会报 `unable to open database file` ——
-    错误信息指向数据库文件，真实原因却在临时存储。
+    Args:
+        path: 库文件路径，None 时用 `sqlite_path()`。
     """
     con = sqlite3.connect(path or sqlite_path())
     con.execute("PRAGMA temp_store=MEMORY")
@@ -408,18 +418,17 @@ def connect_sqlite(path: Path | None = None) -> sqlite3.Connection:
 
 
 # 服务管理
-#
-# 向量索引走 HTTP 端点而不是直接在进程里调服务函数，理由有两条：
-#   1) 那是用户点按钮时走的同一条路径（`POST /knowledge/reindex-all` 等），
-#      在进程里复刻一遍等于维护第二份实现，两边迟早不一致；
-#   2) 顺带证明了「后端带着这批新数据能起来」——这本来是最容易在演示现场
-#      才发现的问题（模型没装、端口被占、迁移没跑）。
-
-
 class Service:
     """一个被脚本托管的子进程，退出时保证收干净。"""
 
     def __init__(self, name: str, proc: subprocess.Popen, log: Path | None = None):
+        """初始化服务包装。
+
+        Args:
+            name: 服务名称。
+            proc: 子进程对象。
+            log: 日志文件路径。
+        """
         self.name = name
         self.proc = proc
         self.log = log
@@ -428,13 +437,14 @@ class Service:
         """先 terminate，超时再 kill。"""
         if self.proc.poll() is not None:
             return
-        self.proc.terminate()
+        with contextlib.suppress(ProcessLookupError):
+            self.proc.terminate()
         try:
             self.proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
-            # Windows 上 terminate() 对 uvicorn 的子进程不一定够 ——
-            # 实测 `Stop-Job` 杀不掉它，端口会继续被占着。
-            self.proc.kill()
+            # Windows 上 terminate() 不一定能杀掉 uvicorn 子进程，超时后必须 kill。
+            with contextlib.suppress(ProcessLookupError):
+                self.proc.kill()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.proc.wait(timeout=10)
 
@@ -446,9 +456,16 @@ def start_backend(
     log_name: str = "init_backend.log",
     env_extra: dict[str, str] | None = None,
 ) -> Service | None:
-    """启动后端并等它就绪。就绪返回 Service，失败返回 None（已打印原因）。
+    """启动后端并等待就绪。
 
-    `log_name` 让 `start.py` 与 `init_demo.py` 各自保留原有的日志文件名。
+    Args:
+        port: 后端端口，None 表示使用配置或环境变量。
+        wait: 等待就绪的最长秒数。
+        log_name: 后端日志文件名。
+        env_extra: 追加到子进程环境变量中的配置。
+
+    Returns:
+        启动成功时返回 `Service`；复用现有服务或启动失败时返回 None。
     """
     base = backend_base(port)
     if health_ready(f"{base}/api/v1/health/live"):
@@ -463,13 +480,19 @@ def start_backend(
     env = child_env(env_extra)
     if port is not None:
         env["PORT"] = str(port)
-    proc = subprocess.Popen(
-        [str(interpreter()), str(BACKEND / "run.py")],
-        cwd=str(BACKEND),
-        env=env,
-        stdout=handle,
-        stderr=subprocess.STDOUT,
-    )
+    proc: subprocess.Popen | None = None
+    try:
+        proc = subprocess.Popen(
+            [str(interpreter()), str(BACKEND / "run.py")],
+            cwd=str(BACKEND),
+            env=env,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+        )
+    finally:
+        handle.close()
+    assert proc is not None
+
     service = Service("backend", proc, log_path)
 
     deadline = time.time() + wait
@@ -506,10 +529,13 @@ def wait_ready(
     label: str,
     timeout: float = 120.0,
 ) -> bool:
-    """等一个子进程服务就绪。
+    """等待子进程服务就绪，每轮先检查进程是否已退出，避免进程死亡后仍空等超时。
 
-    每一轮都先看进程是否已经退出：进程死了再等满超时只是在浪费演示现场的时间。
-    有 deadline，不会无限等。
+    Args:
+        service: 被等待的服务。
+        urls: 用于探测就绪的候选 URL。
+        label: 日志中显示的服务名称。
+        timeout: 最长等待秒数。
     """
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -527,22 +553,51 @@ def wait_ready(
     return False
 
 
+def _env_port() -> int | None:
+    """从 `PORT` 环境变量读取端口，非法值返回 None。"""
+    raw = os.getenv("PORT", "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
 def backend_base(port: int | None = None) -> str:
-    """后端地址。优先显式端口，其次项目配置，再次环境变量，最后默认值。"""
+    """返回后端地址，端口按显式参数、`PORT`、项目配置、默认 8000 取值，主机按配置、`HOST`、默认 127.0.0.1 取值。
+
+    Args:
+        port: 显式指定的端口。
+
+    Returns:
+        形如 `http://127.0.0.1:8000` 的地址。
+    """
     cfg = config_module()
     if port is None:
-        env_port = int(os.getenv("PORT", "0")) or None
-        port = env_port or (int(cfg.PORT) if cfg is not None else 8000)
+        port = _env_port() or (int(cfg.PORT) if cfg is not None else 8000)
     host = str(cfg.HOST) if cfg is not None else os.getenv("HOST", "127.0.0.1")
     return f"http://{host}:{port}"
 
 
-def admin_token(base: str | None = None, *, username: str = "admin", password: str = "123456") -> str | None:
-    """以管理员身份登录，返回 Bearer token。失败返回 None。"""
-    import json
-    import urllib.error
-    import urllib.parse
-    import urllib.request
+def admin_token(
+    base: str | None = None,
+    *,
+    username: str | None = None,
+    password: str | None = None,
+) -> str | None:
+    """以管理员身份登录并返回 Bearer token，默认凭据仅用于本地演示，可用环境变量覆盖。
+
+    Args:
+        base: 后端基址，默认为 `backend_base()`。
+        username: 管理员用户名。
+        password: 管理员密码。
+
+    Returns:
+        访问 token；登录失败返回 None。
+    """
+    username = username or os.getenv("ADMIN_USERNAME", "admin")
+    password = password or os.getenv("ADMIN_PASSWORD", "123456")
 
     base = base or backend_base()
     payload = urllib.parse.urlencode({"username": username, "password": password}).encode()
@@ -550,17 +605,29 @@ def admin_token(base: str | None = None, *, username: str = "admin", password: s
         req = urllib.request.Request(f"{base}/api/v1/auth/login", data=payload)
         with urllib.request.urlopen(req, timeout=20) as resp:
             return json.loads(resp.read()).get("access_token")
-    except (urllib.error.URLError, OSError, ValueError, KeyError) as exc:
+    except (urllib.error.URLError, OSError, ValueError, KeyError, AttributeError) as exc:
         fail(f"管理员登录失败：{exc}")
         return None
 
 
-def post_api(path: str, token: str, *, base: str | None = None, timeout: float = 1800.0) -> dict | None:
-    """带管理员 token 调一个 POST 端点。失败返回 None（已打印原因）。"""
-    import json
-    import urllib.error
-    import urllib.request
+def post_api(
+    path: str,
+    token: str,
+    *,
+    base: str | None = None,
+    timeout: float = 1800.0,
+) -> Any:
+    """带管理员 token 调用一个 POST 端点。
 
+    Args:
+        path: API 路径。
+        token: 鉴权用的 Bearer token（令牌）。
+        base: 后端基址，默认为 `backend_base()`。
+        timeout: 请求超时秒数。
+
+    Returns:
+        解析后的 JSON 响应；失败返回 None。
+    """
     base = base or backend_base()
     try:
         req = urllib.request.Request(
@@ -588,12 +655,18 @@ def get_api(
     *,
     base: str | None = None,
     timeout: float = 60.0,
-):
-    """GET 一个端点。失败返回 None。"""
-    import json
-    import urllib.error
-    import urllib.request
+) -> Any:
+    """GET 一个 API 端点。
 
+    Args:
+        path: API 路径。
+        token: 可选的 Bearer token。
+        base: 后端基址，默认为 `backend_base()`。
+        timeout: 请求超时秒数。
+
+    Returns:
+        解析后的 JSON 响应；失败返回 None。
+    """
     base = base or backend_base()
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:

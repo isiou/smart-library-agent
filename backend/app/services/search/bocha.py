@@ -1,9 +1,4 @@
-"""博查 Web Search Provider（默认）。
-
-文档见 https://open.bochaai.com/ 。国内可直连、无需代理，
-响应已按 LLM 消费的形态组织（`webPages.value[]`，含
-name / url / snippet / summary / datePublished）。
-"""
+"""博查 Web Search Provider（默认）。"""
 
 from __future__ import annotations
 
@@ -34,17 +29,27 @@ def _map_item(item: dict[str, Any]) -> SearchResult:
 
 
 class BochaSearchProvider(SearchProvider):
+    """基于博查 Web Search 的搜索 Provider。"""
+
     name = "bocha"
 
     @classmethod
     def is_configured(cls) -> bool:
+        """博查 API Key 已配置时返回 True。"""
         return bool(BOCHA_API_KEY)
 
     @classmethod
     def configuration_hint(cls) -> str:
+        """未配置时展示给管理员的提示。"""
         return "在线搜索未配置：请设置 BOCHA_API_KEY（博查搜索 API Key）。注册地址 https://open.bochaai.com/"
 
     async def search(self, query: str, limit: int) -> list[SearchResult]:
+        """执行博查网页搜索，畸形响应降级为空结果。
+
+        Args:
+            query: 检索词。
+            limit: 最多返回的结果条数。
+        """
         payload = {
             "query": query,
             "summary": True,
@@ -67,9 +72,7 @@ class BochaSearchProvider(SearchProvider):
             msg = body.get("msg") or body.get("message") or "unknown error"
             raise SearchProviderError(f"在线搜索返回错误 (code={code}): {msg}")
 
-        # 载荷被包在 {"code":…, "data": {…}} 里；两种形态都要兼容。
-        # `data` 可能是显式 null，所以 `or body` 兜底；再往下逐层判类型，
-        # 否则一个畸形但 HTTP 200 的响应会抛 AttributeError 逃出降级约定。
+        # 载荷可能包在 data 里且为 null，逐层判类型，畸形响应降级为空结果而不抛异常。
         data = body.get("data") or body
         pages = data.get("webPages") if isinstance(data, dict) else None
         entries = pages.get("value") if isinstance(pages, dict) else None

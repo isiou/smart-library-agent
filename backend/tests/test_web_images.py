@@ -86,6 +86,7 @@ def test_fetch_tool_publishes_images_and_returns_image_block(tmp_path, monkeypat
     monkeypatch.setattr(service, "_download", fake_download)
     monkeypatch.setattr(tool_mod, "vision_available", lambda: True)
     monkeypatch.setattr(tool_mod, "is_fetch_configured", lambda: True)
+    monkeypatch.setattr(tool_mod, "ONLINE_DATA_ENABLED", True)
 
     async def fake_fetch(url):
         return FetchedPage(
@@ -107,7 +108,10 @@ def test_fetch_tool_publishes_images_and_returns_image_block(tmp_path, monkeypat
     assert isinstance(out, list), repr(out)
     assert out[0]["type"] == "text"
     assert "页面图片" in out[0]["text"]
-    assert out[1]["type"] == "image"
-    assert base64.b64decode(out[1]["base64"]).startswith(b"\x89PNG")
+    # 视觉输入块走 OpenAI 风格的 image_url（见 AGENTS.md 对话附件约定）
+    assert out[1]["type"] == "image_url"
+    data_url = out[1]["image_url"]["url"]
+    assert data_url.startswith("data:image/png;base64,")
+    assert base64.b64decode(data_url.split(",", 1)[1]).startswith(b"\x89PNG")
     assert cards.items[0]["kind"] == "web_images"
     assert cards.items[0]["items"][0]["path"].startswith("/api/v1/chat/web-images/")

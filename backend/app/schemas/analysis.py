@@ -6,14 +6,14 @@ from pydantic import BaseModel, Field
 
 
 class AnalysisOut(BaseModel):
+    """AI 解读结果响应。"""
+
     scope: str
     subject_key: str = ""
     title: str = ""
     summary: str = ""
     findings: list[dict] = Field(default_factory=list)
     actions: list[dict] = Field(default_factory=list)
-    # 输出里出现、但在输入事实中找不到的数字。非空说明模型可能编了数，
-    # 前端要把这个当作面板上的显式提示，而不是藏起来。
     cited_numbers: list[str] = Field(default_factory=list)
     provider: str = ""
     cached: bool = False

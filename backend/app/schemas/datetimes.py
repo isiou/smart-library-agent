@@ -1,4 +1,4 @@
-"""接口层时间字段：统一输出 UTC+8 北京时间。"""
+"""Schema 时间字段：统一输出 UTC+8 北京时间。"""
 
 from datetime import datetime
 from typing import Annotated

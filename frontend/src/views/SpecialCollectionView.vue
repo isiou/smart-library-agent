@@ -227,7 +227,7 @@ function refreshItems() {
   return loadItems()
 }
 
-// ---- 实体别名管理（CT-06）----
+// 实体别名管理（CT-06）
 // 「别名 → 规范名」的人工映射：图谱聚焦与检索按它解析读者手写的简繁/别称。
 // graph_alignment 能按规则推导的差异（NFKC、简繁、敬称）不需要登记，这里只收人工别名。
 const aliasDialogOpen = ref(false)
@@ -635,8 +635,7 @@ onMounted(async () => {
         </button>
       </div>
 
-      <!-- 页内骨架统一走 AppSkeleton 的 dh 变体：此前这里的 shimmer 副本与
-           详情抽屉的 pulse 副本宽高、节奏各自漂移（UX-03）。 -->
+      <!-- 页内骨架统一走 AppSkeleton 的 dh 变体，避免各页副本的宽高与节奏漂移（UX-03）。 -->
       <AppSkeleton
         v-if="itemsLoading && !items.length"
         theme="dh"
@@ -1531,7 +1530,7 @@ select {
 
 .manage-status {
   display: inline-flex;
-  margin-left: 8px;
+  margin-left: var(--space-2);
   padding: 1px 8px;
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
@@ -1552,7 +1551,7 @@ select {
   max-width: 760px;
 }
 
-/* ---- 实体别名（CT-06）----
+/* 实体别名（CT-06）
    「别名 → 规范名」人工映射的最小管理卡；列表与登记收进 dh-modal 弹窗。 */
 .alias-entry {
   display: flex;
@@ -1843,7 +1842,7 @@ select {
 .orgs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
   margin: 0;
 }
 
@@ -2045,9 +2044,9 @@ select {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   margin: 2px 0 14px;
-  padding-bottom: 8px;
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--dh-line);
   font-size: var(--text-sm);
   color: var(--dh-ink-soft);
@@ -2072,7 +2071,7 @@ select {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 126px;
   padding: 12px 14px;
   color: var(--dh-text-warm);
@@ -2104,7 +2103,7 @@ select {
   flex: 1;
   flex-direction: column;
   gap: 5px;
-  padding: 16px;
+  padding: var(--space-4);
 }
 
 .exhibition-theme {
@@ -2152,7 +2151,7 @@ select {
 .exhibition-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
   margin-top: 5px;
 }
 
@@ -2168,7 +2167,7 @@ select {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: var(--space-3);
   border-top: 1px solid var(--dh-line);
 }
 
@@ -2195,7 +2194,7 @@ select {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .focus-kind {
@@ -2248,13 +2247,13 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 
 .semantic-head h4 {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
   margin: 0;
 }
 
@@ -2290,12 +2289,12 @@ select {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .hit-snippet {
   display: -webkit-box;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   overflow: hidden;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
@@ -2306,7 +2305,7 @@ select {
 
 .hit-more {
   display: inline-block;
-  margin-top: 4px;
+  margin-top: var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--text-2xs);
   transition: color var(--transition-fast);
@@ -2328,11 +2327,10 @@ select {
   }
 }
 
-/* ============================================================
-   数字人文展厅皮肤
+/* 数字人文展厅皮肤
    页面骨架与交互不变，只把「资源列表 + 工具页」重述为
    「展厅 / 检索 / 图谱 / 策展」四段式的数字人文平台。
-   ============================================================ */
+ */
 
 .special-view {
   /* dh 色板正典在 style.css（亮暗两套）；本页与学人/展览页共用同一族。 */
@@ -2343,12 +2341,11 @@ select {
   background: radial-gradient(circle at 10% 0%, var(--dh-gold-veil), transparent 34%), var(--dh-paper);
   border-radius: var(--radius-sm);
 
-  /* 旧版块引用的全局 `--color-*` 在本作用域重映射到暖纸色板：唯一来源是
-     style.css 的 `.dh-scope` 共享规则（与 `.dh-modal` 共用一份，此前两份
-     手工副本已漂移过一次）。 */
+  /* 全局 `--color-*` 在本作用域重映射到暖纸色板：唯一来源是
+     style.css 的 `.dh-scope` 共享规则，与 `.dh-modal` 共用一份，避免重复副本漂移。 */
 }
 
-/* ---- 展厅门厅 ---- */
+/* 展厅门厅 */
 .page-head {
   position: relative;
   display: flex;
@@ -2423,7 +2420,7 @@ select {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 20px;
+  margin-top: var(--space-5);
 }
 
 .hero-btn {
@@ -2444,18 +2441,6 @@ select {
 .hero-btn:hover {
   border-color: var(--dh-border-warm);
   color: var(--dh-text-warm-soft);
-}
-
-.hero-btn.primary {
-  border-color: var(--dh-accent);
-  background: var(--dh-accent);
-  color: var(--dh-text-on-dark);
-}
-
-.hero-btn.primary:hover {
-  background: var(--dh-accent-soft);
-  border-color: var(--dh-accent-soft);
-  color: var(--dh-text-on-dark);
 }
 
 .head-right {
@@ -2528,7 +2513,7 @@ select {
   color: var(--dh-accent-gold);
 }
 
-/* ---- 展厅导览 ---- */
+/* 展厅导览 */
 .dh-tabs {
   gap: 0;
   margin: 0 0 var(--space-4);
@@ -2583,7 +2568,7 @@ select {
   color: var(--dh-accent);
 }
 
-/* ---- 展柜与检索台 ---- */
+/* 展柜与检索台 */
 .dh-panel {
   padding: 24px 26px;
   background: var(--dh-surface);
@@ -2597,9 +2582,9 @@ select {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 20px;
+  gap: var(--space-5);
   padding-bottom: 14px;
-  margin-bottom: 20px;
+  margin-bottom: var(--space-5);
   border-bottom: 1px solid var(--dh-line);
 }
 
@@ -2638,7 +2623,7 @@ select {
 
 .dh-search {
   padding: 14px 16px;
-  margin-bottom: 20px;
+  margin-bottom: var(--space-5);
   background: var(--dh-surface-2);
   border: 1px solid var(--dh-line);
   border-radius: var(--dh-radius-sm);
@@ -2646,7 +2631,7 @@ select {
 
 .dh-search .filters,
 .dh-search .semantic {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .dh-search .semantic {
@@ -2710,7 +2695,7 @@ select {
   background: var(--dh-surface-2);
 }
 
-/* ---- 展签卡片 ---- */
+/* 展签卡片 */
 .item-grid {
   gap: 18px;
 }
@@ -2744,7 +2729,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
   margin-bottom: 10px;
 }
 
@@ -2818,7 +2803,7 @@ select {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   padding-top: 10px;
   border-top: 1px solid var(--dh-line);
 }
@@ -2866,7 +2851,7 @@ select {
   border-color: var(--dh-border-warm-dark);
 }
 
-/* ---- 语义检索结果 ---- */
+/* 语义检索结果 */
 .special-view .semantic-hits {
   background: var(--dh-surface-2);
   border-color: var(--dh-line);
@@ -2877,7 +2862,7 @@ select {
   border-bottom-color: var(--dh-line);
 }
 
-/* ---- 图谱与策展面板 ---- */
+/* 图谱与策展面板 */
 .special-view .entry,
 .special-view .graph-focus {
   background: var(--dh-surface-2);
@@ -2931,7 +2916,7 @@ select {
   border-radius: var(--dh-radius-sm);
 }
 
-/* ---- 统一圆角与控件尺度 ----
+/* 统一圆角与控件尺度
    展厅沿用暖纸与朱砂色，但面板、卡片与表单控件使用同一档圆角；
    混用 2/3/4px 会让相邻区块看起来不属于同一套界面。 */
 .page-head,
@@ -2952,7 +2937,7 @@ select {
   border-radius: var(--dh-radius);
 }
 
-/* ---- 展厅动效 ----
+/* 展厅动效
    原则：入场短、位移小、只做一次；悬停只抬 3px。展览的节奏感来自错峰，
    不是来自大幅运动。所有动画在 prefers-reduced-motion 下关闭。 */
 @keyframes dh-rise {
@@ -3087,7 +3072,7 @@ select {
   .dh-section-head {
     flex-direction: column;
     align-items: flex-start;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .dh-panel {

@@ -1,6 +1,4 @@
-"""
-进程内长任务注册表与 202 回执契约，覆盖单飞、状态迁移、重启收尾与结果落快照
-"""
+"""进程内长任务注册表与 202 回执契约：单飞、状态迁移、重启收尾与结果快照。"""
 
 from __future__ import annotations
 
@@ -16,15 +14,14 @@ from app.services import task_service
 
 @pytest.fixture(autouse=True)
 def _reset_task_registry():
-    """
-    注册表是进程内状态，用例之间必须清空，否则上一个用例会占着同一个 key
-    """
+    """用例前后清空进程内任务注册表。"""
     task_service.reset_tasks()
     yield
     task_service.reset_tasks()
 
 
 async def _wait_status(task_id: str, statuses: set[str], *, timeout: float = 5.0) -> dict:
+    """轮询等待任务进入目标状态之一。"""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while loop.time() < deadline:
@@ -36,9 +33,7 @@ async def _wait_status(task_id: str, statuses: set[str], *, timeout: float = 5.0
 
 
 async def _wait_gate(gate: threading.Event, *, timeout: float = 5.0) -> None:
-    """
-    等待主线程放行；用轮询而不是阻塞线程，取消时才不会卡住事件循环
-    """
+    """轮询等待主线程放行，避免阻塞事件循环。"""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while not gate.is_set() and loop.time() < deadline:
@@ -46,20 +41,22 @@ async def _wait_gate(gate: threading.Event, *, timeout: float = 5.0) -> None:
 
 
 def _simulate_process_restart() -> None:
-    """
-    模拟新进程：丢掉内存注册表，下次访问时从快照重新载入
-    """
+    """丢掉内存注册表，模拟新进程从快照重新载入。"""
     task_service._tasks.clear()
     task_service._active_by_key.clear()
     task_service._loaded = False
 
 
 class TestTaskLifecycle:
+    """任务状态迁移、单飞与进度更新。"""
+
     async def test_pending_running_done_and_progress(self):
+        """任务依次经过 pending、running、done 并记录进度与结果。"""
         gate = threading.Event()
         progressed = asyncio.Event()
 
         async def work(task_id: str) -> dict:
+            """更新进度后等待放行的任务桩。"""
             task_service.update_progress(task_id, 40)
             progressed.set()
             await _wait_gate(gate)
@@ -84,10 +81,12 @@ class TestTaskLifecycle:
         assert task["finished_at"]
 
     async def test_same_key_is_single_flight_and_released_on_finish(self):
+        """同一 key 重复触发抛 TaskBusyError，完成后释放。"""
         gate = threading.Event()
         started = asyncio.Event()
 
         async def work(task_id: str) -> None:
+            """报告已启动后等待放行的任务桩。"""
             started.set()
             await _wait_gate(gate)
             return None
@@ -113,11 +112,15 @@ class TestTaskLifecycle:
         assert task["status"] == task_service.DONE
 
     async def test_different_keys_run_in_parallel(self):
+        """不同 key 的任务可并行运行。"""
         gate = threading.Event()
         started = {"a": asyncio.Event(), "b": asyncio.Event()}
 
         def factory(name: str):
+            """生成按名称报告启动事件的任务协程。"""
+
             async def work(task_id: str) -> dict:
+                """报告启动后等待放行的任务桩。"""
                 started[name].set()
                 await _wait_gate(gate)
                 return {"key": name}
@@ -138,7 +141,10 @@ class TestTaskLifecycle:
         assert done["result"] == {"key": "b"}
 
     async def test_failure_is_recorded_and_releases_key(self):
+        """失败记录错误文案并释放 key。"""
+
         async def boom(task_id: str) -> None:
+            """更新进度后抛异常的任务桩。"""
             task_service.update_progress(task_id, 30)
             raise ValueError("模型输出无法解析")
 
@@ -154,6 +160,7 @@ class TestTaskLifecycle:
         assert (await _wait_status(again.id, task_service.TERMINAL_STATUSES))["status"] == task_service.DONE
 
     async def test_progress_is_ignored_after_terminal_state(self):
+        """终态之后的进度更新被忽略。"""
         record = task_service.start_task("快速任务", "test:quick", lambda task_id: asyncio.sleep(0))
         done = await _wait_status(record.id, task_service.TERMINAL_STATUSES)
         assert task_service.update_progress(record.id, 10) is None
@@ -161,11 +168,15 @@ class TestTaskLifecycle:
 
 
 class TestRestartRecovery:
+    """进程重启的陈旧任务收尾与快照重载。"""
+
     async def test_mark_interrupted_flips_stale_tasks_and_writes_snapshot(self):
+        """mark_interrupted 把运行中任务标为中断并写入快照。"""
         gate = threading.Event()
         started = asyncio.Event()
 
         async def work(task_id: str) -> dict:
+            """报告已启动后等待放行的任务桩。"""
             started.set()
             await _wait_gate(gate)
             return {"late": True}
@@ -195,6 +206,7 @@ class TestRestartRecovery:
         assert task_service.get_task(record.id)["result"] is None
 
     def test_snapshot_is_reloaded_from_disk(self):
+        """注册表从快照文件重载并收尾陈旧任务。"""
         task_service.reset_tasks()
         with open(task_service.snapshot_path(), "w", encoding="utf-8") as fp:
             json.dump(
@@ -225,10 +237,14 @@ class TestRestartRecovery:
 
 
 class TestResultSerialization:
+    """任务结果的 JSON 序列化与快照落盘。"""
+
     async def test_result_is_json_serializable_in_snapshot(self):
+        """非原生类型降级为字符串，结果可 JSON 序列化并落快照。"""
         from datetime import datetime
 
         async def work(task_id: str) -> dict:
+            """返回含 datetime 结果的任务桩。"""
             return {"at": datetime(2026, 1, 1, 12, 0), "rows": [{"id": 1}]}
 
         record = task_service.start_task("结果序列化", "test:json", work)
@@ -238,8 +254,7 @@ class TestResultSerialization:
         assert isinstance(task["result"]["at"], str)
         json.dumps(task, ensure_ascii=False)
 
-        # 终态快照经 to_thread 落盘：内存已到终态时，文件可能还差最后一次写入，
-        # 轮询到快照追上内存为止（写入在 `_run_task` 返回前发起，只会晚几十毫秒）。
+        # 快照异步落盘，轮询直到文件追上内存终态
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 5.0
         saved = None
@@ -254,14 +269,19 @@ class TestResultSerialization:
 
 
 class TestTaskEndpoints:
+    """任务查询端点的权限与 202 回执。"""
+
     def test_unknown_task_is_404(self, client, admin):
+        """查询未知任务返回 404。"""
         assert client.get("/api/v1/admin/tasks/not-a-task", headers=admin).status_code == 404
 
     def test_student_cannot_read_tasks(self, client, student, admin):
+        """学生读取任务端点返回 403。"""
         assert client.get("/api/v1/admin/tasks/not-a-task", headers=student).status_code == 403
         assert client.get("/api/v1/admin/tasks", headers=student).status_code == 403
 
     def test_list_can_filter_active_tasks(self, client, admin):
+        """任务列表可按 active 过滤活动任务。"""
         response = client.get("/api/v1/admin/tasks?active=1", headers=admin)
         assert response.status_code == 200, response.text
         assert isinstance(response.json(), list)
@@ -269,12 +289,14 @@ class TestTaskEndpoints:
     def test_long_endpoint_returns_202_without_waiting_and_blocks_duplicates(
         self, client, admin, monkeypatch, wait_for_task
     ):
+        """长任务端点立即返回 202，重复触发返回 409。"""
         from app.services import activity_service
 
         gate = threading.Event()
         started = threading.Event()
 
         async def slow_refine(session_factory, activity_ids, *, provider="", progress=None):
+            """受 gate 控制的批量整理桩。"""
             started.set()
             while not gate.is_set():
                 await asyncio.sleep(0.01)
@@ -307,11 +329,13 @@ class TestTaskEndpoints:
     def test_different_keys_are_accepted_concurrently(
         self, client, admin, graph_corpus, monkeypatch, wait_for_task
     ):
+        """不同特藏条目的抽取任务可并行受理。"""
         from app.services import special_collection_service as scs
 
         gate = threading.Event()
 
         async def slow_rebuild(session, item, *, provider=""):
+            """受 gate 控制的图谱重建桩。"""
             while not gate.is_set():
                 await asyncio.sleep(0.01)
             return 2
@@ -332,6 +356,7 @@ class TestTaskEndpoints:
             assert task["result"]["triples"] == 2
 
     def test_extract_of_missing_item_is_still_404(self, client, admin):
+        """抽取不存在的特藏条目返回 404。"""
         response = client.post("/api/v1/special-collections/99999999/extract", headers=admin)
         assert response.status_code == 404
 

@@ -165,7 +165,7 @@ onMounted(() => {
   .table-row {
     grid-template-columns: 2fr 1fr 80px;
     gap: var(--space-1);
-    padding: 8px var(--space-3);
+    padding: var(--space-2) var(--space-3);
   }
 
   /* 窄屏只保留书名 / 到期日期 / 状态三列。隐藏的单元格数必须与列数一致：

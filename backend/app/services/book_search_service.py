@@ -1,9 +1,4 @@
-"""馆藏检索：FTS5 trigram 与 2 字查询的两段扫描兜底。
-
-FTS5 trigram 对少于 3 个字符的查询不生效，而中文馆藏检索里 2 字词很常见。
-因此单关键词 >=3 字走 FTS5，<3 字与多关键词走 `NOT INDEXED` 两段查询；
-词之间 AND、每个词跨 5 字段 OR，两条路径都按 `title, id` 稳定排序。
-"""
+"""馆藏检索：FTS5 trigram 与 2 字查询的两段扫描兜底。"""
 
 from __future__ import annotations
 
@@ -25,8 +20,7 @@ logger = logging.getLogger(__name__)
 _FTS_STATE = "books_fts"
 _FTS_MIN_CHARS = 3
 _LIKE_ESCAPE = "char(92)"
-# 每个词都会生成 5 个 LIKE 条件；不设上限时 1000 个词会构造 5000 个绑定参数
-# 并让全表扫描做同样多次比较。检索页的语义是“少量关键词”，8 个足够覆盖。
+# 每词生成 5 个 LIKE 条件，限制词数避免绑定参数与比较次数爆炸。
 _MAX_QUERY_TERMS = 8
 
 
@@ -122,6 +116,7 @@ async def _search_fts(
     offset: int,
     limit: int,
 ) -> tuple[list[int], int]:
+    """FTS5 MATCH 路径，返回本页 id 与总数。"""
     params: dict = {"match": _fts_match(query)}
     conditions = ["books_fts MATCH :match"]
     if author:
@@ -151,13 +146,7 @@ async def _search_scan(
     offset: int,
     limit: int,
 ) -> tuple[list[int], int]:
-    """2 字查询、多关键词与 FTS 未就绪时的扫描查询。
-
-    `NOT INDEXED` 强制表扫描后临时排序，避免优化器走 title 索引逐行回表。
-    窗口函数在一次扫描里同时取总数与本页 id；两次独立扫描实测约 350ms，
-    合并后约 180ms。每个空格分隔的词可跨 5 个字段命中，词之间 AND；
-    排序固定为 `title, id`，同名书深分页不会重复或遗漏。
-    """
+    """短查询、多关键词与 FTS 未就绪时的扫描查询，单窗口同时取总数与本页 id。"""
     terms = _query_terms(query)
     params: dict = {}
     conditions = [_scan_term_condition(term, params, index) for index, term in enumerate(terms)]
@@ -186,6 +175,7 @@ async def _search_scan(
 
 
 async def load_books(session: AsyncSession, ids: list[int]) -> list[Book]:
+    """按 id 列表加载图书并保持入参顺序，预加载架位。"""
     if not ids:
         return []
     result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id.in_(ids)))
@@ -208,8 +198,7 @@ async def search_page(
         return [], 0
 
     terms = _query_terms(keyword)
-    # 多关键词走扫描路径：FTS5 trigram 对不足 3 字的词不建索引，混合长短词时
-    # 用 MATCH 会让短词静默丢失；扫描路径的 AND 语义与对话工具一致。
+    # 多关键词走扫描路径，避免 MATCH 让不足 3 字的短词静默丢失。
     use_fts = BOOK_SEARCH_FTS_ENABLED and len(terms) == 1 and len(terms[0]) >= _FTS_MIN_CHARS
     if use_fts and await fts_ready(session):
         try:

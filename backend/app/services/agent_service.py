@@ -1,8 +1,4 @@
-"""Agent 执行入口。
-
-构建并运行 LangGraph ReAct 智能体（`langchain.agents.create_agent`）：对话模型 +
-工具 + SQLite checkpointer + SQLAlchemy 长期记忆 store。
-"""
+"""Agent 执行入口：构建并运行 LangGraph ReAct 智能体。"""
 
 from __future__ import annotations
 
@@ -64,9 +60,7 @@ def _trim_history(messages: list[dict], limit: int = MAX_HISTORY_CHARS) -> list[
     return kept
 
 
-# 需要携带读者画像的提问。普通检索类问题（查书、FAQ、规章）不注入，以保持提示精简、
-# 工具参数抽取稳定。「推荐一下/推荐几本/推荐本」这类含「推荐」的问法已被首项子串
-# 命中，不要再加回列表。
+# 需要注入读者画像的提问；检索类问题不注入，保持提示精简与工具参数抽取稳定。
 _PERSONALIZATION_KEYWORDS = (
     "推荐",
     "想看",
@@ -94,12 +88,7 @@ def _is_personalization_query(content: str) -> bool:
 
 
 def _extract_text(chunk: Any) -> str:
-    """只从流式分片里取出回答文本，不含思考内容。
-
-    DeepSeek 的思考内容放在 `additional_kwargs["reasoning_content"]`，绝不能进入
-    用户可见的回答；`output_version` 不同时 `content` 也可能是内容块列表，所以只挑
-    文本块，类型标为思考的一律忽略。
-    """
+    """只从流式分片里取出回答文本，不含思考内容。"""
     content = getattr(chunk, "content", None)
     if isinstance(content, str):
         return content
@@ -117,14 +106,7 @@ def _extract_text(chunk: Any) -> str:
 
 
 def _extract_reasoning(chunk: Any) -> str:
-    """从流式分片里取出思考内容，与回答文本分开。
-
-    三种形态都要认：
-    - Chat Completions 的 `additional_kwargs["reasoning_content"]`；
-    - 统一内容块里的 `reasoning` / `thinking` 直接文本；
-    - Responses API 的 reasoning 块（文本在 `content` 的 `reasoning_text` 子块里）。
-    漏掉任一种都会表现为“深度思考开着但界面没有思考过程”。
-    """
+    """从流式分片里取出思考内容，与回答文本分开。"""
     kwargs = getattr(chunk, "additional_kwargs", None)
     if isinstance(kwargs, dict):
         reasoning = kwargs.get("reasoning_content")
@@ -161,9 +143,7 @@ def _extract_reasoning(chunk: Any) -> str:
     return "".join(parts)
 
 
-# 流式回答的短门控：模型有时会在工具调用轮先写一句过程性正文，再给出
-# `tool_call_chunks`。在第一个正文分片后等一小段时间再放行，可以避免这段文字
-# 进入用户可见的答案；迟到的工具调用另有 token_reset 兜底。
+# 流式回答的短门控：首个正文分片后稍候再放行，避免工具轮的过程性文字进入答案。
 _STREAM_GATE_SECONDS = 0.15
 
 
@@ -250,23 +230,15 @@ def _has_tool_calls(output: Any) -> bool:
 class AgentService:
     """进程级 Agent 运行器。懒初始化，并发安全。"""
 
-    # 每个人格一张编译好的图，共享模型、工具、checkpointer 与 store。
-    # 人格决定身份与语气，属于系统提示词，不必每轮重新向模型解释；编译三张小图
-    # 远比每个请求重建一张便宜。
-    # 缓存键是 `(人格, 是否深度思考)` —— 思考模式只能在编译期决定，见 `_get_agent`。
+    # 每个 (人格, 是否思考) 一张编译好的图，共享模型、工具、checkpointer 与 store。
     _agents: dict[tuple[str, bool], object] = {}
     _store: LibraryMemoryStore | None = None
-    # 锁在 import 时构造就够了：Python 3.10 起 asyncio 原语在首次使用时才绑定事件循环，
-    # 不要给它加懒初始化守卫。
+    # 锁在 import 时构造即可：asyncio 原语首次使用才绑定事件循环，不加懒初始化守卫。
     _init_lock = asyncio.Lock()
 
     @classmethod
     async def _get_agent(cls, persona_key: str | None = None, thinking: bool = False):
-        """返回（必要时编译）`persona_key` 与思考模式对应的智能体。
-
-        思考模式必须在编译期决定：`reasoning_effort` 是 ChatOpenAI 的构造参数，
-        运行期改不了。所以「深度思考」开关会命中另一张编译好的图，缓存键必须带上它。
-        """
+        """返回（必要时编译）人格与思考模式对应的智能体，思考模式只能在编译期决定。"""
         key = (persona_key or DEFAULT_PERSONA).strip().lower() or DEFAULT_PERSONA
         if key not in PERSONAS:
             key = DEFAULT_PERSONA
@@ -319,22 +291,20 @@ class AgentService:
     ) -> AsyncIterator[dict]:
         """执行智能体，流式产出 `{"type": ..., "data": {...}}` 事件。
 
-        事件类型有 `metadata`、`token`、`reasoning`、`tool_call`、`tool_result`、
-        `error`、`done`，以及路由内部使用的 `token_reset`（撤回工具轮前缀）与
-        `reasoning_done`（思考段结束的权威秒数）。
+        Args:
+            messages: 对话历史，最后一条是当前提问。
+            user: 当前登录用户，游客为 None。
+            session_id: LangGraph thread_id，须按主体命名空间化（guest:<sid> / user:<id>:<sid>）。
+            keep_context: 是否传入完整历史，否则只传最后一轮。
+            persona: 虚拟馆员人格 key，决定编译哪张图。
+            use_reader_profile: 推荐类提问是否注入读者画像。
+            deep_think: 本轮是否启用思考模式。
+            web_search: 本轮是否允许联网搜索。
+            attachments: 本轮附件，文档带 text，图片带 data 与 mime。
 
-        `session_id` 是 LangGraph 的 `thread_id`，由调用方（`routers/chat.py` 的
-        `_checkpoint_thread_id`）按主体命名空间化后传入：`guest:<sid>`（游客）或
-        `user:<user_id>:<sid>`（登录用户）。它不是前端提交的会话 UUID ——
-        直接拿裸会话 id 当 thread_id 会让游客用同一个 id 读到别人的对话状态。
-
-        `keep_context` 为 True 时传入完整历史，否则只传最后一轮。
-        `persona` 是虚拟馆员人格 key（Tier 1.4），决定编译哪张图。
-        `use_reader_profile` 控制推荐类提问是否注入已登录读者画像，与对话历史无关。
-        `deep_think` 让本轮启用 provider 的思考模式，因而命中另一张编译好的图。
-        `web_search` 让本轮允许联网搜索，注入一段授权提示。
-        `attachments` 是本轮随问题上传的附件：文档带 `text`，图片带 `data` 与
-        `mime`，图片以 base64 内容块随消息发送。
+        Yields:
+            事件字典，类型含 metadata、token、reasoning、tool_call、tool_result、
+            token_reset、reasoning_done、error 与 done。
         """
         if not messages:
             yield {"type": "done", "data": {}}
@@ -352,14 +322,10 @@ class AgentService:
 
         content = messages[-1]["content"]
 
-        # 前置到当前轮次的上下文层。
-        # 生命周期块每一轮都注入（读者画像只对推荐类提问注入）：大一新生的服务
-        # 重点与毕业班确实不同，普通提问同样适用。
+        # 前置到当前轮次的上下文层；生命周期块每轮注入，读者画像只对推荐类提问注入。
         context_parts: list[str] = []
 
-        # 附件放在最前面：它是用户这一轮真正想让你读的材料，
-        # 排在生命周期块与画像之前，避免长上下文把它挤到后面。
-        # 图片不抽文字，走 HumanMessage 的原生内容块，这里只说明它们随附。
+        # 附件放在最前面，避免长上下文把它挤到后面；图片走原生内容块，这里只说明随附。
         attachment_list = attachments or []
         images = [item for item in attachment_list if item.get("kind") == "image" and item.get("data")]
         for item in attachment_list:
@@ -369,8 +335,7 @@ class AgentService:
             names = "、".join(item.get("name") or "图片" for item in images)
             context_parts.append(f"{IMAGE_ATTACHMENT_HEADER.format(names=names)}\n{IMAGE_ATTACHMENT_NOTE}")
 
-        # 联网搜索是逐轮授权：默认提示词不允许模型主动联网，
-        # 打开开关时才注入这段授权，并明确要求标注来源。
+        # 联网搜索逐轮授权，打开开关时才注入授权提示。
         if web_search:
             context_parts.append(WEB_SEARCH_GRANT)
 
@@ -388,9 +353,7 @@ class AgentService:
             if user_context:
                 context_parts.append(user_context)
 
-        # `[用户当前问题]` 与 `_build_user_context` 产出的 `[读者画像 — 用于个性化推荐]`
-        # 都是字面标记，`app/prompts/chat_prompt.py` 会逐字匹配它们 —— 两处必须
-        # 同步修改，否则模型看不到画像、静默退回普通推荐。
+        # 问题与画像标记是字面标记，必须与提示词侧逐字一致，否则画像注入静默失效。
         if context_parts:
             content = "\n\n".join(context_parts) + f"\n\n{USER_QUESTION_MARKER}\n{content}"
 
@@ -398,8 +361,7 @@ class AgentService:
 
         yield {"type": "metadata", "data": {"status": "processing"}}
 
-        # 当前回答可见文本的长度。工具轮若在放行后才暴露工具调用，用 token_reset
-        # 让路由与前端把它撤回；最终答案只由没有工具调用的 run 贡献。
+        # 累计可见文本长度，供 token_reset 撤回工具轮前缀。
         emitted_total = 0
         run_states: dict[str, dict] = {}
         full_reasoning = ""
@@ -451,8 +413,7 @@ class AgentService:
             return started is not None and time.monotonic() - started >= _STREAM_GATE_SECONDS
 
         try:
-            # 0 表示不额外限制；默认值与 `LLM_TOTAL_TIMEOUT_SECONDS` 同一份配置，
-            # 避免长思考/多工具轮在 120 秒被硬编码截断。
+            # 0 表示不额外限制，超时与 LLM_TOTAL_TIMEOUT_SECONDS 同一份配置。
             async with asyncio.timeout(LLM_TOTAL_TIMEOUT_SECONDS or None):
                 async for event in agent.astream_events(
                     {"messages": lc_messages},
@@ -582,14 +543,11 @@ class AgentService:
                         run_states.pop(run_id, None)
 
         except Exception:
-            # 不把 provider 的原始异常发给客户端：对话端点无需认证即可访问，
-            # 上游主机名、模型 id、响应体与内部异常文本都会随之泄露。
-            # 真实原因只进日志；客户端拿到一句可重试的通用提示。
+            # 原始异常只进日志，避免向无需认证的客户端泄露上游主机名与内部细节。
             logger.exception("Agent stream failed for session %s", session_id)
             yield {"type": "error", "data": {"detail": "生成回答时出错，请稍后重试"}}
         else:
-            # `reasoning` 与 `reasoning_seconds` 随终止帧回去，供调用方落库；
-            # 前端不用它算时长（自己按帧计时更准），落库后刷新才显示得出耗时。
+            # 思考内容与服务端累计秒数随 done 帧返回，供调用方落库。
             if reasoning_seen:
                 reasoning_seconds = max(1, round(reasoning_total))
             yield {
@@ -602,11 +560,7 @@ class AgentService:
 
     @classmethod
     async def _build_user_context(cls, user) -> str:
-        """只为个性化提问构建精简的读者画像。
-
-        返回的段落以 `[读者画像 — 用于个性化推荐]` 开头，这是字面标记，
-        `app/prompts/chat_prompt.py` 按原样匹配它和 `[用户当前问题]` —— 两处必须同步改。
-        """
+        """只为个性化提问构建精简的读者画像。"""
         if user is None:
             return ""
 
@@ -631,13 +585,7 @@ class AgentService:
 
     @classmethod
     async def clear_session_state(cls, session_id: str) -> None:
-        """删除某会话持久化的对话状态。
-
-        不在这里 `await cls.initialize()`：清理只需要 checkpointer 的连接
-        （`CheckpointService.delete_thread` → `get_saver()` 会按需建），拉起整张
-        Agent 图只会让「删会话 / 回合收尾」这条路径背上一次重量级构建，而且
-        初始化失败时清理会被整段跳过（历史残留 → 下一轮重复追加）。
-        """
+        """删除某会话持久化的对话状态。"""
         try:
             await CheckpointService.delete_thread(session_id)
         except Exception:

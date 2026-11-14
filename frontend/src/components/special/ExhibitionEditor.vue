@@ -217,6 +217,20 @@ function removeSource(index) {
 
 let stopSearchSeq = 0
 
+// 行稳定标识：只用于 v-for 跟踪 DOM 复用，不进数据模型、不进保存 payload。
+// 删除或上移/下移行时按 index 复用 DOM 会让焦点与输入法组合状态跳到别的行。
+const rowUids = new WeakMap()
+let rowUidSeed = 0
+function rowUid(row) {
+  let uid = rowUids.get(row)
+  if (!uid) {
+    rowUidSeed += 1
+    uid = rowUidSeed
+    rowUids.set(row, uid)
+  }
+  return uid
+}
+
 function searchStops() {
   window.clearTimeout(searchTimer)
   const ticket = ++stopSearchSeq
@@ -354,7 +368,7 @@ async function save() {
           </button>
         </header>
         <p v-if="!form.sections.length" class="muted small">未设置章节时，展项会归入「参观动线」。</p>
-        <article v-for="(section, index) in form.sections" :key="index" class="row-card">
+        <article v-for="(section, index) in form.sections" :key="rowUid(section)" class="row-card">
           <div class="row-top">
             <span class="row-index">第 {{ index + 1 }} 章</span>
             <div class="row-actions">
@@ -469,7 +483,7 @@ async function save() {
         <p v-if="!form.sources.length" class="muted small">
           来源链接会展示在展览页，必须是真实可访问的地址。
         </p>
-        <article v-for="(source, index) in form.sources" :key="index" class="row-card">
+        <article v-for="(source, index) in form.sources" :key="rowUid(source)" class="row-card">
           <div class="grid source-grid">
             <label>名称<input v-model="source.label" maxlength="120" /></label>
             <label>
@@ -576,7 +590,7 @@ textarea {
 }
 
 .hint {
-  margin-left: 4px;
+  margin-left: var(--space-1);
   color: var(--color-text-muted);
 }
 

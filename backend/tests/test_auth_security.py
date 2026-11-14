@@ -1,6 +1,4 @@
-"""
-登录防护与 JWT 密钥校验的回归测试
-"""
+"""登录防护、可选认证与 JWT 密钥校验。"""
 
 from __future__ import annotations
 
@@ -11,7 +9,10 @@ from app.utils import rate_limit
 
 
 class TestLoginProtection:
+    """登录失败限流与账号存在性探针防护。"""
+
     def test_repeated_wrong_passwords_are_rate_limited(self, client):
+        """连续错误密码超限后返回 429 并带 Retry-After。"""
         statuses = []
         for _ in range(rate_limit.LOGIN_ACCOUNT_LIMIT[1] + 1):
             response = client.post(
@@ -25,9 +26,7 @@ class TestLoginProtection:
         assert "Retry-After" in response.headers
 
     def test_successful_logins_do_not_consume_failure_quota(self, client):
-        """
-        共享出口下的正常登录不能被“IP + 用户名”失败桶拦住
-        """
+        """成功登录不消耗失败配额桶。"""
         for _ in range(rate_limit.LOGIN_ACCOUNT_LIMIT[1] + 1):
             response = client.post(
                 "/api/v1/auth/login",
@@ -37,11 +36,13 @@ class TestLoginProtection:
             assert "access_token" in response.json()
 
     def test_unknown_user_still_runs_password_check(self, client, monkeypatch):
+        """不存在的用户也执行一次 dummy 哈希校验。"""
         from app.routers import auth
 
         calls = []
 
         def fake_verify(plain, hashed):
+            """记录校验参数的密码校验桩。"""
             calls.append((plain, hashed))
             return False
 
@@ -55,17 +56,23 @@ class TestLoginProtection:
 
 
 class TestOptionalAuth:
+    """可选认证区分无凭据与坏凭据。"""
+
     def test_missing_credentials_still_means_guest(self, client):
+        """缺失凭据按游客放行。"""
         response = client.get("/api/v1/regulations/search")
         assert response.status_code == 200
 
     @pytest.mark.parametrize("header", ["Basic abc", "Token abc", "Bearer not-a-jwt"])
     def test_present_but_invalid_credentials_are_rejected(self, client, header):
+        """存在但无效的凭据返回 401。"""
         response = client.get("/api/v1/regulations/search", headers={"Authorization": header})
         assert response.status_code == 401
 
 
 class TestLoginResponse:
+    """登录响应的用户资料字段。"""
+
     def test_login_response_includes_full_name(self, client):
         """CT-08：前端 displayName 优先 full_name，登录响应必须带回且与库中一致。"""
         import sqlite3
@@ -89,14 +96,19 @@ class TestLoginResponse:
 
 
 class TestSecretKeyValidation:
+    """SECRET_KEY 的泄漏与强度校验。"""
+
     @pytest.mark.parametrize("key", sorted(_COMPROMISED_SECRET_KEYS))
     def test_known_committed_keys_are_rejected(self, key):
+        """已知泄漏的密钥被拒绝。"""
         with pytest.raises(RuntimeError, match="committed"):
             _validate_secret_key(key)
 
     def test_short_key_is_rejected(self):
+        """过短密钥被拒绝。"""
         with pytest.raises(RuntimeError, match="too short"):
             _validate_secret_key("a" * 31)
 
     def test_strong_key_is_accepted(self):
+        """足够强度的密钥原样通过。"""
         assert _validate_secret_key("a" * 64) == "a" * 64

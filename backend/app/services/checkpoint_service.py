@@ -1,9 +1,4 @@
-"""LangGraph checkpointer 的生命周期。
-
-只用 SQLite：`AsyncSqliteSaver` 落在 `data/checkpoints.db`。`thread_id` 不是裸的会话
-id，而是按主体加过命名空间的 `guest:<sid>` / `user:<id>:<sid>`（构造在
-`routers/chat.py`）—— 少了这层，未登录调用方就能指到别人的会话状态里。
-"""
+"""LangGraph checkpointer 的生命周期。"""
 
 from __future__ import annotations
 
@@ -22,8 +17,7 @@ class CheckpointService:
 
     _saver = None
     _conn = None
-    # 锁在 import 时构造就够了：Python 3.10 起 asyncio 原语在首次使用时才绑定事件循环，
-    # 不要给它加懒初始化守卫。
+    # 锁在 import 时构造即可：asyncio 原语首次使用才绑定事件循环，不加懒初始化守卫。
     _init_lock = asyncio.Lock()
 
     @classmethod

@@ -1,18 +1,4 @@
-"""微信公众号同步 Provider 抽象。
-
-与 `app/services/search/` 同构：抽象基类 + 具体实现 + 工厂，由环境变量选择，
-未配置时降级而不是抛异常。
-
-拉取公众号文章有两条完全不同的路，收敛到同一个抽象后调用方（`activity_service`）
-不必关心走的是哪条：
-
-  - 微信公众号官方 API（`api.py`）：需要已认证服务号的 AppID/AppSecret，
-    且受微信侧的调用权限与配额限制。本项目默认没有这些凭据，所以它是可选的。
-  - 管理员批量粘贴链接（走 `DocumentService.scrape_wechat_url`）：零凭据、随时可用，
-    是默认路径。
-
-未配置凭据时 `configuration_hint()` 告诉管理员该配什么，而不是抛 500。
-"""
+"""微信公众号同步 Provider 抽象。"""
 
 from __future__ import annotations
 
@@ -51,7 +37,15 @@ class WechatProvider(ABC):
 
     @abstractmethod
     async def fetch_articles(self, account: str, limit: int) -> list[WechatArticle]:
-        """返回 `account` 最近至多 `limit` 篇文章，失败时抛 `WechatProviderError`。"""
+        """拉取公众号最近的文章。
+
+        Args:
+            account: 公众号标识。
+            limit: 最多返回的文章数。
+
+        Raises:
+            WechatProviderError: 拉取失败。
+        """
 
     @classmethod
     def configuration_hint(cls) -> str:

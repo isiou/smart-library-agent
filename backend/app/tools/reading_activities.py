@@ -1,8 +1,4 @@
-"""阅读活动档案工具：按专题检索官网阅读活动文章，并返回可用专题。
-
-这是文章档案，不是排期活动。`published_at` 只是文章发布日期，活动时间与报名
-必须回到原文核对；排期活动与报名仍由 `list_activities` 负责。
-"""
+"""阅读活动档案工具：按专题检索官网阅读活动文章，发布日期不是活动开始时间。"""
 
 from __future__ import annotations
 
@@ -17,7 +13,7 @@ from app.database.session import async_session
 from app.tools.arguments import clamp_int, clean_text
 from app.utils.context import get_sources_collector
 from app.utils.datetimes import now_local_naive
-from app.utils.sql import escape_like
+from app.utils.sql import like_pattern
 
 
 logger = logging.getLogger(__name__)
@@ -27,7 +23,12 @@ _DEFAULT_ROWS = 8
 
 
 def resolve_project(value: str, projects: list[tuple[str, str]]) -> tuple[str, str] | None:
-    """按专题 key、完整标题或包含关系解析专题；空输入返回 None。"""
+    """按专题 key、完整标题或包含关系解析专题，空输入返回 None。
+
+    Args:
+        value: 专题 key 或名称。
+        projects: 可用专题的 (key, label) 列表。
+    """
     text = (value or "").strip().lower()
     if not text:
         return None
@@ -42,14 +43,17 @@ def resolve_project(value: str, projects: list[tuple[str, str]]) -> tuple[str, s
 
 
 def _project_catalog(rows: list[tuple[str, str, int]]) -> str:
+    """把专题列表格式化为行文本。"""
     return "\n".join(f"- {label}（{count} 篇）" for _key, label, count in rows)
 
 
 def _date_label(item: ReadingArticle) -> str:
+    """格式化文章发布日期，缺失时给兜底文字。"""
     return item.published_at.strftime("%Y-%m-%d") if item.published_at else "日期未注明"
 
 
 async def _load_projects(session) -> list[tuple[str, str, int]]:
+    """按专题聚合文章数，按数量降序返回。"""
     rows = (
         await session.execute(
             select(ReadingArticle.project_key, ReadingArticle.project_label, func.count(ReadingArticle.id))
@@ -68,6 +72,10 @@ async def list_reading_activities(project: str = "", keyword: str = "", limit: i
     参数与可选：`project` 为可选专题名称或专题 key，留空时返回专题列表与最近文章；`keyword` 为可选标题或摘要关键词；`limit` 为返回条数，范围 1–20，默认 8。
     返回值：返回专题列表，或匹配文章的标题、专题、发布日期、摘要与原文链接。
     失败与边界：文章发布日期不是活动开始时间；活动时间、地点与报名以原文为准，不得编造成排期活动；同步未启用或查询失败时如实说明。
+    Args:
+        project: 项目标识
+        keyword: 关键词
+        limit: 返回条数上限
     """
     if not config.ONLINE_DATA_ENABLED:
         return "官网内容同步未启用，阅读活动档案暂不可用；活动中心的排期活动仍可查询。"
@@ -96,8 +104,8 @@ async def list_reading_activities(project: str = "", keyword: str = "", limit: i
             if words:
                 terms = [
                     or_(
-                        ReadingArticle.title.ilike(f"%{escape_like(word)}%", escape="\\"),
-                        ReadingArticle.summary.ilike(f"%{escape_like(word)}%", escape="\\"),
+                        ReadingArticle.title.ilike(like_pattern(word), escape="\\"),
+                        ReadingArticle.summary.ilike(like_pattern(word), escape="\\"),
                     )
                     for word in words
                 ]
@@ -161,6 +169,3 @@ async def list_reading_activities(project: str = "", keyword: str = "", limit: i
         # 工具返回文本会进入模型上下文，不能带 SQL、文件路径等内部细节。
         logger.exception("list_reading_activities tool failed")
         return "阅读活动查询失败，请稍后重试。"
-
-
-list_reading_activities_tool = list_reading_activities

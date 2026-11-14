@@ -484,7 +484,7 @@ async function handleDeleteConfirm() {
 
 .row-pin {
   flex-shrink: 0;
-  margin-right: 4px;
+  margin-right: var(--space-1);
   color: var(--color-primary-text);
 }
 
@@ -642,7 +642,7 @@ async function handleDeleteConfirm() {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px var(--space-2);
+  padding: var(--space-2) var(--space-2);
   font-size: var(--text-xs);
   color: var(--color-text-muted);
 }

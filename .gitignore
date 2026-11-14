@@ -44,11 +44,15 @@ lib-data/*
 .vscode/
 .idea/
 .claude/
+.workbuddy/
 .workbuddy-ai/
 torchinductor_*/
-# 审查/探针脚本产生的临时目录
-backend/chroma_probe_*/
-backend/hfprobe_*/
+# 审查/基准/迁移探针脚本产生的临时目录（随机后缀，单个可达数 GB）
+# 实测命名：connbench_* / ftsbench_* / migbench* / txbench* / mig2_* /
+# createall_probe_* / mig_probe_* / chroma_probe_* / hfprobe_*
+backend/*bench*/
+backend/*probe*/
+backend/mig2_*/
 backend/scripts/.tmp/
 
 backend/.ptmp/

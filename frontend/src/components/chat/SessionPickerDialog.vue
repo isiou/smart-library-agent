@@ -27,7 +27,6 @@ const confirmDeleteButton = ref(null)
 
 const groups = computed(() => groupSessions(props.sessions))
 const allIds = computed(() => groups.value.flatMap((group) => group.items.map((item) => item.id)))
-const selectedIds = computed(() => selected.value)
 const allSelected = computed(
   () => allIds.value.length > 0 && allIds.value.every((id) => selected.value.includes(id)),
 )

@@ -1,7 +1,6 @@
-"""
-客户端中途断开时这一轮仍必须收口
-"""
-# 回归绊线：断开发生在流式循环最后那个 `yield` 处，会跳过循环之后的全部收尾，半截回答不落库、标题任务没人收口，侧栏里这条会话永远叫“新对话”
+"""客户端中途断开时，这一轮的回答与标题仍必须收口。"""
+
+# 断开会跳过流式循环之后的全部代码，收口必须挂在 finally 上
 
 from __future__ import annotations
 
@@ -19,9 +18,7 @@ from app.services import chat_title_service
 
 
 class _Peer:
-    """
-    限流测试用的 Request 替身，只暴露 `client` 与 `headers`
-    """
+    """Request 替身，只暴露 `client` 与 `headers`。"""
 
     def __init__(self) -> None:
         self.client = types.SimpleNamespace(host="203.0.113.9")
@@ -29,6 +26,7 @@ class _Peer:
 
 
 async def _cleanup(session, session_id: str) -> None:
+    """清理测试会话及其消息。"""
     # 批量删除不经过 ORM 的 cascade，必须先删子行再删会话
     await session.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
     await session.execute(delete(ChatSession).where(ChatSession.id == session_id))
@@ -36,15 +34,18 @@ async def _cleanup(session, session_id: str) -> None:
 
 
 async def test_disconnect_still_persists_answer_and_title(monkeypatch):
+    """断开后半截回答落库且标题收口。"""
     session_id = uuid.uuid4().hex
 
     async def fake_run_stream(messages, **kwargs):
-        # 签名用 `**kwargs`：路由以后再加参数时，桩函数不会因 TypeError 被 `except Exception` 吞成失败帧，这条用例就会断言错误分支却仍然通过
+        """发出前半段 token 后挂起的流式桩。"""
+        # 签名用 **kwargs，路由新增参数时桩不会因 TypeError 被吞成失败帧
         yield {"type": "token", "data": {"text": "前半段回答"}}
         await asyncio.sleep(30)
         yield {"type": "token", "data": {"text": "不该出现的内容"}}
 
     async def fake_title(content: str) -> str:
+        """延迟返回固定标题的桩。"""
         await asyncio.sleep(0.01)
         return "借阅规则咨询"
 
@@ -98,22 +99,22 @@ async def test_disconnect_still_persists_answer_and_title(monkeypatch):
 
 
 async def test_anyio_cancellation_still_persists_answer_and_title(monkeypatch):
-    """
-    真实断开走 anyio 取消，收口必须在 shield 的保护内完成
-    """
-    # 回归绊线：只测 `aclose()` 得到的是虚假安全感，旧实现（`asyncio.shield` 再等待）在真实取消下会连收口任务一起被杀掉，回答与标题照样丢失
+    """anyio 取消路径下收口仍完成，回答与标题落库。"""
+    # 收口必须在 anyio.CancelScope(shield=True) 内，否则取消会杀掉收口任务
     import anyio
 
     session_id = uuid.uuid4().hex
     started = asyncio.Event()
 
     async def fake_run_stream(messages, **kwargs):
+        """报告已启动后挂起的流式桩。"""
         yield {"type": "reasoning", "data": {"text": "先想想这个问题"}}
         yield {"type": "token", "data": {"text": "取消前的回答"}}
         started.set()
         await asyncio.sleep(30)
 
     async def fake_title(content: str) -> str:
+        """返回固定标题的桩。"""
         return "取消场景标题"
 
     monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
@@ -132,6 +133,7 @@ async def test_anyio_cancellation_still_persists_answer_and_title(monkeypatch):
             )
 
             async def consume():
+                """消费响应流的协程。"""
                 async for _frame in response.body_iterator:
                     pass
 
@@ -173,15 +175,15 @@ async def test_anyio_cancellation_still_persists_answer_and_title(monkeypatch):
 
 
 async def test_empty_completion_does_not_persist_a_blank_message(monkeypatch):
-    """
-    模型零 token 结束时既不写空助手消息，也不放弃标题收口
-    """
+    """零 token 结束时不写空助手消息，标题照常收口。"""
     session_id = uuid.uuid4().hex
 
     async def fake_run_stream(messages, **kwargs):
+        """只发出 done 的流式桩。"""
         yield {"type": "done", "data": {"reasoning_seconds": None}}
 
     async def fake_title(content: str) -> str:
+        """返回固定标题的桩。"""
         return "空回答会话"
 
     monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))

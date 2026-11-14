@@ -38,6 +38,7 @@ const TOKEN_MAP = {
   fontFamily: '--font-sans',
 }
 
+/** Naive UI 的主题与令牌覆盖；跟随 `useThemeMode` 的明暗结果。 */
 export function useNaiveTheme() {
   const { resolved } = useThemeMode()
 

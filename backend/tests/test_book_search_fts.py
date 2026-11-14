@@ -1,6 +1,4 @@
-"""
-馆藏检索：FTS5、2 字兜底与历史预算
-"""
+"""馆藏检索：FTS5、2 字兜底与历史预算。"""
 
 from __future__ import annotations
 
@@ -15,6 +13,7 @@ from app.services.agent_service import _trim_history
 
 
 async def _pick_title(min_length: int) -> str | None:
+    """挑一个不小于指定长度的图书书名。"""
     async with async_session() as session:
         return (
             await session.execute(
@@ -27,6 +26,7 @@ async def _pick_title(min_length: int) -> str | None:
 
 
 async def _set_fts_ready(ready: bool) -> None:
+    """设置 FTS 索引的就绪状态。"""
     from sqlalchemy import text
 
     async with async_session() as session:
@@ -38,6 +38,7 @@ async def _set_fts_ready(ready: bool) -> None:
 
 
 async def test_fts_search_matches_title(client):
+    """FTS 路径按书名命中。"""
     title = await _pick_title(3)
     if not title:
         return
@@ -48,6 +49,7 @@ async def test_fts_search_matches_title(client):
 
 
 async def test_short_query_uses_scan_fallback(client):
+    """2 字查询走扫描兜底并返回结果。"""
     title = await _pick_title(2)
     if not title:
         return
@@ -58,6 +60,7 @@ async def test_short_query_uses_scan_fallback(client):
 
 
 async def test_trigger_indexes_new_book(client):
+    """新写入的图书由触发器自动索引并可检索。"""
     assert bss.rebuild_fts_index(force=True) is True
     unique = f"FTS触发测试{uuid.uuid4().hex[:8]}"
     async with async_session() as session:
@@ -69,6 +72,7 @@ async def test_trigger_indexes_new_book(client):
 
 
 async def test_fts_disabled_falls_back(client, monkeypatch):
+    """FTS 关闭时退回扫描且不报错。"""
     title = await _pick_title(3)
     if not title:
         return
@@ -79,6 +83,7 @@ async def test_fts_disabled_falls_back(client, monkeypatch):
 
 
 def test_history_budget_keeps_recent_messages():
+    """历史裁剪不超预算并保留最近消息。"""
     messages = [{"role": "user", "content": "x" * 1000} for _ in range(10)]
     trimmed = _trim_history(messages, limit=2500)
     assert sum(len(item["content"]) for item in trimmed) <= 2500
@@ -86,6 +91,7 @@ def test_history_budget_keeps_recent_messages():
 
 
 def test_history_budget_keeps_oversized_last_message():
+    """超长的最后一条消息单独保留。"""
     messages = [{"role": "user", "content": "x" * 1000}, {"role": "assistant", "content": "y" * 5000}]
     trimmed = _trim_history(messages, limit=2500)
     assert trimmed == [messages[-1]]

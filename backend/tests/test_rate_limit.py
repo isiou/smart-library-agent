@@ -1,6 +1,4 @@
-"""
-对话限流，防止公开的对话端点被匿名调用烧光额度
-"""
+"""对话限流，防止公开的对话端点被匿名调用烧光额度"""
 
 from __future__ import annotations
 
@@ -184,9 +182,7 @@ class TestChatEndpoint:
         """
         resp = client.post(
             "/api/v1/chat/messages",
-            # 字段名必须是 `content`（`schemas/chat.py::MessageRequest`）
-            # 回归绊线：写成 `message` 时请求必然 422，而 `assert != 429` 恒真，一条无论限流器是否接线都会通过的断言
-            # 下面 `!= 422` 守住这条，只断言没被限流而不确认请求真的通过校验等于什么都没测
+            # 字段名必须是 `content`，写成 `message` 会恒 422 使断言空转。
             json={
                 "session_id": "guest-ratelimit-test",
                 "content": "你好",

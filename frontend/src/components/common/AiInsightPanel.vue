@@ -237,7 +237,7 @@ onMounted(loadCached)
   margin: 0 0 var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
 }
 
 .ai-warn {
@@ -245,7 +245,7 @@ onMounted(loadCached)
   border-radius: var(--radius-sm);
   padding: 7px 10px;
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: var(--leading-body);
   margin: 6px 0;
 }
 
@@ -256,7 +256,7 @@ onMounted(loadCached)
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
 }
 
 .ai-meta {
@@ -268,7 +268,7 @@ onMounted(loadCached)
 .ai-scope {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
-  line-height: 1.6;
+  line-height: var(--leading-body);
   margin: 6px 0 0;
   padding-top: var(--space-2);
   border-top: 1px solid var(--color-border-light);

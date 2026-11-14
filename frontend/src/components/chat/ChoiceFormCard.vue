@@ -74,7 +74,9 @@ function submit() {
     return `${question.label}：${labels.join('、')}`
   })
   const prefix = (props.card.submit_prefix || '').trim()
-  const message = `${props.card.title}：${parts.join('；')}。${prefix ? ` ${prefix}` : ''}`.trim()
+  const subject = (props.card.submit_subject || props.card.title || '需求').trim()
+  const lead = subject.startsWith('我的') ? subject : `我的${subject}`
+  const message = `${lead}：${parts.join('；')}。${prefix}`.trim()
   emit('submit', message)
 }
 </script>

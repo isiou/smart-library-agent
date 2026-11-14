@@ -61,7 +61,7 @@ frontend/
     ├── App.vue                     # 根组件 → NConfigProvider（Naive 主题适配）→ AppLayout
     ├── config.js                   # API 基础路径 / 超时
     ├── style.css                   # 全局设计系统（CSS 变量 + 工具类）
-    ├── router/index.js             # 23 条路由记录 + 守卫 + document.title
+    ├── router/index.js             # 24 条路由记录 + 守卫 + document.title
     ├── stores/                     # 5 个 Pinia Store
     │   ├── auth.js                 # 认证（token/user/login/logout）
     │   ├── chat.js                 # 会话 / 消息 / SSE 流状态 / 游客会话
@@ -137,13 +137,13 @@ frontend/
 
 ## 路由 & 权限
 
-`src/router/index.js` 中共 **23 条路由记录**（20 个页面组件 + 4 条重定向）：
+`src/router/index.js` 中共 **24 条路由记录**（20 个页面组件 + 4 条重定向）：
 
 | 路径                       | 页面                  | 认证 | 管理员 | 说明                                                                                                    |
 | -------------------------- | --------------------- | ---- | ------ | ------------------------------------------------------------------------------------------------------- |
 | `/login`                   | —（重定向到 /chat）   | —    | —      | 只为直达链接保留                                                                                        |
 | `/`                        | —（重定向到 /chat）   | —    | —      | —                                                                                                       |
-| `/chat`                    | ChatView              | 可选 | —      | 核心对话页（游客可用）                                                                                  |
+| `/chat/:sessionId?`        | ChatView              | 可选 | —      | 核心对话页（游客可用）；可选参数为会话详情地址 |
 | `/books`                   | BookSearchView        | 可选 | —      | 检索首页；`?q=`/`?field=`/`?category=`/`?page=` 进结果层；`BOOK_DATA_SOURCE=online` 时走实时 OPAC       |
 | `/books/detail/:id`        | BookDetailView        | 可选 | —      | 对话书目卡片进入的详情；`?source=opac` 或 `db`、`from=chat` 控制数据源与返回兜底                        |
 | `/layout`                  | LibraryLayoutView     | 可选 | —      | 馆藏布局：四层直角化书架色块 + 索书号/馆藏地定位；`?call_no=`、`?shelf=` 与 `?shelf_number=` 可分享定位 |

@@ -1,6 +1,4 @@
-"""
-规章制度写路径的向量化契约与审计守卫
-"""
+"""规章制度写路径的向量化契约与审计守卫"""
 
 from __future__ import annotations
 
@@ -33,10 +31,7 @@ def _delete_regulation(client, admin: dict, regulation_id: int) -> None:
 
 
 class TestVectorizationContract:
-    """向量化失败契约与知识库同口径：内容写入成功 = 2xx + false + index_warning。
-
-    单条显式重建端点失败才是 503 固定文案；异常细节不进响应体。
-    """
+    """向量化失败契约与知识库同口径：内容写入成功 = 2xx + false + index_warning。"""
 
     def test_create_index_success_has_no_warning(self, client, admin, monkeypatch):
         monkeypatch.setattr(

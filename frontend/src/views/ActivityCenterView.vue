@@ -1172,7 +1172,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding: var(--space-12) var(--space-3);
   text-align: center;
 }
@@ -1338,7 +1338,7 @@ onMounted(() => {
 .meta span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .meta .when {
@@ -1459,7 +1459,7 @@ onMounted(() => {
 }
 
 .ai-notes {
-  margin: var(--space-2) 0 4px;
+  margin: var(--space-2) 0 var(--space-1);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
@@ -1515,7 +1515,7 @@ onMounted(() => {
 .form label {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
 }

@@ -1,9 +1,11 @@
-"""兴趣图谱与社群接口模型（Tier 1.2）。"""
+"""兴趣图谱与学习社群的响应模型。"""
 
 from pydantic import BaseModel, Field
 
 
 class InterestProfileOut(BaseModel):
+    """一位读者的兴趣画像。"""
+
     user_id: int
     username: str
     display_name: str
@@ -17,6 +19,8 @@ class InterestProfileOut(BaseModel):
 
 
 class PeerMatch(BaseModel):
+    """一位兴趣相近的读者。"""
+
     user_id: int
     display_name: str
     department: str | None = None
@@ -26,6 +30,8 @@ class PeerMatch(BaseModel):
 
 
 class CommunityMemberOut(BaseModel):
+    """社群里的一位成员。"""
+
     user_id: int
     display_name: str
     department: str | None = None
@@ -33,6 +39,8 @@ class CommunityMemberOut(BaseModel):
 
 
 class CommunityOut(BaseModel):
+    """一个学习社群。"""
+
     name: str
     theme: str
     keywords: list[str] = Field(default_factory=list)
@@ -41,6 +49,8 @@ class CommunityOut(BaseModel):
 
 
 class GraphNode(BaseModel):
+    """图谱中的一个节点。"""
+
     id: str
     kind: str
     label: str
@@ -51,6 +61,8 @@ class GraphNode(BaseModel):
 
 
 class GraphEdge(BaseModel):
+    """图谱中的一条边。"""
+
     source: str
     target: str
     kind: str | None = None
@@ -62,12 +74,16 @@ class GraphEdge(BaseModel):
 
 
 class InterestGraphOut(BaseModel):
+    """兴趣图谱的节点、边与社群。"""
+
     nodes: list[GraphNode]
     edges: list[GraphEdge]
     communities: list[CommunityOut] = Field(default_factory=list)
 
 
 class PeerMatchOut(BaseModel):
+    """学习伙伴撮合结果。"""
+
     me: InterestProfileOut
     matches: list[PeerMatch]
     communities: list[CommunityOut] = Field(default_factory=list)

@@ -1,12 +1,4 @@
-"""DeepSeek Responses API 的 LangChain 适配补丁。
-
-`langchain-openai` 的 Responses 解析器只把 `response.reasoning_summary_text.delta`
-映射成可读思考块；DeepSeek 返回的是 `response.reasoning_text.delta`（原始思维链），
-且不生成 summary。不补这一条时流式回答有思考、界面上却没有思考内容。
-
-补丁只对这一个事件类型做适配，其余事件连同全部参数原样交给上游解析器。
-安装一次即可；上游函数签名变化时用 `*args` / `**kwargs` 透传，不复制其实现。
-"""
+"""DeepSeek Responses API 的 LangChain 适配补丁。"""
 
 from __future__ import annotations
 
@@ -35,8 +27,7 @@ def install_reasoning_text_stream() -> None:
         if getattr(chunk, "type", None) == "response.reasoning_text.delta":
             delta = getattr(chunk, "delta", "") or ""
             if delta:
-                # 与上游一致：同一输出条目在流中可能回报不同 output_index，
-                # 首次出现时固定，避免思考块被拆成两段。
+                # 同一输出条目的 output_index 以首次出现为准，避免思考块被拆成两段。
                 item_id = getattr(getattr(chunk, "item", None), "id", None) or getattr(chunk, "item_id", None)
                 item_output_indices = kwargs.get("item_output_indices")
                 output_index = getattr(chunk, "output_index", current_output_index)

@@ -1,14 +1,4 @@
-"""对话模型工厂：按 `LLM_PROVIDER` 构建对话模型。
-
-- `deepseek`（默认）：走 `ChatOpenAI` 的 **Responses API** 调用 DeepSeek；
-  Responses 原生支持图片、思考与流式，工具循环也不会再遇到 Chat Completions
-  的 `reasoning_content` 回传陷阱。
-- `ollama`：走 `ChatOllama` 调用本地 Ollama。
-
-思考模式在构造期决定（`reasoning_effort` 是模型参数）：普通模型固定
-`reasoning_effort="none"`；深度思考模型使用 `DEEPSEEK_REASONING_EFFORT`。
-`DEEPSEEK_THINKING` 只决定“是否开放这个开关”，不改变普通请求的默认行为。
-"""
+"""对话模型工厂：按 `LLM_PROVIDER` 构建对话模型。"""
 
 from __future__ import annotations
 
@@ -71,8 +61,7 @@ def _build_deepseek(*, thinking: bool = False) -> BaseChatModel:
         base_url=DEEPSEEK_BASE_URL,
         temperature=LLM_TEMPERATURE,
         max_retries=LLM_RETRY_COUNT,
-        # Responses 原生支持图片内容块、语义化流式与工具调用；普通请求显式
-        # 关闭思考，用户打开「深度思考」时才使用配置的 effort。
+        # 普通请求显式关闭思考，用户打开「深度思考」时才使用配置的 effort。
         use_responses_api=True,
         reasoning_effort=effort,
     )
@@ -101,8 +90,11 @@ _PROVIDER_LABEL = {
 def build_chat_model(*, thinking: bool = False) -> BaseChatModel:
     """为当前配置的 provider 新建一个对话模型。
 
-    `thinking=True` 只在深度思考功能已开放时有效；Ollama 不支持该开关。
-    调用方（聊天路由）负责在功能未开放时拒绝 `deep_think`，不要依赖模型静默降级。
+    Args:
+        thinking: 是否启用深度思考，仅在功能已开放时有效，Ollama 不支持。
+
+    Raises:
+        RuntimeError: 请求深度思考但功能未开放。
     """
     if LLM_PROVIDER == "ollama":
         return _build_ollama()
@@ -128,6 +120,7 @@ class LLMService:
 
     @classmethod
     def get_instance(cls) -> LLMService:
+        """返回共享实例，首次使用时创建。"""
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:

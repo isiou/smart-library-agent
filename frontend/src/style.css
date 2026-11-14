@@ -484,7 +484,9 @@ a {
 }
 
 a:hover {
-  color: var(--color-primary);
+  /* 悬停仍是文字色：暗色下 --color-primary 只有约 3.9:1，卡片里的链接会读不清；
+     --color-primary-text 才是给文字/图标用的那一档。亮色两值相同，无视觉差。 */
+  color: var(--color-primary-text);
 }
 
 button {
@@ -1319,6 +1321,21 @@ a:focus-visible,
 .notice-banner .banner-text svg {
   flex-shrink: 0;
   margin-top: 1px;
+}
+
+/* ---- 工具类：状态卡（加载态 / 空态的软底块） ----
+ * 列表页的「正在加载」占位块此前在 InsightsView / KnowledgeManageView /
+ * LatestNewsView 各写一份，底色、圆角、内边距与字号完全相同，只有排布方向
+ * 与最小高度是页面自己的选择。这里把三者真正共有的外壳收成唯一一份，
+ * 各页 scoped 块只保留自己的排布差异（横排 / 竖排、min-height）。
+ * 注意它与 `.empty-state` 不同：后者是「没有内容」的结构化空态，
+ * `.state-card` 是「这块区域暂时是状态提示」的软底容器。 */
+.state-card {
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 
 /* ---- 工具类：空状态 ----

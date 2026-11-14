@@ -1,9 +1,4 @@
-"""虚拟馆员人格与全生命周期接口（Tier 1.3 / 1.4）。
-
-赛题方向「（二）2 智能参考咨询与智慧馆员」要求方案包含虚拟馆员形象、人格设定、
-多模态交互方式与服务场景规划——本模块把这些作为可查询的数据暴露出来，
-使前端能渲染人格选择器与服务场景说明，而不是把它们埋在提示词里。
-"""
+"""虚拟馆员人格与全生命周期端点。"""
 
 from fastapi import APIRouter, Depends
 
@@ -19,14 +14,12 @@ router = APIRouter(prefix="/api/v1/persona", tags=["persona"])
 
 @router.get("", response_model=PersonaListOut)
 async def personas():
-    """可选的虚拟馆员人格列表（含形象、场景与多模态能力声明）。
-
-    公开接口：登录前也应能看到有哪些馆员人格。
-    """
+    """可选的虚拟馆员人格列表，公开可读。"""
     return PersonaListOut(items=list_personas(), default=DEFAULT_PERSONA)
 
 
 def _inferred_from(grade: str | None, role: str | None) -> str:
+    """判断服务阶段的推导来源。"""
     if role in ("teacher", "admin"):
         return "role"
     raw = (grade or "").strip()
@@ -41,11 +34,7 @@ def _inferred_from(grade: str | None, role: str | None) -> str:
 async def my_lifecycle(
     current_user: User | None = Depends(get_optional_user),
 ):
-    """当前读者的服务阶段与服务重点。
-
-    `inferred_from` 说明阶段是从哪个字段推导的——让读者和评审都能判断
-    推导是否合理（例如 `grade` 为空时是 `none`）。
-    """
+    """当前读者的服务阶段与服务重点。"""
     stage = stage_for_user(current_user)
     grade = getattr(current_user, "grade", None)
     role = getattr(current_user, "role", None)

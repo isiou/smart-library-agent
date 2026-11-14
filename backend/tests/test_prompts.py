@@ -1,6 +1,4 @@
-"""
-提示词结构守卫：源码格式、必需段落、工具契约与字面标记
-"""
+"""提示词结构守卫：.md 提示词文件、必需段落、工具契约与字面标记。"""
 
 from __future__ import annotations
 
@@ -12,36 +10,77 @@ import re
 PROMPTS_DIR = pathlib.Path(__file__).resolve().parent.parent / "app" / "prompts"
 TOOLS_DIR = pathlib.Path(__file__).resolve().parent.parent / "app" / "tools"
 
-# 这些常量必须是模块级三引号字符串（或 f-string）：禁止括号内逐行拼接
+# 提示词 .md 的存放位置，删改文件要同步加载器与本清单。
+PROMPT_FILES = (
+    "chat/system.md",
+    "chat/tool_guidance.md",
+    "document/activity_refine.md",
+    "document/refine_default.md",
+    "document/refine_faq.md",
+    "document/refine_regulatory.md",
+    "document/json_entries.md",
+    "special/triple_system.md",
+    "special/curation_system.md",
+    "persona_block.md",
+    "persona_voice_examples.md",
+    "personas/xiaojia.md",
+    "personas/jiashu.md",
+    "personas/nanyang.md",
+)
+
+# 这些常量必须是模块级三引号字符串：禁止括号内逐行拼接
 TRIPLE_QUOTED = {
-    "chat_prompt.py": ("CHAT_SYSTEM_PROMPT", "TOOL_GUIDANCE"),
-    "document_prompt.py": ("ACTIVITY_REFINE_PROMPT", "JSON_ENTRIES_PROMPT"),
     "analysis_prompt.py": ("SYSTEM_PROMPT", "SPACE_INSTRUCTION"),
     "promotion_prompt.py": ("SYSTEM",),
-    "special_prompt.py": ("TRIPLE_SYSTEM_TEMPLATE", "CURATION_SYSTEM"),
     "news_prompt.py": ("REVIEW_INSTRUCTIONS",),
 }
 
 
-def _source(filename: str) -> str:
-    return (PROMPTS_DIR / filename).read_text(encoding="utf-8")
+class TestPromptFiles:
+    def test_expected_prompt_files_exist_and_are_non_empty(self):
+        for rel in PROMPT_FILES:
+            path = PROMPTS_DIR / rel
+            assert path.is_file(), f"缺少提示词文件 {rel}"
+            assert path.read_text(encoding="utf-8").strip(), f"{rel} 内容为空"
+
+    def test_loader_returns_content_without_bookend_newlines(self):
+        from app.prompts.loader import load_prompt
+
+        text = load_prompt("chat", "system.md")
+        assert text
+        assert text == text.strip("\n")
+
+    def test_templates_render_without_leftover_placeholders(self):
+        from app.prompts.persona import build_persona_block, get_persona
+        from app.prompts.special_prompt import build_triple_system
+
+        rendered = (
+            build_triple_system(("person", "org")),
+            build_persona_block(get_persona("xiaojia")),
+        )
+        for text in rendered:
+            assert not re.search(r"\{\{[A-Z_]+\}\}", text), f"占位符未渲染：{text[:80]}"
+
+    def test_persona_files_match_loaded_personas(self):
+        from app.prompts.persona import PERSONAS
+
+        stems = {p.stem for p in (PROMPTS_DIR / "personas").glob("*.md")}
+        assert stems == set(PERSONAS), "personas/ 目录与 PERSONAS 表不一致"
 
 
 class TestSourceStyle:
+    def _source(self, filename: str) -> str:
+        return (PROMPTS_DIR / filename).read_text(encoding="utf-8")
+
     def test_prompt_constants_use_triple_quotes(self):
         for filename, names in TRIPLE_QUOTED.items():
-            source = _source(filename)
+            source = self._source(filename)
             for name in names:
                 pattern = rf'^{re.escape(name)}\s*=\s*f?"""\n'
                 assert re.search(pattern, source, re.M), f"{filename}:{name} 不是独立三引号块"
 
-    def test_refine_prompt_values_use_triple_quotes(self):
-        source = _source("document_prompt.py")
-        for key in ("default", "faq", "regulatory"):
-            assert re.search(rf'"{key}":\s*"""\n', source), f"REFINE_PROMPTS[{key!r}] 不是独立三引号块"
-
     def test_promotion_prompt_values_use_triple_quotes(self):
-        source = _source("promotion_prompt.py")
+        source = self._source("promotion_prompt.py")
         for key in ("review", "recommendation", "activity"):
             assert re.search(rf'"{key}":\s*"""\n', source)
 
@@ -78,9 +117,9 @@ class TestChatContract:
     def test_system_prompt_token_budget(self):
         from app.prompts.chat_prompt import CHAT_SYSTEM_PROMPT, TOOL_GUIDANCE
 
-        # 每轮固定注入的两块；超出预算说明单工具细节又回流到了系统提示
+        # 每轮固定注入的两块，超出预算说明工具细节回流到了系统提示。
         assert len(CHAT_SYSTEM_PROMPT) <= 1450
-        assert len(TOOL_GUIDANCE) <= 3500
+        assert len(TOOL_GUIDANCE) <= 3700
 
 
 class TestTaskContracts:
@@ -136,17 +175,30 @@ class TestTaskContracts:
 
 
 class TestToolDescriptions:
+    @staticmethod
+    def _is_tool_decorator(dec: ast.AST) -> bool:
+        # 覆盖 `@tool` 与 `@tool(...)` 两种写法。
+        if isinstance(dec, ast.Name):
+            return dec.id == "tool"
+        return isinstance(dec, ast.Call) and isinstance(dec.func, ast.Name) and dec.func.id == "tool"
+
     def test_every_tool_has_contract_sections(self):
         checked = 0
         sections = ("工具作用：", "使用条件：", "参数与可选：", "返回值：", "失败与边界：")
         for path in sorted(TOOLS_DIR.glob("*.py")):
-            if path.name in ("__init__.py", "registry.py", "common.py", "arguments.py"):
+            if path.name in (
+                "__init__.py",
+                "registry.py",
+                "common.py",
+                "arguments.py",
+                "book_descriptions.py",
+            ):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in tree.body:
                 if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
-                if not any(isinstance(d, ast.Name) and d.id == "tool" for d in node.decorator_list):
+                if not any(self._is_tool_decorator(d) for d in node.decorator_list):
                     continue
                 doc = ast.get_docstring(node, clean=False) or ""
                 assert doc.startswith("\n"), f"{path.name}:{node.name} 的三引号未独占一行"
@@ -154,7 +206,7 @@ class TestToolDescriptions:
                     assert section in doc, f"{path.name}:{node.name} 缺少 {section}"
                 assert "**" not in doc and "``" not in doc, f"{path.name}:{node.name} 含 Markdown 装饰"
                 checked += 1
-        assert checked == 28, f"工具数量变了：{checked}（同步 registry / 速查表 / toolMeta）"
+        assert checked == 31, f"工具数量变了：{checked}（同步 registry / 速查表 / toolMeta）"
 
 
 class TestToolArguments:

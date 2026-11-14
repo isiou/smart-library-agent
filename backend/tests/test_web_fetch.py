@@ -1,6 +1,4 @@
-"""
-网页抓取工具与 DeepSeek Fetch，全程用 `httpx.MockTransport` 离线运行
-"""
+"""网页抓取工具与 DeepSeek Fetch，全程用 `httpx.MockTransport` 离线运行"""
 
 import json
 
@@ -23,6 +21,8 @@ def _stable_fetch_config(monkeypatch):
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_FETCH_ENABLED", True)
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_FETCH_TIMEOUT_SECONDS", 20.0)
     monkeypatch.setattr(web_fetch_mod, "DEEPSEEK_FETCH_MAX_CHARS", 6000)
+    # 行为用例放开联网总开关；关闸口径由 TestFetchTool 的独立用例覆盖
+    monkeypatch.setattr(web_fetch_mod, "ONLINE_DATA_ENABLED", True)
 
 
 class TestValidateFetchUrl:
@@ -121,11 +121,37 @@ class TestFetchPage:
 
 class TestFetchTool:
     @pytest.mark.asyncio
+    async def test_online_gate_off_returns_message(self, monkeypatch):
+        async def exploding_fetch(url):
+            raise AssertionError("fetch_page should not be called when online data is off")
+
+        monkeypatch.setattr(web_fetch_mod, "ONLINE_DATA_ENABLED", False)
+        monkeypatch.setattr(web_fetch_mod, "fetch_page", exploding_fetch)
+        out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com"})
+        assert "在线数据已由系统关闭" in out
+
+    @pytest.mark.asyncio
     async def test_unconfigured_returns_hint(self, monkeypatch):
         monkeypatch.setattr(web_fetch_mod, "is_fetch_configured", lambda: False)
         monkeypatch.setattr(web_fetch_mod, "fetch_configuration_hint", lambda: "网页抓取未配置")
         out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com"})
         assert "未配置" in out
+        # 模型版文案不得携带配置项名；管理员版细节只进日志
+        assert "DEEPSEEK" not in out
+
+    @pytest.mark.asyncio
+    async def test_provider_error_detail_is_not_leaked(self, monkeypatch):
+        async def failing_fetch(url):
+            raise SearchProviderError("抓取失败：目标站点拒绝访问 (HTTP 403)")
+
+        monkeypatch.setattr(web_fetch_mod, "fetch_page", failing_fetch)
+        out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
+        assert "网页抓取暂时不可用" in out
+        # 失败文案不得携带内部/英文标记（AGENTS 工具契约：错误文本不得包含异常类型与配置项）
+        assert "目标站点" not in out
+        assert "HTTP" not in out
+        assert "DEEPSEEK" not in out
+        assert "Error:" not in out
 
     @pytest.mark.asyncio
     async def test_invalid_url_does_not_call_service(self, monkeypatch):
@@ -190,12 +216,3 @@ class TestFetchTool:
         monkeypatch.setattr(web_fetch_mod, "fetch_page", fake_fetch)
         out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
         assert "没有可提取的正文" in out
-
-    @pytest.mark.asyncio
-    async def test_provider_error_text_is_returned(self, monkeypatch):
-        async def failing_fetch(url):
-            raise SearchProviderError("抓取失败：目标站点拒绝访问")
-
-        monkeypatch.setattr(web_fetch_mod, "fetch_page", failing_fetch)
-        out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
-        assert "抓取失败" in out

@@ -1,20 +1,4 @@
-"""验证 `seed_demo.py` 的三件事：填充可用、重复运行幂等、重置干净且不伤真实数据。
-
-这个脚本要拦住的四类静默错误：
-
-- 不幂等：第二次运行社群成员从 160 涨到 224。
-- 重置漏表：`reading_promotions` 残留 3 条。
-- 外键顺序错：删用户时 `FOREIGN KEY constraint failed`。
-- 字段名错：等到「一个 demo 用户都没有」时才抛 TypeError。
-
-这四种没有一种会被单元测试发现，因为单元测试不碰数据库，
-所以要一个真的跑完整循环、并在每一步断言的脚本。
-
-它会临时改动数据库，结束时恢复成「已填充」状态。
-
-用法：
-    .venv/Scripts/python.exe scripts/verify_demo_seed.py
-"""
+"""验证 `seed_demo.py` 完整循环：填充可用、重复运行幂等、重置干净且不伤真实数据。"""
 
 from __future__ import annotations
 
@@ -62,6 +46,7 @@ problems: list[str] = []
 
 
 def counts() -> dict[str, int]:
+    """统计演示表行数与真实数据锚点。"""
     db = L.connect_sqlite(DB)
     out: dict[str, int] = {}
     for table in DEMO_TABLES:
@@ -69,18 +54,11 @@ def counts() -> dict[str, int]:
     out["demo 特藏"] = db.execute(
         "select count(*) from special_collection_items where source_url like 'demo:%'"
     ).fetchone()[0]
-    # `demo_` 里的 `_` 在 LIKE 里是单字符通配符，不转义会把 `demox0001` 这类账号
-    # 一起数进来（SQLite 的 LIKE 没有默认转义字符，必须显式 ESCAPE）。
+    # `demo_` 的 `_` 是 LIKE 通配符，必须显式转义。
     out["demo 用户"] = db.execute(
         "select count(*) from users where username like 'demo\\_%' escape '\\'"
     ).fetchone()[0]
-    # 真实数据的锚点。
-    # 回归绊线：三元组的「真实」只能按归属（`item_id` 指向的条目）判定。
-    # 按文字判定（如 `source_span NOT LIKE '%Wikidata %'`）会把人工语料的三元组
-    # 算进真实数据，reset 正常删掉它们时反而报「真实数据被改了」。
-    # 真实学人条目用 `libdata:scholar:%`。
-    # 人工策展语料也可能是 hongshu（卢昌义档案），不能按 collection_type 数；
-    # 真实学人档案只认开放数据导入的稳定外部键。
+    # 真实数据锚点：三元组按 item_id 归属判定，真实学人只认 libdata:scholar: 外部键。
     out["_真实学人档案"] = db.execute(
         "select count(*) from special_collection_items where source_url like 'libdata:scholar:%'"
     ).fetchone()[0]
@@ -95,31 +73,14 @@ def counts() -> dict[str, int]:
 
 
 def run(*args: str) -> None:
-    """跑一遍播种脚本。
-
-    走 `support.run_script` 而不是裸 `subprocess.run`：后者不会给子进程设
-    `PYTHONIOENCODING=utf-8`，而播种脚本要打印大量中文 —— 在 GBK 控制台下
-    子进程会直接抛编码错，父进程只看到一个非 0 退出码。
-    这里默认实时转发输出：播种要跑几分钟，全部缓冲到最后会像是卡死了。
-    """
+    """跑一遍播种脚本，实时转发输出。"""
     result = L.run_script([PY, SEEDER, *args])
     if not result.ok:
         raise SystemExit(f"seed_demo {' '.join(args)} 退出码 {result.code}")
 
 
 def residue() -> dict[str, int]:
-    """重置后仍然残留的「本脚本造的行」。
-
-    不能简单地断言「表为空」：这几张表还有别的生产者，它们的行是合法的，
-    不该被 reset 删掉，也不该让这个脚本报红字（红字会淹没真正的问题）：
-
-    - `community_groups` —— `POST /community/recompute` 会按标签统计新建社群，
-      名字形如「科幻研读社」（`f"{theme}研读社"`），与播种脚本的六个主题名不同；
-    - `exhibitions` —— 管理员用 AI 策展端点生成的展线，`provider` 为 NULL。
-
-    所以这里只数带播种标记的行：主题名、`provider='demo'`、`demo:` 前缀、
-    `demo_` 前缀。标记才是自带的信息，表的总行数不是。
-    """
+    """统计重置后残留的带播种标记的行，不计其它生产者的合法行。"""
     from scripts.seed_demo import (
         COMMUNITY_THEMES,
         DEMO_PROVIDER,
@@ -150,8 +111,7 @@ def residue() -> dict[str, int]:
     out["reading_promotions"] = db.execute(
         "select count(*) from reading_promotions where provider = ?", (DEMO_PROVIDER,)
     ).fetchone()[0]
-    # 记忆按归属（demo 用户）计数，而不是匹配 value 里的文字：与 seed 侧
-    # 「助手记忆(按用户)」的删除口径一致，也不会偶然命中真实用户记忆里的字样。
+    # 记忆按 demo 用户归属计数，与 seed 侧删除口径一致。
     out["user_memory_entries"] = db.execute(
         "select count(*) from user_memory_entries where user_id in "
         "(select id from users where username like ? escape '\\')",
@@ -169,10 +129,12 @@ def residue() -> dict[str, int]:
 
 
 def section(title: str) -> None:
+    """打印阶段标题。"""
     L.title(title)
 
 
 def show(data: dict, keys: list[str]) -> None:
+    """按表格打印指定项目的数量。"""
     L.table(["项目", "数量"], [[key, f"{data[key]:,}"] for key in keys])
 
 
@@ -243,8 +205,7 @@ show(left, list(left))
 for key, count in left.items():
     if count:
         problems.append(f"reset 后 {key} 还剩 {count} 条属于本脚本的行")
-# 表里还有其它生产者写的行是正常的（兴趣图谱重算、AI 策展），
-# 但把差额说出来，免得「不等于 0」被误读成没清干净。
+# 报告其它生产者行的差额，避免被误读为没清干净。
 for table in [*DEMO_TABLES, "demo 特藏", "demo 用户"]:
     other = third[table] - left.get(table, 0)
     if other:

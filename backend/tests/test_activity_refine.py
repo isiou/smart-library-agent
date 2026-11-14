@@ -1,13 +1,11 @@
-"""
-AI 整理层的依据校验、字段写回与原文保留，不调用真实 LLM
-"""
+"""AI 整理层的依据校验、字段写回与原文保留，全程打桩不调用真实 LLM。"""
 
 from __future__ import annotations
 
 import pytest
 
 from app.services import activity_service as svc
-from app.services.document_service import _parse_activity_response
+from app.utils.json_extract import try_extract_json_object
 
 
 RAW_ARTICLE = """【讲座预告】人工智能的前沿进展
@@ -39,10 +37,10 @@ GOOD_REPLY = {
 
 
 class TestEvidenceVerification:
+    """校验 AI 给出的字段依据是否逐字来自原文。"""
+
     def test_real_evidence_passes_even_across_hard_line_breaks(self):
-        """
-        公众号正文常把一句硬折成多行，而 AI 引用依据时会写成连续一行
-        """
+        """依据跨硬换行仍能匹配原文。"""
         parsed = {
             "location": "图书馆三楼报告厅",
             "location_evidence": "地点：图书馆三楼报告厅",  # 原文里中间有个换行
@@ -50,6 +48,7 @@ class TestEvidenceVerification:
         assert svc.verify_evidence(parsed, RAW_ARTICLE)["location"] is True
 
     def test_fabricated_evidence_is_caught(self):
+        """原文不存在的编造依据被判为未通过。"""
         parsed = {
             "start_at": "2025-03-15 19:00",
             "start_at_evidence": "活动将于3月15日晚七点开始",  # 原文没有这句
@@ -57,22 +56,16 @@ class TestEvidenceVerification:
         assert svc.verify_evidence(parsed, RAW_ARTICLE)["start_at"] is False
 
     def test_value_without_evidence_is_unverified(self):
-        """
-        “没给依据”和“依据是假的”对学生是同一件事 —— 都不该直接展示
-        """
+        """有值但没给依据同样判为未通过。"""
         parsed = {"start_at": "2025-03-15 19:00", "start_at_evidence": ""}
         assert svc.verify_evidence(parsed, RAW_ARTICLE)["start_at"] is False
 
     def test_empty_field_needs_no_evidence(self):
-        """
-        字段没有抽到时视为无需验证
-        """
+        """空字段视为无需验证。"""
         assert svc.verify_evidence({"end_at": "", "end_at_evidence": ""}, RAW_ARTICLE)["end_at"] is True
 
     def test_wrong_organizer_is_caught(self):
-        """
-        AI 把主办方写成了另一家 —— 依据在原文里找不到
-        """
+        """主办方与原文不符时依据校验不通过。"""
         parsed = {
             "organizer": "历史学院",
             "organizer_evidence": "主办单位：历史学院",
@@ -84,6 +77,8 @@ class TestEvidenceVerification:
 
 
 class TestResponseParsing:
+    """解析模型输出的 JSON 包裹与非法输入。"""
+
     @pytest.mark.parametrize(
         "raw",
         [
@@ -93,23 +88,20 @@ class TestResponseParsing:
         ],
     )
     def test_tolerates_wrappers(self, raw):
-        assert _parse_activity_response(raw) == {"content": "x"}
+        """容忍代码围栏与前后缀文字包裹的 JSON。"""
+        assert try_extract_json_object(raw) == {"content": "x"}
 
     @pytest.mark.parametrize("raw", ["", "不是 JSON", "[]", '{"content":'])
     def test_rejects_junk(self, raw):
-        """
-        返回 None（而不是 {}），让调用方能区分“答坏了”与“字段是空的”
-        """
-        assert _parse_activity_response(raw) is None
+        """非法输入返回 None，让调用方区分解析失败与空字段。"""
+        assert try_extract_json_object(raw) is None
 
 
 # 写回
 
 
 class _FakeActivity:
-    """
-    最小替身，让 `apply_refinement` 不必连数据库也能被测
-    """
+    """让 `apply_refinement` 脱离数据库可测的最小活动替身。"""
 
     def __init__(self, **kw):
         self.id = 1
@@ -135,11 +127,10 @@ class _FakeActivity:
 
 
 class TestApplyRefinement:
+    """整理结果写回活动字段与状态降级。"""
+
     def test_writes_back_every_extracted_field(self):
-        """
-        依据校验通过的字段必须真的写回数据库
-        """
-        # 回归绊线：`location` / `organizer` 曾经通过了依据校验却从未写库，而这两个字段正是 AI 抽取的主要目标
+        """依据校验通过的字段全部写回。"""
         activity = _FakeActivity()
         svc.apply_refinement(activity, GOOD_REPLY, provider="test")
 
@@ -152,9 +143,7 @@ class TestApplyRefinement:
         assert "图书馆三楼报告厅" in activity.content
 
     def test_saves_the_raw_text_once(self):
-        """
-        原文只存一次，后续整理不再覆盖它
-        """
+        """原文只存一次，后续整理不覆盖 content_raw。"""
         activity = _FakeActivity()
         svc.apply_refinement(activity, GOOD_REPLY)
         assert activity.content_raw == RAW_ARTICLE
@@ -165,9 +154,7 @@ class TestApplyRefinement:
         assert activity.content == "完全不同的正文"
 
     def test_unverified_fields_demote_to_draft(self):
-        """
-        追溯不到出处的字段不能未经核对就展示给学生
-        """
+        """存在未通过校验的字段时活动降级为草稿。"""
         activity = _FakeActivity(status="published")
         bad = {
             **GOOD_REPLY,
@@ -179,14 +166,13 @@ class TestApplyRefinement:
         assert "start_at" in result["unverified"]
 
     def test_verified_fields_do_not_demote(self):
+        """全部字段校验通过时保持已发布状态。"""
         activity = _FakeActivity(status="published")
         svc.apply_refinement(activity, GOOD_REPLY)
         assert activity.status == "published"
 
     def test_unverified_value_is_kept_not_cleared(self):
-        """
-        依据不通过时不清空字段，降级为草稿交由人工判断，清空会丢掉可能正确的信息
-        """
+        """依据不通过时保留字段值并标记未验证，不清空。"""
         activity = _FakeActivity()
         bad = {**GOOD_REPLY, "location": "某处", "location_evidence": "原文没有这句"}
         svc.apply_refinement(activity, bad)
@@ -194,14 +180,13 @@ class TestApplyRefinement:
         assert activity.field_verified["location"] is False
 
     def test_invalid_kind_is_corrected(self):
-        """
-        模型偶尔自创一个 kind，必须落回合法取值
-        """
+        """模型自创的 kind 落回合法取值。"""
         activity = _FakeActivity()
         svc.apply_refinement(activity, {**GOOD_REPLY, "kind": "野餐"})
         assert activity.kind in svc.KINDS
 
     def test_records_provider_and_evidence(self):
+        """记录整理 Provider、状态、时间与字段依据。"""
         activity = _FakeActivity()
         svc.apply_refinement(activity, GOOD_REPLY, provider="deepseek")
         assert activity.refine_provider == "deepseek"
@@ -212,6 +197,8 @@ class TestApplyRefinement:
 
 
 class TestDatetimeParsing:
+    """AI 输出日期的白名单格式解析。"""
+
     @pytest.mark.parametrize(
         ("raw", "expected"),
         [
@@ -222,15 +209,14 @@ class TestDatetimeParsing:
         ],
     )
     def test_accepts_common_formats(self, raw, expected):
+        """接受常见日期格式并归一到分钟精度。"""
         got = svc._parse_ai_datetime(raw)
         assert got is not None
         assert got.strftime("%Y-%m-%d %H:%M") == expected
 
     @pytest.mark.parametrize("raw", ["", "下周三", "待定", None, "2025年3月15日"])
     def test_rejects_anything_else(self, raw):
-        """
-        宁可留空也不要猜 —— 一个猜出来的日期会以“确定”的样子展示
-        """
+        """白名单之外的表述一律返回 None，不做猜测。"""
         assert svc._parse_ai_datetime(raw) is None
 
 
@@ -238,34 +224,34 @@ class TestDatetimeParsing:
 
 
 class TestRefineApi:
+    """整理端点的权限与 HTTP 方法约束。"""
+
     def _headers(self, client, user: str) -> dict:
+        """登录指定账号并返回认证请求头。"""
         resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
     def test_guest_cannot_refine(self, client):
+        """游客触发单条或批量整理返回 401。"""
         assert client.post("/api/v1/activities/1/refine").status_code == 401
         assert client.post("/api/v1/activities/refine-batch", json={}).status_code == 401
 
     def test_student_cannot_refine(self, client):
-        """
-        整理会真实计费，学生不能触发
-        """
+        """整理会计费，学生触发返回 403。"""
         headers = self._headers(client, "student1")
         assert client.post("/api/v1/activities/1/refine", headers=headers).status_code == 403
         assert client.post("/api/v1/activities/refine-batch", json={}, headers=headers).status_code == 403
 
     def test_refining_a_missing_activity_is_404(self, client):
+        """整理不存在的活动返回 404。"""
         headers = self._headers(client, "admin")
         assert client.post("/api/v1/activities/99999999/refine", headers=headers).status_code == 404
 
     def test_refinement_is_a_post_not_a_get(self, client):
-        """
-        整理要调 LLM，必须是显式 POST —— 不能随页面加载自动触发
-        """
+        """整理端点只接受显式 POST，不支持 GET。"""
         from app.main import app
 
-        # FastAPI 0.162 的 app.routes 是惰性 _IncludedRouter，不再直接暴露子路由；
-        # 端点清单以 OpenAPI 为准（与 check_docs.py 使用同一事实源）。
+        # 端点清单以 OpenAPI 为准，app.routes 不直接暴露子路由
         methods: dict[str, set[str]] = {}
         for path, operations in app.openapi()["paths"].items():
             if "refine" in path:
@@ -283,11 +269,15 @@ class TestRefineApi:
 
 
 class TestRefinePipeline:
+    """打桩 LLM 的整理端到端流程。"""
+
     def _headers(self, client, user: str) -> dict:
+        """登录指定账号并返回认证请求头。"""
         resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
     def _make(self, client, headers, **kw) -> dict:
+        """创建带原文正文的测试活动。"""
         payload = {
             "title": "整理测试活动",
             "status": "published",
@@ -300,6 +290,7 @@ class TestRefinePipeline:
         return resp.json()
 
     def test_end_to_end_with_a_stubbed_model(self, client, monkeypatch):
+        """打桩模型后整理成功写回并保持发布状态。"""
         from app.services import document_service
 
         monkeypatch.setattr(
@@ -326,6 +317,7 @@ class TestRefinePipeline:
             client.delete(f"/api/v1/activities/{created['id']}", headers=headers)
 
     def test_fabricated_evidence_demotes_and_hides_from_students(self, client, monkeypatch):
+        """编造依据触发降级草稿并对学生隐藏。"""
         from app.services import document_service
 
         bad = {
@@ -358,6 +350,7 @@ class TestRefinePipeline:
             client.delete(f"/api/v1/activities/{created['id']}", headers=admin)
 
     def test_unparseable_output_keeps_the_raw_text(self, client, monkeypatch):
+        """模型输出解析失败时标记 failed 且正文不丢。"""
         from app.services import document_service
 
         monkeypatch.setattr(
@@ -378,11 +371,13 @@ class TestRefinePipeline:
             client.delete(f"/api/v1/activities/{created['id']}", headers=headers)
 
     def test_activity_without_content_is_skipped(self, client, monkeypatch):
+        """空正文活动跳过整理，不消耗 LLM 调用。"""
         from app.services import document_service
 
         called = {"n": 0}
 
         def _spy(raw, provider=""):
+            """统计调用次数的整理桩。"""
             called["n"] += 1
             return GOOD_REPLY
 
@@ -400,12 +395,14 @@ class TestRefinePipeline:
 
 @pytest.mark.asyncio
 async def test_scheduled_refinement_targets_only_imported_ids(monkeypatch):
+    """定时整理只针对传入的活动 id 并登记后台任务。"""
     from app import main
 
     scheduled = []
     called = []
 
     async def fake_refine_many(session_factory, activity_ids, *, provider=""):
+        """记录被整理 id 的批量整理桩。"""
         called.extend(activity_ids)
         return {"done": len(activity_ids), "failed": 0, "unverified_fields": []}
 

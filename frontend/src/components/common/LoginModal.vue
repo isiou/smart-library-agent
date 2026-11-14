@@ -237,7 +237,7 @@ async function handleLogin() {
   position: relative;
 }
 .password-field .form-input {
-  padding-right: 44px;
+  padding-right: var(--space-11);
 }
 .password-toggle {
   position: absolute;

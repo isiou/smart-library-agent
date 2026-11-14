@@ -11,7 +11,12 @@ _embedding_error: str | None = None
 
 
 def set_embedding_status(ready: bool, error: Exception | None = None) -> None:
-    """更新嵌入模型最近一次调用状态。"""
+    """更新嵌入模型最近一次调用状态。
+
+    Args:
+        ready: 是否就绪。
+        error: 最近一次错误，None 表示无错误。
+    """
     global _embedding_ready, _embedding_error
     with _lock:
         _embedding_ready = ready

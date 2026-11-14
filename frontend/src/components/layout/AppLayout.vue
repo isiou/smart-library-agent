@@ -114,7 +114,7 @@ onBeforeUnmount(() => {
 
 <template>
   <!--
-    全屏展厅（`meta.standalone`）只隐藏应用侧栏/顶栏，**不换 router-view 实例**。
+    全屏展厅（`meta.standalone`）只隐藏应用侧栏/顶栏，不换 `router-view` 实例。
     回归绊线：曾用两个 v-if 分支各放一个 router-view；快速点击侧栏时，旧分支先卸载、
     新路由的异步组件还没就绪，会闪出一帧「旧壳子 + 空白内容」。一个 router-view
     能让旧页面一直挂到新页面 resolve，布局只做横移/宽度变化。

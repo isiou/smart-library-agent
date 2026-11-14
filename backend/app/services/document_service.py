@@ -1,10 +1,4 @@
-"""文档入库：PDF/公众号正文抽取、清洗、AI 整理与条目解析。
-
-整理模型由 `REFINE_PROVIDER` 选择：`deepseek`（默认，云端 API，上下文大、无本地
-模型体积上限）或 `ollama`（本地模型，输入受 `OLLAMA_MAX_INPUT_CHARS` 限制）。
-
-API key 只从 `DEEPSEEK_API_KEY` 读取，不接受按请求传入。
-"""
+"""文档入库：PDF/公众号正文抽取、清洗、AI 整理与条目解析。"""
 
 from __future__ import annotations
 
@@ -39,7 +33,7 @@ from app.prompts import (
     REFINE_PROMPTS,
 )
 from app.utils.chunker import chunk_text
-from app.utils.json_extract import extract_json_object
+from app.utils.json_extract import try_extract_json_object
 
 
 logger = logging.getLogger(__name__)
@@ -49,10 +43,7 @@ logger = logging.getLogger(__name__)
 
 
 def _try_json_parse(text: str) -> list[dict] | None:
-    """把文本解析成 {title, content} 对象数组。
-
-    解析失败或没有任何合法条目时返回 None。
-    """
+    """把文本解析成 {title, content} 对象数组，失败或无合法条目时返回 None。"""
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
@@ -90,27 +81,8 @@ def _fallback_split_entries(text: str) -> list[dict]:
     return entries
 
 
-def _parse_activity_response(raw: str) -> dict | None:
-    """解析活动整理 JSON，容忍 Markdown 围栏与前后散文。
-
-    失败返回 `None`（不是 `{}`），调用方据此区分「模型答坏了」与「模型答了但字段
-    为空」：前者要保留原文，后者是合法结果（正文里确实没写）。
-    """
-    try:
-        return extract_json_object(raw or "")
-    except ValueError:
-        # 解析不出即返回 None，调用方据此保留原文。
-        return None
-
-
 def _parse_json_response(response_text: str) -> list[dict]:
-    """把 LLM 响应解析成 {title, content} 字典列表。
-
-    与 `app.utils.json_extract` 是两套独立实现，不要合并：那边只负责从文本里取出
-    一个 JSON 对象/数组、失败即抛 `ValueError`；这里额外做逐条校验（丢掉缺标题或
-    缺正文的项、把单个对象包成数组），按优先级依次尝试四种策略，最后退回 `---`
-    切分且永不抛异常 —— 调用方依赖「解析不出来就用整段文本兜底」。
-    """
+    """把 LLM 响应解析成 {title, content} 字典列表，多策略尝试且永不抛异常。"""
     text = response_text.strip()
     if not text:
         return []
@@ -151,11 +123,7 @@ def _deduplicate_entries(entries: list[dict]) -> list[dict]:
 
 
 def normalize_refine_provider(provider: str | None) -> str:
-    """把调用方传入的 provider 名收敛到受支持的取值。
-
-    未识别的取值一律抛错，不得落回本地分支：拼写错误（`DeepSeek`、`gpt`）一旦
-    静默走本地路径，100000 字符的上限就被换成 6000 并截断文档。
-    """
+    """把 provider 名收敛到受支持的取值，未识别时抛错而不落回本地分支。"""
     value = (provider or "").strip().lower()
     if not value:
         return REFINE_PROVIDER
@@ -180,11 +148,7 @@ _deepseek_client = None
 
 
 def _get_deepseek_client():
-    """返回共享的 DeepSeek OpenAI 客户端。
-
-    SDK 默认只给 600 秒读超时且会自行重试；重试统一由 `_call_llm` 计数，
-    客户端必须关掉内建重试，否则一次请求的实际尝试次数会成倍放大。
-    """
+    """返回共享的 DeepSeek 客户端，内建重试关闭、重试统一由 `_call_llm` 计数。"""
     global _deepseek_client
     if _deepseek_client is None:
         from openai import OpenAI
@@ -204,6 +168,7 @@ def _get_deepseek_client():
 
 
 def _invoke_deepseek(prompt: str, text: str, *, temperature: float = 0.1) -> str:
+    """调用 DeepSeek Chat Completions 生成文本。"""
     response = _get_deepseek_client().chat.completions.create(
         model=DEEPSEEK_MODEL,
         messages=[
@@ -233,8 +198,7 @@ def _get_local_ollama(temperature: float = 0.1):
             model=OLLAMA_CHAT_MODEL,
             base_url=OLLAMA_BASE_URL,
             temperature=temperature,
-            # langchain-ollama 没有独立的 timeout 字段；`client_kwargs` 会原样传给
-            # `ollama.Client`，其中的 `timeout` 最终交给 httpx。
+            # timeout 经 client_kwargs 传给 ollama.Client，最终落到 httpx。
             client_kwargs={
                 "timeout": httpx.Timeout(
                     connect=LLM_CONNECT_TIMEOUT_SECONDS,
@@ -257,14 +221,7 @@ def _get_local_ollama(temperature: float = 0.1):
 
 
 def _invoke_ollama(prompt: str, text: str, *, temperature: float = 0.1) -> str:
-    """调用本地 Ollama 模型，与 `LLM_PROVIDER` 无关。
-
-    回归绊线：这里必须直接构造本地模型，不能复用按 `LLM_PROVIDER` 构造的 `LLMService` ——
-    默认 provider 是 `deepseek`，运维显式选了 `REFINE_PROVIDER=ollama` 时文档仍会被
-    发给 DeepSeek：「数据不出本机」的承诺失效，并且照样计费、照样按本地上限截断。
-    截断上限由 `_char_limit` 决定（本地默认 6000，即 `OLLAMA_MAX_INPUT_CHARS`），
-    与 60000 的 `DOC_LARGE_THRESHOLD_CHARS` 拒收阈值不是一回事。
-    """
+    """调用本地 Ollama 模型，独立于 `LLM_PROVIDER`，保证整理数据不出本机。"""
     response = _get_local_ollama(temperature).invoke(
         [
             {"role": "system", "content": prompt},
@@ -281,14 +238,7 @@ def _call_llm(
     max_retries: int = LLM_RETRY_COUNT,
     temperature: float = 0.1,
 ) -> str:
-    """把一条提示词 + 文档发给指定 provider，带重试。
-
-    截断、重试、空响应检查只在这里做一次，不要再按 provider / 操作各写一份。
-
-    `temperature` 必须暴露：AIGC（阅读推广文案 / 策展叙述 / 社群活动策划）需要比
-    文档整理那种近乎确定的 0.1 更暖的采样 —— 0.1 时生成的每篇书评都是同一段套话。
-    DeepSeek 开启思考模式时会忽略该参数。
-    """
+    """把提示词与文档发给指定 provider，截断、重试与空响应检查统一在此。"""
     text = _truncate(text, _char_limit(provider))
     invoke = _invoke_deepseek if provider == "deepseek" else _invoke_ollama
 
@@ -315,18 +265,14 @@ def generate_text(
     provider: str = "",
     temperature: float = 0.7,
 ) -> str:
-    """AIGC 功能用的一次性生成入口。
-
-    调用方：阅读推广（Tier 1.1）、特藏策展（Tier 2.5）、社群活动策划（Tier 1.2）。
-    刻意保持同步阻塞，调用方用 `app.utils.executors.run_llm` 下放到 LLM 专用线程池。
-
-    默认 `temperature=0.7`（创作），高于文档整理的 0.1。
-    """
+    """AIGC 功能用的一次性生成入口，同步阻塞，调用方经 `run_llm` 下放线程池。"""
     resolved = normalize_refine_provider(provider)
     return _call_llm(prompt, text, resolved, temperature=temperature)
 
 
 class DocumentService:
+    """文档抽取、清洗与 AI 整理的静态方法集合。"""
+
     # 正文抽取
 
     @staticmethod
@@ -336,6 +282,7 @@ class DocumentService:
 
     @staticmethod
     def extract_text_from_pdf(file_path: str, max_pages: int | None = None) -> str:
+        """抽取 PDF 全文，超过页数上限时抛 ValueError。"""
         reader = PdfReader(file_path)
         if max_pages is not None and len(reader.pages) > max_pages:
             raise ValueError(f"这个 PDF 超过 {max_pages} 页，无法解析")
@@ -344,13 +291,7 @@ class DocumentService:
 
     @staticmethod
     def validate_wechat_url(url: str) -> str:
-        """校验 `url` 是公网主机上的 http(s) 公众号文章链接。
-
-        SSRF 防线第一层：协议白名单 + 字面 IP 黑名单 + 主机名黑名单。缺了它，导入
-        端点会替调用方抓取任意地址 —— `http://127.0.0.1:...`、链路本地地址（云
-        元数据）、`file:`/`ftp:` 协议。端点虽限管理员，但这正是 SSRF 用来横向
-        移动的支点。
-        """
+        """SSRF 第一层：校验协议白名单、字面 IP 与主机名黑名单。"""
         candidate = (url or "").strip()
         if not candidate:
             raise ValueError("请提供文章 URL")
@@ -376,9 +317,7 @@ class DocumentService:
 
         return candidate
 
-    # 命中这些特征说明公众号返回的是验证页/错误页，而不是文章正文。
-    # 实测：非浏览器请求抓真实文章会返回「环境异常」验证页，而 HTTP 状态码是 200。
-    # 状态码 200 且抽取环节不校验内容时，验证页文字会被当成正文入库并报告导入成功。
+    # 命中这些特征说明返回的是验证页/错误页；微信对非浏览器请求会以 HTTP 200 返回验证页。
     _NON_ARTICLE_MARKERS = (
         "环境异常",
         "去验证",
@@ -392,11 +331,7 @@ class DocumentService:
 
     @staticmethod
     def looks_like_non_article(text: str) -> str | None:
-        """`text` 是墙页时返回命中的特征串，否则返回 `None`。
-
-        刻意收窄：只放真正文章里不可能出现的特征。误判会挡住一次正常导入，比存下
-        一张坏页面更糟。
-        """
+        """`text` 是验证页/错误页时返回命中的特征串，否则返回 None。"""
         if not text:
             return "内容为空"
         head = text[:2000]
@@ -410,16 +345,10 @@ class DocumentService:
 
     @staticmethod
     def scrape_wechat_url(url: str) -> str:
-        """抓取并抽取公众号文章正文。
+        """抓取并抽取公众号文章正文（DNS 复查、禁重定向与代理），调用方须下放工作线程。
 
-        刻意保持同步阻塞，调用方把它下放到工作线程。
-
-        回答是验证页/错误页而不是文章时抛 `ValueError`，让调用方报出真实失败，
-        而不是把垃圾入库。
-
-        SSRF 另外两层防线在这里：`socket.getaddrinfo` 解析后复查每一个地址
-        （挡 DNS rebinding），以及 `follow_redirects=False` + 显式拒绝 3xx +
-        `trust_env=False` —— 重定向和代理环境变量都能绕过前两层的地址检查。
+        Raises:
+            ValueError: 地址不合法、命中验证页或抓取失败。
         """
         url = DocumentService.validate_wechat_url(url)
         host = urlsplit(url).hostname
@@ -432,8 +361,7 @@ class DocumentService:
             raise ValueError("无法解析公众号文章域名") from exc
         if not addresses or any(not address.is_global for address in addresses):
             raise ValueError("不允许访问内网或本机地址")
-        # 把实际请求锁死在微信文章主机上：攻击者自有的公网域名即使能在校验与建连之间
-        # 改写 DNS，也拿不到这次请求。
+        # 锁死微信文章主机，防校验与建连之间的 DNS rebinding。
         if host != "mp.weixin.qq.com":
             raise ValueError("仅支持 mp.weixin.qq.com 公众号文章链接")
         parts = urlsplit(url)
@@ -537,10 +465,7 @@ class DocumentService:
 
     @staticmethod
     def refine_document(raw_text: str, provider: str = "") -> str:
-        """一次性整理清洗后的文档（不分块）。
-
-        本地模型遇到超出上下文的文档时抛 ValueError。
-        """
+        """一次性整理清洗后的文档，本地模型遇超大文档时抛 ValueError。"""
         if not raw_text.strip():
             return raw_text
 
@@ -565,18 +490,11 @@ class DocumentService:
 
     @staticmethod
     def refine_activity(raw_text: str, provider: str = "") -> dict:
-        """整理活动正文并抽取结构化字段，一次调用完成两件事。
+        """整理活动正文并抽取结构化字段，解析失败时原样返回原文。
 
-        为什么不复用 `refine_document`：那个返回纯文本，而这里还需要结构化的
-        时间/地点/主办。拆成两次调用在批量导入时会翻倍计费（20 条链接 = 40 次调用），
-        而模型读同一篇正文时本来就能同时做这两件事。
-
-        返回的字典里每个字段都带 `*_evidence`，调用方必须用
-        `activity_service.verify_evidence` 回填校验 —— 一个编造的时间会以「确定」
-        的样子展示给学生，所以 AI 说的每句话都要能在原文里找到出处。
-
-        解析失败时返回 `{"content": raw_text, ...}`（原文原样返回）而不是抛异常：
-        整理失败不该让导入整体失败，原文仍然可用。
+        Returns:
+            含 `content` 与结构化字段的字典，每个字段带 `*_evidence`，
+            调用方须经 `activity_service.verify_evidence` 回填校验。
         """
         if not raw_text.strip():
             return {"content": raw_text}
@@ -590,7 +508,7 @@ class DocumentService:
             logger.warning("Activity refinement failed: %s", exc)
             raise
 
-        parsed = _parse_activity_response(raw)
+        parsed = try_extract_json_object(raw)
         if parsed is None:
             logger.warning("Activity refinement returned unparseable output; keeping the original")
             return {"content": raw_text, "parse_failed": True}
@@ -601,11 +519,7 @@ class DocumentService:
 
     @staticmethod
     def parse_document_to_entries(refined_text: str, provider: str = "") -> list[dict]:
-        """把整理后的文本解析成结构化的 `{title, content}` 条目。
-
-        解析不出内容时返回空列表而不抛异常，调用方据此把整理后的文本当作单条条目
-        兜底；只有 provider / 传输层错误才向上抛。
-        """
+        """把整理后的文本解析成 `{title, content}` 条目，解析不出时返回空列表而不抛异常。"""
         if not refined_text.strip():
             logger.warning("parse_document_to_entries: empty text")
             return []
@@ -632,4 +546,11 @@ class DocumentService:
     def chunk_document(
         text: str, chunk_size: int | None = None, chunk_overlap: int | None = None
     ) -> list[str]:
+        """遗留分块入口，供旧格式重建索引。
+
+        Args:
+            text: 文本
+            chunk_size: 分块字符数
+            chunk_overlap: 分块重叠字符数
+        """
         return chunk_text(text, chunk_size, chunk_overlap)

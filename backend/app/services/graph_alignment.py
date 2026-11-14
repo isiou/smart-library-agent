@@ -1,20 +1,4 @@
-"""实体对齐：把三元组里的字符串名字映射到统一的规范名。
-
-为什么需要这一层
-
-三元组没有实体表，同名实体在不同资料里可能写作简繁两体、带不带敬称，或带不带
-括注。展示前不归一化，同一个「陈嘉庚」会裂成 `person:陈嘉庚` 与
-`person:陳嘉庚` 两个节点，跨资料关系就断了。
-
-规则分三层：
-
-  1) 机械归一化：NFKC、空白折叠、去掉末尾敬称（先生 / 教授 / 博士 …）；
-  2) 简繁互通：内置一份常用字表，用于查询时同时匹配两种写法；
-  3) 人工别名：`knowledge_entity_aliases` 表保存规则推不出来的约定（如机构简称）。
-
-只做「读时对齐」，不改写已入库的三元组。40 万条边是确定性导入的，
-批量改写它们风险高且不可逆；对齐结果在 `load_graph` 里统一应用即可。
-"""
+"""实体对齐：把三元组里的字符串名字映射到统一的规范名。"""
 
 from __future__ import annotations
 
@@ -22,8 +6,7 @@ import re
 import unicodedata
 
 
-# 常用简繁对照。只收本项目语料里真实出现的字形，不追求完整转换表 ——
-# 完整转换需要 opencc 级别的词典，而这里的目标是「同一实体不裂成两个节点」。
+# 常用简繁对照，只收语料里真实出现的字形，目标是同一实体不裂成两个节点。
 _TRAD_SIMP_PAIRS = """
 臺台 檯台 灣湾 閩闽 廈厦 門门 陳陈 鄭郑 語语 學学 國国 縣县 區区 鎮镇 島岛
 陽阳 龍龙 鳳凤 華华 僑侨 慶庆 廣广 東东 寧宁 蘇苏 紀纪 錄录 術术 藝艺 館馆
@@ -44,15 +27,13 @@ for _pair in _TRAD_SIMP_PAIRS.split():
     if len(_pair) == 2:
         _TRAD_TO_SIMP[ord(_pair[0])] = _pair[1]
 _SIMP_TO_TRAD = {value: chr(key) for key, value in _TRAD_TO_SIMP.items()}
-# 多对一的反向映射会留下最后一个字形（台→檯、钟→鐘），而人名/地名更常用
-# 臺/鍾。这里只修正会出现在实体名里的高频字，不追求完整 OpenCC。
+# 修正多对一反向映射的高频字形（台→臺、钟→鍾），只覆盖实体名常用字。
 _SIMP_TO_TRAD.update({"台": "臺", "钟": "鍾"})
 
 TRAD_TO_SIMP_TABLE = str.maketrans(_TRAD_TO_SIMP)
 SIMP_TO_TRAD_TABLE = str.maketrans(_SIMP_TO_TRAD)
 
-# 模型会写 organization / institution / location 这类更自然但不在词表里的类型。
-# 直接丢弃会把机构节点降级成 concept，前端就少了对应的颜色与图例。
+# 收纳模型常写的类型别名，避免机构节点被降级成 concept。
 _KIND_ALIASES = {
     "people": "person",
     "human": "person",
@@ -79,8 +60,7 @@ def canonical_kind(value: str | None, default: str = "concept") -> str:
     return kind if kind in _ALLOWED_KINDS else default
 
 
-# 末尾敬称不参与实体身份。只去后缀，不动中间的词 ——「陈嘉庚先生」与「陈嘉庚」
-# 是同一人，而「先生」本身可能是地名的一部分。
+# 末尾敬称不参与实体身份，只去后缀、不动中间的词。
 _HONORIFIC_RE = re.compile(r"\s*(先生|女士|教授|博士|老师|馆长|院士|同志)$")
 
 # 全角/半角统一后，名字内部的多余空白都要折叠。
@@ -88,19 +68,17 @@ _SPACE_RE = re.compile(r"\s+")
 
 
 def to_simplified(text: str) -> str:
+    """按内置字表转简体。"""
     return (text or "").translate(TRAD_TO_SIMP_TABLE)
 
 
 def to_traditional(text: str) -> str:
+    """按内置字表转繁体。"""
     return (text or "").translate(SIMP_TO_TRAD_TABLE)
 
 
 def normalize_entity_name(name: str) -> str:
-    """机械归一化：NFKC、空白折叠、去末尾敬称、转简体。
-
-    不做大小写折叠：英文人名「Wang, Y」与「wang, y」在展示上不同，
-    但 SQL 匹配时由调用方用 `lower()` 处理。
-    """
+    """机械归一化：NFKC、空白折叠、去末尾敬称、转简体，不做大小写折叠。"""
     text = unicodedata.normalize("NFKC", str(name or "")).strip()
     text = _SPACE_RE.sub(" ", text)
     text = _HONORIFIC_RE.sub("", text).strip()
@@ -108,11 +86,7 @@ def normalize_entity_name(name: str) -> str:
 
 
 def name_variants(name: str) -> set[str]:
-    """SQL 精确匹配用的表层写法集合。
-
-    查询「陈嘉庚」时也要能命中库里写作「陳嘉庚」的行；查询某别名时同理。
-    返回原始写法、归一化写法与简繁互换写法，空值丢弃。
-    """
+    """返回 SQL 精确匹配用的表层写法集合：原始、归一化与简繁互换写法。"""
     raw = str(name or "").strip()
     base = normalize_entity_name(raw)
     if not base:
@@ -125,11 +99,7 @@ def name_variants(name: str) -> set[str]:
 
 
 class EntityResolver:
-    """按别名表把名字解析成规范名。
-
-    `alias_map` 的键与值都应当是人工维护的别名表内容；构造时会把键和值
-    都做机械归一化，避免「表里有别名但大小写/简繁不同」导致的漏匹配。
-    """
+    """按别名表把名字解析成规范名。"""
 
     def __init__(self, alias_map: dict[str, str] | None = None):
         self._alias: dict[str, str] = {}
@@ -144,6 +114,7 @@ class EntityResolver:
             self._display[canonical_base] = str(canonical).strip()
 
     def canonical(self, name: str) -> str:
+        """沿别名链解析出规范名。"""
         base = normalize_entity_name(name)
         if not base:
             return str(name or "").strip()
@@ -159,20 +130,17 @@ class EntityResolver:
         return self._display.get(canonical, canonical)
 
     def variants(self, name: str) -> set[str]:
-        """某实体在 SQL 里可能出现的全部写法。
-
-        包括简繁互换、敬称写法，以及所有以它为规范名的别名。
-        """
+        """返回某实体在 SQL 里可能出现的全部写法，含简繁互换、敬称与别名链。"""
         canonical = self.canonical(name)
         surfaces = set(name_variants(name)) | set(name_variants(canonical))
         for alias_base in self._alias:
-            # 别名可以成链（「厦大嘉庚」→「嘉庚学院」→ 规范名），
-            # 只比较直接目标会漏掉链上的表层写法。
+            # 别名可成链，需比较链末的规范名而不是直接目标。
             if self.canonical(alias_base) == canonical:
                 surfaces |= name_variants(alias_base)
         return surfaces
 
     def aliases_of(self, name: str) -> list[str]:
+        """返回以该名字为规范名的全部别名，按字典序排列。"""
         canonical = self.canonical(name)
         out = [alias for alias in self._alias if self.canonical(alias) == canonical]
         out.sort()

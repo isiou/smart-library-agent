@@ -1,8 +1,6 @@
-"""自助改密端点 `POST /api/v1/auth/password` 的契约与吊销语义。
+"""自助改密端点 `POST /api/v1/auth/password` 的契约与令牌吊销语义。"""
 
-用例自建专属账号（`POST /admin/users`），避免改动 `student1` / `admin` 的口令 ——
-测试库按 session 播种一次，改掉公共账号的密码会让同会话后续所有用例登录失败。
-"""
+# 用例必须自建专属账号，改动公共账号口令会让同会话后续用例登录失败
 
 from __future__ import annotations
 
@@ -23,14 +21,17 @@ def _create_user(client, admin: dict, *, role: str = "student") -> tuple[str, st
 
 
 def _login(client, username: str, password: str):
+    """发送登录请求并返回响应。"""
     return client.post("/api/v1/auth/login", data={"username": username, "password": password})
 
 
 def _headers(token: str) -> dict:
+    """由 token 构造认证请求头。"""
     return {"Authorization": f"Bearer {token}"}
 
 
 def _get_token(client, username: str, password: str) -> str:
+    """登录并返回访问令牌。"""
     resp = _login(client, username, password)
     assert resp.status_code == 200, resp.text
     return resp.json()["access_token"]
@@ -63,8 +64,7 @@ def test_change_password_revokes_old_sessions(client, admin):
 
 
 def test_wrong_old_password_keeps_account_intact(client, admin):
-    """旧密码错误返回 400（契约线裁定：401 会触发前端全局登出拦截器），
-    且不改口令、不吊销现有会话。"""
+    """旧密码错误返回 400，且不改口令、不吊销现有会话。"""
     username, old_password = _create_user(client, admin)
     token = _get_token(client, username, old_password)
 
@@ -102,6 +102,7 @@ def test_same_password_is_rejected(client, admin):
 
 
 def test_new_password_below_minimum_is_422(client, admin):
+    """新密码低于最小长度返回 422。"""
     username, old_password = _create_user(client, admin)
     token = _get_token(client, username, old_password)
 
@@ -129,6 +130,7 @@ def test_new_password_over_bcrypt_bytes_is_422(client, admin):
 
 
 def test_requires_login(client):
+    """未登录改密返回 401。"""
     resp = client.post(
         "/api/v1/auth/password",
         json={"old_password": "x", "new_password": "newpass456"},

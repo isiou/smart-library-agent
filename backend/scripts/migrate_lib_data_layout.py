@@ -35,6 +35,7 @@ from app.cli import support as L  # noqa: E402,N812
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """构建命令行参数解析器。"""
     parser = argparse.ArgumentParser(
         description="Migrate lib-data/ to the ASCII layout.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -108,6 +109,7 @@ def migrate(root: Path, *, apply: bool) -> int:
 
 
 def main() -> int:
+    """入口：解析参数并执行迁移。"""
     L.setup_console()
     args = build_parser().parse_args()
     return migrate(args.lib_data, apply=args.apply)

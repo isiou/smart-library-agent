@@ -1,24 +1,4 @@
-"""红树学人档案清理：按主题规则裁剪论文、归档无关条目，并支持回滚。
-
-背景
-
-开放数据导入把 10,417 位作者、117,376 篇论文整体放进了「红树学人档案」。其中真正
-与红树林研究相关的只有约 260 位作者、600 余篇论文 —— 其余是化学、医学、物理等
-全学科作者库。页面上的学人档案因此看起来「每个词条都无关」。
-
-清理分两步，且都可配置：
-
-  1) 论文级：条目正文每行是一篇论文，按主题正则保留命中行；
-  2) 条目级：保留论文数低于阈值时归档整条记录（正文与三元组保留，公开展示隐藏）。
-
-安全约束
-
-  - 默认 dry-run，`--apply` 才写库；
-  - 写库前把受影响条目的完整行与三元组复制到一个独立的 SQLite 备份库；
-  - `--rollback` 按备份逐列恢复（用 UPDATE 而不是 REPLACE，避免触发
-    展览停靠点的外键 SET NULL）；
-  - 原文保存在 `content_archive`，即使不清空当前正文也能复核「删掉了什么」。
-"""
+"""红树学人档案清理：按主题规则裁剪论文、归档无关条目，并支持回滚。"""
 
 from __future__ import annotations
 
@@ -37,16 +17,16 @@ from app.utils.datetimes import now_local_iso, now_local_naive
 BACKUP_PREFIX = "scholar-cleanup"
 ARCHIVE_REASON_PREFIX = "scholar_cleanup:"
 PAPER_PREDICATES = ("发表", "刊载于", "发表日期")
-# LLM 重抽会把论文关系改写成这些同义谓词；清理时也必须按题名裁掉，
-# 否则「已从正文移除的论文」仍会以 著有/收录于 的形式留在图谱里。
+# LLM 重抽产生的同义谓词也要按题名裁剪，避免已移除论文留在图谱里。
 LLM_PAPER_PREDICATES = ("著有", "收录于", "发表年代", "发表年代为", "发表年份范围", "年代范围")
 
 
 @dataclass
 class CleanupRules:
+    """学人档案清理的主题规则与阈值。"""
+
     collection_type: str = "hongshu"
-    # 只处理开放数据导入的学人行。人工整理的卢昌义档案等 `demo:` 条目不归主题
-    # 过滤管：它们本来就是为红树学人档案写的，正文里没有英文 mangrove 不代表无关。
+    # 只处理开放数据导入的学人行，demo: 人工条目不归主题过滤管。
     source_prefix: str = "libdata:scholar:"
     include_patterns: list[str] = field(default_factory=list)
     exclude_patterns: list[str] = field(default_factory=list)
@@ -56,17 +36,20 @@ class CleanupRules:
     _exclude: list[re.Pattern] = field(default_factory=list, repr=False)
 
     def compile(self) -> None:
+        """预编译包含/排除正则。"""
         self._include = [re.compile(pattern, re.IGNORECASE) for pattern in self.include_patterns]
         self._exclude = [re.compile(pattern, re.IGNORECASE) for pattern in self.exclude_patterns]
 
     @property
     def include(self) -> list[re.Pattern]:
+        """包含正则，按需编译。"""
         if self.include_patterns and not self._include:
             self.compile()
         return self._include
 
     @property
     def exclude(self) -> list[re.Pattern]:
+        """排除正则，按需编译。"""
         if self.exclude_patterns and not self._exclude:
             self.compile()
         return self._exclude
@@ -74,6 +57,8 @@ class CleanupRules:
 
 @dataclass
 class ItemPlan:
+    """单个条目的清理决策与前后对照。"""
+
     item_id: int
     title: str
     creator: str
@@ -90,6 +75,7 @@ class ItemPlan:
 
     @property
     def removed_papers(self) -> int:
+        """被移除的论文数。"""
         return self.total_papers - self.kept_papers
 
 
@@ -125,11 +111,7 @@ def _line_reason(line: str, rules: CleanupRules) -> str | None:
 
 
 def describe_papers(lines: list[str]) -> str:
-    """按保留论文重新生成学人档案提要。
-
-    只统计**列出的**论文。原提要里的「共 N 篇」是源数据总数，清理后继续沿用
-    会把 184 篇写成只保留 20 篇的档案，读者无法判断眼前这份列表是否完整。
-    """
+    """按保留论文重新生成学人档案提要，只统计列出的论文。"""
     papers = parse_papers("\n".join(lines))
     if not papers:
         return "已清理：没有保留主题相关论文"
@@ -172,8 +154,7 @@ def plan_item(row: sqlite3.Row | dict, rules: CleanupRules) -> ItemPlan:
     current_content = str(row["content"] or "")
     if kept and len(kept) >= rules.min_kept_papers:
         description = describe_papers(kept)
-        # 上次清理可能已经把正文裁短；这次规则放宽后要从 content_archive 恢复，
-        # 所以不能只看「这次删了几行」，还要看写回的内容是否与当前不同。
+        # 规则放宽时要从 content_archive 恢复，需比较写回内容与当前正文是否不同。
         needs_write = bool(removed) or current_content != new_content
         action = "trim" if needs_write else "keep"
     elif rules.archive_items_without_matches:
@@ -186,8 +167,7 @@ def plan_item(row: sqlite3.Row | dict, rules: CleanupRules) -> ItemPlan:
 
     was_archived = str(row["status"] or "") == "archived"
     if action == "keep" and was_archived:
-        # `--include-archived` 下，条目已符合规则但状态仍是 archived；
-        # 需要一个 trim 动作把它恢复为 completed。
+        # 已归档条目重新符合规则时借 trim 动作恢复为 completed。
         action = "trim"
 
     return ItemPlan(
@@ -214,6 +194,7 @@ def _iter_items(
     *,
     include_archived: bool = False,
 ):
+    """按规则筛选待评估的条目行。"""
     query = """
         SELECT id, title, creator, content, content_archive, description, status
         FROM special_collection_items
@@ -239,6 +220,13 @@ def build_plan(
     *,
     include_archived: bool = False,
 ) -> list[ItemPlan]:
+    """对符合规则的条目逐个生成清理计划。
+
+    Args:
+        connection: 数据库连接
+        rules: 规则集合
+        limit: 返回条数上限
+    """
     previous_factory = connection.row_factory
     connection.row_factory = sqlite3.Row
     try:
@@ -251,6 +239,7 @@ def build_plan(
 
 
 def summarize(plans: list[ItemPlan], rules: CleanupRules) -> dict:
+    """汇总清理计划的动作、论文计数与命中原因。"""
     actions = Counter(plan.action for plan in plans)
     reasons: Counter = Counter()
     for plan in plans:
@@ -278,10 +267,6 @@ def summarize(plans: list[ItemPlan], rules: CleanupRules) -> dict:
     }
 
 
-def _now_iso() -> str:
-    return now_local_iso()
-
-
 def create_backup(
     connection: sqlite3.Connection,
     item_ids: list[int],
@@ -290,11 +275,7 @@ def create_backup(
     backup_dir: Path,
     summary: dict,
 ) -> Path:
-    """把受影响条目的完整行与三元组复制到独立备份库。
-
-    用 SQLite 的 ATTACH 而不是 JSON：40 万条三元组写成 JSON 既慢又占内存，
-    而备份库可以直接用 SQL 逐列恢复，类型与 NULL 都不会丢。
-    """
+    """把受影响条目的完整行与三元组复制到独立备份库。"""
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = now_local_naive().strftime("%Y%m%d-%H%M%S")
     path = backup_dir / f"{BACKUP_PREFIX}-{stamp}.db"
@@ -307,7 +288,7 @@ def create_backup(
         connection.executemany(
             "INSERT INTO cleanup_backup.cleanup_meta (key, value) VALUES (?, ?)",
             [
-                ("created_at", _now_iso()),
+                ("created_at", now_local_iso()),
                 ("source_db", str(sqlite_path())),
                 ("summary", json.dumps(summary, ensure_ascii=False)),
             ],
@@ -346,11 +327,7 @@ def _kept_titles(lines: list[str]) -> set[str]:
 
 
 def rebuild_triples(connection: sqlite3.Connection, plan: ItemPlan) -> None:
-    """按保留论文重建三元组。
-
-    非论文关系（`任职于` 等）原样保留；论文关系只保留题名仍在正文里的那些，
-    并为缺失的论文补上确定性的 `发表 / 刊载于 / 发表日期` 边。
-    """
+    """按保留论文重建三元组，非论文关系原样保留。"""
     existing = connection.execute(
         "SELECT subject, predicate, object, subject_type, object_type, confidence, source_span "
         "FROM knowledge_triples WHERE item_id = ?",
@@ -426,8 +403,7 @@ def apply_plan(
     backup_path = create_backup(
         connection,
         [plan.item_id for plan in affected],
-        # 归档不删三元组（图谱查询会按 status 排除它们），只有裁剪会重写三元组，
-        # 因此备份只需要保存裁剪条目的原三元组。
+        # 归档不删三元组，备份只需保存裁剪条目的原三元组。
         triple_item_ids=[plan.item_id for plan in affected if plan.action == "trim"],
         backup_dir=backup_dir,
         summary=summary,
@@ -449,8 +425,7 @@ def apply_plan(
                     "WHERE id = ?",
                     (reason, plan.item_id),
                 )
-                # 三元组保留：load_graph / search / profile 都按 status 排除归档条目，
-                # 保留它们才能让 `--rollback` 或放宽规则后的重新评估完整恢复图谱。
+                # 归档保留三元组，回滚或放宽规则后才能完整恢复图谱。
                 continue
 
             assignments = [
@@ -475,11 +450,12 @@ def apply_plan(
         connection.commit()
 
     summary["backup"] = str(backup_path)
-    summary["applied_at"] = _now_iso()
+    summary["applied_at"] = now_local_iso()
     return backup_path, summary
 
 
 def write_report(summary: dict, path: Path) -> Path:
+    """把统计写成 JSON 报告。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
@@ -545,11 +521,7 @@ def write_markdown_report(summary: dict, path: Path) -> Path:
 
 
 def rollback(connection: sqlite3.Connection, backup_path: Path) -> dict:
-    """按备份库恢复条目与三元组。
-
-    用逐列 UPDATE 而不是 `INSERT OR REPLACE`：REPLACE 会先删行，触发
-    `exhibition_stops.item_id ON DELETE SET NULL`，展览的停靠点会被悄悄清空。
-    """
+    """按备份库逐列 UPDATE 恢复条目与三元组，避免 REPLACE 触发外键 SET NULL。"""
     backup_path = Path(backup_path)
     if not backup_path.exists():
         raise FileNotFoundError(f"备份不存在：{backup_path}")
@@ -575,8 +547,7 @@ def rollback(connection: sqlite3.Connection, backup_path: Path) -> dict:
             f"UPDATE main.special_collection_items AS m SET {assignments} "
             "WHERE m.id IN (SELECT id FROM cleanup_backup.items)"
         )
-        # 只覆盖备份里真的保存了三元组的条目（裁剪项）。归档项的三元组在清理时
-        # 并未删除，若按 items 全量删除再恢复，会把它们静默丢掉。
+        # 只恢复备份里真的保存了三元组的裁剪项，避免静默丢掉归档项的三元组。
         connection.execute(
             "DELETE FROM main.knowledge_triples "
             "WHERE item_id IN (SELECT DISTINCT item_id FROM cleanup_backup.triples)"
@@ -608,6 +579,6 @@ def rollback(connection: sqlite3.Connection, backup_path: Path) -> dict:
         "restored_items": restored_items,
         "restored_triples": restored_triples,
         "backup": str(backup_path),
-        "rolled_back_at": _now_iso(),
+        "rolled_back_at": now_local_iso(),
         "note": "向量索引未被清理脚本删除；若条目当时已索引，恢复后无需重建。",
     }

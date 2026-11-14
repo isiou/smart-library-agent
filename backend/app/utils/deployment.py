@@ -9,7 +9,11 @@ _LOOPBACK_NAMES = {"localhost"}
 
 
 def is_loopback_host(host: str) -> bool:
-    """判断绑定地址是否只对本机可见。"""
+    """判断绑定地址是否只对本机可见。
+
+    Args:
+        host: 待判断的绑定地址。
+    """
     value = (host or "").strip().strip("[]").lower()
     if not value:
         return False
@@ -24,8 +28,12 @@ def is_loopback_host(host: str) -> bool:
 def assert_safe_bind(host: str, allow_insecure: bool) -> None:
     """非 loopback 绑定必须显式放行，否则拒绝启动。
 
-    默认管理员口令与无 TLS 仅适用于本机/内网演示。这个检查不是 TLS 替代品，
-    只是把「把演示配置直接暴露到公网」变成需要明确确认的动作。
+    Args:
+        host: 绑定地址。
+        allow_insecure: 是否显式放行不安全部署。
+
+    Raises:
+        RuntimeError: 非 loopback 绑定且未显式放行。
     """
     if is_loopback_host(host) or allow_insecure:
         return

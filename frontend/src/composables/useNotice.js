@@ -20,10 +20,8 @@ const items = ref([])
 let seq = 0
 
 /**
- * @param {string} message 给用户看的一句话，不含技术细节
- * @param {'success'|'error'|'warning'|'info'} [type='success']
- * @param {{ duration?: number }} [options] duration 为 0 时保持显示直到手动关闭
- * @returns {number} 提示 id
+ * 给用户看的一句话由 `message` 传入，不含技术细节；`type` 取 success / error /
+ * warning / info；`options.duration` 为 0 时保持显示直到手动关闭。返回提示 id。
  */
 export function notify(message, type = 'success', { duration = 4000 } = {}) {
   if (!message) return 0
@@ -36,10 +34,12 @@ export function notify(message, type = 'success', { duration = 4000 } = {}) {
   return id
 }
 
+/** 移除一条轻提示；id 不存在时无副作用。 */
 export function dismiss(id) {
   items.value = items.value.filter((item) => item.id !== id)
 }
 
+/** 轻提示队列与操作；与直接调用 `notify` / `dismiss` 等价。 */
 export function useNotice() {
   return { items, notify, dismiss }
 }

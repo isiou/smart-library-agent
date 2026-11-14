@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 
 
 class SyncRunOut(BaseModel):
+    """一次同步运行的记录。"""
+
     id: int
     task: str
     trigger: str
@@ -21,6 +23,8 @@ class SyncRunOut(BaseModel):
 
 
 class SyncTaskOut(BaseModel):
+    """一个同步任务的配置与运行状态。"""
+
     key: str
     label: str
     description: str
@@ -36,6 +40,8 @@ class SyncTaskOut(BaseModel):
 
 
 class SyncWechatOut(BaseModel):
+    """公众号同步的配置状态。"""
+
     provider: str
     configured: bool
     hint: str = ""
@@ -43,6 +49,8 @@ class SyncWechatOut(BaseModel):
 
 
 class SyncContentOut(BaseModel):
+    """各内容库的规模统计。"""
+
     knowledge_total: int
     knowledge_official: int
     regulations_total: int
@@ -61,6 +69,8 @@ class SyncContentOut(BaseModel):
 
 
 class SyncDashboardOut(BaseModel):
+    """同步管理仪表盘聚合。"""
+
     online_data_mode: str
     online_data_enabled: bool
     tasks: list[SyncTaskOut]
@@ -70,6 +80,8 @@ class SyncDashboardOut(BaseModel):
 
 
 class SyncTaskSettingIn(BaseModel):
+    """一个同步任务的可写配置。"""
+
     task: Literal["latest_news", "catalog_highlights", "official_content"]
     enabled: bool
     interval_hours: float = Field(ge=1, le=168)
@@ -77,10 +89,14 @@ class SyncTaskSettingIn(BaseModel):
 
 
 class SyncSettingsUpdate(BaseModel):
+    """批量写入同步配置的请求体。"""
+
     tasks: list[SyncTaskSettingIn] = Field(min_length=1, max_length=3)
 
 
 class SyncTriggerOut(BaseModel):
+    """手动触发同步的受理结果。"""
+
     task: str
     status: str
     run_id: int | None = None

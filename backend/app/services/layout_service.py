@@ -1,17 +1,4 @@
-"""馆藏空间布局服务（v5.1 直角化手动描点 + 目录优先定位）。
-
-数据源由 v5 手动描点导出并规范化：
-
-- 所有轮廓与图元吸附到 1px 正交网格，近似矩形取包围盒，L 形保留直角凹口；
-- 中庭统一为 72×106 的居中矩形，作为叠加区域，不是楼板孔洞；
-- 当前只保留书架色块与中庭，没有卫生间、楼梯、房间号等设施点；
-- 一个分区可能由多个 feature 组成，定位必须落到具体 feature，
-  不能把多个离散色块求平均中心；
-- 模型不是 CAD/BIM，也没有书架级 XY 坐标；具体图书位置以目录馆藏地和现场架标为准。
-
-本服务只负责把数据整理成 API，并处理“目录馆藏地优先 → 分类号兜底”的语义。
-不生成任何书架级坐标，也不把旧图中的架号范围插值成单架。
-"""
+"""馆藏空间布局服务（v5.1 直角化手动描点 + 目录优先定位）。"""
 
 from __future__ import annotations
 
@@ -207,6 +194,7 @@ def parse_call_number(call_number: str | None) -> dict[str, str | None]:
 
 
 def parse_class(call_no: str | None) -> str | None:
+    """取索书号里的分类号。"""
     return parse_call_number(call_no).get("classCode")
 
 
@@ -221,6 +209,7 @@ def class_prefix_for_token(token: str | None) -> str | None:
 
 
 def parse_floor_from_text(text: str | None) -> int | None:
+    """从馆藏地文本里解析楼层号。"""
     value = _normalize(text)
     if not value:
         return None
@@ -233,6 +222,7 @@ def parse_floor_from_text(text: str | None) -> int | None:
 
 
 def parse_rack_number(text: str | None) -> int | None:
+    """从文本里解析架号。"""
     value = _normalize(text)
     if not value:
         return None
@@ -254,10 +244,7 @@ def class_zone_map() -> dict[str, tuple[int, str]]:
 
 
 def _class_fallback(class_prefix: str | None, class_letter: str | None) -> tuple[int | None, str | None]:
-    """从 v5.1 分区的 classificationCodes 反查楼层与分区。
-
-    先查两字母/精确前缀，再退回单字母；v5.1 保留 F4-K，因此 K 不再只有楼层。
-    """
+    """从 v5.1 分区的 classificationCodes 反查楼层与分区。"""
     for code in (class_prefix, class_letter):
         if not code:
             continue
@@ -305,6 +292,7 @@ def _special_rule(location_text: str) -> str | None:
 
 
 def _periodical_zone(location_text: str) -> dict[str, Any] | None:
+    """把期刊类馆藏地映射到五楼分区。"""
     if "报纸" in location_text:
         return _zone("F5", "F5-报纸")
     if "外文" in location_text:
@@ -367,8 +355,10 @@ def locate(
 ) -> dict[str, Any]:
     """把索书号与目录馆藏地解析成示意定位结果。
 
-    `shelf_text` 是目录馆藏地原文（如「三楼嘉庚新书022架」），`shelf_number`
-    是单独的架号字段。两者都没有时只能按分类号推断楼层/学科区。
+    Args:
+        call_no: 索书号。
+        shelf_text: 目录馆藏地原文，如「三楼嘉庚新书022架」。
+        shelf_number: 单独的架号字段。
     """
     result = _empty_result(call_no)
     parsed = parse_call_number(call_no)
@@ -419,8 +409,7 @@ def locate(
     zone: dict[str, Any] | None = None
     if special == "periodicals" and floor_number == 5:
         zone = _periodical_zone(location_text)
-    # 只有馆藏地没有改变楼层时，分类兜底的分区才有效；目录说三楼时
-    # 不能把四楼的 TP 分区硬套上去。
+    # 分类兜底分区只在与显式目录楼层同层时有效。
     if zone is None and fallback_zone_id and fallback_floor == floor_number:
         zone = _zone(f"F{fallback_floor}", fallback_zone_id) if fallback_floor else None
     if zone is None:
@@ -448,9 +437,7 @@ def locate(
         resolved_by = "unresolved"
 
     if requested_shelf and floor is not None:
-        # 新书/新书架的“仅到楼层”不能覆盖同层分类分区的精确架号；
-        # 该分类分区尚未描色时，允许按本层架号找已描色的相邻书架段；
-        # 连分类分区都没有时不做跨区猜测。
+        # 新书架不覆盖同层精确架号；分区未描色时可按本层架号找已描色书架段，不做跨区猜测。
         allow_floor_search = special != "named_shelf" or (
             zone is not None and not _features_for_zone(floor, zone)
         )

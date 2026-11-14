@@ -8,9 +8,7 @@ import re
 import uuid
 from pathlib import Path
 
-import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from ollama import ResponseError
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,6 +40,7 @@ from app.utils import rate_limit
 from app.utils.audit import audit
 from app.utils.auth import require_admin
 from app.utils.executors import run_llm
+from app.utils.model_errors import is_model_unavailable_error
 from app.utils.pagination import page_window
 from app.utils.sql import escape_like
 
@@ -50,25 +49,21 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
 
 _STALE_PDF_MESSAGE = "处理失败：服务重启前未能完成，请重新上传。"
-# 内容已入库但语义索引未建立时的统一提示：出现在条目响应的 index_warning 字段。
-# 文案固定、不带异常细节 —— 异常文本可能携带类型、URL 或内部路径，见 _index_error_category。
 _INDEX_WARNING = "语义索引暂未建立：内容已保存，请稍后在管理页重建索引。"
 # “重建全部”按批取整行的大小。特藏重建同款分批（special_collection_service.reindex_items）。
 _REINDEX_BATCH_SIZE = 50
 
 
 def _index_error_category(exc: BaseException) -> str:
-    """把向量化异常折算成响应体里的短类别文案。
-
-    原始异常只进日志（exc_info=True）；按异常类型分类，不按异常消息文本匹配。
-    """
-    if isinstance(exc, (httpx.HTTPError, TimeoutError, ConnectionError, ResponseError)):
+    """把向量化异常折算成响应体里的短类别文案。"""
+    if is_model_unavailable_error(exc):
         # Ollama 连不上、超时或返回错误响应，最终都落到这几类。
         return "嵌入服务不可用"
     return "向量库写入失败"
 
 
 def _entry_response(entry: KnowledgeEntry, *, index_warning: str | None = None) -> KnowledgeEntryResponse:
+    """构造条目响应并附加索引提示。"""
     payload = KnowledgeEntryResponse.model_validate(entry)
     payload.index_warning = index_warning
     return payload
@@ -90,17 +85,12 @@ async def _vectorize_and_mark(
         return _entry_response(entry, index_warning=_INDEX_WARNING)
     entry.is_vectorized = written > 0
     await session.commit()
-    # `updated_at` 由库端 onupdate 维护，提交后属性过期；序列化前 refresh，避免在
-    # async greenlet 之外触发懒加载。
     await session.refresh(entry)
     return None
 
 
 async def recover_stale_pdf_entries() -> int:
-    """把上次进程遗留的 `processing` 条目标为 `failed`。
-
-    只在启动时调用：后台任务活在当前进程里，重启后这些行永远不会再被推进。
-    """
+    """启动时把上次进程遗留的 processing 条目标为 failed。"""
     async with async_session() as session:
         rows = (
             (await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.status == "processing")))
@@ -122,8 +112,6 @@ async def recover_stale_pdf_entries() -> int:
 
 @router.get("", response_model=KnowledgeListOut)
 async def list_entries(
-    # 必须有上界：否则 `size=-1` 会以 `LIMIT -1` 传到 SQLAlchemy，而 SQLite 把
-    # 它当成「不限量」，整张表连同每行的 PDF/公众号全文 `content` 一起返回。
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=100),
     q: str = "",
@@ -132,9 +120,15 @@ async def list_entries(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    # 可见性口径（用户裁定，2026-11 终版）：知识库正文与板块**仅管理员可直接
-    # 查看**；所有用户（含游客）只能通过智能助手检索获取内容（工具层直查
-    # ChromaDB，不经本端点，见 app/tools/knowledge_search.py）。
+    """知识库条目分页列表，仅管理员。
+
+    Args:
+        page: 页码，从 1 开始
+        size: 每页条数
+        q: 检索词
+        category: 分类名
+        source: 来源标识
+    """
     offset, limit = page_window(page, size)
     query = select(KnowledgeEntry)
     count_query = select(func.count(KnowledgeEntry.id))
@@ -215,15 +209,7 @@ async def get_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """读取单条知识库条目；**仅管理员**。
-
-    可见性口径（用户裁定，2026-11 终版）：知识库正文与板块仅管理员可直接查看，
-    游客与普通用户只能通过智能助手检索获取内容。因此这里用 `require_admin`
-    而非 `get_current_user`——普通登录用户会得到 403 而不是 401，前端拦截器
-    只对 401 触发全局登出，403 留在原页面展示权限提示，不会把人踢下线。
-    匿名请求仍为 401（`require_admin` 内部先过登录），前端据此提示"该功能
-    需要登录"。对话侧检索见 `app/tools/knowledge_search.py`（对所有人开放）。
-    """
+    """读取单条知识库条目，仅管理员。"""
     entry = await session.get(KnowledgeEntry, entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="知识条目不存在")
@@ -237,6 +223,7 @@ async def create_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """新建知识库条目并建立向量索引。"""
     entry = KnowledgeEntry(
         title=body.title,
         content=body.content,
@@ -250,8 +237,6 @@ async def create_entry(
     await session.refresh(entry)
     audit("knowledge_create", actor_id=_admin.id, target=entry.id, request=request)
 
-    # 嵌入是最长 120s 的网络调用；先收口 refresh 留下的读事务，不让 WAL 快照
-    # 被钉住（对齐 reindex_entry 的做法）。
     await session.commit()
 
     warning = await _vectorize_and_mark(session, entry, "Vectorization failed for entry %s")
@@ -268,6 +253,7 @@ async def update_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """更新知识库条目并重建向量。"""
     result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
@@ -284,8 +270,6 @@ async def update_entry(
     await session.refresh(entry)
     audit("knowledge_update", actor_id=_admin.id, target=entry.id, request=request)
 
-    # 嵌入是最长 120s 的网络调用；先收口 refresh 留下的读事务，不让 WAL 快照
-    # 被钉住（对齐 reindex_entry 的做法）。
     await session.commit()
 
     # replace_entry_vectors 先算嵌入再删旧向量，失败时原有向量分毫未动。
@@ -302,15 +286,12 @@ async def delete_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """删除知识库条目及其向量。"""
     result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="条目不存在")
 
-    # 顺序很重要：先把「已索引」标记降下来并提交，再删向量。
-    # 反过来（先删向量）如果随后 commit 失败，库里会留下「行还在、标记仍是
-    # is_vectorized=True、向量已经没了」的静默丢失 —— 检索永远查不到它，而
-    # 所有地方都显示它已索引。降标记后失败，最坏只是孤儿向量，且已被标记出来。
     entry.is_vectorized = False
     await session.commit()
 
@@ -320,8 +301,6 @@ async def delete_entry(
         logger.exception("Failed to delete vectors for knowledge entry %s", entry_id)
         raise HTTPException(status_code=500, detail="删除语义索引失败，请稍后重试。") from e
 
-    # 提交后上面的 `entry` 已过期（expire_on_commit）；再取一次拿到可直接删除的
-    # 实例，避免在 async 会话里对过期属性触发隐式加载（MissingGreenlet）。
     entry = await session.get(KnowledgeEntry, entry_id)
     if entry is not None:
         await session.delete(entry)
@@ -345,12 +324,9 @@ async def upload_pdf(
 ):
     """上传 PDF 并转入后台处理。
 
-    `refine_provider` 默认取服务端的 `REFINE_PROVIDER`；DeepSeek API key 只从
-    环境变量读，绝不从请求里取。
+    Args:
+        refine_provider: 留空取服务端 `REFINE_PROVIDER`。
     """
-    # 上传解析是纯 CPU 活（分块读取 + pypdf 读页数 + 抽取），即使调用方是管理员
-    # 也要有独立配额：一个合法身份连续上传就能把工作线程池打满。
-    # 与 AI 整理的费用配额分开计，否则「整理几次」会把上传额度一起吃掉。
     rate_limit.check(request, _admin, limit=rate_limit.READ_LIMIT, scope="upload")
     if refine:
         rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
@@ -379,18 +355,12 @@ async def upload_pdf(
 
     # 保存文件
 
-    # 清洗客户端传来的文件名：它既写进 `title`，也用于磁盘上的文件名。
-    # os.path.basename 已经能挡住目录穿越，这里再剥掉控制字符并限制长度。
     raw_name = os.path.basename(file.filename or "upload.pdf")
     raw_name = re.sub(r"[\x00-\x1f\x7f]", "", raw_name)[:120]
     safe_filename = f"{uuid.uuid4().hex}_{raw_name}"
     file_path = os.path.join(UPLOAD_DIR, safe_filename)
-    # 写盘放到线程：这是全项目唯一的异步文件写入点，为它保留 aiofiles 依赖
-    # 不值得，一次 to_thread 的粒度已经足够。
     await asyncio.to_thread(Path(file_path).write_bytes, content)
 
-    # 页数在启动后台流水线前检查：200 页的解析是分钟级 CPU 占用，等任务开始
-    # 才失败会让客户端先拿到 202、再在状态轮询里看到一个迟到的 failed。
     try:
         page_count = await asyncio.to_thread(DocumentService.pdf_page_count, file_path)
     except Exception as exc:
@@ -404,9 +374,6 @@ async def upload_pdf(
 
     # 建占位条目并启动后台任务
 
-    # 从这里开始，任何失败都要同时清理保存的文件与占位行：漏掉任一项，要么是已
-    # 上传的文件留在磁盘上，要么是留下一条永远 `status='processing'` 的行 —— 客户
-    # 端拿不到 entry_id，也就永远查不到它。
     from app.main import track_background_task
 
     title = raw_name.replace(".pdf", "")
@@ -436,12 +403,8 @@ async def upload_pdf(
                 refine_provider,
             )
         )
-        # PDF 上传建出的条目同样算一次 create 审计；放在任务登记之后，
-        # 回滚路径（任务登记失败）不会留下一条没落库的审计。
         audit("knowledge_create", actor_id=_admin.id, target=entry_id, request=request)
     except Exception as e:
-        # 回滚这次只做了一半的上传：删掉已保存的文件与占位行，
-        # 既不漏文件，也不留下查不到的 status='processing' 条目。
         with contextlib.suppress(OSError):
             os.remove(file_path)
         if entry_id is not None:
@@ -463,6 +426,7 @@ async def get_pdf_status(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """查询 PDF 处理进度。"""
     result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
@@ -485,17 +449,14 @@ async def _process_pdf_task(
     refine: bool,
     refine_provider: str,
 ):
-    """统一的 PDF 流水线：提取 → 清洗 → 整理 → 解析 → 嵌入。
-
-    不分块，每条知识条目对应一个向量。失败或被取消时把占位条目标为
-    `status="failed"`，绝不留在 `processing`。
-    """
+    """统一的 PDF 流水线：提取、清洗、整理、解析与嵌入。"""
     from app.database.models import KnowledgeEntry
     from app.database.session import async_session as bg_session_factory
 
     refine_provider = refine_provider or REFINE_PROVIDER
 
     async def _mark_failed() -> None:
+        """把占位条目标为失败。"""
         async with bg_session_factory() as bg_session:
             result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
             placeholder = result.scalar_one_or_none()
@@ -521,8 +482,6 @@ async def _process_pdf_task(
                 if entry:
                     entry.content = cleaned_text
                     entry.vectorization_version = VECTORIZATION_VERSION_CURRENT
-                    # 先提交再嵌入：把 SQLite 写锁跨在一次 Ollama 往返上，
-                    # 会阻塞所有其他写者。
                     await bg_session.commit()
 
             try:
@@ -576,10 +535,6 @@ async def _process_pdf_task(
         logger.info("Step 4: parsed %d entries", len(entries))
 
         # 步骤 5：先把所有行写完，再在没有打开事务的情况下嵌入。
-        #
-        # 回归绊线：写事务里不得夹着嵌入调用。SQLite 写锁一旦被跨在每一次 Ollama
-        # 往返上，一个产出 N 条目的 PDF 就会把锁按住 N 次网络调用，任何并发写入
-        # （例如另一个用户发一条对话消息）都会报 database is locked。
         targets: list[tuple[int, str, str]] = []
         async with bg_session_factory() as bg_session:
             result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
@@ -647,8 +602,6 @@ async def _process_pdf_task(
         )
 
     except asyncio.CancelledError:
-        # 关闭进程会取消后台任务，而 CancelledError 不是 Exception：不单独接住的话
-        # 占位条目永远停在 processing，管理页面上留下一条转不完的僵尸行。
         logger.warning("PDF processing cancelled for entry %s", entry_id)
         with contextlib.suppress(Exception):
             await _mark_failed()
@@ -673,6 +626,7 @@ async def import_wechat(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """从公众号链接或粘贴正文导入知识条目。"""
     # 抓正文同样会出站并做整页解析，按上传同口径限流。
     rate_limit.check(request, _admin, limit=rate_limit.READ_LIMIT, scope="upload")
     if body.url:
@@ -713,8 +667,6 @@ async def import_wechat(
     await session.refresh(entry)
     audit("knowledge_create", actor_id=_admin.id, target=entry.id, request=request)
 
-    # 嵌入是最长 120s 的网络调用；先收口 refresh 留下的读事务，不让 WAL 快照
-    # 被钉住（对齐 reindex_entry 的做法）。
     await session.commit()
 
     # 先嵌入再报成功：失败时条目仍留在列表里，必须同时标成未向量化。
@@ -733,6 +685,7 @@ async def reindex_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
+    """重建单条知识条目的向量索引。"""
     result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
@@ -765,16 +718,7 @@ async def reindex_all(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """重建整个知识 collection。
-
-    每条都走 `replace_entry_vectors`，它先算嵌入再删该条目的旧向量。集合不在开头
-    被清空，所以嵌入后端故障时既不会毁掉整个索引，也不可能照样返回 200。
-
-    一条都索引不了时返回非 2xx；部分成功返回 200，但带上明确的 `failed` 计数与逐条
-    错误，调用方不会把它误当成一次干净的重建。
-    """
-    # 只先取 id，再按批取整行：一次 select 全表会把全部条目正文（含 PDF/公众号
-    # 全文）一次性读进内存；分批后峰值只与批大小有关（对齐特藏 reindex_items）。
+    """重建整个知识 collection，逐条安全替换、不清空集合。"""
     entry_ids = list((await session.execute(select(KnowledgeEntry.id))).scalars().all())
     total = len(entry_ids)
 
@@ -807,8 +751,6 @@ async def reindex_all(
                 entry.is_vectorized = False
                 continue
             entry.is_vectorized = True
-            # 版本号在事件循环线程上回写：`_vectorize_entry` 在工作线程里跑，
-            # 而 `entry` 是绑在这个会话上的 ORM 对象。
             entry.vectorization_version = version
             indexed += 1
 
@@ -831,7 +773,3 @@ async def reindex_all(
         "failed": len(errors),
         "upgraded_to_version": VECTORIZATION_VERSION_CURRENT if upgrade else None,
     }
-
-
-# 向量化单条条目的实现在 `app/services/knowledge_vector_service.py`：
-# 管理端单条/批量重建与索引管理任务共用同一份版本判断。

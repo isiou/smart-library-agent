@@ -22,6 +22,3 @@ def get_current_datetime() -> str:
     now = datetime.now(BEIJING_TZ)
     weekday = WEEKDAY_NAMES[now.weekday()]
     return f"当前北京时间：{now.strftime('%Y年%m月%d日')} {weekday} {now.strftime('%H:%M:%S')}"
-
-
-get_current_datetime_tool = get_current_datetime

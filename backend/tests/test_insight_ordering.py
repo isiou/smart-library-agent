@@ -1,6 +1,4 @@
-"""
-`load_persisted*` 必须按严重级别排序，而不是按字符串字典序
-"""
+"""`load_persisted*` 必须按严重级别排序，而不是按字符串字典序"""
 # 回归绊线：按 `severity` 列排序只会得到字典序，`.desc()` 让 high 垫底、升序让 medium 落在 info 之后，用户看不到最要紧的结论排在最前
 
 from __future__ import annotations

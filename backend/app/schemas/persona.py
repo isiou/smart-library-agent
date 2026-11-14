@@ -1,9 +1,11 @@
-"""虚拟馆员人格与全生命周期接口模型（Tier 1.3 / 1.4）。"""
+"""虚拟馆员人格与全生命周期的响应模型。"""
 
 from pydantic import BaseModel, Field
 
 
 class PersonaOut(BaseModel):
+    """一个虚拟馆员人格的公开设定。"""
+
     key: str
     name: str
     tagline: str
@@ -17,6 +19,8 @@ class PersonaOut(BaseModel):
 
 
 class LifecycleOut(BaseModel):
+    """一个服务阶段的重点与工具偏好。"""
+
     stage: str
     label: str
     focus: list[str] = Field(default_factory=list)
@@ -37,5 +41,7 @@ class LifecycleMeOut(BaseModel):
 
 
 class PersonaListOut(BaseModel):
+    """人格列表与默认人格。"""
+
     items: list[PersonaOut]
     default: str

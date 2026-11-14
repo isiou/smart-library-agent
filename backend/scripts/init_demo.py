@@ -41,20 +41,11 @@ BACKEND = Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-# `L` 是刻意的短别名：本文件有上百处 `L.ok` / `L.info`，写全名会把正文淹没在
-# 模块名前缀里。行尾的 noqa 是给 ruff 看的（N812 要求别名小写）。
+# 短别名，避免模块前缀淹没正文。
 from app.cli import support as L  # noqa: E402,N812
 
 
-# 每个功能各自「有没有数据可演示」
-#
-# 这是脚本的价值所在：前面每一步都可能「成功但什么都没写」。
-# 播种脚本是同步语义（产物里没有的 demo 行会被删掉），一次语料调整就可能
-# 把某张表清空；而所有脚本都会正常退出。
-#
-# 元组字段依次是：功能、表名、轻量档最少应有、完整档最少应有、说明、是否只属于完整档。
-# 「只属于完整档」的不是「不检查」—— 完整档下它们必须达标，
-# 只是轻量档本来就没有这些数据，不该判失败。
+# 元组字段：功能、表名、轻量档最少应有、完整档最少应有、说明、是否只属于完整档。
 FEATURES: list[tuple[str, str, int, int, str, bool]] = [
     ("馆藏目录", "books", 10, 100_000, "图书检索 / 架位查询", False),
     ("登录用户", "users", 1, 1, "登录 / 读者画像 / 借阅", False),
@@ -82,6 +73,7 @@ FEATURES: list[tuple[str, str, int, int, str, bool]] = [
 
 
 def parse_args() -> argparse.Namespace:
+    """解析命令行参数。"""
     parser = argparse.ArgumentParser(
         description="从 0 到 1 初始化演示数据",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -108,6 +100,13 @@ OUTCOMES: list[tuple[str, str, float]] = []
 
 
 def record(name: str, status: str, seconds: float = 0.0) -> None:
+    """记录阶段结果供汇总。
+
+    Args:
+        name: 名称
+        status: 状态值
+        seconds: 秒数
+    """
     OUTCOMES.append((name, status, seconds))
 
 
@@ -149,8 +148,7 @@ def preflight(args: argparse.Namespace) -> bool:
             return False
 
     L.info("")
-    # 用 sqlite_path() 而不是 DATA_DIR / "library.db"：DATABASE_URL 可以被覆盖，
-    # 拼死路径时这里打印的库和实际写入的库可能不是同一个。
+    # 用 `sqlite_path()`，避免 DATABASE_URL 覆盖时与实际写入的库不一致。
     L.info("数据库：" + str(L.sqlite_path()))
     return True
 
@@ -273,11 +271,7 @@ def stage_models(args: argparse.Namespace) -> bool:
 
 
 def stage_vectors(args: argparse.Namespace) -> bool:
-    """建立向量索引。
-
-    走 API 而不是在进程里调服务函数：那是用户点按钮时走的同一条路径，
-    在进程里复刻一遍等于维护第二份实现。顺带还证明了后端带着新数据能起来。
-    """
+    """经 API 建立向量索引，与界面按钮走同一条路径。"""
     L.step("向量索引（知识库 / 规章 / 特藏）")
     if args.skip_vectors:
         L.skipped("--skip-vectors")
@@ -341,15 +335,10 @@ def stage_vectors(args: argparse.Namespace) -> bool:
 
 
 def verify(args: argparse.Namespace) -> bool:
-    """逐项核对每个功能是否真的有数据。
-
-    这是整个脚本最该存在的部分。 前面每一步都能「成功但什么都没写」：
-    播种是同步语义，一次语料调整就可能清空某张表，而脚本照常退出 0。
-    """
+    """逐项核对每个功能是否真的有数据。"""
     L.title("完整性自检")
 
-    # 用 sqlite_path() 而不是拼 `data/library.db`：DATABASE_URL 可以被覆盖，
-    # 硬编码路径会去核对另一个文件，然后照样报「达标」。
+    # 用 `sqlite_path()`，避免 DATABASE_URL 覆盖时核对到另一个文件。
     db_path = L.sqlite_path()
     if not db_path.exists():
         L.fail(f"数据库不存在：{db_path}")
@@ -376,8 +365,7 @@ def verify(args: argparse.Namespace) -> bool:
             count = con.execute(f'select count(*) from "{table}"').fetchone()[0]
 
             if full_only and not args.full:
-                # 轻量档本来就没有这些数据。显示出来让人知道缺什么、怎么补，
-                # 但不算失败 —— 否则 7 项红字会淹没真正的问题。
+                # 只属于完整档的项在轻量档不计失败。
                 print(f"    -- {label:<10}{count:>12,}{'需 --full':>12}  {note}")
                 continue
 
@@ -408,6 +396,7 @@ def verify(args: argparse.Namespace) -> bool:
 
 
 def summary(args: argparse.Namespace, success: bool) -> None:
+    """打印各阶段结果与下一步指引。"""
     L.title("结果")
 
     print()
@@ -433,6 +422,7 @@ def summary(args: argparse.Namespace, success: bool) -> None:
 
 
 def main() -> int:
+    """按阶段初始化演示数据并核对完整性。"""
     L.setup_console()
     args = parse_args()
 
@@ -455,8 +445,6 @@ def main() -> int:
     ]
     for stage in stages:
         if not stage(args):
-            # 演示数据之后的阶段失败不该掩盖前面已经建好的东西；
-            # 但没数据就没什么可演示的，停下来让人看清楚。
             summary(args, success=False)
             return 1
 
