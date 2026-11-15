@@ -269,6 +269,8 @@ backups/                      数据库备份
   畸形但 HTTP 200 的响应降级为空结果/空页面；HTTP 错误把 Provider 的 `error.message`
   与状态码带进 `SearchProviderError`。
 - **Search / Fetch 按成功请求计费，不做自动重试**：429/5xx 如实返回，避免隐藏延迟与重复计费。
+- **Search 请求必须携带用户原始问题。** `search_web` 把 `current_question` 作为 `ori_question`
+  传给 Provider，**取不到时退回 `query`**；Provider 在 `ori_question` 归一化为空时省略该键。
 - `DEEPSEEK_SEARCH_NEED_CONTENT` 默认 0：需要正文时优先用 `fetch_web_page` 只抓最相关链接，
   避免每次搜索都把整页正文塞进上下文；`content` 按配置截断。
 - **Fetch 由 DeepSeek 服务端抓取**，本地只校验 URL 形状（http/https、host、无凭据、≤8192），
@@ -320,7 +322,8 @@ backups/                      数据库备份
   并从右往左解析、取第一个非代理地址；扫描遇到无法解析的值就回退到对端地址（失败时收紧）。
   **`TRUSTED_PROXY_IPS` 默认为空 = 完全忽略转发头**；直连部署不要设它。
 - **两个独立配额桶**：`ANALYSIS_LIMIT`（AI 解读，10 分钟 6 次）与 `ADMIN_AI_LIMIT`
-  （管理端批量整理 / AI 策展 / PDF 整理 / 官网同步，10 分钟 30 次）。共用桶会让无关功能耦合。
+  （管理端批量整理 / AI 策展 / PDF 整理与 OCR 轨 / 官网同步，10 分钟 30 次）。
+  共用桶会让无关功能耦合。
 - **管理员**：要求管理员的端点走 `require_admin`；“同一端点对管理员多给数据”走 `is_admin()`。
   `ALLOWED_ROLES` 还包含 `teacher`（教师是生命周期阶段之一，必须可分配）。
 - **令牌版本**：JWT 带 `ver`；`_load_user_from_token()` 校验 `User.token_version`，
@@ -459,6 +462,18 @@ backups/                      数据库备份
   `process_steps`（`[{type:"reasoning"},{type:"tool", call:{tool,status,summary}}]`），
   按 SSE 到达顺序生成。只存聚合后的 `reasoning` 与 `tool_steps` 会丢失工具在思考中的位置，
   刷新后所有工具都会排到末尾。`reasoning_seconds` 由服务端累计并随 `done` 回传。
+- **服务端联网工具的 item 走 `web_search_call` 内容块，零补丁双向映射。** LangChain 的
+  Responses 转换器原生保留该块：流式分片里直接给出，含该块的 `AIMessage` 自动映射回出站
+  `input`，跨轮回放只需把存库 item 拼回 `AIMessage.content`，同轮多次模型运行同样覆盖，
+  无需重注入。不要为它加 `reasoning.py` 同款补丁；升级 `langchain-openai` 必须重跑
+  `tests/test_server_web_tools.py` 全部用例（时间线/捕获/回放都耦合转换器行为）。
+- **item 只在 `done` 通道回传，以 `done` 的到达决定是否落库。** 捕获阶段已按 `id` 去重、
+  剥掉 `index`（流式聚合器的临时键），`done.server_tool_items` 里就是最终形态，路由原样写
+  `chat_messages.server_tool_items`；断连发生在 `done` 之前或回合以 `error` 结束时没有可读的
+  item，不入库。`signature` 是加密网页 blob，只存库供回传，绝不下发前端、SSE 或日志。
+- **回放按 Provider 门控且限 20 条。** `_replay_messages()` 只在 `LLM_PROVIDER=deepseek`
+  时把 item 拼回历史：`ChatOllama` 等转换器不认这个内容块，回放会整轮失败（探针实证）。
+  总数超过 `MAX_SERVER_TOOL_ITEMS`（20）时丢弃最旧并记 info，避免 blob 撑大上下文。
 - **流式安全**：`asyncio.timeout(...)` 包住 `astream_events`，避免 Provider 挂起长期占用请求。
 - **阻塞操作**：bcrypt 哈希/校验、PDF 解析等同步操作通过 `asyncio.to_thread` 下放；
   RAG 走专用 `run_rag` 线程池（见 §1.5）。
@@ -476,6 +491,9 @@ backups/                      数据库备份
   （弱化样式、连续合并、超 120 字截断），随本地消息快照保留；服务端不落库。
 - **过程条绝不渲染工具的原始返回。** 那是给模型的检索上下文（含 `[参考 N] (相关度)`
   内部标记），只显示“图标 + 动作 + 结果计数”；引用由答案下方的来源面板承载。
+- **服务端联网工具直接进入同一条时间线。** 上游执行，没有 `tool_result` 帧，`tool_call` 帧
+  自带终态与摘要；摘要只含搜索词、URL 与页内查找 `pattern`（截断 120 字），状态词与本地
+  工具统一为 `done` / `failed`（上游 `completed` 映射为 `done`，其余按 `failed` 收口）。
 - **被补足的失败书目步骤不显示。** 同一轮里失败的书目工具若已有成功结果，
   `ChatBubble` 从时间线过滤该失败步骤；数据库与 `tool_steps` 仍保留 `status=failed` 供审计。
 - **过程时间线自动跟随底部，但不抢用户滚动。** `useAutoScroll.js`：内容增长时只有用户仍在
@@ -489,7 +507,8 @@ backups/                      数据库备份
    所有并发请求。
 2. **不支持的格式明确返回 422**，不做“尽力而为”。DOCX 手写解析 OOXML（`zipfile` + 去标签），
    只保证正文，不承担版式还原。
-3. **图片走模型原生内容块，文档走抽取文本。** 图片只接受 JPEG / PNG / GIF / WebP，
+3. **图片走模型原生内容块，文档走服务端抽取文本（`ATTACHMENT_PARSER=deepseek` 轨改走
+   `input_file` 块）。** 图片只接受 JPEG / PNG / GIF / WebP，
    按文件头识别并以 base64 `image_url` 块随 `HumanMessage` 发送；只有 `vision_available()`
    为真时才允许上传。不要把图片交给文本抽取，也不要伪造“已读图”的说明。
 4. **原件与元数据分开存。** 原文件写入 `ATTACHMENT_STORAGE_DIR`，经 `attachment_storage`
@@ -507,6 +526,33 @@ backups/                      数据库备份
    历史图片由前端经 axios 取 blob 再生成 object URL，不能直接 `<img src>`。
 8. **删除会话要清原件。** 先收集 `storage_key`，数据库删除提交后再删文件；
    上传后未发送的登录用户附件由 `cleanup_orphans()` 按小时节流清理（默认 24 小时）。
+9. **解析双轨由 `ATTACHMENT_PARSER` 选择，默认 `local`。** `deepseek` 轨要求
+   `LLM_PROVIDER=deepseek` —— 其他 Provider 消费不了 `input_file` 块，每一轮都会失败；
+   组合不成立时 `config.py` 告警并强制降级为 `local`。缺 `DEEPSEEK_API_KEY` 只告警，
+   运行期每次上传失败后回退本地文本。
+10. **deepseek 轨在首次发送时惰性上传，不在上传附件时上传。** `ensure_deepseek_files()`
+    由 `POST /chat/messages` 在装载附件并校验会话存在性之后调用（非法会话不该白付解析费）；
+    `POST {base}/files` 的 multipart 必须
+    `purpose` 与 `expires_after[...]` 先于 `file`（顺序颠倒上游返回 400），
+    `expires_after[anchor]=created_at`、`expires_after[seconds]=2592000`（30 天）。
+    上游解析预算 120 秒，客户端超时 180 秒，读原件走 `asyncio.to_thread`。
+11. **`file_id` 与 `file_expires_at` 落 `chat_attachments`，过期即重传。** 新列走
+    `_run_migrations`；有未过期 `file_id` 直接复用，距过期不足 1 小时或 `file_expires_at`
+    为空（无法判断有效期）一律重传 —— 宁可多传一次，也不要复用上游已删除的 id。
+    `file_expires_at` 写入时由上游 epoch 转北京时间 naive（见 §1.7），不需要进时区迁移列。
+12. **上传失败只回退，不让回合失败。** 上传、解析与读原件失败都记 warning 并留空
+    `file_id`，本轮按本地抽取文本回答；不要在发送路径上抛出导致整轮 500。
+13. **游客、图片与纯文本附件不上传。** 游客附件不落库（`persistent` 为假），图片继续走
+    base64 视觉块，`kind=text` 的纯文本类后缀本地解码零成本。
+14. **`input_file` 块经 LangChain 原生透传，不要加补丁。** `_build_human_content()` 在
+    `HumanMessage.content` 里放 `{"type":"input_file","file_id":…}`，每个文件前置一行
+    `[文档附件：文件名]`，多文件时模型才能把说明与具体文件对上；探针已证实 LangChain 保留
+    该块。只有真出现丢弃时才按 reasoning 补丁同模式处理，且挂载点失效必须告警。
+15. **有 `file_id` 的文档不再注入本地抽取文本。** 两处同时给会让模型看到两份正文（重复
+    上下文、双倍 token）；注入条件是 `text and not file_id`。
+16. **删除会话要清远端文件。** 与原件同理先收集 `file_id`，数据库删除提交后再
+    `DELETE {base}/files/{file_id}`；best-effort，失败只记日志，不阻断删除。未删除的文件由
+    上游 30 天 TTL 清理。
 
 ---
 
@@ -725,6 +771,14 @@ backups/                      数据库备份
   `_run_migrations` 幂等迁移。前端选项唯一来源是 `utils/knowledgeMeta.js`。
 - 管理页统计走 `GET /api/v1/knowledge/stats`（管理员），只做标量聚合；
   不要把当前分页的局部计数当全库统计。
+- **PDF 导入的识别引擎由 `KNOWLEDGE_OCR_PROVIDER` 选择，默认 `local`（pypdf）。**
+  `deepseek` 轨在流水线步骤 1 调 `app/services/deepseek/ocr.py`
+  （`POST {base}/v1/tools/ocr`，`purpose` 先于 `file`）；`OcrError` 只记 warning 并回退
+  `DocumentService.extract_text_from_pdf()`，回合照常完成，后续清洗、整理、拆条与嵌入不变。
+- **OCR 与 `refine` 无关地总会执行，付费轨必须照样计 `ADMIN_AI_LIMIT`。**
+  `upload_pdf` 的判定是 `if refine or _ocr_track_enabled():`，
+  `_ocr_track_enabled()`（`KNOWLEDGE_OCR_PROVIDER == "deepseek"` 且有 Key）同时是执行条件与
+  配额条件，两处共用同一个函数；只在 `refine=True` 时计配额会让付费识别绕过 AI 桶。
 - **知识详情游客可达是刻意设计**（供对话引用链接查看原文），列表仍需登录；不要“修复”。
 - **规章分类只有借阅规则 / 行为规范 / 服务指南。** 存量 `hours` / `membership` 由
   `_run_migrations` 并入 `service`；前端不得再加回“开放时间”或“会员制度”。
@@ -816,11 +870,44 @@ backups/                      数据库备份
 
 ### 8.6 多模态、OPAC 与馆藏检索
 
-- **多模态在客户端。** 语音输入/播报用浏览器 Web Speech API（`useSpeech.js`）：零密钥、
-  音频不出本机；要特性检测；**只在安全上下文（HTTPS / localhost / 127.0.0.1）启用**，
-  局域网 HTTP 下 `asrSupported` 必须为 false。`SpeechRecognitionResultList` 是类数组，
-  **不能 `for...of`**，必须按下标遍历；`interimResults = true`，发送或停止时递增会话版本号，
-  丢弃迟到的回调。
+- **语音是双引擎，入口只有一个。** `SPEECH_PROVIDER` 取 `auto`（默认）/ `deepseek` /
+  `browser`：`auto` 在有 `DEEPSEEK_API_KEY` 时用 DeepSeek，否则退回浏览器 Web Speech API；
+  `deepseek` 强制官方引擎，缺 Key 时两端都返回 `none`；`browser` 强制浏览器。解析只在
+  `app/services/speech/engines.py::resolve_speech_engines()`，前端经
+  `GET /api/v1/speech/capabilities` 取一次并缓存，不要在组件里各写一套判断。
+  语音不受 `ONLINE_DATA_MODE` 闸门控制（它是对话能力而非在线数据），与 `LLM_PROVIDER` 解耦。
+- **TTS 是 WebSocket 桥接，不是 HTTP 端点。** 前端连同源 `WS /api/v1/speech/tts`，首帧发
+  `{"type":"start","token"?,"voice_id"?}`（JWT 走消息体，不放 query 串），随后发
+  `{"event":"text","text"}` 若干次与 `{"event":"finish_text"}`；服务端回二进制 24 kHz
+  16 位单声道 PCM，收尾发 `{"event":"finish"}`，失败发 `{"event":"error","message"}`。
+  音色白名单只有 `stella` / `tide`（越界回落 `DEEPSEEK_TTS_VOICE`）；出站帧按白名单
+  重新序列化，**不透传客户端原始载荷**，否则客户端能塞进 `voice_id` / `format` 绕过音色限制。
+- **TTS 限界一条都不能放宽**：单连接累计 10000 计费字符（汉字算 2、其余算 1）与 64 KiB
+  文本总量、首帧等待 10 秒、文本帧空闲 60 秒、每主体并发 1 路（登录按账号、游客按 IP）。
+  超限发 `error` 后关闭，不静默截断；空闲超时按正常断开收尾并释放并发占位。
+  占位只在真正 `add` 成功后登记，被拒的第二路不能清掉持有者的名额。
+- **上游凭据只在服务端。** 上游 `Authorization: Bearer` 由后端添加；携带 Key 的出站
+  WebSocket 固定 `proxy=None`，与仓库其它出站请求的 `trust_env=False` 一致。
+  坏 token 只 `close(1008)` 不回原因，避免成为凭据探测通道。
+- **ASR 是整段转写。** `POST /api/v1/speech/asr` 只接受 16 位 PCM WAV 或 Ogg Opus，
+  上限 8 MiB 与 120 秒（WAV 按头时长、Ogg 按末页 granule，解析不出时只按体积放行）；
+  形状不合规一律 422，上游未配置/失败 503。
+  `stopListening()` 用返回值告诉调用方转写是否稍后交付（deepseek 路径恒为 true）。
+- `[绊线]` **`MediaRecorder` 产出的 `audio/webm;codecs=opus` 会被 ASR 拒绝。**
+  WebM 是容器格式，`OggS` 魔数检查认不出来，上传后只会得到 422。采集必须走
+  `utils/audioRecord.js`：`AudioContext` 重采样 16 kHz 单声道并手写 WAV 头。
+  检查：`backend/tests/test_speech_asr.py::TestValidate`。
+- **语音限流与对话限流分桶**：`SPEECH_LIMIT`（默认 10 分钟 30 次）在 ASR 与 TTS 之间共用，
+  TTS 在首帧受理时计一次（长连接不按音频时长重复计数）。游客仍按
+  `rate_limit.client_ip()` 解析，`TRUSTED_PROXY_IPS` 为空时不读转发头。
+- **浏览器引擎作为回退继续保留。** Web Speech API 零密钥、音频不出本机，但**只在安全上下文
+  （HTTPS / localhost / 127.0.0.1）启用**，局域网 HTTP 下 `asrSupported` 必须为 false；
+  DeepSeek ASR 用 `getUserMedia` 采集，同样要求安全上下文；DeepSeek TTS 只用 WebSocket 与
+  Web Audio，不要求。`SpeechRecognitionResultList` 是类数组，**不能 `for...of`**，必须按下标
+  遍历；`interimResults = true`。
+- **会话版本号按引擎收口。** 浏览器路径停止即收口：`stopListening()` 返回 false，调用方立即
+  递增版本号并丢弃迟到回调。deepseek 的转写要等整段录音上传后才交付：停止时**不递增**
+  （返回 true），否则刚发出的结果会被当成迟到回调丢掉。
 - **架位回退为索书号。** 导入馆藏没有独立架位记录，但中文图书馆按索书号排架，
   所以 `format_location` 此时返回“按索书号 X 排架”。
 - **`Book.marc_no`（唯一）/ `Book.call_no`（索引）在 `db` 与 `online` 两种模式下都有效**，
@@ -1044,12 +1131,14 @@ cd backend
 - 文档里的计数（工具数 / 端点数 / 表数 / 路由模块数 / 服务数 / schema 数 / 页面数 /
   API 模块数 / 测试模块数 / 测试数）由 `check_docs.py` 计算；**修改计数后必须执行
   `--fix` 并重新运行测试，不要手工替换**。
-- `check_docs.py` 的五条自我约束，修改它时不要破坏：
+- `check_docs.py` 的六条自我约束，修改它时不要破坏：
   1. 正则必须容忍 Markdown 粗体与后置量词，否则漏检会表现成“全部通过”；
   2. 收集失败必须报错，不能退回 0（否则 `--fix` 会把所有文档改成 0）；
   3. `DOCS` 里的文档必须存在，静默跳过会缩小检查范围；
   4. 不要写兜底性质的宽正则，曾把无关句子的数字改写；
-  5. 行内代码里的数字要跳过（那是引用示例），但围栏里的 shell 注释仍是真声明。
+  5. 行内代码里的数字要跳过（那是引用示例），但围栏里的 shell 注释仍是真声明；
+  6. 路由模块计数认“N 个路由模块”“N 个 router”与“N 个模块，M 个端点”三种写法；单独的
+     “N 个模块”不命中（正则带后接端点计数的前瞻），`--fix` 也不会补，该文档就静默退出校验范围。
 - **`.env` 与 `.env.example` 的键、顺序和注释必须一致**；示例只保留空密钥，真实密钥只写
   gitignore 的 `backend/.env`。改环境变量名要同步 `config.py`、部署文档与测试，
   不要保留未文档化的旧别名。

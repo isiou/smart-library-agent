@@ -41,6 +41,7 @@ greenlet>=3.5.6                 # required by SQLAlchemy asyncio
 # ---- HTTP client (all outbound calls are async) ----
 httpx>=0.28.1
 certifi>=2026.10.19               # security floor: updated TLS trust store
+websockets>=14                   # TTS WS 桥接客户端；uvicorn 服务端 WS 支持也用它
 
 # ---- Document processing ----
 beautifulsoup4>=4.15.0

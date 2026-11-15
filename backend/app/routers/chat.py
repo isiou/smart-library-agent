@@ -43,6 +43,7 @@ from app.utils.context import (
     CardCollector,
     SourcesCollector,
     current_cards,
+    current_question,
     current_sources,
     current_user_id,
     current_user_role,
@@ -350,6 +351,7 @@ async def _delete_owned_sessions(
     if not owned:
         return 0, 0
     attachment_keys = await attachment_service.storage_keys_for_sessions(db, owned)
+    remote_file_ids = await attachment_service.file_ids_for_sessions(db, owned)
     # 必须先删消息：chat_messages.session_id 的外键没有数据库级 ondelete。
     await db.execute(delete(ChatMessage).where(ChatMessage.session_id.in_(owned)))
     await db.execute(
@@ -360,6 +362,7 @@ async def _delete_owned_sessions(
     )
     await db.commit()
     await asyncio.to_thread(attachment_service.delete_files, attachment_keys)
+    await attachment_service.delete_remote_files(remote_file_ids)
     failed = 0
     for session_id in owned:
         try:
@@ -522,8 +525,6 @@ async def send_message(
         limit_mb = MAX_ATTACHMENT_TOTAL_BYTES // 1024 // 1024
         raise HTTPException(status_code=413, detail=f"附件合计过大，上限 {limit_mb} MB")
 
-    attachment_summaries = [attachment_service.summarize(item) for item in attachments]
-
     if not is_guest:
         result = await db.execute(
             select(ChatSession).where(
@@ -534,6 +535,11 @@ async def send_message(
         chat_session = result.scalar_one_or_none()
         if not chat_session:
             raise HTTPException(status_code=404, detail="会话不存在")
+
+        # 惰性上传放会话校验之后，失败留空 file_id 回退本地文本，非法会话不白付解析费。
+        await attachment_service.ensure_deepseek_files(db, attachments)
+
+        attachment_summaries = [attachment_service.summarize(item) for item in attachments]
 
         user_msg = ChatMessage(
             session_id=body.session_id,
@@ -559,7 +565,14 @@ async def send_message(
             .limit(MAX_HISTORY_MESSAGES)
         )
         history = list(reversed(messages_result.scalars().all()))
-        chat_history = [{"role": m.role, "content": m.content} for m in history]
+        chat_history = [
+            {
+                "role": m.role,
+                "content": m.content,
+                **({"server_tool_items": m.server_tool_items} if m.server_tool_items else {}),
+            }
+            for m in history
+        ]
         await db.commit()
     else:
         chat_history = [{"role": "user", "content": body.content}]
@@ -581,6 +594,8 @@ async def send_message(
         reasoning_started_at: float | None = None
         tool_steps: list[dict] = []
         process_steps: list[dict] = []
+        # 服务端联网工具的原始 item：只落库供下一轮回传，绝不出 API。
+        server_tool_items: list[dict] = []
 
         finalized = False
         loop_completed = False
@@ -628,6 +643,7 @@ async def send_message(
                         process_steps=process_steps or None,
                         sources=sources or None,
                         cards=cards or None,
+                        server_tool_items=server_tool_items or None,
                         reasoning=full_reasoning or None,
                         reasoning_seconds=reasoning_seconds,
                     )
@@ -649,6 +665,7 @@ async def send_message(
         token_sources = current_sources.set(sources_collector)
         token_cards = current_cards.set(cards_collector)
         token_web_search = web_search_allowed.set(bool(body.web_search))
+        token_question = current_question.set(body.content)
         stream_error: dict | None = None
         try:
             yield sse_event("metadata", {"session_id": body.session_id})
@@ -698,16 +715,19 @@ async def send_message(
                             process_steps.append({"type": "reasoning", "text": text})
                     yield sse_event("reasoning", {"text": text})
                 elif etype == "tool_call":
+                    # 本地工具默认 running，等 tool_result 收口；服务端工具自带终态，没有结果帧。
+                    status = data.get("status") or "running"
+                    summary = data.get("summary") or ""
                     process_steps.append(
                         {
                             "type": "tool",
-                            "call": {
-                                "tool": data.get("tool", ""),
-                                "status": "running",
-                                "summary": "",
-                            },
+                            "call": {"tool": data.get("tool", ""), "status": status, "summary": summary},
                         }
                     )
+                    if status != "running":
+                        tool_steps.append(
+                            {"tool": data.get("tool", ""), "status": status, "summary": summary}
+                        )
                     yield sse_event("tool_call", data)
                 elif etype == "tool_result":
                     summary = _tool_step_summary(data.get("content", ""))
@@ -757,6 +777,8 @@ async def send_message(
                     value = data.get("reasoning_seconds")
                     if value is not None:
                         reasoning_seconds = value
+                    # 服务端联网工具的 item 由同一份 done 帧带回来，落库后供下一轮回传。
+                    server_tool_items = data.get("server_tool_items") or []
             loop_completed = True
         except Exception as exc:
             detail, ref = _error_detail(exc)
@@ -778,6 +800,7 @@ async def send_message(
                 current_sources.reset(token_sources)
                 current_cards.reset(token_cards)
                 web_search_allowed.reset(token_web_search)
+                current_question.reset(token_question)
                 if not loop_completed:
                     settle_task = asyncio.create_task(_settle_turn(partial=True))
                     try:

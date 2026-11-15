@@ -9,7 +9,7 @@ from langchain_core.tools import tool
 from app.services.search import get_search_provider
 from app.services.search.base import SearchProviderError, SearchResult
 from app.tools.arguments import clamp_int, clean_text
-from app.utils.context import get_sources_collector, web_search_blocked
+from app.utils.context import current_question, get_sources_collector, web_search_blocked
 
 
 logger = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ async def search_web(query: str, limit: int = 5) -> str:
         return "在线搜索服务未启用。请使用馆内图书检索和推荐工具；如需联网，请联系管理员开启。"
 
     try:
-        results = await provider.search(query, limit)
+        results = await provider.search(query, limit, ori_question=current_question.get() or query)
     except SearchProviderError as e:
         # 上游错误文本可能带 Provider 的原始 message，不进模型上下文；详情只留日志。
         logger.warning("Online search failed via %s: %s", provider.name, e)
@@ -87,6 +87,7 @@ async def search_web(query: str, limit: int = 5) -> str:
                     "title": result.title or "网络资料",
                     "source_url": result.url,
                     "site_name": result.site_name,
+                    "site_icon": result.site_icon,
                 }
                 for result in with_url
             ]

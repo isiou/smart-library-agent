@@ -42,7 +42,7 @@ class SearxngSearchProvider(SearchProvider):
         """未配置时展示给管理员的提示。"""
         return "在线搜索未配置：SearXNG 需要可访问的 SEARXNG_BASE_URL。"
 
-    async def search(self, query: str, limit: int) -> list[SearchResult]:
+    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
         """执行 SearXNG 搜索，畸形响应降级为空结果。
 
         Args:

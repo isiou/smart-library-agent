@@ -356,6 +356,68 @@ class TestDeepSeek:
         assert "DEEPSEEK_API_KEY" in hint
         assert "api-docs.deepseek.com" in hint
 
+    @pytest.mark.asyncio
+    async def test_maps_ranking_and_icon_fields(self, mock_httpx):
+        def handler(request):
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "title": "t",
+                            "url": "u",
+                            "site_icon": "https://example.com/favicon.ico",
+                            "rerank_score": 2.4,
+                            "authority": 3,
+                        }
+                    ]
+                },
+            )
+
+        mock_httpx(handler)
+        results = await DeepSeekSearchProvider().search("q", 5)
+        assert results[0].site_icon == "https://example.com/favicon.ico"
+        assert results[0].rerank_score == 2.4
+        assert results[0].authority == 3
+
+    @pytest.mark.asyncio
+    async def test_ranking_fields_degrade_on_bad_types(self, mock_httpx):
+        def handler(request):
+            return httpx.Response(
+                200,
+                json={"results": [{"site_icon": None, "rerank_score": "high", "authority": None}]},
+            )
+
+        mock_httpx(handler)
+        results = await DeepSeekSearchProvider().search("q", 5)
+        assert results[0].site_icon == ""
+        assert results[0].rerank_score == 0.0
+        assert results[0].authority == -1
+
+    @pytest.mark.asyncio
+    async def test_ori_question_is_forwarded(self, mock_httpx):
+        seen = {}
+
+        def handler(request):
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json={"results": []})
+
+        mock_httpx(handler)
+        await DeepSeekSearchProvider().search("q", 5, ori_question="帮我找三体的相关资料")
+        assert seen["body"]["ori_question"] == "帮我找三体的相关资料"
+
+    @pytest.mark.asyncio
+    async def test_ori_question_omitted_when_empty(self, mock_httpx):
+        seen = {}
+
+        def handler(request):
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json={"results": []})
+
+        mock_httpx(handler)
+        await DeepSeekSearchProvider().search("q", 5)
+        assert "ori_question" not in seen["body"]
+
 
 class TestFactory:
     def test_none_disables_search(self, monkeypatch):
@@ -404,7 +466,7 @@ class TestToolIntegration:
         class FakeProvider:
             name = "fake"
 
-            async def search(self, query, limit):
+            async def search(self, query, limit, *, ori_question=""):
                 from app.services.search.base import SearchResult
 
                 return [SearchResult(title="《三体》", url="https://x", snippet="s")]
@@ -420,7 +482,7 @@ class TestToolIntegration:
         class FakeProvider:
             name = "fake"
 
-            async def search(self, query, limit):
+            async def search(self, query, limit, *, ori_question=""):
                 from app.services.search.base import SearchResult
 
                 return [
@@ -446,6 +508,34 @@ class TestToolIntegration:
         assert items[1]["source_url"] == "https://x/two"
 
     @pytest.mark.asyncio
+    async def test_tool_publishes_site_icon(self, monkeypatch):
+        class FakeProvider:
+            name = "fake"
+
+            async def search(self, query, limit, *, ori_question=""):
+                from app.services.search.base import SearchResult
+
+                return [
+                    SearchResult(
+                        title="t",
+                        url="https://x/one",
+                        site_icon="https://x/favicon.ico",
+                    )
+                ]
+
+        monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
+        from app.tools.online_search import search_web
+        from app.utils.context import SourcesCollector, current_sources
+
+        collector = SourcesCollector()
+        token = current_sources.set(collector)
+        try:
+            await search_web.ainvoke({"query": "q"})
+        finally:
+            current_sources.reset(token)
+        assert collector.items[0]["site_icon"] == "https://x/favicon.ico"
+
+    @pytest.mark.asyncio
     async def test_tool_numbers_results_with_global_indices(self, monkeypatch):
         """
         编号要接着本轮已有来源往下排，不能用结果自带的 1、2
@@ -455,7 +545,7 @@ class TestToolIntegration:
         class FakeProvider:
             name = "fake"
 
-            async def search(self, query, limit):
+            async def search(self, query, limit, *, ori_question=""):
                 from app.services.search.base import SearchResult
 
                 return [
@@ -487,7 +577,7 @@ class TestToolIntegration:
         class FailingProvider:
             name = "fake"
 
-            async def search(self, query, limit):
+            async def search(self, query, limit, *, ori_question=""):
                 raise SearchProviderError("在线搜索出错 (HTTP 401)：Authentication Fails")
 
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FailingProvider())
@@ -507,7 +597,7 @@ class TestToolIntegration:
         class FakeProvider:
             name = "fake"
 
-            async def search(self, query, limit):
+            async def search(self, query, limit, *, ori_question=""):
                 return [
                     SearchResult(
                         title="《三体》",
@@ -534,7 +624,7 @@ class TestToolIntegration:
         class ExplodingProvider:
             name = "boom"
 
-            async def search(self, query, limit):
+            async def search(self, query, limit, *, ori_question=""):
                 raise AssertionError("provider should not be called")
 
         monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: ExplodingProvider())
@@ -542,6 +632,47 @@ class TestToolIntegration:
 
         out = await search_web.ainvoke({"query": "   "})
         assert "请提供" in out
+
+    @pytest.mark.asyncio
+    async def test_tool_passes_current_question_as_ori_question(self, monkeypatch):
+        seen = {}
+
+        class FakeProvider:
+            name = "fake"
+
+            async def search(self, query, limit, *, ori_question=""):
+                seen["ori_question"] = ori_question
+                return []
+
+        monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
+        from app.tools.online_search import search_web
+        from app.utils.context import current_question
+
+        token = current_question.set("最近有什么科幻新书")
+        try:
+            await search_web.ainvoke({"query": "科幻新书"})
+        finally:
+            current_question.reset(token)
+        assert seen["ori_question"] == "最近有什么科幻新书"
+
+    @pytest.mark.asyncio
+    async def test_tool_falls_back_to_query_without_context(self, monkeypatch):
+        """没有本轮问题时把检索词当作 `ori_question`，不能传空串让上游省略该键"""
+
+        seen = {}
+
+        class FakeProvider:
+            name = "fake"
+
+            async def search(self, query, limit, *, ori_question=""):
+                seen["ori_question"] = ori_question
+                return []
+
+        monkeypatch.setattr("app.tools.online_search.get_search_provider", lambda: FakeProvider())
+        from app.tools.online_search import search_web
+
+        await search_web.ainvoke({"query": "科幻新书"})
+        assert seen["ori_question"] == "科幻新书"
 
 
 class TestRequestJsonErrors:

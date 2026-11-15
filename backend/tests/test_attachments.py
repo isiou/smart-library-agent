@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import io
+import os
+import subprocess
+import sys
 import time
 import zipfile
 
@@ -387,3 +390,491 @@ class TestAttachmentContract:
         source = pathlib.Path(session_module.__file__).read_text(encoding="utf-8")
         assert "chat_messages ADD COLUMN attachment_name" in source
         assert "chat_messages ADD COLUMN attachments" in source
+
+
+class _FakeStorage:
+    def __init__(self, data):
+        self._data = data
+
+    def load(self, key):
+        return self._data
+
+    def delete(self, key):
+        pass
+
+
+class TestDeepSeekParser:
+    """附件双轨：惰性上传、失败回退、游客本地、input_file 块。"""
+
+    def test_build_human_content_includes_input_file(self):
+        from app.services.agent_service import _build_human_content
+
+        blocks = _build_human_content("问题", [], [{"name": "a.pdf", "file_id": "file-api-1"}])
+        assert {"type": "input_file", "file_id": "file-api-1"} in blocks
+        assert any(b.get("type") == "text" and b.get("text") == "[文档附件：a.pdf]" for b in blocks)
+
+    def test_build_human_content_without_files_keeps_shape(self):
+        from app.services.agent_service import _build_human_content
+
+        assert _build_human_content("问题", []) == "问题"
+
+    def test_attachment_text_blocks_injects_local_text(self):
+        """没有 file_id 的附件注入本地抽取文本。"""
+        from app.services.agent_service import _attachment_text_blocks
+
+        blocks = _attachment_text_blocks([{"name": "a.pdf", "text": "本地正文", "file_id": None}])
+        assert blocks == ["[用户上传的文件：a.pdf]\n本地正文"]
+
+    def test_attachment_text_blocks_skips_uploaded_document(self):
+        """已上传 Files API 的文档由 input_file 块承载，不再注入文本，避免两份正文。"""
+        from app.services.agent_service import _attachment_text_blocks
+
+        blocks = _attachment_text_blocks([{"name": "a.pdf", "text": "本地正文", "file_id": "file-api-1"}])
+        assert blocks == []
+
+    def test_attachment_text_blocks_skips_textless_item(self):
+        """图片与没有正文的附件不注入文本。"""
+        from app.services.agent_service import _attachment_text_blocks
+
+        assert _attachment_text_blocks([{"name": "图.png", "kind": "image"}]) == []
+        assert _attachment_text_blocks([{"name": "空.pdf", "text": "", "file_id": None}]) == []
+
+    def test_migration_covers_file_columns(self):
+        import pathlib
+
+        from app.database import session as session_module
+
+        source = pathlib.Path(session_module.__file__).read_text(encoding="utf-8")
+        assert "chat_attachments ADD COLUMN file_id" in source
+        assert "chat_attachments ADD COLUMN file_expires_at" in source
+
+    @pytest.mark.asyncio
+    async def test_ensure_uploads_document_and_persists_file_id(self, monkeypatch):
+        import app.services.attachment_service as att_mod
+        from app.database.models import ChatAttachment
+        from app.database.session import async_session
+        from app.services.deepseek import files as files_api
+
+        monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
+        calls = []
+
+        async def fake_upload(data, filename, purpose):
+            calls.append(filename)
+            return {"id": "file-api-1", "expires_at": 4102444800}
+
+        monkeypatch.setattr(files_api, "upload_file", fake_upload)
+        monkeypatch.setattr(att_mod, "get_storage", lambda: _FakeStorage(b"pdf-bytes"))
+        async with async_session() as db:
+            db.add(
+                ChatAttachment(
+                    id="att-ds-1",
+                    owner="user:1",
+                    filename="a.pdf",
+                    mime="application/pdf",
+                    size=9,
+                    kind="document",
+                    storage_key="att-ds-1.pdf",
+                    sha256="x",
+                    text="本地文本",
+                )
+            )
+            await db.commit()
+            records = [
+                {
+                    "id": "att-ds-1",
+                    "name": "a.pdf",
+                    "kind": "document",
+                    "persistent": True,
+                    "storage_key": "att-ds-1.pdf",
+                    "text": "本地文本",
+                    "file_id": None,
+                    "file_expires_at": None,
+                }
+            ]
+            await att_mod.ensure_deepseek_files(db, records)
+            assert records[0]["file_id"] == "file-api-1"
+            assert calls == ["a.pdf"]
+            row = await db.get(ChatAttachment, "att-ds-1")
+            assert row.file_id == "file-api-1"
+
+    @pytest.mark.asyncio
+    async def test_ensure_reuses_valid_file_id(self, monkeypatch):
+        from datetime import timedelta
+
+        import app.services.attachment_service as att_mod
+        from app.services.deepseek import files as files_api
+        from app.utils.datetimes import now_local_naive
+
+        monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
+        calls = []
+
+        async def fake_upload(data, filename, purpose):
+            calls.append(filename)
+            return {"id": "file-api-new"}
+
+        monkeypatch.setattr(files_api, "upload_file", fake_upload)
+        records = [
+            {
+                "id": "att-ds-2",
+                "name": "a.pdf",
+                "kind": "document",
+                "persistent": True,
+                "storage_key": "k",
+                "text": "t",
+                "file_id": "file-api-old",
+                "file_expires_at": now_local_naive() + timedelta(days=10),
+            }
+        ]
+        await att_mod.ensure_deepseek_files(None, records)
+        assert calls == []
+        assert records[0]["file_id"] == "file-api-old"
+
+    @pytest.mark.asyncio
+    async def test_ensure_survives_unparsable_expiry(self, monkeypatch):
+        """上游返回毫秒级 epoch 时只按有效期未知处理，不能让发送路径 500。"""
+        import app.services.attachment_service as att_mod
+        from app.database.models import ChatAttachment
+        from app.database.session import async_session
+        from app.services.deepseek import files as files_api
+
+        monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
+
+        async def fake_upload(data, filename, purpose):
+            return {"id": "file-api-ms", "expires_at": 1.8e12}
+
+        monkeypatch.setattr(files_api, "upload_file", fake_upload)
+        monkeypatch.setattr(att_mod, "get_storage", lambda: _FakeStorage(b"pdf-bytes"))
+        async with async_session() as db:
+            db.add(
+                ChatAttachment(
+                    id="att-ds-6",
+                    owner="user:1",
+                    filename="a.pdf",
+                    mime="application/pdf",
+                    size=9,
+                    kind="document",
+                    storage_key="att-ds-6.pdf",
+                    sha256="x",
+                    text="本地文本",
+                )
+            )
+            await db.commit()
+            records = [
+                {
+                    "id": "att-ds-6",
+                    "name": "a.pdf",
+                    "kind": "document",
+                    "persistent": True,
+                    "storage_key": "att-ds-6.pdf",
+                    "text": "本地文本",
+                    "file_id": None,
+                    "file_expires_at": None,
+                }
+            ]
+            await att_mod.ensure_deepseek_files(db, records)
+            assert records[0]["file_id"] == "file-api-ms"
+            assert records[0]["file_expires_at"] is None
+            row = await db.get(ChatAttachment, "att-ds-6")
+            assert row.file_id == "file-api-ms"
+            assert row.file_expires_at is None
+
+    @pytest.mark.asyncio
+    async def test_ensure_reuploads_when_expiry_unknown(self, monkeypatch):
+        """过期时间未知时按已过期处理，重传而不是盲目复用。"""
+        import app.services.attachment_service as att_mod
+        from app.database.models import ChatAttachment
+        from app.database.session import async_session
+        from app.services.deepseek import files as files_api
+
+        monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
+        calls = []
+
+        async def fake_upload(data, filename, purpose):
+            calls.append(filename)
+            return {"id": "file-api-new", "expires_at": 4102444800}
+
+        monkeypatch.setattr(files_api, "upload_file", fake_upload)
+        monkeypatch.setattr(att_mod, "get_storage", lambda: _FakeStorage(b"pdf-bytes"))
+        async with async_session() as db:
+            db.add(
+                ChatAttachment(
+                    id="att-ds-5",
+                    owner="user:1",
+                    filename="a.pdf",
+                    mime="application/pdf",
+                    size=9,
+                    kind="document",
+                    storage_key="att-ds-5.pdf",
+                    sha256="x",
+                    text="本地文本",
+                    file_id="file-api-old",
+                    file_expires_at=None,
+                )
+            )
+            await db.commit()
+            records = [
+                {
+                    "id": "att-ds-5",
+                    "name": "a.pdf",
+                    "kind": "document",
+                    "persistent": True,
+                    "storage_key": "att-ds-5.pdf",
+                    "text": "本地文本",
+                    "file_id": "file-api-old",
+                    "file_expires_at": None,
+                }
+            ]
+            await att_mod.ensure_deepseek_files(db, records)
+            assert calls == ["a.pdf"]
+            assert records[0]["file_id"] == "file-api-new"
+            row = await db.get(ChatAttachment, "att-ds-5")
+            assert row.file_id == "file-api-new"
+            assert row.file_expires_at is not None
+
+    @pytest.mark.asyncio
+    async def test_ensure_reuploads_nearly_expired_file_id(self, monkeypatch):
+        """距过期不足一小时就重传，避免上游到期后解析静默失败。"""
+        from datetime import timedelta
+
+        import app.services.attachment_service as att_mod
+        from app.database.models import ChatAttachment
+        from app.database.session import async_session
+        from app.services.deepseek import files as files_api
+        from app.utils.datetimes import now_local_naive
+
+        monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
+        calls = []
+
+        async def fake_upload(data, filename, purpose):
+            calls.append(filename)
+            return {"id": "file-api-new"}
+
+        monkeypatch.setattr(files_api, "upload_file", fake_upload)
+        monkeypatch.setattr(att_mod, "get_storage", lambda: _FakeStorage(b"pdf-bytes"))
+        async with async_session() as db:
+            db.add(
+                ChatAttachment(
+                    id="att-ds-4",
+                    owner="user:1",
+                    filename="a.pdf",
+                    mime="application/pdf",
+                    size=9,
+                    kind="document",
+                    storage_key="att-ds-4.pdf",
+                    sha256="x",
+                    text="本地文本",
+                    file_id="file-api-old",
+                    file_expires_at=now_local_naive() + timedelta(minutes=30),
+                )
+            )
+            await db.commit()
+            records = [
+                {
+                    "id": "att-ds-4",
+                    "name": "a.pdf",
+                    "kind": "document",
+                    "persistent": True,
+                    "storage_key": "att-ds-4.pdf",
+                    "text": "本地文本",
+                    "file_id": "file-api-old",
+                    "file_expires_at": now_local_naive() + timedelta(minutes=30),
+                }
+            ]
+            await att_mod.ensure_deepseek_files(db, records)
+            assert calls == ["a.pdf"]
+            assert records[0]["file_id"] == "file-api-new"
+            row = await db.get(ChatAttachment, "att-ds-4")
+            assert row.file_id == "file-api-new"
+
+    @pytest.mark.asyncio
+    async def test_ensure_falls_back_on_upload_error(self, monkeypatch):
+        import app.services.attachment_service as att_mod
+        from app.services.deepseek import files as files_api
+
+        monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
+
+        async def fake_upload(data, filename, purpose):
+            raise files_api.FileApiError("文件解析暂时不可用，请稍后重试")
+
+        monkeypatch.setattr(files_api, "upload_file", fake_upload)
+        monkeypatch.setattr(att_mod, "get_storage", lambda: _FakeStorage(b"pdf-bytes"))
+        records = [
+            {
+                "id": "att-ds-3",
+                "name": "a.pdf",
+                "kind": "document",
+                "persistent": True,
+                "storage_key": "k",
+                "text": "本地文本",
+                "file_id": None,
+                "file_expires_at": None,
+            }
+        ]
+        await att_mod.ensure_deepseek_files(None, records)
+        assert records[0].get("file_id") is None
+        assert records[0]["text"] == "本地文本"
+
+    @pytest.mark.asyncio
+    async def test_guest_image_text_skip_upload(self, monkeypatch):
+        import app.services.attachment_service as att_mod
+        from app.services.deepseek import files as files_api
+
+        monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
+        calls = []
+
+        async def fake_upload(data, filename, purpose):
+            calls.append(filename)
+            return {"id": "file-api-x"}
+
+        monkeypatch.setattr(files_api, "upload_file", fake_upload)
+        records = [
+            {"id": "g", "kind": "document", "persistent": False, "storage_key": "k", "text": "t"},
+            {"id": "i", "kind": "image", "persistent": True, "storage_key": "k"},
+            {"id": "t", "kind": "text", "persistent": True, "storage_key": "k", "text": "t"},
+        ]
+        await att_mod.ensure_deepseek_files(None, records)
+        assert calls == []
+
+    def test_send_turn_survives_upload_failure(self, client, student, monkeypatch):
+        """Files API 上传失败只回退本地文本，本轮对话仍正常返回。"""
+        import app.services.attachment_service as att_mod
+        from app.routers import chat as chat_router
+        from app.services import chat_title_service
+        from app.services.deepseek import files as files_api
+
+        captured = {}
+        uploads = []
+
+        async def failing_upload(data, filename, purpose):
+            uploads.append(filename)
+            raise files_api.FileApiError("文件解析暂时不可用，请稍后重试")
+
+        async def fake_run_stream(messages, **kwargs):
+            captured["attachments"] = kwargs.get("attachments") or []
+            yield {"type": "token", "data": {"text": "已读取。"}}
+            yield {"type": "done", "data": {}}
+
+        async def fake_title(content: str) -> str:
+            return "回退验证"
+
+        monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
+        monkeypatch.setattr(files_api, "upload_file", failing_upload)
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
+
+        created = client.post("/api/v1/chat/sessions", json={}, headers=student)
+        session_id = created.json()["id"]
+        try:
+            upload = client.post(
+                "/api/v1/chat/attachments",
+                files={
+                    "file": (
+                        "稿.docx",
+                        _docx_bytes("第一段"),
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    )
+                },
+                headers=student,
+            )
+            assert upload.status_code == 200, upload.text
+            response = client.post(
+                "/api/v1/chat/messages",
+                json={
+                    "session_id": session_id,
+                    "content": "读一下附件",
+                    "attachment_ids": [upload.json()["id"]],
+                },
+                headers=student,
+            )
+            assert response.status_code == 200, response.text
+            assert uploads == ["稿.docx"]
+            assert "第一段" in captured["attachments"][0]["text"]
+            assert not captured["attachments"][0].get("file_id")
+        finally:
+            client.delete(f"/api/v1/chat/sessions/{session_id}", headers=student)
+
+    def test_unknown_session_skips_upload(self, client, student, monkeypatch):
+        """会话不存在时直接 404，不白付 Files API 解析费。"""
+        import app.services.attachment_service as att_mod
+        from app.services.deepseek import files as files_api
+
+        uploads = []
+
+        async def counting_upload(data, filename, purpose):
+            uploads.append(filename)
+            return {"id": "file-api-x"}
+
+        monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
+        monkeypatch.setattr(files_api, "upload_file", counting_upload)
+
+        upload = client.post(
+            "/api/v1/chat/attachments",
+            files={
+                "file": (
+                    "稿.docx",
+                    _docx_bytes("第一段"),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+            headers=student,
+        )
+        assert upload.status_code == 200, upload.text
+        response = client.post(
+            "/api/v1/chat/messages",
+            json={
+                "session_id": "missing-session-id",
+                "content": "读一下附件",
+                "attachment_ids": [upload.json()["id"]],
+            },
+            headers=student,
+        )
+        assert response.status_code == 404
+        assert uploads == []
+
+    @pytest.mark.asyncio
+    async def test_delete_remote_files_is_best_effort(self, monkeypatch):
+        """单个远端删除抛错不影响其余文件与会话删除。"""
+        from app.services.deepseek import files as files_api
+
+        calls = []
+
+        async def failing_delete(file_id):
+            calls.append(file_id)
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(files_api, "delete_file", failing_delete)
+        await svc.delete_remote_files(["f1", "f2"])
+        assert calls == ["f1", "f2"]
+
+
+class TestParserConfig:
+    """附件解析轨与对话模型的组合降级。"""
+
+    def _parser_with_env(self, **overrides) -> str:
+        """子进程按环境变量导入 config，返回生效的附件解析轨。"""
+        env = os.environ.copy()
+        env.update(overrides)
+        code = "from app import config; print(config.ATTACHMENT_PARSER)"
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return result.stdout.strip()
+
+    def test_deepseek_parser_falls_back_to_local_without_deepseek_llm(self):
+        """LLM_PROVIDER 不是 deepseek 时 input_file 块无处消费，强制本地解析。"""
+        parser = self._parser_with_env(
+            ATTACHMENT_PARSER="deepseek", LLM_PROVIDER="ollama", DEEPSEEK_API_KEY="k"
+        )
+        assert parser == "local"
+
+    def test_deepseek_parser_kept_with_deepseek_llm(self):
+        """两个键匹配时保留 deepseek 轨。"""
+        parser = self._parser_with_env(
+            ATTACHMENT_PARSER="deepseek", LLM_PROVIDER="deepseek", DEEPSEEK_API_KEY="k"
+        )
+        assert parser == "deepseek"

@@ -38,6 +38,7 @@ from app.routers import (
     regulations,
     space,
     special_collection,
+    speech,
     sync_admin,
 )
 from app.services.task_tracker import shutdown_background_tasks, track_background_task
@@ -202,6 +203,7 @@ app.include_router(activities.router)
 app.include_router(latest_news.router)
 app.include_router(reading.router)
 app.include_router(sync_admin.router)
+app.include_router(speech.router)
 
 
 @app.get("/")

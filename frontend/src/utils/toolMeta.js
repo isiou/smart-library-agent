@@ -3,6 +3,8 @@
  *
  * key 必须与 `backend/app/tools/registry.py` 里的工具名一致。
  * `LEGACY_TOOL_ALIASES` 仅用于历史消息，不参与当前工具集合校验。
+ * `SERVER_TOOL_META` 是上游执行的联网工具，不在注册表里，单独一张表；
+ * 放进 `TOOL_META` 会破坏“键与注册表一致”的守卫。
  * 文案描述任务本身，不暴露实现与函数名。
  *
  * 为什么单独一个模块：`ChatProcess.vue`（过程时间线里的工具步骤）要用这套图标与说法。
@@ -63,6 +65,12 @@ export const TOOL_META = {
   },
 }
 
+// 上游执行的联网工具（DEEPSEEK_WEB_SEARCH_MODE=server）：不在注册表里，单独一张表。
+const SERVER_TOOL_META = new Map([
+  ['deepseek_web_search', { icon: 'external-link', label: '联网搜索', progress: '正在搜索网络信息' }],
+  ['deepseek_read_url', { icon: 'file-text', label: '阅读链接', progress: '正在阅读网页内容' }],
+])
+
 const LEGACY_TOOL_ALIASES = new Map([
   ['get_popular_books', 'get_book_highlights'],
   ['special_collection_search', 'search_special_collections'],
@@ -76,7 +84,8 @@ const LEGACY_TOOL_ALIASES = new Map([
 export function toolMeta(toolName) {
   const current = LEGACY_TOOL_ALIASES.get(toolName) || toolName
   return (
-    TOOL_META[current] || {
+    TOOL_META[current] ||
+    SERVER_TOOL_META.get(current) || {
       icon: 'loader',
       label: '查询相关资料',
       progress: '正在查询相关资料',

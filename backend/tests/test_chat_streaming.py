@@ -263,3 +263,93 @@ def test_route_forwards_token_reset_and_sources_before_tokens(client, monkeypatc
     assert events.index("sources") < events.index("token")
     assert "token_reset" in events
     assert dict(frames)["done"]["full_response"] == "最终答案"
+
+
+async def test_route_closes_local_tool_step_by_result(client, student, monkeypatch):
+    """本地工具先发 running，再由 `tool_result` 收口。"""
+    from sqlalchemy import select
+
+    from app.database.models import ChatMessage
+    from app.database.session import async_session
+    from app.routers import chat as chat_router
+
+    async def fake_run_stream(messages, **kwargs):
+        """回放一轮本地工具调用与结果。"""
+        yield {"type": "tool_call", "data": {"tool": "search_books", "args": {"q": "三体"}}}
+        yield {
+            "type": "tool_result",
+            "data": {"tool": "search_books", "content": "- 《三体》\n- 《球状闪电》"},
+        }
+        yield {"type": "token", "data": {"text": "答案"}}
+        yield {"type": "done", "data": {"reasoning_seconds": None}}
+
+    async def fake_clear(cls, session_id):
+        """checkpoint 清理桩。"""
+        return None
+
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+    monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
+
+    created = client.post("/api/v1/chat/sessions", json={}, headers=student)
+    assert created.status_code == 201, created.text
+    session_id = created.json()["id"]
+
+    try:
+        response = client.post(
+            "/api/v1/chat/messages",
+            json={"session_id": session_id, "content": "查一下三体"},
+            headers=student,
+        )
+        assert response.status_code == 200
+
+        async with async_session() as session:
+            row = (
+                await session.execute(
+                    select(ChatMessage).where(
+                        ChatMessage.session_id == session_id,
+                        ChatMessage.role == "assistant",
+                    )
+                )
+            ).scalar_one()
+
+        step = {"tool": "search_books", "status": "done", "summary": "找到 2 条结果"}
+        # 回归绊线：把 tool_call 一律当终态会留下 running 步骤，并重复追加一条工具记录。
+        assert row.process_steps == [{"type": "tool", "call": step}]
+        assert row.tool_steps == [step]
+    finally:
+        client.delete(f"/api/v1/chat/sessions/{session_id}", headers=student)
+
+
+def test_route_sets_current_question_for_whole_turn(client, monkeypatch):
+    """路由在流式期间把本轮用户问题写进 current_question，回合结束后复原。"""
+    from app.routers import chat as chat_router
+    from app.utils.context import current_question
+
+    question = "最近有什么科幻新书"
+    during: list[str] = []
+    tail: list[str] = []
+
+    async def fake_run_stream(messages, **kwargs):
+        """记录流式期间与收尾前的原始问题值的流式桩。"""
+        during.append(current_question.get())
+        yield {"type": "token", "data": {"text": "答案"}}
+        yield {"type": "done", "data": {"reasoning_seconds": None}}
+        tail.append(current_question.get())
+
+    async def fake_clear(cls, session_id):
+        """checkpoint 清理桩。"""
+        return None
+
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+    monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
+
+    response = client.post(
+        "/api/v1/chat/messages",
+        json={"session_id": "guest-question-context-0001", "content": question},
+    )
+    assert response.status_code == 200
+
+    # 回归绊线：删掉路由的 set 行后这里拿到空串，检索只能退回 query，原问题静默丢失。
+    assert during == [question]
+    assert tail == [question]
+    assert current_question.get() == ""

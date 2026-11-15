@@ -12,7 +12,7 @@ from typing import Any
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 
-from app.config import LLM_TOTAL_TIMEOUT_SECONDS, MAX_HISTORY_CHARS
+from app.config import LLM_PROVIDER, LLM_TOTAL_TIMEOUT_SECONDS, MAX_HISTORY_CHARS
 from app.prompts import CHAT_SYSTEM_PROMPT, TOOL_GUIDANCE
 from app.prompts.context_blocks import (
     IMAGE_ATTACHMENT_HEADER,
@@ -44,6 +44,7 @@ from app.services.deepseek import (
     safety_check_requires_thinking,
     server_web_tools_available,
 )
+from app.services.deepseek.blocks import content_blocks
 from app.services.lifecycle_service import build_lifecycle_block, stage_for_user
 from app.services.llm_factory import LLMService, build_chat_model
 from app.services.memory_store import LibraryMemoryStore, get_user_profile_text
@@ -68,6 +69,57 @@ def _trim_history(messages: list[dict], limit: int = MAX_HISTORY_CHARS) -> list[
         total += chars
     kept.reverse()
     return kept
+
+
+# 加密网页 blob 随轮次累积会撑大上下文，回传只在最近若干条工具调用内保持完整。
+MAX_SERVER_TOOL_ITEMS = 20
+
+
+def _replay_messages(messages: list[dict]) -> list:
+    """把历史消息转成 LangChain 消息；服务端工具 item 拼回助手 content 块。
+
+    item 只在 deepseek Provider 下回传：其它 Provider 的转换器不认这类内容块，
+    整轮历史回放会直接失败，因此按纯文本回放并丢弃 item。
+    item 总数超过上限时丢弃最旧，防止加密网页 blob 撑大上下文。
+
+    Args:
+        messages: 含 role/content 与可选 server_tool_items 的历史字典列表。
+    """
+    carry_items = LLM_PROVIDER == "deepseek"
+    lc_messages: list = []
+    for message in messages:
+        if message["role"] == "user":
+            lc_messages.append(HumanMessage(content=message["content"]))
+        elif message["role"] == "assistant":
+            items = (message.get("server_tool_items") or []) if carry_items else []
+            if items:
+                lc_messages.append(AIMessage(content=[*items, {"type": "text", "text": message["content"]}]))
+            else:
+                lc_messages.append(AIMessage(content=message["content"]))
+
+    total = sum(
+        1
+        for msg in lc_messages
+        if isinstance(msg.content, list)
+        for block in msg.content
+        if isinstance(block, dict) and block.get("type") == "web_search_call"
+    )
+    to_drop = total - MAX_SERVER_TOOL_ITEMS
+    if to_drop > 0:
+        logger.info("服务端工具 item 超过上限，丢弃最旧 %d 条", to_drop)
+        for msg in lc_messages:
+            if to_drop <= 0:
+                break
+            if not isinstance(msg.content, list):
+                continue
+            kept = []
+            for block in msg.content:
+                if to_drop > 0 and isinstance(block, dict) and block.get("type") == "web_search_call":
+                    to_drop -= 1
+                    continue
+                kept.append(block)
+            msg.content = kept
+    return lc_messages
 
 
 # 需要注入读者画像的提问；检索类问题不注入，保持提示精简与工具参数抽取稳定。
@@ -157,9 +209,12 @@ def _extract_reasoning(chunk: Any) -> str:
 _STREAM_GATE_SECONDS = 0.15
 
 
-def _build_human_content(content: str, images: list[dict]) -> str | list[dict]:
-    """把图片拼成 Responses 兼容的原生内容块；没有图片时保持纯字符串。"""
-    if not images:
+def _build_human_content(
+    content: str, images: list[dict], files: list[dict] | None = None
+) -> str | list[dict]:
+    """把图片与远程文档拼成 Responses 兼容的原生内容块；都没有时保持纯字符串。"""
+    files = files or []
+    if not images and not files:
         return content
     blocks: list[dict] = [{"type": "text", "text": content}]
     for item in images:
@@ -172,7 +227,26 @@ def _build_human_content(content: str, images: list[dict]) -> str | list[dict]:
                 "image_url": {"url": f"data:{item['mime']};base64,{encoded}"},
             }
         )
+    for item in files:
+        # 每个远程文件前给出文件名，多文件时模型才能把说明与具体文件对上。
+        blocks.append({"type": "text", "text": f"[文档附件：{item.get('name') or '文档'}]"})
+        blocks.append({"type": "input_file", "file_id": item["file_id"]})
     return blocks
+
+
+def _attachment_text_blocks(items: list[dict]) -> list[str]:
+    """挑出需要注入本地抽取文本的附件正文块。
+
+    已上传到 Files API 的文档由 input_file 块承载，再注入本地抽取文本会重复一份正文。
+
+    Args:
+        items: 本轮附件记录。
+    """
+    return [
+        attachment_block(item.get("name"), item["text"])
+        for item in items
+        if item.get("text") and not item.get("file_id")
+    ]
 
 
 def _tool_output_text(output: Any) -> str:
@@ -235,6 +309,32 @@ def _has_tool_calls(output: Any) -> bool:
                     return True
         return False
     return bool(getattr(output, "tool_calls", None) or getattr(output, "invalid_tool_calls", None))
+
+
+def _server_tool_step(item: dict) -> dict:
+    """把服务端联网工具 item 转成时间线步骤；摘要只含确定性检索词与链接。
+
+    Args:
+        item: 流式分片里的 `web_search_call` 块，或落库后回传的同一份 item。
+    """
+    kind = item.get("kind") or ""
+    action = item.get("action") or {}
+    tool = "deepseek_read_url" if kind == "read_link" else "deepseek_web_search"
+    action_type = action.get("type")
+    if action_type == "search":
+        queries = action.get("queries") or []
+        summary = "搜索：" + "、".join(str(q) for q in queries[:3])
+    elif action_type == "open_page":
+        summary = "打开网页：" + str(action.get("url") or "")
+    elif action_type == "find_in_page":
+        summary = "页内查找：" + str(action.get("pattern") or "")
+    elif action_type == "read_link":
+        summary = "阅读链接：" + str(action.get("url") or "")
+    else:
+        summary = "联网检索"
+    # 上游 completed 映射为本地工具的状态词 done；其余一律按失败收口，时间线不能一直转圈。
+    status = "done" if item.get("status") == "completed" else "failed"
+    return {"tool": tool, "status": status, "summary": summary[:120]}
 
 
 def _publish_citations(output: Any) -> None:
@@ -377,23 +477,18 @@ class AgentService:
 
         lc_messages: list = []
         if keep_context:
-            for m in _trim_history(messages[:-1]):
-                if m["role"] == "user":
-                    lc_messages.append(HumanMessage(content=m["content"]))
-                elif m["role"] == "assistant":
-                    lc_messages.append(AIMessage(content=m["content"]))
+            lc_messages.extend(_replay_messages(_trim_history(messages[:-1])))
 
         content = messages[-1]["content"]
 
         # 前置到当前轮次的上下文层；生命周期块每轮注入，读者画像只对推荐类提问注入。
         context_parts: list[str] = []
 
-        # 附件放在最前面，避免长上下文把它挤到后面；图片走原生内容块，这里只说明随附。
+        # 附件放在最前面，避免长上下文把它挤到后面；图片与远程文档走原生内容块，这里只说明随附。
         attachment_list = attachments or []
         images = [item for item in attachment_list if item.get("kind") == "image" and item.get("data")]
-        for item in attachment_list:
-            if item.get("text"):
-                context_parts.append(attachment_block(item.get("name"), item["text"]))
+        files = [item for item in attachment_list if item.get("file_id")]
+        context_parts.extend(_attachment_text_blocks(attachment_list))
         if images:
             names = "、".join(item.get("name") or "图片" for item in images)
             context_parts.append(f"{IMAGE_ATTACHMENT_HEADER.format(names=names)}\n{IMAGE_ATTACHMENT_NOTE}")
@@ -420,7 +515,7 @@ class AgentService:
         if context_parts:
             content = "\n\n".join(context_parts) + f"\n\n{USER_QUESTION_MARKER}\n{content}"
 
-        lc_messages.append(HumanMessage(content=_build_human_content(content, images)))
+        lc_messages.append(HumanMessage(content=_build_human_content(content, images, files)))
 
         yield {"type": "metadata", "data": {"status": "processing"}}
 
@@ -431,6 +526,9 @@ class AgentService:
         reasoning_total = 0.0
         reasoning_seen = False
         reasoning_seconds: int | None = None
+        # 服务端联网工具的 item 按 id 去重；`index` 是流式聚合器的临时键，存库前剥掉。
+        server_items: list[dict] = []
+        server_item_ids: set[str] = set()
 
         def _new_run(run_id: str) -> dict:
             return run_states.setdefault(
@@ -544,6 +642,13 @@ class AgentService:
                             full_reasoning += reasoning
                             yield {"type": "reasoning", "data": {"text": reasoning}}
 
+                        # 服务端联网工具由上游执行，只有 final 的 item 块，没有 tool_result 可等。
+                        chunk_content = getattr(chunk, "content", None)
+                        if isinstance(chunk_content, list):
+                            for block in chunk_content:
+                                if isinstance(block, dict) and block.get("type") == "web_search_call":
+                                    yield {"type": "tool_call", "data": _server_tool_step(block)}
+
                         token = _extract_text(chunk)
                         if token and not run["is_tool"]:
                             now = time.monotonic()
@@ -577,6 +682,16 @@ class AgentService:
                         # 服务端联网工具的结果以 url_citation 注解随回答返回，直接转成来源。
                         if server_web:
                             _publish_citations(output)
+
+                        # 工具轮也要收集：item 在拒答与工具判定之前，否则首个检索轮次会漏。
+                        for block in content_blocks(output):
+                            if block.get("type") != "web_search_call":
+                                continue
+                            item_id = block.get("id")
+                            if not item_id or item_id in server_item_ids:
+                                continue
+                            server_item_ids.add(item_id)
+                            server_items.append({k: v for k, v in block.items() if k != "index"})
 
                         if extract_refusal(output) is not None:
                             # 拒答：已下发的正文必须撤回，换成固定文案；reasoning 保留。
@@ -640,6 +755,7 @@ class AgentService:
                 "data": {
                     "reasoning": full_reasoning,
                     "reasoning_seconds": reasoning_seconds,
+                    "server_tool_items": server_items,
                 },
             }
 

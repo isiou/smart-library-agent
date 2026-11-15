@@ -711,11 +711,13 @@ export const useChatStore = defineStore('chat', () => {
         },
         onToolCall: (data) => {
           st.callIndex = (st.callIndex || 0) + 1
+          // 本地工具先记 running，由 tool_result 收口；服务端联网工具自带终态与摘要，
+          // 不会再有结果帧，这里必须直接采用，否则时间线永远转圈。
           const entry = {
             tool: data.tool,
             args: data.args,
-            status: 'running',
-            summary: '',
+            status: data.status || 'running',
+            summary: data.summary || '',
             callIndex: st.callIndex,
           }
           st.toolCalls.push(entry)

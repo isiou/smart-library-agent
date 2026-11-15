@@ -74,19 +74,32 @@ const fileAccept = computed(() => {
   return capabilities.value.image_input ? `${base},.jpg,.jpeg,.png,.gif,.webp` : base
 })
 
-// 语音输入：浏览器原生 Web Speech API，零密钥、音频不出本机。
-// 按特性检测隐藏入口 —— 不支持的浏览器（部分 Safari/Firefox）根本不显示麦克风按钮。
-const { asrSupported, listening, error: asrError, startListening, stopListening } = useSpeech()
+// 语音输入：引擎由 /speech/capabilities 决定 —— deepseek 时整段录音上传转写，
+// browser 时用浏览器原生 Web Speech API（零密钥、音频不出本机）。
+// 按能力检测隐藏入口 —— 不支持的浏览器（部分 Safari/Firefox）根本不显示麦克风按钮。
+const { asrSupported, listening, transcribing, error: asrError, startListening, stopListening } = useSpeech()
 
-// 语音识别是流式的：开始前记住已输入的文字，之后每一帧识别文本都替换语音片段，
-// 不会把上一段 interim 结果重复追加。发送或停止时递增版本号，丢弃迟到的识别回调。
+// 浏览器路径是流式的：开始前记住已输入的文字，之后每一帧识别文本都替换语音片段，
+// 不会把上一段 interim 结果重复追加。DeepSeek 路径只在录音结束后回填一次整段文本。
+// 版本号按引擎收口：deepseek 的转写在停止后才交付，停止时不递增；
+// 浏览器停止即收口，照旧递增。
 let voiceBase = ''
 let voiceSession = 0
 
+/** 麦克风按钮的状态文案：转写中优先，其次录音中。 */
+const voiceLabel = computed(() => {
+  if (transcribing.value) return '转写中'
+  return listening.value ? '停止语音输入' : '语音输入'
+})
+const voiceTitle = computed(() => {
+  if (transcribing.value) return '正在把录音转成文字，请稍候'
+  return listening.value ? '点击停止语音输入' : '用麦克风口述问题'
+})
+
 function toggleVoice() {
   if (listening.value) {
-    voiceSession += 1
-    stopListening()
+    const pending = stopListening()
+    if (!pending) voiceSession += 1
     return
   }
   voiceBase = input.value.trim()
@@ -145,9 +158,9 @@ function onBeforeInput(event) {
 function handleSend() {
   const text = input.value.trim()
   if (!text || sendBlocked.value) return
-  // 发送时立即收口语音：识别器在 stop 之后仍可能补一帧 final，
-  // 不拦住会把已清空的输入框重新写进旧文本。
-  if (listening.value) {
+  // 发送时立即收口语音：浏览器识别器在 stop 之后仍可能补一帧 final，
+  // deepseek 的整段转写也可能在此时回来；两个窗口都要停止并递增版本号。
+  if (listening.value || transcribing.value) {
     voiceSession += 1
     stopListening()
   }
@@ -281,14 +294,14 @@ async function onFileChange(event) {
             v-if="asrSupported"
             class="tool-btn"
             type="button"
-            :class="{ on: listening }"
+            :class="{ on: listening || transcribing }"
             :aria-pressed="listening"
-            :disabled="sendBlocked"
-            :aria-label="listening ? '停止语音输入' : '语音输入'"
-            :title="listening ? '点击停止语音输入' : '用麦克风口述问题'"
+            :disabled="sendBlocked || transcribing"
+            :aria-label="voiceLabel"
+            :title="voiceTitle"
             @click="toggleVoice"
           >
-            <AppIcon :name="listening ? 'loader' : 'mic'" :size="17" />
+            <AppIcon :name="listening || transcribing ? 'loader' : 'mic'" :size="17" />
           </button>
           <input
             ref="fileRef"

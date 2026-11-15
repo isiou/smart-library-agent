@@ -10,7 +10,7 @@ import re
 import time
 import uuid
 import zipfile
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from html import unescape
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -18,11 +18,16 @@ from tempfile import NamedTemporaryFile
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import MAX_ATTACHMENTS_PER_MESSAGE
+from app.config import (
+    ATTACHMENT_PARSER,
+    DEEPSEEK_FILE_PURPOSE,
+    MAX_ATTACHMENTS_PER_MESSAGE,
+)
 from app.database.models import ChatAttachment
 from app.services.attachment_storage import get_storage
+from app.services.deepseek import files as files_api
 from app.services.document_service import DocumentService
-from app.utils.datetimes import now_local_naive
+from app.utils.datetimes import normalize_local_naive, now_local_naive
 
 
 logger = logging.getLogger(__name__)
@@ -47,6 +52,8 @@ ATTACHMENT_TTL_SECONDS = 30 * 60
 ORPHAN_TTL_SECONDS = 24 * 3600
 # 孤儿清理的最小间隔；每次上传都扫一遍等于给每个文件加一次全表查询。
 _ORPHAN_CLEANUP_INTERVAL = 3600
+# Files API 文件距过期不足该时长就重传：上游到期即删，边界上用旧的会让解析直接失败。
+_FILE_REUSE_MARGIN = timedelta(hours=1)
 
 # 纯文本类后缀，直接按文本解码。
 TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".csv", ".json", ".log", ".yaml", ".yml"}
@@ -354,6 +361,8 @@ async def load_for_send(
             "text": row.text,
             "storage_key": row.storage_key,
             "persistent": True,
+            "file_id": row.file_id,
+            "file_expires_at": row.file_expires_at,
         }
         if row.kind == "image":
             try:
@@ -363,6 +372,51 @@ async def load_for_send(
                 raise ValueError("图片附件原件已丢失，请重新上传") from exc
         records.append(record)
     return records
+
+
+async def ensure_deepseek_files(db: AsyncSession, records: list[dict]) -> None:
+    """deepseek 轨：为登录用户的文档附件惰性上传 Files API，就地设置 file_id。
+
+    失败只记日志并留空 file_id，调用方按本地抽取文本回退；游客、图片与纯文本不上传。
+
+    Args:
+        db: 请求会话。
+        records: load_for_send 返回的附件记录。
+    """
+    if ATTACHMENT_PARSER != "deepseek":
+        return
+    for record in records:
+        if not record.get("persistent") or record.get("kind") != "document":
+            continue
+        if record.get("file_id"):
+            expires = record.get("file_expires_at")
+            # 过期时间未知按已过期处理：宁可多传一次，也不要复用上游已失效的 file_id。
+            if expires is not None and expires > now_local_naive() + _FILE_REUSE_MARGIN:
+                continue
+        try:
+            data = await asyncio.to_thread(get_storage().load, record["storage_key"])
+            uploaded = await files_api.upload_file(data, record["name"], DEEPSEEK_FILE_PURPOSE)
+        except (OSError, files_api.FileApiError) as e:
+            logger.warning("附件 Files API 上传失败，回退本地文本: %s", e)
+            continue
+        record["file_id"] = uploaded["id"]
+        expires_at = uploaded.get("expires_at")
+        # 上游有效期字段不可解析时按过期处理；转换失败不能穿透成整轮 500。
+        try:
+            record["file_expires_at"] = (
+                normalize_local_naive(datetime.fromtimestamp(expires_at, UTC))
+                if isinstance(expires_at, (int, float))
+                else None
+            )
+        except (OverflowError, OSError, ValueError):
+            logger.warning("附件有效期字段无法解析，按过期处理: %r", expires_at)
+            record["file_expires_at"] = None
+        await db.execute(
+            update(ChatAttachment)
+            .where(ChatAttachment.id == record["id"])
+            .values(file_id=record["file_id"], file_expires_at=record["file_expires_at"])
+        )
+        await db.commit()
 
 
 async def bind_to_message(
@@ -423,6 +477,28 @@ def delete_files(keys: list[str]) -> None:
             storage.delete(key)
         except Exception:
             logger.warning("附件文件删除失败: %s", key)
+
+
+async def file_ids_for_sessions(db: AsyncSession, session_ids: list[str]) -> list[str]:
+    """会话删除前取出 deepseek 轨的远端文件 id，删除提交后再清 Files API。"""
+    if not session_ids:
+        return []
+    result = await db.execute(
+        select(ChatAttachment.file_id).where(
+            ChatAttachment.session_id.in_(session_ids),
+            ChatAttachment.file_id.is_not(None),
+        )
+    )
+    return list(result.scalars().all())
+
+
+async def delete_remote_files(file_ids: list[str]) -> None:
+    """best-effort 删除 Files API 文件；失败只记日志，不阻断会话删除。"""
+    for file_id in file_ids:
+        try:
+            await files_api.delete_file(file_id)
+        except Exception:
+            logger.warning("附件 Files API 删除失败: %s", file_id)
 
 
 async def cleanup_orphans(db: AsyncSession) -> int:

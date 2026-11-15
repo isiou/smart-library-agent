@@ -24,6 +24,9 @@ class SearchResult:
     summary: str = ""
     content: str = ""
     site_name: str = ""
+    site_icon: str = ""
+    rerank_score: float = 0.0
+    authority: int = -1
 
 
 class SearchProviderError(RuntimeError):
@@ -138,12 +141,13 @@ class SearchProvider(ABC):
         """本 Provider 所需的凭据或地址齐备时返回 True。"""
 
     @abstractmethod
-    async def search(self, query: str, limit: int) -> list[SearchResult]:
+    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
         """执行搜索，返回不超过 `limit` 条结果，失败时抛 `SearchProviderError`。
 
         Args:
             query: 检索词。
             limit: 最多返回的结果条数。
+            ori_question: 触发搜索的用户原始问题；不支持的 Provider 可忽略。
         """
 
     @classmethod

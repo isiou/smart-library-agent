@@ -13,6 +13,8 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target: env.VITE_API_PROXY_TARGET || 'http://localhost:8000',
           changeOrigin: true,
+          // TTS 走同源 WebSocket，代理需要转发 Upgrade 头。
+          ws: true,
         },
       },
     },

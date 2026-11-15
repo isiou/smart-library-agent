@@ -27,12 +27,15 @@ const SKIP_DIRS = new Set([
   'node_modules',
 ])
 
+// pytest 的 basetemp 目录（.gitignore 的 pytest-of-*）只放测试产物，不参与格式检查。
+const isIgnoredDir = (name) => SKIP_DIRS.has(name) || name.startsWith('pytest-of-')
+
 async function collect(dir, files) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) await collect(full, files)
+      if (!isIgnoredDir(entry.name)) await collect(full, files)
     } else if (entry.name.endsWith('.md')) {
       files.push(full)
     }

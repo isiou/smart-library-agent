@@ -204,6 +204,8 @@ class ChatMessage(Base):
     sources = Column(JSON)
     # 结构化结果卡片 [{kind, mode, items}]，由工具读取数据库/OPAC 后发布，刷新后据此重建。
     cards = Column(JSON)
+    # 服务端联网工具的原始 item（含 signature）：多轮原样回传上游，绝不下发前端。
+    server_tool_items = Column(JSON)
     # 只存附件名：正文随本次提问注入，历史回放不需要整篇正文。
     attachment_name = Column(String(200))
     # 多附件摘要：[{id,name,mime,size,kind}]。attachment_name 保留给旧消息回放。
@@ -235,6 +237,9 @@ class ChatAttachment(Base):
     storage_key = Column(String(512), nullable=False)
     sha256 = Column(String(64), nullable=False)
     text = Column(Text)
+    # deepseek 轨的 Files API 文件 id 与过期时间；本地轨为空。
+    file_id = Column(String(128))
+    file_expires_at = Column(DateTime)
     created_at = Column(DateTime, default=now_local_naive)
 
     message = relationship("ChatMessage", back_populates="attachment_rows")

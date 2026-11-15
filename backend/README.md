@@ -69,13 +69,13 @@ backend/
 ├── .env.example                 # 环境变量示范
 ├── tests/                       # 离线测试（模块数由 check_docs 统计）
 └── app/
-    ├── main.py                  # FastAPI app + lifespan + 21 个 router 注册
+    ├── main.py                  # FastAPI app + lifespan + 22 个 router 注册
     ├── config.py                # 全部配置常量（加载 backend/.env）
     ├── database/
     │   ├── models.py            # 38 个 SQLAlchemy ORM 模型（38 张表）
     │   ├── session.py           # 异步引擎（SQLite-only + NullPool + PRAGMA：外键/WAL/temp_store）
     │   └── chroma.py            # ChromaDB 客户端 + 3 个 collection
-    ├── routers/                 # 21 个模块，156 个端点
+    ├── routers/                 # 22 个模块，158 个端点
     │   ├── health.py            # 3
     │   ├── auth.py              # 4（登录 / 当前资料 / 更新资料 / 自助改密）
     │   ├── chat.py              # 13（会话 CRUD + 置顶/重命名/批量操作 + SSE 消息流）
@@ -96,6 +96,7 @@ backend/
     │   ├── latest_news.py       # 5（最新消息：官网三栏目同步 + AI 审核）
     │   ├── reading.py           # 1（官网阅读活动档案）
     │   ├── sync_admin.py        # 3（同步管理：配置 / 仪表盘 / 触发）
+    │   ├── speech.py            # 2（语音能力探测 + 整段 ASR；TTS 走 WebSocket）
     │   └── admin.py             # 20（统计 + 图书/用户/借阅/索引/任务管理）
     ├── services/                # 39 个服务
     │   ├── llm_factory.py       # 按 LLM_PROVIDER 构建对话模型 + LLMService 单例
@@ -129,13 +130,26 @@ backend/
     │   ├── layout_service.py      # 馆藏布局：目录馆藏地优先 → 楼层/书架图元；索书号分类号兜底（读 v5.1 JSON）
     │   ├── lib_data_service.py  # 开放数据：学者库解析 + 确定性三元组生成
     │   ├── lib_book_service.py  # 开放数据：馆藏目录导入 + 借阅需求洞察
-    │   └── search/              # 联网搜索 Provider + DeepSeek Fetch
-    │       ├── base.py          # SearchProvider 抽象
-    │       ├── bocha.py         # 博查搜索（默认）
-    │       ├── baidu.py         # 百度千帆 AI 搜索
-    │       ├── searxng.py       # SearXNG
-    │       ├── deepseek.py      # DeepSeek Search / Fetch
-    │       └── factory.py       # 按 SEARCH_PROVIDER 选择
+    │   ├── speech/             # 语音：引擎解析 / 整段 ASR / TTS WebSocket 桥接
+    │   │   ├── engines.py      # 按 SPEECH_PROVIDER 与 Key 解析 tts/asr 引擎
+    │   │   ├── asr.py          # 音频形状校验（WAV / Ogg Opus）+ 代理转写
+    │   │   └── tts.py          # 计费字符与字节限界 / 鉴权 / 并发占位 / 双向转发
+    │   ├── search/              # 联网搜索 Provider + DeepSeek Fetch
+    │   │   ├── base.py          # SearchProvider 抽象
+    │   │   ├── bocha.py         # 博查搜索（默认）
+    │   │   ├── baidu.py         # 百度千帆 AI 搜索
+    │   │   ├── searxng.py       # SearXNG
+    │   │   ├── deepseek.py      # DeepSeek Search / Fetch
+    │   │   └── factory.py       # 按 SEARCH_PROVIDER 选择
+    │   └── deepseek/            # DeepSeek 协议细节：端点 / 思考 / 文件 / OCR
+    │       ├── endpoints.py     # base_url 归一与各端点路径
+    │       ├── chat_model.py    # Responses API 扩展参数
+    │       ├── reasoning.py     # reasoning_text 流式补丁
+    │       ├── safety.py        # 内容安全审核参数与拒答文本
+    │       ├── blocks.py        # 消息内容块读取
+    │       ├── server_web_tools.py  # 服务端联网工具声明与引用提取
+    │       ├── files.py         # Files API 上传 / 删除（附件 deepseek 轨）
+    │       └── ocr.py           # OCR 按页识别（知识库 PDF 导入）
     ├── prompts/                 # 模型提示词集中在这里（成块正文在 .md，短模板在 .py 常量）
     │   ├── __init__.py          # 对话/文档提示的再导出
     │   ├── loader.py            # .md 提示词读取与 {{NAME}} 占位符渲染
@@ -190,26 +204,26 @@ backend/
 
 **核心业务**
 
-| 表                         | 主要字段                                                                                                                                                                                                                                                                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `users`                    | id, username, password_hash, full_name, role, department, major, grade, preferences(JSON)                                                                                                                                                                                                                                                                                       |
-| `locations`                | id, floor, section, shelf, description                                                                                                                                                                                                                                                                                                                                          |
-| `books`                    | id, **marc_no**(唯一), **call_no**(索引), title, author, isbn, publisher, category, description, location_id(FK), status                                                                                                                                                                                                                                                        |
-| `regulations`              | id, title, content, category, effective_date, is_vectorized, source_url（官网原文；手工条目的依据）                                                                                                                                                                                                                                                                             |
-| `knowledge_entries`        | id, title, content, category, source, status, vectorization_version, is_vectorized                                                                                                                                                                                                                                                                                              |
-| `chat_sessions`            | id(UUID), user_id(FK), title, created_at, updated_at, **pinned**。列表按 `pinned desc, updated_at desc` 排序；重命名/置顶不会改写 `updated_at`                                                                                                                                                                                                                                  |
-| `chat_messages`            | id, session_id(FK), role, content, **tool_steps(JSON)**, **process_steps(JSON)**, **sources(JSON)**, **cards(JSON)**, **attachments(JSON)**, attachment_name, **reasoning**, reasoning_seconds, created_at。`process_steps` 保存思考与工具的真实交错顺序；旧的 `tools_used` / `retrieved_docs` 已从模型移除（只写不读，且塞的是给模型的原始检索内容），存量库里可能仍残留这两列 |
-| `chat_attachments`         | id, owner, session_id(FK), message_id(FK), filename, mime, size, kind(image/document/text), storage_key, sha256, text, created_at。原件在 `ATTACHMENT_STORAGE_DIR`，游客附件只存进程内存                                                                                                                                                                                        |
-| `borrowing_records`        | id, user_id(FK), book_id(FK), borrowed_at, returned_at, due_date, status                                                                                                                                                                                                                                                                                                        |
-| `user_preference_tags`     | id, user_id(FK), tag, weight, source                                                                                                                                                                                                                                                                                                                                            |
-| `recommendation_records`   | id, user_id(FK), query_context, keywords_used(JSON), recommended_books(JSON), accepted                                                                                                                                                                                                                                                                                          |
-| `user_memory_entries`      | id, user_id(FK), namespace, key, value(JSON)，唯一约束 (user_id, namespace, key)                                                                                                                                                                                                                                                                                                |
-| `user_memory_items`        | id, user_id(FK), kind(fact/preference/goal/dislike), title, content, tags(JSON), pinned, active, source, created_at, updated_at；读者自己维护的长期记忆                                                                                                                                                                                                                         |
-| `user_reading_preferences` | id, user_id(FK, 唯一), favorite_categories(JSON), favorite_authors(JSON), formats(JSON), languages(JSON), notes, updated_at；显式阅读偏好                                                                                                                                                                                                                                       |
-| `catalog_highlights`       | id, source(opac/library), kind, scope, rank, marc_no, title, author, publisher, call_no, cover_url, source_url, metric_name, metric_value, item_type, extra(JSON), synced_at                                                                                                                                                                                                    |
-| `catalog_highlight_syncs`  | id, source, kind, status, item_count, error, synced_at，唯一约束 (source, kind)                                                                                                                                                                                                                                                                                                 |
-| `sync_settings`            | id, task(唯一), enabled, interval_hours, months, updated_by, updated_at                                                                                                                                                                                                                                                                                                         |
-| `sync_runs`                | id, task(索引), trigger, status(索引), started_at(索引), finished_at, summary(JSON), error；索引 (task, started_at)                                                                                                                                                                                                                                                             |
+| 表                         | 主要字段                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`                    | id, username, password_hash, full_name, role, department, major, grade, preferences(JSON)                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `locations`                | id, floor, section, shelf, description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `books`                    | id, **marc_no**(唯一), **call_no**(索引), title, author, isbn, publisher, category, description, location_id(FK), status                                                                                                                                                                                                                                                                                                                                                                                                |
+| `regulations`              | id, title, content, category, effective_date, is_vectorized, source_url（官网原文；手工条目的依据）                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `knowledge_entries`        | id, title, content, category, source, status, vectorization_version, is_vectorized                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `chat_sessions`            | id(UUID), user_id(FK), title, created_at, updated_at, **pinned**。列表按 `pinned desc, updated_at desc` 排序；重命名/置顶不会改写 `updated_at`                                                                                                                                                                                                                                                                                                                                                                          |
+| `chat_messages`            | id, session_id(FK), role, content, **tool_steps(JSON)**, **process_steps(JSON)**, **sources(JSON)**, **cards(JSON)**, **server_tool_items(JSON)**, **attachments(JSON)**, attachment_name, **reasoning**, reasoning_seconds, created_at。`process_steps` 保存思考与工具的真实交错顺序；`server_tool_items` 存服务端联网工具的原始 item（含 `signature`），只用于下一轮原样回传上游，绝不下发前端；旧的 `tools_used` / `retrieved_docs` 已从模型移除（只写不读，且塞的是给模型的原始检索内容），存量库里可能仍残留这两列 |
+| `chat_attachments`         | id, owner, session_id(FK), message_id(FK), filename, mime, size, kind(image/document/text), storage_key, sha256, text, file_id, file_expires_at, created_at。原件在 `ATTACHMENT_STORAGE_DIR`，游客附件只存进程内存；`file_id` 是 deepseek 轨的 Files API 引用，本地轨为空                                                                                                                                                                                                                                               |
+| `borrowing_records`        | id, user_id(FK), book_id(FK), borrowed_at, returned_at, due_date, status                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `user_preference_tags`     | id, user_id(FK), tag, weight, source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `recommendation_records`   | id, user_id(FK), query_context, keywords_used(JSON), recommended_books(JSON), accepted                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `user_memory_entries`      | id, user_id(FK), namespace, key, value(JSON)，唯一约束 (user_id, namespace, key)                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `user_memory_items`        | id, user_id(FK), kind(fact/preference/goal/dislike), title, content, tags(JSON), pinned, active, source, created_at, updated_at；读者自己维护的长期记忆                                                                                                                                                                                                                                                                                                                                                                 |
+| `user_reading_preferences` | id, user_id(FK, 唯一), favorite_categories(JSON), favorite_authors(JSON), formats(JSON), languages(JSON), notes, updated_at；显式阅读偏好                                                                                                                                                                                                                                                                                                                                                                               |
+| `catalog_highlights`       | id, source(opac/library), kind, scope, rank, marc_no, title, author, publisher, call_no, cover_url, source_url, metric_name, metric_value, item_type, extra(JSON), synced_at                                                                                                                                                                                                                                                                                                                                            |
+| `catalog_highlight_syncs`  | id, source, kind, status, item_count, error, synced_at，唯一约束 (source, kind)                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `sync_settings`            | id, task(唯一), enabled, interval_hours, months, updated_by, updated_at                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `sync_runs`                | id, task(索引), trigger, status(索引), started_at(索引), finished_at, summary(JSON), error；索引 (task, started_at)                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 **特藏数字人文**
 
@@ -267,7 +281,7 @@ backend/
 
 ## API 端点
 
-共 **156 个端点，分布在 21 个 router** 中。接口风格、分页与异步任务约定见根目录
+共 **158 个端点，分布在 22 个 router** 中。接口风格、分页与异步任务约定见根目录
 [`API_STYLE.md`](../API_STYLE.md)。
 
 ### Health（3）
@@ -309,8 +323,9 @@ backend/
 
 `POST /chat/messages` 另有三个提问选项：`deep_think`（本轮启用思考模式，命中另一张
 编译好的图）、`web_search`（本轮允许联网搜索）、`attachment_ids`（本轮随消息发送的
-附件 id 列表，最多 `MAX_ATTACHMENTS_PER_MESSAGE` 个）。图片以 base64 原生内容块发送，
-文档把抽取出的正文注入上下文；附件抽取、原件存储与归属校验见
+附件 id 列表，最多 `MAX_ATTACHMENTS_PER_MESSAGE` 个）。图片以 base64 原生内容块发送；
+文档默认把抽取出的正文注入上下文，`ATTACHMENT_PARSER=deepseek` 时改为先上传 Files API、
+用 `input_file` 块透传（失败回退正文）。附件抽取、原件存储与归属校验见
 `app/services/attachment_service.py`，标题生成见 `app/services/chat_title_service.py`。
 LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<id>:<sid>`）。
 
@@ -382,6 +397,12 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 > `GET /api/v1/knowledge` 与 `GET /api/v1/knowledge/{entry_id}` **需要管理员**
 > （`require_admin`）：知识库正文与板块仅管理员可直接查看，所有用户（含游客）
 > 只能通过智能助手检索获取内容。
+
+PDF 导入的文本提取有两条轨道，由 `KNOWLEDGE_OCR_PROVIDER` 选择：默认 `local` 用 pypdf；
+`deepseek` 在流水线步骤 1 调 `app/services/deepseek/ocr.py`（`POST {base}/v1/tools/ocr`，
+按页识别并剥离坐标标记），`OcrError` 只记 warning 并回退 pypdf，回合照常完成。OCR 与
+`refine` 无关地总会执行，所以付费轨无论是否勾选整理都计一次 `ADMIN_AI_LIMIT`；
+判定条件 `_ocr_track_enabled()` 由配额计数与步骤 1 共用。
 
 ### Memory（12）
 
@@ -595,6 +616,28 @@ Admin 路由的全部端点都需要 `require_admin`（`user.role == "admin"`）
 > `ONLINE_DATA_MODE=off` 时触发返回 409；同一任务运行中重复触发也返回 409。
 > 手动触发立即返回 202，进度由 `GET /api/v1/admin/sync` 轮询。
 
+### Speech（2 + 1 WebSocket）
+
+| 方法 | 路径                          | 认证 | 说明                                                                        |
+| ---- | ----------------------------- | ---- | --------------------------------------------------------------------------- |
+| GET  | `/api/v1/speech/capabilities` | 否   | 返回 `{tts, asr}` 引擎（`deepseek` / `browser` / `none`），前端据此显示入口 |
+| POST | `/api/v1/speech/asr`          | 可选 | 整段转写：形状校验 → 代理 DeepSeek ASR；形状不合规 422，上游不可用 503      |
+| WS   | `/api/v1/speech/tts`          | 可选 | TTS 流式桥接；不在 OpenAPI 里，协议见 `app/services/speech/tts.py`          |
+
+引擎解析只在 `app/services/speech/engines.py::resolve_speech_engines()`：`SPEECH_PROVIDER=auto`
+时有 `DEEPSEEK_API_KEY` 用 `deepseek`、否则 `browser`；`deepseek` 缺 Key 时两端返回 `none`。
+
+ASR 只接受 16 位 PCM WAV 或 Ogg Opus，上限 8 MiB、时长上限 120 秒（WAV 按头时长，Ogg 按末页
+granule 位置换算，解析不出有效 granule 时只按体积放行）；`duration_ms` 非整数时
+归一为 0。TTS 桥接的客户端帧依次为 `{"type":"start","token"?,"voice_id"?}`、
+若干 `{"event":"text","text"}` 与 `{"event":"finish_text"}`，服务端回二进制 24 kHz 16 位
+单声道 PCM，收尾发 `{"event":"finish"}` 或 `{"event":"error","message"}`。
+
+TTS 限界：单连接累计 10000 计费字符（汉字算 2、其余算 1）与 64 KiB 文本、首帧等待 10 秒、
+文本帧空闲 60 秒、每主体并发 1 路（登录按账号、游客按 IP）。上游 `Authorization` 由后端添加，
+出站连接 `proxy=None`；音色白名单只有 `stella` / `tide`。ASR 与 TTS 共用 `SPEECH_LIMIT`
+限流桶（默认 10 分钟 30 次），与对话、AI 解读、管理端三组桶独立。
+
 ## 服务层
 
 ### AgentService（`app/services/agent_service.py`）
@@ -737,6 +780,24 @@ DeepSeek 走 `use_responses_api=True`；图片、思考与工具调用都在 Res
 因此 `AgentService.effective_thinking()` 会强制思考；用户未开深度思考时不展示思考过程。
 `DEEPSEEK_SAFETY_CHECK`（`off` / `low` / `high`）控制内容安全审核；开启后拒答会由
 `REFUSAL_ANSWER` 替换已下发的正文。
+
+### 附件双轨与知识库 OCR
+
+`attachment_service.ensure_deepseek_files()` 在 `POST /chat/messages` 装载附件、完成会话
+存在性校验之后运行：
+`ATTACHMENT_PARSER=deepseek`（且 `LLM_PROVIDER=deepseek`，否则 config 告警并降级 `local`）
+时，登录用户的文档附件在首次发送时惰性上传 Files API（`deepseek/files.py`，`purpose` 与
+`expires_after` 必须先于 `file`，30 天有效期），`file_id` / `file_expires_at` 落
+`chat_attachments`。未过期即复用，距过期不足 1 小时或过期时间未知时重传；上传失败留空
+`file_id`，该轮按本地抽取文本回答，回合不失败。`agent_service._build_human_content()` 把
+有 `file_id` 的文档编成 `{"type":"input_file","file_id":…}` 块（LangChain 原生透传，无需
+补丁），此时不再注入本地文本块，避免同一份正文出现两遍。游客、图片与纯文本附件不上传。
+删除会话在数据库提交后 best-effort `DELETE {base}/files/{file_id}`。
+
+知识库 PDF 的 OCR 轨见 API 端点的「Knowledge」一节，实现是 `deepseek/ocr.py::recognize_document()`：
+按页拼接 `pages[].text`、剥离 `<｜box｜>` 与 `<｜ref｜>` 标记，`finish_reason=length` 的页只记
+warning 后照常拼接。两类调用（Files 与 OCR）的失败都折算成中文可读错误，不含异常类型、
+Key 或文件路径。
 
 ### 会话检查点（`checkpoint_service.py`）
 
@@ -935,6 +996,12 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 - `SEARCH_PROVIDER` 选择搜索后端。`deepseek` 走 DeepSeek 官方 Search API；
   `DEEPSEEK_SEARCH_NEED_CONTENT=1` 时搜索结果直接带正文，默认关闭，改用 `fetch_web_page` 按需抓取。
+- Search 请求带 `ori_question`：`search_web` 把本轮用户原始问题传给 Provider
+  （取自 chat 路由写入的 `current_question` ContextVar，取不到时退回检索词）；
+  Provider 在 `ori_question` 归一化为空时省略该键，其余 Provider 忽略该参数。
+- Search 响应映射 `site_name` / `site_icon` / `rerank_score` / `authority` 到 `SearchResult`；
+  `authority` 以 `-1` 表示未知，非字符串与非数值字段降级为默认值。排序维持 API 返回顺序，
+  不在客户端按 `rerank_score` 重排。`site_icon` 随 `sources` 帧下发，来源面板有图标时显示站点图标。
 - `fetch_web_page` 走 DeepSeek 官方 Fetch API；正文按 `DEEPSEEK_FETCH_MAX_CHARS` 截断，
   `DEEPSEEK_FETCH_ENABLED=0` 可关闭该工具。
 - 两者复用 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL`，可用 `DEEPSEEK_SEARCH_API_KEY` /
@@ -1016,6 +1083,12 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | `DEEPSEEK_SAFETY_CHECK`                  | `off`                                                          | 内容安全审核：`off` / `low` / `high`；`high` 会强制思考                                    |
 | `DEEPSEEK_MAX_OUTPUT_TOKENS`             | `0`                                                            | 单轮输出上限（token）；`0` 表示不显式限制                                                  |
 | `DEEPSEEK_MAX_INPUT_CHARS`               | `100000`                                                       | 单次 DeepSeek 请求字符上限                                                                 |
+| `SPEECH_PROVIDER`                        | `auto`                                                         | 语音引擎：`auto` / `deepseek` / `browser`；`auto` 有 Key 走 DeepSeek，否则浏览器           |
+| `DEEPSEEK_TTS_VOICE`                     | `stella`                                                       | TTS 音色：`stella` / `tide`；越界回落到 `stella`                                           |
+| `SPEECH_LIMIT`                           | `30`                                                           | 语音限流：10 分钟内 ASR + TTS 合计次数（登录按账号、游客按 IP）                            |
+| `ATTACHMENT_PARSER`                      | `local`                                                        | 附件解析：`local` / `deepseek`（Files API，需 Key；要求 `LLM_PROVIDER=deepseek`）          |
+| `DEEPSEEK_FILE_PURPOSE`                  | `text_recognition`                                             | Files API 解析方式：`text_recognition` / `rich_layout_recognition`                         |
+| `KNOWLEDGE_OCR_PROVIDER`                 | `local`                                                        | 知识库 PDF 识别：`local`（pypdf）/ `deepseek`（OCR，失败回退 pypdf）                       |
 | `OLLAMA_BASE_URL`                        | `http://127.0.0.1:11434`                                       | Ollama 地址（刻意用 127.0.0.1，避开 Windows 上 localhost 先解析 `::1`）                    |
 | `OLLAMA_CHAT_MODEL`                      | `qwen3.5:4b`                                                   | `LLM_PROVIDER=ollama` 时的对话模型                                                         |
 | `EMBEDDING_MODEL`                        | `bge-m3`                                                       | 嵌入模型（始终本地）                                                                       |
@@ -1081,7 +1154,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1385 个测试，全部离线运行（默认 8 进程并行）
+.venv/Scripts/python.exe -m pytest -q                  # 1508 个测试，全部离线运行（默认 8 进程并行）
 .venv/Scripts/python.exe -m pytest -q -n 0             # 串行跑（排查并行相关问题时用）
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
@@ -1089,7 +1162,7 @@ cd backend
 
 并行化：`pyproject.toml` 的 `addopts` 是 `-n 8 --dist loadfile`。每个 xdist worker 是
 独立进程、有独立 PID，`tests/conftest.py` 据此把库与向量库隔离到 `data/.pytest/p<PID>/`，
-worker 之间不共享状态。实测 1362 个用例串行 ≈ 173 s、8 进程 ≈ 36–47 s。
+worker 之间不共享状态。串行跑耗时明显高于并行，仅在排查并行相关问题时使用。
 新增用例不要依赖固定路径的文件或模块级全局状态，细节见 AGENTS.md §10.5。
 
 仓库没有 CI：提交前跑 `python start.py --check`，它按 AGENTS.md §12 的清单依次执行

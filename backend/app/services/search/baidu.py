@@ -43,7 +43,7 @@ class BaiduSearchProvider(SearchProvider):
         """未配置时展示给管理员的提示。"""
         return "在线搜索未配置：请设置 BAIDU_API_KEY（百度智能云千帆 API Key，免费额度 100 次/天）。"
 
-    async def search(self, query: str, limit: int) -> list[SearchResult]:
+    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
         """执行百度网页搜索，畸形响应降级为空结果。
 
         Args:

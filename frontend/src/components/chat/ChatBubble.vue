@@ -271,7 +271,8 @@ async function submitForm(card, message) {
   }
 }
 
-// 语音播报：浏览器原生 TTS，零密钥。按能力检测隐藏入口，不支持时不显示朗读按钮。
+// 语音播报：引擎由 /speech/capabilities 决定 —— deepseek 时流式合成，否则浏览器原生 TTS。
+// 按能力检测隐藏入口，两条路径都不支持时不显示朗读按钮。
 const { ttsSupported, speaking, speak, stopSpeaking } = useSpeech()
 
 function toggleSpeak() {
@@ -280,6 +281,21 @@ function toggleSpeak() {
     return
   }
   speak(props.message.content || '')
+}
+
+/** 站点图标只放行 http(s) 外链，与相邻来源链接同一套过滤。 */
+function iconUrl(source) {
+  return safeExternalUrl(source?.site_icon)
+}
+
+// 坏图按 URL 记录：重渲染后同一个失效图标不会再挂回 `img`，避免破图闪烁。
+const failedIcons = ref(new Set())
+
+/** 站点图标加载失败时隐藏，避免破图。 */
+function hideSourceIcon(source) {
+  // 存进集合的必须是 `iconUrl` 的返回值：浏览器把 `src` 归一化成绝对地址后，
+  // `event.target.src` 与原始值不再相等，按它记录会让 v-if 永远不命中。
+  failedIcons.value.add(iconUrl(source))
 }
 
 /**
@@ -468,6 +484,14 @@ function onAnswerClick(event) {
                   :title="src.title || undefined"
                 >
                   <span class="source-index">{{ src.index || i + 1 }}</span>
+                  <img
+                    v-if="iconUrl(src) && !failedIcons.has(iconUrl(src))"
+                    :src="iconUrl(src)"
+                    class="source-icon"
+                    alt=""
+                    loading="lazy"
+                    @error="hideSourceIcon(src)"
+                  />
                   <span class="source-title">{{ src.title || '查看网络来源' }}</span>
                   <span v-if="src.site_name" class="source-site">{{ src.site_name }}</span>
                   <AppIcon name="external-link" :size="12" class="source-link-icon" />
@@ -813,6 +837,12 @@ function onAnswerClick(event) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.source-icon {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  flex: 0 0 auto;
 }
 .source-type {
   color: var(--color-text-secondary);

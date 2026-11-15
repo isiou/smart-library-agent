@@ -204,9 +204,19 @@ async def _run_migrations(conn) -> None:
     # 结构化结果卡片（书目与馆藏位置）：刷新后要能重建卡片与内嵌反馈。
     if "cards" not in messages_cols:
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN cards JSON"))
+    # 服务端联网工具的原始 item：多轮历史回放要原样回传上游，缺列时写入助手消息失败。
+    if "server_tool_items" not in messages_cols:
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN server_tool_items JSON"))
     # 思考与工具的交错时间线：只靠 reasoning + tool_steps 无法恢复工具在思考中的位置。
     if "process_steps" not in messages_cols:
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN process_steps JSON"))
+
+    # chat_attachments：附件双轨的 Files API 引用与过期时间
+    attachment_cols = await get_column_names("chat_attachments")
+    if "file_id" not in attachment_cols:
+        await conn.execute(text("ALTER TABLE chat_attachments ADD COLUMN file_id VARCHAR(128)"))
+    if "file_expires_at" not in attachment_cols:
+        await conn.execute(text("ALTER TABLE chat_attachments ADD COLUMN file_expires_at DATETIME"))
 
     # `user_id` 是建表后加的列：存量库要补列与索引，否则首次写入会话失败或退化为全表扫描。
     sessions_cols = await get_column_names("chat_sessions")

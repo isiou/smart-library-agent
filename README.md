@@ -123,7 +123,8 @@ npm ci --allow-remote=all && npm run dev
   - **深度思考**：本轮启用模型推理，命中另一张编译好的图；
   - **联网搜索**：本轮允许模型检索馆藏与规章之外的信息，并可抓取网页正文；要求标注来源；
   - **附件**：支持图片（JPEG / PNG / GIF / WebP）与 `PDF` / `DOCX` / 纯文本，单条消息最多 4 个；
-    图片以原生内容块发送，文档在服务端抽取正文；仅对当次消息有效，原件保留在本地并可下载。
+    图片以原生内容块发送，文档默认在服务端抽取正文（`ATTACHMENT_PARSER=deepseek` 时改为上传
+    Files API、以 `input_file` 块透传）；仅对当次消息有效，原件保留在本地并可下载。
 - **思考过程可见**：思考与工具调用按发生顺序交错显示为一条时间线；回答开始后自动收起，可手动展开回看。思考内容与耗时随消息落库，刷新后仍可见。
 - **引用溯源**：RAG 命中时推送 `sources` 帧；回答下方展示“参考 N 条来源”（题名、所属集合、分类、来源），随消息落库，刷新后仍可见。联网搜索/抓取的网页也进入参考来源，单独归入「网络来源」组并标注「外链」。
 - **结构化书目卡片**：推荐、书目检索与馆藏位置查询由工具发布结构化结果，回答下方渲染书目卡片（作者、分类、索书号、架位与复本状态）；推荐条目内嵌“感兴趣 / 不感兴趣”反馈。卡片字段不经过模型生成，正文只保留概括。在线卡片对可见条目按需查询复本并显示馆藏数量 / 无馆藏。在线荐书按入藏日期排序并排除期刊/报纸。
@@ -183,7 +184,12 @@ npm ci --allow-remote=all && npm run dev
 
 人格通过系统提示词定义。每个人格编译一张独立的 LangGraph 图，共享模型、工具、checkpointer 与 store。
 
-多模态采用浏览器 **Web Speech API**（语音输入与朗读）：零密钥，音频不出本机；不支持的浏览器隐藏入口。
+多模态语音采用**双引擎**，由 `SPEECH_PROVIDER` 决定（默认 `auto`）：配置了 `DEEPSEEK_API_KEY`
+时走服务端 **DeepSeek ASR 整段转写 + WebSocket 流式 TTS**，音频经后端转发到 DeepSeek；
+`auto` 且没有 Key 时回退浏览器 **Web Speech API**（零密钥，音频不出本机），显式设为 `browser`
+则强制浏览器引擎；显式设为 `deepseek` 但缺 Key 时两端都不提供引擎，语音入口直接隐藏。
+引擎由能力探测决定入口是否显示，不支持的浏览器不出现麦克风与朗读按钮。
+服务端对单次朗读限制 1 万计费字符与 64 KiB 文本，语音请求与对话限流分桶。
 
 #### 全生命周期服务
 
@@ -327,7 +333,7 @@ npm ci --allow-remote=all && npm run dev
 
 ## API 端点
 
-共 156 个端点，分布在 21 个路由模块中。
+共 158 个端点，分布在 22 个路由模块中。
 
 | 前缀                          | 端点数  | 认证                         | Admin        |
 | ----------------------------- | ------- | ---------------------------- | ------------ |
@@ -480,7 +486,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1385 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 1508 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -513,7 +519,7 @@ ai-library-ollama/
 │   │   ├── config.py            # 配置常量（env-driven）
 │   │   ├── lib_data.py          # lib-data/ 目录布局的唯一来源
 │   │   ├── database/            # session / models / chroma
-│   │   ├── routers/             # 21 个路由模块
+│   │   ├── routers/             # 22 个路由模块
 │   │   ├── services/            # 39 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
 │   │   ├── tools/               # 31 个 LangChain @tool（+ common / registry / arguments）
@@ -521,7 +527,7 @@ ai-library-ollama/
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 80 个离线 pytest 模块
+│   ├── tests/                   # 86 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/
@@ -530,7 +536,7 @@ ai-library-ollama/
 │       ├── views/               # 20 个页面
 │       ├── components/          # layout / layout-map / chat / common / activities / books / community / knowledge / space / special
 │       ├── stores/              # 5 个 Pinia Store
-│       ├── api/                 # 22 个 API 模块
+│       ├── api/                 # 23 个 API 模块
 │       ├── composables/         # useAsyncGuard / useAutoScroll / useBackgroundTask / useNaiveTheme / useNotice / useSpeech / useThemeMode + special/*
 │       ├── utils/               # 纯函数与展示映射（含 chartTheme 图表色板）
 │       └── router/              # 路由与守卫

@@ -44,10 +44,15 @@ def web_search_blocked() -> bool:
     return web_search_allowed.get() is False
 
 
+# 本轮用户原始问题：搜索工具把它作为 ori_question 传给搜索服务，帮助理解检索意图。
+current_question: contextvars.ContextVar[str] = contextvars.ContextVar("current_question", default="")
+
+
 __all__ = [
     "CardCollector",
     "SourcesCollector",
     "current_cards",
+    "current_question",
     "current_sources",
     "current_user_id",
     "current_user_role",

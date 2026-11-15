@@ -68,10 +68,11 @@ frontend/
     │   ├── books.js                # 图书搜索 + 架位（在线时走 /catalog）
     │   ├── borrowing.js            # 借阅记录
     │   └── knowledge.js            # 知识库 CRUD
-    ├── api/                        # 22 个 API 模块
+    ├── api/                        # 23 个 API 模块
     │   ├── client.js               # Axios 实例（拦截器 / 401 / extractErrorMessage）
     │   ├── session.js              # 401 处理
     │   ├── catalog.js              # 在线 OPAC 配置 / 检索 / 详情
+    │   ├── speech.js               # 语音能力探测 / ASR 上传 / TTS WebSocket 地址
     │   └── …                       # 按后端前缀一一对应
     ├── composables/
     │   ├── useAsyncGuard.js        # loading/error/run，取代逐视图复制的 guard()
@@ -79,10 +80,12 @@ frontend/
     │   ├── useBackgroundTask.js    # 长任务提交、轮询、409 接续与卸载清理
     │   ├── useNaiveTheme.js        # style.css 令牌 → Naive UI 主题（亮暗跟随系统）
     │   ├── useNotice.js            # 全局轻提示队列（notify / dismiss 唯一入口）
-    │   ├── useSpeech.js            # Web Speech API（语音输入/播报，特性检测）
+    │   ├── useSpeech.js            # 语音双引擎分流（DeepSeek / 浏览器 Web Speech）
     │   ├── useThemeMode.js         # 跟随系统 / 浅色 / 深色三档主题
     │   └── special/                 # 特藏页按展区拆分的 items/graph/curation/tabs
     ├── utils/
+    │   ├── audioRecord.js          # 麦克风采集：16 kHz 单声道 + 手写 WAV 头 + 计费字符
+    │   ├── ttsPlayer.js            # DeepSeek TTS 流式播放（WS + 24 kHz PCM 无缝调度）
     │   ├── displayLabels.js        # 分类 / 来源 / 特藏类型 / 借阅状态的唯一标签表
     │   ├── format.js               # 日期 / 数字 / 条形宽度
     │   ├── graphModel.js           # 图谱纯数据整形（与渲染库无关，必须测）
@@ -309,6 +312,19 @@ frontend/
   - 页头「设置」浮层里是**设置一次就不再改**的偏好：个性化、上下文，
     另有一条去 `/memory` 的入口。
     把两类混在一起，用户每次都得多看一眼才能确认自己没点错。
+- **语音输入与朗读按引擎分流**（`useSpeech.js`）：`GET /speech/capabilities` 返回
+  `tts` / `asr` 两个引擎 —— `deepseek` 时 ASR 用 `api/speech.js::transcribeAudio()` 上传
+  `utils/audioRecord.js` 采到的 WAV，TTS 用 `utils/ttsPlayer.js` 连同源 WebSocket 播放
+  24 kHz PCM；`browser` 时两条都走浏览器 Web Speech API（零密钥、音频不出本机）；
+  `none` 隐藏入口。能力探测只做一次并缓存，未返回前按浏览器处理，避免入口闪烁。
+  - 麦克风采集与 Web Speech 都要求安全上下文（HTTPS / localhost / 127.0.0.1）；
+    DeepSeek TTS 只用 WebSocket 与 Web Audio，不要求。
+  - **停止时的版本号规则按引擎分岔。** `stopListening()` 的返回值表示结果是否稍后异步交付：
+    浏览器停止即收口（`false`），调用方立即递增 `voiceSession`；deepseek 要等整段录音
+    上传完才回传（`true`），此时**不递增**，否则刚回来的转写会被当成迟到回调丢掉。
+  - 转写期间麦克风按钮显示「转写中」并禁用；发送时会先停掉录音并递增版本号，
+    避免转写结果回填到已经发出的草稿。
+  - 朗读失败经 `useNotice().notify()` 提示：气泡里没有错误展示位，只改状态码用户看不到原因。
 - **思考与工具统一成一条「过程」时间线**（`ChatProcess.vue`），默认收起成一行摘要
   （`已完成思考 · 用时 N 秒 · 检索 M 次 · 参考 K 条`），展开才看到步骤：
   - **流式中**：store 把思考与工具调用按**发生顺序**排进 `st.steps`（想 → 查 → 再想 → 再查）；

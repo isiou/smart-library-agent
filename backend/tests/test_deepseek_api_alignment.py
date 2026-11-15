@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 import app.services.llm_factory as factory
 from app.services.agent_service import AgentService, effective_thinking
 from app.services.deepseek import DeepSeekChatOpenAI
-from app.services.deepseek.endpoints import api_url, tools_endpoint
+from app.services.deepseek.endpoints import api_url, tools_endpoint, tts_ws_url
 from app.services.deepseek.reasoning import install_reasoning_text_stream
 from app.services.deepseek.safety import REFUSAL_ANSWER, extract_refusal
 from app.services.deepseek.server_web_tools import extract_citations
@@ -85,6 +85,24 @@ class TestEndpointContract:
             "https://api.deepseek.com/v1/tools/fetch"
         )
 
+    def test_tts_ws_url_converts_scheme_and_query(self):
+        """TTS 走 WebSocket：https 转 wss，音色与格式固定在查询串里。"""
+        assert tts_ws_url("https://api.deepseek.com", "stella") == (
+            "wss://api.deepseek.com/v1/tools/tts?voice_id=stella&format=pcm&filter_markdown=true"
+        )
+
+    def test_tts_ws_url_tolerates_v1_suffix(self):
+        """基址误带 /v1 时不能拼成 /v1/v1/tools/tts。"""
+        assert tts_ws_url("https://api.deepseek.com/v1", "tide") == (
+            "wss://api.deepseek.com/v1/tools/tts?voice_id=tide&format=pcm&filter_markdown=true"
+        )
+
+    def test_tts_ws_url_tolerates_trailing_slash(self):
+        """基址带尾斜杠时不能拼出双斜杠。"""
+        assert tts_ws_url("https://api.deepseek.com/", "stella") == (
+            "wss://api.deepseek.com/v1/tools/tts?voice_id=stella&format=pcm&filter_markdown=true"
+        )
+
 
 class TestResponsesPayload:
     def test_request_matches_documented_shape(self):
@@ -139,6 +157,35 @@ class TestResponsesPayload:
 
         assert seen["body"]["safety_check"] == {"level": "high"}
         assert seen["body"]["max_output_tokens"] == 2048
+
+    @pytest.mark.asyncio
+    async def test_input_file_block_reaches_request_body(self):
+        """附件 input_file 块经 LangChain 原生透传，升级后被丢弃即红。"""
+        seen: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json=_completion())
+
+        message = HumanMessage(
+            content=[
+                {"type": "text", "text": "读一下附件"},
+                {"type": "input_file", "file_id": "file-api-1"},
+            ]
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            model = DeepSeekChatOpenAI(
+                model="deepseek-flash",
+                api_key="sk-test",
+                base_url="https://api.deepseek.com",
+                use_responses_api=True,
+                reasoning_effort="none",
+                http_async_client=client,
+            )
+            await model.ainvoke([message])
+
+        content = seen["body"]["input"][0]["content"]
+        assert {"type": "input_file", "file_id": "file-api-1"} in content
 
 
 class TestFactoryWiring:

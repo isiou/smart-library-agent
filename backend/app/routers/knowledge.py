@@ -13,6 +13,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import (
+    DEEPSEEK_API_KEY,
+    KNOWLEDGE_OCR_PROVIDER,
     MAX_UPLOAD_SIZE_MB,
     REFINE_PROVIDER,
     UPLOAD_DIR,
@@ -33,6 +35,7 @@ from app.schemas.knowledge import (
     normalize_knowledge_source,
 )
 from app.services.attachment_service import MAX_PDF_PAGES
+from app.services.deepseek import ocr
 from app.services.document_service import DocumentService
 from app.services.knowledge_vector_service import vectorize_entry as _vectorize_entry
 from app.services.rag_service import RAGService
@@ -312,6 +315,11 @@ async def delete_entry(
 # PDF 上传与统一流水线
 
 
+def _ocr_track_enabled() -> bool:
+    """判断本次部署是否会调用付费 OCR，双轨执行与配额计数共用这一个条件。"""
+    return KNOWLEDGE_OCR_PROVIDER == "deepseek" and bool(DEEPSEEK_API_KEY)
+
+
 @router.post("/upload-pdf")
 async def upload_pdf(
     request: Request,
@@ -328,7 +336,8 @@ async def upload_pdf(
         refine_provider: 留空取服务端 `REFINE_PROVIDER`。
     """
     rate_limit.check(request, _admin, limit=rate_limit.READ_LIMIT, scope="upload")
-    if refine:
+    # OCR 与整理开关无关地总会执行，付费识别必须照样占用管理端 AI 配额。
+    if refine or _ocr_track_enabled():
         rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         category = normalize_knowledge_category(category)
@@ -466,9 +475,20 @@ async def _process_pdf_task(
                 await bg_session.commit()
 
     try:
-        # 步骤 1：从 PDF 提取文本（防御性传上页数上限，任务入口已拒绝超限文件）
-        raw_text = await asyncio.to_thread(DocumentService.extract_text_from_pdf, file_path, MAX_PDF_PAGES)
-        logger.info("Step 1: extracted %d chars from PDF", len(raw_text))
+        # 步骤 1：从 PDF 提取文本（deepseek 轨走 OCR，失败回退 pypdf）
+        raw_text = None
+        if _ocr_track_enabled():
+            try:
+                raw_text = await ocr.recognize_document(file_path)
+                logger.info("Step 1: OCR recognized %d chars", len(raw_text))
+            except ocr.OcrError as e:
+                logger.warning("OCR 失败，回退 pypdf: %s", e)
+        if raw_text is None:
+            # 防御性传上页数上限，任务入口已拒绝超限文件
+            raw_text = await asyncio.to_thread(
+                DocumentService.extract_text_from_pdf, file_path, MAX_PDF_PAGES
+            )
+            logger.info("Step 1: extracted %d chars from PDF", len(raw_text))
 
         # 步骤 2：清洗文本
         cleaned_text = await asyncio.to_thread(DocumentService.clean_text, raw_text)

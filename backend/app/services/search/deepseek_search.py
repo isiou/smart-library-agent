@@ -45,6 +45,20 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _float(value: Any) -> float:
+    """把数值字段安全转成 float；非数值降级为 0.0。"""
+    if isinstance(value, bool):
+        return 0.0
+    return float(value) if isinstance(value, (int, float)) else 0.0
+
+
+def _int(value: Any) -> int:
+    """把整数字段安全转成 int；非整数降级为 -1（未知）。"""
+    if isinstance(value, bool):
+        return -1
+    return value if isinstance(value, int) else -1
+
+
 def _clip(text: str, limit: int) -> str:
     """截断长正文并留下可读标记；避免整页内容撑大上下文。"""
     if len(text) <= limit:
@@ -72,7 +86,7 @@ def _normalize_query(query: str) -> str:
 
 
 def _map_item(item: dict[str, Any]) -> SearchResult:
-    """映射单条 Search 结果；非字符串字段降级为空串。"""
+    """映射单条 Search 结果；非字符串字段降级为空串，数值字段非法时降级为 0.0 / -1。"""
     return SearchResult(
         title=_text(item.get("title")),
         url=_text(item.get("url")),
@@ -81,6 +95,9 @@ def _map_item(item: dict[str, Any]) -> SearchResult:
         summary=_text(item.get("summary")),
         content=_clip(_text(item.get("content")), DEEPSEEK_SEARCH_CONTENT_MAX_CHARS),
         site_name=_text(item.get("site_name")),
+        site_icon=_text(item.get("site_icon")),
+        rerank_score=_float(item.get("rerank_score")),
+        authority=_int(item.get("authority")),
     )
 
 
@@ -103,18 +120,22 @@ class DeepSeekSearchProvider(SearchProvider):
             "https://api-docs.deepseek.com/zh-cn/guides/search"
         )
 
-    async def search(self, query: str, limit: int) -> list[SearchResult]:
+    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
         """执行 DeepSeek 搜索，畸形响应降级为空结果。
 
         Args:
             query: 检索词。
             limit: 最多返回的结果条数。
+            ori_question: 触发搜索的用户原始问题，非空时随请求发送。
         """
         payload = {
             "query": _normalize_query(query),
             "count": max(1, min(limit, MAX_COUNT)),
             "need_content": DEEPSEEK_SEARCH_NEED_CONTENT,
         }
+        question = (ori_question or "").strip()[:MAX_QUERY_CHARS]
+        if question:
+            payload["ori_question"] = question
         body = await request_json(
             tools_endpoint(DEEPSEEK_SEARCH_BASE_URL, "search"),
             json_body=payload,

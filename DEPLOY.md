@@ -49,7 +49,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>31 个工具 · 156 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>31 个工具 · 158 个 API]
 
         DB[(SQLite<br>data/db/library.db)]
         CK[(会话检查点<br>data/checkpoints/checkpoints.db)]
@@ -307,7 +307,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-默认不注册 `/docs`；在 `.env` 设 `ENABLE_API_DOCS=true` 并重启后访问 <http://127.0.0.1:8000/docs>（Swagger，156 个端点，21 个 router）。
+默认不注册 `/docs`；在 `.env` 设 `ENABLE_API_DOCS=true` 并重启后访问 <http://127.0.0.1:8000/docs>（Swagger，158 个端点，22 个 router）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -452,6 +452,12 @@ cd backend
 | `DEEPSEEK_WEB_SEARCH_MODE`               | `api`                                                 | 联网实现：`api` 直连 Search/Fetch；`server` 由服务端执行（需 `ONLINE_DATA_MODE=on`，联网轮次强制思考）             |
 | `DEEPSEEK_SAFETY_CHECK`                  | `off`                                                 | 内容安全审核：`off` / `low` / `high`；`high` 会强制思考（带客户端工具时的服务端约束）                              |
 | `DEEPSEEK_MAX_OUTPUT_TOKENS`             | `0`                                                   | 单轮输出上限（token）；`0` 表示不显式限制                                                                          |
+| `SPEECH_PROVIDER`                        | `auto`                                                | 语音引擎：`auto` 有 Key 走 DeepSeek、否则浏览器；`deepseek` 强制官方（无 Key 时语音不可用）；`browser` 强制浏览器  |
+| `DEEPSEEK_TTS_VOICE`                     | `stella`                                              | TTS 音色：`stella`（女声）/ `tide`（男声）；越界值回落到 `stella`                                                  |
+| `SPEECH_LIMIT`                           | `30`                                                  | 语音限流：10 分钟窗口内 ASR 与 TTS 合计次数（登录按账号、游客按 IP，与对话限流分桶）                               |
+| `ATTACHMENT_PARSER`                      | `local`                                               | 附件解析：`local` 本地抽取 / `deepseek` Files API 服务端解析（需 Key，按页计费；要求 `LLM_PROVIDER=deepseek`）     |
+| `DEEPSEEK_FILE_PURPOSE`                  | `text_recognition`                                    | Files API 解析方式：`text_recognition` 纯文字 / `rich_layout_recognition` 图文混排                                 |
+| `KNOWLEDGE_OCR_PROVIDER`                 | `local`                                               | 知识库 PDF 导入识别：`local` pypdf / `deepseek` OCR（按页计费，失败回退 pypdf）                                    |
 | `REFINE_PROVIDER`                        | `deepseek`                                            | 文档精炼 provider；`ollama` 超过 60000 字符会拒绝处理                                                              |
 | `OLLAMA_BASE_URL`                        | `http://127.0.0.1:11434`                              | Ollama 地址（嵌入始终用它；刻意用 127.0.0.1 而非 localhost —— Windows 上 localhost 先解析 `::1`）                  |
 | `EMBEDDING_MODEL`                        | `bge-m3`                                              | 本地嵌入模型                                                                                                       |
@@ -520,8 +526,34 @@ cd backend
 - 静态站点指向 `frontend/dist`；
 - `/api` 反代到后端 `127.0.0.1:8000`；
 - **SSE 必须关闭缓冲**：`proxy_buffering off;`、`proxy_read_timeout 3600s;`（否则流式回答会一次性吐出）。
+- **TTS 的 WebSocket 必须单独配一段 `location`**：`/api` 的 `proxy_set_header Connection ""`
+  会删掉 `Upgrade`，浏览器握手拿不到 101，朗读直接失败且没有声音。单独声明的
+  `/api/v1/speech/tts` 前缀更长，会优先命中，不影响其它接口：
+
+  ```nginx
+  location /api/v1/speech/tts {
+      proxy_pass http://127.0.0.1:8000;
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      # 后端在 60 秒无文本帧时主动收尾，代理超时给一点余量即可。
+      proxy_read_timeout 120s;
+      proxy_buffering off;
+  }
+  ```
+
+  少写 `Upgrade` / `Connection` 时，nginx 会把握手当普通 HTTP 请求转发，后端回 400，
+  现象是「点了朗读没有任何反应」，日志里看不到 TTS 相关错误。
+  `frontend/nginx.example.conf` 已包含这一段。
+
 - **必须显式设 `client_max_body_size`**：nginx 默认 1 MB，而后端的知识库 PDF 上限是
-  `MAX_UPLOAD_SIZE_MB=50`、对话附件单文件默认 10 MB、单条消息合计默认 30 MB。
+  `MAX_UPLOAD_SIZE_MB=50`、对话附件单文件默认 10 MB、单条消息合计默认 30 MB、
+  语音识别单段录音 8 MiB。**8 MiB 是语音的下限**，配得更小于等于它时合法录音会在代理层
+  被拒成 413（HTML 响应，前端解析不到 detail），表现为「转写失败」而没有具体原因。
   不写这一行时大文件在代理层就被拒成 413，请求根本到不了后端，报错看起来完全像后端的问题。
   **这四个上限是同一条上传链路的联动契约**：`MAX_UPLOAD_SIZE_MB`（须与前端
   `PdfUploadDialog` 的 `MAX_PDF_MB` 一致）→ `MAX_ATTACHMENT_BYTES` → nginx
@@ -620,28 +652,109 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 
 ---
 
+## 语音：引擎、计费与代理
+
+语音有两条通道，由 `SPEECH_PROVIDER` 选择（默认 `auto`：有 `DEEPSEEK_API_KEY` 时用
+DeepSeek，否则回退浏览器 Web Speech API；`deepseek` 强制官方引擎，缺 Key 时语音入口隐藏；
+`browser` 强制浏览器）。语音**不受** `ONLINE_DATA_MODE` 闸门控制 —— 它是对话能力，
+不是在线数据，所以 `LLM_PROVIDER=ollama` 配 DeepSeek 语音是合法组合。
+
+| 能力            | 引擎       | 链路                                                         | 服务端限界                        |
+| --------------- | ---------- | ------------------------------------------------------------ | --------------------------------- |
+| 语音识别（ASR） | `deepseek` | 浏览器采集 WAV → `POST /api/v1/speech/asr` → `/v1/tools/asr` | 单段 ≤120 秒、≤8 MiB              |
+| 语音合成（TTS） | `deepseek` | `WS /api/v1/speech/tts` → `/v1/tools/tts`，回 24 kHz PCM 流  | 单次 ≤1 万计费字符、≤64 KiB 文本  |
+| 语音识别与合成  | `browser`  | 浏览器 Web Speech API，音频不出本机                          | 需要 HTTPS / localhost 安全上下文 |
+
+引擎由 `GET /api/v1/speech/capabilities` 返回（`tts` / `asr` 两个键，取值
+`deepseek` / `browser` / `none`），前端据此显示或隐藏麦克风与朗读按钮。
+
+**计费**（DeepSeek 官方定价，官方限时 5 折；最终以控制台账单为准）：
+
+- **TTS 3 元 / 万计费字符**，限时 5 折约 1.5 元 / 万；**汉字算 2 个计费字符**，
+  其余字符算 1，所以 1 万计费字符约合 5000 个汉字。
+- **ASR 0.78 元 / 小时**，限时 5 折约 0.39 元 / 小时，按音频时长计费。
+- 因此单次朗读到 1 万计费字符上限约 3 元（折后约 1.5 元），单段录音到 120 秒上限
+  约 0.03 元（折后约 0.015 元）—— 两个上限就是单次请求的成本天花板。
+
+**限流**：`SPEECH_LIMIT`（默认 10 分钟 30 次）在 ASR 与 TTS 之间**共用一个桶**，
+与对话限流（`GUEST_LIMIT` / `USER_LIMIT`）、AI 解读（`ANALYSIS_LIMIT`）、管理端
+（`ADMIN_AI_LIMIT`）都分开。登录用户按账号、游客按 IP，游客 IP 仍走
+`TRUSTED_PROXY_IPS` 的可信代理解析。TTS 在首帧受理时计一次，长连接不按音频时长重复计数。
+
+**代理**：TTS 是 WebSocket，反向代理**必须转发 `Upgrade` 与 `Connection` 头**，
+否则浏览器连不上、朗读按钮点下去没有任何声音（见下节 `location` 示例）。
+ASR 走普通 POST，`client_max_body_size` **不得低于 8 MiB** —— 低于它时合法录音会在
+代理层被拒成 413，返回 HTML，前端只能显示笼统的失败提示。
+
+---
+
+## 附件解析与知识库 OCR：双轨、计费与排障
+
+两处文件解析各有独立开关，默认都走本地，**不显式开启就不产生新费用**：
+
+| 场景            | 开关                     | `local`（默认）    | `deepseek`                                       |
+| --------------- | ------------------------ | ------------------ | ------------------------------------------------ |
+| 对话文档附件    | `ATTACHMENT_PARSER`      | 上传时本地抽取正文 | 首次发送时上传 Files API，用 `input_file` 块透传 |
+| 知识库 PDF 导入 | `KNOWLEDGE_OCR_PROVIDER` | pypdf 提文本       | `/v1/tools/ocr` 按页识别，失败回退 pypdf         |
+
+**组合约束**：`ATTACHMENT_PARSER=deepseek` 必须配 `LLM_PROVIDER=deepseek` —— 本地 Ollama
+消费不了 `input_file` 内容块，配错时每一轮都会失败。不满足该组合时启动日志告警并强制降级为
+`local`；缺 `DEEPSEEK_API_KEY` 只告警，运行期每次上传失败后回退本地文本。`KNOWLEDGE_OCR_PROVIDER=deepseek`
+缺 Key 时 OCR 轨不启用、直接按 pypdf 运行，**日志里没有提示**（判定条件要求 Key 非空）。
+`DEEPSEEK_FILE_PURPOSE` 取 `text_recognition`（默认，纯文字）或 `rich_layout_recognition`（图文混排）。
+
+**计费**（以控制台账单为准）：
+
+- **Files API 按解析页数计费，解析在首次发送时一次性完成**（成功页口径以控制台为准）；此后每一轮
+  对话里的 `input_file` 内容按 token 计入上下文，所以同一份附件反复携带会重复计 token。
+  `file_id` 复用（30 天有效期，距过期不足 1 小时或过期时间未知时重传）正是为了不重复付解析费。
+- **知识库 OCR 1.5 元 / 千页**，按成功页数计费；`deepseek` 轨无论是否勾选整理都计一次
+  `ADMIN_AI_LIMIT`（10 分钟 30 次），与 AI 解读、对话、语音三组桶独立。
+- 游客附件与图片附件都不上传 Files API，不产生这两项费用。
+
+**超时**：上传加服务端解析最长 120 秒，附件上传的客户端超时 180 秒、OCR 客户端超时 200 秒。
+`deepseek` 轨的首次发送会在 SSE 首帧之前同步完成上传与解析，长文档的首字延迟可达数十秒；
+`local` 轨（本地抽取在附件上传时已完成）没有这段等待。
+
+**回退与清理**：任一环节失败都只记日志并按本地抽取文本回答，回合不会失败；日志关键字是
+`附件 Files API 上传失败，回退本地文本` 与 `OCR 失败，回退 pypdf`。删除会话会 best-effort
+删除远端文件（失败只记日志，不阻断删除），未被删除的文件由上游 30 天 TTL 清理。
+
+---
+
 ## 故障排查
 
-| 现象                                                                | 原因                                                                     | 处理                                                                                                                                             |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 首次对话报 `DEEPSEEK_API_KEY is not set`                            | 未配置 Key                                                               | 在 `backend/.env` 填 Key，或设 `LLM_PROVIDER=ollama`                                                                                             |
-| 对话报 400 / 图片上传失败                                           | provider 拒绝图片或思考参数                                              | 确认 `DEEPSEEK_MODEL=deepseek-flash` 且 `DEEPSEEK_THINKING=enabled`；文本模型不接受图片，附件端点会返回 422                                      |
-| 向量化日志出现 `failed to vectorize ... (status code: 503)`         | Ollama 未启动或模型未拉全                                                | 启动 Ollama，`ollama pull bge-m3`，然后重跑 reindex                                                                                              |
-| RAG 检索返回空                                                      | 向量库为空（seed 被跳过）                                                | 见「初始化数据」的陷阱说明，用 reindex 接口重建                                                                                                  |
-| 日志 `Failed to load reranker model`                                | 重排模型未下载或下载中                                                   | 属正常降级；等待后台下载完成，或 `pull_models.py --reranker-only`                                                                                |
-| 每次 RAG 检索花 10 秒以上                                           | 重排是 CPU 上最慢的一环                                                  | 调低 `RAG_RERANK_MAX_CANDIDATES`，或设 `RAG_RERANK_ENABLED=0`；有 NVIDIA GPU 时按「GPU 重排」安装 CUDA 版 torch                                  |
-| 机器有 NVIDIA GPU，但日志显示 `on cpu`                              | 默认安装的是 CPU 版 PyTorch，或 `RERANKER_DEVICE=cpu`                    | 按「GPU 重排（可选）」安装匹配的 CUDA wheel，设 `RERANKER_DEVICE=auto`，重启后确认日志为 `on cuda:0`                                             |
-| 重排报 `WinError 5 拒绝访问`，且日志路径含 `.cache\huggingface`     | `HF_HOME` 设置得太晚 —— `huggingface_hub` 在自身 import 时已固化缓存路径 | 确认 `HF_HOME` 在 `app/config.py` 中设置（而非 `reranker_service.py`）。`HF_HOME=backend/data/hf_cache` 且该目录已含约 2.2 GB 模型时，重启即恢复 |
-| 重排下载报 `Distant resource does not seem to be on huggingface.co` | 已默认走镜像，仍出现说明链路不稳                                         | 确认 `HF_ENDPOINT` 未被设成 `off`；仍失败换其它镜像                                                                                              |
-| 前端 404 / 接口跨域                                                 | Nginx 或 CORS 配置                                                       | 检查反向代理 `/api` 与 `CORS_ORIGINS`                                                                                                            |
-| 流式回答一次性全出                                                  | 代理缓冲未关闭                                                           | 加 `proxy_buffering off;`                                                                                                                        |
-| 多个无关接口同时 500，日志 `database is locked`，连登录都失败       | 某个写操作长时间持有事务（历史上是馆藏分析把整张 `books` 表读进内存）    | 连接已设 `journal_mode=WAL` 与 `busy_timeout=15000`，写者不再阻塞读者。若仍复现，检查是否有新的全表扫描/长事务，而不是调大超时                   |
+| 现象                                                                           | 原因                                                                               | 处理                                                                                                                                                    |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 首次对话报 `DEEPSEEK_API_KEY is not set`                                       | 未配置 Key                                                                         | 在 `backend/.env` 填 Key，或设 `LLM_PROVIDER=ollama`                                                                                                    |
+| 对话报 400 / 图片上传失败                                                      | provider 拒绝图片或思考参数                                                        | 确认 `DEEPSEEK_MODEL=deepseek-flash` 且 `DEEPSEEK_THINKING=enabled`；文本模型不接受图片，附件端点会返回 422                                             |
+| 向量化日志出现 `failed to vectorize ... (status code: 503)`                    | Ollama 未启动或模型未拉全                                                          | 启动 Ollama，`ollama pull bge-m3`，然后重跑 reindex                                                                                                     |
+| RAG 检索返回空                                                                 | 向量库为空（seed 被跳过）                                                          | 见「初始化数据」的陷阱说明，用 reindex 接口重建                                                                                                         |
+| 日志 `Failed to load reranker model`                                           | 重排模型未下载或下载中                                                             | 属正常降级；等待后台下载完成，或 `pull_models.py --reranker-only`                                                                                       |
+| 每次 RAG 检索花 10 秒以上                                                      | 重排是 CPU 上最慢的一环                                                            | 调低 `RAG_RERANK_MAX_CANDIDATES`，或设 `RAG_RERANK_ENABLED=0`；有 NVIDIA GPU 时按「GPU 重排」安装 CUDA 版 torch                                         |
+| 机器有 NVIDIA GPU，但日志显示 `on cpu`                                         | 默认安装的是 CPU 版 PyTorch，或 `RERANKER_DEVICE=cpu`                              | 按「GPU 重排（可选）」安装匹配的 CUDA wheel，设 `RERANKER_DEVICE=auto`，重启后确认日志为 `on cuda:0`                                                    |
+| 重排报 `WinError 5 拒绝访问`，且日志路径含 `.cache\huggingface`                | `HF_HOME` 设置得太晚 —— `huggingface_hub` 在自身 import 时已固化缓存路径           | 确认 `HF_HOME` 在 `app/config.py` 中设置（而非 `reranker_service.py`）。`HF_HOME=backend/data/hf_cache` 且该目录已含约 2.2 GB 模型时，重启即恢复        |
+| 重排下载报 `Distant resource does not seem to be on huggingface.co`            | 已默认走镜像，仍出现说明链路不稳                                                   | 确认 `HF_ENDPOINT` 未被设成 `off`；仍失败换其它镜像                                                                                                     |
+| 前端 404 / 接口跨域                                                            | Nginx 或 CORS 配置                                                                 | 检查反向代理 `/api` 与 `CORS_ORIGINS`                                                                                                                   |
+| 流式回答一次性全出                                                             | 代理缓冲未关闭                                                                     | 加 `proxy_buffering off;`                                                                                                                               |
+| 转写返回 429 `请求过于频繁：…分钟内最多 30 次`                                 | `SPEECH_LIMIT` 在 10 分钟内被用满（ASR 与 TTS 共用）                               | 等窗口滑过，或调高 `SPEECH_LIMIT`；TTS 超限走 WebSocket 的 `error` 帧「语音请求过于频繁」，不返回 HTTP 状态码，所以只在转写上看到 429                   |
+| 语音接口返回 503 `语音识别/合成服务未配置`                                     | `DEEPSEEK_API_KEY` 为空，或 `SPEECH_PROVIDER=deepseek` 但没配 Key                  | 补 Key，或把 `SPEECH_PROVIDER` 改回 `auto` / `browser`（无 Key 时 `deepseek` 会隐藏语音入口）                                                           |
+| 语音接口返回 503 `暂时不可用`                                                  | 上游 429/5xx/超时，或网络不通                                                      | 服务端日志有 `ASR upstream returned HTTP n` / `TTS bridge failed`；按上游状态与账号额度处理，本地不自动重试                                             |
+| 语音接口返回 422                                                               | 音频形状不合规（非 16 位 PCM WAV、超 120 秒、超 8 MiB、空录音）                    | `detail` 会写明原因；浏览器端只应上传 `utils/audioRecord.js` 编出的 WAV（`MediaRecorder` 的 webm/opus 不被接受）                                        |
+| 点朗读没有任何声音，且无报错                                                   | 反向代理没转发 `Upgrade` / `Connection`，WebSocket 握手失败                        | 按「Nginx 反向代理」补 `/api/v1/speech/tts` 的 `location`，`proxy_http_version 1.1` + `Upgrade` 头                                                      |
+| 朗读进行到一半中断                                                             | 单次超 1 万计费字符 / 64 KiB 文本，或 60 秒没有新文本帧                            | 前端预检会先拦「朗读文本过长」；空闲超时是后端的正常收尾，重试即可                                                                                      |
+| 局域网 HTTP 下没有麦克风按钮                                                   | 非安全上下文（HTTP 非 localhost）                                                  | 用 HTTPS 或 localhost / 127.0.0.1 访问；这是浏览器的采集限制，不是后端开关                                                                              |
+| 带附件的回答只概括、没有文档正文，日志 `附件 Files API 上传失败，回退本地文本` | Files 上传或解析失败（4xx 文件不被接受、5xx、超时，或缺 Key）                      | 该轮已按本地抽取文本回答；核对 Key 与网络。日志里出现「文件格式或大小不受支持」说明是 4xx，原样重传不会成功，换 PDF/DOCX 或改 `ATTACHMENT_PARSER=local` |
+| 带附件的首条消息几十秒没有首字                                                 | `deepseek` 轨在 SSE 首帧之前同步上传并解析，上游解析预算 120 秒、客户端超时 180 秒 | 属预期行为，不是挂死；不想等这段延迟就把 `ATTACHMENT_PARSER` 设回 `local`                                                                               |
+| 知识库 PDF 导入日志出现 `OCR 失败，回退 pypdf`                                 | OCR 上游失败、超时或响应畸形（4xx/5xx 都折算成同一句）                             | 导入仍会完成（用 pypdf 的结果）；反复出现时核对 Key 与配额，或把 `KNOWLEDGE_OCR_PROVIDER` 改回 `local`                                                  |
+| 知识库 PDF 上传返回 429 `请求过于频繁`                                         | `deepseek` OCR 轨每次上传都占一次 `ADMIN_AI_LIMIT`（10 分钟 30 次）                | 等窗口滑过；`local` 轨只在勾选整理时占该桶                                                                                                              |
+| 多个无关接口同时 500，日志 `database is locked`，连登录都失败                  | 某个写操作长时间持有事务（历史上是馆藏分析把整张 `books` 表读进内存）              | 连接已设 `journal_mode=WAL` 与 `busy_timeout=15000`，写者不再阻塞读者。若仍复现，检查是否有新的全表扫描/长事务，而不是调大超时                          |
 
 ## 开发与测试
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1385 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 1508 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 

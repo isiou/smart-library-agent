@@ -168,6 +168,33 @@ DEEPSEEK_SAFETY_CHECK = _env_str("DEEPSEEK_SAFETY_CHECK", "off", allowed=("off",
 DEEPSEEK_MAX_OUTPUT_TOKENS = _env_num("DEEPSEEK_MAX_OUTPUT_TOKENS", int, "0", minimum=0, maximum=384000)
 
 DEEPSEEK_MAX_INPUT_CHARS = _env_num("DEEPSEEK_MAX_INPUT_CHARS", int, "100000", minimum=1000)
+
+# 语音双引擎：auto 有 Key 走 DeepSeek，否则浏览器 Web Speech；语音是对话模型能力，不受 ONLINE_DATA_MODE 闸门控制。
+SPEECH_PROVIDER = _env_str("SPEECH_PROVIDER", "auto", allowed=("auto", "deepseek", "browser"))
+DEEPSEEK_TTS_VOICE = _env_str("DEEPSEEK_TTS_VOICE", "stella", allowed=("stella", "tide"))
+SPEECH_LIMIT = _env_num("SPEECH_LIMIT", int, "30", minimum=1, maximum=1000)
+if SPEECH_PROVIDER == "deepseek" and not DEEPSEEK_API_KEY:
+    logger.warning("SPEECH_PROVIDER=deepseek 但缺少 DEEPSEEK_API_KEY，语音功能不可用")
+
+# 附件解析双轨：local 本地抽取（默认，离线可用）；deepseek 走 Files API 服务端解析（按页计费）。
+# input_file 内容块只有 LLM_PROVIDER=deepseek 的对话模型能消费，其他 Provider 会每轮失败，直接回退 local。
+ATTACHMENT_PARSER = _env_str("ATTACHMENT_PARSER", "local", allowed=("local", "deepseek"))
+if ATTACHMENT_PARSER == "deepseek" and LLM_PROVIDER != "deepseek":
+    logger.warning(
+        "ATTACHMENT_PARSER=deepseek 需要 LLM_PROVIDER=deepseek，已回退 local（当前 %s）",
+        LLM_PROVIDER,
+    )
+    ATTACHMENT_PARSER = "local"
+DEEPSEEK_FILE_PURPOSE = _env_str(
+    "DEEPSEEK_FILE_PURPOSE", "text_recognition", allowed=("text_recognition", "rich_layout_recognition")
+)
+# 知识库 PDF 导入的识别引擎：local 用 pypdf；deepseek 用 OCR API（按页计费，失败回退 pypdf）。
+KNOWLEDGE_OCR_PROVIDER = _env_str("KNOWLEDGE_OCR_PROVIDER", "local", allowed=("local", "deepseek"))
+if ATTACHMENT_PARSER == "deepseek" and not DEEPSEEK_API_KEY:
+    logger.warning("ATTACHMENT_PARSER=deepseek 但缺少 DEEPSEEK_API_KEY，附件按本地解析运行")
+if KNOWLEDGE_OCR_PROVIDER == "deepseek" and not DEEPSEEK_API_KEY:
+    logger.warning("KNOWLEDGE_OCR_PROVIDER=deepseek 但缺少 DEEPSEEK_API_KEY，PDF 导入按本地识别运行")
+
 OLLAMA_MAX_INPUT_CHARS = _env_num("OLLAMA_MAX_INPUT_CHARS", int, "6000", minimum=500)
 # 历史消息字符预算：只统计历史，不含当前问题、附件、RAG 与系统上下文。
 MAX_HISTORY_CHARS = _env_num("MAX_HISTORY_CHARS", int, "24000", minimum=1000)

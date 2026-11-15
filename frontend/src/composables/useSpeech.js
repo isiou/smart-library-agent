@@ -3,15 +3,17 @@
  *
  * 赛题方向「（二）2 智能参考咨询与智慧馆员」要求多模态交互方式（语音、文字、表情）。
  *
- * 实现选择：使用浏览器原生的 Web Speech API，而不是云端 TTS/ASR。
- * 理由：
- *   1) 零成本、零密钥、零后端改动 —— 不需要新增依赖或付费服务；
- *   2) 语音数据不出本机，图书馆场景下隐私更可控；
- *   3) 演示时不需要网络即可工作。
- * 代价：语音质量取决于浏览器/系统，且 Safari/Firefox 支持不完整，因此所有入口
- * 都要按能力检测结果隐藏，而不是报错。
+ * 引擎由 `GET /speech/capabilities` 决定：`deepseek` 走服务端 ASR 与流式 TTS，
+ * `browser` 走浏览器原生 Web Speech API（零密钥、音频不出本机），`none` 隐藏入口。
+ * 两条路径都按能力检测隐藏入口，而不是让按钮点了没反应：
+ * Safari/Firefox 对 Web Speech 支持不完整，局域网 HTTP 下 Chrome 也不允许采集麦克风。
  */
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { extractErrorMessage } from '../api/client'
+import { fetchSpeechCapabilities, transcribeAudio } from '../api/speech'
+import { createRecorder } from '../utils/audioRecord'
+import { createTtsPlayer } from '../utils/ttsPlayer'
+import { notify } from './useNotice'
 
 /** 取浏览器实现的语音识别构造器；不支持时返回 null（入口据此隐藏）。 */
 function getSpeechRecognition() {
@@ -38,12 +40,79 @@ const ASR_ERROR_MESSAGES = {
   network: '语音识别服务连接失败，请检查网络后重试',
 }
 
-/** 语音输入与播报：能力检测 + 识别回调 + 卸载时释放，全部在客户端完成。 */
+const MIC_ERROR_MESSAGES = {
+  NotAllowedError: '麦克风权限被拒绝，请在浏览器地址栏允许麦克风后重试',
+  NotFoundError: '没有检测到麦克风，请检查设备',
+  NotReadableError: '麦克风被其他程序占用，请关闭后重试',
+}
+
+/** getUserMedia 的失败原因只有 `name` 可读，转成可操作的中文提示。 */
+function micErrorText(error) {
+  return MIC_ERROR_MESSAGES[error?.name] || '无法开始录音，请检查麦克风权限'
+}
+
+/**
+ * 服务端转写的失败分流：503 是服务暂时不可用（可重试），422 是音频本身不合要求，
+ * 必须转述后端 detail 才能告诉用户是格式、时长还是体积的问题。
+ */
+function asrErrorText(error) {
+  if (error?.response?.status === 503) return '语音服务暂时不可用，请稍后重试'
+  if (error?.response?.status === 422) return extractErrorMessage(error, '录音无法识别，请重新录制')
+  return extractErrorMessage(error, '语音转写失败，请稍后重试')
+}
+
+// 引擎能力只取一次；未返回前按浏览器处理，避免入口闪烁。
+const engines = ref({ tts: 'browser', asr: 'browser' })
+let enginesLoaded = false
+
+function loadEngines() {
+  // 只在浏览器端探测：Node 侧（SSR 守卫）没有同源 API，发请求只会拿到失败后的兜底值。
+  if (enginesLoaded || typeof window === 'undefined') return
+  enginesLoaded = true
+  fetchSpeechCapabilities().then((value) => {
+    engines.value = value
+  })
+}
+
+// 多个气泡共享同一个播放器：TTS 只有一路音频，切换朗读必须先停掉上一段。
+// `speakingOwner` 记录当前朗读的实例，切换时把它的 `speaking` 一并复位，
+// 否则上一个气泡的按钮会一直停在「停止播报」。
+let player = null
+let speakingOwner = null
+
+function getPlayer() {
+  if (!player) player = createTtsPlayer()
+  return player
+}
+
+function releaseSpeakingOwner() {
+  if (speakingOwner) speakingOwner()
+  speakingOwner = null
+}
+
+/** 语音输入与播报：按引擎分流，两条路径共用同一套能力检测与导出形状。 */
 export function useSpeech() {
-  const asrSupported = computed(() => isSecureSpeechContext() && !!getSpeechRecognition())
-  const ttsSupported = computed(() => typeof window !== 'undefined' && 'speechSynthesis' in window)
+  loadEngines()
+
+  const asrSupported = computed(() => {
+    const engine = engines.value.asr
+    if (engine === 'none') return false
+    // DeepSeek ASR 用 getUserMedia 采集，与 Web Speech 一样要求安全上下文。
+    if (engine === 'deepseek') {
+      return isSecureSpeechContext() && !!navigator.mediaDevices?.getUserMedia
+    }
+    return isSecureSpeechContext() && !!getSpeechRecognition()
+  })
+  const ttsSupported = computed(() => {
+    const engine = engines.value.tts
+    if (engine === 'none') return false
+    // DeepSeek TTS 只依赖 WebSocket 与 Web Audio，不要求安全上下文。
+    if (engine === 'deepseek') return typeof window !== 'undefined'
+    return typeof window !== 'undefined' && 'speechSynthesis' in window
+  })
 
   const listening = ref(false)
+  const transcribing = ref(false)
   const speaking = ref(false)
   const error = ref('')
 
@@ -54,12 +123,94 @@ export function useSpeech() {
   // `onend` 不再触发，`speaking` 会永远停在 true。
   let currentUtterance = null
 
+  // 进行中的录音会话；`getUserMedia` 授权期间用户可能已经点了停止，取消标记让迟到的音频流立即释放。
+  let recorderSession = null
+
+  /** 释放麦克风并放弃这段录音（卸载或重新开始录音时使用）。 */
+  function discardRecorder() {
+    const session = recorderSession
+    recorderSession = null
+    listening.value = false
+    if (!session) return
+    session.cancelled = true
+    session.recorder.cancel()
+  }
+
+  /** 整段转写：成功交回文本，失败写 `error`；两种情况都收口 `transcribing`。 */
+  async function runTranscription(blob, onResult) {
+    transcribing.value = true
+    error.value = ''
+    try {
+      const result = await transcribeAudio(blob)
+      const text = String(result?.text || '').trim()
+      if (!text) {
+        error.value = '没有识别到语音，请靠近麦克风再试一次'
+        return
+      }
+      onResult(text, true)
+    } catch (e) {
+      error.value = asrErrorText(e)
+    } finally {
+      transcribing.value = false
+    }
+  }
+
+  /** DeepSeek ASR：录音整段上传，转写结果以 `isFinal=true` 一次交回。 */
+  function beginRecognition(onResult) {
+    discardRecorder()
+    stopSpeaking()
+    error.value = ''
+    const session = { cancelled: false, onResult, recorder: null }
+    const recorder = createRecorder({
+      onMaxDuration: (blob) => {
+        // 到时自动停止也与手动停止走同一条转写路径，否则整段录音被丢弃。
+        if (session.cancelled || recorderSession !== session) return
+        recorderSession = null
+        listening.value = false
+        runTranscription(blob, session.onResult)
+      },
+    })
+    session.recorder = recorder
+    recorderSession = session
+    listening.value = true
+    recorder
+      .start()
+      .then(() => {
+        if (session.cancelled) recorder.cancel()
+      })
+      .catch((e) => {
+        if (session.cancelled || recorderSession !== session) return
+        recorderSession = null
+        listening.value = false
+        error.value = micErrorText(e)
+      })
+    return true
+  }
+
+  /** 停止录音并转写；采集尚未真正开始时标记取消，迟到的音频流会被释放。 */
+  function stopRecognition() {
+    const session = recorderSession
+    if (!session) return
+    recorderSession = null
+    listening.value = false
+    session.recorder.stop().then((blob) => {
+      if (!blob) {
+        session.cancelled = true
+        return
+      }
+      runTranscription(blob, session.onResult)
+    })
+  }
+
   /**
-   * 开始听写，转写文本交给 `onResult`。`interimResults` 打开：
-   * 识别过程中就回调，调用方可以实时回填输入框，而不是等到整段结束才有反应。
+   * 开始听写，转写文本交给 `onResult`。
+   * 浏览器路径 `interimResults` 打开：识别过程中就回调，调用方可以实时回填输入框；
+   * DeepSeek 路径要等整段录音结束，只回调一次且 `isFinal` 恒为 true。
    * 不支持时返回 false，调用方据此隐藏或禁用入口。
    */
   function startListening(onResult, lang = 'zh-CN') {
+    if (engines.value.asr === 'deepseek') return beginRecognition(onResult)
+
     const Recognition = getSpeechRecognition()
     if (!Recognition) {
       error.value = '当前浏览器不支持语音输入'
@@ -136,7 +287,16 @@ export function useSpeech() {
     }
   }
 
+  /**
+   * 停止听写，返回结果是否稍后异步交付：deepseek 的转写要等录音上传完才回来（true），
+   * 浏览器停止即收口（false），调用方据此决定是否递增版本号丢弃迟到回调。
+   */
   function stopListening() {
+    if (engines.value.asr === 'deepseek') {
+      stopRecognition()
+      return true
+    }
+
     stoppedByUser = true
     if (recognition) {
       try {
@@ -146,11 +306,39 @@ export function useSpeech() {
       }
     }
     listening.value = false
+    return false
   }
 
-  /** 朗读 `text`：先剥掉 markdown，否则符号会被逐个念出来。 */
+  /** 朗读结束（正常或出错）统一复位；播放器回调可能来自切换朗读后的上一段。 */
+  function finishSpeaking() {
+    speaking.value = false
+    if (speakingOwner === finishSpeaking) speakingOwner = null
+  }
+
+  /** DeepSeek 流式合成：整段文本交给模块级播放器，音频在 finish_text 后陆续回传。 */
+  function speakStreaming(text) {
+    stopSpeaking()
+    error.value = ''
+    speakingOwner = finishSpeaking
+    speaking.value = true
+    const accepted = getPlayer().speak(text, {
+      onEnd: finishSpeaking,
+      onError: (message) => {
+        const failure = message || '语音合成失败'
+        error.value = failure
+        // 气泡没有朗读错误的展示位，必须经全站唯一轻提示入口告知用户。
+        notify(failure, 'error')
+        finishSpeaking()
+      },
+    })
+    if (!accepted) finishSpeaking()
+    return accepted
+  }
+
+  /** 朗读 `text`：引擎是 deepseek 时走流式合成，否则用浏览器 Web Speech。 */
   function speak(text, lang = 'zh-CN') {
     if (!ttsSupported.value || !text) return false
+    if (engines.value.tts === 'deepseek') return speakStreaming(text)
     stopSpeaking()
 
     const plain = String(text)
@@ -185,6 +373,14 @@ export function useSpeech() {
   }
 
   function stopSpeaking() {
+    if (engines.value.tts === 'deepseek') {
+      // 关闭 WS 与 AudioContext；上一段的 `speaking` 由 owner 复位。
+      getPlayer().stop()
+      releaseSpeakingOwner()
+      speaking.value = false
+      return
+    }
+
     if (ttsSupported.value) {
       try {
         window.speechSynthesis.cancel()
@@ -197,6 +393,8 @@ export function useSpeech() {
   }
 
   onBeforeUnmount(() => {
+    // 卸载时释放麦克风；录音已交出的那段仍会转写，只是不再占用设备。
+    discardRecorder()
     stopListening()
     stopSpeaking()
   })
@@ -205,6 +403,7 @@ export function useSpeech() {
     asrSupported,
     ttsSupported,
     listening,
+    transcribing,
     speaking,
     error,
     startListening,
