@@ -12,19 +12,19 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.config import OPAC_BASE_URL, OPAC_TIMEOUT_SECONDS
-from app.schemas.catalog import (
-    CatalogBook,
-    CatalogFacet,
-    CatalogFacetItem,
-    CatalogHolding,
-    CatalogSearchResult,
-)
 from app.services.catalog_fields import (
     is_marc_query,
     normalize_search_field,
     normalize_sort_field,
     normalize_sort_type,
     opac_field_code,
+)
+from app.services.catalog_models import (
+    CatalogBook,
+    CatalogFacet,
+    CatalogFacetItem,
+    CatalogHolding,
+    CatalogSearchResult,
 )
 
 

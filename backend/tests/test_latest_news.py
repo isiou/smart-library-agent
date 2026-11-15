@@ -687,7 +687,7 @@ class TestManualSyncBackgroundTask:
 
 class TestManualSyncOnlineDataGate:
     """
-    AGENTS §2 在线数据总开关：off 模式下手动同步端点必须拒绝，不能静默联网
+    AGENTS §3.1 在线数据总开关：off 模式下手动同步端点必须拒绝，不能静默联网
     """
 
     def test_off_mode_returns_503_with_fixed_copy(self, client, admin):

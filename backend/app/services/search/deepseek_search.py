@@ -1,4 +1,9 @@
-"""DeepSeek 官方 Search / Fetch API Provider。"""
+"""DeepSeek 官方 Search / Fetch API Provider（`DEEPSEEK_WEB_SEARCH_MODE=api`）。
+
+客户端直接调用 `POST /v1/tools/search` 与 `POST /v1/tools/fetch`。
+另一种实现 `server` 由模型在 Responses 请求里声明服务端联网工具，
+见 `app/services/deepseek/server_web_tools.py`。
+"""
 
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ from app.config import (
     DEEPSEEK_SEARCH_CONTENT_MAX_CHARS,
     DEEPSEEK_SEARCH_NEED_CONTENT,
 )
+from app.services.deepseek.endpoints import auth_headers, tools_endpoint
 from app.services.search.base import (
     SearchProvider,
     SearchProviderError,
@@ -47,10 +53,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _headers() -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {DEEPSEEK_SEARCH_API_KEY}",
-        "Content-Type": "application/json",
-    }
+    return auth_headers(DEEPSEEK_SEARCH_API_KEY)
 
 
 def _normalize_query(query: str) -> str:
@@ -113,7 +116,7 @@ class DeepSeekSearchProvider(SearchProvider):
             "need_content": DEEPSEEK_SEARCH_NEED_CONTENT,
         }
         body = await request_json(
-            f"{DEEPSEEK_SEARCH_BASE_URL}/v1/tools/search",
+            tools_endpoint(DEEPSEEK_SEARCH_BASE_URL, "search"),
             json_body=payload,
             headers=_headers(),
         )
@@ -190,7 +193,7 @@ async def fetch_page(url: str) -> FetchedPage:
         raise SearchProviderError(fetch_unavailable_message())
     value = validate_fetch_url(url)
     body = await request_json(
-        f"{DEEPSEEK_SEARCH_BASE_URL}/v1/tools/fetch",
+        tools_endpoint(DEEPSEEK_SEARCH_BASE_URL, "fetch"),
         json_body={"url": value},
         headers=_headers(),
         timeout=DEEPSEEK_FETCH_TIMEOUT_SECONDS,

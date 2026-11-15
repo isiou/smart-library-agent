@@ -40,18 +40,18 @@ class _FakeAgent:
 def _install_agent(monkeypatch, events: list[tuple[float, dict]], state: dict) -> None:
     """把假 Agent 安装进 AgentService。"""
 
-    async def fake_get_agent(cls, persona_key=None, thinking=False):
+    async def fake_get_agent(cls, persona_key=None, thinking=False, server_web=False):
         """返回假 Agent 的工厂桩。"""
         return _FakeAgent(events, state)
 
     monkeypatch.setattr(AgentService, "_get_agent", classmethod(fake_get_agent))
 
 
-async def _collect(events: list[tuple[float, dict]], state: dict) -> tuple[list[dict], float]:
+async def _collect(events: list[tuple[float, dict]], state: dict, **kwargs) -> tuple[list[dict], float]:
     """收集 run_stream 事件并记录首 token 时间。"""
     emitted = []
     started = time.monotonic()
-    async for event in AgentService.run_stream([{"role": "user", "content": "测试问题"}]):
+    async for event in AgentService.run_stream([{"role": "user", "content": "测试问题"}], **kwargs):
         if event["type"] == "token" and "first_token_at" not in state:
             state["first_token_at"] = time.monotonic()
         emitted.append(event)
@@ -178,7 +178,7 @@ async def test_reasoning_seconds_excludes_answer_generation(monkeypatch):
         state,
     )
 
-    emitted, _ = await _collect([], state)
+    emitted, _ = await _collect([], state, deep_think=True)
     done = next(e for e in emitted if e["type"] == "done")
     # 思考约 0.6 秒、回答生成约 1.2 秒，时长应取整为 1 秒
     assert done["data"]["reasoning_seconds"] == 1

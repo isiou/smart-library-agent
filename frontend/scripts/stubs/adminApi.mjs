@@ -1,6 +1,6 @@
 // SSR 渲染用的管理端 API 打桩。
 //
-// AdminDashboard 默认渲染概览 tab，数据全部在 onMounted 里加载而 SSR 不执行它，
+// AdminDashboardView 默认渲染概览 tab，数据全部在 onMounted 里加载而 SSR 不执行它，
 // 打桩的意义一是把真实的 axios 客户端挡在模块图之外（SSR 下不该发起任何请求），
 // 二是守住「视图调用了不存在的导出」这一类问题。
 //

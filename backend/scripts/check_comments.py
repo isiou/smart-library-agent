@@ -1,10 +1,10 @@
-"""检查第一方 Python 注释与 docstring 是否符合 AGENTS.md §10 的 Google 风格约定。
+"""检查第一方 Python 注释与 docstring 是否符合 AGENTS.md §10.2 的 Google 风格约定。
 
 设计目标
 - 静态可重复：不导入项目代码、不触碰数据库，纯 AST 与词法扫描，CI 与本地均可运行。
 - 与 check_docs.py 保持一致：默认只报告违规（退出码 1），不修改任何文件。
 - 自证零代码改动：批量改注释后用 --fingerprint-* 比对「剥掉 docstring 的 AST 指纹」，
-  指纹不变即证明改动只触及注释、未动代码语义（对应 AGENTS.md §10-7）。
+  指纹不变即证明改动只触及注释、未动代码语义（对应 AGENTS.md §10.2）。
 
 检查项（任一命中即视为违规，退出码 1）
 - 每个第一方模块都应有模块 docstring；
@@ -32,9 +32,8 @@ import io
 import json
 import pathlib
 import re
-import sys
 import tokenize
-from collections import Counter
+
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 ROOT = BACKEND.parent
@@ -53,7 +52,6 @@ SKIP_DIRS = {
     "deliverables",
     "docs",
     "lib-data",
-    "lib-packages",
     "resources",
 }
 
@@ -75,9 +73,7 @@ HISTORY = re.compile(r"曾经|此前(?!缀)|已废弃|旧版|原来的|历史上
 #: 回归绊线标记（仅测试/守卫脚本允许）。
 REGRESSION = re.compile(r"回归绊线")
 #: 过期淘汰术语（ChromaDB 为专有名词，单独豁免）。
-TERM = re.compile(
-    r"馆藏管理智能体|馆藏洞察|馆藏盘点|空间维度|官网资讯|(?<!去)重排序|(?<![\\w-])DB(?![\\w-])"
-)
+TERM = re.compile(r"馆藏管理智能体|馆藏洞察|馆藏盘点|空间维度|官网资讯|(?<!去)重排序|(?<![\\w-])DB(?![\\w-])")
 #: 中文 Google 段名（应改用英文 Args:/Returns:/Raises:）。
 CN_SECTION = re.compile(r"(参数|返回|抛出)[：:]")
 #: 横幅分隔注释。
@@ -140,12 +136,13 @@ def is_guard_file(path: pathlib.Path) -> bool:
 
 # 单文件检查
 
+
 def check_file(path: pathlib.Path, failures: list[str]) -> None:
     rel = path.relative_to(ROOT).as_posix()
 
     try:
         src = path.read_text(encoding="utf-8", errors="replace")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         failures.append(f"{path}: 读取失败: {exc}")
         return
     check_source(rel, src, failures)
@@ -155,7 +152,7 @@ def check_source(rel: str, src: str, failures: list[str]) -> None:
     """对源码文本执行全部规则检查；与磁盘解耦，便于自检注入合成样本。"""
     try:
         tree = ast.parse(src)
-    except Exception as exc:  # noqa: BLE001 - 解析失败必须显式报错，不能静默
+    except Exception as exc:
         failures.append(f"{rel}: 解析失败: {exc}")
         return
 
@@ -186,7 +183,13 @@ def check_source(rel: str, src: str, failures: list[str]) -> None:
             tool_spans.append((body0.lineno, body0.end_lineno))
             continue
 
-        _check_docstring(rel, doc, body0.lineno, failures, is_function=isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+        _check_docstring(
+            rel,
+            doc,
+            body0.lineno,
+            failures,
+            is_function=isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)),
+        )
 
         # Args: 参数名 ⊆ 签名
         if "Args:" in doc and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -240,7 +243,11 @@ def _check_docstring(rel: str, doc: str, base: int, failures: list[str], is_func
 
 def _check_args_params(rel: str, node: ast.AST, doc: str, base: int, failures: list[str]) -> None:
     args = node.args
-    sig = [a.arg for a in list(getattr(args, "posonlyargs", [])) + list(args.args) if a.arg not in ("self", "cls")]
+    sig = [
+        a.arg
+        for a in list(getattr(args, "posonlyargs", [])) + list(args.args)
+        if a.arg not in ("self", "cls")
+    ]
     sig += [a.arg for a in args.kwonlyargs]
     if args.vararg:
         sig.append(args.vararg.arg)
@@ -253,9 +260,7 @@ def _check_args_params(rel: str, node: ast.AST, doc: str, base: int, failures: l
     named = {name.lstrip("*") for name in re.findall(r"^\s+(\*{0,2}\w+)\s*:", section, re.M)}
     extra = sorted(named - set(sig))
     if extra:
-        failures.append(
-            f"{rel}:{base}: Args: 列出签名中不存在的参数: {extra}（签名: {sig}）"
-        )
+        failures.append(f"{rel}:{base}: Args: 列出签名中不存在的参数: {extra}（签名: {sig}）")
 
 
 def _check_comment(rel: str, raw: str, lineno: int, failures: list[str]) -> None:
@@ -295,40 +300,53 @@ def _flag_term(rel: str, text: str, lineno: int, failures: list[str]) -> None:
         failures.append(f"{rel}:{lineno}: 已废弃术语「{m.group(0)}」（应使用现行术语）：{text[:60]}")
 
 
-def _check_markdown(rel: str, text: str, lineno: int, failures: list[str], in_comment: bool, raw_line: str = "") -> None:
+def _check_markdown(
+    rel: str, text: str, lineno: int, failures: list[str], in_comment: bool, raw_line: str = ""
+) -> None:
     if MD_BOLD.search(text):
-        failures.append(f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 Markdown 粗体（**）：{text[:60]}")
+        failures.append(
+            f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 Markdown 粗体（**）：{text[:60]}"
+        )
     if MD_LINK.search(text):
-        failures.append(f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 Markdown 链接（[..](..)）：{text[:60]}")
+        failures.append(
+            f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 Markdown 链接（[..](..)）：{text[:60]}"
+        )
     # 标题仅在 docstring 内检测；普通 `#` 注释的 `# ` 是定界符，不算标题。
     if not in_comment and MD_HEADING.match(text):
         failures.append(f"{rel}:{lineno}: docstring 含 Markdown 标题（#）：{text[:60]}")
     if MD_TABLE.search(text):
-        failures.append(f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 Markdown 表格（|）：{text[:60]}")
+        failures.append(
+            f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 Markdown 表格（|）：{text[:60]}"
+        )
     # rst 双反引号必须在原始行（带反引号）上检测：恰好 2 个反引号的 run，
     # 单反引号行内代码与三反引号围栏不报警。strip_inline_code 会删掉反引号，故用 raw_line。
     if raw_line and MD_RST.search(raw_line):
-        failures.append(f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 rst 双反引号（``）：{raw_line.strip()[:60]}")
+        failures.append(
+            f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 rst 双反引号（``）：{raw_line.strip()[:60]}"
+        )
     if MD_ORDERED.match(text):
-        failures.append(f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含有序列表（1.）：{text[:60]}")
+        failures.append(
+            f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含有序列表（1.）：{text[:60]}"
+        )
 
 
 # AST 指纹（自证零代码改动）
+
 
 def fingerprint(src: str) -> str:
     """剥掉所有 docstring 后的 AST 指纹；注释不在 AST 内，天然不参与。"""
     tree = ast.parse(src)
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if (
-                node.body
-                and isinstance(node.body[0], ast.Expr)
-                and isinstance(node.body[0].value, ast.Constant)
-                and isinstance(node.body[0].value.value, str)
-            ):
-                node.body.pop(0)
-                if not node.body:
-                    node.body = [ast.Pass()]
+        if (
+            isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)
+        ):
+            node.body.pop(0)
+            if not node.body:
+                node.body = [ast.Pass()]
     return hashlib.sha256(ast.dump(tree, include_attributes=False).encode()).hexdigest()
 
 
@@ -339,12 +357,13 @@ def build_fingerprints() -> dict[str, str]:
             out[path.relative_to(ROOT).as_posix()] = fingerprint(
                 path.read_text(encoding="utf-8", errors="replace")
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             out[path.relative_to(ROOT).as_posix()] = f"ERR:{exc}"
     return out
 
 
 # 自检
+
 
 def selftest() -> int:
     """用合成样本逐一验证每条规则确实会报错，避免规则静默失效。
@@ -354,40 +373,41 @@ def selftest() -> int:
     """
     # (规则名, 相对路径(决定是否为守卫文件), 源码, 期望在失败信息里出现的片段)
     samples = [
-        ("模块docstring缺失", "backend/app/x.py", "def f():\n    pass\n",
-         "模块缺少模块 docstring"),
-        ("中文段名", "backend/app/x.py", '"""\n参数：xxx\n"""\ndef f():\n    pass\n',
-         "中文 Google 段名"),
-        ("Args参数漂移", "backend/app/x.py",
-         'def f(a):\n    """\n    Args:\n        b: 不在签名里\n    """\n    return a\n',
-         "不存在的参数"),
-        ("Markdown粗体", "backend/app/x.py", '"""**加粗**"""\ndef f():\n    pass\n',
-         "粗体"),
-        ("Markdown链接", "backend/app/x.py", '"""[文字](http://x)"""\ndef f():\n    pass\n',
-         "链接"),
-        ("Markdown标题", "backend/app/x.py", '"""\n# 标题\n"""\ndef f():\n    pass\n',
-         "标题"),
-        ("Markdown表格", "backend/app/x.py", '"""\n| a | b |\n"""\ndef f():\n    pass\n',
-         "表格"),
-        ("rst双反引号", "backend/app/x.py", '"""``code``"""\ndef f():\n    pass\n',
-         "双反引号"),
-        ("有序列表", "backend/app/x.py", '"""\n1. 第一步\n"""\ndef f():\n    pass\n',
-         "有序列表"),
-        ("横幅分隔", "backend/app/x.py", "# ----------\ndef f():\n    pass\n",
-         "横幅"),
-        ("历史叙事", "backend/app/x.py", "# 曾经出过事故\ndef f():\n    pass\n",
-         "历史叙事"),
-        ("回归绊线越界", "backend/app/x.py", "# 回归绊线：曾经按旧逻辑\n@tool\ndef f():\n    pass\n",
-         "回归绊线标记出现在非测试"),
-        ("废弃术语DB", "backend/app/x.py", "# 写入 DB\n@tool\ndef f():\n    pass\n",
-         "已废弃术语"),
-        ("英文docstring", "backend/app/x.py", '"""This function does something important."""\ndef f():\n    pass\n',
-         "docstring 使用英文"),
+        ("模块docstring缺失", "backend/app/x.py", "def f():\n    pass\n", "模块缺少模块 docstring"),
+        ("中文段名", "backend/app/x.py", '"""\n参数：xxx\n"""\ndef f():\n    pass\n', "中文 Google 段名"),
+        (
+            "Args参数漂移",
+            "backend/app/x.py",
+            'def f(a):\n    """\n    Args:\n        b: 不在签名里\n    """\n    return a\n',
+            "不存在的参数",
+        ),
+        ("Markdown粗体", "backend/app/x.py", '"""**加粗**"""\ndef f():\n    pass\n', "粗体"),
+        ("Markdown链接", "backend/app/x.py", '"""[文字](http://x)"""\ndef f():\n    pass\n', "链接"),
+        ("Markdown标题", "backend/app/x.py", '"""\n# 标题\n"""\ndef f():\n    pass\n', "标题"),
+        ("Markdown表格", "backend/app/x.py", '"""\n| a | b |\n"""\ndef f():\n    pass\n', "表格"),
+        ("rst双反引号", "backend/app/x.py", '"""``code``"""\ndef f():\n    pass\n', "双反引号"),
+        ("有序列表", "backend/app/x.py", '"""\n1. 第一步\n"""\ndef f():\n    pass\n', "有序列表"),
+        ("横幅分隔", "backend/app/x.py", "# ----------\ndef f():\n    pass\n", "横幅"),
+        ("历史叙事", "backend/app/x.py", "# 曾经出过事故\ndef f():\n    pass\n", "历史叙事"),
+        (
+            "回归绊线越界",
+            "backend/app/x.py",
+            "# 回归绊线：曾经按旧逻辑\n@tool\ndef f():\n    pass\n",
+            "回归绊线标记出现在非测试",
+        ),
+        ("废弃术语DB", "backend/app/x.py", "# 写入 DB\n@tool\ndef f():\n    pass\n", "已废弃术语"),
+        (
+            "英文docstring",
+            "backend/app/x.py",
+            '"""This function does something important."""\ndef f():\n    pass\n',
+            "docstring 使用英文",
+        ),
     ]
     # 反例：守卫文件里的回归绊线行（含曾经）不应报错
-    negative = ("backend/tests/x.py",
-                "# 回归绊线：曾经只按旧逻辑判断，导致一条结论被静默丢弃\n"
-                "def f():\n    pass\n")
+    negative = (
+        "backend/tests/x.py",
+        "# 回归绊线：曾经只按旧逻辑判断，导致一条结论被静默丢弃\ndef f():\n    pass\n",
+    )
 
     problems = 0
     for name, rel, src, expect in samples:
@@ -414,11 +434,16 @@ def selftest() -> int:
 
 # 入口
 
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="检查 Python 注释与 docstring 的 Google 风格一致性。")
     parser.add_argument("--selftest", action="store_true", help="验证扫描管线可用并打印各规则命中统计")
     parser.add_argument("--fingerprint-out", metavar="PATH", help="写出「剥 docstring 的 AST 指纹」基线 JSON")
-    parser.add_argument("--fingerprint-check", metavar="PATH", help="比对当前代码与该基线，指纹变化即报错（证明有代码语义改动）")
+    parser.add_argument(
+        "--fingerprint-check",
+        metavar="PATH",
+        help="比对当前代码与该基线，指纹变化即报错（证明有代码语义改动）",
+    )
     args = parser.parse_args()
 
     if args.selftest:
@@ -459,10 +484,10 @@ def main() -> int:
         print("FAIL: 发现", len(failures), "处注释风格违规：")
         for f in failures:
             print(f"  {f}")
-        print("\n按 AGENTS.md §10 修正后重跑。需要批量核对「仅改注释未改代码」时，用 --fingerprint-*。")
+        print("\n按 AGENTS.md §10.2 修正后重跑。需要批量核对「仅改注释未改代码」时，用 --fingerprint-*。")
         return 1
 
-    print("OK: 所有第一方 Python 注释符合 AGENTS.md §10 的 Google 风格约定。")
+    print("OK: 所有第一方 Python 注释符合 AGENTS.md §10.2 的 Google 风格约定。")
     return 0
 
 

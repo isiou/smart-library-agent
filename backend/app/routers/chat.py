@@ -806,7 +806,7 @@ async def send_message(
             yield sse_event("error", {"detail": persist_error})
             return
 
-        # 记忆工具自己落库（见 app/tools/memory_tools.py），这里不要再加一层按工具名拦截。
+        # 记忆工具自己落库（见 app/tools/memory.py），这里不要再加一层按工具名拦截。
         if is_guest:
             yield sse_event("done", {"full_response": full_response})
         else:

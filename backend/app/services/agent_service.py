@@ -24,6 +24,7 @@ from app.prompts.context_blocks import (
     READER_LINE_MAJOR,
     READER_PROFILE_FOOTER,
     READER_PROFILE_HEADER,
+    SERVER_WEB_SEARCH_NOTE,
     USER_QUESTION_MARKER,
     WEB_SEARCH_GRANT,
     attachment_block,
@@ -35,10 +36,19 @@ from app.prompts.persona import (
     get_persona,
 )
 from app.services.checkpoint_service import CheckpointService
+from app.services.deepseek import (
+    LOCAL_WEB_TOOLS,
+    REFUSAL_ANSWER,
+    extract_citations,
+    extract_refusal,
+    safety_check_requires_thinking,
+    server_web_tools_available,
+)
 from app.services.lifecycle_service import build_lifecycle_block, stage_for_user
 from app.services.llm_factory import LLMService, build_chat_model
 from app.services.memory_store import LibraryMemoryStore, get_user_profile_text
 from app.tools.registry import ToolRegistry
+from app.utils.context import get_sources_collector
 
 
 logger = logging.getLogger(__name__)
@@ -227,22 +237,65 @@ def _has_tool_calls(output: Any) -> bool:
     return bool(getattr(output, "tool_calls", None) or getattr(output, "invalid_tool_calls", None))
 
 
+def _publish_citations(output: Any) -> None:
+    """把服务端联网工具返回的引用注解写进来源收集器。
+
+    Args:
+        output: 一次模型调用的输出消息。
+    """
+    collector = get_sources_collector()
+    if collector is None:
+        return
+    sources = extract_citations(output)
+    if sources:
+        collector.add(sources)
+
+
+def effective_thinking(thinking: bool, server_web: bool) -> bool:
+    """判断这一轮是否必须处于思考模式。
+
+    服务端约束（文档未写明，实测 400）：请求带客户端 function 工具时，
+    `deepseek_web_search` / `deepseek_read_url` / `safety_check=high`
+    只能与思考模式同时使用，`tool_choice=none` 也不能绕过。
+
+    Args:
+        thinking: 用户是否开启了深度思考。
+        server_web: 是否由服务端执行联网工具。
+    """
+    return thinking or server_web or safety_check_requires_thinking()
+
+
 class AgentService:
     """进程级 Agent 运行器。懒初始化，并发安全。"""
 
-    # 每个 (人格, 是否思考) 一张编译好的图，共享模型、工具、checkpointer 与 store。
-    _agents: dict[tuple[str, bool], object] = {}
+    # 每个 (人格, 是否思考, 是否服务端联网) 一张编译好的图，共享模型、工具与 store。
+    _agents: dict[tuple[str, bool, bool], object] = {}
     _store: LibraryMemoryStore | None = None
     # 锁在 import 时构造即可：asyncio 原语首次使用才绑定事件循环，不加懒初始化守卫。
     _init_lock = asyncio.Lock()
 
     @classmethod
-    async def _get_agent(cls, persona_key: str | None = None, thinking: bool = False):
-        """返回（必要时编译）人格与思考模式对应的智能体，思考模式只能在编译期决定。"""
+    async def _get_agent(
+        cls,
+        persona_key: str | None = None,
+        thinking: bool = False,
+        server_web: bool = False,
+    ):
+        """返回（必要时编译）人格、思考模式与联网实现对应的智能体。
+
+        思考模式与服务端联网工具都只能在编译期决定，因此一并作为缓存键。
+
+        Args:
+            persona_key: 虚拟馆员人格 key。
+            thinking: 是否启用深度思考。
+            server_web: 是否由服务端执行联网工具。
+        """
         key = (persona_key or DEFAULT_PERSONA).strip().lower() or DEFAULT_PERSONA
         if key not in PERSONAS:
             key = DEFAULT_PERSONA
-        cache_key = (key, bool(thinking))
+        # 强制思考时用实际生效的思考状态做缓存键，避免与用户自选的同名人格共用错误的图。
+        forced_thinking = effective_thinking(thinking, server_web)
+        cache_key = (key, forced_thinking, bool(server_web))
 
         cached = cls._agents.get(cache_key)
         if cached is not None:
@@ -256,15 +309,21 @@ class AgentService:
             if cls._store is None:
                 cls._store = LibraryMemoryStore()
 
-            model = build_chat_model(thinking=True) if thinking else LLMService.get_instance().llm
+            # 服务端联网工具与高等级审核会强制思考，只有该模式才单独建模型；其余沿用共享实例。
+            model = (
+                build_chat_model(thinking=forced_thinking, web_search=server_web)
+                if forced_thinking
+                else LLMService.get_instance().llm
+            )
+            system_prompt = build_persona_block(get_persona(key)) + "\n" + CHAT_SYSTEM_PROMPT + TOOL_GUIDANCE
+            if server_web:
+                # 本地联网工具已被摘掉，提示词要同步改口径，避免模型去调不存在的工具。
+                system_prompt += SERVER_WEB_SEARCH_NOTE
             agent = create_agent(
                 model=model,
-                tools=ToolRegistry.get_all(),
+                tools=ToolRegistry.get_all(exclude=LOCAL_WEB_TOOLS if server_web else ()),
                 # 人格块前置：冲突时基础提示词的接地与引用规则仍然优先。
-                system_prompt=build_persona_block(get_persona(key))
-                + "\n"
-                + CHAT_SYSTEM_PROMPT
-                + TOOL_GUIDANCE,
+                system_prompt=system_prompt,
                 checkpointer=await CheckpointService.get_saver(),
                 store=cls._store,
             )
@@ -310,7 +369,11 @@ class AgentService:
             yield {"type": "done", "data": {}}
             return
 
-        agent = await cls._get_agent(persona, thinking=deep_think)
+        # 服务端联网模式下由模型自主检索，本地联网工具不再注册。
+        server_web = web_search and server_web_tools_available()
+        # 用户没开深度思考时，即使服务端约束强制思考，也不展示、不落库思考过程。
+        emit_reasoning = deep_think
+        agent = await cls._get_agent(persona, thinking=deep_think, server_web=server_web)
 
         lc_messages: list = []
         if keep_context:
@@ -472,7 +535,8 @@ class AgentService:
                                 yield {"type": "reasoning_done", "data": {"seconds": seconds}}
 
                         # 思考内容立即下发，不进正文缓冲区。
-                        reasoning = _extract_reasoning(chunk)
+                        # 服务端约束可能强制开启思考；用户没开就不展示、不落库思考过程。
+                        reasoning = _extract_reasoning(chunk) if emit_reasoning else ""
                         if reasoning:
                             if run["reasoning_started_at"] is None or run["reasoning_counted"]:
                                 run["reasoning_started_at"] = time.monotonic()
@@ -509,6 +573,27 @@ class AgentService:
                         run_id = event.get("run_id", "")
                         run = _new_run(run_id)
                         output = event.get("data", {}).get("output")
+
+                        # 服务端联网工具的结果以 url_citation 注解随回答返回，直接转成来源。
+                        if server_web:
+                            _publish_citations(output)
+
+                        if extract_refusal(output) is not None:
+                            # 拒答：已下发的正文必须撤回，换成固定文案；reasoning 保留。
+                            if emitted_total:
+                                emitted_total = 0
+                                yield {"type": "token_reset", "data": {"keep_chars": 0}}
+                            run["buffer"].clear()
+                            run["released"] = True
+                            run["emitted_chars"] = len(REFUSAL_ANSWER)
+                            emitted_total = len(REFUSAL_ANSWER)
+                            yield {"type": "token", "data": {"text": REFUSAL_ANSWER}}
+                            seconds = _finish_reasoning(run)
+                            if seconds is not None:
+                                reasoning_seconds = seconds
+                                yield {"type": "reasoning_done", "data": {"seconds": seconds}}
+                            run_states.pop(run_id, None)
+                            continue
 
                         if _has_tool_calls(output) or run["is_tool"]:
                             if not run["is_tool"]:

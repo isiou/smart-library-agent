@@ -374,7 +374,7 @@ async def upload_pdf(
 
     # 建占位条目并启动后台任务
 
-    from app.main import track_background_task
+    from app.services.task_tracker import track_background_task
 
     title = raw_name.replace(".pdf", "")
     entry_id: int | None = None

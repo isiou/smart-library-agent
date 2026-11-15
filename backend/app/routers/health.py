@@ -20,6 +20,7 @@ from app.config import (
     OPAC_BASE_URL,
 )
 from app.database.session import async_session
+from app.services.deepseek.endpoints import MODELS_PATH, api_url
 from app.utils.context import request_id
 from app.utils.datetimes import now_local_iso
 
@@ -104,7 +105,7 @@ async def _check_deepseek() -> dict:
     try:
         async with httpx.AsyncClient(timeout=2.0) as client:
             response = await client.get(
-                f"{DEEPSEEK_BASE_URL.rstrip('/')}/models",
+                api_url(DEEPSEEK_BASE_URL, MODELS_PATH),
                 headers={"Authorization": f"Bearer {DEEPSEEK_API_KEY}"},
             )
         if response.status_code >= 400:

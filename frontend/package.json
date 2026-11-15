@@ -11,8 +11,12 @@
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview",
-    "format": "prettier --write \"src/**/*.{js,vue,css,json}\"",
-    "format:check": "prettier --check \"src/**/*.{js,vue,css,json}\"",
+    "format:code": "prettier --write \"src/**/*.{js,vue,css,json}\"",
+    "format:md": "node scripts/format_markdown.mjs --write",
+    "format": "npm run format:code && npm run format:md",
+    "format:code:check": "prettier --check \"src/**/*.{js,vue,css,json}\"",
+    "format:md:check": "node scripts/format_markdown.mjs --check",
+    "format:check": "npm run format:code:check && npm run format:md:check",
     "verify": "node scripts/verify_template_bindings.mjs && node scripts/verify_admin_entry_placement.mjs && node scripts/verify_components_render.mjs && node scripts/verify_graph_styles.mjs && node scripts/verify_graph_model.mjs && node scripts/verify_graph_render.mjs && node scripts/verify_book_search_query.mjs && node scripts/verify_session_groups.mjs && node scripts/verify_mermaid_blocks.mjs && node scripts/verify_sse.mjs && node scripts/verify_async_guard.mjs && node scripts/verify_borrowing_status.mjs && node scripts/verify_ui_contracts.mjs && node scripts/verify_layout_geometry.mjs && node scripts/verify_contrast.mjs"
   },
   "dependencies": {

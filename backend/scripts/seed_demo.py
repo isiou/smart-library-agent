@@ -15,7 +15,7 @@
 
 数据来源：
 
-- 中文特藏：`data/demo_sources.json`，由 `fetch_demo_sources.py` 从 Wikidata
+- 中文特藏：`data/seed/demo_sources.json`，由 `fetch_demo_sources.py` 从 Wikidata
   抓取（CC0，可再分发）。里面的「位于」关系取自 Wikidata 的 `P131`，
   是真实存在的关系，不是为了让图谱好看而编的。
 - 用户、借阅、偏好标签：复用 `generate_demo_data.py` 的生成函数，不重复实现一遍。
@@ -94,10 +94,10 @@ from app.utils.sql import escape_like
 logger = logging.getLogger("seed_demo")
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
-FIXTURE = BACKEND / "data" / "demo_sources.json"
+FIXTURE = BACKEND / "data" / "seed" / "demo_sources.json"
 # 人工整理语料，与 FIXTURE 分开存放，避免重跑抓取时被覆盖。
 CURATED = BACKEND / "resources" / "demo_curated.json"
-MANIFEST = BACKEND / "data" / "demo_seed.json"
+MANIFEST = BACKEND / "data" / "seed" / "demo_seed.json"
 # 读写必须是同一个库，统一走 `sqlite_file_path()`。
 DB_PATH = pathlib.Path(sqlite_file_path())
 

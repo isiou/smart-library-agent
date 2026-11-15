@@ -244,8 +244,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="从 Wikidata 抓取闽南演示语料并缓存到本地")
     parser.add_argument(
         "--out",
-        default=str(pathlib.Path(__file__).resolve().parent.parent / "data" / "demo_sources.json"),
-        help="输出路径（默认 backend/data/demo_sources.json）",
+        default=str(pathlib.Path(__file__).resolve().parent.parent / "data" / "seed" / "demo_sources.json"),
+        help="输出路径（默认 backend/data/seed/demo_sources.json）",
     )
     args = parser.parse_args()
     return build(pathlib.Path(args.out))

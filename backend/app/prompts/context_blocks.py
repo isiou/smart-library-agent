@@ -12,6 +12,10 @@ WEB_SEARCH_GRANT = """
 [本轮允许联网搜索]
 读者已为本轮开启联网搜索。馆藏目录、规章与特藏之外的信息，例如活动详情、外部资料与最新动态，可以使用联网搜索与网页抓取工具补充。回答中必须标明信息来源与时效，不得把网络内容说成馆藏资源。"""
 
+SERVER_WEB_SEARCH_NOTE = """
+[联网方式]
+本轮的联网检索与网页阅读由服务端的 deepseek_web_search 与 deepseek_read_url 完成，不需要也不允许调用 search_web 或 fetch_web_page。回答中的来源以服务端返回的引用链接为准。"""
+
 USER_QUESTION_MARKER = "[用户当前问题]"
 
 READER_PROFILE_HEADER = "[读者画像 — 用于个性化推荐]"

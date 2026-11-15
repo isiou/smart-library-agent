@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
-from app.config import sqlite_file_path
+from app.config import TASK_SNAPSHOT_PATH
 from app.utils.datetimes import now_local_iso
 
 
@@ -96,8 +96,8 @@ _PERSIST_LOCK = threading.Lock()
 
 
 def snapshot_path() -> str:
-    """快照落在 SQLite 文件所在目录，默认即 `backend/data/background_tasks.json`。"""
-    return os.path.join(os.path.dirname(sqlite_file_path()), "background_tasks.json")
+    """任务快照路径；默认 `backend/data/runtime/background_tasks.json`。"""
+    return TASK_SNAPSHOT_PATH
 
 
 def _fallback(value: Any) -> Any:
@@ -237,7 +237,7 @@ def start_task(name: str, key: str, coro_factory: TaskFactory) -> TaskRecord:
     _persist()
 
     # 惰性导入：`app.main` 在装配路由时会导入本模块，模块级导入会成环。
-    from app.main import track_background_task
+    from app.services.task_tracker import track_background_task
 
     started: asyncio.Task = track_background_task(_run_task(record, coro_factory))
     # 协程在被调度前就失败（例如工厂本身抛错）时，记录仍要落到终态。

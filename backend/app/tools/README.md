@@ -25,7 +25,7 @@
 
 | 工具                   | 职责                                      | 参数                                       | 模块                  |
 | ---------------------- | ----------------------------------------- | ------------------------------------------ | --------------------- |
-| `get_current_datetime` | 取当前北京时间、日期与星期                | 无                                         | `utility_tools.py`    |
+| `get_current_datetime` | 取当前北京时间、日期与星期                | 无                                         | `utility.py`          |
 | `ask_user`             | 歧义需求展示有限选项表单（return_direct） | title / description / questions / submit_* | `ask_user.py`         |
 | `get_library_workflow` | 展示「寻找一本书」流程卡                  | workflow_id                                | `library_workflow.py` |
 
@@ -41,14 +41,14 @@
 
 ### 读者账户与社群
 
-| 工具                          | 职责                   | 参数                    | 模块              |
-| ----------------------------- | ---------------------- | ----------------------- | ----------------- |
-| `get_my_borrowing`            | 本人借阅记录与应还状态 | 无                      | `reader_tools.py` |
-| `get_my_reading_profile`      | 本人确定性阅读画像     | 无                      | `reader_tools.py` |
-| `find_reading_peers`          | 兴趣相近的学习伙伴     | limit                   | `reader_tools.py` |
-| `list_reading_communities`    | 可见阅读社群           | limit                   | `reader_tools.py` |
-| `remember_user_preference`    | 明确表达的稳定偏好落库 | tag / detail            | `memory_tools.py` |
-| `log_recommendation_feedback` | 荐书反馈落库           | book_title / interested | `memory_tools.py` |
+| 工具                          | 职责                   | 参数                    | 模块        |
+| ----------------------------- | ---------------------- | ----------------------- | ----------- |
+| `get_my_borrowing`            | 本人借阅记录与应还状态 | 无                      | `reader.py` |
+| `get_my_reading_profile`      | 本人确定性阅读画像     | 无                      | `reader.py` |
+| `find_reading_peers`          | 兴趣相近的学习伙伴     | limit                   | `reader.py` |
+| `list_reading_communities`    | 可见阅读社群           | limit                   | `reader.py` |
+| `remember_user_preference`    | 明确表达的稳定偏好落库 | tag / detail            | `memory.py` |
+| `log_recommendation_feedback` | 荐书反馈落库           | book_title / interested | `memory.py` |
 
 ### 馆藏与空间分析（管理员）
 

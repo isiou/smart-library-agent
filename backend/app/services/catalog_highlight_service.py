@@ -21,7 +21,7 @@ from app.config import (
     OPAC_TIMEOUT_SECONDS,
 )
 from app.database.models import CatalogHighlight, CatalogHighlightSync
-from app.schemas.catalog import (
+from app.services.catalog_models import (
     CatalogHighlightGroup,
     CatalogHighlightItem,
     CatalogHighlightsResponse,

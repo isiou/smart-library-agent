@@ -6,6 +6,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import app.services.special_collection_service as scs
+from app.services.special_collection import indexing as sc_indexing
 
 
 class _RecordingRAG:
@@ -37,7 +38,7 @@ def _item(collection_type: str, content: str) -> SimpleNamespace:
 
 def test_scholar_uses_single_vector_with_truncation(monkeypatch):
     rec = _RecordingRAG()
-    monkeypatch.setattr(scs, "RAGService", rec)
+    monkeypatch.setattr(sc_indexing, "RAGService", rec)
     tail = "结尾关键句"
     scholar = _item("hongshu", "论文条目。" * 800 + tail)  # 远超 BULK_EMBED_MAX_CONTENT
 
@@ -49,7 +50,7 @@ def test_scholar_uses_single_vector_with_truncation(monkeypatch):
 
 def test_non_scholar_uses_chunks_without_truncation(monkeypatch):
     rec = _RecordingRAG()
-    monkeypatch.setattr(scs, "RAGService", rec)
+    monkeypatch.setattr(sc_indexing, "RAGService", rec)
     tail = "结尾关键句"
     local = _item("minnan", "地方文献正文。" * 800 + tail)
 
@@ -61,7 +62,7 @@ def test_non_scholar_uses_chunks_without_truncation(monkeypatch):
 
 def test_explicit_chunked_overrides_type_default(monkeypatch):
     rec = _RecordingRAG()
-    monkeypatch.setattr(scs, "RAGService", rec)
+    monkeypatch.setattr(sc_indexing, "RAGService", rec)
 
     scs.index_item(_item("hongshu", "正文"), chunked=True)
 

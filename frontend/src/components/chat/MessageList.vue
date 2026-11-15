@@ -461,7 +461,7 @@ onUnmounted(() => {
 }
 
 /* 会话列居中，宽度取 --chat-column（与输入区共用同一条列宽）。
-   页头是例外 —— 它贴边，不跟这条列宽对齐（见 AGENTS.md §7.3）。 */
+   页头是例外 —— 它贴边，不跟这条列宽对齐（见 AGENTS.md §7.1）。 */
 .message-list > * {
   width: 100%;
   max-width: var(--chat-column);

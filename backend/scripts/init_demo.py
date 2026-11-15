@@ -169,7 +169,7 @@ def stage_base_seed(args: argparse.Namespace) -> bool:
 def stage_wikidata(args: argparse.Namespace) -> bool:
     """抓 Wikidata 语料。已有本地语料且离线时直接复用。"""
     L.step("中文特藏语料（Wikidata，CC0）")
-    fixture = L.DATA_DIR / "demo_sources.json"
+    fixture = L.DATA_DIR / "seed" / "demo_sources.json"
 
     if args.offline:
         if fixture.exists():

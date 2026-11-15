@@ -424,7 +424,7 @@ def start_rebuild(keys: list[str], *, purge: bool = False) -> dict[str, Any]:
     _ACTIVE_JOB_ID = job["id"]
     _trim_jobs()
     # 经 track_background_task 登记，避免 purge 后进程退出留下「集合空、行仍标已索引」。
-    from app.main import track_background_task
+    from app.services.task_tracker import track_background_task
 
     task = track_background_task(_run_rebuild(job, keys, purge))
     task.add_done_callback(lambda _task: _clear_active(job["id"]))

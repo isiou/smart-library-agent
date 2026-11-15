@@ -12,6 +12,14 @@ TOOLS_DIR = pathlib.Path(__file__).resolve().parent.parent / "app" / "tools"
 
 # 提示词 .md 的存放位置，删改文件要同步加载器与本清单。
 PROMPT_FILES = (
+    "analysis/system.md",
+    "analysis/space.md",
+    "analysis/reader.md",
+    "news/review.md",
+    "promotion/system.md",
+    "promotion/review.md",
+    "promotion/recommendation.md",
+    "promotion/activity.md",
     "chat/system.md",
     "chat/tool_guidance.md",
     "document/activity_refine.md",
@@ -21,15 +29,15 @@ PROMPT_FILES = (
     "document/json_entries.md",
     "special/triple_system.md",
     "special/curation_system.md",
-    "persona_block.md",
-    "persona_voice_examples.md",
+    "personas/_block.md",
+    "personas/_voice_examples.md",
     "personas/xiaojia.md",
     "personas/jiashu.md",
     "personas/nanyang.md",
 )
 
-# 这些常量必须是模块级三引号字符串：禁止括号内逐行拼接
-TRIPLE_QUOTED = {
+# 这些模块级常量必须由 load_prompt 从 .md 加载，不能在 .py 里内联整段正文
+FILE_BACKED = {
     "analysis_prompt.py": ("SYSTEM_PROMPT", "SPACE_INSTRUCTION"),
     "promotion_prompt.py": ("SYSTEM",),
     "news_prompt.py": ("REVIEW_INSTRUCTIONS",),
@@ -64,7 +72,7 @@ class TestPromptFiles:
     def test_persona_files_match_loaded_personas(self):
         from app.prompts.persona import PERSONAS
 
-        stems = {p.stem for p in (PROMPTS_DIR / "personas").glob("*.md")}
+        stems = {p.stem for p in (PROMPTS_DIR / "personas").glob("*.md") if not p.name.startswith("_")}
         assert stems == set(PERSONAS), "personas/ 目录与 PERSONAS 表不一致"
 
 
@@ -72,17 +80,37 @@ class TestSourceStyle:
     def _source(self, filename: str) -> str:
         return (PROMPTS_DIR / filename).read_text(encoding="utf-8")
 
-    def test_prompt_constants_use_triple_quotes(self):
-        for filename, names in TRIPLE_QUOTED.items():
-            source = self._source(filename)
+    def test_prompt_constants_are_file_backed(self):
+        for filename, names in FILE_BACKED.items():
+            tree = ast.parse(self._source(filename))
+            values = {
+                target.id: node.value
+                for node in tree.body
+                if isinstance(node, ast.Assign)
+                for target in node.targets
+                if isinstance(target, ast.Name)
+            }
             for name in names:
-                pattern = rf'^{re.escape(name)}\s*=\s*f?"""\n'
-                assert re.search(pattern, source, re.M), f"{filename}:{name} 不是独立三引号块"
+                value = values[name]
+                assert isinstance(value, ast.Call) and getattr(value.func, "id", "") == "load_prompt", (
+                    f"{filename}:{name} 必须由 load_prompt 从 .md 加载"
+                )
 
-    def test_promotion_prompt_values_use_triple_quotes(self):
-        source = self._source("promotion_prompt.py")
-        for key in ("review", "recommendation", "activity"):
-            assert re.search(rf'"{key}":\s*"""\n', source)
+    def test_promotion_prompt_values_are_file_backed(self):
+        tree = ast.parse(self._source("promotion_prompt.py"))
+        values = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "PROMPTS" for target in node.targets
+            ):
+                values = {
+                    key.value: value for key, value in zip(node.value.keys, node.value.values, strict=True)
+                }
+        assert set(values) == {"review", "recommendation", "activity"}
+        for key, value in values.items():
+            assert isinstance(value, ast.Call) and getattr(value.func, "id", "") == "load_prompt", (
+                f"promotion.{key} 必须由 load_prompt 从 .md 加载"
+            )
 
 
 class TestChatContract:

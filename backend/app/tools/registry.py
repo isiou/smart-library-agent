@@ -1,5 +1,7 @@
 """工具注册表：工具名即函数名，新增工具须同步注册表、`TOOL_GUIDANCE` 速查表与前端 `TOOL_META` 三处。"""
 
+from collections.abc import Container
+
 from langchain_core.tools import BaseTool
 
 
@@ -19,9 +21,15 @@ class ToolRegistry:
         cls._tools[tool.name] = tool
 
     @classmethod
-    def get_all(cls) -> list[BaseTool]:
-        """返回全部已注册工具。"""
-        return list(cls._tools.values())
+    def get_all(cls, exclude: Container[str] = ()) -> list[BaseTool]:
+        """返回全部已注册工具。
+
+        Args:
+            exclude: 需要摘掉的工具名；服务端联网模式用它隐藏本地联网工具。
+        """
+        if not exclude:
+            return list(cls._tools.values())
+        return [tool for tool in cls._tools.values() if tool.name not in exclude]
 
     @classmethod
     def initialize_defaults(cls) -> None:
@@ -38,12 +46,12 @@ class ToolRegistry:
         from app.tools.knowledge_search import search_knowledge_base
         from app.tools.latest_news import get_latest_news_detail, search_latest_news
         from app.tools.library_workflow import get_library_workflow
-        from app.tools.memory_tools import (
+        from app.tools.memory import (
             log_recommendation_feedback,
             remember_user_preference,
         )
         from app.tools.online_search import search_web
-        from app.tools.reader_tools import (
+        from app.tools.reader import (
             find_reading_peers,
             get_my_borrowing,
             get_my_reading_profile,
@@ -59,7 +67,7 @@ class ToolRegistry:
             list_special_exhibitions,
             search_special_collections,
         )
-        from app.tools.utility_tools import get_current_datetime
+        from app.tools.utility import get_current_datetime
         from app.tools.web_fetch import fetch_web_page
 
         book_tools = (

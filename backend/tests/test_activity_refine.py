@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from app.services import activity_service as svc
+from app.services.activity import refine as activity_refine
 from app.utils.json_extract import try_extract_json_object
 
 
@@ -396,8 +397,6 @@ class TestRefinePipeline:
 @pytest.mark.asyncio
 async def test_scheduled_refinement_targets_only_imported_ids(monkeypatch):
     """定时整理只针对传入的活动 id 并登记后台任务。"""
-    from app import main
-
     scheduled = []
     called = []
 
@@ -406,8 +405,8 @@ async def test_scheduled_refinement_targets_only_imported_ids(monkeypatch):
         called.extend(activity_ids)
         return {"done": len(activity_ids), "failed": 0, "unverified_fields": []}
 
-    monkeypatch.setattr(svc, "refine_many", fake_refine_many)
-    monkeypatch.setattr(main, "track_background_task", scheduled.append)
+    monkeypatch.setattr(activity_refine, "refine_many", fake_refine_many)
+    monkeypatch.setattr("app.services.task_tracker.track_background_task", scheduled.append)
 
     result = await svc.schedule_refinement([31, 47], provider="ollama")
     await scheduled[0]

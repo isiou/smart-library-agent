@@ -40,10 +40,9 @@ from app.routers import (
     special_collection,
     sync_admin,
 )
+from app.services.task_tracker import shutdown_background_tasks, track_background_task
 from app.utils.deployment import assert_safe_bind
 
-
-_background_tasks: set[asyncio.Task] = set()
 
 logger = logging.getLogger(__name__)
 
@@ -97,28 +96,6 @@ async def _warm_runtime() -> None:
         await AgentService.initialize()
     except Exception:
         logger.warning("对话运行时预热未完成；首条消息仍会按需初始化", exc_info=True)
-
-
-def track_background_task(coro) -> asyncio.Task:
-    """登记一个后台协程，进程关闭时会被取消。
-
-    Args:
-        coro: 要登记运行的协程。
-    """
-    task = asyncio.create_task(coro)
-
-    def _log_task_result(done: asyncio.Task) -> None:
-        """任务完成时移出登记表，并兜底记录未捕获异常。"""
-        _background_tasks.discard(done)
-        if done.cancelled():
-            return
-        exc = done.exception()
-        if exc is not None:
-            logger.error("background task failed: %r", exc, exc_info=exc)
-
-    _background_tasks.add(task)
-    task.add_done_callback(_log_task_result)
-    return task
 
 
 @asynccontextmanager
@@ -183,10 +160,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # 取消尚未结束的后台任务
-    for task in list(_background_tasks):
-        task.cancel()
-    if _background_tasks:
-        await asyncio.gather(*_background_tasks, return_exceptions=True)
+    await shutdown_background_tasks()
 
     # checkpoint 连接必须在这里关掉，否则 aiosqlite 句柄会一直开到进程退出。
     await AgentService.shutdown()

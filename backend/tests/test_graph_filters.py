@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, or_, select
 from app.database.models import KnowledgeEntityAlias, KnowledgeTriple, SpecialCollectionItem
 from app.database.session import async_session
 from app.services import special_collection_service as scs
+from app.services.special_collection import indexing as sc_indexing
 
 
 class TestGraphFilters:
@@ -256,7 +257,7 @@ class TestBulkReindexExists:
             seen["item_id"] = item.id
             return 1
 
-        monkeypatch.setattr(scs, "index_item", fake_index_item)
+        monkeypatch.setattr(sc_indexing, "index_item", fake_index_item)
         async with async_session() as session:
             stats = await scs.reindex_items(session, limit=1, force=True)
 

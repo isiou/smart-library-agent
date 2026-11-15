@@ -652,7 +652,7 @@ await render(
 // 页面骨架与五个页签都能渲染且无未定义绑定抛错（1857 行的巨型 SFC 最怕这种运行时才炸）
 // 依赖 api/admin 的打桩（scripts/stubs/adminApi.mjs）把 axios 客户端挡在模块图外；
 // 不依赖 router 与 Pinia store，无需额外 setup
-await render('管理仪表盘（模板可渲染）', '/src/views/AdminDashboard.vue', {}, [
+await render('管理仪表盘（模板可渲染）', '/src/views/AdminDashboardView.vue', {}, [
   'admin-page',
   '管理仪表盘',
   'admin-tabs',

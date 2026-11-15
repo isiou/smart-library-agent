@@ -359,7 +359,7 @@ def run_checks() -> bool:
             L.child_env({"DEEPSEEK_FETCH_ENABLED": "0"}),
         ),
         ("文档计数", [venv, "scripts/check_docs.py"], BACKEND, None),
-        ("前端格式", [npm, "run", "format:check"], FRONTEND, None),
+        ("代码与 Markdown 格式", [npm, "run", "format:check"], FRONTEND, None),
         ("前端守卫", [npm, "run", "verify"], FRONTEND, None),
         ("前端构建", [npm, "run", "build"], FRONTEND, None),
     ]

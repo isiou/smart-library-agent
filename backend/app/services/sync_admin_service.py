@@ -630,7 +630,7 @@ async def trigger_task(
         _starting.discard(task)
         raise SyncBusyError("该同步任务正在运行，请稍后再试")
 
-    from app.main import track_background_task
+    from app.services.task_tracker import track_background_task
 
     if task == "latest_news":
 

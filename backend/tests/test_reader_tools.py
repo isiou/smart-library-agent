@@ -103,7 +103,7 @@ async def _seed_reading_profile(user_id: int, books):
 
 
 def test_get_my_borrowing_is_scoped_to_the_logged_in_user():
-    from app.tools.reader_tools import get_my_borrowing
+    from app.tools.reader import get_my_borrowing
 
     books = asyncio.run(_pick_books(2))
     suffix = uuid.uuid4().hex[:8]
@@ -125,7 +125,7 @@ def test_get_my_borrowing_is_scoped_to_the_logged_in_user():
 
 
 def test_get_my_borrowing_requires_login():
-    from app.tools.reader_tools import get_my_borrowing
+    from app.tools.reader import get_my_borrowing
 
     with _as_user(None):
         output = asyncio.run(get_my_borrowing.ainvoke({}))
@@ -133,7 +133,7 @@ def test_get_my_borrowing_requires_login():
 
 
 def test_get_my_reading_profile_reports_own_facts():
-    from app.tools.reader_tools import get_my_reading_profile
+    from app.tools.reader import get_my_reading_profile
 
     books = asyncio.run(_pick_books(2))
     probe_name = f"zz_probe_reader_profile_{uuid.uuid4().hex[:8]}"
@@ -152,7 +152,7 @@ def test_get_my_reading_profile_reports_own_facts():
 
 
 def test_find_reading_peers_hides_private_and_private_affiliation(monkeypatch):
-    from app.tools.reader_tools import find_reading_peers
+    from app.tools.reader import find_reading_peers
 
     me = igs.InterestProfile(
         user_id=1,
@@ -201,7 +201,7 @@ def test_find_reading_peers_hides_private_and_private_affiliation(monkeypatch):
 
 
 def test_list_reading_communities_respects_member_visibility(monkeypatch):
-    from app.tools.reader_tools import list_reading_communities
+    from app.tools.reader import list_reading_communities
 
     me = igs.InterestProfile(
         user_id=1,

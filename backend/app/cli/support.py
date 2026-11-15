@@ -393,7 +393,7 @@ def human_seconds(seconds: float) -> str:
 
 # 数据库
 def sqlite_path() -> Path:
-    """返回当前生效的 SQLite 文件路径；不得硬编码 `data/library.db`，裸解释器下退回环境变量解析。"""
+    """返回当前生效的 SQLite 文件路径；不得硬编码 `data/db/library.db`，裸解释器下退回环境变量解析。"""
     cfg = config_module()
     if cfg is not None:
         return Path(cfg.sqlite_file_path())
@@ -403,7 +403,7 @@ def sqlite_path() -> Path:
         _, _, tail = url.partition(":///")
         if tail:
             return Path(tail.replace("\\", "/"))
-    return DATA_DIR / "library.db"
+    return DATA_DIR / "db" / "library.db"
 
 
 def connect_sqlite(path: Path | None = None) -> sqlite3.Connection:

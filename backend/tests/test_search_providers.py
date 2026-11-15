@@ -7,10 +7,10 @@ import pytest
 
 import app.services.search.baidu as baidu_mod
 import app.services.search.bocha as bocha_mod
-import app.services.search.deepseek as deepseek_mod
+import app.services.search.deepseek_search as deepseek_mod
 import app.services.search.searxng as searxng_mod
 from app.services.search.base import SearchProviderError, SearchResult, request_json
-from app.services.search.deepseek import DeepSeekSearchProvider
+from app.services.search.deepseek_search import DeepSeekSearchProvider
 from app.services.search.factory import get_search_provider
 
 

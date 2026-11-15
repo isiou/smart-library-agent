@@ -119,7 +119,7 @@ export function readChartPalette() {
 
 /**
  * 同步 / 索引状态图的语义色：与 style.css 的语义色同源。
- * 之前 AdminSyncView 与 AdminDashboard 各写一份十六进制，调色必然漏掉一处；
+ * 之前 AdminSyncView 与 AdminDashboardView 各写一份十六进制，调色必然漏掉一处；
  * 这里集中登记，ECharts 仍然是字面值，但只有这一份。
  */
 export const CHART_STATUS_COLORS = Object.freeze({

@@ -1,6 +1,7 @@
 """对话模型工厂的 Provider 选择与配置错误，缺密钥时必须大声失败。"""
 
 import pytest
+from langchain_openai import ChatOpenAI
 
 import app.services.llm_factory as factory
 
@@ -18,7 +19,7 @@ class TestProviderSelection:
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         model = factory.build_chat_model()
-        assert type(model).__name__ == "ChatOpenAI"
+        assert isinstance(model, ChatOpenAI)
         assert model.use_responses_api is True
 
     def test_ollama_provider_builds_chat_ollama(self, monkeypatch):

@@ -5,10 +5,10 @@ import json
 import httpx
 import pytest
 
-import app.services.search.deepseek as deepseek_mod
+import app.services.search.deepseek_search as deepseek_mod
 import app.tools.web_fetch as web_fetch_mod
 from app.services.search.base import SearchProviderError
-from app.services.search.deepseek import FetchedPage, fetch_page, validate_fetch_url
+from app.services.search.deepseek_search import FetchedPage, fetch_page, validate_fetch_url
 
 
 @pytest.fixture(autouse=True)

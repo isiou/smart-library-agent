@@ -8,7 +8,7 @@ from app.config import SEARCH_PROVIDER
 from app.services.search.baidu import BaiduSearchProvider
 from app.services.search.base import SearchProvider
 from app.services.search.bocha import BochaSearchProvider
-from app.services.search.deepseek import DeepSeekSearchProvider
+from app.services.search.deepseek_search import DeepSeekSearchProvider
 from app.services.search.searxng import SearxngSearchProvider
 
 

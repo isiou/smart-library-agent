@@ -4,18 +4,18 @@
 
 ## 技术栈
 
-| 层       | 技术                                                                        |
-| -------- | --------------------------------------------------------------------------- |
-| 框架     | FastAPI + Uvicorn（入口 `run.py`）                                          |
-| LLM 编排 | LangChain + LangGraph（`langchain.agents.create_agent`）                    |
-| 对话模型 | DeepSeek（`ChatOpenAI` Responses API，默认）或本地 Ollama `ChatOllama`，见 `llm_factory` |
-| 嵌入     | 本地 Ollama `bge-m3`（`OllamaEmbeddings`）                                  |
-| 重排序   | `sentence-transformers` `CrossEncoder`，`BAAI/bge-reranker-v2-m3`           |
-| 向量库   | ChromaDB（**3 个 collection**，本地持久化）                                 |
-| 关系库   | SQLite + SQLAlchemy async（**38 张表**，**仅支持 SQLite**）                 |
-| 认证     | JWT (**HS256**) + bcrypt                                                    |
-| 文档     | pypdf + BeautifulSoup4 + openpyxl（开放数据导入用）                         |
-| 联网搜索 | 可插拔 Provider：博查 / 百度千帆 / SearXNG / DeepSeek Search + Fetch；图片搜索使用百度千帆 |
+| 层       | 技术                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------- |
+| 框架     | FastAPI + Uvicorn（入口 `run.py`）                                                          |
+| LLM 编排 | LangChain + LangGraph（`langchain.agents.create_agent`）                                    |
+| 对话模型 | DeepSeek（`ChatOpenAI` Responses API，默认）或本地 Ollama `ChatOllama`，见 `llm_factory`    |
+| 嵌入     | 本地 Ollama `bge-m3`（`OllamaEmbeddings`）                                                  |
+| 重排序   | `sentence-transformers` `CrossEncoder`，`BAAI/bge-reranker-v2-m3`                           |
+| 向量库   | ChromaDB（**3 个 collection**，本地持久化）                                                 |
+| 关系库   | SQLite + SQLAlchemy async（**38 张表**，**仅支持 SQLite**）                                 |
+| 认证     | JWT (**HS256**) + bcrypt                                                                    |
+| 文档     | pypdf + BeautifulSoup4 + openpyxl（开放数据导入用）                                         |
+| 联网搜索 | 可插拔 Provider：博查 / 百度千帆 / SearXNG / DeepSeek Search + Fetch；图片搜索使用百度千帆  |
 | 测试工具 | pytest + pytest-asyncio + pytest-xdist（8 进程并行）+ pytest-timeout；ruff（lint + format） |
 
 ## 快速启动
@@ -97,7 +97,7 @@ backend/
     │   ├── reading.py           # 1（官网阅读活动档案）
     │   ├── sync_admin.py        # 3（同步管理：配置 / 仪表盘 / 触发）
     │   └── admin.py             # 20（统计 + 图书/用户/借阅/索引/任务管理）
-    ├── services/                # 38 个服务
+    ├── services/                # 39 个服务
     │   ├── llm_factory.py       # 按 LLM_PROVIDER 构建对话模型 + LLMService 单例
     │   ├── agent_service.py     # AgentService：按人格编译 agent 图 + 流式事件 + 读者画像
     │   ├── embedding_service.py # OllamaEmbeddings 单例
@@ -105,21 +105,27 @@ backend/
     │   ├── reranker_service.py  # CrossEncoder 后台加载 + 有界等待 + 冷却
     │   ├── document_service.py  # PDF 提取 / 微信抓取（含验证页拦截）/ 精炼 / 分块
     │   ├── checkpoint_service.py# AsyncSqliteSaver 生命周期（SQLite-only）
+    │   ├── task_tracker.py       # 后台协程登记与关停（服务不反向依赖 app.main）
     │   ├── memory_store.py      # 长期记忆（LangGraph BaseStore + 偏好标签聚合）
     │   ├── recommendation_feedback_service.py  # 推荐反馈与 RecommendationRecord 匹配
     │   ├── catalog_service.py   # OPAC 检索 / 详情 / 馆藏解析（统一错误）
     │   ├── catalog_fields.py    # OPAC 字段与排序映射
+    │   ├── catalog_models.py     # OPAC 领域模型（schemas/catalog.py 只 re-export）
     │   ├── catalog_highlight_service.py  # 热门榜 / 官网书单同步与快照
     │   ├── official_content_service.py   # 官网服务指南 / 读者规章 / 阅读活动档案同步
     │   ├── sync_admin_service.py # 同步配置落库 / 运行记录 / 触发 / 仪表盘聚合
     │   ├── lifecycle_service.py # 全生命周期阶段推导（8 阶段）
     │   ├── interest_graph_service.py  # 兴趣向量 / 余弦相似度 / 社群聚类 / 图谱
     │   ├── promotion_service.py # 阅读推广生成（基于真实馆藏接地）
-    │   ├── special_collection_service.py  # 特藏索引 / LLM 三元组抽取 / 虚拟策展
+    │   ├── special_collection_service.py  # 门面：实现在 special_collection/
+    │   ├── special_collection/  # 索引 / 图谱 / 策展 / 学人画像
     │   ├── collection_insight_service.py  # 馆藏分析（全部 SQL 聚合）
     │   ├── analysis_service.py     # AI 解读层（事实确定、AI 只写解读 + 缓存 + 回填校验）
     │   ├── reader_profile_service.py  # 个人阅读画像的事实构建（仅本人数据）
-    │   ├── space_service.py       # 空间维度：座位/研讨室/门禁解析 + 分布级分析
+    │   ├── space_service.py       # 门面：实现在 space/
+    │   ├── space/                 # 座位/研讨室/门禁导入 + 备考统计 + 空间洞察
+    │   ├── activity_service.py    # 门面：实现在 activity/
+    │   ├── activity/              # 规则抽取 / 查询 / 公众号同步 / AI 整理
     │   ├── layout_service.py      # 馆藏布局：目录馆藏地优先 → 楼层/书架图元；索书号分类号兜底（读 v5.1 JSON）
     │   ├── lib_data_service.py  # 开放数据：学者库解析 + 确定性三元组生成
     │   ├── lib_book_service.py  # 开放数据：馆藏目录导入 + 借阅需求洞察
@@ -147,7 +153,7 @@ backend/
     │   ├── registry.py          # ToolRegistry（注册 31 个工具）
     │   ├── arguments.py         # 工具入参清理与限界
     │   ├── common.py            # 图书工具的公共分发、编号匹配与架位格式化
-    │   ├── utility_tools.py     # get_current_datetime
+    │   ├── utility.py     # get_current_datetime
     │   ├── ask_user.py          # ask_user（需求确认表单，return_direct）
     │   ├── book_search.py       # search_books（含索书号/记录号）
     │   ├── book_detail.py       # get_book_detail（支持 marc_no）
@@ -155,9 +161,9 @@ backend/
     │   ├── book_recommend.py    # recommend_books（含类别别名映射）
     │   ├── book_descriptions.py # online 模式下四个图书工具的描述
     │   ├── book_highlights.py  # get_book_highlights（含 new_books）
-    │   ├── reader_tools.py      # 读者借阅、阅读画像、学习伙伴与社群
+    │   ├── reader.py      # 读者借阅、阅读画像、学习伙伴与社群
     │   ├── knowledge_search.py  # search_knowledge_base（query + scope）
-    │   ├── memory_tools.py      # remember_user_preference / log_recommendation_feedback
+    │   ├── memory.py      # remember_user_preference / log_recommendation_feedback
     │   ├── online_search.py     # search_web
     │   ├── reading_activities.py# list_reading_activities
     │   ├── web_fetch.py         # fetch_web_page
@@ -184,26 +190,26 @@ backend/
 
 **核心业务**
 
-| 表                        | 主要字段                                                                                                                                                                                                                                                         |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `users`                   | id, username, password_hash, full_name, role, department, major, grade, preferences(JSON)                                                                                                                                                                        |
-| `locations`               | id, floor, section, shelf, description                                                                                                                                                                                                                           |
-| `books`                   | id, **marc_no**(唯一), **call_no**(索引), title, author, isbn, publisher, category, description, location_id(FK), status                                                                                                                                         |
-| `regulations`             | id, title, content, category, effective_date, is_vectorized, source_url（官网原文；手工条目的依据）                                                                                                                                                              |
-| `knowledge_entries`       | id, title, content, category, source, status, vectorization_version, is_vectorized                                                                                                                                                                               |
-| `chat_sessions`           | id(UUID), user_id(FK), title, created_at, updated_at, **pinned**。列表按 `pinned desc, updated_at desc` 排序；重命名/置顶不会改写 `updated_at` |
-| `chat_messages`           | id, session_id(FK), role, content, **tool_steps(JSON)**, **process_steps(JSON)**, **sources(JSON)**, **cards(JSON)**, **attachments(JSON)**, attachment_name, **reasoning**, reasoning_seconds, created_at。`process_steps` 保存思考与工具的真实交错顺序；旧的 `tools_used` / `retrieved_docs` 已从模型移除（只写不读，且塞的是给模型的原始检索内容），存量库里可能仍残留这两列 |
-| `chat_attachments`        | id, owner, session_id(FK), message_id(FK), filename, mime, size, kind(image/document/text), storage_key, sha256, text, created_at。原件在 `ATTACHMENT_STORAGE_DIR`，游客附件只存进程内存 |
-| `borrowing_records`       | id, user_id(FK), book_id(FK), borrowed_at, returned_at, due_date, status                                                                                                                                                                                         |
-| `user_preference_tags`    | id, user_id(FK), tag, weight, source                                                                                                                                                                                                                             |
-| `recommendation_records`  | id, user_id(FK), query_context, keywords_used(JSON), recommended_books(JSON), accepted                                                                                                                                                                           |
-| `user_memory_entries`     | id, user_id(FK), namespace, key, value(JSON)，唯一约束 (user_id, namespace, key)                                                                                                                                                                                 |
-| `user_memory_items`       | id, user_id(FK), kind(fact/preference/goal/dislike), title, content, tags(JSON), pinned, active, source, created_at, updated_at；读者自己维护的长期记忆 |
-| `user_reading_preferences`| id, user_id(FK, 唯一), favorite_categories(JSON), favorite_authors(JSON), formats(JSON), languages(JSON), notes, updated_at；显式阅读偏好 |
-| `catalog_highlights`      | id, source(opac/library), kind, scope, rank, marc_no, title, author, publisher, call_no, cover_url, source_url, metric_name, metric_value, item_type, extra(JSON), synced_at                                                                                     |
-| `catalog_highlight_syncs` | id, source, kind, status, item_count, error, synced_at，唯一约束 (source, kind)                                                                                                                                                                                  |
-| `sync_settings`           | id, task(唯一), enabled, interval_hours, months, updated_by, updated_at                                                                                                                                                                                          |
-| `sync_runs`               | id, task(索引), trigger, status(索引), started_at(索引), finished_at, summary(JSON), error；索引 (task, started_at)                                                                                                                                              |
+| 表                         | 主要字段                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`                    | id, username, password_hash, full_name, role, department, major, grade, preferences(JSON)                                                                                                                                                                                                                                                                                       |
+| `locations`                | id, floor, section, shelf, description                                                                                                                                                                                                                                                                                                                                          |
+| `books`                    | id, **marc_no**(唯一), **call_no**(索引), title, author, isbn, publisher, category, description, location_id(FK), status                                                                                                                                                                                                                                                        |
+| `regulations`              | id, title, content, category, effective_date, is_vectorized, source_url（官网原文；手工条目的依据）                                                                                                                                                                                                                                                                             |
+| `knowledge_entries`        | id, title, content, category, source, status, vectorization_version, is_vectorized                                                                                                                                                                                                                                                                                              |
+| `chat_sessions`            | id(UUID), user_id(FK), title, created_at, updated_at, **pinned**。列表按 `pinned desc, updated_at desc` 排序；重命名/置顶不会改写 `updated_at`                                                                                                                                                                                                                                  |
+| `chat_messages`            | id, session_id(FK), role, content, **tool_steps(JSON)**, **process_steps(JSON)**, **sources(JSON)**, **cards(JSON)**, **attachments(JSON)**, attachment_name, **reasoning**, reasoning_seconds, created_at。`process_steps` 保存思考与工具的真实交错顺序；旧的 `tools_used` / `retrieved_docs` 已从模型移除（只写不读，且塞的是给模型的原始检索内容），存量库里可能仍残留这两列 |
+| `chat_attachments`         | id, owner, session_id(FK), message_id(FK), filename, mime, size, kind(image/document/text), storage_key, sha256, text, created_at。原件在 `ATTACHMENT_STORAGE_DIR`，游客附件只存进程内存                                                                                                                                                                                        |
+| `borrowing_records`        | id, user_id(FK), book_id(FK), borrowed_at, returned_at, due_date, status                                                                                                                                                                                                                                                                                                        |
+| `user_preference_tags`     | id, user_id(FK), tag, weight, source                                                                                                                                                                                                                                                                                                                                            |
+| `recommendation_records`   | id, user_id(FK), query_context, keywords_used(JSON), recommended_books(JSON), accepted                                                                                                                                                                                                                                                                                          |
+| `user_memory_entries`      | id, user_id(FK), namespace, key, value(JSON)，唯一约束 (user_id, namespace, key)                                                                                                                                                                                                                                                                                                |
+| `user_memory_items`        | id, user_id(FK), kind(fact/preference/goal/dislike), title, content, tags(JSON), pinned, active, source, created_at, updated_at；读者自己维护的长期记忆                                                                                                                                                                                                                         |
+| `user_reading_preferences` | id, user_id(FK, 唯一), favorite_categories(JSON), favorite_authors(JSON), formats(JSON), languages(JSON), notes, updated_at；显式阅读偏好                                                                                                                                                                                                                                       |
+| `catalog_highlights`       | id, source(opac/library), kind, scope, rank, marc_no, title, author, publisher, call_no, cover_url, source_url, metric_name, metric_value, item_type, extra(JSON), synced_at                                                                                                                                                                                                    |
+| `catalog_highlight_syncs`  | id, source, kind, status, item_count, error, synced_at，唯一约束 (source, kind)                                                                                                                                                                                                                                                                                                 |
+| `sync_settings`            | id, task(唯一), enabled, interval_hours, months, updated_by, updated_at                                                                                                                                                                                                                                                                                                         |
+| `sync_runs`                | id, task(索引), trigger, status(索引), started_at(索引), finished_at, summary(JSON), error；索引 (task, started_at)                                                                                                                                                                                                                                                             |
 
 **特藏数字人文**
 
@@ -225,9 +231,29 @@ backend/
 | `collection_insights` | id, kind(purchase/idle/duplicate/category_gap/borrowed_hot), severity, title, detail, evidence(JSON)    |
 
 - `DATABASE_URL` 必须是 `sqlite+aiosqlite://...`，其他取值在导入时直接抛错（设计如此，避免静默降级）。
-- 默认库文件：`backend/data/library.db`；连接池为 `NullPool`，connect 事件里逐个连接设置：
+- 默认库文件：`backend/data/db/library.db`；连接池为 `NullPool`，connect 事件里逐个连接设置：
   `foreign_keys=ON`、`temp_store=MEMORY`、`busy_timeout=15000`、`journal_mode=WAL`、`synchronous=NORMAL`。
   详见下文「SQLite 注意事项」。
+
+### 数据目录（`backend/data/`）
+
+根目录只放子目录，运行期文件按用途归档：
+
+| 路径                            | 用途                                            |
+| ------------------------------- | ----------------------------------------------- |
+| `db/library.db`                 | 主数据库                                        |
+| `checkpoints/checkpoints.db`    | LangGraph 会话检查点                            |
+| `runtime/background_tasks.json` | 后台任务快照                                    |
+| `runtime/.secret_key`           | 未设置 `SECRET_KEY` 时自动生成的 JWT 密钥       |
+| `seed/`                         | `demo_seed.json` / `demo_sources.json` 演示语料 |
+| `reports/`                      | 官网与运行时报告快照                            |
+| `baselines/`                    | 注释 / AST / 提示词 A/B 基线                    |
+| `scratch/`                      | 一次性分析脚本与产物                            |
+| `attachments/`、`web_images/`   | 对话附件原件与网页图片缓存                      |
+| `chroma_db/`、`hf_cache/`       | 向量库与模型缓存                                |
+| `backups/`                      | 数据库备份                                      |
+
+旧布局用 `scripts/normalize_data_dir.py --apply` 迁移；脚本幂等，目标存在时只跳过、不覆盖。
 
 ### ChromaDB 集合（3 个）
 
@@ -246,38 +272,38 @@ backend/
 
 ### Health（3）
 
-| 方法 | 路径                  | 认证 | 说明                                                               |
-| ---- | --------------------- | ---- | ------------------------------------------------------------------ |
-| GET  | `/api/v1/health`      | 否   | 轻量存活检查（兼容旧探活）                                         |
-| GET  | `/api/v1/health/live` | 否   | 进程存活，不触依赖                                                 |
-| GET  | `/api/v1/health/ready`| 否   | 逐项检查 DB/Chroma/嵌入；外部依赖失败标 degraded，核心失败返回 503 |
+| 方法 | 路径                   | 认证 | 说明                                                               |
+| ---- | ---------------------- | ---- | ------------------------------------------------------------------ |
+| GET  | `/api/v1/health`       | 否   | 轻量存活检查（兼容旧探活）                                         |
+| GET  | `/api/v1/health/live`  | 否   | 进程存活，不触依赖                                                 |
+| GET  | `/api/v1/health/ready` | 否   | 逐项检查 DB/Chroma/嵌入；外部依赖失败标 degraded，核心失败返回 503 |
 
 ### Auth（4）
 
-| 方法  | 路径                    | 认证 | 说明                                             |
-| ----- | ----------------------- | ---- | ------------------------------------------------ |
-| POST  | `/api/v1/auth/login`    | 否   | 登录；`multipart/form-data`，返回 JWT + user     |
-| GET   | `/api/v1/auth/me`       | 是   | 当前用户资料（显示名/院系/专业/年级）            |
-| PATCH | `/api/v1/auth/me`       | 是   | 更新当前用户资料；只接受上述四个字段，写审计     |
-| POST  | `/api/v1/auth/password` | 是   | 自助改密；校验旧密码并使全部已签发 token 失效   |
+| 方法  | 路径                    | 认证 | 说明                                          |
+| ----- | ----------------------- | ---- | --------------------------------------------- |
+| POST  | `/api/v1/auth/login`    | 否   | 登录；`multipart/form-data`，返回 JWT + user  |
+| GET   | `/api/v1/auth/me`       | 是   | 当前用户资料（显示名/院系/专业/年级）         |
+| PATCH | `/api/v1/auth/me`       | 是   | 更新当前用户资料；只接受上述四个字段，写审计  |
+| POST  | `/api/v1/auth/password` | 是   | 自助改密；校验旧密码并使全部已签发 token 失效 |
 
 ### Chat（13）
 
-| 方法   | 路径                                          | 认证         | 说明                   |
-| ------ | --------------------------------------------- | ------------ | ---------------------- |
-| GET    | `/api/v1/chat/capabilities`                   | 否           | 思考 / 图片 / 附件上限 |
-| POST   | `/api/v1/chat/sessions`                       | 是           | 创建会话               |
-| GET    | `/api/v1/chat/sessions`                       | 是           | 列出用户会话（置顶优先） |
+| 方法   | 路径                                          | 认证         | 说明                             |
+| ------ | --------------------------------------------- | ------------ | -------------------------------- |
+| GET    | `/api/v1/chat/capabilities`                   | 否           | 思考 / 图片 / 附件上限           |
+| POST   | `/api/v1/chat/sessions`                       | 是           | 创建会话                         |
+| GET    | `/api/v1/chat/sessions`                       | 是           | 列出用户会话（置顶优先）         |
 | PATCH  | `/api/v1/chat/sessions/{session_id}`          | 是           | 重命名 / 置顶；不改变 updated_at |
-| POST   | `/api/v1/chat/sessions/batch-pin`             | 是           | 批量置顶 / 取消置顶       |
-| POST   | `/api/v1/chat/sessions/batch-delete`          | 是           | 批量删除本人会话          |
-| DELETE | `/api/v1/chat/sessions/{session_id}`          | 是           | 删除会话               |
-| DELETE | `/api/v1/chat/sessions`                       | 是           | 删除全部会话           |
-| POST   | `/api/v1/chat/attachments`                    | 可选（游客） | 上传附件（图片/文档）  |
-| GET    | `/api/v1/chat/attachments/{attachment_id}`    | 是           | 下载本人上传的原件     |
+| POST   | `/api/v1/chat/sessions/batch-pin`             | 是           | 批量置顶 / 取消置顶              |
+| POST   | `/api/v1/chat/sessions/batch-delete`          | 是           | 批量删除本人会话                 |
+| DELETE | `/api/v1/chat/sessions/{session_id}`          | 是           | 删除会话                         |
+| DELETE | `/api/v1/chat/sessions`                       | 是           | 删除全部会话                     |
+| POST   | `/api/v1/chat/attachments`                    | 可选（游客） | 上传附件（图片/文档）            |
+| GET    | `/api/v1/chat/attachments/{attachment_id}`    | 是           | 下载本人上传的原件               |
 | GET    | `/api/v1/chat/web-images/{image_id}`          | 否           | 读取网页图片缓存（内容哈希地址） |
-| POST   | `/api/v1/chat/messages`                       | 可选（游客） | 发送消息（SSE 流）     |
-| GET    | `/api/v1/chat/sessions/{session_id}/messages` | 是           | 获取历史消息           |
+| POST   | `/api/v1/chat/messages`                       | 可选（游客） | 发送消息（SSE 流）               |
+| GET    | `/api/v1/chat/sessions/{session_id}/messages` | 是           | 获取历史消息                     |
 
 `session_id` 必须匹配 `^[A-Za-z0-9_-]{8,64}$`；游客还必须带 `guest-` 前缀。
 
@@ -290,14 +316,14 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 ### Books（6）
 
-| 方法 | 路径                               | 认证         | 说明                                             |
-| ---- | ---------------------------------- | ------------ | ------------------------------------------------ |
-| GET  | `/api/v1/books`                    | 可选（游客） | 书目集合查询（REST 风格；分页/过滤为查询参数）   |
+| 方法 | 路径                               | 认证         | 说明                                                 |
+| ---- | ---------------------------------- | ------------ | ---------------------------------------------------- |
+| GET  | `/api/v1/books`                    | 可选（游客） | 书目集合查询（REST 风格；分页/过滤为查询参数）       |
 | GET  | `/api/v1/books/search`             | 可选（游客） | 检索兼容别名（书名/作者/ISBN/**索书号**/**记录号**） |
-| GET  | `/api/v1/books/categories`         | 可选（游客） | 分类统计（搜索首页快捷入口用）                   |
-| GET  | `/api/v1/books/stats`              | 可选（游客） | 全馆册数与已分类册数（馆藏总数唯一口径）         |
-| GET  | `/api/v1/books/{book_id}`          | 可选（游客） | 图书详情（含 `call_no` 与 `shelf_address`）      |
-| GET  | `/api/v1/books/{book_id}/location` | 可选（游客） | 图书位置（无独立架位记录时回退为索书号排架）     |
+| GET  | `/api/v1/books/categories`         | 可选（游客） | 分类统计（搜索首页快捷入口用）                       |
+| GET  | `/api/v1/books/stats`              | 可选（游客） | 全馆册数与已分类册数（馆藏总数唯一口径）             |
+| GET  | `/api/v1/books/{book_id}`          | 可选（游客） | 图书详情（含 `call_no` 与 `shelf_address`）          |
+| GET  | `/api/v1/books/{book_id}/location` | 可选（游客） | 图书位置（无独立架位记录时回退为索书号排架）         |
 
 ### Catalog（6）
 
@@ -307,11 +333,11 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 | 方法 | 路径                                       | 认证         | 说明                                             |
 | ---- | ------------------------------------------ | ------------ | ------------------------------------------------ |
 | GET  | `/api/v1/catalog`                          | 可选（游客） | OPAC 集合查询（REST 风格；分页/过滤为查询参数）  |
-| GET  | `/api/v1/catalog/config`                   | 否   | 数据源、检索字段、能力开关与提示                 |
+| GET  | `/api/v1/catalog/config`                   | 否           | 数据源、检索字段、能力开关与提示                 |
 | GET  | `/api/v1/catalog/search`                   | 可选（游客） | 实时 OPAC 检索兼容别名                           |
 | GET  | `/api/v1/catalog/books/{marc_no}`          | 可选（游客） | OPAC 书目详情 + 馆藏摘要                         |
 | GET  | `/api/v1/catalog/books/{marc_no}/holdings` | 可选（游客） | 复本馆藏地、架位与状态                           |
-| GET  | `/api/v1/catalog/highlights`               | 否   | OPAC 热门榜与官网书单快照（`limit` 每组上限 20） |
+| GET  | `/api/v1/catalog/highlights`               | 否           | OPAC 热门榜与官网书单快照（`limit` 每组上限 20） |
 
 ### Borrowing（1）
 
@@ -321,16 +347,16 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 ### Regulations（8）
 
-| 方法   | 路径                                          | 认证         | Admin | 说明         |
-| ------ | --------------------------------------------- | ------------ | ----- | ------------ |
+| 方法   | 路径                                          | 认证         | Admin | 说明                      |
+| ------ | --------------------------------------------- | ------------ | ----- | ------------------------- |
 | GET    | `/api/v1/regulations`                         | 可选（游客） | —     | 规章集合查询（REST 风格） |
-| GET    | `/api/v1/regulations/search`                  | 可选（游客） | —     | 搜索规章兼容别名 |
-| GET    | `/api/v1/regulations/{regulation_id}`         | 可选（游客） | —     | 规章详情     |
-| POST   | `/api/v1/regulations`                         | 是           | 是    | 创建规章     |
-| PUT    | `/api/v1/regulations/{regulation_id}`         | 是           | 是    | 更新规章     |
-| DELETE | `/api/v1/regulations/{regulation_id}`         | 是           | 是    | 删除规章     |
-| POST   | `/api/v1/regulations/{regulation_id}/reindex` | 是           | 是    | 重建向量索引 |
-| POST   | `/api/v1/regulations/reindex-all`             | 是           | 是    | 全部重建索引 |
+| GET    | `/api/v1/regulations/search`                  | 可选（游客） | —     | 搜索规章兼容别名          |
+| GET    | `/api/v1/regulations/{regulation_id}`         | 可选（游客） | —     | 规章详情                  |
+| POST   | `/api/v1/regulations`                         | 是           | 是    | 创建规章                  |
+| PUT    | `/api/v1/regulations/{regulation_id}`         | 是           | 是    | 更新规章                  |
+| DELETE | `/api/v1/regulations/{regulation_id}`         | 是           | 是    | 删除规章                  |
+| POST   | `/api/v1/regulations/{regulation_id}/reindex` | 是           | 是    | 重建向量索引              |
+| POST   | `/api/v1/regulations/reindex-all`             | 是           | 是    | 全部重建索引              |
 
 > 规章分类只有借阅规则 / 行为规范 / 服务指南。存量 `hours` / `membership` 在启动迁移中
 > 归入 `service`；前端筛选与表单不再提供「开放时间」「会员制度」。
@@ -402,34 +428,34 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 ### Special Collections（26）
 
-| 方法   | 路径                                                  | 认证 | Admin | 说明                                            |
-| ------ | ----------------------------------------------------- | ---- | ----- | ----------------------------------------------- |
-| GET    | `/api/v1/special-collections/types`                   | 否   | —     | 特藏类别字典                                    |
-| GET    | `/api/v1/special-collections/search`                  | 可选 | —     | 结构化检索（题名/责任者/年代）                  |
-| GET    | `/api/v1/special-collections/semantic`                | 可选 | —     | 语义检索（特藏集合内）                          |
-| GET    | `/api/v1/special-collections/graph`                   | 可选 | —     | 图谱邻接数据（`subject` / `keyword` 聚焦）      |
-| GET    | `/api/v1/special-collections/graph/entities`          | 可选 | —     | 实体候选（聚焦输入框提示）                      |
-| GET    | `/api/v1/special-collections/graph/aliases`           | 是   | 是    | 实体别名列表                                    |
-| POST   | `/api/v1/special-collections/graph/aliases`           | 是   | 是    | 登记实体别名                                    |
-| DELETE | `/api/v1/special-collections/graph/aliases/{alias_id}` | 是  | 是    | 删除实体别名                                    |
-| GET    | `/api/v1/special-collections/graph/stats`             | 可选 | —     | 图谱统计（含关键词分布与归档数）                |
-| GET    | `/api/v1/special-collections/exhibitions`             | 可选 | —     | 展线列表（公开端只返回已发布）                  |
-| GET    | `/api/v1/special-collections/exhibitions/{exhibition_id}` | 可选 | —  | 展线详情（按章节与动线返回）                    |
-| POST   | `/api/v1/special-collections/exhibitions`             | 是   | 是    | 生成策展草稿（策展主题 + 说明）                 |
-| PUT    | `/api/v1/special-collections/exhibitions/{exhibition_id}` | 是 | 是  | 更新策展元数据与展项                            |
-| PATCH  | `/api/v1/special-collections/exhibitions/{exhibition_id}/status` | 是 | 是 | 发布 / 转草稿 / 归档            |
-| DELETE | `/api/v1/special-collections/exhibitions/{exhibition_id}` | 是 | 是  | 删除展线（级联展项）                            |
-| POST   | `/api/v1/special-collections`                         | 是   | 是    | 录入特藏                                        |
-| POST   | `/api/v1/special-collections/import`                  | 是   | 是    | 从公众号/正文导入特藏（能力已有，暂无管理页面） |
-| PUT    | `/api/v1/special-collections/{item_id}`                | 是   | 是    | 更新特藏                                        |
-| PATCH  | `/api/v1/special-collections/{item_id}/status`         | 是   | 是    | 归档 / 恢复特藏（保留正文、关系与向量）         |
-| DELETE | `/api/v1/special-collections/{item_id}`                | 是   | 是    | 删除特藏（向量先删）                            |
-| GET    | `/api/v1/special-collections/{item_id}`                | 可选 | —     | 特藏详情                                        |
-| GET    | `/api/v1/special-collections/{item_id}/triples`        | 可选 | —     | 该特藏的三元组                                  |
-| GET    | `/api/v1/special-collections/{item_id}/profile`        | 可选 | —     | 学人档案（红树学者：论文与合作关系）            |
-| POST   | `/api/v1/special-collections/{item_id}/extract`        | 是   | 是    | 后台重抽该特藏关系（202 + task_id）             |
-| POST   | `/api/v1/special-collections/reindex`                 | 是   | 是    | 后台批量建立特藏向量索引（202 + task_id）       |
-| POST   | `/api/v1/special-collections/graph/rebuild`           | 是   | 是    | 后台批量重建图谱（202 + task_id）               |
+| 方法   | 路径                                                             | 认证 | Admin | 说明                                            |
+| ------ | ---------------------------------------------------------------- | ---- | ----- | ----------------------------------------------- |
+| GET    | `/api/v1/special-collections/types`                              | 否   | —     | 特藏类别字典                                    |
+| GET    | `/api/v1/special-collections/search`                             | 可选 | —     | 结构化检索（题名/责任者/年代）                  |
+| GET    | `/api/v1/special-collections/semantic`                           | 可选 | —     | 语义检索（特藏集合内）                          |
+| GET    | `/api/v1/special-collections/graph`                              | 可选 | —     | 图谱邻接数据（`subject` / `keyword` 聚焦）      |
+| GET    | `/api/v1/special-collections/graph/entities`                     | 可选 | —     | 实体候选（聚焦输入框提示）                      |
+| GET    | `/api/v1/special-collections/graph/aliases`                      | 是   | 是    | 实体别名列表                                    |
+| POST   | `/api/v1/special-collections/graph/aliases`                      | 是   | 是    | 登记实体别名                                    |
+| DELETE | `/api/v1/special-collections/graph/aliases/{alias_id}`           | 是   | 是    | 删除实体别名                                    |
+| GET    | `/api/v1/special-collections/graph/stats`                        | 可选 | —     | 图谱统计（含关键词分布与归档数）                |
+| GET    | `/api/v1/special-collections/exhibitions`                        | 可选 | —     | 展线列表（公开端只返回已发布）                  |
+| GET    | `/api/v1/special-collections/exhibitions/{exhibition_id}`        | 可选 | —     | 展线详情（按章节与动线返回）                    |
+| POST   | `/api/v1/special-collections/exhibitions`                        | 是   | 是    | 生成策展草稿（策展主题 + 说明）                 |
+| PUT    | `/api/v1/special-collections/exhibitions/{exhibition_id}`        | 是   | 是    | 更新策展元数据与展项                            |
+| PATCH  | `/api/v1/special-collections/exhibitions/{exhibition_id}/status` | 是   | 是    | 发布 / 转草稿 / 归档                            |
+| DELETE | `/api/v1/special-collections/exhibitions/{exhibition_id}`        | 是   | 是    | 删除展线（级联展项）                            |
+| POST   | `/api/v1/special-collections`                                    | 是   | 是    | 录入特藏                                        |
+| POST   | `/api/v1/special-collections/import`                             | 是   | 是    | 从公众号/正文导入特藏（能力已有，暂无管理页面） |
+| PUT    | `/api/v1/special-collections/{item_id}`                          | 是   | 是    | 更新特藏                                        |
+| PATCH  | `/api/v1/special-collections/{item_id}/status`                   | 是   | 是    | 归档 / 恢复特藏（保留正文、关系与向量）         |
+| DELETE | `/api/v1/special-collections/{item_id}`                          | 是   | 是    | 删除特藏（向量先删）                            |
+| GET    | `/api/v1/special-collections/{item_id}`                          | 可选 | —     | 特藏详情                                        |
+| GET    | `/api/v1/special-collections/{item_id}/triples`                  | 可选 | —     | 该特藏的三元组                                  |
+| GET    | `/api/v1/special-collections/{item_id}/profile`                  | 可选 | —     | 学人档案（红树学者：论文与合作关系）            |
+| POST   | `/api/v1/special-collections/{item_id}/extract`                  | 是   | 是    | 后台重抽该特藏关系（202 + task_id）             |
+| POST   | `/api/v1/special-collections/reindex`                            | 是   | 是    | 后台批量建立特藏向量索引（202 + task_id）       |
+| POST   | `/api/v1/special-collections/graph/rebuild`                      | 是   | 是    | 后台批量重建图谱（202 + task_id）               |
 
 ### Insights（5）
 
@@ -462,11 +488,11 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 ### Layout（3）
 
-| 方法 | 路径                     | 认证 | Admin | 说明                                        |
-| ---- | ------------------------ | ---- | ----- | ------------------------------------------- |
-| GET  | `/api/v1/layout/floors`  | 否   | —     | 四层直角化书架色块 + 分区图元 + 版本说明     |
-| GET  | `/api/v1/layout/locate`  | 否   | —     | 索书号/馆藏地 → 楼层 / 分区 / 目录架号     |
-| GET  | `/api/v1/layout/stats`   | 否   | —     | 各学科区在馆册数（首次计算后缓存）          |
+| 方法 | 路径                    | 认证 | Admin | 说明                                     |
+| ---- | ----------------------- | ---- | ----- | ---------------------------------------- |
+| GET  | `/api/v1/layout/floors` | 否   | —     | 四层直角化书架色块 + 分区图元 + 版本说明 |
+| GET  | `/api/v1/layout/locate` | 否   | —     | 索书号/馆藏地 → 楼层 / 分区 / 目录架号   |
+| GET  | `/api/v1/layout/stats`  | 否   | —     | 各学科区在馆册数（首次计算后缓存）       |
 
 > 布局数据来自 `resources/library_layout.json`（v5.1 直角化手动描点模型）。  
 > 所有轮廓、图元与中庭吸附到 1px 正交网格；中庭统一为 72×106 的居中矩形，  
@@ -479,30 +505,30 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 ### Activities（10）
 
-| 方法   | 路径                                      | 认证 | Admin | 说明                                  |
-| ------ | ----------------------------------------- | ---- | ----- | ------------------------------------- |
-| GET    | `/api/v1/activities`                      | 是   | —     | 活动目录（默认只返回 `published`）    |
-| GET    | `/api/v1/activities/{activity_id}`        | 是   | —     | 活动详情（未发布对非管理员返回 404）  |
-| GET    | `/api/v1/activities/wechat-status`        | 是   | 是    | 公众号 Provider 配置状态              |
-| POST   | `/api/v1/activities`                      | 是   | 是    | 新建活动                              |
-| PUT    | `/api/v1/activities/{activity_id}`        | 是   | 是    | 更新活动                              |
-| DELETE | `/api/v1/activities/{activity_id}`        | 是   | 是    | 删除活动                              |
+| 方法   | 路径                                      | 认证 | Admin | 说明                                      |
+| ------ | ----------------------------------------- | ---- | ----- | ----------------------------------------- |
+| GET    | `/api/v1/activities`                      | 是   | —     | 活动目录（默认只返回 `published`）        |
+| GET    | `/api/v1/activities/{activity_id}`        | 是   | —     | 活动详情（未发布对非管理员返回 404）      |
+| GET    | `/api/v1/activities/wechat-status`        | 是   | 是    | 公众号 Provider 配置状态                  |
+| POST   | `/api/v1/activities`                      | 是   | 是    | 新建活动                                  |
+| PUT    | `/api/v1/activities/{activity_id}`        | 是   | 是    | 更新活动                                  |
+| DELETE | `/api/v1/activities/{activity_id}`        | 是   | 是    | 删除活动                                  |
 | POST   | `/api/v1/activities/import-urls`          | 是   | 是    | 后台批量导入（默认入草稿，202 + task_id） |
-| POST   | `/api/v1/activities/sync-wechat`          | 是   | 是    | 公众号 API 同步（未配置凭据返回 503） |
-| POST   | `/api/v1/activities/refine-batch`         | 是   | 是    | 后台批量 AI 整理（202 + task_id）     |
-| POST   | `/api/v1/activities/{activity_id}/refine` | 是   | 是    | 单条 AI 整理                          |
+| POST   | `/api/v1/activities/sync-wechat`          | 是   | 是    | 公众号 API 同步（未配置凭据返回 503）     |
+| POST   | `/api/v1/activities/refine-batch`         | 是   | 是    | 后台批量 AI 整理（202 + task_id）         |
+| POST   | `/api/v1/activities/{activity_id}/refine` | 是   | 是    | 单条 AI 整理                              |
 
 > 抓取内容默认入草稿，**绝不泄露给学生**：列表默认只返回已发布，单条读取对非管理员返回 404（不是 403，避免泄露资源存在），`include_unpublished` 与 `status` 对非管理员都不生效（统一强制为已发布）。活动状态为 published / draft / cancelled，列表不提供 `status` 查询参数；最新消息的审核状态筛选见上一节。
 
 ### Latest News（5）
 
-| 方法 | 路径                               | 认证         | Admin | 说明                                 |
-| ---- | ---------------------------------- | ------------ | ----- | ------------------------------------ |
-| GET  | `/api/v1/latest-news`              | 可选（游客） | —     | 最新消息列表（默认只返回已发布）     |
-| GET  | `/api/v1/latest-news/{news_id}`    | 可选（游客） | —     | 消息详情（未发布对非管理员返回 404） |
-| GET  | `/api/v1/latest-news/admin/status` | 是           | 是    | 同步运行状态与统计                   |
+| 方法 | 路径                               | 认证         | Admin | 说明                                                          |
+| ---- | ---------------------------------- | ------------ | ----- | ------------------------------------------------------------- |
+| GET  | `/api/v1/latest-news`              | 可选（游客） | —     | 最新消息列表（默认只返回已发布）                              |
+| GET  | `/api/v1/latest-news/{news_id}`    | 可选（游客） | —     | 消息详情（未发布对非管理员返回 404）                          |
+| GET  | `/api/v1/latest-news/admin/status` | 是           | 是    | 同步运行状态与统计                                            |
 | POST | `/api/v1/latest-news/sync`         | 是           | 是    | 管理员手动触发同步（202 + task_id，轮询 `/admin/tasks/{id}`） |
-| PUT  | `/api/v1/latest-news/{news_id}`    | 是           | 是    | 编辑 / 发布 / 撤下                   |
+| PUT  | `/api/v1/latest-news/{news_id}`    | 是           | 是    | 编辑 / 发布 / 撤下                                            |
 
 > 来源是官网三个栏目（新闻 / 通知公告 / 讲座预告），存入 `latest_news`，`hourly_sync_loop` 按落库配置的间隔自动同步。新消息先为 `pending`，AI 只判断是否适合公开、不改写事实；仅已发布记录进入公开 API 与 `search_latest_news`。
 
@@ -531,28 +557,28 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 ### Admin（20）
 
-| 方法   | 路径                                           | 说明                                   |
-| ------ | ---------------------------------------------- | -------------------------------------- |
-| GET    | `/api/v1/admin/stats`                          | 系统统计                               |
-| GET    | `/api/v1/admin/indexes/status`                 | 三类索引状态、孤儿向量与最近任务       |
-| POST   | `/api/v1/admin/indexes/{collection}/rebuild`   | 逐条安全重建指定集合（后台任务）       |
-| POST   | `/api/v1/admin/indexes/rebuild-all`            | 先清空目标集合再重建（后台任务）       |
-| GET    | `/api/v1/admin/indexes/jobs/{job_id}`          | 轮询索引任务进度                       |
-| POST   | `/api/v1/admin/indexes/clean-orphans`          | 清理数据库已不存在条目的向量           |
-| GET    | `/api/v1/admin/locations`                      | 馆藏位置选项（图书编辑表单）           |
-| GET    | `/api/v1/admin/books`                          | 图书列表（`q` 支持书名/作者/编号检索） |
-| POST   | `/api/v1/admin/books`                          | 新增图书                               |
-| PUT    | `/api/v1/admin/books/{book_id}`                | 更新图书                               |
-| DELETE | `/api/v1/admin/books/{book_id}`                | 删除图书（有借阅记录时 409）           |
-| GET    | `/api/v1/admin/users`                          | 用户列表                               |
-| POST   | `/api/v1/admin/users`                          | 新增用户                               |
-| PUT    | `/api/v1/admin/users/{user_id}`                | 更新用户                               |
-| POST   | `/api/v1/admin/users/{user_id}/reset-password` | 重置用户密码                           |
-| GET    | `/api/v1/admin/borrowing`                      | 借阅记录列表                           |
-| POST   | `/api/v1/admin/borrowing/{record_id}/return`   | 归还登记（同时释放 `Book.status`）     |
-| POST   | `/api/v1/admin/catalog/highlights/refresh`     | 立即刷新热门榜与官网书单快照           |
+| 方法   | 路径                                           | 说明                                    |
+| ------ | ---------------------------------------------- | --------------------------------------- |
+| GET    | `/api/v1/admin/stats`                          | 系统统计                                |
+| GET    | `/api/v1/admin/indexes/status`                 | 三类索引状态、孤儿向量与最近任务        |
+| POST   | `/api/v1/admin/indexes/{collection}/rebuild`   | 逐条安全重建指定集合（后台任务）        |
+| POST   | `/api/v1/admin/indexes/rebuild-all`            | 先清空目标集合再重建（后台任务）        |
+| GET    | `/api/v1/admin/indexes/jobs/{job_id}`          | 轮询索引任务进度                        |
+| POST   | `/api/v1/admin/indexes/clean-orphans`          | 清理数据库已不存在条目的向量            |
+| GET    | `/api/v1/admin/locations`                      | 馆藏位置选项（图书编辑表单）            |
+| GET    | `/api/v1/admin/books`                          | 图书列表（`q` 支持书名/作者/编号检索）  |
+| POST   | `/api/v1/admin/books`                          | 新增图书                                |
+| PUT    | `/api/v1/admin/books/{book_id}`                | 更新图书                                |
+| DELETE | `/api/v1/admin/books/{book_id}`                | 删除图书（有借阅记录时 409）            |
+| GET    | `/api/v1/admin/users`                          | 用户列表                                |
+| POST   | `/api/v1/admin/users`                          | 新增用户                                |
+| PUT    | `/api/v1/admin/users/{user_id}`                | 更新用户                                |
+| POST   | `/api/v1/admin/users/{user_id}/reset-password` | 重置用户密码                            |
+| GET    | `/api/v1/admin/borrowing`                      | 借阅记录列表                            |
+| POST   | `/api/v1/admin/borrowing/{record_id}/return`   | 归还登记（同时释放 `Book.status`）      |
+| POST   | `/api/v1/admin/catalog/highlights/refresh`     | 立即刷新热门榜与官网书单快照            |
 | GET    | `/api/v1/admin/tasks`                          | 最近长任务列表（`active=1` 只看运行中） |
-| GET    | `/api/v1/admin/tasks/{task_id}`                | 轮询长任务状态、结果与失败原因         |
+| GET    | `/api/v1/admin/tasks/{task_id}`                | 轮询长任务状态、结果与失败原因          |
 
 Admin 路由的全部端点都需要 `require_admin`（`user.role == "admin"`）。
 
@@ -688,23 +714,33 @@ model run 维护独立状态：正文分片先经过约 150ms 门控，确认没
 
 按 `LLM_PROVIDER` 选择：
 
-| 取值               | 实现                              | 说明                                    |
-| ------------------ | --------------------------------- | --------------------------------------- |
-| `deepseek`（默认） | `langchain_openai.ChatOpenAI`（Responses API） | 需要 `DEEPSEEK_API_KEY`，缺失时报错退出 |
-| `ollama`           | `langchain_ollama.ChatOllama`     | 本地离线开发，使用 `OLLAMA_CHAT_MODEL`  |
+| 取值               | 实现                                                     | 说明                                    |
+| ------------------ | -------------------------------------------------------- | --------------------------------------- |
+| `deepseek`（默认） | `DeepSeekChatOpenAI`（继承 `ChatOpenAI`，Responses API） | 需要 `DEEPSEEK_API_KEY`，缺失时报错退出 |
+| `ollama`           | `langchain_ollama.ChatOllama`                            | 本地离线开发，使用 `OLLAMA_CHAT_MODEL`  |
 
 DeepSeek 走 `use_responses_api=True`；图片、思考与工具调用都在 Responses 请求里编码。
-`deepseek_responses.py` 只补一条上游未映射的事件：`response.reasoning_text.delta` → 思考内容块。
+`app/services/deepseek/reasoning.py` 只补一条上游未映射的事件：`response.reasoning_text.delta`
+→ `reasoning` 块的 `reasoning_text` 子块（`summary` 恒空）。
 `LLMService` 是进程级单例，首次使用时构建。
 
 `DEEPSEEK_THINKING` 默认 `enabled`，只决定前端是否显示开关；每轮默认仍传
 `reasoning_effort="none"`，用户手动开启时才使用 `DEEPSEEK_REASONING_EFFORT`
-（`low` / `high` / `max`，默认 `high`）。思考时 `temperature` 失效，延迟与成本上升。
+（`low` / `high` / `max`，默认 `high`）。思考时**不传** `temperature`，延迟与成本上升。
 `agent_service._extract_reasoning()` 负责取思考内容，`_extract_text()` 只取回答，两条通道不能合并。
+
+联网有两条实现，由 `DEEPSEEK_WEB_SEARCH_MODE` 切换：`api`（默认，`search/deepseek_search.py`
+直连 `/v1/tools/search`、`/v1/tools/fetch`）与 `server`（`deepseek_web_search` /
+`deepseek_read_url` 由服务端执行，引用以 `url_citation` 返回）。`server` 模式要求
+`LLM_PROVIDER=deepseek` 且 `ONLINE_DATA_MODE=on`，并自动摘掉本地 `search_web` / `fetch_web_page`。
+带客户端 function 工具时，服务端只允许在思考模式下使用这两个工具或 `safety_check=high`，
+因此 `AgentService.effective_thinking()` 会强制思考；用户未开深度思考时不展示思考过程。
+`DEEPSEEK_SAFETY_CHECK`（`off` / `low` / `high`）控制内容安全审核；开启后拒答会由
+`REFUSAL_ANSWER` 替换已下发的正文。
 
 ### 会话检查点（`checkpoint_service.py`）
 
-`AsyncSqliteSaver` 持久化到 `backend/data/checkpoints.db`，仅此一种实现。
+`AsyncSqliteSaver` 持久化到 `backend/data/checkpoints/checkpoints.db`，仅此一种实现。
 每轮对话结束（**包括失败与游客路径**）由 `AgentService.clear_session_state()` 清理 ——
 早期版本只在成功路径清理，失败后下一轮会把同一段历史重复追加。
 
@@ -837,39 +873,39 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ## 工具列表（31 个）
 
-| #   | 名称                              | 说明                                                             | 类型             |
+| #   | 名称                            | 说明                                                           | 类型           |
 | --- | ------------------------------- | -------------------------------------------------------------- | -------------- |
-| 1   | `get_current_datetime`          | 当前日期时间（北京时间）                                                   | sync           |
-| 2   | `search_books`                  | 图书检索（书名/作者/ISBN/**索书号**/**记录号**）                               | async          |
-| 3   | `get_book_detail`               | 图书详情（含同类推荐）                                                    | async          |
-| 4   | `get_book_location`             | 图书物理位置（编号优先，书名回退并说明）                                           | async          |
-| 5   | `recommend_books`               | 馆藏推荐（类别/关键词）                                                   | async          |
-| 6   | `search_knowledge_base`         | RAG 检索；`query` + `scope`（`all`/`regulations`/`knowledge`）      | sync（线程池）      |
-| 7   | `search_web`                    | 联网搜索（可插拔 Provider）                                             | async          |
-| 8   | `fetch_web_page`                | 读取网页 Markdown 正文（DeepSeek Fetch）                               | async          |
-| 9   | `remember_user_preference`      | 记录偏好到长期记忆（工具内落库）                                               | async          |
-| 10  | `log_recommendation_feedback`   | 记录推荐反馈（工具内落库）                                                  | async          |
-| 11  | `generate_reading_promotion`    | 生成书评 / 荐书文案 / 读书会策划（**基于真实馆藏接地**）                              | async          |
-| 12  | `search_special_collections`    | 特藏检索（只搜特藏，与通用知识库分开）                                            | async          |
-| 13  | `get_collection_insights`       | 馆藏分析（采购建议 / 盘点结论）                                              | async          |
-| 14  | `get_space_utilization`         | 空间使用（高峰/区域/时段/研讨室）                                             | async          |
-| 15  | `list_activities`               | 查询已发布的图书馆活动                                                    | async          |
-| 16  | `search_latest_news`            | 检索已审核发布的官网资讯、通知与讲座                                             | async          |
-| 17  | `get_book_highlights`           | 热门榜、馆员推荐与新书快报（读取同步快照）                                          | async          |
-| 18  | `list_reading_activities`       | 按专题检索官网阅读活动档案                                                  | async          |
-| 19  | `get_my_borrowing`              | 当前读者的借阅记录、应还日期与状态                                              | async          |
-| 20  | `get_my_reading_profile`        | 当前读者的确定性阅读画像                                                   | async          |
-| 21  | `find_reading_peers`            | 兴趣相近的学习伙伴撮合                                                    | async          |
-| 22  | `list_reading_communities`      | 阅读兴趣社群与可见成员                                                    | async          |
-| 23  | `get_activity_detail`           | 已发布活动的详情与报名信息                                                  | async          |
-| 24  | `get_latest_news_detail`        | 已发布官网消息全文                                                      | async          |
-| 25  | `get_special_collection_detail` | 未归档特藏的著录与正文                                                    | async          |
-| 26  | `get_scholar_profile`           | 红树学人的论文、机构与同机构学者                                               | async          |
-| 27  | `list_special_exhibitions`      | 已发布的特藏数字展览                                                     | async          |
-| 28  | `get_special_exhibition_detail` | 已发布特藏展览的叙事、章节与展项                                               | async          |
-| 29  | `ask_user`                      | 需求歧义时展示选择表单并生成提交消息                                           | async          |
-| 30  | `search_web_images`             | 百度千帆图片搜索与来源卡片（需启用联网）                                      | async          |
-| 31  | `get_library_workflow`          | 展示可操作的找书流程卡                                                       | async          |
+| 1   | `get_current_datetime`          | 当前日期时间（北京时间）                                       | sync           |
+| 2   | `search_books`                  | 图书检索（书名/作者/ISBN/**索书号**/**记录号**）               | async          |
+| 3   | `get_book_detail`               | 图书详情（含同类推荐）                                         | async          |
+| 4   | `get_book_location`             | 图书物理位置（编号优先，书名回退并说明）                       | async          |
+| 5   | `recommend_books`               | 馆藏推荐（类别/关键词）                                        | async          |
+| 6   | `search_knowledge_base`         | RAG 检索；`query` + `scope`（`all`/`regulations`/`knowledge`） | sync（线程池） |
+| 7   | `search_web`                    | 联网搜索（可插拔 Provider）                                    | async          |
+| 8   | `fetch_web_page`                | 读取网页 Markdown 正文（DeepSeek Fetch）                       | async          |
+| 9   | `remember_user_preference`      | 记录偏好到长期记忆（工具内落库）                               | async          |
+| 10  | `log_recommendation_feedback`   | 记录推荐反馈（工具内落库）                                     | async          |
+| 11  | `generate_reading_promotion`    | 生成书评 / 荐书文案 / 读书会策划（**基于真实馆藏接地**）       | async          |
+| 12  | `search_special_collections`    | 特藏检索（只搜特藏，与通用知识库分开）                         | async          |
+| 13  | `get_collection_insights`       | 馆藏分析（采购建议 / 盘点结论）                                | async          |
+| 14  | `get_space_utilization`         | 空间使用（高峰/区域/时段/研讨室）                              | async          |
+| 15  | `list_activities`               | 查询已发布的图书馆活动                                         | async          |
+| 16  | `search_latest_news`            | 检索已审核发布的官网资讯、通知与讲座                           | async          |
+| 17  | `get_book_highlights`           | 热门榜、馆员推荐与新书快报（读取同步快照）                     | async          |
+| 18  | `list_reading_activities`       | 按专题检索官网阅读活动档案                                     | async          |
+| 19  | `get_my_borrowing`              | 当前读者的借阅记录、应还日期与状态                             | async          |
+| 20  | `get_my_reading_profile`        | 当前读者的确定性阅读画像                                       | async          |
+| 21  | `find_reading_peers`            | 兴趣相近的学习伙伴撮合                                         | async          |
+| 22  | `list_reading_communities`      | 阅读兴趣社群与可见成员                                         | async          |
+| 23  | `get_activity_detail`           | 已发布活动的详情与报名信息                                     | async          |
+| 24  | `get_latest_news_detail`        | 已发布官网消息全文                                             | async          |
+| 25  | `get_special_collection_detail` | 未归档特藏的著录与正文                                         | async          |
+| 26  | `get_scholar_profile`           | 红树学人的论文、机构与同机构学者                               | async          |
+| 27  | `list_special_exhibitions`      | 已发布的特藏数字展览                                           | async          |
+| 28  | `get_special_exhibition_detail` | 已发布特藏展览的叙事、章节与展项                               | async          |
+| 29  | `ask_user`                      | 需求歧义时展示选择表单并生成提交消息                           | async          |
+| 30  | `search_web_images`             | 百度千帆图片搜索与来源卡片（需启用联网）                       | async          |
+| 31  | `get_library_workflow`          | 展示可操作的找书流程卡                                         | async          |
 
 - `BOOK_DATA_SOURCE=online` 时，前四个图书工具改为实时查询 OPAC；工具名不变，
   模型看到的描述由 `book_descriptions.py` 动态替换。在线模式不返回本地借阅状态，
@@ -883,7 +919,8 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 #### 提示词与工具描述规范
 
-- 成块的角色/任务提示词放 `app/prompts/` 下的 .md（chat / document / special / personas），
+- 成块的角色/任务提示词放 `app/prompts/` 下的 .md（chat / document / special / analysis /
+  news / promotion / personas），目录约定见 `app/prompts/README.md`；
   Python 模块经 `prompts/loader.py` 读取注入，占位符用 `{{NAME}}` 字面替换；细碎的短模板
   （解读、消息审核、标题、推广）内联在各自 .py 的三引号常量里，含 JSON 示例的正文
   不用 f-string 承载（大括号会出问题）。
@@ -961,62 +998,65 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 `.env` 与 `.env.example` 的键、顺序和注释保持一致；`.env.example` 中所有密钥留空，
 真实密钥只写入已被 gitignore 的 `backend/.env`。
 
-| 环境变量                                 | 默认值                                                      | 说明                                                                                       |
-| ---------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `HOST` / `PORT`                          | `127.0.0.1` / `8000`                                        | 监听地址                                                                                   |
-| `ONLINE_DATA_MODE`                       | `off`                                                       | 在线数据总开关：`off` 仅本地/演示数据，`on` 启用 OPAC、官网同步与联网搜索                  |
-| `RELOAD`                                 | 未设置时 `false`                                            | 热重载（`1/true/yes`）                                                                     |
-| `TRUSTED_PROXY_IPS`                      | 空                                                          | 可信反向代理 IP/CIDR；仅其 `X-Forwarded-For` 用于游客限流                                  |
-| `SECRET_KEY`                             | 留空 → 自动生成                                             | JWT 密钥，持久化到 `data/.secret_key`                                                      |
-| `DATABASE_URL`                           | 留空 → `sqlite+aiosqlite:///` + `<backend>/data/library.db` | **仅 SQLite**，其他取值导入即报错                                                          |
-| `LLM_PROVIDER`                           | `deepseek`                                                  | `deepseek` / `ollama`                                                                      |
-| `DEEPSEEK_API_KEY`                       | 空                                                          | 服务端读取，绝不由浏览器传入                                                               |
-| `DEEPSEEK_BASE_URL`                      | `https://api.deepseek.com`                                  | DeepSeek API 地址                                                                          |
-| `DEEPSEEK_MODEL`                         | `deepseek-flash`                                            | 当前模型名（`deepseek-v4-flash` 已退役）                                                   |
-| `DEEPSEEK_THINKING`                      | `enabled`                                                   | 是否开放「深度思考」开关；每轮默认仍不思考                                                 |
-| `DEEPSEEK_REASONING_EFFORT`              | `high`                                                      | 手动开启思考时的强度：`low` / `high` / `max`                                               |
-| `DEEPSEEK_MAX_INPUT_CHARS`               | `100000`                                                    | 单次 DeepSeek 请求字符上限                                                                 |
-| `OLLAMA_BASE_URL`                        | `http://127.0.0.1:11434`                                    | Ollama 地址（刻意用 127.0.0.1，避开 Windows 上 localhost 先解析 `::1`）                    |
-| `OLLAMA_CHAT_MODEL`                      | `qwen3.5:4b`                                                | `LLM_PROVIDER=ollama` 时的对话模型                                                         |
-| `EMBEDDING_MODEL`                        | `bge-m3`                                                    | 嵌入模型（始终本地）                                                                       |
-| `EMBEDDING_TIMEOUT_SECONDS`              | `120`                                                       | 单次嵌入调用超时；没有上界时 Ollama 挂住会占死线程执行器，检索整体排队                     |
-| `LLM_TEMPERATURE`                        | `0.7`                                                       | 思考模式开启时被忽略                                                                       |
-| `OLLAMA_MAX_INPUT_CHARS`                 | `6000`                                                      | 本地模型单次请求字符上限                                                                   |
-| `LLM_RETRY_COUNT`                        | `2`                                                         | LLM 重试次数                                                                               |
-| `RERANKER_MODEL`                         | `BAAI/bge-reranker-v2-m3`                                   | 重排模型                                                                                   |
-| `RERANKER_DEVICE`                        | `auto`                                                      | `auto` / `cpu` / `cuda`；CUDA 不可用或加载失败时回退 CPU                                   |
-| `RAG_TOP_K`                              | `10`                                                        | 向量召回条数                                                                               |
-| `RAG_RERANK_TOP_K`                       | `5`                                                         | 重排后保留条数                                                                             |
-| `RAG_RERANK_ENABLED`                     | `1`                                                         | `0` 表示完全关闭重排                                                                       |
-| `RAG_RERANK_MAX_CANDIDATES`              | `8`                                                         | 重排候选上限（CPU 约 180ms/候选）                                                          |
-| `HF_HOME`                                | `backend/data/hf_cache`                                     | 模型缓存目录；**必须由 config.py 设置**，见下文                                            |
-| `HF_ENDPOINT`                            | `https://hf-mirror.com`                                     | 默认走国内镜像；**留空同样是镜像**，只有 `off`（兼容 none/false/0）才回官方 huggingface.co |
-| `REFINE_PROVIDER`                        | `deepseek`                                                  | 文档精炼 Provider：`deepseek` / `ollama`                                                   |
-| `BOOK_DATA_SOURCE`                       | `db`                                                        | `db` / `online`（OPAC）；`ONLINE_DATA_MODE=on` 时默认 `online`                             |
-| `OPAC_BASE_URL`                          | `http://catalog.xujc.com`                                   | OPAC 地址                                                                                  |
-| `OPAC_TIMEOUT_SECONDS`                   | `15.0`                                                      | OPAC 超时（秒）                                                                            |
-| `LATEST_NEWS_SYNC_ENABLED`               | `1`                                                         | 官网最新消息定时同步（仅 on 模式）                                                         |
-| `LATEST_NEWS_SYNC_INTERVAL_HOURS`        | `1.0`                                                       | 最新消息同步间隔（小时）                                                                   |
-| `CATALOG_HIGHLIGHTS_SYNC_ENABLED`        | `1`                                                         | 后台同步热门榜与官网书单（仅 on 模式）                                                     |
-| `CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS` | `6.0`                                                       | 刷新间隔（小时）                                                                           |
-| `OFFICIAL_CONTENT_SYNC_ENABLED`          | `1`                                                         | 后台同步官网服务指南、读者规章与阅读活动档案（仅 on 模式）                                 |
-| `OFFICIAL_CONTENT_SYNC_INTERVAL_HOURS`   | `24.0`                                                      | 官网内容同步间隔（小时，最小 1）                                                           |
-| `OFFICIAL_CONTENT_MONTHS`                | `24`                                                        | 阅读活动档案回溯月数（1–120）                                                              |
-| `WECHAT_SYNC_PROVIDER`                   | `none`                                                      | `api` / `none`；off 模式强制 `none`                                                        |
-| `SEARCH_PROVIDER`                        | `bocha`                                                     | `bocha` / `baidu` / `searxng` / `deepseek` / `none`；off 模式强制 `none`                   |
-| `SEARCH_TIMEOUT_SECONDS`                 | `10.0`                                                      | 联网搜索超时（秒）                                                                         |
-| `BOCHA_API_KEY`                          | 空                                                          | 博查搜索 Key                                                                               |
-| `BAIDU_API_KEY`                          | 空                                                          | 百度千帆 Key                                                                               |
-| `SEARXNG_BASE_URL`                       | `http://localhost:8080`                                     | 仅 `searxng` Provider 使用                                                                 |
-| `DEEPSEEK_SEARCH_API_KEY`                | 空 → 复用 `DEEPSEEK_API_KEY`                                | Search / Fetch 独立 Key（可选）                                                            |
-| `DEEPSEEK_SEARCH_BASE_URL`               | 空 → 复用 `DEEPSEEK_BASE_URL`                               | 搜索 API 基址（可选）                                                                      |
-| `DEEPSEEK_SEARCH_NEED_CONTENT`           | `0`                                                         | 1 = 搜索直接返回正文                                                                       |
-| `DEEPSEEK_SEARCH_CONTENT_MAX_CHARS`      | `1200`                                                      | 每条结果正文上限                                                                           |
-| `DEEPSEEK_FETCH_ENABLED`                 | `1`                                                         | 0 = 关闭网页抓取工具；off 模式强制关闭                                                     |
-| `DEEPSEEK_FETCH_TIMEOUT_SECONDS`         | `20.0`                                                      | Fetch 超时（秒）                                                                           |
-| `DEEPSEEK_FETCH_MAX_CHARS`               | `6000`                                                      | 抓取正文上限                                                                               |
-| `CORS_ORIGINS`                           | `http://localhost:5173,http://127.0.0.1:5173`               | 逗号分隔                                                                                   |
-| `MAX_UPLOAD_SIZE_MB`                     | `50`                                                        | 上传大小上限                                                                               |
+| 环境变量                                 | 默认值                                                         | 说明                                                                                       |
+| ---------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `HOST` / `PORT`                          | `127.0.0.1` / `8000`                                           | 监听地址                                                                                   |
+| `ONLINE_DATA_MODE`                       | `off`                                                          | 在线数据总开关：`off` 仅本地/演示数据，`on` 启用 OPAC、官网同步与联网搜索                  |
+| `RELOAD`                                 | 未设置时 `false`                                               | 热重载（`1/true/yes`）                                                                     |
+| `TRUSTED_PROXY_IPS`                      | 空                                                             | 可信反向代理 IP/CIDR；仅其 `X-Forwarded-For` 用于游客限流                                  |
+| `SECRET_KEY`                             | 留空 → 自动生成                                                | JWT 密钥，持久化到 `data/runtime/.secret_key`                                              |
+| `DATABASE_URL`                           | 留空 → `sqlite+aiosqlite:///` + `<backend>/data/db/library.db` | **仅 SQLite**，其他取值导入即报错                                                          |
+| `LLM_PROVIDER`                           | `deepseek`                                                     | `deepseek` / `ollama`                                                                      |
+| `DEEPSEEK_API_KEY`                       | 空                                                             | 服务端读取，绝不由浏览器传入                                                               |
+| `DEEPSEEK_BASE_URL`                      | `https://api.deepseek.com`                                     | DeepSeek API 地址                                                                          |
+| `DEEPSEEK_MODEL`                         | `deepseek-flash`                                               | 当前模型名（`deepseek-v4-flash` 已退役）                                                   |
+| `DEEPSEEK_THINKING`                      | `enabled`                                                      | 是否开放「深度思考」开关；每轮默认仍不思考                                                 |
+| `DEEPSEEK_REASONING_EFFORT`              | `high`                                                         | 手动开启思考时的强度：`low` / `high` / `max`；思考时不传 `temperature`                     |
+| `DEEPSEEK_WEB_SEARCH_MODE`               | `api`                                                          | `api` 直连 Search/Fetch；`server` 由服务端执行联网工具（联网轮次强制思考）                 |
+| `DEEPSEEK_SAFETY_CHECK`                  | `off`                                                          | 内容安全审核：`off` / `low` / `high`；`high` 会强制思考                                    |
+| `DEEPSEEK_MAX_OUTPUT_TOKENS`             | `0`                                                            | 单轮输出上限（token）；`0` 表示不显式限制                                                  |
+| `DEEPSEEK_MAX_INPUT_CHARS`               | `100000`                                                       | 单次 DeepSeek 请求字符上限                                                                 |
+| `OLLAMA_BASE_URL`                        | `http://127.0.0.1:11434`                                       | Ollama 地址（刻意用 127.0.0.1，避开 Windows 上 localhost 先解析 `::1`）                    |
+| `OLLAMA_CHAT_MODEL`                      | `qwen3.5:4b`                                                   | `LLM_PROVIDER=ollama` 时的对话模型                                                         |
+| `EMBEDDING_MODEL`                        | `bge-m3`                                                       | 嵌入模型（始终本地）                                                                       |
+| `EMBEDDING_TIMEOUT_SECONDS`              | `120`                                                          | 单次嵌入调用超时；没有上界时 Ollama 挂住会占死线程执行器，检索整体排队                     |
+| `LLM_TEMPERATURE`                        | `0.7`                                                          | 思考模式开启时被忽略                                                                       |
+| `OLLAMA_MAX_INPUT_CHARS`                 | `6000`                                                         | 本地模型单次请求字符上限                                                                   |
+| `LLM_RETRY_COUNT`                        | `2`                                                            | LLM 重试次数                                                                               |
+| `RERANKER_MODEL`                         | `BAAI/bge-reranker-v2-m3`                                      | 重排模型                                                                                   |
+| `RERANKER_DEVICE`                        | `auto`                                                         | `auto` / `cpu` / `cuda`；CUDA 不可用或加载失败时回退 CPU                                   |
+| `RAG_TOP_K`                              | `10`                                                           | 向量召回条数                                                                               |
+| `RAG_RERANK_TOP_K`                       | `5`                                                            | 重排后保留条数                                                                             |
+| `RAG_RERANK_ENABLED`                     | `1`                                                            | `0` 表示完全关闭重排                                                                       |
+| `RAG_RERANK_MAX_CANDIDATES`              | `8`                                                            | 重排候选上限（CPU 约 180ms/候选）                                                          |
+| `HF_HOME`                                | `backend/data/hf_cache`                                        | 模型缓存目录；**必须由 config.py 设置**，见下文                                            |
+| `HF_ENDPOINT`                            | `https://hf-mirror.com`                                        | 默认走国内镜像；**留空同样是镜像**，只有 `off`（兼容 none/false/0）才回官方 huggingface.co |
+| `REFINE_PROVIDER`                        | `deepseek`                                                     | 文档精炼 Provider：`deepseek` / `ollama`                                                   |
+| `BOOK_DATA_SOURCE`                       | `db`                                                           | `db` / `online`（OPAC）；`ONLINE_DATA_MODE=on` 时默认 `online`                             |
+| `OPAC_BASE_URL`                          | `http://catalog.xujc.com`                                      | OPAC 地址                                                                                  |
+| `OPAC_TIMEOUT_SECONDS`                   | `15.0`                                                         | OPAC 超时（秒）                                                                            |
+| `LATEST_NEWS_SYNC_ENABLED`               | `1`                                                            | 官网最新消息定时同步（仅 on 模式）                                                         |
+| `LATEST_NEWS_SYNC_INTERVAL_HOURS`        | `1.0`                                                          | 最新消息同步间隔（小时）                                                                   |
+| `CATALOG_HIGHLIGHTS_SYNC_ENABLED`        | `1`                                                            | 后台同步热门榜与官网书单（仅 on 模式）                                                     |
+| `CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS` | `6.0`                                                          | 刷新间隔（小时）                                                                           |
+| `OFFICIAL_CONTENT_SYNC_ENABLED`          | `1`                                                            | 后台同步官网服务指南、读者规章与阅读活动档案（仅 on 模式）                                 |
+| `OFFICIAL_CONTENT_SYNC_INTERVAL_HOURS`   | `24.0`                                                         | 官网内容同步间隔（小时，最小 1）                                                           |
+| `OFFICIAL_CONTENT_MONTHS`                | `24`                                                           | 阅读活动档案回溯月数（1–120）                                                              |
+| `WECHAT_SYNC_PROVIDER`                   | `none`                                                         | `api` / `none`；off 模式强制 `none`                                                        |
+| `SEARCH_PROVIDER`                        | `bocha`                                                        | `bocha` / `baidu` / `searxng` / `deepseek` / `none`；off 模式强制 `none`                   |
+| `SEARCH_TIMEOUT_SECONDS`                 | `10.0`                                                         | 联网搜索超时（秒）                                                                         |
+| `BOCHA_API_KEY`                          | 空                                                             | 博查搜索 Key                                                                               |
+| `BAIDU_API_KEY`                          | 空                                                             | 百度千帆 Key                                                                               |
+| `SEARXNG_BASE_URL`                       | `http://localhost:8080`                                        | 仅 `searxng` Provider 使用                                                                 |
+| `DEEPSEEK_SEARCH_API_KEY`                | 空 → 复用 `DEEPSEEK_API_KEY`                                   | Search / Fetch 独立 Key（可选）                                                            |
+| `DEEPSEEK_SEARCH_BASE_URL`               | 空 → 复用 `DEEPSEEK_BASE_URL`                                  | 搜索 API 基址（可选）                                                                      |
+| `DEEPSEEK_SEARCH_NEED_CONTENT`           | `0`                                                            | 1 = 搜索直接返回正文                                                                       |
+| `DEEPSEEK_SEARCH_CONTENT_MAX_CHARS`      | `1200`                                                         | 每条结果正文上限                                                                           |
+| `DEEPSEEK_FETCH_ENABLED`                 | `1`                                                            | 0 = 关闭网页抓取工具；off 模式强制关闭                                                     |
+| `DEEPSEEK_FETCH_TIMEOUT_SECONDS`         | `20.0`                                                         | Fetch 超时（秒）                                                                           |
+| `DEEPSEEK_FETCH_MAX_CHARS`               | `6000`                                                         | 抓取正文上限                                                                               |
+| `CORS_ORIGINS`                           | `http://localhost:5173,http://127.0.0.1:5173`                  | 逗号分隔                                                                                   |
+| `MAX_UPLOAD_SIZE_MB`                     | `50`                                                           | 上传大小上限                                                                               |
 
 同步任务的面板配置保存在 `sync_settings`，优先于环境变量。
 
@@ -1041,7 +1081,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1362 个测试，全部离线运行（默认 8 进程并行）
+.venv/Scripts/python.exe -m pytest -q                  # 1385 个测试，全部离线运行（默认 8 进程并行）
 .venv/Scripts/python.exe -m pytest -q -n 0             # 串行跑（排查并行相关问题时用）
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
@@ -1050,9 +1090,9 @@ cd backend
 并行化：`pyproject.toml` 的 `addopts` 是 `-n 8 --dist loadfile`。每个 xdist worker 是
 独立进程、有独立 PID，`tests/conftest.py` 据此把库与向量库隔离到 `data/.pytest/p<PID>/`，
 worker 之间不共享状态。实测 1362 个用例串行 ≈ 173 s、8 进程 ≈ 36–47 s。
-新增用例不要依赖固定路径的文件或模块级全局状态，细节见 AGENTS.md §0.5。
+新增用例不要依赖固定路径的文件或模块级全局状态，细节见 AGENTS.md §10.5。
 
-仓库没有 CI：提交前跑 `python start.py --check`，它按 AGENTS.md §9 的清单依次执行
+仓库没有 CI：提交前跑 `python start.py --check`，它按 AGENTS.md §12 的清单依次执行
 后端 lint / 格式 / pytest / 文档计数与前端格式 / 守卫 / 构建，任何一步失败即退出非零。
 
 `requirements.txt` 是**直接依赖清单**（带下界、UTF-8），不使用 `pip freeze` 输出。`constraints.txt` 锁定当前已验证的运行时版本（尤其是 chromadb 1.5.9 与 langgraph/langchain 组合）；安装时必须同时使用 `-c constraints.txt`。
@@ -1079,9 +1119,9 @@ worker 之间不共享状态。实测 1362 个用例串行 ≈ 173 s、8 进程 
   `~/.cache/huggingface`，重排报 `WinError 5` 并静默降级。
   回归检查：在**干净进程**中 `import app.main`，断言 `constants.HF_HUB_CACHE == os.path.join(HF_HOME, "hub")`。
   另外 Windows 上 `os.access(dir, os.W_OK)` 对坏目录会返回 True，而实际写入抛 `PermissionError` —— 不要信它。
-- `AsyncSqliteSaver` 持久化到 `data/checkpoints.db`，每轮对话结束即清理，不做跨会话上下文累积。
+- `AsyncSqliteSaver` 持久化到 `data/checkpoints/checkpoints.db`，每轮对话结束即清理，不做跨会话上下文累积。
 - 登录端点使用 `OAuth2PasswordRequestForm`（`multipart/form-data`），**不是 JSON**。
 - `MessageRequest.keep_context` 默认为 `true`（前端上下文开关默认开启），设为 `false` 时只发送最后一轮。
 - 游客（未登录）请求不会持久化消息、偏好与推荐记录，且其 checkpoint 同样会在回合结束时清理。
-- `SECRET_KEY` 未显式设置时自动生成并写入 `data/.secret_key`；**已知的泄漏密钥会被拒绝启动**。
+- `SECRET_KEY` 未显式设置时自动生成并写入 `data/runtime/.secret_key`；**已知的泄漏密钥会被拒绝启动**。
 - `Book.marc_no` 有唯一索引；存量种子书为 NULL（SQLite 允许唯一索引中多个 NULL），无需回填。

@@ -547,7 +547,7 @@ class TestCardsSseAndPersistence:
 
     def test_title_frame_arrives_before_done(self, client, student, monkeypatch):
         """
-        会话标题帧必须早于 done：前端在 onDone 里写回会话列表，晚到就丢（AGENTS §4）
+        会话标题帧必须早于 done：前端在 onDone 里写回会话列表，晚到就丢（AGENTS §5）
         """
         self._stub_agent(monkeypatch)
         created = client.post("/api/v1/chat/sessions", json={}, headers=student)

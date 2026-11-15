@@ -9,6 +9,7 @@ import pytest
 from app.database.models import SpecialCollectionItem
 from app.database.session import async_session
 from app.services import special_collection_service as scs
+from app.services.special_collection import curation as sc_curation
 
 
 def _curation_payload(item_id: int) -> dict:
@@ -102,8 +103,8 @@ def fake_curation(monkeypatch, graph_corpus):
     """打桩模型输出，走完整策展路径。"""
     item_id = graph_corpus["item_ids"][0]
     output = json.dumps(_curation_payload(item_id), ensure_ascii=False)
-    monkeypatch.setattr(scs, "generate_text", lambda *args, **kwargs: output)
-    monkeypatch.setattr(scs, "retrieve_special", lambda *args, **kwargs: [])
+    monkeypatch.setattr(sc_curation, "generate_text", lambda *args, **kwargs: output)
+    monkeypatch.setattr(sc_curation, "retrieve_special", lambda *args, **kwargs: [])
     return item_id
 
 
@@ -306,7 +307,7 @@ class TestCurationCandidateVisibility:
                         "score": 0.8,
                     },
                 ]
-                monkeypatch.setattr(scs, "retrieve_special", lambda *args, **kwargs: hits)
+                monkeypatch.setattr(sc_curation, "retrieve_special", lambda *args, **kwargs: hits)
                 items = await scs._curation_candidates(
                     session,
                     theme="测试",
@@ -335,7 +336,7 @@ class TestCurationFailureLogging:
             """必然抛异常的生成桩。"""
             raise RuntimeError("模型不可用")
 
-        monkeypatch.setattr(scs, "generate_text", boom)
+        monkeypatch.setattr(sc_curation, "generate_text", boom)
         caplog.set_level(logging.DEBUG, logger="app.routers.special_collection")
         admin_headers = login_headers(client, "admin")
         response = client.post(

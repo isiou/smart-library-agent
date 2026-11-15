@@ -8,10 +8,15 @@ import shutil
 _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # 测试目录放 backend/data/ 下并按 PID 唯一化；系统临时目录在本机不可用。
+# 内部结构与生产 data/ 对齐：db / checkpoints / runtime 各自独立。
 _TEST_DATA_DIR = os.path.join(_BACKEND_DIR, "data", ".pytest", f"p{os.getpid()}")
+_TEST_DB_DIR = os.path.join(_TEST_DATA_DIR, "db")
+_TEST_CHECKPOINT_DIR = os.path.join(_TEST_DATA_DIR, "checkpoints")
+_TEST_RUNTIME_DIR = os.path.join(_TEST_DATA_DIR, "runtime")
 
 shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
-os.makedirs(_TEST_DATA_DIR, exist_ok=True)
+for _directory in (_TEST_DATA_DIR, _TEST_DB_DIR, _TEST_CHECKPOINT_DIR, _TEST_RUNTIME_DIR):
+    os.makedirs(_directory, exist_ok=True)
 
 # 必须在任何地方 import app.config 之前设置，使测试不需要 DeepSeek key 也能 import 应用
 os.environ["ONLINE_DATA_MODE"] = "off"
@@ -32,12 +37,14 @@ os.environ["OFFICIAL_CONTENT_SYNC_ENABLED"] = "0"
 os.environ["BOOK_DATA_SOURCE"] = "db"
 
 # 隔离的数据库与向量库一律强制覆盖，不给外部环境变量留余地。
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(_TEST_DATA_DIR, "library.db").replace(
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(_TEST_DB_DIR, "library.db").replace(
     "\\", "/"
 )
 os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_TEST_DATA_DIR, "chroma_db")
 # checkpoint 与上传目录必须同样隔离：否则测试清理会话状态、保存 PDF 时会写生产目录。
-os.environ["CHECKPOINT_DB_PATH"] = os.path.join(_TEST_DATA_DIR, "checkpoints.db")
+os.environ["CHECKPOINT_DB_PATH"] = os.path.join(_TEST_CHECKPOINT_DIR, "checkpoints.db")
+# 任务快照独立于主库，避免并行 worker 共用同一文件。
+os.environ["TASK_SNAPSHOT_PATH"] = os.path.join(_TEST_RUNTIME_DIR, "background_tasks.json")
 os.environ["UPLOAD_DIR"] = os.path.join(_TEST_DATA_DIR, "uploads")
 os.makedirs(os.environ["UPLOAD_DIR"], exist_ok=True)
 # 对话附件原件同样必须隔离；默认值会写进 backend/data/attachments，测试因此污染开发目录。

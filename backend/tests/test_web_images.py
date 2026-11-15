@@ -74,7 +74,7 @@ def test_tool_output_summary_drops_image_payload():
 
 
 def test_fetch_tool_publishes_images_and_returns_image_block(tmp_path, monkeypatch):
-    from app.services.search.deepseek import FetchedPage
+    from app.services.search.deepseek_search import FetchedPage
     from app.tools import web_fetch as tool_mod
     from app.utils.context import CardCollector, SourcesCollector, current_cards, current_sources
 

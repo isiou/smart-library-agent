@@ -32,6 +32,7 @@ from app.prompts import (
     JSON_ENTRIES_PROMPT,
     REFINE_PROMPTS,
 )
+from app.services.deepseek.endpoints import api_base
 from app.utils.chunker import chunk_text
 from app.utils.json_extract import try_extract_json_object
 
@@ -155,7 +156,7 @@ def _get_deepseek_client():
 
         _deepseek_client = OpenAI(
             api_key=DEEPSEEK_API_KEY,
-            base_url=DEEPSEEK_BASE_URL,
+            base_url=api_base(DEEPSEEK_BASE_URL),
             timeout=httpx.Timeout(
                 connect=LLM_CONNECT_TIMEOUT_SECONDS,
                 read=LLM_READ_TIMEOUT_SECONDS,
@@ -168,7 +169,11 @@ def _get_deepseek_client():
 
 
 def _invoke_deepseek(prompt: str, text: str, *, temperature: float = 0.1) -> str:
-    """调用 DeepSeek Chat Completions 生成文本。"""
+    """调用 DeepSeek Chat Completions 生成文本。
+
+    文档规定思考模式默认开启且 effort 为 high，而思考模式不支持 temperature。
+    文档整理要的是可复现的抽取结果，因此显式关闭思考，让 temperature 生效。
+    """
     response = _get_deepseek_client().chat.completions.create(
         model=DEEPSEEK_MODEL,
         messages=[
@@ -177,6 +182,8 @@ def _invoke_deepseek(prompt: str, text: str, *, temperature: float = 0.1) -> str
         ],
         stream=False,
         temperature=temperature,
+        # OpenAI SDK 必须把非标准字段放进 extra_body；直接传会被忽略。
+        extra_body={"thinking": {"type": "disabled"}},
     )
     return response.choices[0].message.content or ""
 

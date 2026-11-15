@@ -10,18 +10,18 @@
 
 ## 技术栈
 
-| 层       | 技术                                                                                                    |
-| -------- | ------------------------------------------------------------------------------------------------------- |
-| 对话模型 | `deepseek-flash`（DeepSeek API，默认）／`qwen3.5:4b`（Ollama，可选）                                    |
-| LLM 编排 | LangChain + LangGraph（ReAct Agent，31 个工具）                                                         |
-| 向量化   | `bge-m3`（Ollama 本地嵌入）                                                                             |
-| 重排     | `bge-reranker-v2-m3`（本地 CrossEncoder）                                                               |
-| 向量库   | ChromaDB（嵌入式持久化，3 个 collection）                                                               |
-| 业务库   | SQLite + SQLAlchemy async（38 张表，仅支持 SQLite）                                                     |
-| 后端框架 | FastAPI + Uvicorn（Python 3.12+）                                                                       |
-| 认证     | JWT (HS256) + bcrypt                                                                                    |
+| 层       | 技术                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------ |
+| 对话模型 | `deepseek-flash`（DeepSeek API，默认）／`qwen3.5:4b`（Ollama，可选）                                   |
+| LLM 编排 | LangChain + LangGraph（ReAct Agent，31 个工具）                                                        |
+| 向量化   | `bge-m3`（Ollama 本地嵌入）                                                                            |
+| 重排     | `bge-reranker-v2-m3`（本地 CrossEncoder）                                                              |
+| 向量库   | ChromaDB（嵌入式持久化，3 个 collection）                                                              |
+| 业务库   | SQLite + SQLAlchemy async（38 张表，仅支持 SQLite）                                                    |
+| 后端框架 | FastAPI + Uvicorn（Python 3.12+）                                                                      |
+| 认证     | JWT (HS256) + bcrypt                                                                                   |
 | 联网搜索 | 可插拔 Provider：大陆部署可选博查／百度千帆；图片搜索使用百度千帆图片模态；网页抓取复用 DeepSeek Fetch |
-| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（20 个页面）                                                          |
+| 前端框架 | Vue 3 + Vite + Pinia + Vue Router（20 个页面）                                                         |
 
 ---
 
@@ -378,49 +378,52 @@ Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_D
 
 `ONLINE_DATA_MODE` 是在线数据能力的总开关。`off`（默认）只使用本地 SQLite 与演示数据，忽略 OPAC、官网同步、热门榜同步、公众号 API 同步、联网搜索与网页抓取；`on` 才启用这些能力。它不改变对话模型 Provider，`LLM_PROVIDER` 仍单独配置。
 
-| 变量                                     | 默认值                                         | 说明                                                                                           |
-| ---------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `ONLINE_DATA_MODE`                       | `off`                                          | 总开关：`off` 仅本地/演示数据，`on` 启用全部在线数据能力                                       |
-| `LLM_PROVIDER`                           | `deepseek`                                     | 对话 Provider：`deepseek` 或 `ollama`                                                          |
-| `DEEPSEEK_API_KEY`                       | (无)                                           | `LLM_PROVIDER=deepseek` 时必填                                                                 |
-| `DEEPSEEK_MODEL`                         | `deepseek-flash`                               | `deepseek-v4-flash` 是已退役别名                                                               |
-| `DEEPSEEK_THINKING`                      | `enabled`                                      | 是否开放「深度思考」开关；开启后每轮默认仍不思考，用户手动切换                                 |
-| `DEEPSEEK_REASONING_EFFORT`              | `high`                                         | 深度思考强度：`low` / `high` / `max`；思考时 `temperature` 失效且延迟与成本增加                |
-| `REFINE_PROVIDER`                        | `deepseek`                                     | 文档精炼 Provider：`deepseek` 或 `ollama`                                                      |
-| `OLLAMA_BASE_URL`                        | `http://127.0.0.1:11434`                       | Ollama 地址（嵌入始终用它）                                                                    |
-| `EMBEDDING_MODEL`                        | `bge-m3`                                       | 本地嵌入模型                                                                                   |
-| `EMBEDDING_TIMEOUT_SECONDS`              | `120`                                          | 单次嵌入调用超时上限，Ollama 挂住时不至于让检索整体排队                                        |
-| `RERANKER_MODEL`                         | `BAAI/bge-reranker-v2-m3`                      | 本地重排模型                                                                                   |
-| `RAG_RERANK_ENABLED`                     | `1`                                            | 设为 `0` 完全关闭重排（仅按向量相似度排序；检索约 0.1 s 量级，为本机参考值，视查询与设备而定） |
-| `RAG_RERANK_MAX_CANDIDATES`              | `8`                                            | 送入重排器的候选上限；CPU 上 8 个约 1.4 s，4 个约 0.7 s；安装 CUDA 版 torch 后可降到约 0.1 s   |
-| `RAG_TOP_K`                              | `10`                                           | 向量召回条数                                                                                   |
-| `RAG_RERANK_TOP_K`                       | `5`                                            | 重排后保留条数                                                                                 |
-| `HF_HOME`                                | `backend/data/hf_cache`                        | 模型缓存目录（部分 Windows 下全局缓存目录不可写）                                              |
-| `HF_ENDPOINT`                            | `https://hf-mirror.com`                        | 默认国内镜像；设为 `off` 切回官方站点                                                          |
-| `SECRET_KEY`                             | (自动生成)                                     | 留空时生成并保存到 `data/.secret_key`；生产必须显式设置                                        |
-| `DATABASE_URL`                           | 留空 → `<backend>/data/library.db`（绝对路径） | 仅支持 SQLite，其他方言启动即报错。不要手写成相对路径                                          |
-| `BOOK_DATA_SOURCE`                       | `db`                                           | 图书数据源：`db` 本地库，`online` 真实 OPAC；`ONLINE_DATA_MODE=on` 时默认 `online`             |
-| `OPAC_BASE_URL`                          | `http://catalog.xujc.com`                      | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                                       |
-| `LATEST_NEWS_SYNC_ENABLED`               | `1`                                            | 官网最新消息定时同步（仅 on 模式）                                                             |
-| `LATEST_NEWS_SYNC_INTERVAL_HOURS`        | `1.0`                                          | 最新消息同步间隔（小时）                                                                       |
-| `CATALOG_HIGHLIGHTS_SYNC_ENABLED`        | `1`                                            | 后台同步 OPAC 热门榜与官网书单快照（仅 on 模式）                                               |
-| `CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS` | `6.0`                                          | 热门/推荐快照刷新间隔（小时）                                                                  |
-| `OFFICIAL_CONTENT_SYNC_ENABLED`          | `1`                                            | 后台同步官网服务指南、读者规章与阅读活动档案（仅 on 模式）                                     |
-| `OFFICIAL_CONTENT_SYNC_INTERVAL_HOURS`   | `24.0`                                         | 官网内容同步间隔（小时）                                                                       |
-| `OFFICIAL_CONTENT_MONTHS`                | `24`                                           | 阅读活动档案回溯月数（1–120）                                                                  |
-| `SEARCH_PROVIDER`                        | `bocha`                                        | 联网搜索：`bocha`／`baidu`／`searxng`／`deepseek`／`none`（off 模式强制 `none`）               |
-| `BOCHA_API_KEY`                          | (无)                                           | 博查搜索 Key（`SEARCH_PROVIDER=bocha` 时）                                                     |
-| `BAIDU_API_KEY`                          | (无)                                           | 百度千帆 Key（`SEARCH_PROVIDER=baidu` 时）                                                     |
-| `DEEPSEEK_SEARCH_API_KEY`                | (空 → 复用 `DEEPSEEK_API_KEY`)                 | DeepSeek Search / Fetch 独立 Key（可选）                                                       |
-| `DEEPSEEK_SEARCH_BASE_URL`               | (空 → 复用 `DEEPSEEK_BASE_URL`)                | 搜索 API 基址（可选）                                                                          |
-| `DEEPSEEK_SEARCH_NEED_CONTENT`           | `0`                                            | 1 = 搜索直接返回网页正文（更长、更慢）                                                         |
-| `DEEPSEEK_SEARCH_CONTENT_MAX_CHARS`      | `1200`                                         | `need_content=1` 时每条结果的正文上限                                                          |
-| `DEEPSEEK_FETCH_ENABLED`                 | `1`                                            | 0 = 关闭 `fetch_web_page`；off 模式强制关闭                                                    |
-| `WECHAT_SYNC_PROVIDER`                   | `none`                                         | `api` = 公众号 API 同步；off 模式强制 `none`                                                   |
-| `DEEPSEEK_FETCH_TIMEOUT_SECONDS`         | `20.0`                                         | Fetch 超时（秒）                                                                               |
-| `DEEPSEEK_FETCH_MAX_CHARS`               | `6000`                                         | 抓取正文注入模型的上限                                                                         |
-| `CORS_ORIGINS`                           | `http://localhost:5173,http://127.0.0.1:5173`  | 前端跨域来源；写 `*` 会自动关闭 allow_credentials                                              |
-| `MAX_UPLOAD_SIZE_MB`                     | `50`                                           | 上传大小上限                                                                                   |
+| 变量                                     | 默认值                                            | 说明                                                                                           |
+| ---------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `ONLINE_DATA_MODE`                       | `off`                                             | 总开关：`off` 仅本地/演示数据，`on` 启用全部在线数据能力                                       |
+| `LLM_PROVIDER`                           | `deepseek`                                        | 对话 Provider：`deepseek` 或 `ollama`                                                          |
+| `DEEPSEEK_API_KEY`                       | (无)                                              | `LLM_PROVIDER=deepseek` 时必填                                                                 |
+| `DEEPSEEK_MODEL`                         | `deepseek-flash`                                  | `deepseek-v4-flash` 是已退役别名                                                               |
+| `DEEPSEEK_THINKING`                      | `enabled`                                         | 是否开放「深度思考」开关；开启后每轮默认仍不思考，用户手动切换                                 |
+| `DEEPSEEK_REASONING_EFFORT`              | `high`                                            | 深度思考强度：`low` / `high` / `max`；思考时不传 `temperature`，延迟与成本增加                 |
+| `DEEPSEEK_WEB_SEARCH_MODE`               | `api`                                             | 联网实现：`api` 直连 Search/Fetch；`server` 由 DeepSeek 服务端执行（联网轮次强制思考）         |
+| `DEEPSEEK_SAFETY_CHECK`                  | `off`                                             | 内容安全审核：`off` / `low` / `high`；`high` 强制思考，对外服务建议开启                        |
+| `DEEPSEEK_MAX_OUTPUT_TOKENS`             | `0`                                               | 单轮输出上限（token）；`0` 表示不显式限制                                                      |
+| `REFINE_PROVIDER`                        | `deepseek`                                        | 文档精炼 Provider：`deepseek` 或 `ollama`                                                      |
+| `OLLAMA_BASE_URL`                        | `http://127.0.0.1:11434`                          | Ollama 地址（嵌入始终用它）                                                                    |
+| `EMBEDDING_MODEL`                        | `bge-m3`                                          | 本地嵌入模型                                                                                   |
+| `EMBEDDING_TIMEOUT_SECONDS`              | `120`                                             | 单次嵌入调用超时上限，Ollama 挂住时不至于让检索整体排队                                        |
+| `RERANKER_MODEL`                         | `BAAI/bge-reranker-v2-m3`                         | 本地重排模型                                                                                   |
+| `RAG_RERANK_ENABLED`                     | `1`                                               | 设为 `0` 完全关闭重排（仅按向量相似度排序；检索约 0.1 s 量级，为本机参考值，视查询与设备而定） |
+| `RAG_RERANK_MAX_CANDIDATES`              | `8`                                               | 送入重排器的候选上限；CPU 上 8 个约 1.4 s，4 个约 0.7 s；安装 CUDA 版 torch 后可降到约 0.1 s   |
+| `RAG_TOP_K`                              | `10`                                              | 向量召回条数                                                                                   |
+| `RAG_RERANK_TOP_K`                       | `5`                                               | 重排后保留条数                                                                                 |
+| `HF_HOME`                                | `backend/data/hf_cache`                           | 模型缓存目录（部分 Windows 下全局缓存目录不可写）                                              |
+| `HF_ENDPOINT`                            | `https://hf-mirror.com`                           | 默认国内镜像；设为 `off` 切回官方站点                                                          |
+| `SECRET_KEY`                             | (自动生成)                                        | 留空时生成并保存到 `data/runtime/.secret_key`；生产必须显式设置                                |
+| `DATABASE_URL`                           | 留空 → `<backend>/data/db/library.db`（绝对路径） | 仅支持 SQLite，其他方言启动即报错。不要手写成相对路径                                          |
+| `BOOK_DATA_SOURCE`                       | `db`                                              | 图书数据源：`db` 本地库，`online` 真实 OPAC；`ONLINE_DATA_MODE=on` 时默认 `online`             |
+| `OPAC_BASE_URL`                          | `http://catalog.xujc.com`                         | `BOOK_DATA_SOURCE=online` 时的 OPAC 地址                                                       |
+| `LATEST_NEWS_SYNC_ENABLED`               | `1`                                               | 官网最新消息定时同步（仅 on 模式）                                                             |
+| `LATEST_NEWS_SYNC_INTERVAL_HOURS`        | `1.0`                                             | 最新消息同步间隔（小时）                                                                       |
+| `CATALOG_HIGHLIGHTS_SYNC_ENABLED`        | `1`                                               | 后台同步 OPAC 热门榜与官网书单快照（仅 on 模式）                                               |
+| `CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS` | `6.0`                                             | 热门/推荐快照刷新间隔（小时）                                                                  |
+| `OFFICIAL_CONTENT_SYNC_ENABLED`          | `1`                                               | 后台同步官网服务指南、读者规章与阅读活动档案（仅 on 模式）                                     |
+| `OFFICIAL_CONTENT_SYNC_INTERVAL_HOURS`   | `24.0`                                            | 官网内容同步间隔（小时）                                                                       |
+| `OFFICIAL_CONTENT_MONTHS`                | `24`                                              | 阅读活动档案回溯月数（1–120）                                                                  |
+| `SEARCH_PROVIDER`                        | `bocha`                                           | 联网搜索：`bocha`／`baidu`／`searxng`／`deepseek`／`none`（off 模式强制 `none`）               |
+| `BOCHA_API_KEY`                          | (无)                                              | 博查搜索 Key（`SEARCH_PROVIDER=bocha` 时）                                                     |
+| `BAIDU_API_KEY`                          | (无)                                              | 百度千帆 Key（`SEARCH_PROVIDER=baidu` 时）                                                     |
+| `DEEPSEEK_SEARCH_API_KEY`                | (空 → 复用 `DEEPSEEK_API_KEY`)                    | DeepSeek Search / Fetch 独立 Key（可选）                                                       |
+| `DEEPSEEK_SEARCH_BASE_URL`               | (空 → 复用 `DEEPSEEK_BASE_URL`)                   | 搜索 API 基址（可选）                                                                          |
+| `DEEPSEEK_SEARCH_NEED_CONTENT`           | `0`                                               | 1 = 搜索直接返回网页正文（更长、更慢）                                                         |
+| `DEEPSEEK_SEARCH_CONTENT_MAX_CHARS`      | `1200`                                            | `need_content=1` 时每条结果的正文上限                                                          |
+| `DEEPSEEK_FETCH_ENABLED`                 | `1`                                               | 0 = 关闭 `fetch_web_page`；off 模式强制关闭                                                    |
+| `WECHAT_SYNC_PROVIDER`                   | `none`                                            | `api` = 公众号 API 同步；off 模式强制 `none`                                                   |
+| `DEEPSEEK_FETCH_TIMEOUT_SECONDS`         | `20.0`                                            | Fetch 超时（秒）                                                                               |
+| `DEEPSEEK_FETCH_MAX_CHARS`               | `6000`                                            | 抓取正文注入模型的上限                                                                         |
+| `CORS_ORIGINS`                           | `http://localhost:5173,http://127.0.0.1:5173`     | 前端跨域来源；写 `*` 会自动关闭 allow_credentials                                              |
+| `MAX_UPLOAD_SIZE_MB`                     | `50`                                              | 上传大小上限                                                                                   |
 
 同步任务的面板配置保存在 `sync_settings`，优先于上表的环境变量；`off` 模式只读本地数据，后台循环不会启动。
 
@@ -477,7 +480,7 @@ cd backend
 ```bash
 cd backend
 .venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1362 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pytest -q                    # 1385 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查
@@ -511,14 +514,14 @@ ai-library-ollama/
 │   │   ├── lib_data.py          # lib-data/ 目录布局的唯一来源
 │   │   ├── database/            # session / models / chroma
 │   │   ├── routers/             # 21 个路由模块
-│   │   ├── services/            # 38 个服务模块
+│   │   ├── services/            # 39 个服务模块
 │   │   ├── prompts/             # 系统提示 + 工具速查 + 人格 + 文档精炼提示
 │   │   ├── tools/               # 31 个 LangChain @tool（+ common / registry / arguments）
 │   │   ├── schemas/             # 22 个 Pydantic v2 模块
 │   │   ├── utils/               # auth / chunker / sse / context / sql / json_extract
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
-│   ├── tests/                   # 79 个离线 pytest 模块
+│   ├── tests/                   # 80 个离线 pytest 模块
 │   ├── run.py                   # uvicorn 入口（日志轮转）
 │   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
 ├── frontend/

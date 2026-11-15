@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.database.models import KnowledgeTriple, SpecialCollectionItem
 from app.database.session import async_session
 from app.services import special_collection_service as scs
+from app.services.special_collection import graph as sc_graph
 
 
 class TestScholarDeterministicRebuild:
@@ -51,7 +52,7 @@ class TestScholarDeterministicRebuild:
             await session.commit()
 
             monkeypatch.setattr(
-                scs,
+                sc_graph,
                 "generate_text",
                 lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("不应调用模型")),
             )
@@ -82,7 +83,7 @@ class TestFailedExtractionKeepsOldGraph:
                 .scalars()
                 .all()
             )
-            monkeypatch.setattr(scs, "generate_text", lambda *args, **kwargs: "不是 JSON")
+            monkeypatch.setattr(sc_graph, "generate_text", lambda *args, **kwargs: "不是 JSON")
             with pytest.raises(ValueError):
                 await scs.rebuild_graph_for_item(session, item)
             after = (

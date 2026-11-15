@@ -256,16 +256,22 @@ class TestResultSerialization:
 
         # 快照异步落盘，轮询直到文件追上内存终态
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + 5.0
+        # fsync 在 8 进程并行时可能排队数秒；上限放宽到 15s，断言仍是「等到内存终态落盘」。
+        deadline = loop.time() + 15.0
         saved = None
         while loop.time() < deadline:
             with open(task_service.snapshot_path(), encoding="utf-8") as fp:
                 stored = json.load(fp)
             saved = next((item for item in stored["tasks"] if item["id"] == record.id), None)
-            if saved is not None and saved.get("result", {}).get("rows") == [{"id": 1}]:
+            # 快照可能停在 running（result=nil）的中间态，继续等下一次落盘。
+            result = saved.get("result") if isinstance(saved, dict) else None
+            if isinstance(result, dict) and result.get("rows") == [{"id": 1}]:
                 break
             await asyncio.sleep(0.01)
-        assert saved is not None and saved["result"]["rows"] == [{"id": 1}]
+        assert saved is not None and (saved.get("result") or {}).get("rows") == [{"id": 1}], (
+            f"snapshot={task_service.snapshot_path()} "
+            f"ids={[item['id'] for item in stored['tasks']]} record={record.id}"
+        )
 
 
 class TestTaskEndpoints:

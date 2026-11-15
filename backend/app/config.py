@@ -52,19 +52,27 @@ ONLINE_DATA_ENABLED = ONLINE_DATA_MODE == "on"
 
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_DIR = os.path.dirname(_APP_DIR)  # backend/ 目录
-_DATA_DIR = os.path.join(_PROJECT_DIR, "data")
+DATA_DIR = os.path.join(_PROJECT_DIR, "data")
+# 数据目录按用途分层：主库、检查点、运行期状态、演示语料各自独立，
+# 不再把 .db / .json / 密钥散落在 data/ 根下。
+_DB_DIR = os.path.join(DATA_DIR, "db")
+_CHECKPOINT_DIR = os.path.join(DATA_DIR, "checkpoints")
+_RUNTIME_DIR = os.path.join(DATA_DIR, "runtime")
+SEED_DIR = os.path.join(DATA_DIR, "seed")
 
-SQLITE_DB_PATH = os.path.join(_DATA_DIR, "library.db")
+SQLITE_DB_PATH = os.path.join(_DB_DIR, "library.db")
 # 上传原文件的本地副本目录。后续接 OSS 时只替换存储实现，元数据仍落数据库。
-ATTACHMENT_STORAGE_DIR = os.getenv("ATTACHMENT_STORAGE_DIR", os.path.join(_DATA_DIR, "attachments"))
+ATTACHMENT_STORAGE_DIR = os.getenv("ATTACHMENT_STORAGE_DIR", os.path.join(DATA_DIR, "attachments"))
 # 网页图片缓存：按内容哈希存放，由同源端点读取；可覆盖以适配测试或迁移。
-WEB_IMAGE_CACHE_DIR = os.getenv("WEB_IMAGE_CACHE_DIR", os.path.join(_DATA_DIR, "web_images"))
+WEB_IMAGE_CACHE_DIR = os.getenv("WEB_IMAGE_CACHE_DIR", os.path.join(DATA_DIR, "web_images"))
 # 可覆盖，便于测试与 CI 指向临时目录。
-CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", os.path.join(_DATA_DIR, "chroma_db"))
+CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", os.path.join(DATA_DIR, "chroma_db"))
 # checkpoint 与上传目录同样可覆盖：测试进程必须指向 `data/.pytest/p<pid>/`。
-CHECKPOINT_DB_PATH = os.getenv("CHECKPOINT_DB_PATH", os.path.join(_DATA_DIR, "checkpoints.db"))
+CHECKPOINT_DB_PATH = os.getenv("CHECKPOINT_DB_PATH", os.path.join(_CHECKPOINT_DIR, "checkpoints.db"))
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", os.path.join(_PROJECT_DIR, "uploads"))
-_SECRET_KEY_FILE = os.path.join(_DATA_DIR, ".secret_key")
+# 后台任务快照；与主库分离，测试可用独立路径避免并行写同一文件。
+TASK_SNAPSHOT_PATH = os.getenv("TASK_SNAPSHOT_PATH", os.path.join(_RUNTIME_DIR, "background_tasks.json"))
+_SECRET_KEY_FILE = os.path.join(_RUNTIME_DIR, ".secret_key")
 
 # 服务端
 HOST = os.getenv("HOST", "127.0.0.1")
@@ -139,6 +147,26 @@ DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
 DEEPSEEK_THINKING = _env_str("DEEPSEEK_THINKING", "enabled", allowed=("enabled", "disabled"))
 DEEPSEEK_REASONING_EFFORT = _env_str("DEEPSEEK_REASONING_EFFORT", "high", allowed=("low", "high", "max"))
 
+# 联网工具实现方式：api = 客户端直连 Search/Fetch API；server = 由 DeepSeek 服务端执行。
+# server 模式要求 LLM_PROVIDER=deepseek 且在线数据总开关已打开，否则回退 api。
+_configured_web_mode = _env_str("DEEPSEEK_WEB_SEARCH_MODE", "api", allowed=("api", "server"))
+if _configured_web_mode == "server" and LLM_PROVIDER != "deepseek":
+    logger.warning(
+        "DEEPSEEK_WEB_SEARCH_MODE=server 需要 LLM_PROVIDER=deepseek，已回退 api（当前 %s）",
+        LLM_PROVIDER,
+    )
+    _configured_web_mode = "api"
+DEEPSEEK_WEB_SEARCH_MODE = _configured_web_mode
+DEEPSEEK_SERVER_WEB_TOOLS = ONLINE_DATA_ENABLED and _configured_web_mode == "server"
+if _configured_web_mode == "server" and not DEEPSEEK_SERVER_WEB_TOOLS:
+    logger.warning("ONLINE_DATA_MODE=off：DEEPSEEK_WEB_SEARCH_MODE=server 不生效，联网工具保持关闭")
+
+# 内容安全审核：off 不开启；low 为 API 默认检查；high 开启基础风控（对外服务建议 high）。
+DEEPSEEK_SAFETY_CHECK = _env_str("DEEPSEEK_SAFETY_CHECK", "off", allowed=("off", "low", "high"))
+
+# 单轮输出上限（token）；0 表示不显式传参，由服务端默认值决定。
+DEEPSEEK_MAX_OUTPUT_TOKENS = _env_num("DEEPSEEK_MAX_OUTPUT_TOKENS", int, "0", minimum=0, maximum=384000)
+
 DEEPSEEK_MAX_INPUT_CHARS = _env_num("DEEPSEEK_MAX_INPUT_CHARS", int, "100000", minimum=1000)
 OLLAMA_MAX_INPUT_CHARS = _env_num("OLLAMA_MAX_INPUT_CHARS", int, "6000", minimum=500)
 # 历史消息字符预算：只统计历史，不含当前问题、附件、RAG 与系统上下文。
@@ -198,7 +226,7 @@ def resolve_hf_endpoint(raw: str | None) -> str:
 HF_ENDPOINT = resolve_hf_endpoint(os.getenv("HF_ENDPOINT"))
 
 # 模型缓存默认放 data/ 下，避开全局缓存目录的写权限问题；备份时排除 data/hf_cache。
-HF_HOME = os.getenv("HF_HOME", os.path.join(_DATA_DIR, "hf_cache"))
+HF_HOME = os.getenv("HF_HOME", os.path.join(DATA_DIR, "hf_cache"))
 
 # 必须在 `huggingface_hub` 导入前写入环境：它在自身 import 时即固化这两个变量，之后再设无效。
 os.environ["HF_HOME"] = HF_HOME
@@ -367,7 +395,7 @@ def _validate_secret_key(key: str) -> str:
 
 
 def _load_or_create_secret_key() -> str:
-    """返回环境变量里的 SECRET_KEY，没有就生成一个并持久化到 `data/.secret_key`。"""
+    """返回环境变量里的 SECRET_KEY，没有就生成一个并持久化到 `data/runtime/.secret_key`。"""
     env_key = os.getenv("SECRET_KEY", "").strip()
     if env_key:
         return _validate_secret_key(env_key)
@@ -382,7 +410,7 @@ def _load_or_create_secret_key() -> str:
             logger.warning("Ignoring empty SECRET_KEY file at %s", _SECRET_KEY_FILE)
 
         generated = secrets.token_hex(32)
-        os.makedirs(_DATA_DIR, exist_ok=True)
+        os.makedirs(_RUNTIME_DIR, exist_ok=True)
         # 用 O_EXCL 避免并发启动的进程各自创建并认领不同的密钥。
         try:
             fd = os.open(_SECRET_KEY_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -458,7 +486,14 @@ LLM_EXECUTOR_THREADS = _env_num("LLM_EXECUTOR_THREADS", int, "4", minimum=1, max
 
 def ensure_directories() -> None:
     """按需创建数据目录与上传目录。"""
-    os.makedirs(_DATA_DIR, exist_ok=True)
-    os.makedirs(CHROMA_PERSIST_DIR, exist_ok=True)
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    os.makedirs(ATTACHMENT_STORAGE_DIR, exist_ok=True)
+    for directory in (
+        DATA_DIR,
+        _DB_DIR,
+        _CHECKPOINT_DIR,
+        _RUNTIME_DIR,
+        SEED_DIR,
+        CHROMA_PERSIST_DIR,
+        UPLOAD_DIR,
+        ATTACHMENT_STORAGE_DIR,
+    ):
+        os.makedirs(directory, exist_ok=True)

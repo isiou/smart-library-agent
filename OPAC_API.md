@@ -170,17 +170,17 @@ with httpx.Client(timeout=15.0) as client:
 
 ### 3.1 站点与传输
 
-| 项目 | 实测结果 |
-| --- | --- |
-| 站点根地址 | `http://catalog.xujc.com` |
-| OPAC 根路径 | `/opac/` |
-| 协议 | 本次测试使用 HTTP；HTTPS 在当前网络 20 秒超时，未确认可用 |
-| 字符集 | UTF-8（页面与响应均为 UTF-8） |
-| 认证 | 匿名检索不需要登录 |
-| Cookie | 响应会下发 `PHPSESSID`，但匿名检索不要求携带 |
-| CORS | 未返回 `Access-Control-Allow-Origin` |
-| 页面框架 | AngularJS 1.2 + jQuery；接口地址写在前端脚本里 |
-| 版本标识 | 页脚 `OPAC v5.7.0.240828` |
+| 项目        | 实测结果                                                  |
+| ----------- | --------------------------------------------------------- |
+| 站点根地址  | `http://catalog.xujc.com`                                 |
+| OPAC 根路径 | `/opac/`                                                  |
+| 协议        | 本次测试使用 HTTP；HTTPS 在当前网络 20 秒超时，未确认可用 |
+| 字符集      | UTF-8（页面与响应均为 UTF-8）                             |
+| 认证        | 匿名检索不需要登录                                        |
+| Cookie      | 响应会下发 `PHPSESSID`，但匿名检索不要求携带              |
+| CORS        | 未返回 `Access-Control-Allow-Origin`                      |
+| 页面框架    | AngularJS 1.2 + jQuery；接口地址写在前端脚本里            |
+| 版本标识    | 页脚 `OPAC v5.7.0.240828`                                 |
 
 ### 3.2 请求头
 
@@ -210,27 +210,27 @@ set-cookie: PHPSESSID=...
 
 ### 3.3 接口总览
 
-| 接口 | 方法 | 返回 | 用途 | 状态 |
-| --- | --- | --- | --- | --- |
-| `/opac/ajax_adv_info.php` | GET | JSON | 检索字段、排序、馆藏地、文献类型等配置 | 已实测 |
-| `/opac/ajax_search_adv.php` | POST | JSON | 检索、分页、筛选、排序 | 已实测 |
-| `/opac/item.php` | GET | HTML | 完整书目详情 + 馆藏表 | 已实测 |
-| `/opac/ajax_item.php` | GET | HTML | 馆藏复本表 | 已实测 |
-| `/opac/ajax_isbn_marc_no.php` | GET | JSON | 封面地址 + 复本/可借数量摘要 | 已实测 |
-| `/opac/show_format_marc.php` | GET | HTML | MARC 机读格式 | 已实测 |
-| `/opac/ajax_lend_trend.php` | GET | JSON | 逐年借阅趋势 | 已实测 |
-| `/opac/ajax_lend_related.php` | GET | HTML | 相关借阅 | 已实测 |
-| `/opac/ajax_shelf_related.php` | GET | HTML | 相关收藏 | 已实测 |
-| `/opac/ajax_review_list.php` | GET | HTML | 图书评论 | 已实测 |
-| `/opac/ajax_curriculum_list.php` | GET | HTML | 参考书架/课程关联 | 已实测 |
-| `/opac/ajax_same_author.php` | GET | HTML | 同作者图书 | 已实测 |
-| `/opac/ajax_likehood_book.php` | GET | HTML | 相似图书 | 已实测 |
-| `/opac/ajax_search_spec.php` | POST | JSON | 责任者规范库 | 可达，本次测试 0 条 |
-| `/opac/ajax_search_ebook.php` | POST | JSON | 电子书检索 | 可达，本次测试 0 条 |
-| `/opac/ajax_adv_jump.php` | GET | 302 | 关键词深链跳转 | 已实测 |
-| `/opac/ajax_topten_adv.php` | GET | HTML | 首页热门检索词 | 已实测 |
-| `/opac/ajax_top_lend_shelf.php` | GET | HTML | 首页热门借阅 | 已实测 |
-| `/opac/ajax_topkeywords_js_adv.php` | GET | HTML/JS | 首页热词云数据 | 已实测 |
+| 接口                                | 方法 | 返回    | 用途                                   | 状态                |
+| ----------------------------------- | ---- | ------- | -------------------------------------- | ------------------- |
+| `/opac/ajax_adv_info.php`           | GET  | JSON    | 检索字段、排序、馆藏地、文献类型等配置 | 已实测              |
+| `/opac/ajax_search_adv.php`         | POST | JSON    | 检索、分页、筛选、排序                 | 已实测              |
+| `/opac/item.php`                    | GET  | HTML    | 完整书目详情 + 馆藏表                  | 已实测              |
+| `/opac/ajax_item.php`               | GET  | HTML    | 馆藏复本表                             | 已实测              |
+| `/opac/ajax_isbn_marc_no.php`       | GET  | JSON    | 封面地址 + 复本/可借数量摘要           | 已实测              |
+| `/opac/show_format_marc.php`        | GET  | HTML    | MARC 机读格式                          | 已实测              |
+| `/opac/ajax_lend_trend.php`         | GET  | JSON    | 逐年借阅趋势                           | 已实测              |
+| `/opac/ajax_lend_related.php`       | GET  | HTML    | 相关借阅                               | 已实测              |
+| `/opac/ajax_shelf_related.php`      | GET  | HTML    | 相关收藏                               | 已实测              |
+| `/opac/ajax_review_list.php`        | GET  | HTML    | 图书评论                               | 已实测              |
+| `/opac/ajax_curriculum_list.php`    | GET  | HTML    | 参考书架/课程关联                      | 已实测              |
+| `/opac/ajax_same_author.php`        | GET  | HTML    | 同作者图书                             | 已实测              |
+| `/opac/ajax_likehood_book.php`      | GET  | HTML    | 相似图书                               | 已实测              |
+| `/opac/ajax_search_spec.php`        | POST | JSON    | 责任者规范库                           | 可达，本次测试 0 条 |
+| `/opac/ajax_search_ebook.php`       | POST | JSON    | 电子书检索                             | 可达，本次测试 0 条 |
+| `/opac/ajax_adv_jump.php`           | GET  | 302     | 关键词深链跳转                         | 已实测              |
+| `/opac/ajax_topten_adv.php`         | GET  | HTML    | 首页热门检索词                         | 已实测              |
+| `/opac/ajax_top_lend_shelf.php`     | GET  | HTML    | 首页热门借阅                           | 已实测              |
+| `/opac/ajax_topkeywords_js_adv.php` | GET  | HTML/JS | 首页热词云数据                         | 已实测              |
 
 ## 4. 检索配置接口
 
@@ -259,9 +259,7 @@ set-cookie: PHPSESSID=...
     { "code": "00002", "name": "嘉庚外文书库" },
     { "code": "00011", "name": "保存本二级书库" }
   ],
-  "deptList": [
-    { "code": "00", "name": "总馆" }
-  ],
+  "deptList": [{ "code": "00", "name": "总馆" }],
   "deptLocationList": {
     "00": ["00001", "00002", "00011"]
   },
@@ -289,9 +287,7 @@ set-cookie: PHPSESSID=...
     { "code": "09", "name": "出版社" },
     { "code": "10", "name": "丛书名" }
   ],
-  "limitersList": [
-    { "type": "ymrange", "id": "DT", "label": "出版年", "start": "1900", "end": "2026" }
-  ],
+  "limitersList": [{ "type": "ymrange", "id": "DT", "label": "出版年", "start": "1900", "end": "2026" }],
   "spec_lib": "1",
   "ebook_lib": "1",
   "need_translate": "0",
@@ -319,18 +315,18 @@ Content-Type: application/json
 
 请求体字段：
 
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `searchWords` | array | 是 | 检索词组。至少一个，且至少一个 `fieldValue` 非空 |
-| `filters` | array | 是 | 分面 AND 筛选，元素为 `{fieldName, values}` |
-| `unionFilters` | array | 否 | 分面 OR 筛选，目前确认 `locationUnionFacet` 可用 |
-| `limiter` | array | 否 | 限定条件，目前确认 `DT:起始年/结束年` |
-| `sortField` | string | 否 | 排序字段，默认 `relevance` |
-| `sortType` | string | 否 | `asc` / `desc`，默认 `desc` |
-| `pageSize` | int | 否 | 每页数量，默认 20；实测 1–1000 可用 |
-| `pageCount` | int | 否 | 页码，从 1 开始 |
-| `locale` | string | 否 | `zh_CN` / `en_US`；检索结果未受其影响 |
-| `first` | bool | 否 | 页面首次检索标记；省略不影响结果 |
+| 字段           | 类型   | 必填 | 说明                                             |
+| -------------- | ------ | ---- | ------------------------------------------------ |
+| `searchWords`  | array  | 是   | 检索词组。至少一个，且至少一个 `fieldValue` 非空 |
+| `filters`      | array  | 是   | 分面 AND 筛选，元素为 `{fieldName, values}`      |
+| `unionFilters` | array  | 否   | 分面 OR 筛选，目前确认 `locationUnionFacet` 可用 |
+| `limiter`      | array  | 否   | 限定条件，目前确认 `DT:起始年/结束年`            |
+| `sortField`    | string | 否   | 排序字段，默认 `relevance`                       |
+| `sortType`     | string | 否   | `asc` / `desc`，默认 `desc`                      |
+| `pageSize`     | int    | 否   | 每页数量，默认 20；实测 1–1000 可用              |
+| `pageCount`    | int    | 否   | 页码，从 1 开始                                  |
+| `locale`       | string | 否   | `zh_CN` / `en_US`；检索结果未受其影响            |
+| `first`        | bool   | 否   | 页面首次检索标记；省略不影响结果                 |
 
 `filters` 必须是数组。缺失/`null`/字符串会返回应用层错误；即使没有筛选，也建议传 `[]`。
 
@@ -340,25 +336,23 @@ Content-Type: application/json
 
 ```json
 {
-  "fieldList": [
-    { "fieldCode": "02", "fieldValue": "人工智能", "fieldConj": "AND" }
-  ]
+  "fieldList": [{ "fieldCode": "02", "fieldValue": "人工智能", "fieldConj": "AND" }]
 }
 ```
 
 已确认的字段码：
 
-| `fieldCode` | 含义 | 说明 |
-| --- | --- | --- |
-| `any` 或空字符串 | 任意词 | 空字符串与 `any` 实测等价 |
-| `02` | 题名 | 支持题名片段 |
-| `03` | 责任者 | 作者、编者、团体责任者 |
-| `04` | 主题词 | 主题标目 |
-| `05` | ISBN | 带不带连字符均可命中同一条记录 |
-| `07` | 分类号 | 中图法分类号；大小写不敏感 |
-| `08` | 索书号 | **大小写敏感**，调用前转大写 |
-| `09` | 出版社 | 出版社名称 |
-| `10` | 丛书名 | 丛书/系列名 |
+| `fieldCode`      | 含义   | 说明                           |
+| ---------------- | ------ | ------------------------------ |
+| `any` 或空字符串 | 任意词 | 空字符串与 `any` 实测等价      |
+| `02`             | 题名   | 支持题名片段                   |
+| `03`             | 责任者 | 作者、编者、团体责任者         |
+| `04`             | 主题词 | 主题标目                       |
+| `05`             | ISBN   | 带不带连字符均可命中同一条记录 |
+| `07`             | 分类号 | 中图法分类号；大小写不敏感     |
+| `08`             | 索书号 | **大小写敏感**，调用前转大写   |
+| `09`             | 出版社 | 出版社名称                     |
+| `10`             | 丛书名 | 丛书/系列名                    |
 
 检索值规则：
 
@@ -380,13 +374,13 @@ Content-Type: application/json
 - A 组：题名 `人工智能`（2838 条）与责任者 `焦李成`（27 条），交集 21 条；
 - B 组：题名 `数学`（3664 条）与责任者 `焦李成`（27 条），无交集。
 
-| 请求形态 | 命中数 | 解释 |
-| --- | --- | --- |
-| A 组，两个字段都 `AND` | 21 | 交集 |
-| A 组，两个字段都 `OR` | 2844 | 并集（2838 + 27 − 21） |
-| A 组，只在第一个字段写 `OR` | 21 | 被当作 AND |
-| B 组，只在第二个字段写 `OR` | 3691 | 并集（3664 + 27） |
-| A 组，拆成两个 `searchWords` 组 | 21 | 组间 AND |
+| 请求形态                        | 命中数 | 解释                   |
+| ------------------------------- | ------ | ---------------------- |
+| A 组，两个字段都 `AND`          | 21     | 交集                   |
+| A 组，两个字段都 `OR`           | 2844   | 并集（2838 + 27 − 21） |
+| A 组，只在第一个字段写 `OR`     | 21     | 被当作 AND             |
+| B 组，只在第二个字段写 `OR`     | 3691   | 并集（3664 + 27）      |
+| A 组，拆成两个 `searchWords` 组 | 21     | 组间 AND               |
 
 结论：
 
@@ -411,16 +405,16 @@ Content-Type: application/json
 
 可用分面：
 
-| `fieldName` | 标签 | `code` 示例 | 说明 |
-| --- | --- | --- | --- |
-| `subjectFacet` | 主题词 | `人工智能`、`机器学习` | 含拼音形式的主题词 |
-| `locationFacet` | 馆藏地 | `00001`、`00004`、`00007` | 5 位馆藏地代码 |
-| `authorFacet` | 作者 | `焦李成`、`王晓华著` | 带“著”的变体也会出现 |
-| `docTypeFacet` | 文献类型 | `01`、`02`、`11`、`12` | 与 `docTypeList` 对应 |
-| `clsNoFacet` | 分类 | `T`、`F`、`G` | 中图法一级类目 |
-| `langFacet` | 语言 | `CHI`、`ENG`、`MUL` | 语言代码 |
-| `publisherFacet` | 出版社 | `人民邮电出版社 ` | **code 可能带尾部空格** |
-| `pubYearFacet` | 出版年份 | `2025`、`2024` | 年份字符串 |
+| `fieldName`      | 标签     | `code` 示例               | 说明                    |
+| ---------------- | -------- | ------------------------- | ----------------------- |
+| `subjectFacet`   | 主题词   | `人工智能`、`机器学习`    | 含拼音形式的主题词      |
+| `locationFacet`  | 馆藏地   | `00001`、`00004`、`00007` | 5 位馆藏地代码          |
+| `authorFacet`    | 作者     | `焦李成`、`王晓华著`      | 带“著”的变体也会出现    |
+| `docTypeFacet`   | 文献类型 | `01`、`02`、`11`、`12`    | 与 `docTypeList` 对应   |
+| `clsNoFacet`     | 分类     | `T`、`F`、`G`             | 中图法一级类目          |
+| `langFacet`      | 语言     | `CHI`、`ENG`、`MUL`       | 语言代码                |
+| `publisherFacet` | 出版社   | `人民邮电出版社 `         | **code 可能带尾部空格** |
+| `pubYearFacet`   | 出版年份 | `2025`、`2024`            | 年份字符串              |
 
 实测语义：
 
@@ -469,15 +463,15 @@ Content-Type: application/json
 
 排序字段来自 `sortsList`：
 
-| `sortField` | 含义 | 实测说明 |
-| --- | --- | --- |
-| `relevance` | 相关度 | 默认；相同分数时顺序可能变化 |
-| `cataDate` | 入藏日期 | 测试中最新入藏的记录排在前面 |
-| `title` | 题名 | 字典序；数字开头的题名会排在中文前 |
-| `author` | 责任者 | 字符串排序 |
-| `callNo` | 索书号 | 空索书号可能排在最前 |
-| `publisher` | 出版社 | 字符串排序 |
-| `pubYear` | 出版日期 | 年份是字符串，`[2017]` 之类格式可能影响顺序 |
+| `sortField` | 含义     | 实测说明                                    |
+| ----------- | -------- | ------------------------------------------- |
+| `relevance` | 相关度   | 默认；相同分数时顺序可能变化                |
+| `cataDate`  | 入藏日期 | 测试中最新入藏的记录排在前面                |
+| `title`     | 题名     | 字典序；数字开头的题名会排在中文前          |
+| `author`    | 责任者   | 字符串排序                                  |
+| `callNo`    | 索书号   | 空索书号可能排在最前                        |
+| `publisher` | 出版社   | 字符串排序                                  |
+| `pubYear`   | 出版日期 | 年份是字符串，`[2017]` 之类格式可能影响顺序 |
 
 - `sortType`：`asc` / `desc`；
 - 无二级排序参数；相同排序键的顺序可能变化，分页抓取时建议按 `marcRecNo` 去重；
@@ -493,41 +487,41 @@ Content-Type: application/json
 
 顶层字段：
 
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `total` | int | 命中总数 |
-| `cost` | float | 服务端返回的耗时数值，测试约 0.03–0.07；字段名虽为 cost，但不是金额，按秒理解 |
-| `content` | array | 当前页记录；无结果或超页时为 `[]` |
-| `facetsList` | array | 分面列表，固定 8 个 |
-| `filters` | array | 回显本次 `filters`，不含 `unionFilters`、`limiter` |
+| 字段         | 类型  | 说明                                                                          |
+| ------------ | ----- | ----------------------------------------------------------------------------- |
+| `total`      | int   | 命中总数                                                                      |
+| `cost`       | float | 服务端返回的耗时数值，测试约 0.03–0.07；字段名虽为 cost，但不是金额，按秒理解 |
+| `content`    | array | 当前页记录；无结果或超页时为 `[]`                                             |
+| `facetsList` | array | 分面列表，固定 8 个                                                           |
+| `filters`    | array | 回显本次 `filters`，不含 `unionFilters`、`limiter`                            |
 
 `content` 元素字段：
 
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `author` | string | 责任者；可能为空 |
-| `callNo` | string | 索书号；可能为空 |
-| `docTypeName` | string | 文献类型中文名，如“中文图书” |
-| `isbn` | string | ISBN；可能为空 |
-| `marcRecNo` | string | 10 位书目记录号；详情接口的主键；按字符串保存，保留前导零 |
-| `num` | int | 全局序号，从 1 开始 |
-| `pubYear` | string | 出版年；可能为空或带方括号 |
-| `publisher` | string | 出版社；可能为空 |
+| 字段              | 类型   | 说明                                                          |
+| ----------------- | ------ | ------------------------------------------------------------- |
+| `author`          | string | 责任者；可能为空                                              |
+| `callNo`          | string | 索书号；可能为空                                              |
+| `docTypeName`     | string | 文献类型中文名，如“中文图书”                                  |
+| `isbn`            | string | ISBN；可能为空                                                |
+| `marcRecNo`       | string | 10 位书目记录号；详情接口的主键；按字符串保存，保留前导零     |
+| `num`             | int    | 全局序号，从 1 开始                                           |
+| `pubYear`         | string | 出版年；可能为空或带方括号                                    |
+| `publisher`       | string | 出版社；可能为空                                              |
 | `sourceMarcRecNo` | string | 来源记录号；本次样本中与 `marcRecNo` 相同，但不要假定永远相同 |
-| `title` | string | 题名纯文本，无高亮标签、无封面地址 |
+| `title`           | string | 题名纯文本，无高亮标签、无封面地址                            |
 
 分面 `facetsList` 的固定顺序与含义：
 
-| 顺序 | `id` | `label` | 说明 |
-| --- | --- | --- | --- |
-| 1 | `subjectFacet` | 主题词 | 主题词，含拼音形式 |
-| 2 | `locationFacet` | 馆藏地 | 5 位代码；可能包含配置列表中没有的值 |
-| 3 | `authorFacet` | 作者 | 可能出现“著”后缀变体 |
-| 4 | `docTypeFacet` | 文献类型 | `01/02/11/12` |
-| 5 | `clsNoFacet` | 分类 | 中图法一级类目 |
-| 6 | `langFacet` | 语言 | `CHI/ENG/MUL` |
-| 7 | `publisherFacet` | 出版社 | `code` 可能带尾部空格 |
-| 8 | `pubYearFacet` | 出版年份 | 年份字符串 |
+| 顺序 | `id`             | `label`  | 说明                                 |
+| ---- | ---------------- | -------- | ------------------------------------ |
+| 1    | `subjectFacet`   | 主题词   | 主题词，含拼音形式                   |
+| 2    | `locationFacet`  | 馆藏地   | 5 位代码；可能包含配置列表中没有的值 |
+| 3    | `authorFacet`    | 作者     | 可能出现“著”后缀变体                 |
+| 4    | `docTypeFacet`   | 文献类型 | `01/02/11/12`                        |
+| 5    | `clsNoFacet`     | 分类     | 中图法一级类目                       |
+| 6    | `langFacet`      | 语言     | `CHI/ENG/MUL`                        |
+| 7    | `publisherFacet` | 出版社   | `code` 可能带尾部空格                |
+| 8    | `pubYearFacet`   | 出版年份 | 年份字符串                           |
 
 每个分面元素的 `facetList` 元素为：
 
@@ -539,23 +533,23 @@ Content-Type: application/json
 
 ### 5.9 异常与边界
 
-| 输入 | HTTP | 响应体 | 处理建议 |
-| --- | --- | --- | --- |
-| 正常检索 | 200 | JSON | 正常解析 |
-| 无命中 | 200 | JSON，`total: 0`，`content: []`，分面为空列表 | 显示空态 |
-| 页码超末页 | 200 | JSON，`total` 正常，`content: []` | 回到末页或提示 |
-| `searchWords: []` | 200 | **空响应体（0 字节）** | 先在前端校验，不要请求 |
-| 检索值为空字符串 | 200 | **空响应体（0 字节）** | 先校验非空 |
-| 缺少 `searchWords` | 200 | `{"err":true,"errMsg":"检索失败，JSONObject[\"searchWords\"] is not a JSONArray."}` | 读 `err` |
-| `fieldList` 缺少 `fieldCode` | 200 | 应用层错误，提示 `fieldCode not found` | 补全字段 |
-| `fieldList` 缺少 `fieldValue` | 200 | 应用层错误，提示 `fieldValue not found` | 补全字段 |
-| `filters` 为 `null`/字符串 | 200 | 应用层错误，提示 `filters is not a JSONArray` | 始终传数组 |
-| `limiter` 年份非法 | 200 | 应用层错误，提示 `For input string` | 先做数字校验 |
-| 未知分面 | 200 | `total: 0`，分面为空 | 校验分面名 |
-| 未知字段码 | 200 | `total: 0` | 校验字段码 |
-| 索书号小写 | 200 | `total: 0` | 调用前转大写 |
-| GET 请求 | 200 | 应用层错误（没有请求体） | 必须用 POST |
-| 非法 JSON | 500 | Apache HTML 错误页 | 记录 500，检查请求体 |
+| 输入                          | HTTP | 响应体                                                                              | 处理建议               |
+| ----------------------------- | ---- | ----------------------------------------------------------------------------------- | ---------------------- |
+| 正常检索                      | 200  | JSON                                                                                | 正常解析               |
+| 无命中                        | 200  | JSON，`total: 0`，`content: []`，分面为空列表                                       | 显示空态               |
+| 页码超末页                    | 200  | JSON，`total` 正常，`content: []`                                                   | 回到末页或提示         |
+| `searchWords: []`             | 200  | **空响应体（0 字节）**                                                              | 先在前端校验，不要请求 |
+| 检索值为空字符串              | 200  | **空响应体（0 字节）**                                                              | 先校验非空             |
+| 缺少 `searchWords`            | 200  | `{"err":true,"errMsg":"检索失败，JSONObject[\"searchWords\"] is not a JSONArray."}` | 读 `err`               |
+| `fieldList` 缺少 `fieldCode`  | 200  | 应用层错误，提示 `fieldCode not found`                                              | 补全字段               |
+| `fieldList` 缺少 `fieldValue` | 200  | 应用层错误，提示 `fieldValue not found`                                             | 补全字段               |
+| `filters` 为 `null`/字符串    | 200  | 应用层错误，提示 `filters is not a JSONArray`                                       | 始终传数组             |
+| `limiter` 年份非法            | 200  | 应用层错误，提示 `For input string`                                                 | 先做数字校验           |
+| 未知分面                      | 200  | `total: 0`，分面为空                                                                | 校验分面名             |
+| 未知字段码                    | 200  | `total: 0`                                                                          | 校验字段码             |
+| 索书号小写                    | 200  | `total: 0`                                                                          | 调用前转大写           |
+| GET 请求                      | 200  | 应用层错误（没有请求体）                                                            | 必须用 POST            |
+| 非法 JSON                     | 500  | Apache HTML 错误页                                                                  | 记录 500，检查请求体   |
 
 应用层错误统一是：
 
@@ -569,34 +563,34 @@ Content-Type: application/json
 
 以下为 2026-10-25 的抽样，便于复核接口行为：
 
-| 用例 | 请求要点 | 命中数 |
-| --- | --- | --- |
-| 任意词 | `any=人工智能` | 8455 |
-| 题名精确短语 | `02=人工智能应用基础` | 15 |
-| 题名片段 | `02=人工智能` | 2838 |
-| 责任者 | `03=焦李成` | 27 |
-| 主题词 | `04=人工智能` | 3868 |
-| ISBN 带连字符 | `05=978-7-118-13847-4` | 1 |
-| ISBN 不带连字符 | `05=9787118138474` | 1（同一条） |
-| 分类号小写 | `07=tp18` | 2664 |
-| 索书号小写 | `08=tp18/1574` | 0 |
-| 索书号大写 | `08=TP18/1574` | 1 |
-| 出版社带空格 | `09=人民邮电出版社` | 9812 |
-| 丛书名 | `10=人工智能系列教材` | 71 |
-| 多词任意词 | `any=人工智能 应用` | 4992 |
-| 多词题名 | `02=人工智能 应用` | 543 |
-| 引号题名 | `02="人工智能 应用"` | 543 |
-| 主题筛选 | `subjectFacet=人工智能` | 3802 |
-| 主题双值 | `subjectFacet=人工智能 + 机器学习` | 33 |
-| 馆藏地双值 | `locationFacet=00001 + 00002` | 0 |
-| 馆藏地 OR | `unionFilters=00002 + 00004` | 3 |
-| 主题 + 馆藏地 OR | `subjectFacet=人工智能` + 上述 OR | 1 |
-| 出版年限制 | `DT:2020/2025` | 6577 |
-| 出版年开放下限 | `DT:0/2020` | 1408 |
-| 第 2 页 | `pageCount=2, pageSize=20` | 8455，首条 `num=21` |
-| 超末页 | `pageCount=9999` | 8455，`content=[]` |
-| 双字段 OR | `人工智能` + `焦李成`，两个字段都 OR | 2844 |
-| 双字段 AND | 同上，两个字段都 AND | 21 |
+| 用例             | 请求要点                             | 命中数              |
+| ---------------- | ------------------------------------ | ------------------- |
+| 任意词           | `any=人工智能`                       | 8455                |
+| 题名精确短语     | `02=人工智能应用基础`                | 15                  |
+| 题名片段         | `02=人工智能`                        | 2838                |
+| 责任者           | `03=焦李成`                          | 27                  |
+| 主题词           | `04=人工智能`                        | 3868                |
+| ISBN 带连字符    | `05=978-7-118-13847-4`               | 1                   |
+| ISBN 不带连字符  | `05=9787118138474`                   | 1（同一条）         |
+| 分类号小写       | `07=tp18`                            | 2664                |
+| 索书号小写       | `08=tp18/1574`                       | 0                   |
+| 索书号大写       | `08=TP18/1574`                       | 1                   |
+| 出版社带空格     | `09=人民邮电出版社`                  | 9812                |
+| 丛书名           | `10=人工智能系列教材`                | 71                  |
+| 多词任意词       | `any=人工智能 应用`                  | 4992                |
+| 多词题名         | `02=人工智能 应用`                   | 543                 |
+| 引号题名         | `02="人工智能 应用"`                 | 543                 |
+| 主题筛选         | `subjectFacet=人工智能`              | 3802                |
+| 主题双值         | `subjectFacet=人工智能 + 机器学习`   | 33                  |
+| 馆藏地双值       | `locationFacet=00001 + 00002`        | 0                   |
+| 馆藏地 OR        | `unionFilters=00002 + 00004`         | 3                   |
+| 主题 + 馆藏地 OR | `subjectFacet=人工智能` + 上述 OR    | 1                   |
+| 出版年限制       | `DT:2020/2025`                       | 6577                |
+| 出版年开放下限   | `DT:0/2020`                          | 1408                |
+| 第 2 页          | `pageCount=2, pageSize=20`           | 8455，首条 `num=21` |
+| 超末页           | `pageCount=9999`                     | 8455，`content=[]`  |
+| 双字段 OR        | `人工智能` + `焦李成`，两个字段都 OR | 2844                |
+| 双字段 AND       | 同上，两个字段都 AND                 | 21                  |
 
 ## 6. 详情与馆藏
 
@@ -610,18 +604,18 @@ Content-Type: application/json
 
 实测字段（以 `0004661997` 为例）：
 
-| 标签 | 值 |
-| --- | --- |
-| 题名/责任者 | 人工智能应用基础/人工智能教材编写组编 |
-| 出版发行项 | 北京:国防工业出版社,2025 |
-| ISBN及定价 | 978-7-118-13847-4/CNY58.00 |
-| 载体形态项 | xiii, 229页:图;24cm |
-| 丛编项 | 人工智能系列教材 |
-| 团体责任者 | 人工智能教材编写组 编 |
-| 学科主题 | 人工智能-教材 |
-| 中图法分类号 | TP18 |
-| 一般附注 | 新时代通识课教材 学生版 |
-| 书目附注 | 有书目 |
+| 标签         | 值                                     |
+| ------------ | -------------------------------------- |
+| 题名/责任者  | 人工智能应用基础/人工智能教材编写组编  |
+| 出版发行项   | 北京:国防工业出版社,2025               |
+| ISBN及定价   | 978-7-118-13847-4/CNY58.00             |
+| 载体形态项   | xiii, 229页:图;24cm                    |
+| 丛编项       | 人工智能系列教材                       |
+| 团体责任者   | 人工智能教材编写组 编                  |
+| 学科主题     | 人工智能-教材                          |
+| 中图法分类号 | TP18                                   |
+| 一般附注     | 新时代通识课教材 学生版                |
+| 书目附注     | 有书目                                 |
 | 提要文摘附注 | 本书涵盖人工智能的基础理论与核心技术…… |
 
 字段并不固定，缺失的标签不会出现。值中的中文常以 `&#x...;` 数字字符引用形式出现，
@@ -691,7 +685,7 @@ Content-Type: application/json
 页面“机读格式(MARC)”链接中的一长串 opaque id。例如：
 
 ```html
-<a href="show_format_marc.php?marc_no=5534043507665467056653610065056854635339">
+<a href="show_format_marc.php?marc_no=5534043507665467056653610065056854635339"></a>
 ```
 
 - 用 opaque id 请求：200，返回 000/001/005/010/100… 等 MARC 字段；
@@ -700,17 +694,17 @@ Content-Type: application/json
 
 ### 6.5 借阅趋势与相关资源
 
-| 接口 | 关键参数 | 返回 | 说明 |
-| --- | --- | --- | --- |
-| `/opac/ajax_lend_trend.php` | `id={marcRecNo}` | JSON 数组 | 逐年借阅趋势 |
-| `/opac/lendline.php` | `id={marcRecNo}` | HTML | 趋势图页面，不是 API |
-| `/opac/ajax_lend_related.php` | `marc_no`, `call_no` | HTML 表格 | 相关借阅 |
-| `/opac/ajax_shelf_related.php` | `marc_no`, `call_no` | HTML 表格 | 相关收藏，可能“暂无数据” |
-| `/opac/ajax_review_list.php` | `marc_no` | HTML | 评论列表与登录提示 |
-| `/opac/ajax_curriculum_list.php` | `marc_no` | HTML | 参考书架/课程关联 |
-| `/opac/ajax_same_author.php` | `marc_no` | HTML 表格 | 同作者图书 |
-| `/opac/ajax_likehood_book.php` | `marc_no` | HTML | 相似图书轮播 |
-| `/opac/cadal_book.php` | `isbn`, `title` | HTML | CADAL 电子书链接，外部资源可能失效 |
+| 接口                             | 关键参数             | 返回      | 说明                               |
+| -------------------------------- | -------------------- | --------- | ---------------------------------- |
+| `/opac/ajax_lend_trend.php`      | `id={marcRecNo}`     | JSON 数组 | 逐年借阅趋势                       |
+| `/opac/lendline.php`             | `id={marcRecNo}`     | HTML      | 趋势图页面，不是 API               |
+| `/opac/ajax_lend_related.php`    | `marc_no`, `call_no` | HTML 表格 | 相关借阅                           |
+| `/opac/ajax_shelf_related.php`   | `marc_no`, `call_no` | HTML 表格 | 相关收藏，可能“暂无数据”           |
+| `/opac/ajax_review_list.php`     | `marc_no`            | HTML      | 评论列表与登录提示                 |
+| `/opac/ajax_curriculum_list.php` | `marc_no`            | HTML      | 参考书架/课程关联                  |
+| `/opac/ajax_same_author.php`     | `marc_no`            | HTML 表格 | 同作者图书                         |
+| `/opac/ajax_likehood_book.php`   | `marc_no`            | HTML      | 相似图书轮播                       |
+| `/opac/cadal_book.php`           | `isbn`, `title`      | HTML      | CADAL 电子书链接，外部资源可能失效 |
 
 `ajax_lend_trend.php` 示例：
 
@@ -726,12 +720,12 @@ Content-Type: application/json
 
 ### 6.6 已失效或不可用
 
-| 接口 | 实测 | 替代 |
-| --- | --- | --- |
-| `/opac/ajax_adv_lend_avl.php` | 404 `File not found.` | `ajax_isbn_marc_no.php` |
-| `/opac/ajax_douban_image.php` | 404 `File not found.` | 无 |
-| `/opac/ajax_hist.php` | 404 `File not found.` | 无 |
-| `/opac/ajax_douban.php` | 200，但 `summary`/`author_intro`/`link` 为空 | 不要依赖 |
+| 接口                          | 实测                                         | 替代                    |
+| ----------------------------- | -------------------------------------------- | ----------------------- |
+| `/opac/ajax_adv_lend_avl.php` | 404 `File not found.`                        | `ajax_isbn_marc_no.php` |
+| `/opac/ajax_douban_image.php` | 404 `File not found.`                        | 无                      |
+| `/opac/ajax_hist.php`         | 404 `File not found.`                        | 无                      |
+| `/opac/ajax_douban.php`       | 200，但 `summary`/`author_intro`/`link` 为空 | 不要依赖                |
 
 ## 7. 其它检索与辅助接口
 
@@ -773,12 +767,12 @@ q=人工智能&sType=02&pageSize=10&page=1
 
 ### 7.3 深链与页面跳转
 
-| 接口 | 行为 |
-| --- | --- |
-| `GET /opac/ajax_adv_jump.php?locale=zh_CN&sType0=any&q0=人工智能` | 302 到 `search_adv.php#/index?...` |
-| `GET /opac/ajax_adv_author_jump.php?marc_no=...` | 302 到 `search_adv.php#/index?sType0=03` |
-| `GET /opac/openlink.php?title=...` | 返回服务端渲染的检索结果 HTML，不是 JSON |
-| `GET /locale/ajax_change_locale.php?lan=English` | 200 空响应，设置页面语言；不是检索语言参数 |
+| 接口                                                              | 行为                                       |
+| ----------------------------------------------------------------- | ------------------------------------------ |
+| `GET /opac/ajax_adv_jump.php?locale=zh_CN&sType0=any&q0=人工智能` | 302 到 `search_adv.php#/index?...`         |
+| `GET /opac/ajax_adv_author_jump.php?marc_no=...`                  | 302 到 `search_adv.php#/index?sType0=03`   |
+| `GET /opac/openlink.php?title=...`                                | 返回服务端渲染的检索结果 HTML，不是 JSON   |
+| `GET /locale/ajax_change_locale.php?lan=English`                  | 200 空响应，设置页面语言；不是检索语言参数 |
 
 深链适合给用户一个可点击的检索入口，不适合程序化取数。
 
@@ -786,21 +780,21 @@ q=人工智能&sType=02&pageSize=10&page=1
 
 首页小挂件：
 
-| 接口 | 返回 | 缓存 |
-| --- | --- | --- |
-| `GET /opac/ajax_topten_adv.php` | HTML 热门检索词链接 | `max-age=360` |
-| `GET /opac/ajax_top_lend_shelf.php` | HTML 热门借阅（10 条）+ 热门图书（10 条） | `max-age=7200` |
-| `GET /opac/ajax_topkeywords_js_adv.php` | HTML/JS 热词云数据（`options.list`） | `max-age=360` |
+| 接口                                    | 返回                                      | 缓存           |
+| --------------------------------------- | ----------------------------------------- | -------------- |
+| `GET /opac/ajax_topten_adv.php`         | HTML 热门检索词链接                       | `max-age=360`  |
+| `GET /opac/ajax_top_lend_shelf.php`     | HTML 热门借阅（10 条）+ 热门图书（10 条） | `max-age=7200` |
+| `GET /opac/ajax_topkeywords_js_adv.php` | HTML/JS 热词云数据（`options.list`）      | `max-age=360`  |
 
 完整榜单页（HTML，表格 `table.table_line`，默认最多 100 条）：
 
-| 页面 | 统计口径 | 列 |
-| --- | --- | --- |
-| `/top/top_lend.php` | 近 3 个月借阅次数 | 排名、题名、责任者、出版信息、索书号、馆藏数、借阅册次、借阅比 |
-| `/top/top_score.php?cls_no=ALL&sort=score` | 总体评价 | 排名、题名、责任者、出版信息、索书号、星级图片、评价人次 |
-| `/top/top_shelf.php` | 收藏人次 | 排名、题名、责任者、出版信息、索书号、收藏人次 |
-| `/top/top_book.php` | 浏览次数 | 排名、题名、责任者、出版信息、索书号、浏览次数 |
-| `/opac/top100_adv.php` | 近 1 个月检索次数 | 热门检索词与次数（单元格文本形如 `人工智能 (48)`） |
+| 页面                                       | 统计口径          | 列                                                             |
+| ------------------------------------------ | ----------------- | -------------------------------------------------------------- |
+| `/top/top_lend.php`                        | 近 3 个月借阅次数 | 排名、题名、责任者、出版信息、索书号、馆藏数、借阅册次、借阅比 |
+| `/top/top_score.php?cls_no=ALL&sort=score` | 总体评价          | 排名、题名、责任者、出版信息、索书号、星级图片、评价人次       |
+| `/top/top_shelf.php`                       | 收藏人次          | 排名、题名、责任者、出版信息、索书号、收藏人次                 |
+| `/top/top_book.php`                        | 浏览次数          | 排名、题名、责任者、出版信息、索书号、浏览次数                 |
+| `/opac/top100_adv.php`                     | 近 1 个月检索次数 | 热门检索词与次数（单元格文本形如 `人工智能 (48)`）             |
 
 这些页面可以按中图法一级类目筛选（`?cls_no=A`、`?cls_no=T` 等）；评分页还可通过
 `sort=score/person/best/worst` 切换口径。星级不是文本，需从 `star5.gif` 之类的图片名解析。
@@ -810,15 +804,15 @@ q=人工智能&sType=02&pageSize=10&page=1
 
 图书馆官网 `https://library.xujc.com/` 首页“图书选项卡区域”提供 7 个栏目：
 
-| 栏目 | 首页 tab id | 列表页 |
-| --- | --- | --- |
-| “嘉”有新书 | 无卡片，直接链接列表页 | `https://library.xujc.com/wjwyxs/list.htm` |
-| ❤·嘉圖（图书借阅榜单） | `jtbd` | `https://library.xujc.com/wwjtwtsjybdw_7884/list.htm` |
-| 遇见Book（精读图书推荐） | `yjbk` | `https://library.xujc.com/yjBookwjdtstjw/list.htm` |
-| 专题书单 | `ztsd` | `https://library.xujc.com/ztsd_7886/list.htm` |
-| 获奖图书推荐 | `recommend` | `https://library.xujc.com/lxwxj/list.htm` |
-| 节日节气书单 | `time` | `https://library.xujc.com/mdwxj/list.htm` |
-| 码上看书 | `data` | `https://library.xujc.com/snawxj/list.htm` |
+| 栏目                     | 首页 tab id            | 列表页                                                |
+| ------------------------ | ---------------------- | ----------------------------------------------------- |
+| “嘉”有新书               | 无卡片，直接链接列表页 | `https://library.xujc.com/wjwyxs/list.htm`            |
+| ❤·嘉圖（图书借阅榜单）   | `jtbd`                 | `https://library.xujc.com/wwjtwtsjybdw_7884/list.htm` |
+| 遇见Book（精读图书推荐） | `yjbk`                 | `https://library.xujc.com/yjBookwjdtstjw/list.htm`    |
+| 专题书单                 | `ztsd`                 | `https://library.xujc.com/ztsd_7886/list.htm`         |
+| 获奖图书推荐             | `recommend`            | `https://library.xujc.com/lxwxj/list.htm`             |
+| 节日节气书单             | `time`                 | `https://library.xujc.com/mdwxj/list.htm`             |
+| 码上看书                 | `data`                 | `https://library.xujc.com/snawxj/list.htm`            |
 
 首页每个 tab 通常有 8 张 `.book-card`，可直接解析出：
 
@@ -861,13 +855,13 @@ q=人工智能&sType=02&pageSize=10&page=1
 
 `BOOK_DATA_SOURCE=online` 时，前端图书检索页使用：
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/v1/catalog/config` | 当前数据源、检索字段、能力开关与提示 |
-| GET | `/api/v1/catalog/search` | `q`、`field`、`page`、`size`、`sort`、`order` |
-| GET | `/api/v1/catalog/books/{marc_no}` | 书目详情 + 馆藏复本 |
-| GET | `/api/v1/catalog/books/{marc_no}/holdings` | 复本馆藏地、架位与状态 |
-| GET | `/api/v1/catalog/highlights` | OPAC 热门榜与官网书单快照（每组 `limit` 上限 20） |
+| 方法 | 路径                                       | 说明                                              |
+| ---- | ------------------------------------------ | ------------------------------------------------- |
+| GET  | `/api/v1/catalog/config`                   | 当前数据源、检索字段、能力开关与提示              |
+| GET  | `/api/v1/catalog/search`                   | `q`、`field`、`page`、`size`、`sort`、`order`     |
+| GET  | `/api/v1/catalog/books/{marc_no}`          | 书目详情 + 馆藏复本                               |
+| GET  | `/api/v1/catalog/books/{marc_no}/holdings` | 复本馆藏地、架位与状态                            |
+| GET  | `/api/v1/catalog/highlights`               | OPAC 热门榜与官网书单快照（每组 `limit` 上限 20） |
 
 `db` 模式下检索/详情/馆藏返回 409，`config` 仍返回本地模式信息；本地面向管理端的
 `/api/v1/books` 端点不变。
@@ -886,13 +880,13 @@ q=人工智能&sType=02&pageSize=10&page=1
 
 工具名保持不变，online 模式只替换实现与描述：
 
-| 工具 | online 行为 |
-| --- | --- |
-| `search_books` | 支持 `field`（any/title/author/isbn/call_no/marc_no），返回 marc_no、题名、责任者、出版信息与索书号 |
-| `get_book_detail` | 支持 `title` 或 `marc_no`，解析 item.php 的书目字段与 ajax_item.php 的复本 |
-| `get_book_location` | 优先 marc_no，其次 call_no（自动转大写），最后 title；返回各复本位置与状态 |
-| `recommend_books` | 按偏好并发检索 OPAC，去重后最多 8 本；空偏好时按入藏日期取候选 |
-| `get_book_highlights` | 读取热门榜与官网书单快照；`kind` 支持 borrow/score/favorite/view/search/curated |
+| 工具                  | online 行为                                                                                         |
+| --------------------- | --------------------------------------------------------------------------------------------------- |
+| `search_books`        | 支持 `field`（any/title/author/isbn/call_no/marc_no），返回 marc_no、题名、责任者、出版信息与索书号 |
+| `get_book_detail`     | 支持 `title` 或 `marc_no`，解析 item.php 的书目字段与 ajax_item.php 的复本                          |
+| `get_book_location`   | 优先 marc_no，其次 call_no（自动转大写），最后 title；返回各复本位置与状态                          |
+| `recommend_books`     | 按偏好并发检索 OPAC，去重后最多 8 本；空偏好时按入藏日期取候选                                      |
+| `get_book_highlights` | 读取热门榜与官网书单快照；`kind` 支持 borrow/score/favorite/view/search/curated                     |
 
 工具描述会明确说明在线模式不含本地借阅状态、不能执行预约/委托/借阅操作；
 游客模式不保存推荐记录，登录用户的推荐记录仍会写入 `RecommendationRecord`。
@@ -922,19 +916,19 @@ OPAC 的复本列表与“在 OPAC 查看原始记录”链接。本地管理端
 
 ### 9.2 数据映射
 
-| OPAC 字段 | 本项目可用字段 | 说明 |
-| --- | --- | --- |
-| `marcRecNo` | `Book.marc_no` | 唯一记录号；详情与馆藏查询的键；按字符串保存，保留前导零 |
-| `title` | `Book.title` | 题名 |
-| `author` | `Book.author` | 责任者 |
-| `publisher` | `Book.publisher` | 出版社 |
-| `pubYear` | 无直接对应列 | 年份是字符串，可能带方括号；不要误写到 `Book.category` |
-| `isbn` | `Book.isbn` | 可能为空 |
-| `callNo` | `Book.call_no` | 可能为空；架位回退时可用 |
-| 馆藏地表 `title` | `Location` / `Book.location_id` | 来自 `ajax_item.php`，不是搜索结果字段 |
-| 馆藏状态 | `Book.status` 需归一化 | OPAC 文本（如“可借”）与本地枚举 `available/borrowed/reserved` 不同 |
-| `docTypeName` | 无直接对应列 | 它是文献类型，不是分类；不要写进 `Book.category` |
-| `clsNoFacet` / `中图法分类号` | 可用于 `Book.category` | 只有分类号，需映射为完整类别名后再复用 |
+| OPAC 字段                     | 本项目可用字段                  | 说明                                                               |
+| ----------------------------- | ------------------------------- | ------------------------------------------------------------------ |
+| `marcRecNo`                   | `Book.marc_no`                  | 唯一记录号；详情与馆藏查询的键；按字符串保存，保留前导零           |
+| `title`                       | `Book.title`                    | 题名                                                               |
+| `author`                      | `Book.author`                   | 责任者                                                             |
+| `publisher`                   | `Book.publisher`                | 出版社                                                             |
+| `pubYear`                     | 无直接对应列                    | 年份是字符串，可能带方括号；不要误写到 `Book.category`             |
+| `isbn`                        | `Book.isbn`                     | 可能为空                                                           |
+| `callNo`                      | `Book.call_no`                  | 可能为空；架位回退时可用                                           |
+| 馆藏地表 `title`              | `Location` / `Book.location_id` | 来自 `ajax_item.php`，不是搜索结果字段                             |
+| 馆藏状态                      | `Book.status` 需归一化          | OPAC 文本（如“可借”）与本地枚举 `available/borrowed/reserved` 不同 |
+| `docTypeName`                 | 无直接对应列                    | 它是文献类型，不是分类；不要写进 `Book.category`                   |
+| `clsNoFacet` / `中图法分类号` | 可用于 `Book.category`          | 只有分类号，需映射为完整类别名后再复用                             |
 
 OPAC 的一条书目可以对应多个复本、多个馆藏地，而本地 `Book.location_id` 是单一位置；
 需要保留多馆藏时应在本地拆成馆藏表或只选一个主馆藏地，不要把多个馆藏地拼成一个字符串。

@@ -1,14 +1,12 @@
 # 对话富消息 Phase 1 实现计划：卡片通道与交互表单
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** 在现有 `cards` 通道上增加 `form` 卡片和 `ask_user` 工具，让模型能展示单选/多选问题，用户提交后自动组织成普通用户消息继续对话。
 
 **Architecture:** 后端新增 `ask_user` 工具，用 Pydantic 校验表单并用 `return_direct=True` 结束本轮；`CardCollector.publish()` 发布 `form` 卡片，经现有 `cards` SSE 帧落库。前端新增 `ChoiceFormCard`，只在最后一条非流式助手消息上可操作，提交时调用现有 `sendMessage()`。
 
 **Tech Stack:** FastAPI、LangChain `create_agent`/`@tool`、Pydantic、Vue 3、Pinia、现有 SSE `cards` 协议。
 
-**Spec:** `docs/superpowers/specs/2026-11-08-chat-rich-messages-design.md`
+**Spec:** `docs/specs/2026-11-08-chat-rich-messages-design.md`
 
 > 本计划只覆盖规格中的 Phase 1（卡片通道与交互表单）。网页图片与 Mermaid 在完成本阶段后各自另立计划，避免把两个独立的安全与渲染子系统混在同一次实现里。
 
@@ -26,10 +24,12 @@
 ### Task 1: 通用卡片发布能力
 
 **Files:**
+
 - Modify: `backend/app/utils/context.py`（`CardCollector`）
 - Test: `backend/tests/test_cards_collector.py`（新建）
 
 **Interfaces:**
+
 - Consumes: 现有 `CardCollector.add(kind, mode, items)` 与 `get_cards_collector()`。
 - Produces: `CardCollector.publish(kind: str, mode: str, items: list[dict]) -> bool`；非书目卡片按 `(kind, mode)` 合并，单类最多一组；卡片总组数上限 6。
 
@@ -92,6 +92,7 @@ git commit -m "feat-261108-支持通用对话卡片发布"
 ### Task 2: `ask_user` 工具与提示词注册
 
 **Files:**
+
 - Create: `backend/app/tools/ask_user.py`
 - Modify: `backend/app/tools/registry.py`
 - Modify: `backend/app/prompts/chat_prompt.py`（`TOOL_GUIDANCE` 与速查表）
@@ -99,6 +100,7 @@ git commit -m "feat-261108-支持通用对话卡片发布"
 - Test: `backend/tests/test_ask_user_tool.py`（新建）、`backend/tests/test_feedback_and_registry.py`（更新工具集合）
 
 **Interfaces:**
+
 - Consumes: `CardCollector.publish("form", "ask", ...)`、`get_cards_collector()`。
 - Produces: `ask_user` 工具；卡片 schema：
   `{id, title, description, questions:[{id,label,type,required,options:[{value,label}]}], submit_label, submit_prefix}`。
@@ -175,6 +177,7 @@ git commit -m "feat-261108-增加对话需求确认表单工具"
 ### Task 3: 前端表单卡片
 
 **Files:**
+
 - Create: `frontend/src/components/chat/ChoiceFormCard.vue`
 - Modify: `frontend/src/components/chat/ChatBubble.vue`
 - Modify: `frontend/src/components/chat/MessageList.vue`
@@ -182,6 +185,7 @@ git commit -m "feat-261108-增加对话需求确认表单工具"
 - Test: `frontend/scripts/verify_components_render.mjs`（新增 SSR 用例）
 
 **Interfaces:**
+
 - Consumes: `cards` 中的 `{kind:'form', items:[FormCard]}`。
 - Produces: `ChoiceFormCard` props `{card, active}`，事件 `submit(message: string)`；`ChatBubble` 的 `:form-active` 由 `MessageList` 传入。
 
@@ -215,6 +219,7 @@ emit('submit', message)
 - [ ] **Step 4: 运行前端检查**
 
 Run:
+
 - `cd frontend && npm run build`
 - `npm run verify`
 - `npm run format:check`
@@ -231,6 +236,7 @@ git commit -m "feat-261108-增加对话交互表单卡片"
 ### Task 4: 端到端行为与文档
 
 **Files:**
+
 - Modify: `backend/README.md`（SSE/工具说明，如涉及）
 - Test: `backend/tests/test_chat_streaming.py`（如现有流式测试适合扩展）
 - Manual: 浏览器走查

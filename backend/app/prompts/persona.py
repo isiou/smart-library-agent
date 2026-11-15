@@ -103,7 +103,10 @@ def _load_persona(path: Path) -> Persona:
 
 def _load_personas() -> dict[str, Persona]:
     """按 `personas/*.md` 构建人格表；默认人格排在最前，其余按 key 排序。"""
-    paths = sorted(PERSONAS_DIR.glob("*.md"), key=lambda p: (p.stem != DEFAULT_PERSONA, p.stem))
+    paths = sorted(
+        (p for p in PERSONAS_DIR.glob("*.md") if not p.name.startswith("_")),
+        key=lambda p: (p.stem != DEFAULT_PERSONA, p.stem),
+    )
     return {path.stem: _load_persona(path) for path in paths}
 
 
@@ -140,13 +143,13 @@ def build_persona_block(persona: Persona) -> str:
         examples = (
             "\n"
             + render(
-                load_prompt("persona_voice_examples.md"),
+                load_prompt("personas", "_voice_examples.md"),
                 EXAMPLES="\n\n".join(persona.voice_examples),
             )
             + "\n"
         )
     return render(
-        load_prompt("persona_block.md"),
+        load_prompt("personas", "_block.md"),
         NAME=persona.name,
         TAGLINE=persona.tagline,
         IDENTITY=persona.identity,

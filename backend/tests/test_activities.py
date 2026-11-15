@@ -311,7 +311,7 @@ class TestWechatUrlImport:
 
         from app.database.models import Activity
         from app.database.session import async_session
-        from app.services import activity_service
+        from app.services.activity import sync as activity_sync
 
         url = "https://example.com/activity"
 
@@ -337,7 +337,7 @@ class TestWechatUrlImport:
             calls.append(target)
             return "图书馆讲座活动通知\n欢迎参加本周五举办的专题讲座，现场将介绍馆藏资源与学习方法。"
 
-        monkeypatch.setattr(activity_service, "_scrape", fake_scrape)
+        monkeypatch.setattr(activity_sync, "_scrape", fake_scrape)
         response = client.post(
             "/api/v1/activities/import-urls",
             json={"urls": [url, url], "refine": False},

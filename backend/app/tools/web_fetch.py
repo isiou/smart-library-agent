@@ -14,7 +14,7 @@ from langchain_core.tools import tool
 from app.config import DEEPSEEK_FETCH_MAX_CHARS, ONLINE_DATA_ENABLED
 from app.services.llm_factory import vision_available
 from app.services.search.base import SearchProviderError
-from app.services.search.deepseek import (
+from app.services.search.deepseek_search import (
     fetch_configuration_hint,
     fetch_page,
     fetch_unavailable_message,

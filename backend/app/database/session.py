@@ -98,7 +98,7 @@ if DATABASE_DIALECT != "sqlite":
     raise RuntimeError(
         f"This project is SQLite-only, but DATABASE_URL points at {DATABASE_DIALECT!r}.\n"
         f"  Got: {DATABASE_URL}\n"
-        "  Expected something like: sqlite+aiosqlite:///./data/library.db\n"
+        "  Expected something like: sqlite+aiosqlite:///./data/db/library.db\n"
         "  Unset DATABASE_URL to use the default, or fix it in backend/.env."
     )
 

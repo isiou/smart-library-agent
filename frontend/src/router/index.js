@@ -109,7 +109,7 @@ const routes = [
   {
     path: '/admin',
     name: 'admin',
-    component: () => import('../views/AdminDashboard.vue'),
+    component: () => import('../views/AdminDashboardView.vue'),
     meta: { requiresAuth: true, requiresAdmin: true, title: '管理仪表盘' },
   },
 

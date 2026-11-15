@@ -19,7 +19,7 @@ from scripts.seed_demo import (
 )
 
 
-FIXTURE = pathlib.Path(__file__).resolve().parent.parent / "data" / "demo_sources.json"
+FIXTURE = pathlib.Path(__file__).resolve().parent.parent / "data" / "seed" / "demo_sources.json"
 
 
 @pytest.fixture(scope="module")

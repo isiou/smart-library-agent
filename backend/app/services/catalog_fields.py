@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.schemas.catalog import CatalogOption
+from app.services.catalog_models import CatalogOption
 
 
 # 阅读端公开的检索字段，服务层另支持更细的字段映射。
