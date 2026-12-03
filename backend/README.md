@@ -26,11 +26,8 @@
 cd backend
 
 python -m venv .venv                                        # 首次创建
-.venv/Scripts/python.exe -m pip install -r requirements.txt -c constraints.txt  # Windows
-.venv/bin/pip install -r requirements.txt -c constraints.txt                    # Linux/macOS
-
-# 需要跑测试 / lint 时追加开发依赖
-.venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
+.venv/Scripts/python.exe -m pip install -r requirements.txt  # Windows
+.venv/bin/python -m pip install -r requirements.txt          # Linux/macOS
 
 cp .env.example .env        # 编辑并至少填写 DEEPSEEK_API_KEY
 
@@ -62,9 +59,7 @@ backend/
 │   ├── verify_demo_seed.py      # 填充 / 幂等 / 重置 全循环验证
 │   ├── generate_demo_data.py    # 虚拟读者生成函数（被 seed_demo 调用，非 CLI）
 │   └── check_docs.py            # 文档计数一致性检查
-├── requirements.txt             # 直接依赖清单（UTF-8，带下界）
-├── constraints.txt             # 已验证的运行时版本约束（含 chromadb 1.5.9）
-├── requirements-dev.txt         # ruff + pytest（含 xdist / timeout）
+├── requirements.txt             # 统一的运行与开发依赖清单
 ├── pyproject.toml               # 项目元信息 + ruff / pytest 配置
 ├── .env.example                 # 环境变量示范
 ├── tests/                       # 离线测试（模块数由 check_docs 统计）
@@ -164,7 +159,7 @@ backend/
     │   └── title_prompt.py      # 会话标题（内联 f-string 模板）
     ├── tools/                   # 31 个 LangChain @tool（+ common/registry/arguments）
     │   ├── README.md            # 工具清单大纲（分组与职责索引；契约见各 @tool docstring）
-    │   ├── registry.py          # ToolRegistry（注册 31 个工具）
+    │   ├── registry.py          # ToolRegistry（注册 32 个工具）
     │   ├── arguments.py         # 工具入参清理与限界
     │   ├── common.py            # 图书工具的公共分发、编号匹配与架位格式化
     │   ├── utility.py     # get_current_datetime
@@ -1154,7 +1149,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1508 个测试，全部离线运行（默认 8 进程并行）
+.venv/Scripts/python.exe -m pytest -q                  # 1518 个测试，全部离线运行（默认 8 进程并行）
 .venv/Scripts/python.exe -m pytest -q -n 0             # 串行跑（排查并行相关问题时用）
 .venv/Scripts/python.exe -m ruff check                 # lint（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
@@ -1168,8 +1163,9 @@ worker 之间不共享状态。串行跑耗时明显高于并行，仅在排查�
 仓库没有 CI：提交前跑 `python start.py --check`，它按 AGENTS.md §12 的清单依次执行
 后端 lint / 格式 / pytest / 文档计数与前端格式 / 守卫 / 构建，任何一步失败即退出非零。
 
-`requirements.txt` 是**直接依赖清单**（带下界、UTF-8），不使用 `pip freeze` 输出。`constraints.txt` 锁定当前已验证的运行时版本（尤其是 chromadb 1.5.9 与 langgraph/langchain 组合）；安装时必须同时使用 `-c constraints.txt`。
-开发工具在 `requirements-dev.txt`（`ruff`、`pytest`、`pytest-asyncio`、`pytest-xdist`、`pytest-timeout`）；格式化统一用 `ruff format`。
+`requirements.txt` 统一固定运行依赖、关键间接依赖和开发工具的版本。其余间接依赖由 pip 解析。安装后用 `pip check` 检查声明的版本约束，用全量测试检查运行时兼容性。
+
+OpenAI 3.x 使用 `httpx2`。传给 SDK 的客户端、超时配置和测试传输层均使用 `httpx2` 类型。Ollama、Chroma 及应用自身的 HTTP 请求使用 `httpx`。
 
 端到端验收：数据侧跑 `scripts/verify_demo_seed.py`（填充 / 幂等 / 重置全循环），
 接口侧起服务后看 `/docs`（需先设 `ENABLE_API_DOCS=true` 并重启）。

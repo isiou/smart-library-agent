@@ -843,7 +843,7 @@ export const useChatStore = defineStore('chat', () => {
       if (epoch !== identityEpoch) return
       // 保证界面不会永远停在「流式中」。
       //
-      // 回归绊线：这些标志只在 onDone / onError / catch 里复位时，没有终结帧却正常
+      // 这些标志不能只在 onDone / onError / catch 里复位：没有终结帧却正常
       // 结束的流（`done` 丢失、代理空闲超时、进程重启）会一直禁用输入框、留着闪烁的
       // 气泡，并把已经收到的半截回答丢掉。这里只碰本流自己的哨兵，绝不会覆盖更新的流。
       if (abortController.value && abortController.value.signal === signal) {

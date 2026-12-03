@@ -590,8 +590,8 @@ function countOf(c) {
             <!-- `shelf_address` 是后端 `format_location()` 的唯一输出，始终可用：
                有 Location 行的 22 册种子书显示「3F B区 B-12号书架」，其余 45 万册
                导入馆藏回退成「按索书号 I247.5/628.99 排架」。
-               回归绊线：只读 `book.location` 时，导入馆藏该字段为 null，整个真实馆藏
-               都显示不出位置 —— 后端那条修复在 HTTP 层生效、在页面上等于没做。 -->
+               必须读 `shelf_address` 而不是只读 `book.location`：导入馆藏该字段为 null，整个真实馆藏
+               都显示不出位置 —— 后端那条修复在 HTTP 层生效、在页面上等于没做（所以不能只读 `location`）。 -->
             <div v-if="!isOnline && (book.shelf_address || book.location)" class="book-location">
               <AppIcon name="map-pin" :size="14" />
               <span v-if="book.shelf_address">{{ book.shelf_address }}</span>

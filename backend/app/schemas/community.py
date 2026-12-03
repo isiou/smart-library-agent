@@ -87,6 +87,4 @@ class PeerMatchOut(BaseModel):
     me: InterestProfileOut
     matches: list[PeerMatch]
     communities: list[CommunityOut] = Field(default_factory=list)
-    embedded: bool = Field(
-        description="False when the embedding backend was unavailable and matching fell back to term overlap"
-    )
+    embedded: bool = Field(description="嵌入服务不可用、匹配回退为兴趣词重合度时为 false")

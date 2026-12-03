@@ -40,8 +40,8 @@ def thinking_available() -> bool:
     return LLM_PROVIDER == "deepseek" and DEEPSEEK_THINKING == "enabled"
 
 
-#: `deepseek-flash` 是当前支持 text+image 的模型；旧别名会被官方路由到它。
-_VISION_MODELS = {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"}
+#: `deepseek-flash` 是当前支持 text+image 的模型；退役别名不再列入。
+_VISION_MODELS = {"deepseek-flash"}
 
 
 def vision_available() -> bool:

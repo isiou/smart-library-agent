@@ -9,6 +9,7 @@ import BookResultCards from './BookResultCards.vue'
 import ChoiceFormCard from './ChoiceFormCard.vue'
 import WebImageCards from './WebImageCards.vue'
 import LibraryWorkflowCard from './LibraryWorkflowCard.vue'
+import SvgPreviewCard from './SvgPreviewCard.vue'
 import { useChatStore } from '../../stores/chat'
 import AppIcon from '../common/AppIcon.vue'
 import { categoryLabel, collectionLabel, sourceLabel } from '../../utils/displayLabels'
@@ -367,6 +368,7 @@ function onAnswerClick(event) {
       <WebImageCards v-if="!isUser && !isStreaming && webImageCards.length" :cards="webImageCards" />
 
       <LibraryWorkflowCard v-if="!isUser && !isStreaming && hasCards" :cards="cards" />
+      <SvgPreviewCard v-if="!isUser && !isStreaming && hasCards" :cards="cards" />
 
       <!-- 书目卡片：字段来自工具发布的结构化结果，推荐反馈内嵌在每条书目里。
            旧消息没有 `cards` 时退回下方按正文书名解析的反馈块。 -->

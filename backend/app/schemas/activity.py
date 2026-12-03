@@ -56,7 +56,7 @@ class ActivityBase(BaseModel):
     def valid_kind(cls, v: str) -> str:
         """校验活动类型取值。"""
         if v not in KINDS:
-            raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+            raise ValueError(f"活动类型必须是以下之一：{'、'.join(KINDS)}")
         return v
 
     @field_validator("status")
@@ -64,7 +64,7 @@ class ActivityBase(BaseModel):
     def valid_status(cls, v: str) -> str:
         """校验活动状态取值。"""
         if v not in STATUSES:
-            raise ValueError(f"status must be one of {', '.join(STATUSES)}")
+            raise ValueError(f"活动状态必须是以下之一：{'、'.join(STATUSES)}")
         return v
 
     @field_validator("end_at")
@@ -116,7 +116,7 @@ class ActivityUpdate(BaseModel):
     def valid_kind(cls, v: str | None) -> str | None:
         """校验活动类型取值，允许为空。"""
         if v is not None and v not in KINDS:
-            raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+            raise ValueError(f"活动类型必须是以下之一：{'、'.join(KINDS)}")
         return v
 
     @field_validator("status")
@@ -124,7 +124,7 @@ class ActivityUpdate(BaseModel):
     def valid_status(cls, v: str | None) -> str | None:
         """校验活动状态取值，允许为空。"""
         if v is not None and v not in STATUSES:
-            raise ValueError(f"status must be one of {', '.join(STATUSES)}")
+            raise ValueError(f"活动状态必须是以下之一：{'、'.join(STATUSES)}")
         return v
 
     @field_validator("end_at")

@@ -486,6 +486,77 @@ CARD_ITEM = {
 
 
 class TestCardsSseAndPersistence:
+    def test_svg_tool_preview_survives_session_reload(self, client, student, monkeypatch):
+        """经真实工具发布 SVG，验证流式帧与刷新后的会话返回一致。"""
+        from app.routers import chat as chat_router
+        from app.services import chat_title_service
+        from app.tools.svg_preview import render_svg
+
+        async def fake_run_stream(messages, **kwargs):
+            output = await render_svg.ainvoke(
+                {"title": "借阅示意", "svg": '<svg viewBox="0 0 100 50"><text x="5" y="20">借书</text></svg>'}
+            )
+            assert "已生成" in output
+            yield {"type": "tool_result", "data": {"tool": "render_svg", "content": output}}
+            yield {"type": "done", "data": {}}
+
+        async def fake_title(content: str) -> str:
+            return "SVG 预览"
+
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
+        created = client.post("/api/v1/chat/sessions", json={}, headers=student)
+        assert created.status_code == 201
+        session_id = created.json()["id"]
+        try:
+            response = client.post(
+                "/api/v1/chat/messages",
+                json={"session_id": session_id, "content": "用 SVG 画借阅示意"},
+                headers=student,
+            )
+            assert response.status_code == 200
+            frames = _frames(response.text)
+            events = [name for name, _ in frames]
+            assert events.index("cards") < events.index("done")
+            cards = dict(frames)["cards"]["items"]
+            assert cards[0]["kind"] == "svg"
+            item = cards[0]["items"][0]
+            assert item["title"] == "借阅示意"
+            assert "借书" in item["svg"]
+            history = client.get(f"/api/v1/chat/sessions/{session_id}/messages", headers=student)
+            assert history.status_code == 200
+            assistant = next(message for message in history.json() if message["role"] == "assistant")
+            assert assistant["cards"] == cards
+        finally:
+            client.delete(f"/api/v1/chat/sessions/{session_id}", headers=student)
+
+    @pytest.mark.parametrize(
+        "svg",
+        [
+            '<svg viewBox="0 0 10 10"><script>void(0)</script></svg>',
+            '<svg viewBox="0 0 10 10" onload="void(0)"><rect width="5" height="5"/></svg>',
+            '<svg viewBox="0 0 10 10"><foreignObject><div>HTML</div></foreignObject></svg>',
+            '<svg viewBox="0 0 10 10"><rect fill="url(https://example.test/p.svg#p)"/></svg>',
+            '<!DOCTYPE svg [<!ENTITY name "书">]><svg viewBox="0 0 10 10"><text>&name;</text></svg>',
+            '<svg viewBox="0 0 1e309 10"/>',
+            '<svg viewBox="0 0 10 10">' + "<rect/>" * 256 + "</svg>",
+            '<svg viewBox="0 0 10 10"><desc>' + "图" * 24000 + "</desc></svg>",
+        ],
+    )
+    async def test_svg_tool_rejects_unsafe_or_oversized_input(self, svg):
+        """拒绝主动内容、外部资源、XML 实体和超限输入，收集器保持为空。"""
+        from app.tools.svg_preview import render_svg
+
+        collector = CardCollector()
+        token = current_cards.set(collector)
+        try:
+            result = await render_svg.ainvoke({"title": "测试", "svg": svg})
+        finally:
+            current_cards.reset(token)
+
+        assert "未生成" in result
+        assert collector.items == []
+
     @staticmethod
     def _stub_agent(monkeypatch, *, fail_after_cards: bool = False):
         from app.tools.common import publish_books_card

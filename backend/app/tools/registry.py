@@ -67,6 +67,7 @@ class ToolRegistry:
             list_special_exhibitions,
             search_special_collections,
         )
+        from app.tools.svg_preview import render_svg
         from app.tools.utility import get_current_datetime
         from app.tools.web_fetch import fetch_web_page
 
@@ -80,6 +81,7 @@ class ToolRegistry:
             get_current_datetime,
             ask_user,
             get_library_workflow,
+            render_svg,
             *book_tools,
             get_book_highlights,
             search_knowledge_base,

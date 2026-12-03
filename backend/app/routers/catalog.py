@@ -42,7 +42,7 @@ _holdings_cache: dict[str, tuple[float, list]] = {}
 
 
 def _holdings_cache_get(key: str) -> list | None:
-    """读取未过复本缓存。"""
+    """读取未过期的复本缓存。"""
     entry = _holdings_cache.get(key)
     if entry is None:
         return None

@@ -24,7 +24,7 @@ def _validate_password(v: str) -> str:
 def _validate_role(v: str | None) -> str | None:
     """校验角色取值，None 表示未提交。"""
     if v is not None and v not in ALLOWED_ROLES:
-        raise ValueError(f"role must be one of {', '.join(ALLOWED_ROLES)}")
+        raise ValueError(f"角色必须是以下之一：{'、'.join(ALLOWED_ROLES)}")
     return v
 
 
@@ -72,7 +72,7 @@ class BookCreate(_BookIdentifierFields):
     def valid_status(cls, v: str) -> str:
         """校验图书状态取值。"""
         if v not in BOOK_STATUSES:
-            raise ValueError(f"status must be one of {', '.join(BOOK_STATUSES)}")
+            raise ValueError(f"图书状态必须是以下之一：{'、'.join(BOOK_STATUSES)}")
         return v
 
 
@@ -93,7 +93,7 @@ class BookUpdate(_BookIdentifierFields):
     def valid_status(cls, v: str | None) -> str | None:
         """校验图书状态取值，允许为空。"""
         if v is not None and v not in BOOK_STATUSES:
-            raise ValueError(f"status must be one of {', '.join(BOOK_STATUSES)}")
+            raise ValueError(f"图书状态必须是以下之一：{'、'.join(BOOK_STATUSES)}")
         return v
 
 

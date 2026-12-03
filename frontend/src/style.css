@@ -240,6 +240,9 @@
   --dh-text-warm-soft: #f0d9b5;
   --dh-text-warm-muted: #e4d8c4;
   --dh-text-warm-light: #fbf6ea;
+  /* 定位标签金底上的深色文字与描边，亮暗同值（背景 --dh-accent-gold 两主题恒定）。 */
+  --dh-on-accent-gold: #1b1c1e;
+  --dh-on-accent-gold-border: rgb(27 28 30 / 16%);
   --dh-border-warm: #e8c9a0;
   --dh-border-warm-dark: #d59a3a;
   --dh-bg-scene: #17181a;
@@ -411,6 +414,9 @@
   --dh-text-warm-soft: #f0d9b5;
   --dh-text-warm-muted: #e4d8c4;
   --dh-text-warm-light: #fbf6ea;
+  /* 定位标签金底上的深色文字与描边，亮暗同值（背景 --dh-accent-gold 两主题恒定）。 */
+  --dh-on-accent-gold: #1b1c1e;
+  --dh-on-accent-gold-border: rgb(27 28 30 / 16%);
   --dh-border-warm: #e8c9a0;
   --dh-border-warm-dark: #d59a3a;
   --dh-bg-scene: #17181a;

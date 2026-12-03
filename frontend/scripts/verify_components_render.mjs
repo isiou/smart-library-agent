@@ -343,6 +343,37 @@ await render(
   ['book-results'],
 )
 
+const svgCards = [
+  {
+    kind: 'svg',
+    mode: 'preview',
+    items: [
+      {
+        title: '借阅示意',
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><text>借书</text></svg>',
+      },
+    ],
+  },
+]
+
+await render(
+  '对话 SVG：历史卡片以图片渲染',
+  '/src/components/chat/ChatBubble.vue',
+  { message: { role: 'assistant', content: '这是借阅示意。', cards: svgCards } },
+  ['svg-preview-card', 'alt="借阅示意"', 'src="data:image/svg+xml;charset=utf-8,%3Csvg'],
+  installPinia,
+  ['<text>借书</text>'],
+)
+
+await render(
+  '对话 SVG：流式期间不显示图示',
+  '/src/components/chat/ChatBubble.vue',
+  { message: { role: 'assistant', content: '' }, isStreaming: true, streamCards: svgCards },
+  [],
+  installPinia,
+  ['svg-preview-card', 'data:image/svg+xml'],
+)
+
 // 交互表单：模型只提供 schema，组件负责可操作态、必填控件与提交文案
 const choiceCard = {
   id: 'form-demo',

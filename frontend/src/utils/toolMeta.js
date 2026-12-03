@@ -34,6 +34,7 @@ export const TOOL_META = {
   fetch_web_page: { icon: 'file-text', label: '读取网页与图片', progress: '正在读取网页和图片' },
   search_web_images: { icon: 'image', label: '搜索网页图片', progress: '正在搜索并整理图片' },
   get_library_workflow: { icon: 'layers', label: '展示找书流程', progress: '正在整理图书馆服务流程' },
+  render_svg: { icon: 'image', label: '生成 SVG 图示', progress: '正在绘制图示' },
   remember_user_preference: { icon: 'plus', label: '更新阅读偏好', progress: '正在保存你的阅读偏好' },
   log_recommendation_feedback: {
     icon: 'check-circle',

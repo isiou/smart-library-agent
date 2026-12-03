@@ -203,9 +203,8 @@ def make_borrowings(
             if returned_at.date() > today:
                 returned_at = None
                 status = "borrowed"
-        elif status == "overdue":
-            if due > today:
-                status = "borrowed"
+        elif status == "overdue" and due > today:
+            status = "borrowed"
 
         rows.append(
             {

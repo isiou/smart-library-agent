@@ -22,6 +22,7 @@
 - 今天日期或星期 → `get_current_datetime`
 - 需求方向不明确，且需要读者在有限选项中决定 → `ask_user`（调用后本轮结束）
 - 询问从咨询到借阅的找书流程 → `get_library_workflow`
+- 绘制 SVG、插图或图表 → `render_svg`
 - 按专业、偏好或借阅历史荐书 → `recommend_books`
 - 最近热门、借阅榜、馆员推荐、书单或新书到馆 → `get_book_highlights`（新书用 `kind=new_books`）
 - 我的借阅、到期、逾期 → `get_my_borrowing`

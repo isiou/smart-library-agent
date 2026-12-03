@@ -77,6 +77,7 @@ class TestToolRegistry:
             "get_current_datetime",
             "ask_user",
             "get_library_workflow",
+            "render_svg",
             "search_books",
             "get_book_detail",
             "get_book_location",

@@ -10,7 +10,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
@@ -46,16 +46,16 @@ def _completion() -> dict:
     }
 
 
-def _capture(seen: dict) -> httpx.Client:
+def _capture(seen: dict) -> httpx2.Client:
     """记录出站请求并返回固定响应。"""
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
         seen["headers"] = dict(request.headers)
         seen["body"] = json.loads(request.content)
-        return httpx.Response(200, json=_completion())
+        return httpx2.Response(200, json=_completion())
 
-    return httpx.Client(transport=httpx.MockTransport(handler))
+    return httpx2.Client(transport=httpx2.MockTransport(handler))
 
 
 def _model(seen: dict, **kwargs) -> DeepSeekChatOpenAI:
@@ -163,9 +163,9 @@ class TestResponsesPayload:
         """附件 input_file 块经 LangChain 原生透传，升级后被丢弃即红。"""
         seen: dict = {}
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             seen["body"] = json.loads(request.content)
-            return httpx.Response(200, json=_completion())
+            return httpx2.Response(200, json=_completion())
 
         message = HumanMessage(
             content=[
@@ -173,7 +173,7 @@ class TestResponsesPayload:
                 {"type": "input_file", "file_id": "file-api-1"},
             ]
         )
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
             model = DeepSeekChatOpenAI(
                 model="deepseek-flash",
                 api_key="sk-test",
@@ -515,6 +515,20 @@ class TestForcedThinking:
 
 
 class TestDocumentRefine:
+    def test_sdk_client_preserves_timeout_budgets(self, monkeypatch):
+        """用真实 SDK 构造客户端，覆盖 HTTPX 与 HTTPX2 的超时类型边界。"""
+        from app.services import document_service
+
+        monkeypatch.setattr(document_service, "DEEPSEEK_API_KEY", "sk-test")
+        monkeypatch.setattr(document_service, "_deepseek_client", None)
+
+        with document_service._get_deepseek_client() as client:
+            assert client.timeout.connect == document_service.LLM_CONNECT_TIMEOUT_SECONDS
+            assert client.timeout.pool == document_service.LLM_CONNECT_TIMEOUT_SECONDS
+            assert client.timeout.read == document_service.LLM_READ_TIMEOUT_SECONDS
+            assert client.timeout.write == document_service.LLM_READ_TIMEOUT_SECONDS
+            assert client.max_retries == 0
+
     def test_thinking_is_disabled_explicitly(self, monkeypatch):
         """文档：思考模式默认开启且不支持 temperature，整理链路必须显式关闭。"""
         from app.services import document_service

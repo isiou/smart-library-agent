@@ -12,12 +12,12 @@ from app.database.session import async_session
 from app.tools.arguments import clamp_int, clean_text, tool_guard
 from app.tools.common import (
     is_online_mode,
-    like_pattern,
     online_card_items,
     publish_books_card,
     status_label,
 )
 from app.utils.context import current_user_id
+from app.utils.sql import like_pattern
 
 
 # 自然语言分类名 -> 数据库里的分类取值。

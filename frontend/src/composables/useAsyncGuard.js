@@ -30,9 +30,9 @@ export function useAsyncGuard(fallback = '加载失败') {
    * 用在「同一块数据会被连续刷新」的场合（搜索、翻页、切筛选）：先发的那次可能
    * 后到，慢响应会把新结果覆盖成旧条件下的数据。
    *
-   * 非 latest 调用不参与序号竞争：它们互不相干，也不会让在途的 latest 调用失效 ——
-   * 回归绊线：两者共用一个序号时，「页面主数据加载中顺手点了另一个按钮」会把主
-   * 数据的结果判成过期并静默丢弃，页面于是显示空列表且没有错误提示。
+   * 非 latest 调用不参与序号竞争：它们互不相干，也不能共用序号 ——
+   * 否则「页面主数据加载中顺手点了另一个按钮」会把主数据的结果判成过期
+   * 并静默丢弃，页面于是显示空列表且没有错误提示。
    *
    * 并发取多份不同数据时（`Promise.all([run(a), run(b)])`）必须留 false。
    */
@@ -59,7 +59,7 @@ export function useAsyncGuard(fallback = '加载失败') {
     } finally {
       pending -= 1
       // loading 只取决于「是否还有请求在途」，与结果是否过期无关。
-      // 回归绊线：旧 latest 最后完成时 isCurrent=false，若把复位也绑在 isCurrent 上，
+      // 复位不能绑在 isCurrent 上：旧 latest 最后完成时 isCurrent=false，
       // loading 会永久停在 true，整个页面再也没有「加载完成」。
       if (pending === 0) loading.value = false
     }

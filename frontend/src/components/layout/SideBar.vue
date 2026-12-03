@@ -1,5 +1,14 @@
+<script>
+/**
+ * 模块级状态：独立展厅会卸载侧栏，返回对话页时要据此选默认面板。
+ * 放在普通 `<script>` 块而不是 `<script setup>`，因为后者每个实例都会跑一遍。
+ */
+const DH_ROUTE_NAMES = ['special', 'exhibition', 'scholar-profile']
+let lastRouteName = null
+</script>
+
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useChatStore } from '../../stores/chat'
@@ -23,10 +32,13 @@ const router = useRouter()
 const authStore = useAuthStore()
 const chatStore = useChatStore()
 
+onBeforeUnmount(() => {
+  lastRouteName = route.name
+})
+
 const isChat = computed(() => route.name === 'chat')
-// 对话页默认展示会话，其他页面展示服务导航。离开对话页时切回导航，
-// 回来时再回到会话 —— 会话是这个页面最高频的动作。
-const tab = ref(isChat.value ? 'sessions' : 'nav')
+// 对话页默认展示会话，但从特藏模块返回时展示完整导航：展厅里没有侧栏，回来只看到历史消息会失去方向。
+const tab = ref(isChat.value && !DH_ROUTE_NAMES.includes(lastRouteName) ? 'sessions' : 'nav')
 watch(isChat, (value) => {
   tab.value = value ? 'sessions' : 'nav'
 })

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 
-import httpx
+import httpx2
 import pytest
 from langchain_core.messages import AIMessage
 from sqlalchemy import select
@@ -543,9 +543,9 @@ class TestReplay:
         monkeypatch.setattr(agent_service, "LLM_PROVIDER", "deepseek")
         seen: dict = {}
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             seen["body"] = json.loads(request.content)
-            return httpx.Response(200, json=_completion())
+            return httpx2.Response(200, json=_completion())
 
         item = _captured(_search_item(item_id="srvtoolu_replay_1"))
         messages = [
@@ -554,7 +554,7 @@ class TestReplay:
             {"role": "user", "content": "再问一句"},
         ]
 
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
             model = DeepSeekChatOpenAI(
                 model="deepseek-flash",
                 api_key="sk-test",

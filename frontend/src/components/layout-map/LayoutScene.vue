@@ -1154,10 +1154,10 @@ watch(() => props.highlight, applyHighlight, { deep: true })
 .map-label--locator {
   z-index: 3;
   padding: 5px 11px;
-  border: 1px solid rgb(27 28 30 / 16%);
+  border: 1px solid var(--dh-on-accent-gold-border);
   border-radius: 999px;
   background: var(--dh-accent-gold);
-  color: #1b1c1e;
+  color: var(--dh-on-accent-gold);
   font-size: 12px;
   font-weight: var(--weight-semibold);
   letter-spacing: 0.01em;

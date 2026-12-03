@@ -260,7 +260,8 @@ class TestResultSerialization:
         deadline = loop.time() + 15.0
         saved = None
         while loop.time() < deadline:
-            with open(task_service.snapshot_path(), encoding="utf-8") as fp:
+            # Windows 上读句柄未关闭时，后台线程的 os.replace 会失败。
+            with task_service._PERSIST_LOCK, open(task_service.snapshot_path(), encoding="utf-8") as fp:
                 stored = json.load(fp)
             saved = next((item for item in stored["tasks"] if item["id"] == record.id), None)
             # 快照可能停在 running（result=nil）的中间态，继续等下一次落盘。

@@ -66,8 +66,8 @@ export function pickGraphLayout(nodeCount, hasFocus, options = {}) {
   // 聚焦优先于小图圆环：自我网络哪怕只有四五个节点，聚焦节点也要固定在
   // 中心、邻居按关联度分层 —— 圆环会把聚焦节点排在环上，读者看不出谁是主角。
   if (hasFocus) {
-    // 回归绊线：同心圆的环半径完全由「节点尺寸逐层累加」决定，不读任何
-    // radius 参数 —— 自我网络只有几个节点时内容必然缩成一簇悬在画布中央，
+    // 同心圆的环半径由「节点尺寸逐层累加」决定，不读 radius 参数，
+    // 因此自我网络只有几个节点时内容会缩成一簇悬在画布中央，
     // 而 fit 又被 MAX_FIT_ZOOM 限住不能放大。
     //
     // 解法：按库的同款规则（排序、maxLevelDiff 分层、层距 = 相邻两层最大
@@ -132,9 +132,9 @@ export function pickGraphLayout(nodeCount, hasFocus, options = {}) {
       // 下限取标签安全弦长：相邻节点的标签与节点互不相撞。
       radius: Math.max(220, Math.ceil(minRingChord(nodeCount))),
       startAngle: -Math.PI / 2,
-      // 回归绊线：endAngle 的默认值是 2π（绝对角），startAngle 给 -π/2 时
-      // 扫掠角变成 450°，节点绕环重叠错布、出现病态小间隙 —— 长标签互相
-      // 压住。endAngle 必须跟着 startAngle 走，扫掠恰为一整圈。
+      // endAngle 必须跟着 startAngle 走：默认值 2π 是绝对角，startAngle 给 -π/2
+      // 时扫掠角会变成 450°，节点绕环重叠错布、出现病态小间隙，长标签互相压住。
+      // 扫掠应恰为一整圈。
       endAngle: Math.PI * 1.5,
       clockwise: true,
     }

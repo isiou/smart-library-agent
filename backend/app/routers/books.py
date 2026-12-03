@@ -118,7 +118,7 @@ async def browse_books(
     q: str = Query(
         default="",
         max_length=200,
-        description="Search query (title / author / ISBN / call number)",
+        description="检索词（书名 / 作者 / ISBN / 索书号）",
     ),
     author: str = Query(default=""),
     category: str = Query(default=""),
@@ -154,7 +154,7 @@ async def search_books(
     q: str = Query(
         default="",
         max_length=200,
-        description="Search query (title / author / ISBN / call number)",
+        description="检索词（书名 / 作者 / ISBN / 索书号）",
     ),
     author: str = Query(default=""),
     category: str = Query(default=""),

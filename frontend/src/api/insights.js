@@ -13,7 +13,7 @@ import client from './client'
 //
 // 默认不触发重算：一次全量分析要写库，并在 books 表上做聚合；长时间持锁会把
 // 登录等无关请求一起拖死（database is locked）。不能因为「打开了页面」就隐式执行。
-// 回归绊线：默认 `refresh:true` 会让每次打开页面都跑一次全量分析。
+// 默认必须传 `refresh:false`：每次打开页面都跑一次全量分析是不可接受的。
 // 「重新分析」按钮走 refreshCollection()。
 export async function getCollectionReport(params = {}) {
   const { data } = await client.get('/insights/collection', {

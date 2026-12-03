@@ -49,7 +49,7 @@ graph TD
 
         FE[前端静态站点<br>Vue 3 构建产物<br>Nginx 或 vite preview]
 
-        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>31 个工具 · 158 个 API]
+        BE[后端 FastAPI :8000<br>LangGraph ReAct Agent<br>32 个工具 · 158 个 API]
 
         DB[(SQLite<br>data/db/library.db)]
         CK[(会话检查点<br>data/checkpoints/checkpoints.db)]
@@ -160,17 +160,14 @@ cd backend
 python -m venv .venv
 
 # Linux / macOS
-.venv/bin/pip install -r requirements.txt -c constraints.txt
+.venv/bin/python -m pip install -r requirements.txt
 
 # Windows
-.venv\Scripts\python.exe -m pip install -r requirements.txt -c constraints.txt
-
-# 需要跑测试与 lint 时
-.venv/bin/pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 > 虚拟环境位于 **`backend/.venv`**，不是项目根目录。
-> `constraints.txt` 锁定当前已验证的运行时版本（尤其是 chromadb 1.5.9 与 langgraph/langchain 组合）。升级依赖时先改 constraints 并跑全量测试；不要只放宽 requirements 的下限。
+> `requirements.txt` 同时包含运行、测试、格式检查与依赖审计工具。升级后运行 `pip check` 与全量测试。
 
 ## 3. 安装 Ollama 并拉取模型
 
@@ -204,21 +201,21 @@ cd backend
 
 ### GPU 重排（可选）
 
-默认从 PyPI 解析到的是 **CPU 版 PyTorch**；即使机器有 NVIDIA 显卡，重排仍会跑在 CPU。
-要启用 GPU 重排，先按本机 Python、驱动选择 PyTorch 官方的 CUDA wheel，再设置
-`RERANKER_DEVICE=auto`（或显式 `cuda`）。以下命令只是本机示例，版本必须与你的环境匹配：
+PyPI 提供的 PyTorch wheel 随平台而异。要启用 GPU 重排，按本机 Python 和驱动选择
+与 `requirements.txt` 中 PyTorch 版本一致的官方 CUDA wheel，再设置 `RERANKER_DEVICE=auto`
+（或显式 `cuda`）。以下是 Windows 上 CUDA 13.2 的安装示例：
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pip install -r requirements.txt -c constraints.txt
+.venv/Scripts/python.exe -m pip install -r requirements.txt
 .venv/Scripts/python.exe -m pip install \
-  --index-url https://download.pytorch.org/whl/cu126 \
-  --no-deps "torch==2.12.0+cu126"
+  --index-url https://download.pytorch.org/whl/cu132 \
+  "torch==2.15.0+cu132"
+.venv/Scripts/python.exe -m pip check
 .venv/Scripts/python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 ```
 
-- **不要**把 CUDA 版本写进 `requirements.txt`：CPU-only 部署仍应使用默认 wheel。
-- 先跑完 `requirements.txt`，再用 `--no-deps` 替换 torch，避免顺带升级其它依赖。
+- CUDA wheel 通过 PyTorch 官方索引按机器配置安装。
 - 若同时用 Ollama 跑本地对话模型，8GB 显存需要给对话模型和重排模型分配；显存不足时
   加载会回退 CPU，日志会记录实际设备。
 - `auto` 在 CUDA 可用时用 GPU；显式 `cuda` 但 CUDA 不可用时记录警告并回退 CPU。
@@ -754,7 +751,7 @@ ASR 走普通 POST，`client_max_body_size` **不得低于 8 MiB** —— 低于
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest -q                  # 1508 个测试，全部离线
+.venv/Scripts/python.exe -m pytest -q                  # 1518 个测试，全部离线
 .venv/Scripts/python.exe -m ruff check                 # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 

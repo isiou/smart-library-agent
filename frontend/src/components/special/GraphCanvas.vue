@@ -303,9 +303,9 @@ let hoverStateIds = []
  * 显式管理悬停高亮。
  *
  * 只给悬停节点、它的邻域和关联边加 `active`，不改其余元素的状态 ——
- * 回归绊线：这里曾用 G6 的 `hover-activate` 并把非邻域设为 `inactive`。
- * 聚焦会整图重绘，旧元素上的灰色状态在重绘后仍会作用到新元素；
- * 更直接的问题是鼠标经过任何节点，整张图都会变灰。悬停应当是强调，不是遮掉上下文。
+ * 不能用 G6 的 `hover-activate` 把非邻域设为 `inactive`：聚焦会整图重绘，
+ * 旧元素上的灰色状态在重绘后仍会作用到新元素；鼠标经过任何节点时整张图都会变灰。
+ * 悬停应当是强调，不是遮掉上下文。
  */
 function applyHover({ nodeId = '', edgeId = '' } = {}) {
   const instance = graph.value
@@ -444,11 +444,10 @@ async function initGraph() {
       })
       bindEvents(graph.value)
       if (typeof ResizeObserver !== 'undefined') {
-        // 回归绊线：冷启动（首次进入图谱 tab）时初始化可能在容器量到尺寸之前
-        // 完成，fit 按空视口缩放，内容挤在画布一角 —— 看起来就是「默认聚焦
-        // 效果差」，手动再聚焦一次（容器已有尺寸）才正常。ResizeObserver 首次
-        // 量到真实尺寸后必须补一次 `fit`；之后用户可能已手动缩放平移，只 `resize`
-        // 不再动视口。
+        // 冷启动（首次进入图谱 tab）时初始化可能早于容器量到尺寸，fit 按空视口
+        // 缩放会把内容挤在画布一角 —— 看起来就是「默认聚焦效果差」，手动再聚焦
+        // 一次（容器已有尺寸）才正常。ResizeObserver 首次量到真实尺寸后必须补
+        // 一次 `fit`；之后用户可能已手动缩放平移，只 `resize` 不再动视口。
         let fittedToSize = false
         resizeObserver = new ResizeObserver(() => {
           graph.value?.resize()

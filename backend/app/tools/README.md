@@ -28,6 +28,7 @@
 | `get_current_datetime` | 取当前北京时间、日期与星期                | 无                                         | `utility.py`          |
 | `ask_user`             | 歧义需求展示有限选项表单（return_direct） | title / description / questions / submit_* | `ask_user.py`         |
 | `get_library_workflow` | 展示「寻找一本书」流程卡                  | workflow_id                                | `library_workflow.py` |
+| `render_svg`           | 展示 Agent 绘制的静态 SVG 预览            | title, svg                                 | `svg_preview.py`      |
 
 ### 书目（db / online 双模式）
 

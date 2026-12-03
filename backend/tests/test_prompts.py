@@ -211,7 +211,9 @@ class TestToolDescriptions:
         return isinstance(dec, ast.Call) and isinstance(dec.func, ast.Name) and dec.func.id == "tool"
 
     def test_every_tool_has_contract_sections(self):
-        checked = 0
+        from app.tools.registry import ToolRegistry
+
+        checked = set()
         sections = ("工具作用：", "使用条件：", "参数与可选：", "返回值：", "失败与边界：")
         for path in sorted(TOOLS_DIR.glob("*.py")):
             if path.name in (
@@ -233,8 +235,9 @@ class TestToolDescriptions:
                 for section in sections:
                     assert section in doc, f"{path.name}:{node.name} 缺少 {section}"
                 assert "**" not in doc and "``" not in doc, f"{path.name}:{node.name} 含 Markdown 装饰"
-                checked += 1
-        assert checked == 31, f"工具数量变了：{checked}（同步 registry / 速查表 / toolMeta）"
+                checked.add(node.name)
+        ToolRegistry.initialize_defaults()
+        assert checked == {tool.name for tool in ToolRegistry.get_all()}
 
 
 class TestToolArguments:

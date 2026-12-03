@@ -12,6 +12,7 @@ import unicodedata
 from urllib.parse import urlsplit
 
 import httpx
+import httpx2
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 
@@ -157,7 +158,7 @@ def _get_deepseek_client():
         _deepseek_client = OpenAI(
             api_key=DEEPSEEK_API_KEY,
             base_url=api_base(DEEPSEEK_BASE_URL),
-            timeout=httpx.Timeout(
+            timeout=httpx2.Timeout(
                 connect=LLM_CONNECT_TIMEOUT_SECONDS,
                 read=LLM_READ_TIMEOUT_SECONDS,
                 write=LLM_READ_TIMEOUT_SECONDS,

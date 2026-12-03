@@ -133,7 +133,7 @@ async def run_generate(
     """
     kind = (kind or KIND_REVIEW).strip().lower()
     if kind not in KINDS:
-        raise ValueError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
+        raise ValueError(f"产出类型必须是以下之一：{'、'.join(KINDS)}，当前为 {kind!r}")
 
     book, borrows = await _book_context(session, book_title)
     block = _render_book_block(book, borrows)

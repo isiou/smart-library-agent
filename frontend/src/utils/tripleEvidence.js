@@ -5,8 +5,8 @@
  * `GET /graph` 的边上叫 `evidence`，`GET /{id}/triples` 里叫 `source_span`。
  * 只认其中一个，另一处会静默不显示。
  *
- * 回归绊线：抽展曾只读 `evidence`，于是「依据」那一行从来没出现过，
- * 而关系其实 100% 带值。两个名字都要读，顺序固定为先 `source_span` 再 `evidence`。
+ * 两个名字都要读，顺序固定为先 `source_span` 再 `evidence`：只读 `evidence` 时
+ * 「依据」那一行会静默不显示，而关系其实 100% 带值。
  */
 export function evidenceOf(relation) {
   return relation?.source_span || relation?.evidence || ''

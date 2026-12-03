@@ -16,7 +16,11 @@
       "cover": { "motif": "sea", "tone": "indigo" }
     },
     "sources": [
-      { "label": "厦门大学嘉庚学院图书馆", "url": "http://library.xujc.com/", "kind": "library" },
+      {
+        "label": "厦门大学嘉庚学院图书馆",
+        "url": "http://library.xujc.com/",
+        "kind": "library"
+      },
       {
         "label": "维基数据 · 泉州：宋元中国的世界海洋商贸中心",
         "url": "https://www.wikidata.org/wiki/Q47001746",
@@ -137,7 +141,11 @@
         "url": "https://www.xujc.com/xywh.html",
         "kind": "official"
       },
-      { "label": "厦门大学嘉庚学院图书馆", "url": "http://library.xujc.com/", "kind": "library" },
+      {
+        "label": "厦门大学嘉庚学院图书馆",
+        "url": "http://library.xujc.com/",
+        "kind": "library"
+      },
       {
         "label": "维基数据 · 陈嘉庚",
         "url": "https://www.wikidata.org/wiki/Q709049",
@@ -235,7 +243,11 @@
         "url": "https://www.xujc.com/xywh.html",
         "kind": "official"
       },
-      { "label": "厦门大学嘉庚学院图书馆", "url": "http://library.xujc.com/", "kind": "library" },
+      {
+        "label": "厦门大学嘉庚学院图书馆",
+        "url": "http://library.xujc.com/",
+        "kind": "library"
+      },
       {
         "label": "维基数据 · 闽南语",
         "url": "https://www.wikidata.org/wiki/Q36495",
@@ -340,7 +352,11 @@
         "url": "https://whc.unesco.org/en/list/1113",
         "kind": "external"
       },
-      { "label": "厦门大学嘉庚学院图书馆", "url": "http://library.xujc.com/", "kind": "library" }
+      {
+        "label": "厦门大学嘉庚学院图书馆",
+        "url": "http://library.xujc.com/",
+        "kind": "library"
+      }
     ],
     "sections": [
       {
@@ -437,7 +453,11 @@
         "url": "https://www.xujc.com/yxzy.html",
         "kind": "official"
       },
-      { "label": "厦门大学嘉庚学院图书馆", "url": "http://library.xujc.com/", "kind": "library" }
+      {
+        "label": "厦门大学嘉庚学院图书馆",
+        "url": "http://library.xujc.com/",
+        "kind": "library"
+      }
     ],
     "sections": [
       {

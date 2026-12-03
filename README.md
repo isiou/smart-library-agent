@@ -13,7 +13,7 @@
 | 层       | 技术                                                                                                   |
 | -------- | ------------------------------------------------------------------------------------------------------ |
 | 对话模型 | `deepseek-flash`（DeepSeek API，默认）／`qwen3.5:4b`（Ollama，可选）                                   |
-| LLM 编排 | LangChain + LangGraph（ReAct Agent，31 个工具）                                                        |
+| LLM 编排 | LangChain + LangGraph（ReAct Agent，32 个工具）                                                        |
 | 向量化   | `bge-m3`（Ollama 本地嵌入）                                                                            |
 | 重排     | `bge-reranker-v2-m3`（本地 CrossEncoder）                                                              |
 | 向量库   | ChromaDB（嵌入式持久化，3 个 collection）                                                              |
@@ -64,8 +64,8 @@ cd backend
 # 1. 后端依赖（虚拟环境位于 backend/.venv，不在项目根目录）
 cd backend
 python -m venv .venv                                              # 如尚未创建
-.venv/Scripts/python.exe -m pip install -r requirements.txt -c constraints.txt  # Windows
-# .venv/bin/pip install -r requirements.txt -c constraints.txt                  # Linux/macOS
+.venv/Scripts/python.exe -m pip install -r requirements.txt  # Windows
+# .venv/bin/python -m pip install -r requirements.txt       # Linux/macOS
 
 # 2. 配置对话 Provider：在 backend/.env 写入 DEEPSEEK_API_KEY=sk-xxxxxxxx
 #    Key 申请：https://platform.deepseek.com/
@@ -116,7 +116,7 @@ npm ci --allow-remote=all && npm run dev
 
 ### 智能对话
 
-- 自然语言图书检索、规章查询、借阅咨询、热门/馆员推荐、读者账户与学习社群，共 31 个工具（见下文）。
+- 自然语言图书检索、规章查询、借阅咨询、热门/馆员推荐、读者账户与学习社群，共 32 个工具（见下文）。
 - 歧义需求可用选择表单生成结构化补充消息；找书流程用可操作步骤卡；网页图片可搜索或从抓取页面提取，并显示可核对的来源。
 - **SSE 流式通信**：前端使用原生 `fetch` 与 `AbortController`，支持精确中断。
 - **三个提问开关**（位于输入框内，与页头“设置”中的长期偏好分开）：
@@ -485,8 +485,8 @@ cd backend
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pip install -r requirements-dev.txt -r requirements.txt -c constraints.txt
-.venv/Scripts/python.exe -m pytest -q                    # 1508 个离线测试，不联网、不依赖 Ollama
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+.venv/Scripts/python.exe -m pytest -q                    # 1518 个离线测试，不联网、不依赖 Ollama
 .venv/Scripts/python.exe -m ruff check                   # 静态检查（app + tests）
 .venv/Scripts/python.exe -m ruff format --check          # 格式检查
 .venv/Scripts/python.exe scripts/check_docs.py           # 文档计数与代码的一致性检查

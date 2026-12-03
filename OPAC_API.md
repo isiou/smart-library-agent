@@ -93,7 +93,11 @@ Content-Type: application/json
       "label": "主题词",
       "facetList": [
         { "code": "人工智能", "count": 3802, "name": "人工智能" },
-        { "code": "ren gong zhi neng", "count": 3647, "name": "ren gong zhi neng" }
+        {
+          "code": "ren gong zhi neng",
+          "count": 3647,
+          "name": "ren gong zhi neng"
+        }
       ]
     }
   ],
@@ -287,7 +291,15 @@ set-cookie: PHPSESSID=...
     { "code": "09", "name": "出版社" },
     { "code": "10", "name": "丛书名" }
   ],
-  "limitersList": [{ "type": "ymrange", "id": "DT", "label": "出版年", "start": "1900", "end": "2026" }],
+  "limitersList": [
+    {
+      "type": "ymrange",
+      "id": "DT",
+      "label": "出版年",
+      "start": "1900",
+      "end": "2026"
+    }
+  ],
   "spec_lib": "1",
   "ebook_lib": "1",
   "need_translate": "0",
