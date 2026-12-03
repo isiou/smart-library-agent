@@ -9,13 +9,11 @@ import pathlib
 import sys
 import time
 
-
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 from app import lib_data  # noqa: E402
-
 
 # 数据集路径只从 `app.lib_data` 取，不另行硬编码。
 DEFAULT_LIB_DATA = lib_data.DEFAULT_LIB_DATA_DIR
@@ -31,7 +29,8 @@ EXAM_XLSX = lib_data.DATASETS["exam_prep"]
 
 # 空间类数据集统一按整表替换导入。
 SPACE_FILES = tuple(
-    (name.replace("_", " "), lib_data.DATASETS[name]) for name in lib_data.SPACE_DATASET_NAMES
+    (name.replace("_", " "), lib_data.DATASETS[name])
+    for name in lib_data.SPACE_DATASET_NAMES
 )
 
 
@@ -48,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="which dataset to import",
     )
     parser.add_argument(
-        "--lib-data",
+        "--LibData",
         type=pathlib.Path,
         default=DEFAULT_LIB_DATA,
         help=f"path to the open-data directory (default: {DEFAULT_LIB_DATA})",
@@ -77,8 +76,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=200,
         help="commit every N scholars (default: 200)",
     )
-    parser.add_argument("--embed", action="store_true", help="also build vector embeddings (slow)")
-    parser.add_argument("--dry-run", action="store_true", help="parse and report only; write nothing")
+    parser.add_argument(
+        "--embed", action="store_true", help="also build vector embeddings (slow)"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="parse and report only; write nothing"
+    )
     parser.add_argument(
         "--top",
         type=int,
@@ -95,13 +98,17 @@ def report_distribution(scholars, *, top: int) -> None:
     if not scholars:
         return
     counts = sorted((len(s.papers) for s in scholars), reverse=True)
-    print(f"  papers per scholar: max={counts[0]}, median={counts[len(counts) // 2]}, min={counts[-1]}")
+    print(
+        f"  papers per scholar: max={counts[0]}, median={counts[len(counts) // 2]}, min={counts[-1]}"
+    )
     total_papers = sum(counts)
     print(f"  papers covered: {total_papers:,}")
     print(f"  top {top} by paper count:")
     for scholar in sorted(scholars, key=lambda s: len(s.papers), reverse=True)[:top]:
         insts = " / ".join(scholar.institutions[:2]) or "(no affiliation parsed)"
-        print(f"    {len(scholar.papers):>4} papers  {scholar.display_name[:34]:<34} @ {insts[:58]}")
+        print(
+            f"    {len(scholar.papers):>4} papers  {scholar.display_name[:34]:<34} @ {insts[:58]}"
+        )
 
 
 def _missing(args: argparse.Namespace, names: tuple[str, ...]) -> list[pathlib.Path]:
@@ -144,12 +151,16 @@ async def run_scholars(args: argparse.Namespace) -> int:
         print(f"      sample scholar : {sample.display_name}")
         print(f"      institutions   : {sample.institutions[:3]}")
         print(f"      journals       : {sample.journals[:2]}")
-        print(f"      years          : {sample.years[:3]} ... {sample.years[-1:] if sample.years else ''}")
+        print(
+            f"      years          : {sample.years[:3]} ... {sample.years[-1:] if sample.years else ''}"
+        )
         print(f"      doc_types      : {sample.doc_types[:3]}")
         from collections import Counter
 
         dt = Counter(p.doc_type for p in papers)
-        print(f"      NOTE: '论文分类' is a DOCUMENT TYPE, not a subject. Top: {dt.most_common(3)}")
+        print(
+            f"      NOTE: '论文分类' is a DOCUMENT TYPE, not a subject. Top: {dt.most_common(3)}"
+        )
     else:
         print("      WARNING: no affiliations parsed -- check the affiliation regex")
 
@@ -170,11 +181,15 @@ async def run_scholars(args: argparse.Namespace) -> int:
             triples = build_triples(sample)
             print(f"triples     : {len(triples)}")
             for triple in triples[:4]:
-                print(f"   {triple['subject'][:26]:<26} --{triple['predicate']}--> {triple['object'][:44]}")
+                print(
+                    f"   {triple['subject'][:26]:<26} --{triple['predicate']}--> {triple['object'][:44]}"
+                )
         return 0
 
     if args.max_scholars:
-        scholars = sorted(scholars, key=lambda s: len(s.papers), reverse=True)[: args.max_scholars]
+        scholars = sorted(scholars, key=lambda s: len(s.papers), reverse=True)[
+            : args.max_scholars
+        ]
         print(f"      capped to {len(scholars):,} scholars (--max-scholars)")
 
     from app.database.session import async_session
@@ -231,11 +246,15 @@ async def run_books(args: argparse.Namespace) -> int:
 
     # 写库之前先报告类目映射：映射错了不会有任何报错。
     unclassified = classes.pop(None, 0)
-    print(f"      classified: {sum(classes.values()):,}   unclassified: {unclassified:,}")
+    print(
+        f"      classified: {sum(classes.values()):,}   unclassified: {unclassified:,}"
+    )
     print(f"      top classes: {classes.most_common(5)}")
     print("      sample:")
     for row in sample_rows:
-        print(f"        marc_no={row.marc_no[:14]}… call_no={row.call_no!r} category={row.category!r}")
+        print(
+            f"        marc_no={row.marc_no[:14]}… call_no={row.call_no!r} category={row.category!r}"
+        )
         print(f"        title={row.title[:60]!r}")
 
     if args.dry_run:
@@ -249,7 +268,9 @@ async def run_books(args: argparse.Namespace) -> int:
             print(f"      {done:>9,} rows")
 
     rows = books_svc.iter_catalog_rows(path, limit=args.limit)
-    stats = await books_svc.import_catalog(async_session, rows, batch_size=args.batch_size, progress=progress)
+    stats = await books_svc.import_catalog(
+        async_session, rows, batch_size=args.batch_size, progress=progress
+    )
 
     print("\nresult:")
     for key, value in stats.to_dict().items():
@@ -279,7 +300,9 @@ async def run_borrowings(args: argparse.Namespace) -> int:
     print(f"  demand rows: {result['demand_rows']:,}   insights: {result['insights']}")
     if result.get("top_gap"):
         print(f"  strongest gap class: {result['top_gap']}")
-    print("\n  Open /insights in the UI, or GET /api/v1/insights/collection?refresh=false")
+    print(
+        "\n  Open /insights in the UI, or GET /api/v1/insights/collection?refresh=false"
+    )
     return 0
 
 
@@ -328,7 +351,9 @@ async def run_space(args: argparse.Namespace) -> int:
         table, _import, iterator = loaders[rel]
         rows = list(iterator(path))
         parsed[rel] = rows
-        empty = sum(1 for r in rows if not any(v for k, v in r.items() if k != "member_count"))
+        empty = sum(
+            1 for r in rows if not any(v for k, v in r.items() if k != "member_count")
+        )
         print(f"      {label:20} {len(rows):>9,} rows   empty={empty:,}   -> {table}")
         if not rows:
             print(f"ERROR: no rows parsed from {path.name} -- check the layout")
@@ -384,10 +409,12 @@ async def main() -> int:
     leftovers = lib_data.legacy_leftovers(args.lib_data)
     if leftovers:
         # 旧布局还在：直接说清楚要跑哪个脚本，而不是让解析静默得到 0 条。
-        print("ERROR: found the legacy lib-data layout (ASCII layout expected):")
+        print("ERROR: found the legacy LibData layout (ASCII layout expected):")
         for path in leftovers:
             print(f"  {path}")
-        print("  Run first: .venv/Scripts/python.exe scripts/migrate_lib_data_layout.py --apply")
+        print(
+            "  Run first: .venv/Scripts/python.exe scripts/migrate_lib_data_layout.py --apply"
+        )
         return 2
 
     if args.dataset == "scholars":

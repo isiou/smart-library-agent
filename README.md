@@ -41,12 +41,12 @@ python start.py
 4. 启动前后端
 5. 打印访问地址与演示账号
 
-| 参数             | 作用                                                              |
-| ---------------- | ----------------------------------------------------------------- |
-| `--full`         | 数据使用完整档：额外导入约 410 万行真实开放数据（需 `lib-data/`） |
-| `--reset`        | 强制重建演示数据（幂等，不修改真实数据）                          |
-| `--no-install`   | 跳过依赖检查                                                      |
-| `--backend-only` | 仅启动后端                                                        |
+| 参数             | 作用                                                             |
+| ---------------- | ---------------------------------------------------------------- |
+| `--full`         | 数据使用完整档：额外导入约 410 万行真实开放数据（需 `LibData/`） |
+| `--reset`        | 强制重建演示数据（幂等，不修改真实数据）                         |
+| `--no-install`   | 跳过依赖检查                                                     |
+| `--backend-only` | 仅启动后端                                                       |
 
 仅生成数据、不启动服务：
 
@@ -463,7 +463,7 @@ Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_D
 - **读者标识是匿名化占位值，不是真实主键。** 读者数据 56,817 行只有 5,183 个唯一 ID，78.1% 的 ID 对应多个院系。因此个性化、兴趣图谱与生命周期**无法用这份数据验证**，只能用真实登录用户；书、空间、时间、论文四个维度真实可用。
 - **知识图谱不调用 LLM。** 学者库的关系本来就是列，由确定性规则生成，每条带精确原文依据；LLM 抽取只用于非结构化语料（公众号文章、PDF 正文）。
 - **借阅数据与馆藏目录的索书号交集仅 0.8%**（不同时期快照），因此采购缺口只能做分类级结论（如“U 类需求 2.64×”），不能说某本书需求高。
-- **导入是幂等的**（学者以 `source_url` 规范化标记为外部键，馆藏以 `marc_no` 为唯一键），重复运行是更新而非重复插入。原始数据 `lib-data/` 约 107 MB，已在 `.gitignore` 中。
+- **导入是幂等的**（学者以 `source_url` 规范化标记为外部键，馆藏以 `marc_no` 为唯一键），重复运行是更新而非重复插入。原始数据 `LibData/` 约 107 MB，已在 `.gitignore` 中。
 
 导入后需补建特藏向量索引：`POST /api/v1/special-collections/reindex`，10,417 条约需 25 分钟。
 
@@ -517,7 +517,7 @@ ai-library-ollama/
 │   ├── app/
 │   │   ├── main.py              # FastAPI + lifespan
 │   │   ├── config.py            # 配置常量（env-driven）
-│   │   ├── lib_data.py          # lib-data/ 目录布局的唯一来源
+│   │   ├── lib_data.py          # LibData/ 目录布局的唯一来源
 │   │   ├── database/            # session / models / chroma
 │   │   ├── routers/             # 22 个路由模块
 │   │   ├── services/            # 39 个服务模块
@@ -540,7 +540,7 @@ ai-library-ollama/
 │       ├── composables/         # useAsyncGuard / useAutoScroll / useBackgroundTask / useNaiveTheme / useNotice / useSpeech / useThemeMode + special/*
 │       ├── utils/               # 纯函数与展示映射（含 chartTheme 图表色板）
 │       └── router/              # 路由与守卫
-├── lib-data/                    # 图书馆开放数据（gitignored，约 107 MB）
+├── LibData/                    # 图书馆开放数据（gitignored，约 107 MB）
 ├── start.py                     # 一键启动：环境 → 依赖 → 数据 → 前后端
 ├── AGENTS.md                    # 开发约束与已知陷阱（唯一事实源）
 ├── API_STYLE.md                 # HTTP 接口风格：资源/RPC、分页、错误、端点模板
@@ -559,7 +559,7 @@ ai-library-ollama/
 | `seed_demo.py`               | 填满各功能的演示数据；`--reset` 只删自己造的行                        |
 | `fetch_demo_sources.py`      | 从 Wikidata 抓取闽南语料（需联网，只需跑一次）                        |
 | `import_lib_data.py`         | 图书馆开放数据导入 CLI（scholars / books / borrowings / space / all） |
-| `migrate_lib_data_layout.py` | 把 `lib-data/` 迁移到 ASCII 布局（默认试运行）                        |
+| `migrate_lib_data_layout.py` | 把 `LibData/` 迁移到 ASCII 布局（默认试运行）                         |
 | `verify_demo_seed.py`        | 填充 / 幂等 / 重置的完整循环验证，并比对真实数据是否被改动            |
 | `check_docs.py`              | 文档计数与代码的一致性检查                                            |
 | `generate_demo_data.py`      | 虚拟读者与行为的生成模块（由 `seed_demo.py` 调用）                    |

@@ -9,7 +9,6 @@ import pytest
 from app.lib_data import lib_data_path
 from app.services import space_service as svc
 
-
 #: 空间类数据集在磁盘上的位置只从 `app.lib_data` 取
 SPACE_FILES_ON_DISK = (
     "seat_reservations",
@@ -19,7 +18,7 @@ SPACE_FILES_ON_DISK = (
 )
 requires_space_files = pytest.mark.skipif(
     not all(lib_data_path(name).exists() for name in SPACE_FILES_ON_DISK),
-    reason="lib-data 不可用（空间类数据集未就位）",
+    reason="LibData 不可用（空间类数据集未就位）",
 )
 
 # 1) 解析器
@@ -126,7 +125,9 @@ class TestPeakHoursRegression:
             visit_stats={},
         )
         kinds = [d.kind for d in drafts]
-        assert "peak_hours" in kinds, "分布平坦时也必须给出高峰结论，否则用户看不到任何高峰信息"
+        assert (
+            "peak_hours" in kinds
+        ), "分布平坦时也必须给出高峰结论，否则用户看不到任何高峰信息"
 
     def test_real_distribution_identifies_peaks_and_quiet(self):
         hours = [
@@ -228,8 +229,12 @@ class TestDisciplineInsight:
             visit_stats={},
         )
         discipline = next(d for d in drafts if d.kind == "timeout_rate")
-        assert pytest.approx(discipline.evidence["timeout_rate"], abs=1e-4) == 2882 / 49466
-        assert pytest.approx(discipline.evidence["release_rate"], abs=1e-4) == 2227 / 49466
+        assert (
+            pytest.approx(discipline.evidence["timeout_rate"], abs=1e-4) == 2882 / 49466
+        )
+        assert (
+            pytest.approx(discipline.evidence["release_rate"], abs=1e-4) == 2227 / 49466
+        )
 
     def test_healthy_discipline_is_not_flagged(self):
         drafts = svc.build_space_insights(
@@ -265,7 +270,7 @@ class TestRoomUtilization:
         assert room.evidence["underused"], "使用量远低于均值的房间应被标记"
 
 
-# 3) 真实文件解析（数据缺失时跳过，CI 里没有 lib-data）
+# 3) 真实文件解析（数据缺失时跳过，CI 里没有 LibData）
 
 
 @requires_space_files
@@ -349,8 +354,18 @@ class TestSpaceApi:
 
     def test_department_limit_is_validated(self, client, login_headers):
         headers = login_headers(client)
-        assert client.get("/api/v1/space/gate?department_limit=0", headers=headers).status_code == 422
-        assert client.get("/api/v1/space/gate?department_limit=999", headers=headers).status_code == 422
+        assert (
+            client.get(
+                "/api/v1/space/gate?department_limit=0", headers=headers
+            ).status_code
+            == 422
+        )
+        assert (
+            client.get(
+                "/api/v1/space/gate?department_limit=999", headers=headers
+            ).status_code
+            == 422
+        )
 
     def test_non_admin_cannot_refresh(self, client, login_headers):
         headers = login_headers(client, "student1")
@@ -395,7 +410,10 @@ class TestDepartmentCoverage:
 
         async with async_session() as session:
             dept = await svc._gate_by_department(session, limit=10)
-        assert dept["listed_records"] + dept["other_departments_records"] == dept["total_records"]
+        assert (
+            dept["listed_records"] + dept["other_departments_records"]
+            == dept["total_records"]
+        )
         assert dept["listed_departments"] <= dept["distinct_departments"]
         assert dept["total_records"] >= space_corpus["gate_rows"]
 
@@ -406,7 +424,9 @@ class TestDepartmentCoverage:
         async with async_session() as session:
             small = await svc._gate_by_department(session, limit=3)
             huge = await svc._gate_by_department(session, limit=1000)
-        assert small["distinct_departments"] > 3, "语料的院系数不足以触发截断，这条检查会永远通过"
+        assert (
+            small["distinct_departments"] > 3
+        ), "语料的院系数不足以触发截断，这条检查会永远通过"
         assert small["truncated"] is True
         assert huge["truncated"] is False
         assert huge["other_departments_records"] == 0, "取全量时不应有未列出的院系"
@@ -422,11 +442,14 @@ class TestDepartmentCoverage:
         from app.services import space_service as svc
 
         async with async_session() as session:
-            total = (await session.execute(select(func.count(GateAccess.id)))).scalar() or 0
+            total = (
+                await session.execute(select(func.count(GateAccess.id)))
+            ).scalar() or 0
             blank = (
                 await session.execute(
                     select(func.count(GateAccess.id)).where(
-                        (GateAccess.department.is_(None)) | (GateAccess.department == "")
+                        (GateAccess.department.is_(None))
+                        | (GateAccess.department == "")
                     )
                 )
             ).scalar() or 0
@@ -434,7 +457,9 @@ class TestDepartmentCoverage:
         assert blank == 0, f"{blank:,} 条门禁记录院系为空 —— 与「数据完整」的结论不符"
         assert total >= space_corpus["gate_rows"]
         # 差额必须恰好是“未列出的院系”，而不是缺失的记录
-        assert coverage["other_departments_records"] == total - coverage["listed_records"]
+        assert (
+            coverage["other_departments_records"] == total - coverage["listed_records"]
+        )
 
     def test_api_exposes_coverage(self, client, login_headers, space_corpus):
         resp = client.get("/api/v1/space/gate", headers=login_headers(client))
@@ -442,5 +467,7 @@ class TestDepartmentCoverage:
         coverage = resp.json().get("department_coverage")
         assert coverage is not None, "缺少覆盖率，使用者会把差额误判为数据缺失"
         listed = sum(item["count"] for item in resp.json()["by_department"])
-        assert listed + coverage["other_departments_records"] == coverage["total_records"]
+        assert (
+            listed + coverage["other_departments_records"] == coverage["total_records"]
+        )
         assert coverage["distinct_departments"] >= space_corpus["departments"]

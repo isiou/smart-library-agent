@@ -1,9 +1,9 @@
-"""把 `lib-data/` 从中文目录布局迁移到 ASCII 布局。
+"""把 `LibData/` 从中文目录布局迁移到 ASCII 布局。
 
-`lib-data/` 已在 `.gitignore` 中（约 107 MB，且含读者行为记录），所以目录改名
+`LibData/` 已在 `.gitignore` 中（约 107 MB，且含读者行为记录），所以目录改名
 不能靠提交完成 —— 只能由这个脚本在本地把文件搬过去。
 
-旧布局有两个具体问题：`图书借阅数据.xlsx` 直接躺在 `lib-data/` 根目录而其余 8 份
+旧布局有两个具体问题：`图书借阅数据.xlsx` 直接躺在 `LibData/` 根目录而其余 8 份
 都在类别子目录里；`门禁入馆数据/` 与 `门禁刷卡数据/` 两份数据只看名字分不清。
 改为 ASCII 后路径与 `app/lib_data.py` 的 `DATASETS` 一一对应。
 
@@ -25,7 +25,6 @@ import argparse
 import sys
 from pathlib import Path
 
-
 BACKEND = Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
@@ -37,12 +36,12 @@ from app.cli import support as L  # noqa: E402,N812
 def build_parser() -> argparse.ArgumentParser:
     """构建命令行参数解析器。"""
     parser = argparse.ArgumentParser(
-        description="Migrate lib-data/ to the ASCII layout.",
+        description="Migrate LibData/ to the ASCII layout.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
     parser.add_argument(
-        "--lib-data",
+        "--LibData",
         type=Path,
         default=lib_data.DEFAULT_LIB_DATA_DIR,
         help=f"open-data directory (default: {lib_data.DEFAULT_LIB_DATA_DIR})",
@@ -84,7 +83,7 @@ def migrate(root: Path, *, apply: bool) -> int:
             empty_dirs.add(old.parent)
         moved += 1
 
-    L.title("lib-data 布局迁移" + ("" if apply else "（试运行）"))
+    L.title("LibData 布局迁移" + ("" if apply else "（试运行）"))
     L.table(["旧路径", "新路径", "状态"], rows)
 
     if apply:

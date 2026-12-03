@@ -1,18 +1,17 @@
-"""图书馆开放数据（`lib-data/`）的目录布局，`DATASETS` 是数据集路径的唯一来源。"""
+"""图书馆开放数据（`LibData/`）的目录布局，`DATASETS` 是数据集路径的唯一来源。"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-
 # `backend/` 目录：本文件在 `backend/app/` 下
 BACKEND = Path(__file__).resolve().parent.parent
 # 仓库根目录
 ROOT = BACKEND.parent
-# 开放数据默认根目录，可用 `import_lib_data.py --lib-data` 覆盖
-DEFAULT_LIB_DATA_DIR = ROOT / "lib-data"
+# 开放数据默认根目录，可用 `import_lib_data.py --LibData` 覆盖
+DEFAULT_LIB_DATA_DIR = ROOT / "LibData"
 
-# 逻辑名 -> 相对 `lib-data/` 的路径。不要在别处重复这些字符串。
+# 逻辑名 -> 相对 `LibData/` 的路径。不要在别处重复这些字符串。
 DATASETS: dict[str, str] = {
     "scholars": "scholars/scholars.xlsx",
     "catalog": "catalog/books.csv",
@@ -51,7 +50,7 @@ LEGACY_DATASETS: dict[str, str] = {
 
 
 def lib_data_path(name: str, base: Path | str | None = None) -> Path:
-    """取某个数据集在 `lib-data/` 下的绝对路径。
+    """取某个数据集在 `LibData/` 下的绝对路径。
 
     Args:
         name: 数据集逻辑名，取自 `DATASETS`。
@@ -63,12 +62,16 @@ def lib_data_path(name: str, base: Path | str | None = None) -> Path:
     try:
         relative = DATASETS[name]
     except KeyError:
-        raise KeyError(f"unknown lib-data dataset {name!r}; known: {sorted(DATASETS)}") from None
+        raise KeyError(
+            f"unknown LibData dataset {name!r}; known: {sorted(DATASETS)}"
+        ) from None
     root = Path(base) if base is not None else DEFAULT_LIB_DATA_DIR
     return root / relative
 
 
-def missing_datasets(base: Path | str | None = None, names: tuple[str, ...] | None = None) -> list[Path]:
+def missing_datasets(
+    base: Path | str | None = None, names: tuple[str, ...] | None = None
+) -> list[Path]:
     """返回缺失的数据集路径，供导入脚本在动手前一次性报全。
 
     Args:
@@ -76,7 +79,9 @@ def missing_datasets(base: Path | str | None = None, names: tuple[str, ...] | No
         names: 要检查的数据集逻辑名，None 表示全部。
     """
     wanted = names if names is not None else tuple(DATASETS)
-    return [path for path in (lib_data_path(n, base) for n in wanted) if not path.exists()]
+    return [
+        path for path in (lib_data_path(n, base) for n in wanted) if not path.exists()
+    ]
 
 
 def legacy_leftovers(base: Path | str | None = None) -> list[Path]:

@@ -286,7 +286,7 @@ cd backend
 裁剪过的条目需要重新建立向量索引。
 
 > **导入需要 `openpyxl`**（读 `.xlsx`），已在 `requirements.txt` 中。
-> 原始数据放在项目根的 `lib-data/`（约 107 MB，已 gitignore）。
+> 原始数据放在项目根的 `LibData/`（约 107 MB，已 gitignore）。
 
 三点必须知道的数据事实：
 

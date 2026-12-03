@@ -21,8 +21,8 @@
 
     python scripts/init_demo.py --full
 
-轻量档不需要 `lib-data/`，任何机器上都能跑出可演示的状态；
-完整档需要仓库根目录下有 `lib-data/`（已 gitignore，约 107 MB）。
+轻量档不需要 `LibData/`，任何机器上都能跑出可演示的状态；
+完整档需要仓库根目录下有 `LibData/`（已 gitignore，约 107 MB）。
 
 幂等性：重复运行是安全的，所有写入脚本自己就是 upsert + 同步语义。
 `--reset` 会先清掉演示数据再重建（真实数据一行不动）。
@@ -36,14 +36,12 @@ import sys
 import time
 from pathlib import Path
 
-
 BACKEND = Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 # 短别名，避免模块前缀淹没正文。
 from app.cli import support as L  # noqa: E402,N812
-
 
 # 元组字段：功能、表名、轻量档最少应有、完整档最少应有、说明、是否只属于完整档。
 FEATURES: list[tuple[str, str, int, int, str, bool]] = [
@@ -82,14 +80,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--full",
         action="store_true",
-        help="导入真实开放数据（约 410 万行，需 lib-data/ 目录）",
+        help="导入真实开放数据（约 410 万行，需 LibData/ 目录）",
     )
     parser.add_argument("--reset", action="store_true", help="先清空演示数据再重建")
-    parser.add_argument("--offline", action="store_true", help="不联网（跳过 Wikidata 抓取）")
+    parser.add_argument(
+        "--offline", action="store_true", help="不联网（跳过 Wikidata 抓取）"
+    )
     parser.add_argument("--skip-models", action="store_true", help="不拉取 Ollama 模型")
     parser.add_argument("--skip-vectors", action="store_true", help="不建立向量索引")
     parser.add_argument("--yes", action="store_true", help="不交互，全部按默认继续")
-    parser.add_argument("--students", type=int, default=None, help="虚拟学生数量（默认脚本自带规模）")
+    parser.add_argument(
+        "--students", type=int, default=None, help="虚拟学生数量（默认脚本自带规模）"
+    )
     return parser.parse_args()
 
 
@@ -138,12 +140,12 @@ def preflight(args: argparse.Namespace) -> bool:
         L.warn(f"Ollama 没在跑（{L.ollama_base()}）—— 语义检索与向量索引会跳过")
 
     if args.full:
-        lib_data = L.ROOT / "lib-data"
+        lib_data = L.ROOT / "LibData"
         if lib_data.exists():
             entries = [p.name for p in lib_data.iterdir()][:3]
-            L.ok(f"lib-data/ 存在（{', '.join(entries)} …）")
+            L.ok(f"LibData/ 存在（{', '.join(entries)} …）")
         else:
-            L.fail("--full 需要 lib-data/ 目录，但根目录下没有它")
+            L.fail("--full 需要 LibData/ 目录，但根目录下没有它")
             L.info("它是 gitignore 的（约 107 MB），需要单独获取")
             return False
 
@@ -312,7 +314,9 @@ def stage_vectors(args: argparse.Namespace) -> bool:
                 continue
             count = payload.get("indexed", payload.get("total", "?"))
             failed = payload.get("failed") or payload.get("errors") or 0
-            L.info(f"{label}：已索引 {count} 条" + (f"，失败 {failed}" if failed else ""))
+            L.info(
+                f"{label}：已索引 {count} 条" + (f"，失败 {failed}" if failed else "")
+            )
 
         # 特藏索引是增量的（只处理 is_vectorized=False 的），再查一次总数确认
         stats = L.get_api("/api/v1/special-collections/graph/stats", token)
@@ -349,7 +353,10 @@ def verify(args: argparse.Namespace) -> bool:
     con.execute("PRAGMA temp_store=MEMORY")
     try:
         present = {
-            row[0] for row in con.execute("select name from sqlite_master where type='table'").fetchall()
+            row[0]
+            for row in con.execute(
+                "select name from sqlite_master where type='table'"
+            ).fetchall()
         }
         missing_tables = {t for _, t, _, _, _, _ in FEATURES if t not in present}
         if missing_tables:
@@ -373,7 +380,9 @@ def verify(args: argparse.Namespace) -> bool:
             mark = "OK " if count >= need else "!! "
             print(f"    {mark}{label:<10}{count:>12,}{need:>12,}  {note}")
             if count < need:
-                shortfalls.append(f"{label}（{table}）只有 {count:,} 条，需要至少 {need:,}")
+                shortfalls.append(
+                    f"{label}（{table}）只有 {count:,} 条，需要至少 {need:,}"
+                )
     finally:
         con.close()
 
@@ -411,7 +420,9 @@ def summary(args: argparse.Namespace, success: bool) -> None:
         L.ok("初始化完成")
         print()
         L.info("下一步：")
-        L.info(f"  启动演示：python {Path(__file__).resolve().parent.parent.parent / 'start.py'}")
+        L.info(
+            f"  启动演示：python {Path(__file__).resolve().parent.parent.parent / 'start.py'}"
+        )
         L.info("  或分开起： cd backend && .venv/Scripts/python.exe run.py")
         L.info("             cd frontend && npm run dev")
         print()

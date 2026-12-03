@@ -23,7 +23,7 @@ const SKIP_DIRS = new Set([
   '__pycache__',
   'data',
   'dist',
-  'lib-data',
+  'LibData',
   'node_modules',
 ])
 

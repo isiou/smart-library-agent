@@ -12,7 +12,7 @@
 # start.py 初始化启动脚本
 python start.py
 python start.py --reset         # 强制重建演示数据
-python start.py --full          # 完整档数据（导入数据，需 lib-data/）
+python start.py --full          # 完整档数据（导入数据，需 LibData/）
 python start.py --no-install    # 跳过依赖检查
 python start.py --backend-only  # 仅启动后端
 python start.py --check         # 仅提交前守卫，非零退出为失败
@@ -530,12 +530,12 @@ backups/                      数据库备份
 
 ## 9. 数据导入与演示数据
 
-### 9.1 开放数据（`lib-data/`）
+### 9.1 开放数据（`LibData/`）
 
-**目录布局与文件名只有一个来源：`app/lib_data.py`。** 不要在别处拼路径。 `lib-data/` 已 gitignore，目录改名不能靠提交完成；旧布局用 `scripts/migrate_lib_data_layout.py`（默认试运行，`--apply` 才动文件）迁移。 导入脚本发现旧布局残留时会明确报错并指向该脚本，不做静默回退。
+**目录布局与文件名只有一个来源：`app/lib_data.py`。** 不要在别处拼路径。 `LibData/` 已 gitignore，目录改名不能靠提交完成；旧布局用 `scripts/migrate_lib_data_layout.py`（默认试运行，`--apply` 才动文件）迁移。 导入脚本发现旧布局残留时会明确报错并指向该脚本，不做静默回退。
 
 ```
-lib-data/
+LibData/
 ├── scholars/scholars.xlsx              # 学者库（唯一完全真实的数据集）
 ├── catalog/books.csv                   # 馆藏目录
 ├── borrowings/borrowings.xlsx          # 借阅快照 → 需求侧洞察
@@ -662,7 +662,7 @@ cd backend
 
 - **为什么能并行**：`tests/conftest.py` 用 PID 命名测试目录（`data/.pytest/p<PID>/`）， `DATABASE_URL`、`CHROMA_PERSIST_DIR`、`CHECKPOINT_DB_PATH`、`TASK_SNAPSHOT_PATH`、 `UPLOAD_DIR`、`ATTACHMENT_STORAGE_DIR` 全部指向该目录。xdist 每个 worker 是独立进程， 库、向量库与任务快照互不干扰。
 - **为什么固定 8 而不是 `-n auto`**：每个 worker 都要独立播种数据库并 import 一遍 `app.main`； `auto` 在 20 逻辑核上起 20 个 worker，启动与内存开销让总耗时回升。
-- **为什么 `--dist loadfile`**：按文件分发，不把同一文件拆到不同 worker。`test_space.py` 的 `TestRealFiles` 依赖 `lib-data/` 下的大文件，整文件在一个 worker 里跑才稳定。
+- **为什么 `--dist loadfile`**：按文件分发，不把同一文件拆到不同 worker。`test_space.py` 的 `TestRealFiles` 依赖 `LibData/` 下的大文件，整文件在一个 worker 里跑才稳定。
 - **新增测试的约束**：不要在用例之间共享可变的进程外状态（固定路径文件、模块级全局单例、 真实网络）。需要独占资源时用 `tmp_path` 或 `monkeypatch` 改到 per-PID 路径。
 - **排查并行问题**：先用 `-n 0` 串行复现；只在并行下失败的，多半是共享状态被并发踩到。
 - 测试进程强制 `ONLINE_DATA_MODE=off`、`BOOK_DATA_SOURCE=db`、`DEEPSEEK_FETCH_ENABLED=0`， 不发起真实联网请求。

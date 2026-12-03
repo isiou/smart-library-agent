@@ -147,7 +147,7 @@
 # 项目启动与检查
 python start.py
 python start.py --reset          # 强制重建演示数据
-python start.py --full           # 完整档数据（需要 lib-data/）
+python start.py --full           # 完整档数据（需要 LibData/）
 python start.py --no-install     # 跳过依赖检查
 python start.py --backend-only   # 仅启动后端
 python start.py --check          # 提交前检查守卫

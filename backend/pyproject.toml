@@ -19,7 +19,7 @@ norecursedirs = [".venv", "data", "uploads", "log", "__pycache__"]
 # 每个 worker 都要独立播种一次数据库并 import 一遍 app.main，
 # 启动开销与内存占用反而让总耗时回升（实测 auto ≈ 47–54 s，8 进程 ≈ 36–47 s）。
 # 为什么用 `--dist loadfile`：按文件分发保证同一文件内的用例不被拆到不同 worker，
-# `test_space.py` 依赖 lib-data 的真实 xlsx/csv，整文件在一个 worker 里跑才稳定。
+# `test_space.py` 依赖 LibData 的真实 xlsx/csv，整文件在一个 worker 里跑才稳定。
 addopts = "-n 8 --dist loadfile"
 # 单个用例的兜底上限：没有 timeout 时，一个挂起的用例会阻塞整轮。
 # 300 s 远高于实测最慢的 8 s，只用来兜住真正卡死的情况。

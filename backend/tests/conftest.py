@@ -1,9 +1,9 @@
 """测试套件共用的 fixture、替身与离线环境隔离。"""
+
 # 环境隔离必须先于任何 `app.config` 导入完成。
 
 import os
 import shutil
-
 
 _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -15,7 +15,12 @@ _TEST_CHECKPOINT_DIR = os.path.join(_TEST_DATA_DIR, "checkpoints")
 _TEST_RUNTIME_DIR = os.path.join(_TEST_DATA_DIR, "runtime")
 
 shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
-for _directory in (_TEST_DATA_DIR, _TEST_DB_DIR, _TEST_CHECKPOINT_DIR, _TEST_RUNTIME_DIR):
+for _directory in (
+    _TEST_DATA_DIR,
+    _TEST_DB_DIR,
+    _TEST_CHECKPOINT_DIR,
+    _TEST_RUNTIME_DIR,
+):
     os.makedirs(_directory, exist_ok=True)
 
 # 必须在任何地方 import app.config 之前设置，使测试不需要 DeepSeek key 也能 import 应用
@@ -37,14 +42,16 @@ os.environ["OFFICIAL_CONTENT_SYNC_ENABLED"] = "0"
 os.environ["BOOK_DATA_SOURCE"] = "db"
 
 # 隔离的数据库与向量库一律强制覆盖，不给外部环境变量留余地。
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(_TEST_DB_DIR, "library.db").replace(
-    "\\", "/"
-)
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(
+    _TEST_DB_DIR, "library.db"
+).replace("\\", "/")
 os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_TEST_DATA_DIR, "chroma_db")
 # checkpoint 与上传目录必须同样隔离：否则测试清理会话状态、保存 PDF 时会写生产目录。
 os.environ["CHECKPOINT_DB_PATH"] = os.path.join(_TEST_CHECKPOINT_DIR, "checkpoints.db")
 # 任务快照独立于主库，避免并行 worker 共用同一文件。
-os.environ["TASK_SNAPSHOT_PATH"] = os.path.join(_TEST_RUNTIME_DIR, "background_tasks.json")
+os.environ["TASK_SNAPSHOT_PATH"] = os.path.join(
+    _TEST_RUNTIME_DIR, "background_tasks.json"
+)
 os.environ["UPLOAD_DIR"] = os.path.join(_TEST_DATA_DIR, "uploads")
 os.makedirs(os.environ["UPLOAD_DIR"], exist_ok=True)
 # 对话附件原件同样必须隔离；默认值会写进 backend/data/attachments，测试因此污染开发目录。
@@ -198,7 +205,7 @@ def graph_corpus(_seeded_database) -> dict:
     """
     知识图谱用例的确定性语料
     """
-    # 回归绊线：断言不得依赖开放数据导入，否则这些用例只能在导入过 `lib-data` 的机器上通过
+    # 回归绊线：断言不得依赖开放数据导入，否则这些用例只能在导入过 `LibData` 的机器上通过
     item_ids = _insert_graph_corpus()
     return {
         "item_ids": item_ids,
@@ -295,7 +302,9 @@ def _insert_space_corpus() -> None:
                 for reader_id, when, gate, department in SPACE_GATE_ACCESSES
             )
             session.add_all(
-                GateVisitCount(reader_id=reader_id, department=department, visit_count=count)
+                GateVisitCount(
+                    reader_id=reader_id, department=department, visit_count=count
+                )
                 for reader_id, department, count in SPACE_GATE_VISITS
             )
             session.add_all(
@@ -355,7 +364,9 @@ def mock_httpx(monkeypatch):
             monkeypatch.setattr(
                 ds.socket,
                 "getaddrinfo",
-                lambda *args, **kwargs: [(None, None, None, None, ("93.184.216.34", 0))],
+                lambda *args, **kwargs: [
+                    (None, None, None, None, ("93.184.216.34", 0))
+                ],
             )
 
     return install
@@ -372,7 +383,9 @@ class FakeCollection:
     def __init__(self, documents=None, metadatas=None, distances=None):
         self.documents = list(documents or [])
         self.metadatas = list(metadatas or [])
-        self.distances = list(distances) if distances is not None else [0.0] * len(self.documents)
+        self.distances = (
+            list(distances) if distances is not None else [0.0] * len(self.documents)
+        )
         self.added: list[dict] = []
         self.deleted: list[dict] = []
 
@@ -384,7 +397,8 @@ class FakeCollection:
         return cls(
             documents=[f"doc {i}" for i in range(len(distances))],
             metadatas=[
-                {"entry_id": i, "title": f"t{i}", "category": "hongshu"} for i in range(len(distances))
+                {"entry_id": i, "title": f"t{i}", "category": "hongshu"}
+                for i in range(len(distances))
             ],
             distances=distances,
         )
@@ -392,7 +406,9 @@ class FakeCollection:
     def count(self) -> int:
         return len(self.documents)
 
-    def query(self, query_embeddings=None, n_results=None, include=None, **kwargs) -> dict:
+    def query(
+        self, query_embeddings=None, n_results=None, include=None, **kwargs
+    ) -> dict:
         # 尊重 n_results：忽略它会让 top_k 被截断的用例在替身上永远成立
         limit = len(self.documents) if n_results is None else max(0, int(n_results))
         return {
@@ -445,7 +461,9 @@ def patch_chroma(monkeypatch):
         from app.services import rag_service
 
         fake = FakeCollection.from_distances(distances)
-        monkeypatch.setattr("app.database.chroma.get_or_create_collection", lambda name: fake)
+        monkeypatch.setattr(
+            "app.database.chroma.get_or_create_collection", lambda name: fake
+        )
         monkeypatch.setattr(rag_service, "get_or_create_collection", lambda name: fake)
         install_fake_embedder(monkeypatch)
         return fake
@@ -475,7 +493,9 @@ def rag_fake_collections(monkeypatch):
             rag_service.RerankerService,
             "rerank_with_indices",
             staticmethod(
-                lambda query, docs, top_k: [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)][:top_k]
+                lambda query, docs, top_k: [
+                    (doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)
+                ][:top_k]
             ),
         )
 
@@ -489,12 +509,16 @@ def login_headers(client, user: str = "admin") -> dict:
     """
     用 `seed_data.py` 的 `123456` 账号登录并返回 `Authorization` 头，协议是 multipart 的 `OAuth2PasswordRequestForm`
     """
-    resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
+    resp = client.post(
+        "/api/v1/auth/login", data={"username": user, "password": "123456"}
+    )
     assert resp.status_code == 200, f"{user} 登录失败：{resp.status_code} {resp.text}"
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
-def wait_for_task(client, headers: dict, task_id: str, *, timeout: float = 60.0) -> dict:
+def wait_for_task(
+    client, headers: dict, task_id: str, *, timeout: float = 60.0
+) -> dict:
     """
     轮询 202 回执里的 `task_id` 直到终态并返回任务状态
     """
@@ -517,7 +541,9 @@ def assert_schema_covers(schema, payload, where: str) -> None:
     """
     # 回归绊线：Pydantic 对未声明的键静默丢弃，`GraphStatsOut.by_predicate` 曾因此丢失，前端筛选下拉框永远是空的
     missing = sorted(set(payload) - set(schema.model_fields))
-    assert not missing, f"{where} 返回了 {schema.__name__} 未声明的键，会被静默丢弃：{missing}"
+    assert (
+        not missing
+    ), f"{where} 返回了 {schema.__name__} 未声明的键，会被静默丢弃：{missing}"
 
 
 def quick_reference_section(prompt: str) -> str:

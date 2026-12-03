@@ -25,7 +25,7 @@
 | 脚本                         | 用途                                                              |
 | ---------------------------- | ----------------------------------------------------------------- |
 | `import_lib_data.py`         | 图书馆开放数据导入（scholars / books / borrowings / space / all） |
-| `migrate_lib_data_layout.py` | 把 `lib-data/` 迁到 ASCII 布局；默认试运行                        |
+| `migrate_lib_data_layout.py` | 把 `LibData/` 迁到 ASCII 布局；默认试运行                         |
 | `normalize_data_dir.py`      | 把 `backend/data/` 迁到分层布局；默认试运行                       |
 
 ## 运维

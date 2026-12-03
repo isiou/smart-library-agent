@@ -55,7 +55,7 @@ backend/
 │   ├── seed_demo.py             # 填满各功能的演示数据（含 --reset）
 │   ├── fetch_demo_sources.py    # 从 Wikidata 抓取闽南语料（需联网）
 │   ├── import_lib_data.py       # 图书馆开放数据导入 CLI（scholars / books / borrowings / space / all）
-│   ├── migrate_lib_data_layout.py  # 把 lib-data/ 迁到 ASCII 布局
+│   ├── migrate_lib_data_layout.py  # 把 LibData/ 迁到 ASCII 布局
 │   ├── verify_demo_seed.py      # 填充 / 幂等 / 重置 全循环验证
 │   ├── generate_demo_data.py    # 虚拟读者生成函数（被 seed_demo 调用，非 CLI）
 │   └── check_docs.py            # 文档计数一致性检查
@@ -183,7 +183,7 @@ backend/
     │   ├── activity.py          # list_activities / get_activity_detail
     │   └── latest_news.py       # search_latest_news / get_latest_news_detail
     ├── schemas/                 # 22 个 Pydantic v2 模块
-    ├── lib_data.py              # lib-data/ 目录布局的唯一来源
+    ├── lib_data.py              # LibData/ 目录布局的唯一来源
     ├── cli/support.py           # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
     └── utils/
         ├── auth.py              # JWT/bcrypt + get_current_user/get_optional_user/require_admin
