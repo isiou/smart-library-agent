@@ -1,4 +1,4 @@
-"""同步管理端：查看状态、修改落库配置并触发同步任务。"""
+"""同步管理端状态查询、配置修改与任务触发端点"""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ async def get_sync_dashboard(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """同步任务配置、最近运行、内容规模与公众号状态。"""
+    """返回同步配置、最近运行记录与内容规模"""
     return await sync_admin_service.dashboard(session)
 
 
@@ -34,7 +34,7 @@ async def update_sync_settings(
     session: AsyncSession = Depends(get_session),
     admin=Depends(require_admin),
 ):
-    """写入同步配置；保存后下一轮循环或进程重启生效。"""
+    """写入同步配置（下一轮循环或进程重启后生效）"""
     try:
         await sync_admin_service.save_settings(
             session,
@@ -53,11 +53,14 @@ async def trigger_sync(
     session: AsyncSession = Depends(get_session),
     admin=Depends(require_admin),
 ):
-    """在后台触发一次同步；立即返回，进度由仪表盘轮询运行记录。"""
+    """触发一次后台同步任务并立即返回"""
     rate_limit.check(request, admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         return await sync_admin_service.trigger_task(session, task, user_id=admin.id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (sync_admin_service.SyncDisabledError, sync_admin_service.SyncBusyError) as exc:
+    except (
+        sync_admin_service.SyncDisabledError,
+        sync_admin_service.SyncBusyError,
+    ) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

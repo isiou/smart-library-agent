@@ -1,7 +1,4 @@
-"""在线 OPAC 目录的响应模型。
-
-定义在 `app.services.catalog_models`；这里 re-export，供路由与 OpenAPI 使用。
-"""
+"""在线 OPAC 目录响应模型的再导出"""
 
 from __future__ import annotations
 

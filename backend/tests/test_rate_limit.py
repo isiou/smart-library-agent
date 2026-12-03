@@ -36,9 +36,7 @@ class TestWindowBehaviour:
         assert exc.value.status_code == 429
 
     def test_429_carries_retry_after(self):
-        """
-        客户端要知道等多久，而不是收到一个笼统的错误
-        """
+        """客户端要知道等多久，而不是收到一个笼统的错误"""
         req = _Req()
         for _ in range(rl.GUEST_LIMIT[1]):
             rl.check(req, None)
@@ -56,9 +54,7 @@ class TestWindowBehaviour:
         assert rl.USER_LIMIT[1] > rl.GUEST_LIMIT[1]
 
     def test_account_and_ip_buckets_are_separate(self):
-        """
-        同一台机器上，登录用户不应被游客额度牵连
-        """
+        """同一台机器上，登录用户不应被游客额度牵连"""
         req = _Req()
         for _ in range(rl.GUEST_LIMIT[1]):
             rl.check(req, None)
@@ -81,9 +77,7 @@ class TestWindowBehaviour:
         rl.check(req, _User(2))  # 换个账号即可
 
     def test_window_expiry_frees_the_quota(self, monkeypatch):
-        """
-        窗口滑过之后额度必须恢复，否则限流会变成永久封禁
-        """
+        """窗口滑过之后额度必须恢复，否则限流会变成永久封禁"""
         req = _Req()
         for _ in range(rl.GUEST_LIMIT[1]):
             rl.check(req, None)
@@ -92,15 +86,15 @@ class TestWindowBehaviour:
 
         # 把单调时钟往前推一个窗口
         real = rl.time.monotonic
-        monkeypatch.setattr(rl.time, "monotonic", lambda: real() + rl.GUEST_LIMIT[0] + 1)
+        monkeypatch.setattr(
+            rl.time, "monotonic", lambda: real() + rl.GUEST_LIMIT[0] + 1
+        )
         rl.check(req, None)  # 不应抛出
 
 
 class TestIdentity:
     def test_guests_are_keyed_by_ip_not_session(self):
-        """
-        游客的 `session_id` 由客户端生成且可任意替换，不能用来限流
-        """
+        """游客的 `session_id` 由客户端生成且可任意替换，不能用来限流"""
         assert rl.identity_for(_Req("1.2.3.4"), None) == "ip:1.2.3.4"
 
     def test_users_are_keyed_by_account(self):
@@ -149,15 +143,15 @@ class TestUsageReporting:
 
 class TestSweep:
     def test_sweep_drops_expired_buckets(self, monkeypatch):
-        """
-        长期运行的进程不能因为键无限增长而泄漏内存
-        """
+        """长期运行的进程不能因为键无限增长而泄漏内存"""
         req = _Req()
         rl.check(req, None)
         assert rl._hits
 
         real = rl.time.monotonic
-        monkeypatch.setattr(rl.time, "monotonic", lambda: real() + rl.GUEST_LIMIT[0] + 1)
+        monkeypatch.setattr(
+            rl.time, "monotonic", lambda: real() + rl.GUEST_LIMIT[0] + 1
+        )
         rl._last_sweep = 0.0  # 允许立即清理
         rl.check(req, None)
         # 旧的空桶已被清掉，只剩刚写入的那一条
@@ -166,9 +160,7 @@ class TestSweep:
 
 class TestChatEndpoint:
     def test_endpoint_is_wired_to_the_limiter(self, client):
-        """
-        限流必须真的挂在端点上 —— 单元测试通过但没接线是最容易犯的错
-        """
+        """限流必须真的挂在端点上 —— 单元测试通过但没接线是最容易犯的错"""
         import inspect
 
         from app.routers import chat
@@ -177,17 +169,17 @@ class TestChatEndpoint:
         assert "rate_limit.check(" in source
 
     def test_guest_can_still_chat_within_quota(self, client):
-        """
-        限额之内的正常请求不能被 429 拦下
-        """
+        """限额之内的正常请求不能被 429 拦下"""
         resp = client.post(
             "/api/v1/chat/messages",
-            # 字段名必须是 `content`，写成 `message` 会恒 422 使断言空转。
+            # 字段名必须是 `content`，写成 `message` 会恒 422 使断言空转
             json={
                 "session_id": "guest-ratelimit-test",
                 "content": "你好",
                 "keep_context": False,
             },
         )
-        assert resp.status_code != 422, "request must pass validation for this assertion to mean anything"
+        assert (
+            resp.status_code != 422
+        ), "request must pass validation for this assertion to mean anything"
         assert resp.status_code != 429

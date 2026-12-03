@@ -1,4 +1,4 @@
-"""兴趣图谱与学习社群端点。"""
+"""兴趣图谱与学习社群端点"""
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -21,8 +21,10 @@ from app.utils.auth import get_current_user, is_admin, require_admin
 router = APIRouter(prefix="/api/v1/community", tags=["community"])
 
 
-def _profile_out(profile: igs.InterestProfile, *, include_affiliation: bool = True) -> InterestProfileOut:
-    """构造画像响应，按需隐藏院系专业。"""
+def _profile_out(
+    profile: igs.InterestProfile, *, include_affiliation: bool = True
+) -> InterestProfileOut:
+    """构造画像响应，按需隐藏院系与专业"""
     data = profile.to_dict()
     if not include_affiliation:
         data["department"] = None
@@ -30,11 +32,17 @@ def _profile_out(profile: igs.InterestProfile, *, include_affiliation: bool = Tr
     return InterestProfileOut(**data)
 
 
-def _visible_ids(profiles: list[igs.InterestProfile], viewer_id: int, admin: bool) -> set[int] | None:
-    """非管理员只能看到 public / peers（以及自己）；private 完全隐藏。"""
+def _visible_ids(
+    profiles: list[igs.InterestProfile], viewer_id: int, admin: bool
+) -> set[int] | None:
+    """计算可见画像 ID 集合，非管理员不可见他人 private 画像"""
     if admin:
         return None
-    return {p.user_id for p in profiles if p.user_id == viewer_id or p.profile_visibility != "private"}
+    return {
+        p.user_id
+        for p in profiles
+        if p.user_id == viewer_id or p.profile_visibility != "private"
+    }
 
 
 @router.get("/me", response_model=PeerMatchOut)
@@ -43,7 +51,7 @@ async def my_matches(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """学习伙伴撮合与可加入的社群。"""
+    """获取当前用户的学习伙伴撮合结果与社群"""
     limit = max(1, min(limit, 20))
     profiles, communities = await igs.load_snapshot(session)
     admin = is_admin(current_user)
@@ -55,7 +63,9 @@ async def my_matches(
     matches = igs.match_peers(me, profiles, limit=limit, include_private=admin)
     by_id = {p.user_id: p for p in profiles}
     visible = _visible_ids(profiles, current_user.id, admin)
-    mine = [c for c in communities if any(uid == current_user.id for uid, _ in c.members)]
+    mine = [
+        c for c in communities if any(uid == current_user.id for uid, _ in c.members)
+    ]
 
     return PeerMatchOut(
         me=_profile_out(me),
@@ -80,7 +90,7 @@ async def list_communities(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """社群目录公开聚合信息；详细成员只向该社群成员展示。"""
+    """列出社群聚合信息，成员详情仅对本社群成员展示"""
     profiles, communities = await igs.load_snapshot(session)
     by_id = {p.user_id: p for p in profiles}
     admin = is_admin(current_user)
@@ -104,13 +114,13 @@ async def interest_graph(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """兴趣图谱全量视图，仅管理员。"""
+    """获取仅管理员可见的兴趣图谱全量视图"""
     _profiles, _communities, graph = await igs.load_graph_snapshot(session)
     return InterestGraphOut(**graph)
 
 
 async def _run_community_recompute(task_id: str) -> dict:
-    """重算兴趣画像与社群，并替换社区分组表。"""
+    """重算兴趣画像与社群并替换社区分组表"""
     from sqlalchemy import delete
 
     from app.database.models import CommunityGroup, CommunityMember
@@ -142,7 +152,7 @@ async def _run_community_recompute(task_id: str) -> dict:
                     )
             await session.commit()
         except Exception:
-            # 落库失败时不要把这份未持久化的结果继续当作快照。
+            # 落库失败时重置缓存避免未持久化结果被当作快照
             igs.reset_cache()
             raise
 
@@ -154,10 +164,13 @@ async def _run_community_recompute(task_id: str) -> dict:
 
 
 @router.post(
-    "/recompute", response_model=TaskAcceptedOut, status_code=202, responses={409: {"model": TaskConflictOut}}
+    "/recompute",
+    response_model=TaskAcceptedOut,
+    status_code=202,
+    responses={409: {"model": TaskConflictOut}},
 )
 async def recompute(_admin=Depends(require_admin)):
-    """重算兴趣图谱与社群，后台任务执行并返回 202。"""
+    """后台重算兴趣图谱与社群并立即返回 202"""
     try:
         record = task_service.start_task(
             "重算兴趣图谱",
@@ -174,14 +187,16 @@ async def list_readers(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """读者兴趣画像列表，管理员看全量、其他用户只看 public。"""
+    """列出读者兴趣画像，非管理员仅见 public 画像"""
     profiles, _communities = await igs.load_snapshot(session)
     admin = is_admin(current_user)
     visible = [p for p in profiles if admin or p.profile_visibility == "public"]
     return [
         _profile_out(
             p,
-            include_affiliation=admin or p.user_id == current_user.id or p.show_affiliation,
+            include_affiliation=admin
+            or p.user_id == current_user.id
+            or p.show_affiliation,
         )
         for p in visible
     ]

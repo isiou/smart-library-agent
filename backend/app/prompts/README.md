@@ -7,32 +7,32 @@
 
 ```
 prompts/
-├── chat/                对话系统提示与跨工具路由
+├── chat/                         对话系统提示与跨工具路由
 │   ├── system.md
 │   └── tool_guidance.md
-├── document/            PDF / 公众号文章整理
+├── document/                     PDF / 公众号文章整理
 │   ├── activity_refine.md
 │   ├── json_entries.md
 │   ├── refine_default.md
 │   ├── refine_faq.md
 │   └── refine_regulatory.md
-├── special/            特藏三元组与虚拟策展
+├── special/                      特藏三元组与虚拟策展
 │   ├── curation_system.md
 │   └── triple_system.md
-├── analysis/           AI 解读
+├── analysis/                     AI 解读
 │   ├── system.md
 │   ├── space.md
 │   └── reader.md
-├── news/               最新消息审核
+├── news/                         最新消息审核
 │   └── review.md
-├── promotion/          阅读推广
+├── promotion/                    阅读推广
 │   ├── system.md
 │   ├── review.md
 │   ├── recommendation.md
 │   └── activity.md
-└── personas/           虚拟馆员人格
-    ├── _block.md       人格块骨架（共享）
-    ├── _voice_examples.md  语气示例包装（共享）
+└── personas/                     虚拟馆员人格
+    ├── _block.md                 人格块骨架（共享）
+    ├── _voice_examples.md        语气示例包装（共享）
     ├── jiashu.md
     ├── nanyang.md
     └── xiaojia.md

@@ -1,4 +1,4 @@
-"""虚拟馆员人格与全生命周期端点。"""
+"""虚拟馆员人格与全生命周期端点"""
 
 from fastapi import APIRouter, Depends
 
@@ -14,18 +14,21 @@ router = APIRouter(prefix="/api/v1/persona", tags=["persona"])
 
 @router.get("", response_model=PersonaListOut)
 async def personas():
-    """可选的虚拟馆员人格列表，公开可读。"""
+    """列出可选的虚拟馆员人格"""
     return PersonaListOut(items=list_personas(), default=DEFAULT_PERSONA)
 
 
 def _inferred_from(grade: str | None, role: str | None) -> str:
-    """判断服务阶段的推导来源。"""
+    """判断服务阶段的推导来源"""
     if role in ("teacher", "admin"):
         return "role"
     raw = (grade or "").strip()
     if not raw:
         return "none"
-    if any(label in raw for label in ("大一", "大二", "大三", "大四", "研", "硕士", "博士", "校友")):
+    if any(
+        label in raw
+        for label in ("大一", "大二", "大三", "大四", "研", "硕士", "博士", "校友")
+    ):
         return "grade_label"
     return "grade_year"
 
@@ -34,7 +37,7 @@ def _inferred_from(grade: str | None, role: str | None) -> str:
 async def my_lifecycle(
     current_user: User | None = Depends(get_optional_user),
 ):
-    """当前读者的服务阶段与服务重点。"""
+    """获取当前读者的服务阶段与服务重点"""
     stage = stage_for_user(current_user)
     grade = getattr(current_user, "grade", None)
     role = getattr(current_user, "role", None)

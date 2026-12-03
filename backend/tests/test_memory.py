@@ -45,7 +45,9 @@ async def test_student_clears_only_own_recommendations(client, student):
         async with async_session() as session:
             student_records = (
                 await session.scalars(
-                    select(RecommendationRecord).where(RecommendationRecord.user_id == student_id)
+                    select(RecommendationRecord).where(
+                        RecommendationRecord.user_id == student_id
+                    )
                 )
             ).all()
             admin_records = (

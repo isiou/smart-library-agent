@@ -1,4 +1,4 @@
-"""馆藏空间布局的响应模型，UV 为 0..1 相对坐标。"""
+"""馆藏空间布局的响应模型，UV 为 0..1 相对坐标"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 
 class LegendOut(BaseModel):
-    """图例中的一项。"""
+    """图例中的一项"""
 
     key: str
     label: str
@@ -17,7 +17,7 @@ class LegendOut(BaseModel):
 
 
 class OpenAreaOut(BaseModel):
-    """一个开敞区叠加边界。"""
+    """一个开敞区叠加边界"""
 
     id: str
     label: str
@@ -28,7 +28,7 @@ class OpenAreaOut(BaseModel):
 
 
 class LayoutFeatureOut(BaseModel):
-    """原图上的一个色块/设施图元。"""
+    """原图上的一个色块/设施图元"""
 
     id: str
     label: str
@@ -44,7 +44,7 @@ class LayoutFeatureOut(BaseModel):
 
 
 class LayoutZoneOut(BaseModel):
-    """按分类语义聚合的一个或多个 feature。"""
+    """按分类语义聚合的一个或多个 feature"""
 
     id: str
     label: str
@@ -58,7 +58,7 @@ class LayoutZoneOut(BaseModel):
 
 
 class FloorOut(BaseModel):
-    """一层楼的 v5.1 直角化示意平面。"""
+    """一层楼的 v5.1 直角化示意平面"""
 
     level: int
     name: str
@@ -71,7 +71,7 @@ class FloorOut(BaseModel):
 
 
 class LayoutOut(BaseModel):
-    """四层布局与图例的完整载荷。"""
+    """四层布局与图例的完整载荷"""
 
     version: int
     source: str
@@ -84,7 +84,7 @@ class LayoutOut(BaseModel):
 
 
 class LegendBriefOut(BaseModel):
-    """定位结果引用的精简图例项。"""
+    """定位结果引用的精简图例项"""
 
     key: str
     label: str
@@ -92,7 +92,7 @@ class LegendBriefOut(BaseModel):
 
 
 class LocateAnchorOut(BaseModel):
-    """一个 feature 的定位锚点。"""
+    """一个 feature 的定位锚点"""
 
     feature_id: str
     label: str
@@ -100,7 +100,7 @@ class LocateAnchorOut(BaseModel):
 
 
 class LocateOut(BaseModel):
-    """索书号/馆藏地 → 示意位置。"""
+    """索书号/馆藏地 → 示意位置"""
 
     call_no: str | None = None
     matched: bool = False
@@ -113,7 +113,7 @@ class LocateOut(BaseModel):
     legend: LegendBriefOut | None = None
     shelf: int | None = None
     rack_label: str | None = None
-    # 多色块学科区返回全部 feature 锚点；不生成虚假平均中心。
+    # 多区块学科区全部特征锚点列表
     feature_ids: list[str] = Field(default_factory=list)
     anchors: list[LocateAnchorOut] = Field(default_factory=list)
     anchor_uv: list[float] | None = None
@@ -130,7 +130,7 @@ class LocateOut(BaseModel):
 
 
 class ZoneCountOut(BaseModel):
-    """一个学科区的在馆册数。"""
+    """一个学科区的在馆册数"""
 
     key: str
     count: int
@@ -138,7 +138,7 @@ class ZoneCountOut(BaseModel):
 
 
 class LayoutStatsOut(BaseModel):
-    """各学科区在馆册数统计。"""
+    """各学科区在馆册数统计"""
 
     total: int
     zones: list[ZoneCountOut] = Field(default_factory=list)

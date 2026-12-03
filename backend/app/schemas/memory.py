@@ -1,4 +1,4 @@
-"""长期记忆的模型：读者画像、推荐反馈、自定义记忆与阅读偏好。"""
+"""长期记忆的模型：读者画像、推荐反馈、自定义记忆与阅读偏好"""
 
 from typing import Literal
 
@@ -9,7 +9,7 @@ MemoryKind = Literal["fact", "preference", "goal", "dislike"]
 
 
 def _clean_tags(values: list[str], *, limit: int = 10) -> list[str]:
-    """清洗标签：去空白、去重并限制数量与长度。"""
+    """清洗标签：去空白、去重并限制数量与长度"""
     cleaned: list[str] = []
     for raw in values or []:
         value = (raw or "").strip()
@@ -25,7 +25,7 @@ def _clean_tags(values: list[str], *, limit: int = 10) -> list[str]:
 
 
 class MemoryItemCreate(BaseModel):
-    """新建自定义记忆条目的请求体。"""
+    """新建自定义记忆条目的请求体"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -55,7 +55,7 @@ class MemoryItemCreate(BaseModel):
 
 
 class MemoryItemUpdate(BaseModel):
-    """更新自定义记忆条目的请求体。"""
+    """更新自定义记忆条目的请求体"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -85,7 +85,7 @@ class MemoryItemUpdate(BaseModel):
 
 
 class MemoryItemOut(BaseModel):
-    """一条自定义记忆的响应结构。"""
+    """一条自定义记忆的响应结构"""
 
     id: int
     kind: MemoryKind
@@ -100,7 +100,7 @@ class MemoryItemOut(BaseModel):
 
 
 def _clean_list(values: list[str], *, limit: int, label: str) -> list[str]:
-    """清洗偏好列表：去空白、去重并限制数量与长度。"""
+    """清洗偏好列表：去空白、去重并限制数量与长度"""
     cleaned: list[str] = []
     for raw in values or []:
         value = (raw or "").strip()
@@ -116,7 +116,7 @@ def _clean_list(values: list[str], *, limit: int, label: str) -> list[str]:
 
 
 class ReadingPreferencesUpdate(BaseModel):
-    """整体替换阅读偏好的请求体。"""
+    """整体替换阅读偏好的请求体"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -153,34 +153,34 @@ class ReadingPreferencesUpdate(BaseModel):
 
 
 class ReadingPreferencesOut(ReadingPreferencesUpdate):
-    """阅读偏好响应。"""
+    """阅读偏好响应"""
 
     updated_at: str | None = None
 
 
 class RecommendationFeedbackRequest(BaseModel):
-    """推荐图书反馈的请求体。"""
+    """推荐图书反馈的请求体"""
 
     book_title: str
     interested: bool = True
 
 
 class ProfileVisibility(BaseModel):
-    """资料可见性设置。"""
+    """资料可见性设置"""
 
     profile_visibility: Literal["public", "peers", "private"] = "peers"
     show_affiliation: bool = False
 
 
 class ProfileVisibilityUpdate(BaseModel):
-    """更新资料可见性的请求体。"""
+    """更新资料可见性的请求体"""
 
     profile_visibility: Literal["public", "peers", "private"]
     show_affiliation: bool = False
 
 
 class ProfileResponse(BaseModel):
-    """读者完整画像摘要。"""
+    """读者完整画像摘要"""
 
     user_id: int
     username: str
@@ -189,9 +189,9 @@ class ProfileResponse(BaseModel):
     major: str | None
     grade: str | None
     preferences: dict | None
-    tags: list[dict]  # [{tag, weight, source}]
+    tags: list[dict]  # 偏好标签字典列表
     borrowing_categories: list[str]
     recent_recommendations: list[dict]
-    # 对话记忆条目数：它不在页面上逐条展示，但决定「清空全部记忆」是否有实际内容。
+    # 对话长期记忆条目总数
     memory_count: int = 0
     visibility: ProfileVisibility = Field(default_factory=ProfileVisibility)

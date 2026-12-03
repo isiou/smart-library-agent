@@ -1,4 +1,4 @@
-"""日期时间工具：返回当前北京时间、日期与星期。"""
+"""当前北京时间查询工具"""
 
 from datetime import datetime
 

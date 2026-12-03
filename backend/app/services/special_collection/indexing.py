@@ -1,4 +1,4 @@
-"""特藏领域实现：条目正文、向量索引与检索。"""
+"""特藏条目正文构造、向量索引与检索"""
 
 from __future__ import annotations
 
@@ -25,12 +25,14 @@ from app.utils.executors import run_rag
 logger = logging.getLogger(__name__)
 
 
-def build_item_text(item: SpecialCollectionItem, *, max_content_chars: int | None = None) -> str:
-    """构造特藏条目的嵌入文本，元数据前置以主导向量。
+def build_item_text(
+    item: SpecialCollectionItem, *, max_content_chars: int | None = None
+) -> str:
+    """构造特藏条目的嵌入文本，元数据前置以主导向量
 
     Args:
-        item: 特藏条目。
-        max_content_chars: 正文截断长度，None 表示不截断。
+        item: 特藏条目
+        max_content_chars: 正文截断长度，None 表示不截断
     """
     parts = [f"题名：{item.title}"]
     if item.creator:
@@ -52,20 +54,22 @@ def build_item_text(item: SpecialCollectionItem, *, max_content_chars: int | Non
 
 
 def index_item(item: SpecialCollectionItem, *, chunked: bool | None = None) -> int:
-    """（重新）索引单个特藏条目。
+    """重建单个特藏条目的向量索引
 
     Args:
-        item: 特藏条目。
-        chunked: 是否分块；None 时学人档案用单向量加截断，其余类型分块不截断。
+        item: 特藏条目
+        chunked: 是否分块，None 时学人档案单向量加截断，其余类型分块不截断
 
     Returns:
-        写入的向量数。
+        写入的向量数
     """
     if chunked is None:
         chunked = item.collection_type != TYPE_HONGSHU
     return RAGService.replace_entry_vectors(
         entry_id=item.id,
-        content=build_item_text(item, max_content_chars=None if chunked else BULK_EMBED_MAX_CONTENT),
+        content=build_item_text(
+            item, max_content_chars=None if chunked else BULK_EMBED_MAX_CONTENT
+        ),
         title=item.title,
         category=item.collection_type or TYPE_OTHER,
         source="special_collection",
@@ -83,18 +87,18 @@ async def reindex_items(
     batch_size: int = 200,
     progress=None,
 ) -> dict:
-    """批量建立特藏条目的向量索引。
+    """批量建立特藏条目的向量索引
 
     Args:
-        session: 异步数据库会话。
-        limit: 最多处理的条目数，None 表示不限。
-        force: 为 True 时重建已有索引的条目。
-        include_archived: 是否纳入归档条目，仅"重建全部"清空集合后需要。
-        batch_size: 每批读取的条目数。
-        progress: 进度回调，接收 (已完成, 总数)。
+        session: 异步数据库会话
+        limit: 最多处理的条目数，None 表示不限
+        force: 为 True 时重建已有索引的条目
+        include_archived: 是否纳入归档条目，仅重建全部清空集合后需要
+        batch_size: 每批读取的条目数
+        progress: 进度回调，接收已完成数与总数
 
     Returns:
-        含 total/indexed/skipped/errors/vectors 的统计字典。
+        含 total、indexed、skipped、errors 与 vectors 的统计字典
     """
     from sqlalchemy import select as _select
 
@@ -111,7 +115,7 @@ async def reindex_items(
     if limit:
         id_stmt = id_stmt.limit(limit)
 
-    # 先取 id 再按批取整行，避免一次性把全部正文读进内存。
+    # 先取 id 再按批取整行，避免一次性读入全部正文
     item_ids = list((await session.execute(id_stmt)).scalars().all())
     total = len(item_ids)
     stats = {"total": total, "indexed": 0, "skipped": 0, "errors": 0, "vectors": 0}
@@ -124,13 +128,15 @@ async def reindex_items(
         batch_items = (
             (
                 await session.execute(
-                    _select(SpecialCollectionItem).where(SpecialCollectionItem.id.in_(batch_ids))
+                    _select(SpecialCollectionItem).where(
+                        SpecialCollectionItem.id.in_(batch_ids)
+                    )
                 )
             )
             .scalars()
             .all()
         )
-        # 结束批量读取的读事务；否则本批所有嵌入都跨在同一快照上。
+        # 结束批量读取的读事务，避免本批嵌入共用一个快照
         await session.commit()
         for item in batch_items:
             if session.in_transaction():
@@ -139,8 +145,8 @@ async def reindex_items(
             try:
                 written = await run_rag(index_item, item)
             except Exception as exc:
-                # 单条出错不能中断上万行的重建。
-                logger.warning("reindex failed for item %s: %s", item.id, exc)
+                # 单条出错不能中断整批重建
+                logger.warning("条目 %s 重建索引失败：%s", item.id, exc)
                 stats["errors"] += 1
             else:
                 if written > 0:
@@ -165,11 +171,13 @@ def retrieve_special(
     top_k: int = 5,
     collection_type: str | None = None,
 ) -> list[dict]:
-    """只在特藏范围内做语义检索，调用方须再用 `filter_active_hits()` 过滤。"""
+    """仅在特藏范围内语义检索，调用方须再用 `filter_active_hits()` 过滤"""
     from app.services.rag_service import RAGService
 
-    where = {"category": collection_type} if collection_type in COLLECTION_TYPES else None
-    # 分块条目可能让同一个 item 出现多次；先多取一些，再按 item 去重。
+    where = (
+        {"category": collection_type} if collection_type in COLLECTION_TYPES else None
+    )
+    # 分块条目可能重复出现，先多取再按 item 去重
     raw_hits = RAGService.query_collection(
         SPECIAL_COLLECTION_CHROMA,
         query,
@@ -180,7 +188,7 @@ def retrieve_special(
     for position, (doc, meta, score) in enumerate(raw_hits):
         raw_id = meta.get("entry_id")
         item_id = "" if raw_id is None else str(raw_id)
-        # 0 是合法 id 不能当缺失；缺 id 的行给一个仅用于本次去重的键。
+        # 0 是合法 id，缺 id 的行用临时键参与去重
         dedupe_key = item_id or f"__missing_{position}"
         hit = {
             "item_id": item_id,
@@ -194,11 +202,13 @@ def retrieve_special(
         previous = best.get(dedupe_key)
         if previous is None or (score or 0) > (previous.get("score") or 0):
             best[dedupe_key] = hit
-    return sorted(best.values(), key=lambda hit: hit.get("score") or 0, reverse=True)[:top_k]
+    return sorted(best.values(), key=lambda hit: hit.get("score") or 0, reverse=True)[
+        :top_k
+    ]
 
 
 def _coerce_item_id(value) -> int | None:
-    """把命中元数据里的条目编号转成整型，失败返回 None。"""
+    """将命中元数据中的条目编号转为整型，失败返回 None"""
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -206,7 +216,7 @@ def _coerce_item_id(value) -> int | None:
 
 
 async def filter_active_hits(session: AsyncSession, hits: list[dict]) -> list[dict]:
-    """筛掉归档、缺失于 SQLite 以及尚未重建索引的向量命中。"""
+    """过滤归档、SQLite 中缺失及尚未重建索引的向量命中"""
     ids = {item_id for hit in hits if (item_id := _coerce_item_id(hit.get("item_id")))}
     if not ids:
         return []
@@ -229,5 +239,6 @@ async def filter_active_hits(session: AsyncSession, hits: list[dict]) -> list[di
     return [
         hit
         for hit in hits
-        if (item_id := _coerce_item_id(hit.get("item_id"))) is not None and item_id in active
+        if (item_id := _coerce_item_id(hit.get("item_id"))) is not None
+        and item_id in active
     ]

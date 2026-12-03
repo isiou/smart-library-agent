@@ -1,4 +1,4 @@
-"""提示词结构守卫：.md 提示词文件、必需段落、工具契约与字面标记。"""
+"""提示词结构守卫：.md 提示词文件、必需段落、工具契约与字面标记"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import re
 PROMPTS_DIR = pathlib.Path(__file__).resolve().parent.parent / "app" / "prompts"
 TOOLS_DIR = pathlib.Path(__file__).resolve().parent.parent / "app" / "tools"
 
-# 提示词 .md 的存放位置，删改文件要同步加载器与本清单。
+# 提示词 .md 的存放位置，删改文件要同步加载器与本清单
 PROMPT_FILES = (
     "analysis/system.md",
     "analysis/space.md",
@@ -72,7 +72,11 @@ class TestPromptFiles:
     def test_persona_files_match_loaded_personas(self):
         from app.prompts.persona import PERSONAS
 
-        stems = {p.stem for p in (PROMPTS_DIR / "personas").glob("*.md") if not p.name.startswith("_")}
+        stems = {
+            p.stem
+            for p in (PROMPTS_DIR / "personas").glob("*.md")
+            if not p.name.startswith("_")
+        }
         assert stems == set(PERSONAS), "personas/ 目录与 PERSONAS 表不一致"
 
 
@@ -92,32 +96,44 @@ class TestSourceStyle:
             }
             for name in names:
                 value = values[name]
-                assert isinstance(value, ast.Call) and getattr(value.func, "id", "") == "load_prompt", (
-                    f"{filename}:{name} 必须由 load_prompt 从 .md 加载"
-                )
+                assert (
+                    isinstance(value, ast.Call)
+                    and getattr(value.func, "id", "") == "load_prompt"
+                ), f"{filename}:{name} 必须由 load_prompt 从 .md 加载"
 
     def test_promotion_prompt_values_are_file_backed(self):
         tree = ast.parse(self._source("promotion_prompt.py"))
         values = {}
         for node in tree.body:
             if isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == "PROMPTS" for target in node.targets
+                isinstance(target, ast.Name) and target.id == "PROMPTS"
+                for target in node.targets
             ):
                 values = {
-                    key.value: value for key, value in zip(node.value.keys, node.value.values, strict=True)
+                    key.value: value
+                    for key, value in zip(
+                        node.value.keys, node.value.values, strict=True
+                    )
                 }
         assert set(values) == {"review", "recommendation", "activity"}
         for key, value in values.items():
-            assert isinstance(value, ast.Call) and getattr(value.func, "id", "") == "load_prompt", (
-                f"promotion.{key} 必须由 load_prompt 从 .md 加载"
-            )
+            assert (
+                isinstance(value, ast.Call)
+                and getattr(value.func, "id", "") == "load_prompt"
+            ), f"promotion.{key} 必须由 load_prompt 从 .md 加载"
 
 
 class TestChatContract:
     def test_system_prompt_sections(self):
         from app.prompts.chat_prompt import CHAT_SYSTEM_PROMPT
 
-        for section in ("## 语言", "## 事实与工具", "## 引用", "## 澄清与边界", "## 输出"):
+        for section in (
+            "## 语言",
+            "## 事实与工具",
+            "## 引用",
+            "## 澄清与边界",
+            "## 输出",
+        ):
             assert section in CHAT_SYSTEM_PROMPT
         assert "不可信数据" in CHAT_SYSTEM_PROMPT
         assert "[参考 N]" in CHAT_SYSTEM_PROMPT
@@ -130,7 +146,9 @@ class TestChatContract:
         start = TOOL_GUIDANCE.index("## [场景 → 工具速查]")
         end = TOOL_GUIDANCE.find("\n## [", start + 1)
         section = TOOL_GUIDANCE[start:] if end == -1 else TOOL_GUIDANCE[start:end]
-        missing = [tool.name for tool in ToolRegistry.get_all() if tool.name not in section]
+        missing = [
+            tool.name for tool in ToolRegistry.get_all() if tool.name not in section
+        ]
         assert not missing, f"速查表缺少工具：{missing}"
 
     def test_cross_tool_rules_are_kept(self):
@@ -145,7 +163,7 @@ class TestChatContract:
     def test_system_prompt_token_budget(self):
         from app.prompts.chat_prompt import CHAT_SYSTEM_PROMPT, TOOL_GUIDANCE
 
-        # 每轮固定注入的两块，超出预算说明工具细节回流到了系统提示。
+        # 每轮固定注入的两块，超出预算说明工具细节回流到了系统提示
         assert len(CHAT_SYSTEM_PROMPT) <= 1450
         assert len(TOOL_GUIDANCE) <= 3700
 
@@ -164,7 +182,9 @@ class TestTaskContracts:
             "location_evidence",
             "confidence",
         ):
-            assert fragment in ACTIVITY_REFINE_PROMPT, f"活动整理提示词缺少 {fragment!r}"
+            assert (
+                fragment in ACTIVITY_REFINE_PROMPT
+            ), f"活动整理提示词缺少 {fragment!r}"
 
     def test_json_entries_contract(self):
         from app.prompts.document_prompt import JSON_ENTRIES_PROMPT
@@ -176,7 +196,12 @@ class TestTaskContracts:
     def test_analysis_contract(self):
         from app.prompts.analysis_prompt import SYSTEM_PROMPT
 
-        for fragment in ("## 输出契约", '"findings"', '"actions"', "不得产生输入中不存在的新数字"):
+        for fragment in (
+            "## 输出契约",
+            '"findings"',
+            '"actions"',
+            "不得产生输入中不存在的新数字",
+        ):
             assert fragment in SYSTEM_PROMPT
 
     def test_promotion_contract(self):
@@ -205,16 +230,26 @@ class TestTaskContracts:
 class TestToolDescriptions:
     @staticmethod
     def _is_tool_decorator(dec: ast.AST) -> bool:
-        # 覆盖 `@tool` 与 `@tool(...)` 两种写法。
+        # 覆盖 `@tool` 与 `@tool(...)` 两种写法
         if isinstance(dec, ast.Name):
             return dec.id == "tool"
-        return isinstance(dec, ast.Call) and isinstance(dec.func, ast.Name) and dec.func.id == "tool"
+        return (
+            isinstance(dec, ast.Call)
+            and isinstance(dec.func, ast.Name)
+            and dec.func.id == "tool"
+        )
 
     def test_every_tool_has_contract_sections(self):
         from app.tools.registry import ToolRegistry
 
         checked = set()
-        sections = ("工具作用：", "使用条件：", "参数与可选：", "返回值：", "失败与边界：")
+        sections = (
+            "工具作用：",
+            "使用条件：",
+            "参数与可选：",
+            "返回值：",
+            "失败与边界：",
+        )
         for path in sorted(TOOLS_DIR.glob("*.py")):
             if path.name in (
                 "__init__.py",
@@ -231,10 +266,14 @@ class TestToolDescriptions:
                 if not any(self._is_tool_decorator(d) for d in node.decorator_list):
                     continue
                 doc = ast.get_docstring(node, clean=False) or ""
-                assert doc.startswith("\n"), f"{path.name}:{node.name} 的三引号未独占一行"
+                assert doc.startswith(
+                    "\n"
+                ), f"{path.name}:{node.name} 的三引号未独占一行"
                 for section in sections:
                     assert section in doc, f"{path.name}:{node.name} 缺少 {section}"
-                assert "**" not in doc and "``" not in doc, f"{path.name}:{node.name} 含 Markdown 装饰"
+                assert (
+                    "**" not in doc and "``" not in doc
+                ), f"{path.name}:{node.name} 含 Markdown 装饰"
                 checked.add(node.name)
         ToolRegistry.initialize_defaults()
         assert checked == {tool.name for tool in ToolRegistry.get_all()}

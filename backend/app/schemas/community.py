@@ -1,10 +1,10 @@
-"""兴趣图谱与学习社群的响应模型。"""
+"""兴趣图谱与学习社群响应模型"""
 
 from pydantic import BaseModel, Field
 
 
 class InterestProfileOut(BaseModel):
-    """一位读者的兴趣画像。"""
+    """读者兴趣画像"""
 
     user_id: int
     username: str
@@ -19,7 +19,7 @@ class InterestProfileOut(BaseModel):
 
 
 class PeerMatch(BaseModel):
-    """一位兴趣相近的读者。"""
+    """兴趣相近的读者"""
 
     user_id: int
     display_name: str
@@ -30,7 +30,7 @@ class PeerMatch(BaseModel):
 
 
 class CommunityMemberOut(BaseModel):
-    """社群里的一位成员。"""
+    """社群成员"""
 
     user_id: int
     display_name: str
@@ -39,7 +39,7 @@ class CommunityMemberOut(BaseModel):
 
 
 class CommunityOut(BaseModel):
-    """一个学习社群。"""
+    """学习社群"""
 
     name: str
     theme: str
@@ -49,7 +49,7 @@ class CommunityOut(BaseModel):
 
 
 class GraphNode(BaseModel):
-    """图谱中的一个节点。"""
+    """图谱节点"""
 
     id: str
     kind: str
@@ -61,7 +61,7 @@ class GraphNode(BaseModel):
 
 
 class GraphEdge(BaseModel):
-    """图谱中的一条边。"""
+    """图谱边"""
 
     source: str
     target: str
@@ -74,7 +74,7 @@ class GraphEdge(BaseModel):
 
 
 class InterestGraphOut(BaseModel):
-    """兴趣图谱的节点、边与社群。"""
+    """兴趣图谱数据"""
 
     nodes: list[GraphNode]
     edges: list[GraphEdge]
@@ -82,9 +82,11 @@ class InterestGraphOut(BaseModel):
 
 
 class PeerMatchOut(BaseModel):
-    """学习伙伴撮合结果。"""
+    """学习伙伴撮合结果"""
 
     me: InterestProfileOut
     matches: list[PeerMatch]
     communities: list[CommunityOut] = Field(default_factory=list)
-    embedded: bool = Field(description="嵌入服务不可用、匹配回退为兴趣词重合度时为 false")
+    embedded: bool = Field(
+        description="嵌入服务不可用、匹配回退为兴趣词重合度时为 false"
+    )

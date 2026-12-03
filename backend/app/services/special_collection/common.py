@@ -1,4 +1,4 @@
-"""特藏领域实现：共享常量、来源判定与关键词展开。"""
+"""特藏领域共享常量、来源判定与关键词展开工具"""
 
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ logger = logging.getLogger(__name__)
 
 
 SPECIAL_COLLECTION_CHROMA = "special_collections"
-# 批量索引时正文截断长度，保留研究方向可检索性并降低嵌入成本。
+# 批量索引正文截断长度，兼顾研究方向可检索性与嵌入成本
 BULK_EMBED_MAX_CONTENT = 2000
 
 
-# 特藏类型
+# 特藏类型标识常量
 TYPE_MINNAN = "minnan"  # 闽南地方文献
 TYPE_HONGSHU = "hongshu"  # 红树学人档案
 TYPE_LANGUAGE = "language"  # 语言文化资料
@@ -28,17 +28,17 @@ COLLECTION_TYPES = {
     TYPE_OTHER: "其他特藏",
 }
 
-# 学人档案导入幂等键前缀，仅此前缀条目按学人档案处理，避免把文章段落当论文。
+# 仅此前缀的条目按学人档案处理，避免把文章段落当论文
 SCHOLAR_SOURCE_PREFIX = "libdata:scholar:"
 
 
 def is_scholar_source(source_url: str | None) -> bool:
-    """来源是否为开放数据导入的学人档案。"""
+    """判断来源是否为开放数据导入的学人档案"""
     return (source_url or "").startswith(SCHOLAR_SOURCE_PREFIX)
 
 
 def public_source_url(value: str | None) -> str | None:
-    """把内部来源标记还原成可公开访问的链接。"""
+    """将内部来源标记还原为可公开访问的链接"""
     text = str(value or "").strip()
     if text.startswith("demo:wikidata:"):
         qid = text.rsplit(":", 1)[-1]
@@ -50,7 +50,7 @@ def public_source_url(value: str | None) -> str | None:
 
 ENTITY_TYPES = ("person", "place", "org", "work", "event", "time", "concept")
 
-# 文献类型与 Wikidata P31 类型标签不是主题词，排除出关键词云。
+# 文献类型与 Wikidata P31 标签不是主题词，排除出关键词云
 _GENERIC_KEYWORDS = {
     "article",
     "review",
@@ -65,7 +65,7 @@ _GENERIC_KEYWORDS = {
     "review article",
     "early access",
     "unknown",
-    # Wikidata 的 P31 类型标签：它们是「这是什么」，不是主题词。
+    # Wikidata P31 类型标签，非主题词
     "文化遺產",
     "文化遗产",
     "人類",
@@ -104,7 +104,7 @@ _GENERIC_KEYWORDS = {
 
 @dataclass
 class Triple:
-    """一条知识三元组及其类型、置信度与原文依据。"""
+    """一条知识三元组及其类型、置信度与原文依据"""
 
     subject: str
     predicate: str
@@ -130,7 +130,7 @@ _KIND_RANK = {
 
 _CONFIDENCE_RANK = {"high": 3, "medium": 2, "low": 1}
 
-# 中英术语对照，供中文主题匹配英文论文题名与期刊。
+# 中英术语对照，用于以中文主题匹配英文论文题名与期刊
 CURATION_TERM_ALIASES = {
     "红树林": "mangrove",
     "红树": "mangrove",
@@ -147,19 +147,19 @@ CURATION_TERM_ALIASES = {
 
 
 def flatten_keywords(value) -> list[str]:
-    """把条目的两种关键词形状摊平成字符串列表，剔除元数据字段。"""
+    """将条目关键词摊平为字符串列表并剔除元数据字段"""
     out: list[str] = []
 
     def walk(node) -> None:
         if isinstance(node, str):
             word = node.strip()
-            # 原生 SQL 取出的 JSON 列是字符串，先解析再摊平。
+            # 原生 SQL 取出的 JSON 列为字符串，需先解析再摊平
             if word.startswith(("[", "{")):
                 try:
                     walk(json.loads(word))
                     return
-                except (ValueError, TypeError):
-                    pass
+                except (ValueError, TypeError) as exc:
+                    logger.warning("关键词 JSON 解析失败：%s", exc)
             if word and len(word) <= 80 and not word.isdigit():
                 out.append(word)
         elif isinstance(node, list):
@@ -172,5 +172,5 @@ def flatten_keywords(value) -> list[str]:
                 walk(item)
 
     walk(value)
-    # dict.fromkeys 保序去重，避免同一个词在关键词云里出现三次。
+    # dict.fromkeys 保序去重，避免同一词在关键词云重复出现
     return list(dict.fromkeys(out))

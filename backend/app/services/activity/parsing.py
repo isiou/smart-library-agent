@@ -1,4 +1,4 @@
-"""活动领域实现：时间、地点、主办方与类型的规则抽取，以及证据校验。"""
+"""活动时间地点主办方与类型的规则抽取及证据校验"""
 
 from __future__ import annotations
 
@@ -16,14 +16,20 @@ _DATE_PATTERNS = [
     re.compile(r"(20\d{2})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})\s*日?"),
     re.compile(r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日"),
 ]
-# 19:00 / 19：00 / 晚上7点 / 下午3点半
+# 支持的时间书写格式样例
 _TIME_PATTERNS = [
     re.compile(r"(\d{1,2})\s*[:：]\s*(\d{2})"),
-    re.compile(r"(上午|下午|晚上|中午|早上)?\s*(\d{1,2})\s*[点時时](?:(\d{1,2})分?|半)?"),
+    re.compile(
+        r"(上午|下午|晚上|中午|早上)?\s*(\d{1,2})\s*[点時时](?:(\d{1,2})分?|半)?"
+    ),
 ]
-# 正则交替长选项在前，避免 `主办` 抢先匹配 `主办单位`。
-_LOCATION = re.compile(r"(?:活动地点|举办地点|活动地址|地\s*点|地\s*址)\s*[:：]?\s*([^\n，,。；;]{2,40})")
-_ORGANIZER = re.compile(r"(?:主办单位|承办单位|组织单位|主办方|主\s*办)\s*[:：]?\s*([^\n，,。；;]{2,40})")
+# 正则交替项按长度降序排列
+_LOCATION = re.compile(
+    r"(?:活动地点|举办地点|活动地址|地\s*点|地\s*址)\s*[:：]?\s*([^\n，,。；;]{2,40})"
+)
+_ORGANIZER = re.compile(
+    r"(?:主办单位|承办单位|组织单位|主办方|主\s*办)\s*[:：]?\s*([^\n，,。；;]{2,40})"
+)
 _RANGE = re.compile(
     r"(20\d{2})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})\s*日?\s*[-—~至到]\s*"
     r"(?:(20\d{2})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*)?(\d{1,2})\s*日?"
@@ -31,16 +37,16 @@ _RANGE = re.compile(
 
 
 def parse_datetime_hint(text: str, *, today: datetime | None = None) -> datetime | None:
-    """尽力抽取正文里第一个像活动时间的日期时间，匹配不上返回 None。
+    """抽取正文中的首个活动日期时间
 
     Args:
-        text: 活动正文。
-        today: 补年份的基准日期，默认当前时间。
+        text: 活动正文
+        today: 补全年份的基准日期
     """
     if not text:
         return None
     now = today or now_local_naive()
-    head = text[:2000]  # 日期几乎总在开头；限制长度避免正文里的历史日期抢先命中
+    head = text[:2000]  # 限定日期搜索的正文前缀长度
 
     year, month, day = None, None, None
     m = _RANGE.search(head)
@@ -63,7 +69,7 @@ def parse_datetime_hint(text: str, *, today: datetime | None = None) -> datetime
     if month is None or day is None:
         return None
     if year is None:
-        # 只写了「3月15日」时补年份：已过去就认为是明年。
+        # 为缺省年份的日期补全年份
         year = now.year
         with_year = _safe_dt(year, month, day)
         if with_year and with_year < now - timedelta(days=1):
@@ -96,7 +102,7 @@ def parse_datetime_hint(text: str, *, today: datetime | None = None) -> datetime
 
 
 def _safe_dt(year: int, month: int, day: int, hour: int = 0, minute: int = 0):
-    """构造 datetime，非法日期返回 None。"""
+    """由年月日构造日期时间"""
     try:
         return datetime(year, month, day, hour, minute)
     except ValueError:
@@ -104,19 +110,19 @@ def _safe_dt(year: int, month: int, day: int, hour: int = 0, minute: int = 0):
 
 
 def parse_location(text: str) -> str:
-    """从正文抽取活动地点，抽不到返回空串。"""
+    """从正文抽取活动地点"""
     m = _LOCATION.search(text or "")
     return m.group(1).strip() if m else ""
 
 
 def parse_organizer(text: str) -> str:
-    """从正文抽取主办方，抽不到返回空串。"""
+    """从正文抽取主办方"""
     m = _ORGANIZER.search(text or "")
     return m.group(1).strip() if m else ""
 
 
 def guess_kind(title: str, text: str = "") -> str:
-    """按关键词把活动归入已知类型，未命中归为其他。"""
+    """按关键词判定活动类型"""
     blob = f"{title or ''} {text or ''}"
     for kind, words in (
         ("讲座", ("讲座", "讲坛", "报告会", "沙龙", "论坛", "分享会")),
@@ -131,7 +137,7 @@ def guess_kind(title: str, text: str = "") -> str:
 
 
 def extract_activity_fields(article: dict, *, today: datetime | None = None) -> dict:
-    """把抓取到的文章转成 Activity 字段 + 待核对字段清单。"""
+    """将抓取文章转换为活动字段与待核对清单"""
     title = (article.get("title") or "").strip() or "未命名活动"
     content = article.get("content") or ""
     blob = f"{title}\n{content}"
@@ -140,7 +146,7 @@ def extract_activity_fields(article: dict, *, today: datetime | None = None) -> 
     location = parse_location(blob)
     organizer = parse_organizer(blob)
 
-    # 抽不到的字段要显式告诉管理员，而不是静默留空。
+    # 记录未抽取成功的字段供核对
     missing = []
     if start is None:
         missing.append("时间")
@@ -165,15 +171,15 @@ def extract_activity_fields(article: dict, *, today: datetime | None = None) -> 
 
 
 def _normalise_for_match(text: str) -> str:
-    """压掉所有空白，让依据片段能跨越硬换行匹配。"""
+    """移除文本中的全部空白字符"""
     return re.sub(r"\s+", "", text or "")
 
 
 def verify_evidence(parsed: dict, raw_text: str) -> dict[str, bool]:
-    """检查每个字段引用的依据是否逐字出现在原文里。
+    """校验字段依据是否逐字出现在原文
 
     Returns:
-        字段到依据是否命中的映射；无依据的字段也记 False。
+        字段名到依据命中结果的映射
     """
     haystack = _normalise_for_match(raw_text)
     result: dict[str, bool] = {}
@@ -181,7 +187,7 @@ def verify_evidence(parsed: dict, raw_text: str) -> dict[str, bool]:
         evidence = _normalise_for_match(str(parsed.get(f"{field}_evidence") or ""))
         value = str(parsed.get(field) or "").strip()
         if not value:
-            # 字段本来就没抽到，无所谓验不验证。
+            # 跳过未抽取到的字段
             result[field] = True
             continue
         result[field] = bool(evidence) and evidence in haystack

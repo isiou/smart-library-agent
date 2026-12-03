@@ -1,4 +1,4 @@
-"""知识库与规章检索工具：一个工具按 `scope` 区分集合，`all` 只做一次嵌入并联合重排。"""
+"""知识库与规章联合检索工具"""
 
 from __future__ import annotations
 
@@ -54,27 +54,29 @@ async def search_knowledge_base(query: str, scope: str = "all", limit: int = 0) 
     if collections is None:
         return "参数错误：`scope` 可取 `all`、`regulations` 或 `knowledge`。"
 
-    # 游客可检索引用，正文完整查看需登录，故工具层对游客不设门。
+    # 游客可检索引用，正文查看需登录
 
-    # retrieve_multi 是 async：嵌入、Chroma 与重排各走专用线程池，直接 await 即可。
+    # 直接等待异步联合检索
     try:
-        result = await RAGService.retrieve_multi(query, collections, rerank_top_k=limit or None)
+        result = await RAGService.retrieve_multi(
+            query, collections, rerank_top_k=limit or None
+        )
     except Exception:
-        # 一次 Ollama 502 不应该让整轮对话变成错误；交给模型说明检索暂不可用。
+        # 单次检索失败交由模型如实说明
         logger.exception("knowledge retrieval failed")
         return "知识库检索暂时不可用，请稍后重试；已有资料仍可继续浏览。"
 
     if result.get("error"):
-        logger.warning("knowledge retrieval unavailable for collections %s", collections)
+        logger.warning("集合 %s 的知识检索不可用", collections)
         return "知识库检索暂时不可用，请稍后重试；已有资料仍可继续浏览。"
 
-    # 引用元数据发布到请求级收集器，由对话端点读取，不塞进返回给模型的字符串。
+    # 引用元数据发布到请求级收集器
     context = result.get("context", "")
     collector = get_sources_collector()
     if collector is not None:
         sources = result.get("sources") or []
         assigned = collector.add(sources)
-        # 局部编号一次性改写成全局编号，避免多次检索撞号与级联改写。
+        # 一次性改写引用编号避免冲突
         renumber = {
             int(source["index"]): int(global_index)
             for source, global_index in zip(sources, assigned, strict=False)

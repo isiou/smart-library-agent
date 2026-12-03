@@ -1,4 +1,4 @@
-"""备考联盟数据集只导入预约登记一张表。"""
+"""备考联盟数据集只导入预约登记一张表"""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import pytest
 from app.lib_data import lib_data_path
 from app.services import space_service as svc
 
-#: 数据集位置只从 `app.lib_data` 取，不要自行匹配文件名
+
+# 数据集位置只从 `app.lib_data` 取，不要自行匹配文件名
 EXAM_PREP = lib_data_path("exam_prep")
 requires_exam_prep = pytest.mark.skipif(
     not EXAM_PREP.exists(), reason="LibData 不可用（备考联盟数据集未就位）"
@@ -17,7 +18,7 @@ requires_exam_prep = pytest.mark.skipif(
 
 
 async def _has_exam() -> bool:
-    """判断备考数据是否已导入，作为跳过条件。"""
+    """判断备考数据是否已导入，作为跳过条件"""
     from app.database.session import async_session
 
     async with async_session() as session:
@@ -26,16 +27,16 @@ async def _has_exam() -> bool:
 
 @requires_exam_prep
 class TestExamPrepHonesty:
-    """备考数据集的导入范围与行数诚实性。"""
+    """备考数据集的导入范围与行数诚实性"""
 
     def test_only_the_superset_is_imported(self):
-        """只导入预约登记超集表。"""
+        """只导入预约登记超集表"""
         rows = list(svc.iter_exam_rows(EXAM_PREP))
         # “预约登记”的数据行数，不含 Sheet1 的 8,835 条
         assert len(rows) == 17670, f"导入了 {len(rows)} 条，疑似把 Sheet1 也算进来了"
 
     def test_sheet1_is_a_subset_not_a_second_dataset(self):
-        """Sheet1 学号是预约登记的严格子集。"""
+        """Sheet1 学号是预约登记的严格子集"""
         rows = list(svc.iter_exam_rows(EXAM_PREP))
         superset = {r["student_id"] for r in rows}
         terms = svc.load_exam_term_codes(EXAM_PREP)
@@ -46,16 +47,16 @@ class TestExamPrepHonesty:
         ), "Sheet1 有学号不在预约登记里 —— 前提不成立，需重新评估"
 
     def test_term_codes_are_enrichment_only(self):
-        """学期代码只用来补字段，不增加记录数。"""
+        """学期代码只用来补字段，不增加记录数"""
         assert len(svc.load_exam_term_codes(EXAM_PREP)) == 8835
 
 
 @requires_exam_prep
 class TestExamPrepParsing:
-    """备考行的字段解析。"""
+    """备考行的字段解析"""
 
     def test_fields_parse(self):
-        """学号、类型与登记时间都解析到位。"""
+        """学号、类型与登记时间都解析到位"""
         rows = list(svc.iter_exam_rows(EXAM_PREP))
         assert all(r["student_id"] for r in rows)
         assert all(r["prep_type"] for r in rows)
@@ -64,7 +65,7 @@ class TestExamPrepParsing:
         assert all(r["registered_at"] is not None for r in rows)
 
     def test_span_matches_the_source(self):
-        """登记时间年份范围与源数据一致。"""
+        """登记时间年份范围与源数据一致"""
         rows = list(svc.iter_exam_rows(EXAM_PREP))
         years = sorted(r["registered_at"].year for r in rows)
         assert years[0] == 2011
@@ -72,10 +73,10 @@ class TestExamPrepParsing:
 
 
 class TestExamPrepStats:
-    """备考统计的聚合与洞察。"""
+    """备考统计的聚合与洞察"""
 
     async def test_stats_shape_and_reconciliation(self):
-        """统计字段自洽：类型合计等于登记数。"""
+        """统计字段自洽：类型合计等于登记数"""
         from app.database.session import async_session
 
         async with async_session() as session:
@@ -87,7 +88,7 @@ class TestExamPrepStats:
         assert stats["repeat_students"] <= stats["students"]
 
     async def test_insight_is_produced(self):
-        """有备考数据时产出 exam_prep 洞察。"""
+        """有备考数据时产出 exam_prep 洞察"""
         from app.database.session import async_session
 
         async with async_session() as session:
@@ -102,23 +103,23 @@ class TestExamPrepStats:
 
 
 class TestExamPrepApi:
-    """空间端点的备考字段。"""
+    """空间端点的备考字段"""
 
     def _token(self, client):
-        """管理员登录请求头。"""
+        """管理员登录请求头"""
         resp = client.post(
             "/api/v1/auth/login", data={"username": "admin", "password": "123456"}
         )
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
     def test_overview_reports_the_count(self, client):
-        """概览响应包含 exam 字段。"""
+        """概览响应包含 exam 字段"""
         resp = client.get("/api/v1/space/overview", headers=self._token(client))
         assert resp.status_code == 200
         assert "exam" in resp.json(), "概览里没有 exam 字段（schema 可能又漏声明了）"
 
     async def test_insights_include_exam_prep(self, client):
-        """备考数据已导入时洞察端点产出 exam_prep。"""
+        """备考数据已导入时洞察端点产出 exam_prep"""
         if not await _has_exam():
             pytest.skip("备考联盟尚未导入")
         resp = client.get("/api/v1/space/insights", headers=self._token(client))
@@ -128,13 +129,13 @@ class TestExamPrepApi:
 
 
 class TestExamStatsDelta:
-    """用探针数据验证聚合增量。"""
+    """用探针数据验证聚合增量"""
 
     PROBE_A = "zz-probe-exam-A"
     PROBE_B = "zz-probe-exam-B"
 
     async def test_counts_dedupe_and_repeat_definition(self):
-        """探针数据验证登记数、去重学生数与重复登记数的增量。"""
+        """探针数据验证登记数、去重学生数与重复登记数的增量"""
         from sqlalchemy import delete, insert
 
         from app.database.models import ExamPrepRegistration
@@ -181,7 +182,7 @@ class TestExamStatsDelta:
 
         # 表原本为空时 `_exam_stats` 只返回 `{"registrations": 0}`（短路），所以基线一律按 0 取
         def value(stats, key):
-            """取统计字段，缺失按 0。"""
+            """取统计字段，缺失按 0"""
             return stats.get(key, 0)
 
         assert value(after, "registrations") - value(before, "registrations") == 3
@@ -189,7 +190,7 @@ class TestExamStatsDelta:
         assert value(after, "repeat_students") - value(before, "repeat_students") == 1
 
         def type_counts(stats):
-            """把类型统计映射为类型到计数的字典。"""
+            """把类型统计映射为类型到计数的字典"""
             return {row["type"]: row["count"] for row in stats.get("by_type", [])}
 
         assert (
@@ -203,10 +204,10 @@ class TestExamStatsDelta:
 
 
 class TestExamStatsEmpty:
-    """空表统计的短路行为。"""
+    """空表统计的短路行为"""
 
     async def test_zero_rows_short_circuits(self):
-        """没有备考数据时只返回 registrations 为 0。"""
+        """没有备考数据时只返回 registrations 为 0"""
         from sqlalchemy import delete, func, select
 
         from app.database.models import ExamPrepRegistration

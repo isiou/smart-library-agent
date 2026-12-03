@@ -1,4 +1,4 @@
-"""荐书分类别名：真实馆藏的中图法分类也要能命中。"""
+"""荐书分类别名：真实馆藏的中图法分类也要能命中"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from app.tools import book_recommend
 
 
 async def test_category_prefix_matches_imported_chinese_category():
-    """“文学”应命中 `I 文学`，而不是只匹配种子数据的 `literature`。"""
+    """“文学”应命中 `I 文学`，而不是只匹配种子数据的 `literature`"""
     async with async_session() as session:
         book = Book(
             title="中图法文学测试",
@@ -32,13 +32,13 @@ async def test_category_prefix_matches_imported_chinese_category():
 
 
 def test_category_conditions_cover_legacy_and_prefix():
-    """英文种子值与中图法前缀都要出现在条件里。"""
+    """英文种子值与中图法前缀都要出现在条件里"""
     conditions = book_recommend._category_conditions("文学")
     assert len(conditions) >= 2
 
 
 def test_preference_parts_are_capped_at_eight():
-    """拆词必须设上限：本地路径按词逐个做全表扫描，在线路径每词发一次请求。"""
+    """拆词必须设上限：本地路径按词逐个做全表扫描，在线路径每词发一次请求"""
     preferences = "、".join(f"主题{i}" for i in range(20))
     parts = book_recommend._preference_parts(preferences)
     assert len(parts) == 8

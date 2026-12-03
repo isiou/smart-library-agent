@@ -1,4 +1,4 @@
-"""记忆端点：读者画像、推荐反馈、记忆清除与按借阅重建。"""
+"""读者画像、推荐反馈与记忆维护端点"""
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, func, select
@@ -38,12 +38,12 @@ from app.utils.datetimes import as_local_iso
 
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
 
-# 单用户自定义记忆上限：面板要能一次读完，也避免无上限写入拖慢上下文注入。
+# 单用户自定义记忆上限，避免无界写入拖慢上下文注入
 MAX_MEMORY_ITEMS = 200
 
 
 def _item_out(item: UserMemoryItem) -> MemoryItemOut:
-    """把记忆行转成响应模型。"""
+    """将记忆记录转为响应模型"""
     return MemoryItemOut(
         id=item.id,
         kind=item.kind,
@@ -58,8 +58,10 @@ def _item_out(item: UserMemoryItem) -> MemoryItemOut:
     )
 
 
-async def _owned_item(session: AsyncSession, user: User, item_id: int) -> UserMemoryItem:
-    """按 id 取当前用户的记忆条目。"""
+async def _owned_item(
+    session: AsyncSession, user: User, item_id: int
+) -> UserMemoryItem:
+    """按 ID 获取归属于当前用户的记忆条目"""
     item = (
         await session.execute(
             select(UserMemoryItem).where(
@@ -69,7 +71,7 @@ async def _owned_item(session: AsyncSession, user: User, item_id: int) -> UserMe
         )
     ).scalar_one_or_none()
     if item is None:
-        # 不区分「不存在」与「属于别人」，避免泄露条目存在性。
+        # 不区分不存在与归属他人以避免泄露条目存在性
         raise HTTPException(status_code=404, detail="记忆条目不存在")
     return item
 
@@ -79,14 +81,17 @@ async def get_profile(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """获取用户完整画像摘要：个人信息 + 偏好标签 + 借阅历史 + 推荐记录。"""
+    """获取当前用户完整画像摘要"""
     # 偏好标签
     tag_result = await session.execute(
         select(UserPreferenceTag)
         .where(UserPreferenceTag.user_id == current_user.id)
         .order_by(UserPreferenceTag.weight.desc())
     )
-    tags = [{"tag": t.tag, "weight": t.weight, "source": t.source} for t in tag_result.scalars().all()]
+    tags = [
+        {"tag": t.tag, "weight": t.weight, "source": t.source}
+        for t in tag_result.scalars().all()
+    ]
 
     # 借阅类别
     borrow_result = await session.execute(
@@ -118,7 +123,9 @@ async def get_profile(
 
     memory_count = (
         await session.execute(
-            select(func.count(UserMemoryEntry.id)).where(UserMemoryEntry.user_id == current_user.id)
+            select(func.count(UserMemoryEntry.id)).where(
+                UserMemoryEntry.user_id == current_user.id
+            )
         )
     ).scalar() or 0
 
@@ -148,11 +155,11 @@ async def update_profile_visibility(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """更新当前用户的资料可见性；不需要管理员。"""
+    """更新当前用户的资料可见性"""
     current_user.profile_visibility = body.profile_visibility
     current_user.show_affiliation = body.show_affiliation
     await session.commit()
-    # 社群快照按 TTL 缓存；不失效会让设置最长 5 分钟后才生效。
+    # 失效社群快照缓存避免设置延迟生效
     igs.reset_cache()
     audit(
         "profile_visibility_update",
@@ -174,7 +181,7 @@ async def list_memory_items(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """列出当前用户的自定义记忆；置顶优先，其余按最近更新排序。"""
+    """列出当前用户的自定义记忆，置顶优先"""
     stmt = select(UserMemoryItem).where(UserMemoryItem.user_id == current_user.id)
     if kind is not None:
         stmt = stmt.where(UserMemoryItem.kind == kind)
@@ -191,14 +198,18 @@ async def create_memory_item(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """新建一条自定义记忆。"""
+    """新建一条自定义记忆"""
     count = (
         await session.scalar(
-            select(func.count(UserMemoryItem.id)).where(UserMemoryItem.user_id == current_user.id)
+            select(func.count(UserMemoryItem.id)).where(
+                UserMemoryItem.user_id == current_user.id
+            )
         )
     ) or 0
     if count >= MAX_MEMORY_ITEMS:
-        raise HTTPException(status_code=409, detail=f"记忆条目已达上限（{MAX_MEMORY_ITEMS} 条）")
+        raise HTTPException(
+            status_code=409, detail=f"记忆条目已达上限（{MAX_MEMORY_ITEMS} 条）"
+        )
     item = UserMemoryItem(user_id=current_user.id, **body.model_dump())
     session.add(item)
     await session.commit()
@@ -213,10 +224,14 @@ async def update_memory_item(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """更新自己的一条记忆；非本人条目按不存在处理。"""
+    """更新当前用户的一条记忆，非本人条目按不存在处理"""
     item = await _owned_item(session, current_user, item_id)
-    # 显式 null 与「未提供」同等处理：这些列都不允许 NULL，清空内容请传空串。
-    updates = {key: value for key, value in body.model_dump(exclude_unset=True).items() if value is not None}
+    # 显式 null 视为未提供，清空内容传空串
+    updates = {
+        key: value
+        for key, value in body.model_dump(exclude_unset=True).items()
+        if value is not None
+    }
     for field, value in updates.items():
         setattr(item, field, value)
     if updates:
@@ -231,7 +246,7 @@ async def delete_memory_item(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """删除自己的一条记忆。"""
+    """删除当前用户的一条记忆"""
     item = await _owned_item(session, current_user, item_id)
     await session.delete(item)
     await session.commit()
@@ -243,10 +258,12 @@ async def get_reading_preferences(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """读取显式阅读偏好；没有维护过时返回空偏好。"""
+    """读取显式阅读偏好，未维护时返回空偏好"""
     row = (
         await session.execute(
-            select(UserReadingPreference).where(UserReadingPreference.user_id == current_user.id)
+            select(UserReadingPreference).where(
+                UserReadingPreference.user_id == current_user.id
+            )
         )
     ).scalar_one_or_none()
     if row is None:
@@ -267,10 +284,12 @@ async def update_reading_preferences(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """整体替换当前用户的阅读偏好。"""
+    """整体替换当前用户的阅读偏好"""
     row = (
         await session.execute(
-            select(UserReadingPreference).where(UserReadingPreference.user_id == current_user.id)
+            select(UserReadingPreference).where(
+                UserReadingPreference.user_id == current_user.id
+            )
         )
     ).scalar_one_or_none()
     values = body.model_dump()
@@ -298,7 +317,7 @@ async def recommendation_feedback(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """记录用户对推荐图书的反馈（感兴趣/不感兴趣）。"""
+    """记录用户对推荐图书的兴趣反馈"""
     title_clean = (body.book_title or "").strip()
     if not title_clean:
         raise HTTPException(status_code=400, detail="请提供书名")
@@ -311,7 +330,9 @@ async def recommendation_feedback(
     )
 
     if body.interested:
-        await upsert_preference_tag(current_user.id, title_clean, source="feedback", delta=2)
+        await upsert_preference_tag(
+            current_user.id, title_clean, source="feedback", delta=2
+        )
     return {
         "status": "recorded",
         "book_title": title_clean,
@@ -325,9 +346,11 @@ async def clear_recommendations(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """清除当前用户的推荐记录与反馈兜底记录。"""
+    """清除当前用户的推荐记录与反馈记录"""
     result = await session.execute(
-        delete(RecommendationRecord).where(RecommendationRecord.user_id == current_user.id)
+        delete(RecommendationRecord).where(
+            RecommendationRecord.user_id == current_user.id
+        )
     )
     await session.commit()
     return {"status": "cleared", "deleted": int(result.rowcount or 0)}
@@ -337,7 +360,7 @@ async def clear_recommendations(
 async def reset_memory(
     current_user: User = Depends(get_current_user),
 ):
-    """重置用户全部长期记忆（偏好标签 + 存储条目），不可撤销。"""
+    """重置当前用户全部长期记忆，操作不可撤销"""
     await reset_user_memory(current_user.id)
     return {"status": "reset", "message": "所有长期记忆已清除"}
 
@@ -347,5 +370,5 @@ async def rebuild_memory(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """按借阅记录重建偏好标签，只替换 borrowing 来源。"""
+    """按借阅记录重建偏好标签，仅替换 borrowing 来源"""
     return await rebuild_borrowing_tags(session, current_user.id)

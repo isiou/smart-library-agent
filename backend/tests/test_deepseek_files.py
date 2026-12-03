@@ -1,4 +1,4 @@
-"""Files API 客户端：purpose 字段顺序、有效期、错误映射与删除。"""
+"""Files API 客户端：purpose 字段顺序、有效期、错误映射与删除"""
 
 import httpx
 import pytest
@@ -50,7 +50,11 @@ class TestUpload:
 
     @pytest.mark.asyncio
     async def test_upstream_error_is_readable(self, mock_httpx):
-        mock_httpx(lambda request: httpx.Response(413, json={"error": {"message": "file is too large"}}))
+        mock_httpx(
+            lambda request: httpx.Response(
+                413, json={"error": {"message": "file is too large"}}
+            )
+        )
         with pytest.raises(FileApiError) as exc:
             await files_mod.upload_file(b"abc", "a.pdf", "text_recognition")
         assert "DEEPSEEK" not in str(exc.value)
@@ -63,7 +67,11 @@ class TestUpload:
 
     @pytest.mark.asyncio
     async def test_client_error_does_not_suggest_retry(self, mock_httpx):
-        mock_httpx(lambda request: httpx.Response(422, json={"error": {"message": "unsupported"}}))
+        mock_httpx(
+            lambda request: httpx.Response(
+                422, json={"error": {"message": "unsupported"}}
+            )
+        )
         with pytest.raises(FileApiError) as exc:
             await files_mod.upload_file(b"abc", "a.pdf", "text_recognition")
         assert "文件格式或大小不受支持" in str(exc.value)
@@ -77,7 +85,9 @@ class TestUpload:
         assert "稍后重试" in str(exc.value)
 
     @pytest.mark.asyncio
-    async def test_malformed_base_url_raises_file_api_error(self, mock_httpx, monkeypatch):
+    async def test_malformed_base_url_raises_file_api_error(
+        self, mock_httpx, monkeypatch
+    ):
         calls = []
 
         def handler(request):
@@ -93,7 +103,7 @@ class TestUpload:
 
     @pytest.mark.asyncio
     async def test_connect_error_is_readable(self, mock_httpx):
-        """连接失败转成可读中文，不把底层异常类型与地址抛给调用方。"""
+        """连接失败转成可读中文，不把底层异常类型与地址抛给调用方"""
 
         def handler(request):
             raise httpx.ConnectError("connection refused", request=request)
@@ -133,7 +143,7 @@ class TestDelete:
 
     @pytest.mark.asyncio
     async def test_delete_swallows_connect_error(self, mock_httpx):
-        """连接失败只返回 False，删除是 best-effort。"""
+        """连接失败只返回 False，删除是 best-effort"""
 
         def handler(request):
             raise httpx.ConnectError("connection refused", request=request)

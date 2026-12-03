@@ -1,4 +1,5 @@
 """特藏索引粒度：学人走单向量加截断，其余类型走分块加不截断"""
+
 # 回归绊线：分块批量 upsert 会写坏向量库
 
 from __future__ import annotations
@@ -10,9 +11,7 @@ from app.services.special_collection import indexing as sc_indexing
 
 
 class _RecordingRAG:
-    """
-    记录传给 `replace_entry_vectors` 的参数，返回 1 表示写了一个向量
-    """
+    """记录传给 `replace_entry_vectors` 的参数，返回 1 表示写了一个向量"""
 
     def __init__(self) -> None:
         self.calls: list[dict] = []

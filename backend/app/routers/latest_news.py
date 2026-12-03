@@ -1,4 +1,4 @@
-"""最新消息端点：官网栏目消息的公开读取、管理员审核与手动同步。"""
+"""最新消息公开读取、管理员审核与手动同步端点"""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ router = APIRouter(prefix="/api/v1/latest-news", tags=["latest-news"])
 
 
 def _resolve_status(admin: bool, requested: str, include_unpublished: bool) -> str:
-    """决定列表查询的 status 条件，非管理员只看已发布。"""
+    """解析列表查询的状态过滤条件，非管理员仅见已发布"""
     if not admin:
         return "published"
     if requested:
@@ -54,7 +54,7 @@ async def get_news(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """最新消息列表，非管理员只见已发布条目。
+    """分页查询最新消息，非管理员仅见已发布条目
 
     Args:
         category: 分类名
@@ -64,29 +64,43 @@ async def get_news(
         page: 页码，从 1 开始
         size: 每页条数
     """
-    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="latest_news_read")
-    resolved_status = _resolve_status(is_admin(current_user), status, include_unpublished)
+    rate_limit.check(
+        request, current_user, limit=rate_limit.READ_LIMIT, scope="latest_news_read"
+    )
+    resolved_status = _resolve_status(
+        is_admin(current_user), status, include_unpublished
+    )
     items, total = await svc.list_news(
         session, category=category, q=q, status=resolved_status, page=page, size=size
     )
     output = [LatestNewsSummaryOut.model_validate(item) for item in items]
     if not is_admin(current_user):
-        output = [item.model_copy(update={"review_reason": None, "reviewed_at": None}) for item in output]
+        output = [
+            item.model_copy(update={"review_reason": None, "reviewed_at": None})
+            for item in output
+        ]
     return LatestNewsListOut(items=output, total=total, page=page, size=size)
 
 
 @router.get("/admin/status", response_model=LatestNewsStatsOut)
-async def get_admin_status(_admin_user=Depends(require_admin), session: AsyncSession = Depends(get_session)):
-    """各状态消息计数与最近一次同步记录。"""
+async def get_admin_status(
+    _admin_user=Depends(require_admin), session: AsyncSession = Depends(get_session)
+):
+    """查询各状态消息计数与最近一次同步记录"""
     status_rows = (
-        await session.execute(select(LatestNews.status, func.count()).group_by(LatestNews.status))
+        await session.execute(
+            select(LatestNews.status, func.count()).group_by(LatestNews.status)
+        )
     ).all()
     status_counts = {status: int(n or 0) for status, n in status_rows}
     counts = {
-        status: status_counts.get(status, 0) for status in ("published", "pending", "withdrawn", "rejected")
+        status: status_counts.get(status, 0)
+        for status in ("published", "pending", "withdrawn", "rejected")
     }
     total = sum(counts.values())
-    last = await session.scalar(select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(1))
+    last = await session.scalar(
+        select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(1)
+    )
     return LatestNewsStatsOut(total=total, **counts, last_sync=last)
 
 
@@ -94,9 +108,9 @@ _KEY_LATEST_NEWS_SYNC = "latest_news_sync"
 
 
 async def _run_latest_news_sync(task_id: str) -> dict:
-    """手动同步的后台执行：整轮要抓官网三个栏目并做 AI 审核，不能占着请求线程。"""
+    """后台执行官网栏目抓取与 AI 审核同步"""
     run = await svc.sync_news(async_session, trigger="manual")
-    # 结果必须可 JSON 序列化；计数经 LatestNewsSyncOut 归一（NULL → 0）。
+    # 经 LatestNewsSyncOut 归一计数以保证结果可 JSON 序列化
     return LatestNewsSyncOut.model_validate(run).model_dump(mode="json")
 
 
@@ -106,8 +120,10 @@ async def manual_sync(
     session: AsyncSession = Depends(get_session),
     _admin_user=Depends(require_admin),
 ):
-    """手动同步官网栏目，后台任务执行并立即返回 202。"""
-    rate_limit.check(request, _admin_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
+    """后台手动同步官网栏目并立即返回 202"""
+    rate_limit.check(
+        request, _admin_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
+    )
     if not ONLINE_DATA_ENABLED:
         raise HTTPException(
             status_code=503,
@@ -123,7 +139,9 @@ async def manual_sync(
     if running is not None:
         raise HTTPException(status_code=409, detail="最新消息同步正在进行，请稍后再试")
     try:
-        record = task_service.start_task("同步最新消息", _KEY_LATEST_NEWS_SYNC, _run_latest_news_sync)
+        record = task_service.start_task(
+            "同步最新消息", _KEY_LATEST_NEWS_SYNC, _run_latest_news_sync
+        )
     except task_service.TaskBusyError as exc:
         return JSONResponse(status_code=409, content=exc.payload())
     return task_service.accepted(record)
@@ -135,7 +153,7 @@ async def get_news_item(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """获取消息详情，未发布消息对非管理员按不存在处理。"""
+    """获取消息详情，未发布消息对非管理员返回 404"""
     item = await session.get(LatestNews, news_id)
     if item is None or (item.status != "published" and not is_admin(current_user)):
         raise HTTPException(status_code=404, detail="消息不存在")
@@ -153,7 +171,7 @@ async def update_news(
     _admin_user=Depends(require_admin),
     session: AsyncSession = Depends(get_session),
 ):
-    """管理员更新消息并记录审计。
+    """更新消息并记录审计
 
     Args:
         news_id: 消息 ID
@@ -173,7 +191,9 @@ async def update_news(
             or parsed.hostname != "library.xujc.com"
             or not parsed.path.endswith("/page.htm")
         ):
-            raise HTTPException(status_code=422, detail="来源链接必须是图书馆官网文章页")
+            raise HTTPException(
+                status_code=422, detail="来源链接必须是图书馆官网文章页"
+            )
         values["source_url"] = str(values["source_url"])
         duplicate = await session.scalar(
             select(LatestNews.id).where(
@@ -190,9 +210,10 @@ async def update_news(
     item.updated_at = now_local_naive()
     await session.commit()
     await session.refresh(item)
-    # 审计只记动作与主键；标题、正文与审核理由不进日志，需要时查库。
-    action = {"published": "latest_news_publish", "withdrawn": "latest_news_withdraw"}.get(
-        values.get("status"), "latest_news_update"
-    )
+    # 审计仅记录动作与主键，不记录标题、正文与审核理由
+    action = {
+        "published": "latest_news_publish",
+        "withdrawn": "latest_news_withdraw",
+    }.get(values.get("status"), "latest_news_update")
     audit(action, actor_id=_admin_user.id, target=item.id, request=request)
     return LatestNewsOut.model_validate(item)

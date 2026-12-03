@@ -1,4 +1,4 @@
-"""统一的分页响应外壳。"""
+"""统一分页响应外壳"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 
 class PageOut[T](BaseModel):
-    """一页数据及其分页元信息。"""
+    """单页数据与分页元信息"""
 
     items: list[T] = Field(default_factory=list)
     total: int = 0

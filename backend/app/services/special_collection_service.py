@@ -1,8 +1,4 @@
-"""特藏语义检索、知识图谱抽取与 AI 辅助虚拟策展。
-
-实现按领域拆到 `app.services.special_collection` 包；本模块保留原有导入路径，
-外部 `import app.services.special_collection_service as scs` 无需修改。
-"""
+"""特藏语义检索、知识图谱抽取与 AI 辅助虚拟策展的统一导入入口"""
 
 from __future__ import annotations
 

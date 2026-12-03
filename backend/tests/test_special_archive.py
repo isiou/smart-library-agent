@@ -8,7 +8,9 @@ from app.routers import special_collection as special_router
 
 
 def _headers(client, user: str) -> dict:
-    response = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
+    response = client.post(
+        "/api/v1/auth/login", data={"username": user, "password": "123456"}
+    )
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
@@ -73,7 +75,7 @@ def test_archive_status_controls_visibility_and_can_be_restored(client, offline_
 
 
 def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_index):
-    """归档条目的详情不对外；删除被已发布展览引用时必须 409。"""
+    """归档条目的详情不对外；删除被已发布展览引用时必须 409"""
     import asyncio
     import sys
 
@@ -83,7 +85,11 @@ def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_
     from app.database.session import async_session
 
     def _run(coro):
-        kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+        kwargs = (
+            {"loop_factory": asyncio.SelectorEventLoop}
+            if sys.platform == "win32"
+            else {}
+        )
         return asyncio.run(coro, **kwargs)
 
     admin = _headers(client, "admin")
@@ -103,7 +109,9 @@ def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_
 
     async def _insert_exhibition() -> int:
         async with async_session() as session:
-            exhibition = Exhibition(title="归档展览测试", status="published", theme="归档")
+            exhibition = Exhibition(
+                title="归档展览测试", status="published", theme="归档"
+            )
             session.add(exhibition)
             await session.flush()
             session.add(
@@ -126,9 +134,17 @@ def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_
 
     async def _cleanup(exhibition_id: int) -> None:
         async with async_session() as session:
-            await session.execute(delete(ExhibitionStop).where(ExhibitionStop.exhibition_id == exhibition_id))
-            await session.execute(delete(Exhibition).where(Exhibition.id == exhibition_id))
-            await session.execute(delete(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
+            await session.execute(
+                delete(ExhibitionStop).where(
+                    ExhibitionStop.exhibition_id == exhibition_id
+                )
+            )
+            await session.execute(
+                delete(Exhibition).where(Exhibition.id == exhibition_id)
+            )
+            await session.execute(
+                delete(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id)
+            )
             await session.commit()
 
     exhibition_id = _run(_insert_exhibition())
@@ -164,14 +180,18 @@ def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_
 
 
 def test_special_item_writes_are_audited(client, offline_index, caplog):
-    """SE-01：条目创建 / 更新 / 归档 / 恢复 / 删除成功路径各记一条审计，只记主键不记正文。"""
+    """SE-01：条目创建 / 更新 / 归档 / 恢复 / 删除成功路径各记一条审计，只记主键不记正文"""
     import logging
 
     caplog.set_level(logging.INFO, logger="app.audit")
     admin = _headers(client, "admin")
     created = client.post(
         "/api/v1/special-collections",
-        json={"title": "审计测试条目", "collection_type": "other", "content": "审计正文"},
+        json={
+            "title": "审计测试条目",
+            "collection_type": "other",
+            "content": "审计正文",
+        },
         headers=admin,
     )
     assert created.status_code == 201, created.text
@@ -216,14 +236,18 @@ def test_special_item_writes_are_audited(client, offline_index, caplog):
 
 
 def test_special_item_import_is_audited(client, offline_index, caplog):
-    """SE-01：/import 单条导入成功路径记审计；target 记新条目主键，正文不入审计。"""
+    """SE-01：/import 单条导入成功路径记审计；target 记新条目主键，正文不入审计"""
     import logging
 
     caplog.set_level(logging.INFO, logger="app.audit")
     admin = _headers(client, "admin")
     created = client.post(
         "/api/v1/special-collections/import",
-        json={"title": "审计导入条目", "collection_type": "other", "content": "导入审计正文"},
+        json={
+            "title": "审计导入条目",
+            "collection_type": "other",
+            "content": "导入审计正文",
+        },
         headers=admin,
     )
     assert created.status_code == 200, created.text

@@ -1,8 +1,4 @@
-"""活动中心服务：手动录入与公众号导入/同步共用一张表，抓取内容先入草稿，AI 整理在后台执行。
-
-实现按职责拆到 `activity_common` / `activity_parse` / `activity_query` /
-`activity_sync` / `activity_refine`；本模块保留原有导入路径与公开名字。
-"""
+"""活动中心服务：手动录入、公众号导入同步与 AI 整理的统一门面"""
 
 from __future__ import annotations
 

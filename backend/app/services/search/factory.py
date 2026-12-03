@@ -1,4 +1,4 @@
-"""按 `SEARCH_PROVIDER` 选择联网搜索 Provider。"""
+"""按配置选择联网搜索 Provider"""
 
 from __future__ import annotations
 
@@ -23,14 +23,14 @@ _PROVIDERS: dict[str, type[SearchProvider]] = {
 
 
 def get_search_provider() -> SearchProvider | None:
-    """返回当前配置的 Provider，未启用或未配置凭据时返回 None。"""
+    """返回当前配置的 Provider"""
     if SEARCH_PROVIDER in ("none", "off", "disabled", ""):
         return None
 
     provider_cls = _PROVIDERS.get(SEARCH_PROVIDER)
     if provider_cls is None:
         logger.warning(
-            "Unknown SEARCH_PROVIDER=%r; expected one of %s",
+            "未知的 SEARCH_PROVIDER=%r，可选值 %s",
             SEARCH_PROVIDER,
             ", ".join(_PROVIDERS),
         )

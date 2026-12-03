@@ -1,4 +1,4 @@
-"""认证端点的请求与响应模型（自助改密）。"""
+"""认证端点请求与响应模型"""
 
 from typing import Literal
 
@@ -8,7 +8,7 @@ from app.schemas.admin import _validate_password
 
 
 class UserProfileOut(BaseModel):
-    """当前登录用户的资料；登录响应与 `GET /auth/me` 共用同一形状。"""
+    """当前登录用户资料"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -22,7 +22,7 @@ class UserProfileOut(BaseModel):
 
 
 class UserProfileUpdate(BaseModel):
-    """`PATCH /api/v1/auth/me`：只允许维护读者基础资料。"""
+    """更新读者基础资料请求体"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -34,7 +34,7 @@ class UserProfileUpdate(BaseModel):
     @field_validator("*", mode="before")
     @classmethod
     def _strip_optional(cls, value):
-        """去空白，并把空串归一成 None（表示清除该字段）。"""
+        """去空白并将空串归一化为空值"""
         if isinstance(value, str):
             value = value.strip()
             return value or None
@@ -42,7 +42,7 @@ class UserProfileUpdate(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    """`POST /api/v1/auth/password` 的请求体。"""
+    """修改密码请求体"""
 
     old_password: str = Field(..., min_length=1)
     new_password: str = Field(..., min_length=6, max_length=128)
@@ -51,6 +51,6 @@ class ChangePasswordRequest(BaseModel):
 
 
 class PasswordChangeOut(BaseModel):
-    """改密成功响应，前端应清除本地令牌并引导重新登录。"""
+    """改密成功响应"""
 
     status: Literal["ok"]

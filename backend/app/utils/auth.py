@@ -1,4 +1,4 @@
-"""密码哈希、JWT 编解码与用户依赖（必需登录 / 可选游客 / 管理员）。"""
+"""密码哈希、JWT 签发校验与 FastAPI 用户鉴权依赖"""
 
 from datetime import UTC, datetime, timedelta
 
@@ -15,34 +15,37 @@ from app.database.session import get_session
 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
-oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+oauth2_scheme_optional = OAuth2PasswordBearer(
+    tokenUrl="/api/v1/auth/login", auto_error=False
+)
 
-# bcrypt 只看前 72 字节且超长抛错，超长密码必须在入口拒绝，避免变成 500 或账号存在性探针。
+# bcrypt 密码最大字节上限
 MAX_PASSWORD_BYTES = 72
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """近似恒定耗时的密码校验，超长输入不抛异常。
+    """校验明文密码与 bcrypt 哈希是否匹配
 
     Args:
-        plain_password: 明文密码。
-        hashed_password: 库里存的 bcrypt 哈希。
+        plain_password: 明文密码
+        hashed_password: 存储的 bcrypt 哈希
     """
     try:
-        return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+        return bcrypt.checkpw(
+            plain_password.encode("utf-8"), hashed_password.encode("utf-8")
+        )
     except ValueError:
-        # 密码超长（bcrypt 5.x 抛错）或库里存的哈希格式坏了；两者都只表示校验不通过。
         return False
 
 
 def get_password_hash(password: str) -> str:
-    """生成 bcrypt 哈希。
+    """生成密码 bcrypt 哈希
 
     Args:
-        password: 明文密码，字节数不得超过 `MAX_PASSWORD_BYTES`。
+        password: 明文密码
 
     Raises:
-        ValueError: 输入超过字节上限。
+        ValueError: 密码字节长度超过 `MAX_PASSWORD_BYTES`
     """
     raw = password.encode("utf-8")
     if len(raw) > MAX_PASSWORD_BYTES:
@@ -54,10 +57,10 @@ def get_password_hash(password: str) -> str:
 
 
 def create_access_token(data: dict):
-    """按配置的有效期签发访问令牌。
+    """签发带过期时间的 JWT 访问令牌
 
     Args:
-        data: 声明载荷，函数额外写入 `exp`。
+        data: 令牌载荷字典
     """
     to_encode = data.copy()
     expire = datetime.now(UTC) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -67,7 +70,7 @@ def create_access_token(data: dict):
 
 
 def _credentials_exception() -> HTTPException:
-    """401 的统一出口。"""
+    """构造 401 未授权异常"""
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="登录凭据无效",
@@ -76,7 +79,7 @@ def _credentials_exception() -> HTTPException:
 
 
 def _decode_token(token: str) -> dict:
-    """校验 JWT 并返回声明；不可用时抛 401。"""
+    """解码并校验 JWT 载荷"""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError as e:
@@ -88,7 +91,7 @@ def _decode_token(token: str) -> dict:
 
 
 async def _load_user_from_token(token: str, session: AsyncSession) -> User:
-    """按 token 取用户并校验 token_version，旧 token 没有 `ver` 时按 0 处理。"""
+    """根据 JWT 令牌加载用户并校验 token_version"""
     payload = _decode_token(token)
     result = await session.execute(select(User).where(User.username == payload["sub"]))
     user = result.scalar_one_or_none()
@@ -103,12 +106,14 @@ async def _load_user_from_token(token: str, session: AsyncSession) -> User:
     return user
 
 
-async def get_current_user(token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_session)):
-    """必需登录的用户依赖。
+async def get_current_user(
+    token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_session)
+):
+    """强制鉴权用户依赖
 
     Args:
-        token: OAuth2 注入的 Bearer 令牌。
-        session: 数据库会话。
+        token: Bearer 访问令牌
+        session: 异步数据库会话
     """
     return await _load_user_from_token(token, session)
 
@@ -118,18 +123,18 @@ async def get_optional_user(
     token: str | None = Depends(oauth2_scheme_optional),
     session: AsyncSession = Depends(get_session),
 ) -> User | None:
-    """解析调用方，只有凭据缺失才算游客，凭据存在但无效一律 401。
+    """可选鉴权用户依赖（仅无 Authorization 头时允许游客访问）
 
     Args:
-        request: 当前请求，用于识别非 Bearer 的 Authorization 头。
-        token: 可选的 Bearer 令牌。
-        session: 数据库会话。
+        request: 当前 HTTP 请求
+        token: 可选 Bearer 访问令牌
+        session: 异步数据库会话
 
     Raises:
-        HTTPException: 401，凭据存在但无效或过期。
+        HTTPException: 凭据存在但无效或过期时抛出 401
     """
     if token is None:
-        # auto_error=False 对非 Bearer 方案也返回 None；有 Authorization 头就必须按坏凭据拒绝。
+        # 拒绝携带非 Bearer 格式 Authorization 头的请求
         if request.headers.get("Authorization", "").strip():
             raise _credentials_exception()
         return None
@@ -137,13 +142,13 @@ async def get_optional_user(
 
 
 async def require_admin(current_user: User = Depends(get_current_user)):
-    """要求管理员角色的依赖。
+    """管理员角色校验依赖
 
     Args:
-        current_user: `get_current_user` 注入的登录用户。
+        current_user: 当前登录用户
 
     Raises:
-        HTTPException: 403，非管理员。
+        HTTPException: 非管理员角色抛出 403
     """
     if current_user.role != "admin":
         raise HTTPException(
@@ -154,9 +159,9 @@ async def require_admin(current_user: User = Depends(get_current_user)):
 
 
 def is_admin(user) -> bool:
-    """判断主体是否管理员，供同一端点对管理员多给一些数据的场合使用。
+    """判断主体是否具有管理员角色
 
     Args:
-        user: 待判断主体，接受 None 与非 User 对象。
+        user: 用户对象或 None
     """
     return getattr(user, "role", "") == "admin"

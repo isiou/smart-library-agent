@@ -57,9 +57,7 @@ class TestLoadRules:
         assert rules.include
 
     def test_empty_include_patterns_is_rejected(self, tmp_path):
-        """
-        没有主题规则就无从判断“无关论文”，必须拒绝而不是全部保留/删除
-        """
+        """没有主题规则就无从判断“无关论文”，必须拒绝而不是全部保留/删除"""
         path = tmp_path / "rules.json"
         path.write_text(json.dumps({"include_patterns": []}), encoding="utf-8")
         with pytest.raises(ValueError):
@@ -109,9 +107,7 @@ class TestPlanItem:
         assert any(reason.startswith("excluded:") for reason in plan.reasons)
 
     def test_archive_content_is_the_source_for_repeated_runs(self):
-        """
-        第二次清理必须从 content_archive 重新评估，不能在上次裁短的结果上再裁
-        """
+        """第二次清理必须从 content_archive 重新评估，不能在上次裁短的结果上再裁"""
         archived = "Mangrove A | Wetlands | 2019\nMangrove B | Wetlands | 2020\nUnrelated | X | 2021"
         item = _item(content="Mangrove A", content_archive=archived)
         plan = cleanup.plan_item(item, _rules())
@@ -121,7 +117,10 @@ class TestPlanItem:
     def test_already_clean_item_is_a_noop(self):
         content = "Mangrove A | Wetlands | 2019\nMangrove B | Wetlands | 2020"
         plan = cleanup.plan_item(
-            _item(content=content, description=cleanup.describe_papers(content.splitlines())),
+            _item(
+                content=content,
+                description=cleanup.describe_papers(content.splitlines()),
+            ),
             _rules(),
         )
         assert plan.action == "keep"
@@ -133,12 +132,20 @@ class TestPlanItem:
             cleanup.plan_item(_item(id=2, content="Unrelated | X | 2020"), _rules()),
         ]
         summary = cleanup.summarize(plans, _rules())
-        assert summary["scanned"] == summary["kept"] + summary["trimmed"] + summary["archived"]
-        assert summary["papers_total"] == summary["papers_kept"] + summary["papers_removed"]
+        assert (
+            summary["scanned"]
+            == summary["kept"] + summary["trimmed"] + summary["archived"]
+        )
+        assert (
+            summary["papers_total"]
+            == summary["papers_kept"] + summary["papers_removed"]
+        )
 
     def test_markdown_report_contains_counts_and_rollback(self, tmp_path):
         content = "Mangrove A | Wetlands | 2019\nUnrelated | X | 2020"
-        summary = cleanup.summarize([cleanup.plan_item(_item(content=content), _rules())], _rules())
+        summary = cleanup.summarize(
+            [cleanup.plan_item(_item(content=content), _rules())], _rules()
+        )
         summary["backup"] = "data/backups/example.db"
         path = cleanup.write_markdown_report(summary, tmp_path / "report.md")
         text = path.read_text(encoding="utf-8")
@@ -148,9 +155,7 @@ class TestPlanItem:
 
 
 class TestBackupAndRollback:
-    """
-    真实 SQLite 上的 apply → rollback：正文、状态、三元组逐项恢复
-    """
+    """真实 SQLite 上的 apply → rollback：正文、状态、三元组逐项恢复"""
 
     def _database(self, tmp_path):
         path = tmp_path / "library.db"
@@ -197,16 +202,55 @@ class TestBackupAndRollback:
                 "(item_id, subject, predicate, object, subject_type, object_type, confidence, source_span) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 [
-                    (1, "Yan, Chongling", "任职于", "Xiamen Univ", "person", "org", "high", "作者单位"),
-                    (1, "Yan, Chongling", "发表", "Mangrove A", "person", "work", "high", "论文 A"),
-                    (1, "Yan, Chongling", "发表", "Unrelated", "person", "work", "high", "论文 C"),
-                    (2, "Irrelevant, Author", "任职于", "Some Univ", "person", "org", "high", "作者单位"),
+                    (
+                        1,
+                        "Yan, Chongling",
+                        "任职于",
+                        "Xiamen Univ",
+                        "person",
+                        "org",
+                        "high",
+                        "作者单位",
+                    ),
+                    (
+                        1,
+                        "Yan, Chongling",
+                        "发表",
+                        "Mangrove A",
+                        "person",
+                        "work",
+                        "high",
+                        "论文 A",
+                    ),
+                    (
+                        1,
+                        "Yan, Chongling",
+                        "发表",
+                        "Unrelated",
+                        "person",
+                        "work",
+                        "high",
+                        "论文 C",
+                    ),
+                    (
+                        2,
+                        "Irrelevant, Author",
+                        "任职于",
+                        "Some Univ",
+                        "person",
+                        "org",
+                        "high",
+                        "作者单位",
+                    ),
                 ],
             )
             connection.commit()
 
             plans = cleanup.build_plan(connection, _rules())
-            assert {plan.item_id: plan.action for plan in plans} == {1: "trim", 2: "archive"}
+            assert {plan.item_id: plan.action for plan in plans} == {
+                1: "trim",
+                2: "archive",
+            }
 
             backup, summary = cleanup.apply_plan(
                 connection,
@@ -227,7 +271,9 @@ class TestBackupAndRollback:
             assert archived_status == "archived"
             # 归档不删三元组：图谱按 status 排除它们，回滚才有完整依据
             assert (
-                connection.execute("SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 2").fetchone()[0]
+                connection.execute(
+                    "SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 2"
+                ).fetchone()[0]
                 == 1
             )
 
@@ -239,11 +285,15 @@ class TestBackupAndRollback:
             assert "Unrelated" in content
             assert status == "completed"
             assert (
-                connection.execute("SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 1").fetchone()[0]
+                connection.execute(
+                    "SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 1"
+                ).fetchone()[0]
                 == 3
             )
             assert (
-                connection.execute("SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 2").fetchone()[0]
+                connection.execute(
+                    "SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 2"
+                ).fetchone()[0]
                 == 1
             )
             archived_content, archived_restored_status = connection.execute(

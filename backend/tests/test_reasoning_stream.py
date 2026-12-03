@@ -1,4 +1,5 @@
 """流式分片的文本抽取：回答与思考必须分开"""
+
 # 回归绊线：思考混进回答不会报错，只是用户看到“我先想想……好，答案是……”；漏抽思考则是深度思考开着却什么都不显示
 
 from __future__ import annotations
@@ -10,20 +11,18 @@ from app.services.agent_service import _extract_reasoning, _extract_text
 
 def _chunk(*, content=None, reasoning: str | None = None) -> AIMessage:
     kwargs = {"reasoning_content": reasoning} if reasoning is not None else {}
-    return AIMessage(content=content if content is not None else "", additional_kwargs=kwargs)
+    return AIMessage(
+        content=content if content is not None else "", additional_kwargs=kwargs
+    )
 
 
 class TestExtractReasoning:
     def test_reads_reasoning_from_additional_kwargs(self):
-        """
-        DeepSeek 的思考走 `additional_kwargs["reasoning_content"]`
-        """
+        """DeepSeek 的思考走 `additional_kwargs["reasoning_content"]`"""
         assert _extract_reasoning(_chunk(reasoning="先看题目")) == "先看题目"
 
     def test_reads_reasoning_content_block(self):
-        """
-        开了 output_version 的客户端会把思考放进 content 的内容块
-        """
+        """开了 output_version 的客户端会把思考放进 content 的内容块"""
         chunk = _chunk(content=[{"type": "reasoning", "text": "块里的推理"}])
         assert _extract_reasoning(chunk) == "块里的推理"
 
@@ -32,7 +31,7 @@ class TestExtractReasoning:
         assert _extract_reasoning(chunk) == "另一种块名"
 
     def test_reads_responses_reasoning_text_block(self):
-        """Responses API 的 reasoning 块把文本放在 content 的 reasoning_text 子块。"""
+        """Responses API 的 reasoning 块把文本放在 content 的 reasoning_text 子块"""
         chunk = _chunk(
             content=[
                 {
@@ -75,9 +74,7 @@ class TestExtractText:
         assert _extract_text(chunk) == "一二"
 
     def test_reasoning_never_leaks_into_the_answer(self):
-        """
-        两个函数在同一个分片上必须各取各的 —— 这是“思考不混进回答”的唯一保障
-        """
+        """两个函数在同一个分片上必须各取各的 —— 这是“思考不混进回答”的唯一保障"""
         chunk = _chunk(content="答案", reasoning="内心独白")
         assert _extract_text(chunk) == "答案"
         assert _extract_reasoning(chunk) == "内心独白"

@@ -1,4 +1,4 @@
-"""长期记忆工具：工具自己落库；读者画像已每轮自动注入，故不设读取偏好的工具。"""
+"""长期记忆写入工具"""
 
 from __future__ import annotations
 
@@ -36,7 +36,9 @@ async def remember_user_preference(tag: str, detail: str = "") -> str:
     try:
         await upsert_preference_tag(user_id, tag, source="chat")
     except Exception:
-        logger.exception("Failed to persist preference tag %r for user %s", tag, user_id)
+        logger.exception(
+            "Failed to persist preference tag %r for user %s", tag, user_id
+        )
         return f"记录偏好失败：{tag}，请稍后重试。"
 
     suffix = f"（{detail}）" if detail else ""
@@ -67,14 +69,20 @@ async def log_recommendation_feedback(book_title: str, interested: bool = True) 
 
     try:
         async with async_session() as session:
-            matched = await record_recommendation_feedback(session, user_id, book_title, interested)
+            matched = await record_recommendation_feedback(
+                session, user_id, book_title, interested
+            )
     except Exception:
-        logger.exception("Failed to persist recommendation feedback for user %s", user_id)
+        logger.exception(
+            "Failed to persist recommendation feedback for user %s", user_id
+        )
         return f"记录反馈失败：对《{book_title}》的反馈未能保存，请稍后重试。"
 
     status = "感兴趣" if interested else "不感兴趣"
     if matched:
         return f"已记录反馈：对《{book_title}》{status}。"
 
-    # 未匹配到历史推荐记录时单独存档，反馈同样已落库。
-    return f"已记录反馈：对《{book_title}》{status}（未匹配到历史推荐记录，已单独存档）。"
+    # 无匹配推荐记录时单独存档反馈
+    return (
+        f"已记录反馈：对《{book_title}》{status}（未匹配到历史推荐记录，已单独存档）。"
+    )

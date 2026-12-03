@@ -1,4 +1,4 @@
-"""从 OPAC 热门榜与图书馆官网书单同步热门/推荐快照。"""
+"""OPAC 热门榜与官网书单快照同步"""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ _sync_lock = asyncio.Lock()
 
 @dataclass(frozen=True)
 class HighlightGroupSpec:
-    """一个热门/推荐组的来源与抓取地址。"""
+    """热门推荐组的来源与抓取地址"""
 
     source: str
     kind: str
@@ -172,7 +172,7 @@ GROUP_SPECS = OPAC_SPECS + LIBRARY_TAB_SPECS
 
 
 class CatalogHighlightError(RuntimeError):
-    """热门/推荐页面抓取或解析失败。"""
+    """热门推荐页抓取或解析失败"""
 
 
 def _clean(value: Any) -> str:
@@ -194,7 +194,7 @@ def _strip_prefix(value: str, prefixes: tuple[str, ...]) -> str:
 def _title(value: str, *, is_book: bool) -> str:
     text = _clean(value)
     if is_book and not text.startswith("《"):
-        # 官网个别卡片漏了书名号；补上只影响展示，不改标题内容。
+        # 为缺书名号的卡片补全展示标记
         return f"《{text.rstrip('》')}》"
     return text
 
@@ -254,7 +254,7 @@ def _item(
 
 
 def _parse_opac_table(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any]]:
-    """解析 OPAC 榜单表格为条目列表。"""
+    """解析 OPAC 榜单表格为条目列表"""
     soup = BeautifulSoup(html or "", "html.parser")
     table = soup.select_one("table.table_line") or soup.select_one("table")
     if table is None:
@@ -272,7 +272,11 @@ def _parse_opac_table(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any
         rank = int(rank_text)
         title_cell = cells[1]
         link = title_cell.find("a", href=True)
-        title = _clean(link.get_text(" ", strip=True) if link else title_cell.get_text(" ", strip=True))
+        title = _clean(
+            link.get_text(" ", strip=True)
+            if link
+            else title_cell.get_text(" ", strip=True)
+        )
         if not title:
             continue
         href = _absolute(spec.url, link["href"] if link else "")
@@ -319,7 +323,7 @@ def _parse_opac_table(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any
 
 
 def _parse_hot_searches(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any]]:
-    """解析热门检索词表格。"""
+    """解析热门检索词表格"""
     soup = BeautifulSoup(html or "", "html.parser")
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -349,7 +353,7 @@ def _parse_hot_searches(html: str, spec: HighlightGroupSpec) -> list[dict[str, A
 
 
 def _parse_library_home(html: str) -> dict[str, list[dict[str, Any]]]:
-    """解析官网首页各 tab 的书单卡片。"""
+    """解析官网首页书单卡片"""
     soup = BeautifulSoup(html or "", "html.parser")
     parsed: dict[str, list[dict[str, Any]]] = {}
     for spec in LIBRARY_TAB_SPECS:
@@ -386,7 +390,9 @@ def _parse_library_home(html: str) -> dict[str, list[dict[str, Any]]]:
             image = card.select_one("img")
             cover = ""
             if image:
-                cover = _absolute(_LIBRARY_BASE, image.get("data-src") or image.get("src") or "")
+                cover = _absolute(
+                    _LIBRARY_BASE, image.get("data-src") or image.get("src") or ""
+                )
             marc_no = _marc_no(href)
             is_book = bool(marc_no or call_no or publisher)
             rows.append(
@@ -400,7 +406,7 @@ def _parse_library_home(html: str) -> dict[str, list[dict[str, Any]]]:
                     call_no=call_no,
                     cover_url=cover,
                     source_url=_absolute(_LIBRARY_BASE, href),
-                    # 有记录号或书目元数据的才算图书，其余按纯文章处理。
+                    # 仅含记录号或书目元数据的条目计为图书
                     item_type="book" if is_book else "article",
                     extra={"tab": spec.tab_id, "list_url": spec.more_url},
                 )
@@ -410,7 +416,7 @@ def _parse_library_home(html: str) -> dict[str, list[dict[str, Any]]]:
 
 
 def _parse_new_books(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any]]:
-    """解析新书快报列表页。"""
+    """解析新书快报列表页"""
     soup = BeautifulSoup(html or "", "html.parser")
     rows: list[dict[str, Any]] = []
     for li in soup.select("ul.NUDT-list05 li"):
@@ -438,9 +444,11 @@ def _parse_new_books(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any]
 
 
 async def _fetch(url: str) -> str:
-    """抓取榜单页面 HTML，失败抛 CatalogHighlightError。"""
+    """抓取榜单页面 HTML"""
     try:
-        async with httpx.AsyncClient(timeout=OPAC_TIMEOUT_SECONDS, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            timeout=OPAC_TIMEOUT_SECONDS, follow_redirects=True
+        ) as client:
             response = await client.get(url, headers=_HEADERS)
             response.raise_for_status()
             return response.text
@@ -453,7 +461,7 @@ def _sync_time() -> datetime:
 
 
 def _iso_local(value: datetime | None) -> str | None:
-    """数据库与 API 都使用北京时间；对外附加 +08:00。"""
+    """将缓存时间转换为北京时间字符串"""
     return as_local_iso(value)
 
 
@@ -465,7 +473,7 @@ async def _record_sync(
     item_count: int,
     error: str,
 ) -> None:
-    """按 (source, kind) 记录单组同步状态。"""
+    """按来源与类别记录单组同步状态"""
     result = await session.execute(
         select(CatalogHighlightSync).where(
             CatalogHighlightSync.source == spec.source,
@@ -488,7 +496,7 @@ async def _replace_group(
     spec: HighlightGroupSpec,
     rows: list[dict[str, Any]],
 ) -> None:
-    """整体替换单组快照条目。"""
+    """整体替换单组快照条目"""
     synced_at = _sync_time()
     try:
         await session.execute(
@@ -506,7 +514,7 @@ async def _replace_group(
 
 
 async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
-    """同步全部热门/推荐组；单组失败不影响其它组。"""
+    """同步全部热门推荐组"""
     async with _sync_lock:
         official_html = ""
         official_error = ""
@@ -514,7 +522,7 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
             official_html = await _fetch(_LIBRARY_HOME)
         except CatalogHighlightError as exc:
             official_error = str(exc)
-            logger.warning("Library home fetch failed: %s", exc)
+            logger.warning("官网首页抓取失败：%s", exc)
 
         new_books_html = ""
         new_books_error = ""
@@ -522,13 +530,16 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
             new_books_html = await _fetch(f"{_LIBRARY_BASE}/wjwyxs/list.htm")
         except CatalogHighlightError as exc:
             new_books_error = str(exc)
-            logger.warning("New books fetch failed: %s", exc)
+            logger.warning("新书列表抓取失败：%s", exc)
 
         opac_results = await asyncio.gather(
             *(_fetch(spec.url) for spec in OPAC_SPECS),
             return_exceptions=True,
         )
-        opac_pages = {spec.kind: result for spec, result in zip(OPAC_SPECS, opac_results, strict=False)}
+        opac_pages = {
+            spec.kind: result
+            for spec, result in zip(OPAC_SPECS, opac_results, strict=False)
+        }
 
         library_groups = _parse_library_home(official_html) if official_html else {}
         results: list[CatalogHighlightSyncResult] = []
@@ -554,7 +565,9 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
             if not rows and not error:
                 error = "页面没有解析到条目"
             if error and not rows:
-                await _record_sync(session, spec, status="error", item_count=0, error=error)
+                await _record_sync(
+                    session, spec, status="error", item_count=0, error=error
+                )
                 results.append(
                     CatalogHighlightSyncResult(
                         source=spec.source,
@@ -568,7 +581,9 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
 
             try:
                 await _replace_group(session, spec, rows)
-                await _record_sync(session, spec, status="success", item_count=len(rows), error="")
+                await _record_sync(
+                    session, spec, status="success", item_count=len(rows), error=""
+                )
                 results.append(
                     CatalogHighlightSyncResult(
                         source=spec.source,
@@ -578,9 +593,13 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
                     )
                 )
             except Exception as exc:
-                logger.exception("Replace highlights failed for %s/%s", spec.source, spec.kind)
+                logger.exception(
+                    "Replace highlights failed for %s/%s", spec.source, spec.kind
+                )
                 await session.rollback()
-                await _record_sync(session, spec, status="error", item_count=0, error=str(exc))
+                await _record_sync(
+                    session, spec, status="error", item_count=0, error=str(exc)
+                )
                 results.append(
                     CatalogHighlightSyncResult(
                         source=spec.source,
@@ -592,7 +611,7 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
                 )
 
         success = sum(1 for item in results if item.status == "success")
-        logger.info("Catalog highlights sync finished: %s/%s groups", success, len(results))
+        logger.info("热门推荐同步完成，%s/%s 组", success, len(results))
         return results
 
 
@@ -623,20 +642,24 @@ async def load_highlights(
     kind: str = "",
     source: str = "",
 ) -> CatalogHighlightsResponse:
-    """读取当前快照，按组限制条目数。"""
+    """按组读取当前快照并限制条目数"""
     stmt = select(CatalogHighlight)
     if kind:
         stmt = stmt.where(CatalogHighlight.kind == kind)
     if source:
         stmt = stmt.where(CatalogHighlight.source == source)
-    stmt = stmt.order_by(CatalogHighlight.source, CatalogHighlight.kind, CatalogHighlight.rank)
+    stmt = stmt.order_by(
+        CatalogHighlight.source, CatalogHighlight.kind, CatalogHighlight.rank
+    )
     rows = list((await session.execute(stmt)).scalars().all())
 
     by_group: dict[tuple[str, str], list[CatalogHighlight]] = {}
     for row in rows:
         by_group.setdefault((row.source, row.kind), []).append(row)
 
-    sync_rows = list((await session.execute(select(CatalogHighlightSync))).scalars().all())
+    sync_rows = list(
+        (await session.execute(select(CatalogHighlightSync))).scalars().all()
+    )
     sync_times = {(row.source, row.kind): row.synced_at for row in sync_rows}
 
     groups: list[CatalogHighlightGroup] = []
@@ -658,16 +681,24 @@ async def load_highlights(
         )
 
     latest = max(
-        (row.synced_at for row in sync_rows if row.status == "success" and row.synced_at),
+        (
+            row.synced_at
+            for row in sync_rows
+            if row.status == "success" and row.synced_at
+        ),
         default=None,
     )
     try:
         from app.services.sync_admin_service import get_task_setting
 
-        interval_hours = (await get_task_setting(session, "catalog_highlights"))["interval_hours"]
+        interval_hours = (await get_task_setting(session, "catalog_highlights"))[
+            "interval_hours"
+        ]
     except Exception:
         interval_hours = CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS
-    stale = latest is None or (now_local_naive() - latest > timedelta(hours=interval_hours * 2))
+    stale = latest is None or (
+        now_local_naive() - latest > timedelta(hours=interval_hours * 2)
+    )
     return CatalogHighlightsResponse(
         groups=groups,
         latest_synced_at=_iso_local(latest),
@@ -681,7 +712,7 @@ async def load_group_items(
     kind: str,
     limit: int = 5,
 ) -> tuple[HighlightGroupSpec, list[CatalogHighlightItem], str | None]:
-    """供对话工具使用的单组读取；找不到组或快照时返回空列表。"""
+    """读取对话工具使用的单组快照"""
     spec = next((item for item in GROUP_SPECS if item.kind == kind), None)
     if spec is None:
         return (
@@ -714,7 +745,7 @@ async def load_group_items(
 
 
 async def sync_loop(session_factory) -> None:
-    """启动时立即同步一次，之后按落库配置的间隔刷新。"""
+    """按配置间隔周期同步热门推荐快照"""
     from app.services.sync_admin_service import configurable_sync_loop
 
     async def _work(_setting: dict) -> tuple[str, dict]:
@@ -728,4 +759,6 @@ async def sync_loop(session_factory) -> None:
         }
         return ("success" if summary["failed"] == 0 else "partial"), summary
 
-    await configurable_sync_loop(session_factory, "catalog_highlights", _work, log=logger)
+    await configurable_sync_loop(
+        session_factory, "catalog_highlights", _work, log=logger
+    )

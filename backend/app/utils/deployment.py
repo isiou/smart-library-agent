@@ -1,4 +1,4 @@
-"""部署边界检查：默认口令与无 TLS 只允许本机/内网演示。"""
+"""服务绑定地址安全检查"""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ _LOOPBACK_NAMES = {"localhost"}
 
 
 def is_loopback_host(host: str) -> bool:
-    """判断绑定地址是否只对本机可见。
+    """判断主机名或 IP 地址是否为本机回环地址
 
     Args:
-        host: 待判断的绑定地址。
+        host: 待检查的绑定地址
     """
     value = (host or "").strip().strip("[]").lower()
     if not value:
@@ -26,14 +26,14 @@ def is_loopback_host(host: str) -> bool:
 
 
 def assert_safe_bind(host: str, allow_insecure: bool) -> None:
-    """非 loopback 绑定必须显式放行，否则拒绝启动。
+    """校验非回环地址绑定是否获得显式放行
 
     Args:
-        host: 绑定地址。
-        allow_insecure: 是否显式放行不安全部署。
+        host: 绑定地址
+        allow_insecure: 是否放行不安全网络绑定
 
     Raises:
-        RuntimeError: 非 loopback 绑定且未显式放行。
+        RuntimeError: 未放行非回环地址绑定
     """
     if is_loopback_host(host) or allow_insecure:
         return

@@ -1,4 +1,4 @@
-"""热门榜与官网书单的解析、同步、公开端点与工具。"""
+"""热门榜与官网书单的解析、同步、公开端点与工具"""
 
 from __future__ import annotations
 
@@ -71,11 +71,13 @@ NEW_BOOKS = """
 
 
 class TestHighlightParsers:
-    """OPAC 与官网各栏目的 HTML 解析。"""
+    """OPAC 与官网各栏目的 HTML 解析"""
 
     def test_parse_borrow_table(self):
-        """解析热门借阅表格的字段。"""
-        spec = HighlightGroupSpec("opac", "borrow", "热门借阅", "", "https://example.test", "")
+        """解析热门借阅表格的字段"""
+        spec = HighlightGroupSpec(
+            "opac", "borrow", "热门借阅", "", "https://example.test", ""
+        )
         items = _parse_opac_table(OPAC_BORROW_HTML, spec)
         assert len(items) == 1
         item = items[0]
@@ -88,23 +90,27 @@ class TestHighlightParsers:
         assert item["published_at"] == "2024"
 
     def test_parse_score_table_reads_star_image(self):
-        """从评分表格读出星级与评价人次。"""
-        spec = HighlightGroupSpec("opac", "score", "热门评分", "", "https://example.test", "")
+        """从评分表格读出星级与评价人次"""
+        spec = HighlightGroupSpec(
+            "opac", "score", "热门评分", "", "https://example.test", ""
+        )
         items = _parse_opac_table(OPAC_SCORE_HTML, spec)
         assert items[0]["metric_name"] == "总体评价"
         assert items[0]["metric_value"] == "5 星"
         assert items[0]["extra"]["rating_count"] == "88"
 
     def test_parse_hot_searches(self):
-        """解析热门检索词与次数。"""
-        spec = HighlightGroupSpec("opac", "search", "热门检索词", "", "https://example.test", "")
+        """解析热门检索词与次数"""
+        spec = HighlightGroupSpec(
+            "opac", "search", "热门检索词", "", "https://example.test", ""
+        )
         items = _parse_hot_searches(SEARCH_HTML, spec)
         assert [item["title"] for item in items] == ["人工智能", "机器学习"]
         assert items[0]["metric_value"] == "10"
         assert items[0]["item_type"] == "search"
 
     def test_parse_library_home_book_card(self):
-        """解析官网首页的图书卡片。"""
+        """解析官网首页的图书卡片"""
         parsed = _parse_library_home(LIBRARY_HOME)
         item = parsed["borrow_ranking"][0]
         assert item["title"] == "《夜晚的潜水艇》"
@@ -114,7 +120,7 @@ class TestHighlightParsers:
         assert item["cover_url"] == "https://library.xujc.com/cover/first.png"
 
     def test_parse_library_article_is_not_a_book(self):
-        """官网文章标为 article，不伪造书目字段。"""
+        """官网文章标为 article，不伪造书目字段"""
         parsed = _parse_library_home(LIBRARY_ARTICLE)
         item = parsed["award"][0]
         assert item["item_type"] == "article"
@@ -122,7 +128,7 @@ class TestHighlightParsers:
         assert item["title"].startswith("遇见Book")
 
     def test_parse_new_books_article(self):
-        """新书快报解析为带日期的文章。"""
+        """新书快报解析为带日期的文章"""
         spec = HighlightGroupSpec(
             "library",
             "new_books",
@@ -138,10 +144,10 @@ class TestHighlightParsers:
 
 
 class TestHighlightSyncAndAPI:
-    """后台同步任务与公开端点读取。"""
+    """后台同步任务与公开端点读取"""
 
     def test_sync_and_public_api(self, client, monkeypatch, wait_for_task):
-        """同步成功后公开端点可读，失败时保留旧快照。"""
+        """同步成功后公开端点可读，失败时保留旧快照"""
         import app.services.catalog_highlight_service as service
         from app.routers import admin as admin_router
 
@@ -149,7 +155,7 @@ class TestHighlightSyncAndAPI:
         monkeypatch.setattr(admin_router, "ONLINE_DATA_ENABLED", True)
 
         async def fake_fetch(url: str) -> str:
-            """按 URL 返回样例 HTML 的抓取桩。"""
+            """按 URL 返回样例 HTML 的抓取桩"""
             if url.endswith("/wjwyxs/list.htm"):
                 return NEW_BOOKS
             if "top_lend.php" in url:
@@ -166,15 +172,21 @@ class TestHighlightSyncAndAPI:
             raise service.CatalogHighlightError("unexpected URL")
 
         monkeypatch.setattr(service, "_fetch", fake_fetch)
-        login = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
+        login = client.post(
+            "/api/v1/auth/login", data={"username": "admin", "password": "123456"}
+        )
         admin = {"Authorization": f"Bearer {login.json()['access_token']}"}
         # 刷新改为后台任务：202 只表示已受理，结果要按 task_id 取
-        refreshed = client.post("/api/v1/admin/catalog/highlights/refresh", headers=admin)
+        refreshed = client.post(
+            "/api/v1/admin/catalog/highlights/refresh", headers=admin
+        )
         assert refreshed.status_code == 202, refreshed.text
         task = wait_for_task(client, admin, refreshed.json()["task_id"])
         assert task["status"] == "done", task
         results = task["result"]
-        assert any(row["kind"] == "borrow" and row["status"] == "success" for row in results)
+        assert any(
+            row["kind"] == "borrow" and row["status"] == "success" for row in results
+        )
 
         response = client.get("/api/v1/catalog/highlights", params={"limit": 2})
         assert response.status_code == 200, response.text
@@ -186,7 +198,7 @@ class TestHighlightSyncAndAPI:
         assert body["latest_synced_at"].endswith("+08:00")
 
         async def failing_fetch(url: str) -> str:
-            """必然失败的抓取桩。"""
+            """必然失败的抓取桩"""
             raise service.CatalogHighlightError("upstream unavailable")
 
         monkeypatch.setattr(service, "_fetch", failing_fetch)
@@ -198,35 +210,47 @@ class TestHighlightSyncAndAPI:
 
         still_there = client.get("/api/v1/catalog/highlights", params={"limit": 2})
         assert still_there.status_code == 200
-        borrow_after = next(group for group in still_there.json()["groups"] if group["kind"] == "borrow")
+        borrow_after = next(
+            group for group in still_there.json()["groups"] if group["kind"] == "borrow"
+        )
         assert borrow_after["items"][0]["marc_no"] == "0000000001"
 
     def test_refresh_requires_admin(self, client):
-        """未登录刷新返回 401 或 403。"""
+        """未登录刷新返回 401 或 403"""
         response = client.post("/api/v1/admin/catalog/highlights/refresh")
         assert response.status_code in {401, 403}
 
     def test_refresh_off_mode_returns_503_with_fixed_copy(self, client, admin):
-        """off 模式手动刷新返回 503 且不受理后台任务。"""
+        """off 模式手动刷新返回 503 且不受理后台任务"""
         # 任务注册表是进程级的，断言只针对本次请求新增的任务
-        before = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
-        response = client.post("/api/v1/admin/catalog/highlights/refresh", headers=admin)
+        before = {
+            task["id"]
+            for task in client.get("/api/v1/admin/tasks", headers=admin).json()
+        }
+        response = client.post(
+            "/api/v1/admin/catalog/highlights/refresh", headers=admin
+        )
         assert response.status_code == 503, response.text
         assert response.json()["detail"] == (
             "在线数据模式已关闭，无法刷新热门榜与书单；可在配置中将 ONLINE_DATA_MODE 设为 on 后重试"
         )
-        after = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
+        after = {
+            task["id"]
+            for task in client.get("/api/v1/admin/tasks", headers=admin).json()
+        }
         assert not (after - before), "off 模式的手动刷新不应受理任何后台任务"
 
 
 class TestPopularBooksTool:
-    """热门榜工具的输出格式。"""
+    """热门榜工具的输出格式"""
 
     async def test_formats_group_items(self, monkeypatch):
-        """工具输出携带栏目名、书目与指标。"""
+        """工具输出携带栏目名、书目与指标"""
         from app.tools import book_highlights
 
-        spec = HighlightGroupSpec("opac", "borrow", "热门借阅", "近 3 个月借阅次数", "", "")
+        spec = HighlightGroupSpec(
+            "opac", "borrow", "热门借阅", "近 3 个月借阅次数", "", ""
+        )
         item = CatalogHighlightItem(
             source="opac",
             kind="borrow",
@@ -240,11 +264,13 @@ class TestPopularBooksTool:
         )
 
         async def fake_load_group_items(session, *, kind, limit):
-            """返回固定分组快照的加载桩。"""
+            """返回固定分组快照的加载桩"""
             return spec, [item], "2026-01-01T00:00:00"
 
         monkeypatch.setattr(book_highlights, "load_group_items", fake_load_group_items)
-        result = await book_highlights.get_book_highlights.ainvoke({"kind": "borrow", "limit": 5})
+        result = await book_highlights.get_book_highlights.ainvoke(
+            {"kind": "borrow", "limit": 5}
+        )
         assert "热门借阅" in result
         assert "测试热门书" in result
         assert "借阅册次 9" in result

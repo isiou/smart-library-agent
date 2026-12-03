@@ -1,4 +1,5 @@
 """RAG 参考来源收集的守卫"""
+
 # 回归绊线：agent 任务内部对收集器的修改必须能让创建它的 HTTP 处理器看到，否则不会报错，只是引用列表静默变空
 
 import asyncio
@@ -14,17 +15,13 @@ from app.utils.context import (
 
 class TestSourcesCollector:
     def test_renumbers_sequentially(self):
-        """
-        引用编号由收集器统一重排，不沿用检索结果自带的下标
-        """
+        """引用编号由收集器统一重排，不沿用检索结果自带的下标"""
         collector = SourcesCollector()
         collector.add([{"index": 5, "title": "a"}, {"index": 9, "title": "b"}])
         assert [item["index"] for item in collector.items] == [1, 2]
 
     def test_deduplicates_across_calls(self):
-        """
-        同一条目跨多次调用只出现一次，否则用户看到重复来源
-        """
+        """同一条目跨多次调用只出现一次，否则用户看到重复来源"""
         collector = SourcesCollector()
         source = {"entry_id": 1, "title": "t", "source": "pdf", "category": "c"}
         collector.add([source])
@@ -32,42 +29,32 @@ class TestSourcesCollector:
         assert len(collector) == 1
 
     def test_accepts_same_entry_from_different_collections(self):
-        """
-        去重键包含 collection，同名条目来自不同库时各算一条
-        """
+        """去重键包含 collection，同名条目来自不同库时各算一条"""
         collector = SourcesCollector()
         collector.add([{"entry_id": 1, "title": "t", "source": "pdf", "category": "a"}])
         collector.add([{"entry_id": 1, "title": "t", "source": "pdf", "category": "b"}])
         assert len(collector) == 2
 
     def test_items_returns_a_copy(self):
-        """
-        `items` 返回副本：调用方改它不能污染收集器内部状态
-        """
+        """`items` 返回副本：调用方改它不能污染收集器内部状态"""
         collector = SourcesCollector()
         collector.add([{"entry_id": 1, "title": "t"}])
         collector.items[0]["title"] = "mutated"
         assert collector.items[0]["title"] == "t"
 
     def test_empty_collector(self):
-        """
-        没有检索时为空列表，而不是 None
-        """
+        """没有检索时为空列表，而不是 None"""
         assert SourcesCollector().items == []
 
     def test_carries_title_through(self):
-        """
-        题名必须原样带到引用项里，前端来源列表显示的就是它
-        """
+        """题名必须原样带到引用项里，前端来源列表显示的就是它"""
         collector = SourcesCollector()
         collector.add([{"entry_id": 1, "title": "借阅规则", "score": 0.9}])
         assert collector.items[0]["title"] == "借阅规则"
 
 
 class TestPropagation:
-    """
-    收集器既要被子任务读到，也要能被它改
-    """
+    """收集器既要被子任务读到，也要能被它改"""
 
     @pytest.mark.asyncio
     async def test_child_task_can_append_and_parent_sees_it(self):
@@ -90,16 +77,12 @@ class TestPropagation:
 
     @pytest.mark.asyncio
     async def test_no_collector_outside_a_request(self):
-        """
-        请求之外取不到收集器，工具走的是“没有收集器”那条分支
-        """
+        """请求之外取不到收集器，工具走的是“没有收集器”那条分支"""
         assert get_sources_collector() is None
 
     @pytest.mark.asyncio
     async def test_thread_worker_can_see_the_collector(self):
-        """
-        在 worker 线程里执行的 ChromaDB 调用能继承这个 contextvar，但工具的 `add()` 仍要回到事件循环上执行
-        """
+        """在 worker 线程里执行的 ChromaDB 调用能继承这个 contextvar，但工具的 `add()` 仍要回到事件循环上执行"""
         import threading
 
         collector = SourcesCollector()
@@ -109,7 +92,9 @@ class TestPropagation:
 
             def probe():
                 observed["collector"] = get_sources_collector()
-                observed["is_worker"] = threading.current_thread() is not threading.main_thread()
+                observed["is_worker"] = (
+                    threading.current_thread() is not threading.main_thread()
+                )
 
             await asyncio.to_thread(probe)
 
@@ -126,9 +111,7 @@ class TestPropagation:
 class TestToolPublishesSources:
     @pytest.mark.asyncio
     async def test_tool_adds_sources_to_active_collector(self, monkeypatch):
-        """
-        工具返回给模型的仍是纯文本，引用元数据同时进收集器
-        """
+        """工具返回给模型的仍是纯文本，引用元数据同时进收集器"""
         from app.services import rag_service
         from app.tools import knowledge_search
 
@@ -169,9 +152,7 @@ class TestToolPublishesSources:
 
     @pytest.mark.asyncio
     async def test_tool_works_without_a_collector(self, monkeypatch):
-        """
-        没有收集器时（测试内直接调用工具，或其它调用方）不得崩
-        """
+        """没有收集器时（测试内直接调用工具，或其它调用方）不得崩"""
         from app.services import rag_service
         from app.tools import knowledge_search
 
@@ -189,19 +170,17 @@ class TestToolPublishesSources:
 
     @pytest.mark.asyncio
     async def test_invalid_scope_reports_error(self):
-        """
-        `scope` 取值非法时明确报错，而不是静默返回空结果
-        """
+        """`scope` 取值非法时明确报错，而不是静默返回空结果"""
         from app.tools import knowledge_search
 
-        output = await knowledge_search.search_knowledge_base.ainvoke({"query": "q", "scope": "bogus"})
+        output = await knowledge_search.search_knowledge_base.ainvoke(
+            {"query": "q", "scope": "bogus"}
+        )
         assert "参数错误" in output and "`scope` 可取" in output
 
     @pytest.mark.asyncio
     async def test_empty_result_does_not_add_sources(self, monkeypatch):
-        """
-        检索为空时不能往收集器里塞东西，否则引用列表与回答不符
-        """
+        """检索为空时不能往收集器里塞东西，否则引用列表与回答不符"""
         from app.services import rag_service
         from app.tools import knowledge_search
 
@@ -216,7 +195,9 @@ class TestToolPublishesSources:
         collector = SourcesCollector()
         token = current_sources.set(collector)
         try:
-            output = await knowledge_search.search_knowledge_base.ainvoke({"query": "q"})
+            output = await knowledge_search.search_knowledge_base.ainvoke(
+                {"query": "q"}
+            )
         finally:
             current_sources.reset(token)
 
@@ -225,9 +206,7 @@ class TestToolPublishesSources:
 
 
 class TestSpecialCollectionCitationNumbering:
-    """
-    特藏工具也要把全局编号写回给模型的文本
-    """
+    """特藏工具也要把全局编号写回给模型的文本"""
 
     @pytest.mark.asyncio
     async def test_tool_output_carries_global_index(self, monkeypatch, graph_corpus):
@@ -250,10 +229,14 @@ class TestSpecialCollectionCitationNumbering:
         )
 
         collector = SourcesCollector()
-        collector.add([{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}])
+        collector.add(
+            [{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}]
+        )
         token = current_sources.set(collector)
         try:
-            output = await special_collection.search_special_collections.ainvoke({"query": "闽南"})
+            output = await special_collection.search_special_collections.ainvoke(
+                {"query": "闽南"}
+            )
         finally:
             current_sources.reset(token)
 
@@ -262,15 +245,11 @@ class TestSpecialCollectionCitationNumbering:
 
 
 class TestRagServiceSourceMapping:
-    """
-    ChromaDB 的 metadata 到引用载荷的映射
-    """
+    """ChromaDB 的 metadata 到引用载荷的映射"""
 
     @staticmethod
     def _patch(monkeypatch, per_collection, *, rerank=True):
-        """
-        用假 ChromaDB 按 collection 返回预定结果，重排桩保持收到的顺序
-        """
+        """用假 ChromaDB 按 collection 返回预定结果，重排桩保持收到的顺序"""
         from app.database import chroma
         from app.services import rag_service
         from app.services.embedding_service import EmbeddingService
@@ -295,21 +274,23 @@ class TestRagServiceSourceMapping:
             def embed(self, _):
                 return [0.0] * 4
 
-        monkeypatch.setattr(EmbeddingService, "get_instance", staticmethod(FakeEmbedder))
+        monkeypatch.setattr(
+            EmbeddingService, "get_instance", staticmethod(FakeEmbedder)
+        )
         monkeypatch.setattr(rag_service, "RAG_RERANK_ENABLED", rerank)
         monkeypatch.setattr(
             rag_service.RerankerService,
             "rerank_with_indices",
             staticmethod(
-                lambda query, docs, top_k: [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)][:top_k]
+                lambda query, docs, top_k: [
+                    (doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)
+                ][:top_k]
             ),
         )
 
     @pytest.mark.asyncio
     async def test_title_is_surfaced_from_metadata(self, monkeypatch):
-        """
-        向量 metadata 里的题名要出现在引用项上
-        """
+        """向量 metadata 里的题名要出现在引用项上"""
         from app.services.rag_service import RAGService
 
         self._patch(
@@ -342,9 +323,7 @@ class TestRagServiceSourceMapping:
 
     @pytest.mark.asyncio
     async def test_missing_title_falls_back_to_empty(self, monkeypatch):
-        """
-        早于题名入库的旧分块不能让前端崩
-        """
+        """早于题名入库的旧分块不能让前端崩"""
         from app.services.rag_service import RAGService
 
         self._patch(
@@ -364,9 +343,7 @@ class TestRagServiceSourceMapping:
 
     @pytest.mark.asyncio
     async def test_collections_are_interleaved(self, monkeypatch):
-        """
-        候选按 collection 轮流取，上限才不会饿死第二个库
-        """
+        """候选按 collection 轮流取，上限才不会饿死第二个库"""
         from app.services.rag_service import RAGService
 
         self._patch(
@@ -385,7 +362,9 @@ class TestRagServiceSourceMapping:
 
         # 抬高上限，让完整的交错顺序可见
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_MAX_CANDIDATES", 99)
-        result = await RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
+        result = await RAGService.retrieve_multi(
+            "q", ["regulations", "knowledge_entries"]
+        )
         titles = [s["title"] for s in result["sources"]]
 
         assert titles[:4] == ["R1", "K1", "R2", "K2"], titles
@@ -410,7 +389,9 @@ class TestRagServiceSourceMapping:
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_MAX_CANDIDATES", 4)
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_TOP_K", 4)
 
-        result = await RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
+        result = await RAGService.retrieve_multi(
+            "q", ["regulations", "knowledge_entries"]
+        )
         titles = [s["title"] for s in result["sources"]]
 
         # 只有 4 个候选进入重排，且两个 collection 都还在
@@ -418,9 +399,7 @@ class TestRagServiceSourceMapping:
 
     @pytest.mark.asyncio
     async def test_rerank_can_be_disabled(self, monkeypatch):
-        """
-        关掉重排时保持向量检索顺序，并且完全不碰模型
-        """
+        """关掉重排时保持向量检索顺序，并且完全不碰模型"""
         from app.services.rag_service import RAGService
 
         self._patch(
@@ -444,9 +423,7 @@ class TestRagServiceSourceMapping:
 
     @pytest.mark.asyncio
     async def test_empty_collection_returns_no_sources(self, monkeypatch):
-        """
-        向量库为空时返回空 context 与空引用，而不是报错
-        """
+        """向量库为空时返回空 context 与空引用，而不是报错"""
         from app.services.rag_service import RAGService
 
         self._patch(monkeypatch, {})
@@ -455,9 +432,7 @@ class TestRagServiceSourceMapping:
 
     @pytest.mark.asyncio
     async def test_failing_collection_is_skipped(self, monkeypatch):
-        """
-        一个坏掉的 collection 不能把整次检索带崩
-        """
+        """一个坏掉的 collection 不能把整次检索带崩"""
         from app.database import chroma
         from app.services import rag_service
         from app.services.embedding_service import EmbeddingService
@@ -483,11 +458,15 @@ class TestRagServiceSourceMapping:
             def embed(self, _):
                 return [0.0] * 4
 
-        monkeypatch.setattr(EmbeddingService, "get_instance", staticmethod(FakeEmbedder))
+        monkeypatch.setattr(
+            EmbeddingService, "get_instance", staticmethod(FakeEmbedder)
+        )
         monkeypatch.setattr(
             rag_service.RerankerService,
             "rerank_with_indices",
-            staticmethod(lambda q, docs, top_k: [(d, 1.0, i) for i, d in enumerate(docs)]),
+            staticmethod(
+                lambda q, docs, top_k: [(d, 1.0, i) for i, d in enumerate(docs)]
+            ),
         )
 
         result = await RAGService.retrieve_multi("q", ["broken", "knowledge_entries"])
@@ -496,9 +475,7 @@ class TestRagServiceSourceMapping:
 
 class TestSseContract:
     def test_sources_event_payload_shape(self):
-        """
-        前端读的是 `data.items`，这个形状要稳住
-        """
+        """前端读的是 `data.items`，这个形状要稳住"""
         from app.utils.sse import sse_event
 
         collector = SourcesCollector()
@@ -510,13 +487,11 @@ class TestSseContract:
 
 
 class TestRouterIntegration:
-    """
-    打真实的 `POST /chat/messages` SSE 端点，只有 agent 是桩
-    """
+    """打真实的 `POST /chat/messages` SSE 端点，只有 agent 是桩"""
 
     @staticmethod
     def _stub_agent(monkeypatch, published_sources):
-        # 桩签名必须是 `**kwargs`，路由新增参数时才不会失效。
+        # 桩签名必须是 `**kwargs`，路由新增参数时才不会失效
         async def fake_run_stream(messages, **kwargs):
             # 与 `search_knowledge_base` 的做法一致：在 agent 执行期间取到收集器，把引用发布进去
             collector = get_sources_collector()
@@ -534,7 +509,9 @@ class TestRouterIntegration:
 
         from app.routers import chat as chat_router
 
-        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(
+            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
+        )
 
     @staticmethod
     def _frames(body: str) -> list[tuple[str, dict]]:
@@ -608,15 +585,19 @@ class TestRouterIntegration:
         assert "done" in events
 
     def test_collector_does_not_leak_between_requests(self, client, monkeypatch):
-        """
-        收集器不能跨请求存活，否则上一个用户的引用会挂到下一个人的回答上
-        """
+        """收集器不能跨请求存活，否则上一个用户的引用会挂到下一个人的回答上"""
         sid = "guest-leak-check-0001"
-        self._stub_agent(monkeypatch, [{"index": 1, "entry_id": 1, "title": "A", "score": 0.5}])
+        self._stub_agent(
+            monkeypatch, [{"index": 1, "entry_id": 1, "title": "A", "score": 0.5}]
+        )
         client.post("/api/v1/chat/messages", json={"session_id": sid, "content": "q1"})
 
-        self._stub_agent(monkeypatch, [{"index": 1, "entry_id": 2, "title": "B", "score": 0.6}])
-        response = client.post("/api/v1/chat/messages", json={"session_id": sid, "content": "q2"})
+        self._stub_agent(
+            monkeypatch, [{"index": 1, "entry_id": 2, "title": "B", "score": 0.6}]
+        )
+        response = client.post(
+            "/api/v1/chat/messages", json={"session_id": sid, "content": "q2"}
+        )
         payload = dict(self._frames(response.text))["sources"]
 
         assert [item["title"] for item in payload["items"]] == ["B"]
@@ -628,9 +609,7 @@ class TestRouterIntegration:
 
 
 class TestSessionIdHardening:
-    """
-    游客不能自己指定任意会话线程
-    """
+    """游客不能自己指定任意会话线程"""
 
     @pytest.mark.parametrize(
         "sid",
@@ -644,13 +623,13 @@ class TestSessionIdHardening:
         ],
     )
     def test_malformed_session_id_rejected(self, client, sid):
-        response = client.post("/api/v1/chat/messages", json={"session_id": sid, "content": "hi"})
+        response = client.post(
+            "/api/v1/chat/messages", json={"session_id": sid, "content": "hi"}
+        )
         assert response.status_code in (400, 422), f"{sid!r} -> {response.status_code}"
 
     def test_guest_cannot_use_a_non_guest_session_id(self, client):
-        """
-        形状像真 UUID 的 id（也就是别人的会话）必须被拒
-        """
+        """形状像真 UUID 的 id（也就是别人的会话）必须被拒"""
         response = client.post(
             "/api/v1/chat/messages",
             json={
@@ -668,15 +647,17 @@ class TestSessionIdHardening:
             id = 7
 
         assert _checkpoint_thread_id("guest-abc12345", None) == "guest:guest-abc12345"
-        assert _checkpoint_thread_id("abc12345-xyz", FakeUser()) == "user:7:abc12345-xyz"
+        assert (
+            _checkpoint_thread_id("abc12345-xyz", FakeUser()) == "user:7:abc12345-xyz"
+        )
         # 两个命名空间在同一个裸 id 上也不可能相撞
-        assert _checkpoint_thread_id("x", None) != _checkpoint_thread_id("x", FakeUser())
+        assert _checkpoint_thread_id("x", None) != _checkpoint_thread_id(
+            "x", FakeUser()
+        )
 
 
 class TestGlobalCitationNumbering:
-    """
-    一轮里多次检索的编号必须连续，工具要把局部编号改写成全局编号
-    """
+    """一轮里多次检索的编号必须连续，工具要把局部编号改写成全局编号"""
 
     def test_collector_returns_global_indices_and_reuses_deduped_entries(self):
         from app.utils.context import SourcesCollector
@@ -709,7 +690,9 @@ class TestGlobalCitationNumbering:
 
         calls = {"n": 0}
 
-        async def fake_retrieve_multi(query, collections, top_k=None, rerank_top_k=None):
+        async def fake_retrieve_multi(
+            query, collections, top_k=None, rerank_top_k=None
+        ):
             calls["n"] += 1
             return {
                 "context": f"[参考 1] (相关度: 0.90)\n第 {calls['n']} 次检索的内容",
@@ -726,7 +709,9 @@ class TestGlobalCitationNumbering:
                 ],
             }
 
-        monkeypatch.setattr(RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi))
+        monkeypatch.setattr(
+            RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi)
+        )
 
         collector = ctx.SourcesCollector()
         token = ctx.current_sources.set(collector)
@@ -743,9 +728,7 @@ class TestGlobalCitationNumbering:
         assert [item["index"] for item in collector.items] == [1, 2]
 
     def test_tool_renumbers_overlapping_local_indices_in_one_pass(self, monkeypatch):
-        """
-        局部编号撞上已有全局编号时，不能发生级联改写
-        """
+        """局部编号撞上已有全局编号时，不能发生级联改写"""
         from app.services.rag_service import RAGService
         from app.tools.knowledge_search import search_knowledge_base
         from app.utils import context as ctx
@@ -770,7 +753,9 @@ class TestGlobalCitationNumbering:
             ]
         )
 
-        async def fake_retrieve_multi(query, collections, top_k=None, rerank_top_k=None):
+        async def fake_retrieve_multi(
+            query, collections, top_k=None, rerank_top_k=None
+        ):
             return {
                 "context": "[参考 1] A\n[参考 2] B\n[参考 3] C",
                 "sources": [
@@ -787,7 +772,9 @@ class TestGlobalCitationNumbering:
                 ],
             }
 
-        monkeypatch.setattr(RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi))
+        monkeypatch.setattr(
+            RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi)
+        )
         token = ctx.current_sources.set(collector)
         try:
             output = asyncio.run(search_knowledge_base.ainvoke({"query": "规则"}))
@@ -802,15 +789,13 @@ class TestGlobalCitationNumbering:
 
 
 class TestRerankRunsOnDedicatedPool:
-    """
-    DB-09：重排与 Chroma 查询分池 —— Chroma 查询留在 rag 池，重排独占 rerank 池
-    """
+    """DB-09：重排与 Chroma 查询分池 —— Chroma 查询留在 rag 池，重排独占 rerank 池"""
 
     @staticmethod
-    def _patch_with_recording(monkeypatch, *, record_rerank_thread=None, record_query_thread=None):
-        """
-        按集合返回固定结果，并按需记录 Chroma 查询与重排各自所在的工作线程
-        """
+    def _patch_with_recording(
+        monkeypatch, *, record_rerank_thread=None, record_query_thread=None
+    ):
+        """按集合返回固定结果，并按需记录 Chroma 查询与重排各自所在的工作线程"""
         import threading
 
         from app.database import chroma
@@ -827,14 +812,20 @@ class TestRerankRunsOnDedicatedPool:
                     "distances": [[0.0, 0.0]],
                 }
 
-        monkeypatch.setattr(chroma, "get_or_create_collection", lambda name: RecordingCollection())
-        monkeypatch.setattr(rag_service, "get_or_create_collection", lambda name: RecordingCollection())
+        monkeypatch.setattr(
+            chroma, "get_or_create_collection", lambda name: RecordingCollection()
+        )
+        monkeypatch.setattr(
+            rag_service, "get_or_create_collection", lambda name: RecordingCollection()
+        )
 
         class FakeEmbedder:
             def embed(self, _):
                 return [0.0] * 4
 
-        monkeypatch.setattr(EmbeddingService, "get_instance", staticmethod(FakeEmbedder))
+        monkeypatch.setattr(
+            EmbeddingService, "get_instance", staticmethod(FakeEmbedder)
+        )
         monkeypatch.setattr(rag_service, "RAG_RERANK_ENABLED", True)
 
         def fake_rerank(query, docs, top_k):
@@ -850,9 +841,7 @@ class TestRerankRunsOnDedicatedPool:
 
     @pytest.mark.asyncio
     async def test_chroma_query_stays_on_rag_pool(self, monkeypatch):
-        """
-        Chroma 查询仍必须经 run_rag 下放，不能因为拆池回到事件循环
-        """
+        """Chroma 查询仍必须经 run_rag 下放，不能因为拆池回到事件循环"""
         from app.services.rag_service import RAGService
 
         threads = []
@@ -865,9 +854,7 @@ class TestRerankRunsOnDedicatedPool:
 
     @pytest.mark.asyncio
     async def test_rerank_runs_on_rerank_pool(self, monkeypatch):
-        """
-        重排必须落在独立的 rerank 池上，不再占用 RAG 池线程做 CPU 计算
-        """
+        """重排必须落在独立的 rerank 池上，不再占用 RAG 池线程做 CPU 计算"""
         from app.services.rag_service import RAGService
 
         threads = []
@@ -879,9 +866,7 @@ class TestRerankRunsOnDedicatedPool:
         assert all(name.startswith("rerank") for name in threads), threads
 
     def test_rerank_pool_is_single_worker(self):
-        """
-        单线程即天然串行：并发多份重排只会互相抢核，不会更快
-        """
+        """单线程即天然串行：并发多份重排只会互相抢核，不会更快"""
         from app.utils.executors import _RERANK_EXECUTOR
 
         assert _RERANK_EXECUTOR._max_workers == 1

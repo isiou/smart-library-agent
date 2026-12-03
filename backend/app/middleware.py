@@ -1,4 +1,4 @@
-"""请求级中间件。"""
+"""请求级 ASGI 中间件"""
 
 from __future__ import annotations
 
@@ -12,14 +12,14 @@ from starlette.datastructures import MutableHeaders
 from app.utils.context import request_id
 
 
-# 单独一层，避免与应用业务日志混在一起按模块过滤。
+# 独立请求日志记录器
 logger = logging.getLogger("app.request")
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 class RequestIDMiddleware:
-    """透传或生成 X-Request-ID 并记录每请求一条耗时日志；用纯 ASGI 实现以免干扰流式响应的取消传播。"""
+    """透传或生成 X-Request-ID 并记录请求耗时日志"""
 
     def __init__(self, app) -> None:
         self.app = app
@@ -32,7 +32,9 @@ class RequestIDMiddleware:
         incoming = dict(scope.get("headers") or [])
         raw = incoming.get(b"x-request-id", b"")
         candidate = raw.decode("latin-1", "ignore").strip()
-        value = candidate if _REQUEST_ID_RE.fullmatch(candidate) else uuid.uuid4().hex[:12]
+        value = (
+            candidate if _REQUEST_ID_RE.fullmatch(candidate) else uuid.uuid4().hex[:12]
+        )
 
         token = request_id.set(value)
 
@@ -40,7 +42,7 @@ class RequestIDMiddleware:
         recorded = False
 
         def _record(status, exc: BaseException | None = None) -> None:
-            """同一次请求只记一条，避免正常路径与异常路径重复。"""
+            """确保单次请求只输出一条访问日志"""
             nonlocal recorded
             if recorded:
                 return
@@ -68,17 +70,17 @@ class RequestIDMiddleware:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["X-Request-ID"] = value
-                # 流式响应在这里记的是响应头就绪的耗时，后续分片由业务侧日志覆盖。
+                # 流式响应在发出响应头时记录初始耗时
                 _record(message.get("status", 500))
             await send(message)
 
         try:
             await self.app(scope, receive, send_with_header)
         except Exception as exc:
-            # 未被处理的异常：status 记 500，堆栈只在这里记一次。
+            # 记录未捕获异常对应的 500 状态与堆栈
             _record(500, exc)
             raise
         finally:
-            # 兜底：应用既没发响应也没抛异常（正常不会发生）。0 表示未发出响应头。
+            # 无响应头且无异常路径的兜底记录
             _record(0)
             request_id.reset(token)

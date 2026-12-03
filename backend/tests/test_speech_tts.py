@@ -1,4 +1,4 @@
-"""TTS 桥接：计费字符、鉴权、限界与上游转发。"""
+"""TTS 桥接：计费字符、鉴权、限界与上游转发"""
 
 import asyncio
 import json
@@ -22,7 +22,7 @@ class TestBillingChars:
 
 
 class _FakeUpstream:
-    """假上游 WS：记录发送，按脚本回传音频与 finish；脚本耗尽即视为关闭。"""
+    """假上游 WS：记录发送，按脚本回传音频与 finish；脚本耗尽即视为关闭"""
 
     def __init__(self, script):
         self.sent = []
@@ -33,7 +33,7 @@ class _FakeUpstream:
         self.sent.append(message)
 
     async def recv(self):
-        # 模型化任意上游异常；真实连接关闭抛 `ConnectionClosed`，不是 `ConnectionError`，故生产代码捕获 `Exception` 兜底。
+        # 模型化任意上游异常；真实连接关闭抛 `ConnectionClosed`，不是 `ConnectionError`，故生产代码捕获 `Exception` 兜底
         if not self._script:
             raise ConnectionError("upstream closed")
         item = self._script.pop(0)
@@ -46,7 +46,7 @@ class _FakeUpstream:
 
 
 class _SilentUpstream(_FakeUpstream):
-    """假上游：send 之后永不回帧，用于验证转发阶段逐帧空闲超时。"""
+    """假上游：send 之后永不回帧，用于验证转发阶段逐帧空闲超时"""
 
     async def recv(self):
         await asyncio.Event().wait()
@@ -77,7 +77,9 @@ class _FakeConnect:
 def fake_upstream(monkeypatch):
     import app.services.speech.tts as tts_mod
 
-    upstream = _FakeUpstream([b"\x00\x01", json.dumps({"event": "finish", "code": "success", "message": ""})])
+    upstream = _FakeUpstream(
+        [b"\x00\x01", json.dumps({"event": "finish", "code": "success", "message": ""})]
+    )
     connect = _FakeConnect(upstream)
     monkeypatch.setattr(tts_mod, "websockets_connect", connect)
     monkeypatch.setattr(tts_mod, "DEEPSEEK_API_KEY", "k")
@@ -99,7 +101,7 @@ class TestBridge:
             assert finish["code"] == "success"
         assert fake_upstream.sent[0] == json.dumps({"event": "text", "text": "你好"})
         assert fake_upstream.closed
-        # 回合结束后并发占位必须释放，否则该主体再也开不了朗读。
+        # 回合结束后并发占位必须释放，否则该主体再也开不了朗读
         assert tts_mod._active == set()
 
     def test_billing_limit_closes(self, client, fake_upstream):
@@ -110,7 +112,7 @@ class TestBridge:
             ws.send_json({"event": "text", "text": "你" * 5001})
             error = ws.receive_json()
             assert error["event"] == "error"
-        # 超限路径同样要释放占位并关掉上游，否则该主体一直被判为“已有朗读”。
+        # 超限路径同样要释放占位并关掉上游，否则该主体一直被判为“已有朗读”
         assert tts_mod._active == set()
         assert fake_upstream.closed
         assert fake_upstream.sent == []
@@ -128,20 +130,24 @@ class TestBridge:
         monkeypatch.setattr(tts_mod, "billing_chars", spy)
         with client.websocket_connect("/api/v1/speech/tts") as ws:
             ws.send_json({"type": "start"})
-            ws.send_json({"event": "text", "text": "a" * (tts_mod.MAX_TTS_BILLING_CHARS + 1)})
+            ws.send_json(
+                {"event": "text", "text": "a" * (tts_mod.MAX_TTS_BILLING_CHARS + 1)}
+            )
             assert ws.receive_json()["event"] == "error"
-            # 回归绊线：计费字符恒不少于字符数，超大帧必须在计费与编码之前就被拒。
+            # 回归绊线：计费字符恒不少于字符数，超大帧必须在计费与编码之前就被拒
             assert billed == []
         assert fake_upstream.sent == []
         assert fake_upstream.closed
 
-    def test_text_idle_timeout_closes_and_releases(self, client, fake_upstream, monkeypatch):
+    def test_text_idle_timeout_closes_and_releases(
+        self, client, fake_upstream, monkeypatch
+    ):
         import app.services.speech.tts as tts_mod
 
         monkeypatch.setattr(tts_mod, "_TEXT_IDLE_TIMEOUT_SECONDS", 0.2)
         with client.websocket_connect("/api/v1/speech/tts") as ws:
             ws.send_json({"type": "start"})
-            # 回归绊线：start 之后不发文本帧时，服务端不能无限挂起已建立的上游连接。
+            # 回归绊线：start 之后不发文本帧时，服务端不能无限挂起已建立的上游连接
             error = ws.receive_json()
             assert error["event"] == "error"
             assert "超时" in error["message"]
@@ -154,7 +160,7 @@ class TestBridge:
         with client.websocket_connect("/api/v1/speech/tts") as ws:
             ws.send_json({"type": "start"})
             ws.send_json({"event": "text", "text": "你好"})
-        # 不发 finish_text 直接断开：占位与上游都必须收尾。
+        # 不发 finish_text 直接断开：占位与上游都必须收尾
         assert tts_mod._active == set()
         assert fake_upstream.closed
 
@@ -170,12 +176,14 @@ class TestBridge:
         with client.websocket_connect("/api/v1/speech/tts") as ws:
             ws.send_json({"type": "start"})
             ws.send_json({"event": "finish_text"})
-            # 音频先于 finish 到达，必须先取二进制帧再取结束帧。
+            # 音频先于 finish 到达，必须先取二进制帧再取结束帧
             ws.receive_bytes()
             ws.receive_json()
-        assert tts_mod.websockets_connect.url.startswith("wss://api.deepseek.com/v1/tools/tts")
+        assert tts_mod.websockets_connect.url.startswith(
+            "wss://api.deepseek.com/v1/tools/tts"
+        )
         assert tts_mod.websockets_connect.headers["Authorization"] == "Bearer k"
-        # 带 Key 的出站连接不得跟随代理环境变量。
+        # 带 Key 的出站连接不得跟随代理环境变量
         assert "proxy" in tts_mod.websockets_connect.kwargs
         assert tts_mod.websockets_connect.kwargs["proxy"] is None
 
@@ -188,7 +196,7 @@ class TestBridge:
             error = ws.receive_json()
             assert error["event"] == "error"
             assert "未配置" in error["message"]
-        # 缺 Key 早退：没有占位、也不建立上游连接。
+        # 缺 Key 早退：没有占位、也不建立上游连接
         assert tts_mod._active == set()
         assert tts_mod.websockets_connect.url is None
         assert not fake_upstream.closed
@@ -218,12 +226,12 @@ class TestBridge:
                 error = second.receive_json()
                 assert error["event"] == "error"
                 assert "已有朗读" in error["message"]
-            # 第二路被拒不应占用第一路的占位。
+            # 第二路被拒不应占用第一路的占位
             assert len(tts_mod._active) == 1
         assert tts_mod._active == set()
 
     def test_upstream_idle_timeout_reports_error(self, client, monkeypatch):
-        """回归绊线：转发阶段没有截止时间时，沉默的上游会永久占住该主体的朗读名额。"""
+        """回归绊线：转发阶段没有截止时间时，沉默的上游会永久占住该主体的朗读名额"""
         import app.services.speech.tts as tts_mod
 
         upstream = _SilentUpstream([])
@@ -244,7 +252,9 @@ class TestBridge:
     def test_upstream_error_event_logged(self, client, monkeypatch, caplog):
         import app.services.speech.tts as tts_mod
 
-        upstream = _FakeUpstream([json.dumps({"event": "error", "message": "quota exceeded"})])
+        upstream = _FakeUpstream(
+            [json.dumps({"event": "error", "message": "quota exceeded"})]
+        )
         monkeypatch.setattr(tts_mod, "websockets_connect", _FakeConnect(upstream))
         monkeypatch.setattr(tts_mod, "DEEPSEEK_API_KEY", "k")
         monkeypatch.setattr(tts_mod, "DEEPSEEK_BASE_URL", "https://api.deepseek.com")
@@ -258,7 +268,7 @@ class TestBridge:
         assert any("quota exceeded" in record.getMessage() for record in caplog.records)
 
     def test_upstream_early_close_does_not_fail_turn(self, client, monkeypatch):
-        """上游在 finish 之前关闭时按正常收尾：已转发的音频保留，不补发错误帧。"""
+        """上游在 finish 之前关闭时按正常收尾：已转发的音频保留，不补发错误帧"""
         import app.services.speech.tts as tts_mod
 
         upstream = _FakeUpstream([b"\x01\x02"])
@@ -274,7 +284,7 @@ class TestBridge:
         assert upstream.closed
 
     def test_rejections_are_logged(self, client, fake_upstream, caplog):
-        """并发拒绝属于异常路径，必须留痕，否则线上只剩前端一句提示。"""
+        """并发拒绝属于异常路径，必须留痕，否则线上只剩前端一句提示"""
         import app.services.speech.tts as tts_mod
 
         with (
@@ -286,23 +296,25 @@ class TestBridge:
             first.send_json({"event": "text", "text": "你"})
             second.send_json({"type": "start"})
             assert second.receive_json()["event"] == "error"
-        assert any("concurrent" in record.getMessage() for record in caplog.records)
+        assert any("并发" in record.getMessage() for record in caplog.records)
         assert tts_mod._active == set()
 
     def test_bad_token_not_logged_as_exception(self, client, fake_upstream, caplog):
-        """坏 token 只关闭不回原因，也不留异常栈，避免成为凭据探测通道。"""
+        """坏 token 只关闭不回原因，也不留异常栈，避免成为凭据探测通道"""
         with (
             caplog.at_level(logging.WARNING, logger="app.services.speech.tts"),
             client.websocket_connect("/api/v1/speech/tts") as ws,
         ):
             ws.send_json({"type": "start", "token": "invalid-token"})
             assert ws.receive()["type"] == "websocket.close"
-        assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+        assert not [
+            record for record in caplog.records if record.levelno >= logging.ERROR
+        ]
 
 
 @pytest.fixture
 def local_upstream(monkeypatch):
-    """起一个 127.0.0.1 上的真实 websockets 上游，把真实连接的收发语义纳入测试。"""
+    """起一个 127.0.0.1 上的真实 websockets 上游，把真实连接的收发语义纳入测试"""
     from websockets.asyncio.client import connect as ws_connect
     from websockets.asyncio.server import serve
 
@@ -319,7 +331,7 @@ def local_upstream(monkeypatch):
             state["payloads"].append(message)
             event = message.get("event")
             if state["close_without_finish"]:
-                # 真实关闭语义：不回音频与 finish 事件，收到全部文本后直接断开。
+                # 真实关闭语义：不回音频与 finish 事件，收到全部文本后直接断开
                 if event == "finish_text":
                     await connection.close()
                     return
@@ -327,7 +339,9 @@ def local_upstream(monkeypatch):
             if event != "text":
                 continue
             await connection.send(b"\x01\x02")
-            await connection.send(json.dumps({"event": "finish", "code": "success", "message": ""}))
+            await connection.send(
+                json.dumps({"event": "finish", "code": "success", "message": ""})
+            )
 
     async def serve_forever():
         async with serve(handler, "127.0.0.1", 0) as server:
@@ -344,7 +358,7 @@ def local_upstream(monkeypatch):
     assert ready.wait(5.0), "本地上游未能启动"
 
     def connect_local(url, **kwargs):
-        # 忽略真实上游地址，只换成回环端口；其余参数（鉴权头、proxy）原样透传。
+        # 忽略真实上游地址，只换成回环端口；其余参数（鉴权头、proxy）原样透传
         return ws_connect(f"ws://127.0.0.1:{state['port']}", **kwargs)
 
     monkeypatch.setattr(tts_mod, "websockets_connect", connect_local)
@@ -359,8 +373,10 @@ def local_upstream(monkeypatch):
 
 
 class TestRealUpstream:
-    def test_forwards_audio_and_finish_over_real_connection(self, client, local_upstream):
-        """回归绊线：真实 ClientConnection 只能 recv，按异步迭代器取帧会让转发阶段直接失败。"""
+    def test_forwards_audio_and_finish_over_real_connection(
+        self, client, local_upstream
+    ):
+        """回归绊线：真实 ClientConnection 只能 recv，按异步迭代器取帧会让转发阶段直接失败"""
         import app.services.speech.tts as tts_mod
 
         with client.websocket_connect("/api/v1/speech/tts") as ws:
@@ -378,7 +394,7 @@ class TestRealUpstream:
         ]
 
     def test_real_upstream_close_is_not_reported_as_error(self, client, local_upstream):
-        """回归绊线：真实关闭抛 ConnectionClosed 而非 ConnectionError，收窄 except 会让桥接补发错误帧。"""
+        """回归绊线：真实关闭抛 ConnectionClosed 而非 ConnectionError，收窄 except 会让桥接补发错误帧"""
         import app.services.speech.tts as tts_mod
 
         local_upstream["close_without_finish"] = True
@@ -386,7 +402,7 @@ class TestRealUpstream:
             ws.send_json({"type": "start"})
             ws.send_json({"event": "text", "text": "你好"})
             ws.send_json({"event": "finish_text"})
-            # 没有音频也没有 error 帧：上游关闭按正常收尾，客户端直接看到关闭。
+            # 没有音频也没有 error 帧：上游关闭按正常收尾，客户端直接看到关闭
             assert ws.receive()["type"] == "websocket.close"
         assert tts_mod._active == set()
         assert local_upstream["payloads"] == [

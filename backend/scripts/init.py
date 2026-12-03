@@ -36,12 +36,14 @@ import sys
 import time
 from pathlib import Path
 
+
 BACKEND = Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 # 短别名，避免模块前缀淹没正文。
 from app.cli import support as L  # noqa: E402,N812
+
 
 # 元组字段：功能、表名、轻量档最少应有、完整档最少应有、说明、是否只属于完整档。
 FEATURES: list[tuple[str, str, int, int, str, bool]] = [

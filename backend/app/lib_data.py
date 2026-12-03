@@ -1,17 +1,17 @@
-"""图书馆开放数据（`LibData/`）的目录布局，`DATASETS` 是数据集路径的唯一来源。"""
+"""开放数据目录（LibData）路径映射定义"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-# `backend/` 目录：本文件在 `backend/app/` 下
+
+# 后端根目录与仓库根目录
 BACKEND = Path(__file__).resolve().parent.parent
-# 仓库根目录
 ROOT = BACKEND.parent
-# 开放数据默认根目录，可用 `import_lib_data.py --LibData` 覆盖
+# 开放数据默认根目录
 DEFAULT_LIB_DATA_DIR = ROOT / "LibData"
 
-# 逻辑名 -> 相对 `LibData/` 的路径。不要在别处重复这些字符串。
+# 数据集逻辑名到相对路径的映射
 DATASETS: dict[str, str] = {
     "scholars": "scholars/scholars.xlsx",
     "catalog": "catalog/books.csv",
@@ -25,7 +25,7 @@ DATASETS: dict[str, str] = {
     "spec": "docs/open-data-spec.docx",
 }
 
-# 空间类数据集。这五份统一按「整表替换」导入，见 `space_service._replace_dataset`。
+# 空间分析相关数据集名称元组
 SPACE_DATASET_NAMES: tuple[str, ...] = (
     "seat_reservations",
     "study_rooms",
@@ -34,7 +34,7 @@ SPACE_DATASET_NAMES: tuple[str, ...] = (
     "exam_prep",
 )
 
-# 迁移前的旧布局 -> 新布局。只被 `scripts/migrate_lib_data_layout.py` 使用。
+# 旧目录布局到标准布局的迁移映射
 LEGACY_DATASETS: dict[str, str] = {
     "学者库数据/学者库数据.xlsx": "scholars/scholars.xlsx",
     "借阅数据/图书数据.csv": "catalog/books.csv",
@@ -50,14 +50,14 @@ LEGACY_DATASETS: dict[str, str] = {
 
 
 def lib_data_path(name: str, base: Path | str | None = None) -> Path:
-    """取某个数据集在 `LibData/` 下的绝对路径。
+    """获取数据集绝对路径
 
     Args:
-        name: 数据集逻辑名，取自 `DATASETS`。
-        base: 根目录覆盖，None 时用 `DEFAULT_LIB_DATA_DIR`。
+        name: 数据集逻辑名
+        base: 根目录覆盖路径
 
     Raises:
-        KeyError: 名字不在 `DATASETS` 中。
+        KeyError: 数据集逻辑名未注册
     """
     try:
         relative = DATASETS[name]
@@ -72,11 +72,11 @@ def lib_data_path(name: str, base: Path | str | None = None) -> Path:
 def missing_datasets(
     base: Path | str | None = None, names: tuple[str, ...] | None = None
 ) -> list[Path]:
-    """返回缺失的数据集路径，供导入脚本在动手前一次性报全。
+    """检查并返回缺失的数据集文件路径列表
 
     Args:
-        base: 根目录覆盖，None 时用 `DEFAULT_LIB_DATA_DIR`。
-        names: 要检查的数据集逻辑名，None 表示全部。
+        base: 根目录覆盖路径
+        names: 待检查的数据集逻辑名集合
     """
     wanted = names if names is not None else tuple(DATASETS)
     return [
@@ -85,10 +85,10 @@ def missing_datasets(
 
 
 def legacy_leftovers(base: Path | str | None = None) -> list[Path]:
-    """返回旧布局里仍然存在的文件，用于在导入前提示先跑迁移脚本。
+    """扫描旧目录布局中尚未迁移的残留文件
 
     Args:
-        base: 根目录覆盖，None 时用 `DEFAULT_LIB_DATA_DIR`。
+        base: 根目录覆盖路径
     """
     root = Path(base) if base is not None else DEFAULT_LIB_DATA_DIR
     return [root / old for old in LEGACY_DATASETS if (root / old).exists()]

@@ -1,4 +1,4 @@
-"""图书端点：检索、分类统计、详情与架位。"""
+"""图书检索、分类统计、详情与架位端点"""
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/v1/books", tags=["books"])
 
 
 def _to_response(book: Book) -> BookResponse:
-    """序列化图书，架位缺失时回退为索书号。"""
+    """将图书记录序列化为响应模型，缺失架位时回退索书号"""
     location = None
     if book.location:
         location = LocationResponse(
@@ -53,6 +53,15 @@ def _to_response(book: Book) -> BookResponse:
     )
 
 
+def _with_book_filters(query, author: str, category: str):
+    """对图书查询套用责任者与分类过滤条件"""
+    if author:
+        query = query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
+    if category:
+        query = query.where(Book.category == category)
+    return query
+
+
 async def _search_books_response(
     *,
     request: Request,
@@ -64,8 +73,10 @@ async def _search_books_response(
     session: AsyncSession,
     current_user,
 ) -> BookSearchResult:
-    """馆藏检索与无关键词浏览的共用实现。"""
-    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="books_read")
+    """执行馆藏检索与无关键词浏览的共用查询"""
+    rate_limit.check(
+        request, current_user, limit=rate_limit.READ_LIMIT, scope="books_read"
+    )
     keyword = (q or "").strip()
     if keyword:
         offset, limit = page_window(page, size)
@@ -85,20 +96,16 @@ async def _search_books_response(
         )
 
     offset, limit = page_window(page, size)
-    count_query = select(func.count(Book.id))
-    if author:
-        count_query = count_query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
-    if category:
-        count_query = count_query.where(Book.category == category)
+    count_query = _with_book_filters(select(func.count(Book.id)), author, category)
     total = (await session.execute(count_query)).scalar() or 0
 
-    id_query = select(Book.id)
-    if author:
-        id_query = id_query.where(Book.author.like(f"%{escape_like(author)}%", escape="\\"))
-    if category:
-        id_query = id_query.where(Book.category == category)
+    id_query = _with_book_filters(select(Book.id), author, category)
     ids = (
-        (await session.execute(id_query.order_by(Book.title, Book.id).offset(offset).limit(limit)))
+        (
+            await session.execute(
+                id_query.order_by(Book.title, Book.id).offset(offset).limit(limit)
+            )
+        )
         .scalars()
         .all()
     )
@@ -127,7 +134,7 @@ async def browse_books(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """馆藏书目集合查询，过滤与分页走查询参数。
+    """分页查询馆藏书目并支持条件过滤
 
     Args:
         q: 检索词
@@ -163,7 +170,7 @@ async def search_books(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """馆藏检索的兼容别名；新调用方请使用 `GET /api/v1/books`。
+    """馆藏检索兼容别名，新调用方应使用 `GET /api/v1/books`
 
     Args:
         q: 检索词
@@ -190,7 +197,7 @@ async def list_categories(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """馆藏分类及其册数，按册数降序。"""
+    """列出馆藏分类及册数"""
     rows = (
         await session.execute(
             select(Book.category, func.count(Book.id))
@@ -200,7 +207,9 @@ async def list_categories(
             .limit(limit)
         )
     ).all()
-    return [BookCategoryStat(category=category, count=count) for category, count in rows]
+    return [
+        BookCategoryStat(category=category, count=count) for category, count in rows
+    ]
 
 
 @router.get("/stats", response_model=BookStats)
@@ -208,11 +217,13 @@ async def get_book_stats(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """全馆册数与已分类册数。"""
+    """统计全馆册数与已分类册数"""
     total = (await session.execute(select(func.count(Book.id)))).scalar() or 0
     categorized = (
         await session.execute(
-            select(func.count(Book.id)).where(Book.category.is_not(None), Book.category != "")
+            select(func.count(Book.id)).where(
+                Book.category.is_not(None), Book.category != ""
+            )
         )
     ).scalar() or 0
     return BookStats(total_books=total, categorized_books=categorized)
@@ -224,8 +235,10 @@ async def get_book(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """图书详情。"""
-    result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))
+    """获取图书详情"""
+    result = await session.execute(
+        select(Book).options(joinedload(Book.location)).where(Book.id == book_id)
+    )
     book = result.unique().scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="图书不存在")
@@ -239,8 +252,10 @@ async def get_book_location(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """图书的位置信息，无架位记录时回退为索书号。"""
-    result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id == book_id))
+    """获取图书位置信息，无架位记录时回退索书号"""
+    result = await session.execute(
+        select(Book).options(joinedload(Book.location)).where(Book.id == book_id)
+    )
     book = result.unique().scalar_one_or_none()
     if not book:
         raise HTTPException(status_code=404, detail="图书不存在")

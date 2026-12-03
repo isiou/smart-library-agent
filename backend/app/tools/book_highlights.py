@@ -1,4 +1,4 @@
-"""热门榜单与馆员推荐工具：读取已同步的 OPAC / 官网快照。"""
+"""热门榜单与馆员推荐工具"""
 
 from langchain_core.tools import tool
 
@@ -57,12 +57,12 @@ _VALID_KINDS = (
 
 
 def _normalize_kind(kind: str) -> str:
-    """把榜单别名归一为内部 kind，未知取值返回空串。"""
+    """将榜单别名归一为内部类别"""
     return _KIND_ALIASES.get((kind or "").strip().lower(), "")
 
 
 def _display_title(title: str) -> str:
-    """给书名补上《》，空题名给兜底文字。"""
+    """为书名添加书名号"""
     text = (title or "").strip()
     if not text:
         return "（无题名）"
@@ -70,14 +70,16 @@ def _display_title(title: str) -> str:
 
 
 def _format_time(value: str | None) -> str:
-    """把快照时间格式化为分钟精度的展示文本。"""
+    """将快照时间格式化为展示文本"""
     if not value:
         return "未知"
     return value.replace("T", " ")[:16]
 
 
-def _format_item(index: int, item, *, with_group: bool = False, group_label: str = "") -> str:
-    """按条目类型（图书/文章/检索词）格式化一行展示文本。"""
+def _format_item(
+    index: int, item, *, with_group: bool = False, group_label: str = ""
+) -> str:
+    """按条目类型格式化展示行"""
     prefix = f"{index}. "
     if with_group and group_label:
         prefix = f"{index}. [{group_label}] "
@@ -125,7 +127,11 @@ async def get_book_highlights(kind: str = "borrow", limit: int = 5) -> str:
                     if index >= limit:
                         break
                     index += 1
-                    lines.append(_format_item(index, item, with_group=True, group_label=spec.label))
+                    lines.append(
+                        _format_item(
+                            index, item, with_group=True, group_label=spec.label
+                        )
+                    )
                 if index >= limit:
                     break
             if index == 0:
@@ -133,7 +139,9 @@ async def get_book_highlights(kind: str = "borrow", limit: int = 5) -> str:
             lines.append(f"快照时间：{_format_time(latest)}")
             return "\n".join(lines)
 
-        spec, items, synced_at = await load_group_items(session, kind=normalized, limit=limit)
+        spec, items, synced_at = await load_group_items(
+            session, kind=normalized, limit=limit
+        )
 
     if not items:
         return f"{spec.label}数据尚未同步。可以稍后重试，或改用 `recommend_books`。"

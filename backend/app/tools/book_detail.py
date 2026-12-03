@@ -1,4 +1,4 @@
-"""图书详情工具：本地馆藏与在线 OPAC 共用一个工具入口。"""
+"""图书详情工具"""
 
 from langchain_core.tools import tool
 from sqlalchemy import func, select
@@ -16,12 +16,12 @@ from app.tools.common import (
 )
 
 
-# 附带「该作者的其他馆藏」与「同类图书」建议的条数。
+# 附带推荐线索的条数
 _MAX_SUGGESTIONS = 3
 
 
 def _format_local_detail(book: Book) -> str:
-    """把本地馆藏详情格式化为多行文本。"""
+    """将本地馆藏详情格式化为展示文本"""
     parts: list[str] = [
         f"《{book.title}》\n"
         f"  作者: {book.author or '未知'} | 出版社: {book.publisher or '未知'}\n"
@@ -36,7 +36,7 @@ def _format_local_detail(book: Book) -> str:
 
 
 def _format_online_holdings(book) -> list[str]:
-    """格式化在线目录的馆藏复本行，最多展示 5 条。"""
+    """将在线馆藏复本格式化为展示行"""
     if not book.holdings:
         return ["  馆藏: 在线目录暂未返回复本记录"]
     lines = [f"  馆藏: 共 {book.total_holdings} 本，可借 {book.available_holdings} 本"]
@@ -56,7 +56,7 @@ def _format_online_holdings(book) -> list[str]:
 
 
 def _format_online_detail(book) -> str:
-    """把在线 OPAC 详情格式化为多行文本。"""
+    """将在线书目详情格式化为展示文本"""
     parts = [
         f"《{book.title}》\n"
         f"  作者: {book.author or '未知'} | 出版社: {book.publisher or '未知'} "
@@ -80,7 +80,7 @@ def _format_online_detail(book) -> str:
 
 
 async def _online_suggestions(book) -> list[str]:
-    """取同作者与同类书目；线索失败不能影响主详情。"""
+    """查询同作者与同类书目线索"""
     from app.services.catalog_service import CatalogError, CatalogService
 
     suggestions: list[str] = []
@@ -91,10 +91,13 @@ async def _online_suggestions(book) -> list[str]:
                 field="author",
                 page_size=_MAX_SUGGESTIONS + 2,
             )
-            others = [item for item in result.items if item.marc_no != book.marc_no][:_MAX_SUGGESTIONS]
+            others = [item for item in result.items if item.marc_no != book.marc_no][
+                :_MAX_SUGGESTIONS
+            ]
             if others:
                 suggestions.append(
-                    "该作者的其他在线馆藏: " + ", ".join(f"《{item.title}》" for item in others)
+                    "该作者的其他在线馆藏: "
+                    + ", ".join(f"《{item.title}》" for item in others)
                 )
         except CatalogError:
             pass
@@ -106,10 +109,13 @@ async def _online_suggestions(book) -> list[str]:
                 field="classification",
                 page_size=_MAX_SUGGESTIONS + 2,
             )
-            others = [item for item in result.items if item.marc_no != book.marc_no][:_MAX_SUGGESTIONS]
+            others = [item for item in result.items if item.marc_no != book.marc_no][
+                :_MAX_SUGGESTIONS
+            ]
             if others:
                 suggestions.append(
-                    f"同类图书推荐 ({book.category}): " + ", ".join(f"《{item.title}》" for item in others)
+                    f"同类图书推荐 ({book.category}): "
+                    + ", ".join(f"《{item.title}》" for item in others)
                 )
         except CatalogError:
             pass
@@ -155,7 +161,9 @@ async def get_book_detail(marc_no: str = "", title: str = "") -> str:
         book = None
         if marc_no:
             result = await session.execute(
-                select(Book).options(joinedload(Book.location)).where(*identifier_conditions(marc_no=marc_no))
+                select(Book)
+                .options(joinedload(Book.location))
+                .where(*identifier_conditions(marc_no=marc_no))
             )
             book = result.unique().scalars().first()
         if book is None and title:
@@ -163,7 +171,10 @@ async def get_book_detail(marc_no: str = "", title: str = "") -> str:
             if not conditions:
                 return "参数错误：请提供书名或书目记录号。"
             result = await session.execute(
-                select(Book).options(joinedload(Book.location)).where(*conditions).limit(1)
+                select(Book)
+                .options(joinedload(Book.location))
+                .where(*conditions)
+                .limit(1)
             )
             book = result.unique().scalars().first()
         if not book:
@@ -172,7 +183,7 @@ async def get_book_detail(marc_no: str = "", title: str = "") -> str:
 
         parts = [_format_local_detail(book)]
 
-        # 同一作者的其他馆藏
+        # 同作者的其他馆藏
         if book.author:
             others = (
                 await session.execute(
@@ -182,7 +193,9 @@ async def get_book_detail(marc_no: str = "", title: str = "") -> str:
                 )
             ).all()
             if others:
-                parts.append("\n该作者的其他馆藏: " + ", ".join(f"《{b.title}》" for b in others))
+                parts.append(
+                    "\n该作者的其他馆藏: " + ", ".join(f"《{b.title}》" for b in others)
+                )
 
         # 同类图书建议
         if book.category:

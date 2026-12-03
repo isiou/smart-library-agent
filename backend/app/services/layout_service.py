@@ -1,4 +1,4 @@
-"""馆藏空间布局服务（v5.1 直角化手动描点 + 目录优先定位）。"""
+"""馆藏空间布局加载与架位解析服务"""
 
 from __future__ import annotations
 
@@ -21,7 +21,9 @@ _FLOOR_RE = re.compile(r"([一二三四五1-5])\s*(?:楼|层)")
 _FLOOR_ID_RE = re.compile(r"(?:^|\b)F\s*([1-5])(?:\b|$)", re.IGNORECASE)
 _FLOOR_ID_SUFFIX_RE = re.compile(r"(?:^|\b)([1-5])\s*F(?:\b|$)", re.IGNORECASE)
 _RACK_PURE_RE = re.compile(r"^0*\d{1,3}$")
-_RACK_CONTEXT_RE = re.compile(r"(?:嘉庚新书|新书|书架号|架位|书架|架)\s*[:：#-]?\s*0*(\d{1,3})\s*架?")
+_RACK_CONTEXT_RE = re.compile(
+    r"(?:嘉庚新书|新书|书架号|架位|书架|架)\s*[:：#-]?\s*0*(\d{1,3})\s*架?"
+)
 _RACK_SUFFIX_RE = re.compile(r"0*(\d{1,3})\s*架")
 _RACK_RANGE_RE = re.compile(r"(?<!\d)0*(\d{1,3})\s*[-–~至]\s*0*(\d{1,3})(?!\d)")
 _FEATURE_SHELF_RE = re.compile(r"书架\s*0*(\d{1,3})(?:\s*[-–~至]\s*0*(\d{1,3}))?")
@@ -33,7 +35,7 @@ def _normalize(value: Any) -> str:
 
 @lru_cache(maxsize=1)
 def load_layout() -> dict[str, Any]:
-    """读取并缓存 v5.1 布局；文件缺失时抛错，不返回空图。"""
+    """读取并缓存布局数据"""
     with LAYOUT_PATH.open(encoding="utf-8") as handle:
         return json.load(handle)
 
@@ -54,17 +56,25 @@ def _zone(floor_id: str | None, zone_id: str | None) -> dict[str, Any] | None:
     floor = _level(floor_id)
     if not floor or not zone_id:
         return None
-    return next((zone for zone in floor.get("zones", []) if zone.get("id") == zone_id), None)
+    return next(
+        (zone for zone in floor.get("zones", []) if zone.get("id") == zone_id), None
+    )
 
 
-def _features_for_zone(floor: dict[str, Any] | None, zone: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _features_for_zone(
+    floor: dict[str, Any] | None, zone: dict[str, Any] | None
+) -> list[dict[str, Any]]:
     if not floor or not zone:
         return []
     wanted = set(zone.get("featureIds") or [])
-    return [feature for feature in floor.get("features", []) if feature.get("id") in wanted]
+    return [
+        feature for feature in floor.get("features", []) if feature.get("id") in wanted
+    ]
 
 
-def _zone_anchors(floor: dict[str, Any] | None, zone: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _zone_anchors(
+    floor: dict[str, Any] | None, zone: dict[str, Any] | None
+) -> list[dict[str, Any]]:
     return _anchors_for_features(_features_for_zone(floor, zone))
 
 
@@ -94,8 +104,10 @@ def _feature_shelf_range(feature: dict[str, Any]) -> tuple[int, int] | None:
     return (int(match.group(1)), int(match.group(2) or match.group(1)))
 
 
-def _requested_shelf_range(shelf_number: str | None, location_text: str) -> tuple[int, int] | None:
-    """解析复本架号；区间用于匹配同一类别中的具体书架色块。"""
+def _requested_shelf_range(
+    shelf_number: str | None, location_text: str
+) -> tuple[int, int] | None:
+    """解析复本架号区间"""
     for raw in (_normalize(shelf_number), _normalize(location_text)):
         if not raw:
             continue
@@ -120,7 +132,9 @@ def _format_rack_label(shelf_range: tuple[int, int] | None) -> str | None:
     return f"{start:03d} 架" if start == end else f"{start:03d}–{end:03d} 架"
 
 
-def _rank_shelf_matches(features: list[dict[str, Any]], requested: tuple[int, int]) -> list[dict[str, Any]]:
+def _rank_shelf_matches(
+    features: list[dict[str, Any]], requested: tuple[int, int]
+) -> list[dict[str, Any]]:
     start, end = requested
 
     def score(feature: dict[str, Any]) -> tuple[int, int, int] | None:
@@ -141,7 +155,9 @@ def _rank_shelf_matches(features: list[dict[str, Any]], requested: tuple[int, in
     return [feature for _, feature in matches]
 
 
-def _zone_for_feature(floor: dict[str, Any], feature: dict[str, Any]) -> dict[str, Any] | None:
+def _zone_for_feature(
+    floor: dict[str, Any], feature: dict[str, Any]
+) -> dict[str, Any] | None:
     zone_id = feature.get("semanticZoneId")
     return next(
         (zone for zone in floor.get("zones") or [] if zone.get("id") == zone_id),
@@ -155,7 +171,7 @@ def _match_shelf_features(
     requested: tuple[int, int],
     allow_floor_search: bool,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """在分区内选具体色块；分区未描色时按本层架号查找。"""
+    """在分区内选择具体色块"""
     zone_features = _features_for_zone(floor, zone)
     matched = _rank_shelf_matches(zone_features, requested)
     if matched:
@@ -170,7 +186,7 @@ def _match_shelf_features(
 
 
 def parse_call_number(call_number: str | None) -> dict[str, str | None]:
-    """解析索书号中的分类号；两字母优先只用于 TP/TN/TS/TQ/TU。"""
+    """解析索书号分类号"""
     raw = str(call_number or "").strip()
     normalized = re.sub(r"[\u3000\s]+", " ", raw).upper()
     match = _CALL_RE.match(normalized)
@@ -194,12 +210,12 @@ def parse_call_number(call_number: str | None) -> dict[str, str | None]:
 
 
 def parse_class(call_no: str | None) -> str | None:
-    """取索书号里的分类号。"""
+    """取索书号中的分类号"""
     return parse_call_number(call_no).get("classCode")
 
 
 def class_prefix_for_token(token: str | None) -> str | None:
-    """把数据库分类前缀归一到 v3 的 classPrefix（TM → T、TP → TP）。"""
+    """归一化数据库分类前缀"""
     value = _normalize(token).upper()
     if not value:
         return None
@@ -209,7 +225,7 @@ def class_prefix_for_token(token: str | None) -> str | None:
 
 
 def parse_floor_from_text(text: str | None) -> int | None:
-    """从馆藏地文本里解析楼层号。"""
+    """从馆藏地文本解析楼层号"""
     value = _normalize(text)
     if not value:
         return None
@@ -222,7 +238,7 @@ def parse_floor_from_text(text: str | None) -> int | None:
 
 
 def parse_rack_number(text: str | None) -> int | None:
-    """从文本里解析架号。"""
+    """从文本解析架号"""
     value = _normalize(text)
     if not value:
         return None
@@ -234,17 +250,21 @@ def parse_rack_number(text: str | None) -> int | None:
 
 @lru_cache(maxsize=1)
 def class_zone_map() -> dict[str, tuple[int, str]]:
-    """分类代码 → (楼层, 分区 id)；供统计端归入学科区。"""
+    """将分类代码映射到楼层与分区"""
     mapping: dict[str, tuple[int, str]] = {}
     for floor in _floors():
         for zone in floor.get("zones") or []:
             for code in zone.get("classificationCodes") or []:
-                mapping.setdefault(str(code).upper(), (int(floor["floorNumber"]), zone.get("id")))
+                mapping.setdefault(
+                    str(code).upper(), (int(floor["floorNumber"]), zone.get("id"))
+                )
     return mapping
 
 
-def _class_fallback(class_prefix: str | None, class_letter: str | None) -> tuple[int | None, str | None]:
-    """从 v5.1 分区的 classificationCodes 反查楼层与分区。"""
+def _class_fallback(
+    class_prefix: str | None, class_letter: str | None
+) -> tuple[int | None, str | None]:
+    """按分区分类代码反查楼层与分区"""
     for code in (class_prefix, class_letter):
         if not code:
             continue
@@ -265,7 +285,11 @@ def _locate_zone(
         if not code:
             continue
         matched = next(
-            (zone for zone in floor.get("zones") or [] if code in (zone.get("classificationCodes") or [])),
+            (
+                zone
+                for zone in floor.get("zones") or []
+                if code in (zone.get("classificationCodes") or [])
+            ),
             None,
         )
         if matched:
@@ -274,7 +298,7 @@ def _locate_zone(
 
 
 def _special_rule(location_text: str) -> str | None:
-    """只保留导航语义所需的三类馆藏地。"""
+    """筛选导航语义所需的馆藏地"""
     if "密集" in location_text:
         return "staff_assisted"
     if "嘉庚新书" in location_text or "新书架" in location_text:
@@ -292,7 +316,7 @@ def _special_rule(location_text: str) -> str | None:
 
 
 def _periodical_zone(location_text: str) -> dict[str, Any] | None:
-    """把期刊类馆藏地映射到五楼分区。"""
+    """将期刊馆藏地映射到五楼分区"""
     if "报纸" in location_text:
         return _zone("F5", "F5-报纸")
     if "外文" in location_text:
@@ -305,7 +329,7 @@ def _periodical_zone(location_text: str) -> dict[str, Any] | None:
         return _zone("F5", "F5-SOCIETY-2015")
     if "现刊" in location_text:
         return _zone("F5", "F5-CURRENT")
-    # 只写“过刊/合订本”而没有年份或类别时，无法确定是哪一个五楼分区。
+    # 缺少年份或类别时无法确定五楼分区
     return None
 
 
@@ -353,17 +377,21 @@ def locate(
     shelf_text: str | None = None,
     shelf_number: str | None = None,
 ) -> dict[str, Any]:
-    """把索书号与目录馆藏地解析成示意定位结果。
+    """解析索书号与馆藏地为定位结果
 
     Args:
-        call_no: 索书号。
-        shelf_text: 目录馆藏地原文，如「三楼嘉庚新书022架」。
-        shelf_number: 单独的架号字段。
+        call_no: 索书号
+        shelf_text: 目录馆藏地原文
+        shelf_number: 架号字段
     """
     result = _empty_result(call_no)
     parsed = parse_call_number(call_no)
-    result.update({"class_code": parsed["classCode"], "class_prefix": parsed["classPrefix"]})
-    location_text = _normalize(" ".join(part for part in (shelf_text, shelf_number) if part))
+    result.update(
+        {"class_code": parsed["classCode"], "class_prefix": parsed["classPrefix"]}
+    )
+    location_text = _normalize(
+        " ".join(part for part in (shelf_text, shelf_number) if part)
+    )
     if not parsed["classCode"] and not location_text:
         result["message"] = "缺少可识别的索书号或馆藏地"
         return result
@@ -379,7 +407,9 @@ def locate(
     if rack_label is None and rack_number is not None:
         rack_label = _format_rack_label((rack_number, rack_number))
     explicit_floor = parse_floor_from_text(location_text)
-    fallback_floor, fallback_zone_id = _class_fallback(parsed["classPrefix"], parsed["classLetter"])
+    fallback_floor, fallback_zone_id = _class_fallback(
+        parsed["classPrefix"], parsed["classLetter"]
+    )
 
     if special == "staff_assisted":
         result.update(
@@ -401,22 +431,30 @@ def locate(
         )
         return result
 
-    floor_number = explicit_floor or (5 if special == "periodicals" else None) or fallback_floor
+    floor_number = (
+        explicit_floor or (5 if special == "periodicals" else None) or fallback_floor
+    )
     floor_id = f"F{floor_number}" if floor_number else None
     floor = _level_by_number(floor_number)
-    floor_name = floor.get("name") if floor else (f"{floor_number}楼" if floor_number else None)
+    floor_name = (
+        floor.get("name") if floor else (f"{floor_number}楼" if floor_number else None)
+    )
 
     zone: dict[str, Any] | None = None
     if special == "periodicals" and floor_number == 5:
         zone = _periodical_zone(location_text)
-    # 分类兜底分区只在与显式目录楼层同层时有效。
+    # 分类兜底分区仅在与显式楼层同层时有效
     if zone is None and fallback_zone_id and fallback_floor == floor_number:
         zone = _zone(f"F{fallback_floor}", fallback_zone_id) if fallback_floor else None
     if zone is None:
         zone = _locate_zone(floor_id, parsed["classPrefix"], parsed["classLetter"])
 
     if explicit_floor is not None:
-        status = "catalogue_exact_floor_and_rack" if rack_number is not None else "catalogue_floor_only"
+        status = (
+            "catalogue_exact_floor_and_rack"
+            if rack_number is not None
+            else "catalogue_floor_only"
+        )
         source = "catalogue-location"
         confidence = "high_for_floor"
         resolved_by = "catalogue_holding_location_floor"
@@ -437,7 +475,7 @@ def locate(
         resolved_by = "unresolved"
 
     if requested_shelf and floor is not None:
-        # 新书架不覆盖同层精确架号；分区未描色时可按本层架号找已描色书架段，不做跨区猜测。
+        # 新书架不覆盖同层精确架号
         allow_floor_search = special != "named_shelf" or (
             zone is not None and not _features_for_zone(floor, zone)
         )
@@ -460,7 +498,9 @@ def locate(
             "floor": floor_number,
             "floor_name": floor_name,
             "zone_id": zone.get("id") if zone else None,
-            "zone_label": (zone.get("shortLabel") or zone.get("label")) if zone else None,
+            "zone_label": (
+                (zone.get("shortLabel") or zone.get("label")) if zone else None
+            ),
             "legend": (
                 {
                     "key": zone["id"],
@@ -581,7 +621,7 @@ def _floor_out(floor: dict[str, Any]) -> dict[str, Any]:
 
 
 def floors_payload() -> dict[str, Any]:
-    """平面图页面的完整数据：v5.1 直角化楼层图元、分区与版本说明。"""
+    """生成平面图页面的完整数据"""
     layout = load_layout()
     source = layout.get("source") or {}
     floors = [_floor_out(floor) for floor in _floors()]

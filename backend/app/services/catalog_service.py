@@ -1,4 +1,4 @@
-"""在线 OPAC 目录服务：检索、书目详情、馆藏复本与字段解析。"""
+"""在线 OPAC 目录检索与馆藏解析服务"""
 
 from __future__ import annotations
 
@@ -44,19 +44,19 @@ _PUB_YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 
 
 class CatalogError(RuntimeError):
-    """在线目录不可用或返回了无法使用的响应。"""
+    """目录不可用或响应无效"""
 
 
 class CatalogInputError(CatalogError):
-    """调用参数不满足 OPAC 的检索约束。"""
+    """检索参数不满足 OPAC 约束"""
 
 
 class CatalogUnavailableError(CatalogError):
-    """网络、超时或 OPAC 服务端错误。"""
+    """网络超时或 OPAC 服务端错误"""
 
 
 def _clean(text: Any) -> str:
-    """折叠空白；OPAC 的 HTML 片段里常有大量缩进与硬换行。"""
+    """折叠文本中的空白字符"""
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
@@ -72,7 +72,7 @@ def _normalize_title(value: str) -> str:
 
 
 def _title_matches(candidate: str, query: str) -> bool:
-    """判断题名是否命中查询：剥装饰后按前缀匹配，较短一侧至少两字。"""
+    """判断题名是否命中查询"""
     left = _normalize_title(candidate)
     right = _normalize_title(query)
     if not left or not right:
@@ -93,7 +93,7 @@ def _build_search_body(
     sort_type: str,
     filters: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """组装 ajax_search_adv.php 的检索请求体。"""
+    """组装高级检索请求体"""
     return {
         "searchWords": [
             {
@@ -118,7 +118,7 @@ def _build_search_body(
 
 
 def _parse_search_items(raw_items: Any) -> list[CatalogBook]:
-    """解析检索结果条目，跳过无记录号或无题名的记录。"""
+    """解析检索结果条目"""
     items: list[CatalogBook] = []
     for raw in raw_items or []:
         if not isinstance(raw, dict):
@@ -149,7 +149,7 @@ def _parse_search_items(raw_items: Any) -> list[CatalogBook]:
 
 
 def _parse_facets(raw_facets: Any) -> list[CatalogFacet]:
-    """解析分面筛选列表。"""
+    """解析分面筛选列表"""
     facets: list[CatalogFacet] = []
     for raw in raw_facets or []:
         if not isinstance(raw, dict):
@@ -177,11 +177,14 @@ def _parse_facets(raw_facets: Any) -> list[CatalogFacet]:
 
 
 def _parse_pub(value: str) -> tuple[str, str]:
-    """从「北京:国防工业出版社,2025」里拆出出版社与出版年。"""
+    """从出版信息中拆分出版社与出版年"""
     text = _clean(value).rstrip(",，")
     if not text:
         return "", ""
-    match = re.match(r"^(?P<place>[^:：]+)[:：](?P<publisher>.+?)(?:[,，]\s*(?P<year>[^,，]+))?$", text)
+    match = re.match(
+        r"^(?P<place>[^:：]+)[:：](?P<publisher>.+?)(?:[,，]\s*(?P<year>[^,，]+))?$",
+        text,
+    )
     if match:
         publisher = _clean(match.group("publisher"))
         year = _clean(match.group("year"))
@@ -198,7 +201,7 @@ def _parse_pub(value: str) -> tuple[str, str]:
 
 
 def _parse_holdings(html: str) -> list[CatalogHolding]:
-    """解析 ajax_item.php 或 item.php 的 #item 馆藏表，按实际列数补字段。"""
+    """解析在线馆藏表格"""
     soup = BeautifulSoup(html or "", "html.parser")
     holdings: list[CatalogHolding] = []
     for row in soup.select("table#item tr"):
@@ -224,7 +227,9 @@ def _parse_holdings(html: str) -> list[CatalogHolding]:
         status_cell = cells[4]
         status_tag = status_cell.find("font")
         status = _clean((status_tag or status_cell).get_text(" ", strip=True))
-        return_location = _clean(cells[5].get_text(" ", strip=True)) if len(cells) > 5 else ""
+        return_location = (
+            _clean(cells[5].get_text(" ", strip=True)) if len(cells) > 5 else ""
+        )
 
         if not any((call_no, barcode, location, status)):
             continue
@@ -243,7 +248,7 @@ def _parse_holdings(html: str) -> list[CatalogHolding]:
 
 
 def _parse_item_page(html: str, marc_no: str) -> CatalogBook | None:
-    """解析 item.php 的书目字段，记录是否存在只看题名是否为空。"""
+    """解析书目字段与题名"""
     soup = BeautifulSoup(html or "", "html.parser")
     page_text = _clean(soup.get_text(" ", strip=True))
 
@@ -273,16 +278,25 @@ def _parse_item_page(html: str, marc_no: str) -> CatalogBook | None:
         return None
 
     if not responsible:
-        responsible = fields.get("团体责任者") or fields.get("个人责任者") or fields.get("责任者") or ""
+        responsible = (
+            fields.get("团体责任者")
+            or fields.get("个人责任者")
+            or fields.get("责任者")
+            or ""
+        )
 
     publisher, pub_year = _parse_pub(fields.get("出版发行项", ""))
     isbn = _clean(fields.get("ISBN及定价", "").split("/", 1)[0])
-    class_no = _clean(fields.get("中图法分类号", "").split()[0] if fields.get("中图法分类号") else "")
+    class_no = _clean(
+        fields.get("中图法分类号", "").split()[0] if fields.get("中图法分类号") else ""
+    )
     doc_type_match = re.search(r"文献类型[：:]\s*([^\s]+)", page_text)
     doc_type = _clean(doc_type_match.group(1)) if doc_type_match else ""
-    description = fields.get("提要文摘附注") or fields.get("内容提要") or fields.get("摘要") or ""
+    description = (
+        fields.get("提要文摘附注") or fields.get("内容提要") or fields.get("摘要") or ""
+    )
     call_no = ""
-    # 索书号先取书目字段；馆藏表返回时由 `_attach_holdings` 用馆藏值覆盖。
+    # 索书号优先取书目字段，馆藏表返回时覆盖
     for label in ("索书号", "索书号(中图法)"):
         if fields.get(label):
             call_no = _clean(fields[label])
@@ -308,16 +322,20 @@ def _parse_item_page(html: str, marc_no: str) -> CatalogBook | None:
 
 
 def _attach_holdings(book: CatalogBook, holdings: list[CatalogHolding]) -> CatalogBook:
-    """把馆藏附到书目上并推导状态与架位。"""
+    """将馆藏附到书目并推导状态与架位"""
     book.holdings = holdings
     book.total_holdings = len(holdings)
-    book.available_holdings = sum(1 for item in holdings if "可借" in (item.status or ""))
+    book.available_holdings = sum(
+        1 for item in holdings if "可借" in (item.status or "")
+    )
     book.status = holdings[0].status if holdings else ""
     if not book.call_no and holdings:
         book.call_no = holdings[0].call_no
     first = holdings[0] if holdings else None
     if first:
-        book.shelf_address = " ".join(part for part in (first.location, first.shelf) if part).strip()
+        book.shelf_address = " ".join(
+            part for part in (first.location, first.shelf) if part
+        ).strip()
     elif book.call_no:
         book.shelf_address = f"按索书号 {book.call_no} 排架"
     return book
@@ -329,7 +347,7 @@ async def _request(
     url: str,
     **kwargs: Any,
 ) -> httpx.Response:
-    """发起 OPAC 请求并把传输与状态码错误收敛成 CatalogError。"""
+    """发起 OPAC 请求并收敛传输错误"""
     try:
         response = await client.request(method, url, **kwargs)
     except httpx.TimeoutException as exc:
@@ -338,16 +356,16 @@ async def _request(
         raise CatalogUnavailableError("在线目录暂时不可用，请稍后重试") from exc
 
     if response.status_code >= 500:
-        logger.warning("OPAC %s %s returned %s", method, url, response.status_code)
+        logger.warning("OPAC %s %s 返回 %s", method, url, response.status_code)
         raise CatalogUnavailableError("在线目录暂时不可用，请稍后重试")
     if response.status_code >= 400:
-        logger.warning("OPAC %s %s returned %s", method, url, response.status_code)
+        logger.warning("OPAC %s %s 返回 %s", method, url, response.status_code)
         raise CatalogError("在线目录拒绝了本次请求")
     return response
 
 
 def _parse_search_response(data: Any, page: int, page_size: int) -> CatalogSearchResult:
-    """校验并解析检索响应，应用层错误收敛成 CatalogError。"""
+    """校验检索响应并收敛应用层错误"""
     if not isinstance(data, dict):
         raise CatalogUnavailableError("在线目录返回了无法识别的响应")
     if data.get("err"):
@@ -363,7 +381,7 @@ def _parse_search_response(data: Any, page: int, page_size: int) -> CatalogSearc
 
 
 class CatalogService:
-    """在线 OPAC 目录服务。"""
+    """在线 OPAC 目录服务"""
 
     @staticmethod
     async def search_books(
@@ -376,7 +394,7 @@ class CatalogService:
         sort_type: str = "desc",
         category: str = "",
     ) -> CatalogSearchResult:
-        """检索在线书目；无命中时返回空结果，不抛异常。"""
+        """检索在线书目"""
         query = (keyword or "").strip()
         if not query:
             raise CatalogInputError("请输入检索词")
@@ -385,14 +403,22 @@ class CatalogService:
         page = max(1, page)
         page_size = max(1, min(page_size, _MAX_PAGE_SIZE))
 
-        if normalized_field == "marc_no" or (normalized_field == "any" and is_marc_query(query)):
+        if normalized_field == "marc_no" or (
+            normalized_field == "any" and is_marc_query(query)
+        ):
             if not query.isdigit():
                 raise CatalogInputError("书目记录号应为数字")
             detail = await CatalogService.get_detail(query)
             items = [detail] if detail else []
-            return CatalogSearchResult(items=items, total=len(items), page=1, size=page_size)
+            return CatalogSearchResult(
+                items=items, total=len(items), page=1, size=page_size
+            )
 
-        value = query.upper() if normalized_field in {"call_no", "classification"} else query
+        value = (
+            query.upper()
+            if normalized_field in {"call_no", "classification"}
+            else query
+        )
         filters = []
         clean_category = (category or "").strip()
         if clean_category:
@@ -426,7 +452,7 @@ class CatalogService:
 
     @staticmethod
     async def get_holdings(marc_no: str) -> list[CatalogHolding]:
-        """按书目记录号取复本；没有复本或记录不存在时返回空列表。"""
+        """按记录号查询馆藏复本"""
         key = (marc_no or "").strip()
         if not key:
             raise CatalogInputError("请提供书目记录号")
@@ -444,7 +470,7 @@ class CatalogService:
 
     @staticmethod
     async def get_detail(marc_no: str) -> CatalogBook | None:
-        """按书目记录号取完整书目与馆藏；不存在时返回 None。"""
+        """按记录号查询完整书目与馆藏"""
         key = (marc_no or "").strip()
         if not key:
             raise CatalogInputError("请提供书目记录号")
@@ -477,7 +503,9 @@ class CatalogService:
             return None
 
         if isinstance(holdings_response, BaseException):
-            logger.warning("OPAC holdings lookup failed for marc_no=%s: %s", key, holdings_response)
+            logger.warning(
+                "书目记录号 %s 的 OPAC 馆藏查询失败：%s", key, holdings_response
+            )
             holdings = _parse_holdings(page_response.text)
         else:
             holdings = _parse_holdings(holdings_response.text)
@@ -487,7 +515,7 @@ class CatalogService:
 
     @staticmethod
     async def find_detail(title: str) -> CatalogBook | None:
-        """按题名找到最匹配的一条书目，再取详情；找不到时返回 None。"""
+        """按题名匹配并查询书目详情"""
         query = (title or "").strip()
         if not query:
             raise CatalogInputError("请提供书名")
@@ -496,7 +524,9 @@ class CatalogService:
         if not candidates:
             result = await CatalogService.search_books(query, field="any", page_size=20)
             candidates = result.items
-        best = next((item for item in candidates if _title_matches(item.title, query)), None)
+        best = next(
+            (item for item in candidates if _title_matches(item.title, query)), None
+        )
         if best is None:
             return None
         return await CatalogService.get_detail(best.marc_no)

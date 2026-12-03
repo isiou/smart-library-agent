@@ -1,4 +1,4 @@
-"""网页图片：URL 提取、安全缓存、同源读取与多模态工具输出。"""
+"""网页图片：URL 提取、安全缓存、同源读取与多模态工具输出"""
 
 import asyncio
 import base64
@@ -76,7 +76,12 @@ def test_tool_output_summary_drops_image_payload():
 def test_fetch_tool_publishes_images_and_returns_image_block(tmp_path, monkeypatch):
     from app.services.search.deepseek_search import FetchedPage
     from app.tools import web_fetch as tool_mod
-    from app.utils.context import CardCollector, SourcesCollector, current_cards, current_sources
+    from app.utils.context import (
+        CardCollector,
+        SourcesCollector,
+        current_cards,
+        current_sources,
+    )
 
     monkeypatch.setattr(service, "WEB_IMAGE_CACHE_DIR", str(tmp_path))
 
@@ -100,7 +105,9 @@ def test_fetch_tool_publishes_images_and_returns_image_block(tmp_path, monkeypat
     token_cards = current_cards.set(cards)
     token_sources = current_sources.set(sources)
     try:
-        out = asyncio.run(tool_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"}))
+        out = asyncio.run(
+            tool_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
+        )
     finally:
         current_cards.reset(token_cards)
         current_sources.reset(token_sources)

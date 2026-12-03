@@ -1,4 +1,4 @@
-"""阅读推广服务的工具包装：工具自开数据库会话，生成正文必须返回给模型完整呈现。"""
+"""阅读推广生成工具"""
 
 from __future__ import annotations
 
@@ -29,11 +29,11 @@ _KIND_LABELS = {
 
 
 def format_promotion_result(result, row_id: int) -> str:
-    """把生成结果整理成工具返回文本，正文必须完整包含供模型呈现。
+    """整理生成结果为工具文本
 
     Args:
-        result: 生成的推广内容。
-        row_id: 落库后的记录编号。
+        result: 生成的推广内容
+        row_id: 记录编号
     """
     label = _KIND_LABELS.get(result.kind, result.kind)
     return (

@@ -1,14 +1,15 @@
-"""测试套件共用的 fixture、替身与离线环境隔离。"""
+"""测试套件共用的 fixture、替身与离线环境隔离"""
 
-# 环境隔离必须先于任何 `app.config` 导入完成。
+# 环境隔离必须先于任何 `app.config` 导入完成
 
 import os
 import shutil
 
+
 _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# 测试目录放 backend/data/ 下并按 PID 唯一化；系统临时目录在本机不可用。
-# 内部结构与生产 data/ 对齐：db / checkpoints / runtime 各自独立。
+# 测试目录放 backend/data/ 下并按 PID 唯一化；系统临时目录在本机不可用
+# 内部结构与生产 data/ 对齐：db / checkpoints / runtime 各自独立
 _TEST_DATA_DIR = os.path.join(_BACKEND_DIR, "data", ".pytest", f"p{os.getpid()}")
 _TEST_DB_DIR = os.path.join(_TEST_DATA_DIR, "db")
 _TEST_CHECKPOINT_DIR = os.path.join(_TEST_DATA_DIR, "checkpoints")
@@ -27,7 +28,7 @@ for _directory in (
 os.environ["ONLINE_DATA_MODE"] = "off"
 os.environ.setdefault("LLM_PROVIDER", "ollama")
 os.environ.setdefault("SEARCH_PROVIDER", "none")
-# Fetch 没有 `SEARCH_PROVIDER` 门控，测试进程一律关闭。
+# Fetch 没有 `SEARCH_PROVIDER` 门控，测试进程一律关闭
 os.environ.setdefault("DEEPSEEK_FETCH_ENABLED", "0")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
 # 生产默认关闭 API 文档；测试仍需要 /openapi.json 校验响应模型
@@ -38,23 +39,23 @@ os.environ.setdefault("REFINE_PROVIDER", "ollama")
 os.environ.setdefault("LATEST_NEWS_SYNC_ENABLED", "0")
 os.environ["CATALOG_HIGHLIGHTS_SYNC_ENABLED"] = "0"
 os.environ["OFFICIAL_CONTENT_SYNC_ENABLED"] = "0"
-# 强制本地库，在线分支由用例显式 monkeypatch。
+# 强制本地库，在线分支由用例显式 monkeypatch
 os.environ["BOOK_DATA_SOURCE"] = "db"
 
-# 隔离的数据库与向量库一律强制覆盖，不给外部环境变量留余地。
+# 隔离的数据库与向量库一律强制覆盖，不给外部环境变量留余地
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(
     _TEST_DB_DIR, "library.db"
 ).replace("\\", "/")
 os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_TEST_DATA_DIR, "chroma_db")
-# checkpoint 与上传目录必须同样隔离：否则测试清理会话状态、保存 PDF 时会写生产目录。
+# checkpoint 与上传目录必须同样隔离：否则测试清理会话状态、保存 PDF 时会写生产目录
 os.environ["CHECKPOINT_DB_PATH"] = os.path.join(_TEST_CHECKPOINT_DIR, "checkpoints.db")
-# 任务快照独立于主库，避免并行 worker 共用同一文件。
+# 任务快照独立于主库，避免并行 worker 共用同一文件
 os.environ["TASK_SNAPSHOT_PATH"] = os.path.join(
     _TEST_RUNTIME_DIR, "background_tasks.json"
 )
 os.environ["UPLOAD_DIR"] = os.path.join(_TEST_DATA_DIR, "uploads")
 os.makedirs(os.environ["UPLOAD_DIR"], exist_ok=True)
-# 对话附件原件同样必须隔离；默认值会写进 backend/data/attachments，测试因此污染开发目录。
+# 对话附件原件同样必须隔离；默认值会写进 backend/data/attachments，测试因此污染开发目录
 os.environ["ATTACHMENT_STORAGE_DIR"] = os.path.join(_TEST_DATA_DIR, "attachments")
 os.makedirs(os.environ["ATTACHMENT_STORAGE_DIR"], exist_ok=True)
 
@@ -80,7 +81,7 @@ if _BACKEND_DIR not in sys.path:
 
 
 def _run_async(coro):
-    """在独立事件循环里执行一次异步入口，Windows 上用 SelectorEventLoop。"""
+    """在独立事件循环里执行一次异步入口，Windows 上用 SelectorEventLoop"""
     kwargs = {}
     if sys.platform == "win32":
         kwargs["loop_factory"] = asyncio.SelectorEventLoop
@@ -92,15 +93,15 @@ def _run_async(coro):
 
 @pytest.fixture(scope="session", autouse=True)
 def _seeded_database():
-    """按会话播种一次性测试库，套件依赖 `student1` 账号登录。"""
-    # 测试库必须显式播种，不依赖开发者本地库的状态。
+    """按会话播种一次性测试库，套件依赖 `student1` 账号登录"""
+    # 测试库必须显式播种，不依赖开发者本地库的状态
     from seed_data import seed
 
     _run_async(seed())
     yield
 
 
-#: 图谱语料的条目。两条不同类型，使 `by_type` 与特藏检索都有内容
+# 图谱语料的条目。两条不同类型，使 `by_type` 与特藏检索都有内容
 GRAPH_ITEMS = (
     {
         "title": "图谱语料：嘉庚沿革",
@@ -125,7 +126,7 @@ GRAPH_ITEMS = (
     },
 )
 
-#: `(条目序号, 主语, 谓词, 宾语, 主语类型, 宾语类型)`
+# `(条目序号, 主语, 谓词, 宾语, 主语类型, 宾语类型)`
 GRAPH_TRIPLES = (
     (0, "图书馆", "所属机构为", "厦门大学嘉庚学院", "org", "concept"),
     (0, "厦门大学嘉庚学院", "位于", "漳州", "org", "place"),
@@ -138,7 +139,7 @@ GRAPH_TRIPLES = (
     (1, "Applied Energy", "收录于", "SCIE 期刊", "work", "concept"),
 )
 
-#: 图谱语料的枢纽实体与最热门人物主体
+# 图谱语料的枢纽实体与最热门人物主体
 GRAPH_HUB = "厦门大学嘉庚学院"
 GRAPH_TOP_SUBJECT = "林伯强"
 
@@ -178,9 +179,7 @@ def _insert_graph_corpus() -> list[int]:
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter():
-    """
-    限流是进程内状态；隔离每个用例，避免登录/检索次数跨用例串扰
-    """
+    """限流是进程内状态；隔离每个用例，避免登录/检索次数跨用例串扰"""
     from app.utils import rate_limit
 
     rate_limit.reset()
@@ -190,9 +189,7 @@ def _reset_rate_limiter():
 
 @pytest.fixture(autouse=True)
 def _reset_interest_graph_cache():
-    """
-    兴趣快照是进程级缓存；测试之间必须清掉，否则会读到上一个用例的数据
-    """
+    """兴趣快照是进程级缓存；测试之间必须清掉，否则会读到上一个用例的数据"""
     from app.services import interest_graph_service as igs
 
     igs.reset_cache()
@@ -202,9 +199,7 @@ def _reset_interest_graph_cache():
 
 @pytest.fixture(scope="session")
 def graph_corpus(_seeded_database) -> dict:
-    """
-    知识图谱用例的确定性语料
-    """
+    """知识图谱用例的确定性语料"""
     # 回归绊线：断言不得依赖开放数据导入，否则这些用例只能在导入过 `LibData` 的机器上通过
     item_ids = _insert_graph_corpus()
     return {
@@ -216,7 +211,7 @@ def graph_corpus(_seeded_database) -> dict:
     }
 
 
-#: 座位预约语料。三个区域、三种状态，使区域分布与超时率都有内容
+# 座位预约语料。三个区域、三种状态，使区域分布与超时率都有内容
 SPACE_SEATS = (
     ("S0001", "2", "北", "北25", "07:00-12:00", "签退"),
     ("S0002", "2", "北", "北26", "12:00-18:00", "超时签退"),
@@ -224,13 +219,13 @@ SPACE_SEATS = (
     ("S0004", "3", "东", "东07", "18:00-23:00", "释放"),
 )
 
-#: 研讨室预约语料
+# 研讨室预约语料
 SPACE_ROOMS = (
     ("图书馆307室", "20:00-22:00", "A,B"),
     ("图书馆305室", "14:00-16:00", ""),
 )
 
-#: `(读者标识, 刷卡时间, 通道, 院系)`，院系一律非空
+# `(读者标识, 刷卡时间, 通道, 院系)`，院系一律非空
 SPACE_GATE_ACCESSES = (
     ("R0001", (2024, 12, 2, 8, 15), "1号通道", "计算机系"),
     ("R0002", (2024, 12, 2, 8, 40), "1号通道", "计算机系"),
@@ -240,14 +235,14 @@ SPACE_GATE_ACCESSES = (
     ("R0006", (2024, 12, 3, 22, 10), "4号通道", "会计系"),
 )
 
-#: 入馆人次（每人一条累计值）
+# 入馆人次（每人一条累计值）
 SPACE_GATE_VISITS = (
     ("R0001", "计算机系", 120),
     ("R0002", "计算机系", 30),
     ("R0003", "汉语言文学系", 0),
 )
 
-#: `(学号, 备考类型, 年级, 预约时间)`，两人登记三条，其中一人重复登记，“跨学期备考”这条结论依赖这个形态
+# `(学号, 备考类型, 年级, 预约时间)`，两人登记三条，其中一人重复登记，“跨学期备考”这条结论依赖这个形态
 SPACE_EXAM_PREP = (
     ("E0001", "考研", "大四", (2011, 9, 1, 9, 0)),
     ("E0001", "考研", "大四", (2024, 3, 1, 9, 0)),
@@ -325,9 +320,7 @@ def _insert_space_corpus() -> None:
 
 @pytest.fixture(scope="session")
 def space_corpus(_seeded_database) -> dict:
-    """
-    空间用例的确定性语料，写入少量行并落一次洞察快照
-    """
+    """空间用例的确定性语料，写入少量行并落一次洞察快照"""
     # 回归绊线：五份空间数据集只来自开放数据导入，轻量档一条都没有，断言相关表非空只能在导入 41 万行的机器上通过
     _insert_space_corpus()
     return {
@@ -346,9 +339,7 @@ def space_corpus(_seeded_database) -> dict:
 
 @pytest.fixture
 def mock_httpx(monkeypatch):
-    """
-    安装出站 httpx 的 `MockTransport`，可按客户端类把 DNS 指到公网地址
-    """
+    """安装出站 httpx 的 `MockTransport`，可按客户端类把 DNS 指到公网地址"""
 
     def install(handler, *, client=httpx.AsyncClient, public_dns: bool = False):
         real_client = client
@@ -376,9 +367,7 @@ def mock_httpx(monkeypatch):
 
 
 class FakeCollection:
-    """
-    Chroma 集合的最小替身：只实现检索与索引路径用到的几个方法
-    """
+    """Chroma 集合的最小替身：只实现检索与索引路径用到的几个方法"""
 
     def __init__(self, documents=None, metadatas=None, distances=None):
         self.documents = list(documents or [])
@@ -391,9 +380,7 @@ class FakeCollection:
 
     @classmethod
     def from_distances(cls, distances) -> "FakeCollection":
-        """
-        按距离列表造一份结果，供距离→相似度换算的用例使用
-        """
+        """按距离列表造一份结果，供距离→相似度换算的用例使用"""
         return cls(
             documents=[f"doc {i}" for i in range(len(distances))],
             metadatas=[
@@ -428,9 +415,7 @@ class FakeCollection:
 
 
 class FakeEmbedder:
-    """
-    固定维度零向量，避免真实调用 Ollama 嵌入
-    """
+    """固定维度零向量，避免真实调用 Ollama 嵌入"""
 
     def __init__(self, dim: int = 4):
         self.dim = dim
@@ -443,9 +428,7 @@ class FakeEmbedder:
 
 
 def install_fake_embedder(monkeypatch) -> None:
-    """
-    把 `EmbeddingService.get_instance` 换成 `FakeEmbedder` 的构造器
-    """
+    """把 `EmbeddingService.get_instance` 换成 `FakeEmbedder` 的构造器"""
     from app.services.embedding_service import EmbeddingService
 
     monkeypatch.setattr(EmbeddingService, "get_instance", staticmethod(FakeEmbedder))
@@ -453,9 +436,7 @@ def install_fake_embedder(monkeypatch) -> None:
 
 @pytest.fixture
 def patch_chroma(monkeypatch):
-    """
-    把特藏语义检索的集合与嵌入换成替身，需同时替换 `rag_service` 的模块级绑定
-    """
+    """把特藏语义检索的集合与嵌入换成替身，需同时替换 `rag_service` 的模块级绑定"""
 
     def install(distances) -> FakeCollection:
         from app.services import rag_service
@@ -473,9 +454,7 @@ def patch_chroma(monkeypatch):
 
 @pytest.fixture
 def rag_fake_collections(monkeypatch):
-    """
-    RAG 多集合检索的替身，`per_collection` 形如 `{"knowledge_entries": (docs, metadatas)}`，重排器保持输入顺序
-    """
+    """RAG 多集合检索的替身，`per_collection` 形如 `{"knowledge_entries": (docs, metadatas)}`，重排器保持输入顺序"""
 
     def install(per_collection: dict, *, rerank: bool = True) -> None:
         from app.database import chroma
@@ -506,9 +485,7 @@ def rag_fake_collections(monkeypatch):
 
 
 def login_headers(client, user: str = "admin") -> dict:
-    """
-    用 `seed_data.py` 的 `123456` 账号登录并返回 `Authorization` 头，协议是 multipart 的 `OAuth2PasswordRequestForm`
-    """
+    """用 `seed_data.py` 的 `123456` 账号登录并返回 `Authorization` 头，协议是 multipart 的 `OAuth2PasswordRequestForm`"""
     resp = client.post(
         "/api/v1/auth/login", data={"username": user, "password": "123456"}
     )
@@ -519,9 +496,7 @@ def login_headers(client, user: str = "admin") -> dict:
 def wait_for_task(
     client, headers: dict, task_id: str, *, timeout: float = 60.0
 ) -> dict:
-    """
-    轮询 202 回执里的 `task_id` 直到终态并返回任务状态
-    """
+    """轮询 202 回执里的 `task_id` 直到终态并返回任务状态"""
     import time
 
     deadline = time.monotonic() + timeout
@@ -536,9 +511,7 @@ def wait_for_task(
 
 
 def assert_schema_covers(schema, payload, where: str) -> None:
-    """
-    断言 `payload` 的每个键都在 Pydantic 模型里声明
-    """
+    """断言 `payload` 的每个键都在 Pydantic 模型里声明"""
     # 回归绊线：Pydantic 对未声明的键静默丢弃，`GraphStatsOut.by_predicate` 曾因此丢失，前端筛选下拉框永远是空的
     missing = sorted(set(payload) - set(schema.model_fields))
     assert (
@@ -547,9 +520,7 @@ def assert_schema_covers(schema, payload, where: str) -> None:
 
 
 def quick_reference_section(prompt: str) -> str:
-    """
-    截取 `## [场景 → 工具速查]` 到下一个 `## [` 之间的正文
-    """
+    """截取 `## [场景 → 工具速查]` 到下一个 `## [` 之间的正文"""
     marker = "## [场景 → 工具速查]"
     start = prompt.index(marker) + len(marker)
     end = prompt.find("\n## [", start)
@@ -558,65 +529,49 @@ def quick_reference_section(prompt: str) -> str:
 
 @pytest.fixture(name="login_headers")
 def _login_headers_fixture():
-    """
-    把 `login_headers` 暴露为 fixture，测试里免去 import conftest
-    """
+    """把 `login_headers` 暴露为 fixture，测试里免去 import conftest"""
     return login_headers
 
 
 @pytest.fixture(name="wait_for_task")
 def _wait_for_task_fixture():
-    """
-    把 `wait_for_task` 暴露为 fixture
-    """
+    """把 `wait_for_task` 暴露为 fixture"""
     return wait_for_task
 
 
 @pytest.fixture(name="assert_schema_covers")
 def _assert_schema_covers_fixture():
-    """
-    把 `assert_schema_covers` 暴露为 fixture
-    """
+    """把 `assert_schema_covers` 暴露为 fixture"""
     return assert_schema_covers
 
 
 @pytest.fixture(name="quick_reference_section")
 def _quick_reference_section_fixture():
-    """
-    把 `quick_reference_section` 暴露为 fixture
-    """
+    """把 `quick_reference_section` 暴露为 fixture"""
     return quick_reference_section
 
 
 @pytest.fixture(name="fake_collection")
 def _fake_collection_fixture():
-    """
-    把 `FakeCollection` 暴露为 fixture
-    """
+    """把 `FakeCollection` 暴露为 fixture"""
     return FakeCollection
 
 
 @pytest.fixture
 def admin(client) -> dict:
-    """
-    管理员登录头
-    """
+    """管理员登录头"""
     return login_headers(client, "admin")
 
 
 @pytest.fixture
 def student(client) -> dict:
-    """
-    学生登录头
-    """
+    """学生登录头"""
     return login_headers(client, "student1")
 
 
 @pytest.fixture
 def make_activity(client, admin):
-    """
-    新建活动并在用例结束后删除
-    """
+    """新建活动并在用例结束后删除"""
     # 回归绊线：清理登记必须发生在断言之前，否则用例早退会静默漏删，残留让下一次运行继续失败
 
     created_ids: list[int] = []
@@ -638,9 +593,7 @@ def make_activity(client, admin):
 
 @pytest.fixture
 def make_book(client, admin):
-    """
-    通过管理端新建图书并在用例结束后删除，登记同样先于断言
-    """
+    """通过管理端新建图书并在用例结束后删除，登记同样先于断言"""
 
     created_ids: list[int] = []
 
@@ -661,9 +614,7 @@ def make_book(client, admin):
 
 @pytest.fixture
 def client(monkeypatch):
-    """
-    跑真实 lifespan 的 `TestClient`，会初始化 SQLite 与 ChromaDB
-    """
+    """跑真实 lifespan 的 `TestClient`，会初始化 SQLite 与 ChromaDB"""
     from app.services.reranker_service import RerankerService
 
     monkeypatch.setattr(RerankerService, "warm_up_async", classmethod(lambda cls: None))

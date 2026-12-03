@@ -31,24 +31,34 @@ def _delete_regulation(client, admin: dict, regulation_id: int) -> None:
 
 
 class TestVectorizationContract:
-    """向量化失败契约与知识库同口径：内容写入成功 = 2xx + false + index_warning。"""
+    """向量化失败契约与知识库同口径：内容写入成功 = 2xx + false + index_warning"""
 
     def test_create_index_success_has_no_warning(self, client, admin, monkeypatch):
         monkeypatch.setattr(
-            regulations_router.RAGService, "replace_entry_vectors", staticmethod(_ok_vectorize)
+            regulations_router.RAGService,
+            "replace_entry_vectors",
+            staticmethod(_ok_vectorize),
         )
-        created = _create_regulation(client, admin, f"索引成功契约{uuid.uuid4().hex[:8]}")
+        created = _create_regulation(
+            client, admin, f"索引成功契约{uuid.uuid4().hex[:8]}"
+        )
         try:
             assert created["is_vectorized"] is True
             assert created["index_warning"] is None
         finally:
             _delete_regulation(client, admin, created["id"])
 
-    def test_create_index_failure_returns_201_with_warning(self, client, admin, monkeypatch):
+    def test_create_index_failure_returns_201_with_warning(
+        self, client, admin, monkeypatch
+    ):
         monkeypatch.setattr(
-            regulations_router.RAGService, "replace_entry_vectors", staticmethod(_fail_vectorize)
+            regulations_router.RAGService,
+            "replace_entry_vectors",
+            staticmethod(_fail_vectorize),
         )
-        created = _create_regulation(client, admin, f"索引失败契约{uuid.uuid4().hex[:8]}")
+        created = _create_regulation(
+            client, admin, f"索引失败契约{uuid.uuid4().hex[:8]}"
+        )
         try:
             assert created["is_vectorized"] is False
             assert created["index_warning"]
@@ -56,15 +66,23 @@ class TestVectorizationContract:
         finally:
             _delete_regulation(client, admin, created["id"])
 
-    def test_update_index_failure_returns_200_with_warning(self, client, admin, monkeypatch):
+    def test_update_index_failure_returns_200_with_warning(
+        self, client, admin, monkeypatch
+    ):
         monkeypatch.setattr(
-            regulations_router.RAGService, "replace_entry_vectors", staticmethod(_ok_vectorize)
+            regulations_router.RAGService,
+            "replace_entry_vectors",
+            staticmethod(_ok_vectorize),
         )
-        created = _create_regulation(client, admin, f"更新索引失败{uuid.uuid4().hex[:8]}")
+        created = _create_regulation(
+            client, admin, f"更新索引失败{uuid.uuid4().hex[:8]}"
+        )
         regulation_id = created["id"]
         try:
             monkeypatch.setattr(
-                regulations_router.RAGService, "replace_entry_vectors", staticmethod(_fail_vectorize)
+                regulations_router.RAGService,
+                "replace_entry_vectors",
+                staticmethod(_fail_vectorize),
             )
             response = client.put(
                 f"/api/v1/regulations/{regulation_id}",
@@ -81,17 +99,28 @@ class TestVectorizationContract:
 
     def test_reindex_embedding_failure_returns_503(self, client, admin, monkeypatch):
         monkeypatch.setattr(
-            regulations_router.RAGService, "replace_entry_vectors", staticmethod(_ok_vectorize)
+            regulations_router.RAGService,
+            "replace_entry_vectors",
+            staticmethod(_ok_vectorize),
         )
-        created = _create_regulation(client, admin, f"重建失败契约{uuid.uuid4().hex[:8]}")
+        created = _create_regulation(
+            client, admin, f"重建失败契约{uuid.uuid4().hex[:8]}"
+        )
         regulation_id = created["id"]
         try:
             monkeypatch.setattr(
-                regulations_router.RAGService, "replace_entry_vectors", staticmethod(_fail_vectorize)
+                regulations_router.RAGService,
+                "replace_entry_vectors",
+                staticmethod(_fail_vectorize),
             )
-            response = client.post(f"/api/v1/regulations/{regulation_id}/reindex", headers=admin)
+            response = client.post(
+                f"/api/v1/regulations/{regulation_id}/reindex", headers=admin
+            )
             assert response.status_code == 503, response.text
-            assert response.json()["detail"] == "重建索引失败，请稍后重试。原有索引未被破坏。"
+            assert (
+                response.json()["detail"]
+                == "重建索引失败，请稍后重试。原有索引未被破坏。"
+            )
         finally:
             _delete_regulation(client, admin, regulation_id)
 
@@ -100,7 +129,9 @@ class TestRegulationAudit:
     def test_write_operations_are_audited(self, client, admin, monkeypatch, caplog):
         caplog.set_level(logging.INFO, logger="app.audit")
         monkeypatch.setattr(
-            regulations_router.RAGService, "replace_entry_vectors", staticmethod(_ok_vectorize)
+            regulations_router.RAGService,
+            "replace_entry_vectors",
+            staticmethod(_ok_vectorize),
         )
         created = _create_regulation(client, admin, f"审计契约{uuid.uuid4().hex[:8]}")
         regulation_id = created["id"]
@@ -112,11 +143,14 @@ class TestRegulationAudit:
             )
             assert updated.status_code == 200, updated.text
         finally:
-            deleted = client.delete(f"/api/v1/regulations/{regulation_id}", headers=admin)
+            deleted = client.delete(
+                f"/api/v1/regulations/{regulation_id}", headers=admin
+            )
             assert deleted.status_code == 200, deleted.text
 
         messages = [record.getMessage() for record in caplog.records]
         for action in ("regulation_create", "regulation_update", "regulation_delete"):
             assert any(
-                f"action={action}" in message and f"target={regulation_id}" in message for message in messages
+                f"action={action}" in message and f"target={regulation_id}" in message
+                for message in messages
             ), messages

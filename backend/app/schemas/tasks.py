@@ -1,4 +1,4 @@
-"""长任务的响应模型：202 受理回执与任务状态。"""
+"""长任务响应模型"""
 
 from typing import Any
 
@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 
 class TaskAcceptedOut(BaseModel):
-    """`POST` 长任务端点的 202 回执。"""
+    """长任务受理回执"""
 
     task_id: str
     status: str
@@ -14,14 +14,14 @@ class TaskAcceptedOut(BaseModel):
 
 
 class TaskConflictOut(BaseModel):
-    """长任务端点撞上同 key 进行中任务的 409 响应体。"""
+    """任务冲突响应体"""
 
     detail: str
     task_id: str
 
 
 class BackgroundTaskOut(BaseModel):
-    """一个长任务的状态快照。"""
+    """长任务状态快照"""
 
     id: str
     name: str

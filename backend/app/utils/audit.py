@@ -1,4 +1,4 @@
-"""安全审计日志：只写结构化文件日志，不得传入密码、令牌、消息正文或查询串。"""
+"""安全审计日志记录"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ logger = logging.getLogger("app.audit")
 
 
 def _one_line(value: object) -> str:
-    """把字段压成单行：审计行按 `key=value` 解析，字段内的换行可伪造新记录。"""
+    """将字段值压缩为单行文本以防止日志注入"""
     return str(value).replace("\r", " ").replace("\n", " ")
 
 
@@ -25,19 +25,19 @@ def audit(
     request=None,
     detail: str | None = None,
 ) -> None:
-    """记录一条审计事件。
+    """输出结构化安全审计日志
 
     Args:
-        action: 动作名。
-        actor_id: 操作者用户 ID，None 表示匿名。
-        target: 目标对象标识。
-        result: 结果，默认 ok。
-        request: 当前请求，用于取客户端 IP。
-        detail: 补充说明，不得含敏感内容。
+        action: 操作动作标识
+        actor_id: 操作者用户 ID
+        target: 目标资源标识
+        result: 操作结果状态
+        request: 请求对象（用于提取客户端 IP）
+        detail: 附加说明（禁止包含敏感信息）
     """
     ip = client_ip(request) if request is not None else "-"
     logger.info(
-        "audit action=%s actor_id=%s target=%s result=%s ip=%s request_id=%s detail=%s",
+        "审计 action=%s actor_id=%s target=%s result=%s ip=%s request_id=%s detail=%s",
         _one_line(action),
         actor_id if actor_id is not None else "-",
         _one_line(target) if target is not None else "-",

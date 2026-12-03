@@ -1,4 +1,4 @@
-"""拉取系统运行所需的 Ollama 与 HuggingFace 模型。"""
+"""拉取运行所需的 Ollama 与 HuggingFace 模型"""
 
 import argparse
 import subprocess
@@ -14,8 +14,8 @@ from app.config import (
 
 
 def pull_ollama(model: str) -> bool:
-    """拉取一个 Ollama 模型，失败时把原因打到 stderr；返回值表示是否就绪。"""
-    print(f"  Pulling {model} ...", end=" ", flush=True)
+    """拉取单个 Ollama 模型并返回就绪状态"""
+    print(f"  拉取 {model} ...", end=" ", flush=True)
     try:
         result = subprocess.run(
             ["ollama", "pull", model],
@@ -25,53 +25,51 @@ def pull_ollama(model: str) -> bool:
             errors="replace",
         )
     except FileNotFoundError:
-        print("FAILED")
+        print("失败")
         print(
-            "    `ollama` CLI not found on PATH. Install Ollama "
-            "(https://ollama.com/download) or set LLM_PROVIDER=deepseek and "
-            "skip the local models.",
+            "未在 PATH 中找到 ollama 命令，请安装 Ollama(https://ollama.com/download) 或设置 LLM_PROVIDER=deepseek 跳过本地模型",
             file=sys.stderr,
         )
         return False
     except OSError as e:
-        print("FAILED")
+        print("失败")
         print(f"    {e}", file=sys.stderr)
         return False
 
     if result.returncode == 0:
-        print("OK")
+        print("完成")
         return True
-    print("FAILED")
+    print("失败")
     for line in result.stderr.strip().splitlines():
         print(f"    {line}", file=sys.stderr)
     return False
 
 
 def ensure_reranker() -> bool:
-    """通过 `RerankerService` 下载/加载重排模型，返回值表示是否就绪。"""
+    """加载重排模型并返回就绪状态"""
     where = HF_ENDPOINT or "huggingface.co (default)"
-    print(f"  Downloading {RERANKER_MODEL} from {where} ...", end=" ", flush=True)
+    print(f"  从 {where} 下载 {RERANKER_MODEL} ...", end=" ", flush=True)
     from app.services.reranker_service import RerankerService
 
     if RerankerService.load_blocking():
-        print("OK")
+        print("完成")
         return True
-    print("FAILED")
+    print("失败")
     return False
 
 
 def main() -> None:
-    """按命令行参数与 `LLM_PROVIDER` 配置拉取模型。"""
-    parser = argparse.ArgumentParser(description="Pull the models this app needs.")
+    """按命令行参数与模型配置拉取所需模型"""
+    parser = argparse.ArgumentParser(description="拉取运行所需模型")
     parser.add_argument(
         "--all-models",
         action="store_true",
-        help="Also pull the local chat model even when LLM_PROVIDER=deepseek.",
+        help="即使 LLM_PROVIDER=deepseek 也拉取本地对话模型",
     )
     parser.add_argument(
         "--reranker-only",
         action="store_true",
-        help="Only download the reranker (skip every Ollama model).",
+        help="仅下载重排模型，跳过所有 Ollama 模型",
     )
     args = parser.parse_args()
 
@@ -83,13 +81,12 @@ def main() -> None:
 
     targets = [f"[Ollama]\t{m}" for m in ollama_models] + [f"[HF]\t{RERANKER_MODEL}"]
 
-    print(f"Models to pull ({len(targets)}):")
+    print(f"待拉取模型（{len(targets)} 个）:")
     for m in targets:
         print(f"  - {m}")
     if not args.reranker_only and LLM_PROVIDER != "ollama" and not args.all_models:
         print(
-            f"\n  Note: LLM_PROVIDER={LLM_PROVIDER}, so the local chat model "
-            f"({OLLAMA_CHAT_MODEL}) is not needed. Use --all-models to pull it anyway."
+            f"当前 LLM_PROVIDER={LLM_PROVIDER}，无需本地对话模型 {OLLAMA_CHAT_MODEL}；如需拉取请使用 --all-models"
         )
     print()
 
@@ -105,9 +102,9 @@ def main() -> None:
         failed.append(f"[HF]\t{RERANKER_MODEL}")
 
     ok = len(targets) - len(failed)
-    print(f"\n{ok}/{len(targets)} models ready.")
+    print(f"\n{ok}/{len(targets)} 个模型就绪")
     if failed:
-        print("Failed:", file=sys.stderr)
+        print("失败项:", file=sys.stderr)
         for name in failed:
             print(f"  - {name}", file=sys.stderr)
         sys.exit(1)

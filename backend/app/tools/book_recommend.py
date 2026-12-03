@@ -1,4 +1,4 @@
-"""图书推荐工具：本地 SQLite 与在线 OPAC 共用入口，推荐结果落库供反馈回查。"""
+"""图书推荐工具"""
 
 import asyncio
 import random
@@ -20,7 +20,7 @@ from app.utils.context import current_user_id
 from app.utils.sql import like_pattern
 
 
-# 自然语言分类名 -> 数据库里的分类取值。
+# 自然语言分类名到数据库取值的映射
 CATEGORY_ALIASES = {
     "计算机": "technology",
     "电脑": "technology",
@@ -48,7 +48,7 @@ CATEGORY_ALIASES = {
     "音乐": "art",
 }
 
-# 自然语言词到中图法分类前缀的映射，一个词可对应多个前缀。
+# 自然语言词到中图法前缀的映射
 CATEGORY_PREFIXES = {
     "计算机": ("TP",),
     "电脑": ("TP",),
@@ -82,7 +82,7 @@ CATEGORY_PREFIXES = {
 }
 
 _MAX_RESULTS = 8
-#: 偏好拆词上限，语义对齐 `book_search_service._MAX_QUERY_TERMS`。
+# 偏好拆词数量上限
 _MAX_QUERY_TERMS = 8
 
 _ONLINE_PAGE_SIZE = 10
@@ -90,17 +90,15 @@ _ONLINE_CONCURRENCY = 3
 _ONLINE_RETRY_DELAY_SECONDS = 0.2
 _NON_BOOK_DOC_TYPES = ("期刊", "报纸", "杂志")
 
-# 卡片已经在界面上呈现完整字段，模型再把它们抄一遍只会造成重复。
-_RECOMMEND_CARD_NOTE = (
-    "\n\n（以上书目已由界面以卡片呈现，回答中概括推荐方向与理由即可，不要逐条复述书名与作者。）"
-)
+# 卡片已呈现完整字段，不再重复输出
+_RECOMMEND_CARD_NOTE = "\n\n（以上书目已由界面以卡片呈现，回答中概括推荐方向与理由即可，不要逐条复述书名与作者。）"
 
-# 「和」仅在两侧都是两字以上词段时当连接词切开，避免拆散「调和分析」这类主题词。
+# 仅在两侧均为长词段时拆分连接词
 _CONJUNCTION_RE = re.compile(r"(?<=\S\S)和(?=\S\S)")
 
 
 def _preference_parts(preferences: str) -> list[str]:
-    """把偏好串按分隔符与连接词「和」切成关键词，条数设上限。"""
+    """按分隔符与连接词拆分偏好串"""
     normalized = preferences.replace("、", ",").replace("，", ",")
     parts: list[str] = []
     for chunk in normalized.split(","):
@@ -109,7 +107,7 @@ def _preference_parts(preferences: str) -> list[str]:
 
 
 def _keywords_from_preferences(preferences: str) -> list[str]:
-    """提取偏好关键词；拆词无结果时退回整串截断。"""
+    """提取偏好关键词"""
     parts = _preference_parts(preferences)
     if parts:
         return parts
@@ -118,7 +116,7 @@ def _keywords_from_preferences(preferences: str) -> list[str]:
 
 
 def _resolve_category(text: str) -> str | None:
-    """按别名表把自然语言分类名解析成种子数据的英文分类取值。"""
+    """将自然语言分类名解析为种子分类值"""
     text_lower = text.strip().lower()
     for alias, category in CATEGORY_ALIASES.items():
         if alias in text_lower:
@@ -127,7 +125,7 @@ def _resolve_category(text: str) -> str | None:
 
 
 def _category_conditions(text: str) -> list:
-    """返回分类条件：英文种子值精确匹配 + 中图法前缀匹配，去重后 OR。"""
+    """构造分类检索条件"""
     text_lower = text.strip().lower()
     conditions: list = []
     legacy = _resolve_category(text)
@@ -142,8 +140,10 @@ def _category_conditions(text: str) -> list:
     return conditions
 
 
-async def _fetch_books(query: str, limit: int, *, include_category: bool = True) -> list[Book]:
-    """取候选图书：从更大的池子里随机抽样。"""
+async def _fetch_books(
+    query: str, limit: int, *, include_category: bool = True
+) -> list[Book]:
+    """从候选池随机抽样图书"""
     pool = min(max(limit * 8, 24), 400)
     async with async_session() as session:
         stmt = select(Book)
@@ -157,14 +157,18 @@ async def _fetch_books(query: str, limit: int, *, include_category: bool = True)
             stmt = stmt.order_by(Book.id).limit(pool)
             rows = list((await session.execute(stmt)).scalars().all())
         else:
-            # 随机 id 起点取段，不足时从开头环绕补齐，避免恒取最小 id。
+            # 随机起点取段不足时环绕补齐
             max_id = await session.scalar(select(func.max(Book.id))) or 0
             if max_id <= 0:
                 rows = []
             else:
                 start = random.randint(1, max_id)
                 rows = list(
-                    (await session.execute(stmt.where(Book.id >= start).order_by(Book.id).limit(pool)))
+                    (
+                        await session.execute(
+                            stmt.where(Book.id >= start).order_by(Book.id).limit(pool)
+                        )
+                    )
                     .scalars()
                     .all()
                 )
@@ -173,20 +177,24 @@ async def _fetch_books(query: str, limit: int, *, include_category: bool = True)
                     rows.extend(
                         (
                             await session.execute(
-                                stmt.where(Book.id < start).order_by(Book.id).limit(remaining)
+                                stmt.where(Book.id < start)
+                                .order_by(Book.id)
+                                .limit(remaining)
                             )
                         )
                         .scalars()
                         .all()
                     )
 
-    # 在 Python 里打乱，结果不依赖各家数据库的 RANDOM() 实现。
+    # 在应用层打乱以统一不同数据库行为
     random.shuffle(rows)
     return rows[:limit]
 
 
-async def _collect_recommend_books(preferences: str, limit: int) -> tuple[list[Book], str]:
-    """返回 `(books, mode)`，`mode` 取 `empty_pref` | `single` | `multi`。"""
+async def _collect_recommend_books(
+    preferences: str, limit: int
+) -> tuple[list[Book], str]:
+    """返回候选书目与匹配模式"""
     prefs = (preferences or "").strip()
     if not prefs:
         return await _fetch_books("", limit=limit), "empty_pref"
@@ -201,7 +209,7 @@ async def _collect_recommend_books(preferences: str, limit: int) -> tuple[list[B
             books = await _fetch_books("", limit=limit)
         return books[:limit], "single"
 
-    # 按关键词轮流取结果，避免一个高频关键词把其他词的候选挤掉。
+    # 按关键词轮流取结果以均衡候选
     per_keyword = [await _fetch_books(part, limit=max(4, limit // 2)) for part in parts]
     seen: set[int] = set()
     merged: list[Book] = []
@@ -219,7 +227,7 @@ async def _collect_recommend_books(preferences: str, limit: int) -> tuple[list[B
 
 
 async def _persist_recommendation_record(preferences: str, books: list[dict]) -> None:
-    """记录本次推荐了哪些书，后续反馈才能对回到这一次。"""
+    """记录本次推荐的书目"""
     user_id = current_user_id.get()
     if not user_id or not books:
         return
@@ -237,7 +245,7 @@ async def _persist_recommendation_record(preferences: str, books: list[dict]) ->
 
 
 def _local_entries(books: list[Book]) -> list[dict]:
-    """把本地书目转成推荐记录条目。"""
+    """将本地书目转为推荐记录条目"""
     return [
         {
             "book_id": b.id,
@@ -251,7 +259,7 @@ def _local_entries(books: list[Book]) -> list[dict]:
 
 
 def _local_card_items(books: list[Book]) -> list[dict]:
-    """把本地书目转成书目卡片字段。"""
+    """将本地书目转为卡片字段"""
     return [
         {
             "book_id": b.id,
@@ -273,7 +281,7 @@ def _local_card_items(books: list[Book]) -> list[dict]:
 
 
 def _format_books(books: list[Book]) -> str:
-    """把本地书目格式化为给模型的文本列表。"""
+    """将本地书目格式化为模型输入文本"""
     return "\n".join(
         f"- 《{b.title}》 作者: {b.author or '未知'} | 分类: {b.category or '未分类'}\n"
         f"  {b.description or '暂无简介'}"
@@ -282,7 +290,7 @@ def _format_books(books: list[Book]) -> str:
 
 
 def _format_online_books_for_recommend(books: list) -> str:
-    """把在线书目格式化为给模型的文本列表。"""
+    """将在线书目格式化为模型输入文本"""
     return "\n".join(
         f"- 《{item.title}》 作者: {item.author or '未知'} "
         f"| 出版年: {item.pub_year or '未知'} "
@@ -294,13 +302,13 @@ def _format_online_books_for_recommend(books: list) -> str:
 
 
 def _is_book_item(item) -> bool:
-    """荐书只保留图书；OPAC 的检索结果会混入期刊与报纸。"""
+    """荐书结果仅保留图书"""
     doc_type = (getattr(item, "doc_type", "") or "").strip()
     return not any(kind in doc_type for kind in _NON_BOOK_DOC_TYPES)
 
 
 async def _collect_online_books(preferences: str, limit: int) -> tuple[list, str]:
-    """在线推荐：按入藏日期检索，过滤期刊/报纸，并对超时做一次重试。"""
+    """在线推荐按入藏日期检索"""
     from app.services.catalog_service import (
         CatalogError,
         CatalogService,
@@ -316,7 +324,7 @@ async def _collect_online_books(preferences: str, limit: int) -> tuple[list, str
                 sort_field="cata_date",
             )
         except CatalogUnavailableError:
-            # 外部目录的瞬时超时很常见；一次短延迟重试比让模型改用别的工具更可靠。
+            # 瞬时超时以一次短延迟重试处理
             await asyncio.sleep(_ONLINE_RETRY_DELAY_SECONDS)
             return await CatalogService.search_books(
                 part,
@@ -344,11 +352,13 @@ async def _collect_online_books(preferences: str, limit: int) -> tuple[list, str
 
     parts = _preference_parts(preferences)
     if not parts:
-        # OPAC 没有“浏览全部”接口；用近期入藏作为无偏好时的兜底，并明确标注。
+        # 无偏好时以近期入藏作为兜底
         result = await search("图书")
-        return [item for item in result.items if _is_book_item(item)][:limit], "empty_pref"
+        return [item for item in result.items if _is_book_item(item)][
+            :limit
+        ], "empty_pref"
 
-    # 限制同时发出的请求数：OPAC 是外部单库，并发过高时更容易超时或返回空响应。
+    # 限制并发请求数以降低超时概率
     semaphore = asyncio.Semaphore(_ONLINE_CONCURRENCY)
 
     async def limited(part: str):
@@ -361,7 +371,7 @@ async def _collect_online_books(preferences: str, limit: int) -> tuple[list, str
     merged = collect(results, failures)
 
     if not merged and failures:
-        # 拆分片段全部失败时，用完整偏好做最后一次尝试。
+        # 全部片段失败时用完整偏好重试
         try:
             fallback = await search(preferences.strip())
         except CatalogError:
@@ -374,7 +384,7 @@ async def _collect_online_books(preferences: str, limit: int) -> tuple[list, str
 
 
 def _online_entries(books: list) -> list[dict]:
-    """把在线书目转成推荐记录条目，book_id 存 marc_no。"""
+    """将在线书目转为推荐记录条目"""
     return [
         {
             "book_id": item.marc_no,
@@ -412,7 +422,10 @@ async def recommend_books(preferences: str = "", limit: int = 8) -> str:
                 return "在线目录暂时没有可取回的推荐数据。请稍后重试。"
             return "没有找到匹配的在线书目。可以更换关键词再试。"
         await _persist_recommendation_record(preferences, _online_entries(books))
-        text = "在线目录候选（按入藏日期排序）：\n" + _format_online_books_for_recommend(books)
+        text = (
+            "在线目录候选（按入藏日期排序）：\n"
+            + _format_online_books_for_recommend(books)
+        )
         if publish_books_card("recommend", online_card_items(books)):
             text += _RECOMMEND_CARD_NOTE
         return text

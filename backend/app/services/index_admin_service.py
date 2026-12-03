@@ -1,4 +1,4 @@
-"""索引管理：三类 Chroma 集合的状态、重建任务与孤儿向量清理。"""
+"""向量集合状态扫描与索引重建任务管理"""
 
 from __future__ import annotations
 
@@ -44,11 +44,11 @@ INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
 }
 COLLECTION_KEYS = tuple(INDEX_DEFINITIONS)
 
-# 任务只保存在进程内，重启后消失；索引已落盘，状态页重新扫描真实集合。
+# 任务仅存于进程内，重启后重新扫描真实集合
 _JOBS: dict[str, dict[str, Any]] = {}
 _ACTIVE_JOB_ID: str | None = None
 _JOB_LIMIT = 20
-# 状态页会全量读取 Chroma 元数据；空闲时 30 秒复用，任务运行时绕过缓存。
+# 状态页元数据缓存有效期秒数
 _STATUS_CACHE_TTL_SECONDS = 30.0
 _status_cache: tuple[float, dict] | None = None
 _status_cache_lock = asyncio.Lock()
@@ -60,7 +60,7 @@ def _invalidate_status_cache() -> None:
 
 
 class IndexJobBusyError(RuntimeError):
-    """同一时间只允许一个索引任务，避免两个任务互相删除对方刚写入的向量。"""
+    """索引任务互斥锁"""
 
 
 def _safe_int(value: Any) -> int | None:
@@ -79,7 +79,7 @@ def _vector_scan(
     expected_ids: set[int],
     public_ids: set[int] | None = None,
 ) -> dict[str, Any]:
-    """同步扫描一个 Chroma 集合，孤儿只按数据库无对应行判断，归档不算孤儿。"""
+    """扫描单个集合并识别孤儿向量"""
     collection = get_or_create_collection(collection_name)
     data = collection.get(include=["metadatas"])
     ids = data.get("ids") or []
@@ -95,7 +95,9 @@ def _vector_scan(
         if entry_id is None or entry_id not in valid_ids:
             orphan_ids.append(str(vector_id))
             if len(orphan_entry_values) < 10:
-                orphan_entry_values.append(str((metadata or {}).get("entry_id", "（无）")))
+                orphan_entry_values.append(
+                    str((metadata or {}).get("entry_id", "（无）"))
+                )
             continue
         vector_entry_ids.add(entry_id)
         if public_ids is not None:
@@ -118,7 +120,9 @@ def _vector_scan(
     }
 
 
-def _delete_vector_ids(collection_name: str, ids: list[str], *, chunk_size: int = 500) -> int:
+def _delete_vector_ids(
+    collection_name: str, ids: list[str], *, chunk_size: int = 500
+) -> int:
     if not ids:
         return 0
     collection = get_or_create_collection(collection_name)
@@ -131,14 +135,14 @@ def _delete_vector_ids(collection_name: str, ids: list[str], *, chunk_size: int 
 
 
 def _purge_collection(collection_name: str) -> int:
-    """清空集合：优先删除并重建 collection，修复逐条删除留下的 compaction 坏状态。"""
+    """删除并重建集合以修复损坏状态"""
     collection = get_or_create_collection(collection_name)
     before = collection.count()
     client = get_chroma_client()
     try:
         client.delete_collection(collection_name)
     except Exception:
-        # 集合可能本来就不存在；继续用重建后的集合计数确认。
+        # 集合可能不存在，以重建后计数确认
         logger.info("Chroma collection %s 删除失败，尝试逐条清空", collection_name)
         collection = get_or_create_collection(collection_name)
         data = collection.get(include=["metadatas"])
@@ -148,7 +152,9 @@ def _purge_collection(collection_name: str) -> int:
     return before
 
 
-def _health(total: int, indexed: int, indexable: int, missing: int, orphan: int) -> tuple[str, str]:
+def _health(
+    total: int, indexed: int, indexable: int, missing: int, orphan: int
+) -> tuple[str, str]:
     if total == 0:
         return "empty", "暂无数据"
     if missing or orphan:
@@ -159,12 +165,16 @@ def _health(total: int, indexed: int, indexable: int, missing: int, orphan: int)
 
 
 async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
-    """按集合统计数据库侧的总量、已索引与合法 id 集合。"""
+    """按集合统计数据库侧索引数据"""
     if key == KNOWLEDGE:
-        total = (await session.execute(select(func.count(KnowledgeEntry.id)))).scalar() or 0
+        total = (
+            await session.execute(select(func.count(KnowledgeEntry.id)))
+        ).scalar() or 0
         indexed = (
             await session.execute(
-                select(func.count(KnowledgeEntry.id)).where(KnowledgeEntry.is_vectorized.is_(True))
+                select(func.count(KnowledgeEntry.id)).where(
+                    KnowledgeEntry.is_vectorized.is_(True)
+                )
             )
         ).scalar() or 0
         empty = (
@@ -174,7 +184,11 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
                 )
             )
         ).scalar() or 0
-        rows = (await session.execute(select(KnowledgeEntry.id, KnowledgeEntry.is_vectorized))).all()
+        rows = (
+            await session.execute(
+                select(KnowledgeEntry.id, KnowledgeEntry.is_vectorized)
+            )
+        ).all()
         public_ids = None
         public_indexed = None
         archived = None
@@ -182,20 +196,30 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
     elif key == REGULATIONS:
         total = (await session.execute(select(func.count(Regulation.id)))).scalar() or 0
         indexed = (
-            await session.execute(select(func.count(Regulation.id)).where(Regulation.is_vectorized.is_(True)))
+            await session.execute(
+                select(func.count(Regulation.id)).where(
+                    Regulation.is_vectorized.is_(True)
+                )
+            )
         ).scalar() or 0
         empty = (
             await session.execute(
-                select(func.count(Regulation.id)).where(func.length(func.trim(Regulation.content)) == 0)
+                select(func.count(Regulation.id)).where(
+                    func.length(func.trim(Regulation.content)) == 0
+                )
             )
         ).scalar() or 0
-        rows = (await session.execute(select(Regulation.id, Regulation.is_vectorized))).all()
+        rows = (
+            await session.execute(select(Regulation.id, Regulation.is_vectorized))
+        ).all()
         public_ids = None
         public_indexed = None
         archived = None
         indexable = max(total - empty, 0)
     else:
-        total = (await session.execute(select(func.count(SpecialCollectionItem.id)))).scalar() or 0
+        total = (
+            await session.execute(select(func.count(SpecialCollectionItem.id)))
+        ).scalar() or 0
         indexed = (
             await session.execute(
                 select(func.count(SpecialCollectionItem.id)).where(
@@ -213,13 +237,21 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
                 )
             )
         ).all()
-        public_ids = {int(row.id) for row in rows if (row.status or "").lower() != scs.ARCHIVED_STATUS}
-        public_indexed = sum(1 for row in rows if int(row.id) in public_ids and bool(row.is_vectorized))
+        public_ids = {
+            int(row.id)
+            for row in rows
+            if (row.status or "").lower() != scs.ARCHIVED_STATUS
+        }
+        public_indexed = sum(
+            1 for row in rows if int(row.id) in public_ids and bool(row.is_vectorized)
+        )
         archived = total - len(public_ids)
         indexable = total
 
     valid_ids = {int(row[0]) for row in rows}
-    expected_ids = {int(row[0]) for row in rows if (row[2] if key == SPECIAL else row[1])}
+    expected_ids = {
+        int(row[0]) for row in rows if (row[2] if key == SPECIAL else row[1])
+    }
     return {
         "total": total,
         "indexed": indexed,
@@ -236,7 +268,7 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
 
 
 async def collect_status(session: AsyncSession) -> dict[str, Any]:
-    """扫描 SQLite 与 Chroma 返回统一索引状态，任务运行期间跳过缓存。"""
+    """扫描并统一返回索引状态"""
     global _status_cache
     if _ACTIVE_JOB_ID:
         return await _collect_status_uncached(session)
@@ -247,7 +279,10 @@ async def collect_status(session: AsyncSession) -> dict[str, Any]:
 
     async with _status_cache_lock:
         now = time.monotonic()
-        if _status_cache is not None and now - _status_cache[0] < _STATUS_CACHE_TTL_SECONDS:
+        if (
+            _status_cache is not None
+            and now - _status_cache[0] < _STATUS_CACHE_TTL_SECONDS
+        ):
             return copy.deepcopy(_status_cache[1])
         result = await _collect_status_uncached(session)
         _status_cache = (time.monotonic(), result)
@@ -255,7 +290,7 @@ async def collect_status(session: AsyncSession) -> dict[str, Any]:
 
 
 async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
-    """实际执行 SQLite + Chroma 扫描，不读缓存。"""
+    """执行数据库与向量库的实际扫描"""
     collections: list[dict[str, Any]] = []
     summary = {
         "total": 0,
@@ -279,7 +314,7 @@ async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
                 public_ids=sql["public_ids"],
             )
         except Exception as exc:
-            # 集合损坏时状态页仍要能打开，否则管理员连重建入口都看不到。
+            # 集合损坏时仍返回可展示的状态
             logger.exception("Index status scan failed for %s", key)
             scan_error = str(exc)[:300]
             vectors = {
@@ -301,7 +336,7 @@ async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
                 vectors["missing_entries"],
                 vectors["orphan_vectors"],
             )
-        # 只在扫描失败时给出说明，其余数字已在卡片其他列呈现。
+        # 仅在扫描失败时附错误说明
         note = ""
         if scan_error:
             note = f"索引集合读取失败：{scan_error}"
@@ -342,7 +377,11 @@ async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
 
     active = _JOBS.get(_ACTIVE_JOB_ID) if _ACTIVE_JOB_ID else None
     last = next(
-        (job for job in reversed(list(_JOBS.values())) if job.get("status") != "running"),
+        (
+            job
+            for job in reversed(list(_JOBS.values()))
+            if job.get("status") != "running"
+        ),
         None,
     )
     return {
@@ -355,7 +394,7 @@ async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
 
 
 def _job_view(job: dict[str, Any]) -> dict[str, Any]:
-    """对外的任务快照，避免把内部可变对象直接交给路由。"""
+    """生成对外的任务快照"""
     return {
         "id": job["id"],
         "status": job["status"],
@@ -375,7 +414,7 @@ def _job_view(job: dict[str, Any]) -> dict[str, Any]:
 
 
 def get_job(job_id: str) -> dict[str, Any] | None:
-    """按 id 返回任务快照，不存在时返回 None。"""
+    """按标识查询任务快照"""
     job = _JOBS.get(job_id)
     return _job_view(job) if job else None
 
@@ -387,15 +426,15 @@ def _trim_jobs() -> None:
 
 
 def start_rebuild(keys: list[str], *, purge: bool = False) -> dict[str, Any]:
-    """启动后台重建任务并立即返回任务快照，同一时间只允许一个任务。
+    """启动后台索引重建任务
 
     Args:
-        keys: 参与重建的集合 key 列表。
-        purge: 为 True 时先清空目标集合再逐项重建。
+        keys: 参与重建的集合 key 列表
+        purge: 是否先清空目标集合
 
     Raises:
-        IndexJobBusyError: 已有索引任务在运行。
-        ValueError: 集合 key 未知。
+        IndexJobBusyError: 已有任务在运行
+        ValueError: 集合 key 未知
     """
     global _ACTIVE_JOB_ID
     if _ACTIVE_JOB_ID:
@@ -423,7 +462,7 @@ def start_rebuild(keys: list[str], *, purge: bool = False) -> dict[str, Any]:
     _JOBS[job["id"]] = job
     _ACTIVE_JOB_ID = job["id"]
     _trim_jobs()
-    # 经 track_background_task 登记，避免 purge 后进程退出留下「集合空、行仍标已索引」。
+    # 登记后台任务以保证进程退出时正确收尾
     from app.services.task_tracker import track_background_task
 
     task = track_background_task(_run_rebuild(job, keys, purge))
@@ -444,7 +483,7 @@ def _advance(job: dict[str, Any], done: int, total: int | None = None) -> None:
 
 
 async def _index_with_retry(fn, *args):
-    """Chroma 在「先整批删除、再连续写入」后偶发 compaction 错误，重试一次可恢复。"""
+    """带一次重试的知识库索引重建"""
     last_error: Exception | None = None
     for attempt in range(2):
         try:
@@ -456,14 +495,20 @@ async def _index_with_retry(fn, *args):
     raise last_error  # type: ignore[misc]
 
 
-async def _target_total(session: AsyncSession, keys: list[str], *, include_archived: bool) -> int:
-    """统计参与重建的条目总数。"""
+async def _target_total(
+    session: AsyncSession, keys: list[str], *, include_archived: bool
+) -> int:
+    """统计参与重建的条目总数"""
     total = 0
     for key in keys:
         if key == KNOWLEDGE:
-            total += (await session.execute(select(func.count(KnowledgeEntry.id)))).scalar() or 0
+            total += (
+                await session.execute(select(func.count(KnowledgeEntry.id)))
+            ).scalar() or 0
         elif key == REGULATIONS:
-            total += (await session.execute(select(func.count(Regulation.id)))).scalar() or 0
+            total += (
+                await session.execute(select(func.count(Regulation.id)))
+            ).scalar() or 0
         else:
             stmt = select(func.count(SpecialCollectionItem.id))
             if not include_archived:
@@ -477,10 +522,16 @@ async def _target_total(session: AsyncSession, keys: list[str], *, include_archi
     return total
 
 
-async def _rebuild_knowledge(session: AsyncSession, job: dict[str, Any], base: int) -> dict[str, Any]:
-    """逐条重建知识库向量并回写索引标记。"""
-    entries = (await session.execute(select(KnowledgeEntry).order_by(KnowledgeEntry.id))).scalars().all()
-    # 先结束读事务；每条嵌入前都确保没有未提交的写事务跨在网络调用上。
+async def _rebuild_knowledge(
+    session: AsyncSession, job: dict[str, Any], base: int
+) -> dict[str, Any]:
+    """逐条重建知识库向量并回写标记"""
+    entries = (
+        (await session.execute(select(KnowledgeEntry).order_by(KnowledgeEntry.id)))
+        .scalars()
+        .all()
+    )
+    # 嵌入前结束读事务
     await session.commit()
     indexed = 0
     skipped = 0
@@ -492,9 +543,11 @@ async def _rebuild_knowledge(session: AsyncSession, job: dict[str, Any], base: i
         try:
             written, version = await _index_with_retry(vectorize_entry, entry)
         except Exception as exc:
-            # 清空后重建失败必须落成未索引，否则状态页会显示「已索引」却没有向量。
+            # 重建失败时标记未索引
             entry.is_vectorized = False
-            errors.append({"id": entry.id, "title": entry.title, "error": str(exc)[:300]})
+            errors.append(
+                {"id": entry.id, "title": entry.title, "error": str(exc)[:300]}
+            )
         else:
             if written > 0:
                 entry.is_vectorized = True
@@ -519,8 +572,8 @@ async def _rebuild_knowledge(session: AsyncSession, job: dict[str, Any], base: i
 
 
 def _vectorize_regulation(reg: Regulation) -> int:
-    """以单向量重建一条规章。"""
-    # 规章必须单向量：分块 add 会触发 Chroma 的 metadata segment compaction 错误。
+    """以单向量重建一条规章"""
+    # 规章使用单向量以避免分段写入错误
     return RAGService.replace_entry_vectors(
         entry_id=reg.id,
         content=reg.content,
@@ -532,9 +585,15 @@ def _vectorize_regulation(reg: Regulation) -> int:
     )
 
 
-async def _rebuild_regulations(session: AsyncSession, job: dict[str, Any], base: int) -> dict[str, Any]:
-    """逐条重建规章向量并回写索引标记。"""
-    regulations = (await session.execute(select(Regulation).order_by(Regulation.id))).scalars().all()
+async def _rebuild_regulations(
+    session: AsyncSession, job: dict[str, Any], base: int
+) -> dict[str, Any]:
+    """逐条重建规章向量并回写标记"""
+    regulations = (
+        (await session.execute(select(Regulation).order_by(Regulation.id)))
+        .scalars()
+        .all()
+    )
     await session.commit()
     indexed = 0
     skipped = 0
@@ -572,13 +631,19 @@ async def _rebuild_regulations(session: AsyncSession, job: dict[str, Any], base:
 async def _rebuild_special(
     session: AsyncSession, job: dict[str, Any], base: int, *, include_archived: bool
 ) -> dict[str, Any]:
-    """委托特藏服务重建向量并汇总结果。"""
-    job["current"] = "特藏数字人文：重建全部条目" if include_archived else "特藏数字人文：重建活跃条目"
+    """委托特藏服务重建向量并汇总结果"""
+    job["current"] = (
+        "特藏数字人文：重建全部条目"
+        if include_archived
+        else "特藏数字人文：重建活跃条目"
+    )
 
     def progress(done: int, _total: int) -> None:
         _advance(job, base + done)
 
-    stats = await scs.reindex_items(session, force=True, include_archived=include_archived, progress=progress)
+    stats = await scs.reindex_items(
+        session, force=True, include_archived=include_archived, progress=progress
+    )
     return {
         "key": SPECIAL,
         "label": INDEX_DEFINITIONS[SPECIAL]["label"],
@@ -592,26 +657,32 @@ async def _rebuild_special(
 
 
 async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> None:
-    """后台执行重建：可选先清旧向量，再逐集合重建。"""
+    """后台执行索引重建"""
     _invalidate_status_cache()
     try:
         async with async_session() as session:
             job["phase"] = "清理旧向量" if purge else "重建索引"
             if purge:
-                # 先落未索引再清 Chroma，进程中途退出也不会出现「行已索引、集合无向量」。
+                # 先标记未索引再清理向量
                 if KNOWLEDGE in keys:
-                    await session.execute(update(KnowledgeEntry).values(is_vectorized=False))
+                    await session.execute(
+                        update(KnowledgeEntry).values(is_vectorized=False)
+                    )
                 if REGULATIONS in keys:
-                    await session.execute(update(Regulation).values(is_vectorized=False))
+                    await session.execute(
+                        update(Regulation).values(is_vectorized=False)
+                    )
                 if SPECIAL in keys:
-                    await session.execute(update(SpecialCollectionItem).values(is_vectorized=False))
+                    await session.execute(
+                        update(SpecialCollectionItem).values(is_vectorized=False)
+                    )
                 await session.commit()
                 purged = 0
                 for key in keys:
                     job["current"] = f"清理 {INDEX_DEFINITIONS[key]['label']} 旧向量"
                     purged += await asyncio.to_thread(_purge_collection, key)
                 job["purged_vectors"] = purged
-                # 给 Chroma 的 compaction 留一点时间，降低紧接着写入时的 metadata 段错误。
+                # 清理后延时以降低段错误概率
                 await asyncio.sleep(0.5)
 
             job["phase"] = "重建索引"
@@ -623,7 +694,9 @@ async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> Non
                 elif key == REGULATIONS:
                     result = await _rebuild_regulations(session, job, base)
                 else:
-                    result = await _rebuild_special(session, job, base, include_archived=purge)
+                    result = await _rebuild_special(
+                        session, job, base, include_archived=purge
+                    )
                 job["results"].append(result)
                 base = job["done"]
             job["phase"] = "完成"
@@ -640,7 +713,7 @@ async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> Non
 
 
 async def clean_orphan_vectors(session: AsyncSession) -> dict[str, Any]:
-    """删除数据库里已不存在条目的向量；归档特藏条目仍属合法归属。"""
+    """删除数据库中已不存在条目的向量"""
     if _ACTIVE_JOB_ID:
         raise IndexJobBusyError("索引任务运行期间不能清理向量")
     results = []
@@ -687,4 +760,8 @@ async def clean_orphan_vectors(session: AsyncSession) -> dict[str, Any]:
             }
         )
     _invalidate_status_cache()
-    return {"deleted": total_deleted, "collections": results, "generated_at": now_local_iso()}
+    return {
+        "deleted": total_deleted,
+        "collections": results,
+        "generated_at": now_local_iso(),
+    }

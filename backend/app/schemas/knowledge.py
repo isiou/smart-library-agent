@@ -1,4 +1,4 @@
-"""知识库条目与公众号导入的请求与响应模型。"""
+"""知识库条目与导入请求响应模型"""
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -6,7 +6,7 @@ from app.schemas.datetimes import LocalDatetime
 from app.schemas.pagination import PageOut
 
 
-# 知识库分类与来源的唯一取值。库里存的就是界面显示的中文，前后端不再做二次映射。
+# 知识库分类与来源规范枚举及别名映射
 KNOWLEDGE_CATEGORIES = ("通用资料", "常见问题", "图书馆公告", "规章制度")
 CATEGORY_ALIASES = {
     "general": "通用资料",
@@ -25,26 +25,29 @@ SOURCE_ALIASES = {
 }
 
 
-def normalize_knowledge_category(value: str) -> str:
-    """归一化分类；未知值直接报错，而不是静默写成通用资料。"""
+def _normalize_choice(
+    value: str, aliases: dict[str, str], valid: tuple[str, ...], label: str
+) -> str:
+    """将枚举别名归一化并校验取值合法性"""
     key = (value or "").strip()
-    key = CATEGORY_ALIASES.get(key.lower(), key)
-    if key not in KNOWLEDGE_CATEGORIES:
-        raise ValueError(f"分类必须是 {' / '.join(KNOWLEDGE_CATEGORIES)}")
+    key = aliases.get(key.lower(), key)
+    if key not in valid:
+        raise ValueError(f"{label}必须是 {' / '.join(valid)}")
     return key
+
+
+def normalize_knowledge_category(value: str) -> str:
+    """归一化并校验知识库分类"""
+    return _normalize_choice(value, CATEGORY_ALIASES, KNOWLEDGE_CATEGORIES, "分类")
 
 
 def normalize_knowledge_source(value: str) -> str:
-    """归一化来源；未知值直接报错。"""
-    key = (value or "").strip()
-    key = SOURCE_ALIASES.get(key.lower(), key)
-    if key not in KNOWLEDGE_SOURCES:
-        raise ValueError(f"来源必须是 {' / '.join(KNOWLEDGE_SOURCES)}")
-    return key
+    """归一化并校验知识库来源"""
+    return _normalize_choice(value, SOURCE_ALIASES, KNOWLEDGE_SOURCES, "来源")
 
 
 class KnowledgeEntryCreate(BaseModel):
-    """新建知识条目的请求体。"""
+    """创建知识库条目请求体"""
 
     title: str = Field(..., min_length=1)
     content: str
@@ -71,7 +74,7 @@ class KnowledgeEntryCreate(BaseModel):
 
 
 class KnowledgeEntryUpdate(BaseModel):
-    """更新知识条目的请求体，未提交字段保持原值。"""
+    """更新知识库条目请求体"""
 
     title: str | None = Field(None, min_length=1)
     content: str | None = None
@@ -94,7 +97,7 @@ class KnowledgeEntryUpdate(BaseModel):
 
 
 class KnowledgeEntryResponse(BaseModel):
-    """一条知识库条目的响应结构。"""
+    """知识库条目响应模型"""
 
     id: int
     title: str
@@ -103,9 +106,9 @@ class KnowledgeEntryResponse(BaseModel):
     source: str
     source_url: str | None = None
     is_vectorized: bool
-    # 内容已保存但语义索引未建立时的可读提示；索引正常为 None。前端不消费该字段。
+    # 语义索引构建异常提示
     index_warning: str | None = None
-    # 处理状态：processing（PDF 抽取中）/ completed / failed。
+    # 条目处理状态（processing / completed / failed）
     status: str = "completed"
     created_at: LocalDatetime
     updated_at: LocalDatetime
@@ -114,11 +117,11 @@ class KnowledgeEntryResponse(BaseModel):
 
 
 class KnowledgeListOut(PageOut[KnowledgeEntryResponse]):
-    """知识库列表分页；`items/total/page/size` 与统一分页模型一致。"""
+    """知识库条目分页响应"""
 
 
 class KnowledgeStatsOut(BaseModel):
-    """知识库总览统计。"""
+    """知识库条目数量统计"""
 
     total: int
     indexed: int
@@ -127,7 +130,7 @@ class KnowledgeStatsOut(BaseModel):
 
 
 class WechatImportRequest(BaseModel):
-    """公众号链接或粘贴正文的导入请求体。"""
+    """微信公众号文章导入请求体"""
 
     url: str | None = None
     title: str | None = None

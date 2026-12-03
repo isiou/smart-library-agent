@@ -1,4 +1,4 @@
-"""向读者展示有限选项的确认表单。"""
+"""读者选项确认表单工具"""
 
 from __future__ import annotations
 
@@ -12,18 +12,22 @@ from app.utils.context import get_cards_collector
 
 
 class AskUserOption(BaseModel):
-    """表单中的一个可选项。"""
+    """表单可选项"""
 
-    value: str = Field(..., min_length=1, max_length=80, description="选项值，供程序使用")
-    label: str = Field(..., min_length=1, max_length=60, description="展示给读者的选项文字")
+    value: str = Field(
+        ..., min_length=1, max_length=80, description="选项值，供程序使用"
+    )
+    label: str = Field(
+        ..., min_length=1, max_length=60, description="展示给读者的选项文字"
+    )
 
     @field_validator("value", "label")
     @classmethod
     def strip_text(cls, value: str) -> str:
-        """去除选项文字首尾空白，空值报错。
+        """校验并清理选项文字
 
         Args:
-            value: 待校验的字段值。
+            value: 待校验字段值
         """
         text = value.strip()
         if not text:
@@ -32,21 +36,25 @@ class AskUserOption(BaseModel):
 
 
 class AskUserQuestion(BaseModel):
-    """表单中的一个问题。"""
+    """表单问题"""
 
-    id: str = Field(..., min_length=1, max_length=40, description="问题标识，题干内唯一")
+    id: str = Field(
+        ..., min_length=1, max_length=40, description="问题标识，题干内唯一"
+    )
     label: str = Field(..., min_length=1, max_length=120, description="问题文字")
     type: Literal["single", "multi"] = Field("single", description="单选或多选")
     required: bool = Field(True, description="是否必须选择")
-    options: list[AskUserOption] = Field(..., min_length=2, max_length=6, description="2–6 个选项")
+    options: list[AskUserOption] = Field(
+        ..., min_length=2, max_length=6, description="2–6 个选项"
+    )
 
     @field_validator("id", "label")
     @classmethod
     def strip_text(cls, value: str) -> str:
-        """去除问题文字首尾空白，空值报错。
+        """校验并清理问题文字
 
         Args:
-            value: 待校验的字段值。
+            value: 待校验字段值
         """
         text = value.strip()
         if not text:
@@ -55,7 +63,7 @@ class AskUserQuestion(BaseModel):
 
     @model_validator(mode="after")
     def unique_options(self) -> AskUserQuestion:
-        """校验同一问题的选项值不重复。"""
+        """校验同一问题的选项值不重复"""
         values = [option.value for option in self.options]
         if len(values) != len(set(values)):
             raise ValueError("同一问题的选项值不能重复")
@@ -63,12 +71,16 @@ class AskUserQuestion(BaseModel):
 
 
 class AskUserInput(BaseModel):
-    """ask_user 工具的完整参数。"""
+    """确认表单工具的完整参数"""
 
     title: str = Field(..., min_length=1, max_length=60, description="表单标题")
     description: str = Field("", max_length=300, description="为什么需要读者选择")
-    questions: list[AskUserQuestion] = Field(..., min_length=1, max_length=3, description="1–3 个问题")
-    submit_label: str = Field("提交", min_length=1, max_length=20, description="提交按钮文字")
+    questions: list[AskUserQuestion] = Field(
+        ..., min_length=1, max_length=3, description="1–3 个问题"
+    )
+    submit_label: str = Field(
+        "提交", min_length=1, max_length=20, description="提交按钮文字"
+    )
     submit_subject: str = Field(
         "",
         max_length=60,
@@ -83,10 +95,10 @@ class AskUserInput(BaseModel):
     @field_validator("title", "submit_label", "submit_prefix")
     @classmethod
     def strip_text(cls, value: str) -> str:
-        """去除表单文字首尾空白，空值报错。
+        """校验并清理表单文字
 
         Args:
-            value: 待校验的字段值。
+            value: 待校验字段值
         """
         text = value.strip()
         if not text:
@@ -96,16 +108,16 @@ class AskUserInput(BaseModel):
     @field_validator("submit_subject")
     @classmethod
     def strip_submit_subject(cls, value: str) -> str:
-        """去除提交主题首尾空白，允许为空。
+        """校验并清理提交主题
 
         Args:
-            value: 待校验的字段值。
+            value: 待校验字段值
         """
         return value.strip()
 
     @model_validator(mode="after")
     def unique_questions(self) -> AskUserInput:
-        """校验问题 id 不重复。"""
+        """校验问题标识不重复"""
         ids = [question.id for question in self.questions]
         if len(ids) != len(set(ids)):
             raise ValueError("问题 id 不能重复")
@@ -113,8 +125,12 @@ class AskUserInput(BaseModel):
 
 
 def _as_question(value) -> AskUserQuestion:
-    """把字典或模型实例统一为 `AskUserQuestion`。"""
-    return value if isinstance(value, AskUserQuestion) else AskUserQuestion.model_validate(value)
+    """将字典或模型实例统一为问题模型"""
+    return (
+        value
+        if isinstance(value, AskUserQuestion)
+        else AskUserQuestion.model_validate(value)
+    )
 
 
 @tool(return_direct=True, args_schema=AskUserInput)
@@ -144,7 +160,9 @@ async def ask_user(
         {
             "title": title,
             "description": description,
-            "questions": [_as_question(item).model_dump() for item in (questions or [])],
+            "questions": [
+                _as_question(item).model_dump() for item in (questions or [])
+            ],
             "submit_label": submit_label,
             "submit_prefix": submit_prefix,
             "submit_subject": submit_subject,

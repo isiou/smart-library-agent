@@ -1,4 +1,4 @@
-"""官网阅读活动档案的公开读取端点。"""
+"""官网阅读活动档案公开读取端点"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ async def list_reading_activities(
     size: int = Query(default=20, ge=1, le=50),
     session: AsyncSession = Depends(get_session),
 ):
-    """阅读活动档案。local 环境不启用官网内容，返回空列表。
+    """分页查询阅读活动档案，在线数据关闭时返回空列表
 
     Args:
         project: 项目标识
@@ -37,9 +37,13 @@ async def list_reading_activities(
         size: 每页条数
     """
     if not ONLINE_DATA_ENABLED:
-        return ReadingListOut(enabled=False, items=[], total=0, page=page, size=size, projects=[])
+        return ReadingListOut(
+            enabled=False, items=[], total=0, page=page, size=size, projects=[]
+        )
 
-    rate_limit.check(request, None, limit=rate_limit.READ_LIMIT, scope="reading_activities")
+    rate_limit.check(
+        request, None, limit=rate_limit.READ_LIMIT, scope="reading_activities"
+    )
     offset, limit = page_window(page, size)
 
     stmt = select(ReadingArticle)
@@ -74,9 +78,9 @@ async def list_reading_activities(
     counts = dict(
         (
             await session.execute(
-                select(ReadingArticle.project_key, func.count(ReadingArticle.id)).group_by(
-                    ReadingArticle.project_key
-                )
+                select(
+                    ReadingArticle.project_key, func.count(ReadingArticle.id)
+                ).group_by(ReadingArticle.project_key)
             )
         ).all()
     )

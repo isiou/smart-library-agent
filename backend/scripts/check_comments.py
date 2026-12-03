@@ -1,27 +1,4 @@
-"""检查第一方 Python 注释与 docstring 是否符合 AGENTS.md §10.2 的 Google 风格约定。
-
-设计目标
-- 静态可重复：不导入项目代码、不触碰数据库，纯 AST 与词法扫描，CI 与本地均可运行。
-- 与 check_docs.py 保持一致：默认只报告违规（退出码 1），不修改任何文件。
-- 自证零代码改动：批量改注释后用 --fingerprint-* 比对「剥掉 docstring 的 AST 指纹」，
-  指纹不变即证明改动只触及注释、未动代码语义（对应 AGENTS.md §10.2）。
-
-检查项（任一命中即视为违规，退出码 1）
-- 每个第一方模块都应有模块 docstring；
-- docstring 与注释使用中文（英文 docstring 视为违规，路径、URL、枚举等字面量例外）；
-- Google 段名全英文（Args: / Returns: / Raises:），不写中文段名；
-- Args: 列出的参数名必须是函数签名的子集，防止文档与签名漂移；
-- 非 @tool 的 docstring 与注释不出现 Markdown 装饰（粗体、链接、标题、表格、rst 双反引号、有序列表）；
-- 不使用横幅式分隔注释；
-- 不写会过期的历史叙事（例如描述某次过去事故如何发生、某早期实现为何被替换）；
-- 不出现过期淘汰的术语（例如旧有产品名、数据库缩写）。
-
-许可的例外
-- @tool 修饰函数的 docstring 是模型载荷，整段豁免；
-- 回归说明标记允许出现在测试与守卫脚本（tests/ 与 scripts/ 目录）中，
-  但业务模块（app/）里不得使用，应改写进 AGENTS.md 的 [绊线] 条目；
-- ChromaDB 是向量库产品名，属专有名词，不计入数据库缩写违规。
-"""
+"""检查第一方 Python 注释与 docstring 是否符合 AGENTS.md §10.2 的 Google 风格约定。 设计目标 - 静态可重复：不导入项目代码、不触碰数据库，纯 AST 与词法扫描，CI 与本地均可运行。 - 与 check_docs.py 保持一致：默认只报告违规（退出码 1），不修改任何文件。 - 自证零代码改动：批量改注释后用 --fingerprint-* 比对「剥掉 docstring 的 AST 指纹」， 指纹不变即证明改动只触及注释、未动代码语义（对应 AGENTS.md §10.2）。 检查项（任一命中即视为违规，退出码 1） - 每个第一方模块都应有模块 docstring； - docstring 与注释使用中文（英文 docstring 视为违规，路径、URL、枚举等字面量例外）； - Google 段名全英文（Args: / Returns: / Raises:），不写中文段名； - Args: 列出的参数名必须是函数签名的子集，防止文档与签名漂移； - 非 @tool 的 docstring 与注释不出现 Markdown 装饰（粗体、链接、标题、表格、rst 双反引号、有序列表）； - 不使用横幅式分隔注释； - 不写会过期的历史叙事（例如描述某次过去事故如何发生、某早期实现为何被替换）； - 不出现过期淘汰的术语（例如旧有产品名、数据库缩写）。 许可的例外 - @tool 修饰函数的 docstring 是模型载荷，整段豁免； - 回归说明标记允许出现在测试与守卫脚本（tests/ 与 scripts/ 目录）中， 但业务模块（app/）里不得使用，应改写进 AGENTS.md 的 [绊线] 条目； - ChromaDB 是向量库产品名，属专有名词，不计入数据库缩写违规"""
 
 from __future__ import annotations
 
@@ -34,10 +11,11 @@ import pathlib
 import re
 import tokenize
 
+
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 ROOT = BACKEND.parent
 
-#: 不参与扫描的目录（依赖、构建产物、数据、第三方）。
+# 不参与扫描的目录（依赖、构建产物、数据、第三方）
 SKIP_DIRS = {
     ".venv",
     "node_modules",
@@ -57,40 +35,40 @@ SKIP_DIRS = {
 
 # 规则常量
 
-#: 英文 docstring 的判定阈值（过短或纯标识符/路径不报）。
+# 英文 docstring 的判定阈值（过短或纯标识符/路径不报）
 ENGLISH_MIN_LEN = 16
-#: 英文 docstring 中允许出现的非中文片段，命中其一即视为「非叙述性」，放过。
+# 英文 docstring 中允许出现的非中文片段，命中其一即视为「非叙述性」，放过
 ENGLISH_OK = re.compile(
     r"https?://|noqa|type:|pragma|isort|pylint|fmt:|encoding|shebang|--|/|\\|\.py|\.json|\.md"
 )
-#: 行内注释里纯枚举 / 路径式英文（如 `# book / article / search`）不报。
+# 行内注释里纯枚举 / 路径式英文（如 `# book / article / search`）不报
 COMMENT_ENUM = re.compile(r"^[A-Za-z_][\w./\- ]*[/|][\w./\- ]*$")
 
-#: 历史叙事词（回归说明行在守卫脚本中整体豁免，见下方处理）。
-#: 「此前缀」指 this prefix，非「先前」之意，正则已用 (?!缀) 排除。
+# 历史叙事词（回归说明行在守卫脚本中整体豁免，见下方处理）
+# 「此前缀」指 this prefix，非「先前」之意，正则已用 (?!缀) 排除
 HISTORY = re.compile(r"曾经|此前(?!缀)|已废弃|旧版|原来的|历史上|已经出过")
-#: 回归绊线标记（仅测试/守卫脚本允许）。
+# 回归绊线标记（仅测试/守卫脚本允许）
 REGRESSION = re.compile(r"回归绊线")
-#: 过期淘汰术语（ChromaDB 为专有名词，单独豁免）。
+# 过期淘汰术语（ChromaDB 为专有名词，单独豁免）
 TERM = re.compile(
     r"馆藏管理智能体|馆藏洞察|馆藏盘点|空间维度|官网资讯|(?<!去)重排序|(?<![\\w-])DB(?![\\w-])"
 )
-#: 中文 Google 段名（应改用英文 Args:/Returns:/Raises:）。
+# 中文 Google 段名（应改用英文 Args:/Returns:/Raises:）
 CN_SECTION = re.compile(r"(参数|返回|抛出)[：:]")
-#: 横幅分隔注释。
+# 横幅分隔注释
 BANNER = re.compile(r"^#\s*[-=*#]{3,}")
 
-#: Markdown 装饰（在 docstring 文本里检测，先剥掉行内代码反引号避免误报）。
-#: 注意：普通 `#` 注释自身以 `# ` 开头，不能当作标题；标题检测只作用于 docstring 内部。
+# Markdown 装饰（在 docstring 文本里检测，先剥掉行内代码反引号避免误报）
+# 注意：普通 `#` 注释自身以 `# ` 开头，不能当作标题；标题检测只作用于 docstring 内部
 MD_BOLD = re.compile(r"\*\*[^*\n]+\*\*")
 MD_LINK = re.compile(r"\[[^\]]+\]\([^)]+\)")
 MD_HEADING = re.compile(r"^\s*#{1,6}\s")
-#: 表格要求以 `|` 起止，避免把 `# a | b` 这类普通注释误判。
+# 表格要求以 `|` 起止，避免把 `# a | b` 这类普通注释误判
 MD_TABLE = re.compile(r"^\s*\|.*\|\s*$")
 MD_RST = re.compile(r"(?<!`)``(?!`)")
 MD_ORDERED = re.compile(r"^\s*1\.\s")
 
-#: FastAPI 依赖注入等「自解释」参数，不要求写 Args:。
+# FastAPI 依赖注入等「自解释」参数，不要求写 Args:
 DEP_INJECT = {
     "session",
     "current_user",
@@ -107,7 +85,7 @@ DEP_INJECT = {
 
 
 def first_party(path: pathlib.Path) -> bool:
-    """是否第一方源码：不在 SKIP_DIRS，且不在以 . 开头的隐藏目录里。"""
+    """是否第一方源码：不在 SKIP_DIRS，且不在以 . 开头的隐藏目录里"""
     return not any(
         part in SKIP_DIRS or (part.startswith(".") and part != ".")
         for part in path.parts
@@ -115,7 +93,7 @@ def first_party(path: pathlib.Path) -> bool:
 
 
 def strip_inline_code(text: str) -> str:
-    """剥掉行内代码反引号，避免 `**x**` 被当成粗体、`[a](b)` 被当成链接。"""
+    """剥掉行内代码反引号，避免 `**x**` 被当成粗体、`[a](b)` 被当成链接"""
     return re.sub(r"`[^`]*`", "", text)
 
 
@@ -124,7 +102,7 @@ def iter_py_files() -> list[pathlib.Path]:
 
 
 def is_guard_file(path: pathlib.Path) -> bool:
-    """测试 / 守卫脚本允许 `回归绊线：` 标记。"""
+    """测试 / 守卫脚本允许 `回归绊线：` 标记"""
     parts = set(path.parts)
     name = path.name
     return (
@@ -153,7 +131,7 @@ def check_file(path: pathlib.Path, failures: list[str]) -> None:
 
 
 def check_source(rel: str, src: str, failures: list[str]) -> None:
-    """对源码文本执行全部规则检查；与磁盘解耦，便于自检注入合成样本。"""
+    """对源码文本执行全部规则检查；与磁盘解耦，便于自检注入合成样本"""
     try:
         tree = ast.parse(src)
     except Exception as exc:
@@ -224,7 +202,7 @@ def _check_docstring(
     for offset, line in enumerate(doc.splitlines()):
         lineno = base + offset
         text = strip_inline_code(line).strip()
-        # 守卫脚本里的「回归绊线：」行整体豁免历史叙事检查（但术语检查仍保留）。
+        # 守卫脚本里的「回归绊线：」行整体豁免历史叙事检查（但术语检查仍保留）
         regression_ok = bool(REGRESSION.search(line)) and guard
 
         # 中文段名
@@ -288,7 +266,7 @@ def _check_args_params(
 def _check_comment(rel: str, raw: str, lineno: int, failures: list[str]) -> None:
     text = strip_inline_code(raw).strip()
     guard = is_guard_file(pathlib.Path(rel))
-    # 守卫脚本里的「回归绊线：」行整体豁免历史叙事检查。
+    # 守卫脚本里的「回归绊线：」行整体豁免历史叙事检查
     regression_ok = bool(REGRESSION.search(raw)) and guard
 
     # 横幅（# ---- / // ---- 之类装饰分隔）
@@ -297,10 +275,10 @@ def _check_comment(rel: str, raw: str, lineno: int, failures: list[str]) -> None
             f"{rel}:{lineno}: 横幅分隔注释（应使用纯文本段名）：{text[:60]}"
         )
 
-    # Markdown 装饰：注释里的 `# ` 是定界符，不检测标题；表格要求以 `|` 起止。
+    # Markdown 装饰：注释里的 `# ` 是定界符，不检测标题；表格要求以 `|` 起止
     _check_markdown(rel, text, lineno, failures, in_comment=True, raw_line=raw)
 
-    # 回归绊线标记：仅测试/守卫脚本允许；且该行豁免历史叙事检查。
+    # 回归绊线标记：仅测试/守卫脚本允许；且该行豁免历史叙事检查
     if REGRESSION.search(raw) and not guard:
         failures.append(
             f"{rel}:{lineno}: 回归绊线标记出现在非测试/守卫模块（应改写到 AGENTS.md 的 [绊线] 条目）"
@@ -342,7 +320,7 @@ def _check_markdown(
         failures.append(
             f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 Markdown 链接（[..](..)）：{text[:60]}"
         )
-    # 标题仅在 docstring 内检测；普通 `#` 注释的 `# ` 是定界符，不算标题。
+    # 标题仅在 docstring 内检测；普通 `#` 注释的 `# ` 是定界符，不算标题
     if not in_comment and MD_HEADING.match(text):
         failures.append(f"{rel}:{lineno}: docstring 含 Markdown 标题（#）：{text[:60]}")
     if MD_TABLE.search(text):
@@ -350,7 +328,7 @@ def _check_markdown(
             f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 Markdown 表格（|）：{text[:60]}"
         )
     # rst 双反引号必须在原始行（带反引号）上检测：恰好 2 个反引号的 run，
-    # 单反引号行内代码与三反引号围栏不报警。strip_inline_code 会删掉反引号，故用 raw_line。
+    # 单反引号行内代码与三反引号围栏不报警。strip_inline_code 会删掉反引号，故用 raw_line
     if raw_line and MD_RST.search(raw_line):
         failures.append(
             f"{rel}:{lineno}: {'注释' if in_comment else 'docstring'} 含 rst 双反引号（``）：{raw_line.strip()[:60]}"
@@ -365,7 +343,7 @@ def _check_markdown(
 
 
 def fingerprint(src: str) -> str:
-    """剥掉所有 docstring 后的 AST 指纹；注释不在 AST 内，天然不参与。"""
+    """剥掉所有 docstring 后的 AST 指纹；注释不在 AST 内，天然不参与"""
     tree = ast.parse(src)
     for node in ast.walk(tree):
         if (
@@ -399,11 +377,7 @@ def build_fingerprints() -> dict[str, str]:
 
 
 def selftest() -> int:
-    """用合成样本逐一验证每条规则确实会报错，避免规则静默失效。
-
-    每条规则给定一个必触发样本，断言检查器产生了对应片段的失败；
-    同时给定一个反例（守卫文件里的回归绊线行）断言其不报错。
-    """
+    """用合成样本逐一验证每条规则确实会报错，避免规则静默失效。 每条规则给定一个必触发样本，断言检查器产生了对应片段的失败； 同时给定一个反例（守卫文件里的回归绊线行）断言其不报错"""
     # (规则名, 相对路径(决定是否为守卫文件), 源码, 期望在失败信息里出现的片段)
     samples = [
         (

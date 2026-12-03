@@ -1,4 +1,4 @@
-"""借阅端点：当前登录用户的借阅记录。"""
+"""当前登录用户借阅记录端点"""
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
@@ -19,7 +19,7 @@ async def my_borrowing(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """当前登录用户的借阅记录，按借阅时间倒序。"""
+    """获取当前登录用户的借阅记录"""
     result = await session.execute(
         select(
             BorrowingRecord.id,

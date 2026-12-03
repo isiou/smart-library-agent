@@ -1,4 +1,4 @@
-"""馆藏检索的响应模型：书目、架位、分页结果与分类统计。"""
+"""馆藏检索响应模型"""
 
 from pydantic import BaseModel
 
@@ -7,7 +7,7 @@ from app.schemas.pagination import PageOut
 
 
 class LocationResponse(BaseModel):
-    """一处馆藏架位。"""
+    """馆藏架位信息"""
 
     id: int
     floor: int
@@ -19,7 +19,7 @@ class LocationResponse(BaseModel):
 
 
 class BookResponse(BaseModel):
-    """一条馆藏书目。"""
+    """馆藏书目响应"""
 
     id: int
     title: str
@@ -31,7 +31,7 @@ class BookResponse(BaseModel):
     status: str
     call_no: str | None = None
     marc_no: str | None = None
-    # 无 Location 行时，由 call_no 合成的架位描述（见 routers/books.py）。
+    # 基于索书号推导的架位文本
     shelf_address: str | None = None
     location: LocationResponse | None = None
     created_at: LocalDatetimeOptional = None
@@ -40,18 +40,18 @@ class BookResponse(BaseModel):
 
 
 class BookSearchResult(PageOut[BookResponse]):
-    """书目集合分页；`items/total/page/size` 与统一分页模型一致。"""
+    """书目分页列表响应"""
 
 
 class BookCategoryStat(BaseModel):
-    """一个馆藏分类及其册数。"""
+    """分类馆藏统计项"""
 
     category: str
     count: int
 
 
 class BookStats(BaseModel):
-    """全馆册数与已分类册数。"""
+    """全馆册数与已分类统计"""
 
     total_books: int
     categorized_books: int

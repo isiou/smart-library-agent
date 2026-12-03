@@ -1,4 +1,4 @@
-"""进程内长任务注册表：状态、单飞 key、进度与重启收尾。"""
+"""进程内长任务注册表，管理状态、单飞 key、进度与重启收尾"""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ KEY_SPECIAL_REINDEX = "special_reindex"
 
 
 def special_extract_key(item_id: int) -> str:
-    """单条特藏重抽的 key：同一条目单飞，不同条目可并行。"""
+    """生成单条特藏重抽的单飞 key，不同条目可并行"""
     return f"special_extract:{item_id}"
 
 
@@ -54,7 +54,7 @@ TaskFactory = Callable[[str], Any]
 
 @dataclass
 class TaskRecord:
-    """一个长任务的状态。字段与快照、管理员端点返回的键一一对应。"""
+    """一条长任务的状态记录，字段与快照及管理员端点返回键对应"""
 
     id: str
     name: str
@@ -68,12 +68,12 @@ class TaskRecord:
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """转成可序列化字典。"""
+        """转换为可序列化字典"""
         return asdict(self)
 
 
 class TaskBusyError(RuntimeError):
-    """同一 key 已有任务在运行。`task_id` 指向占用该 key 的任务。"""
+    """同一 key 已有任务运行时的冲突异常，task_id 指向占用任务"""
 
     def __init__(self, key: str, task_id: str):
         super().__init__("任务正在运行")
@@ -81,14 +81,14 @@ class TaskBusyError(RuntimeError):
         self.task_id = task_id
 
     def payload(self) -> dict[str, str]:
-        """409 响应体：detail 是固定文案，另带占住 key 的 task_id 供前端轮询。"""
+        """构造 409 响应体，含固定 detail 与供前端轮询的 task_id"""
         return {"detail": "任务正在运行", "task_id": self.task_id}
 
 
 _tasks: dict[str, TaskRecord] = {}
 _active_by_key: dict[str, str] = {}
 _loaded = False
-# 快照写入串行化：线程池与事件循环两类调用可能同时写盘。
+# 快照写入串行化，线程池与事件循环调用可能同时写盘
 _PERSIST_LOCK = threading.Lock()
 
 
@@ -96,7 +96,7 @@ _PERSIST_LOCK = threading.Lock()
 
 
 def snapshot_path() -> str:
-    """任务快照路径；默认 `backend/data/runtime/background_tasks.json`。"""
+    """返回任务快照文件路径，默认位于 `backend/data/runtime/background_tasks.json`"""
     return TASK_SNAPSHOT_PATH
 
 
@@ -108,14 +108,14 @@ def _fallback(value: Any) -> Any:
 
 
 def _jsonable(value: Any) -> Any:
-    """把任务结果归一成可写进快照的纯数据，非原生类型降级为字符串。"""
+    """将任务结果归一为可写快照的纯数据，非原生类型降级为字符串"""
     if value is None:
         return None
     return json.loads(json.dumps(value, ensure_ascii=False, default=_fallback))
 
 
 def _persist() -> None:
-    """原子写快照：先写同目录临时文件，再 `os.replace` 覆盖。"""
+    """原子写入任务快照，先写同目录临时文件再用 `os.replace` 覆盖"""
     with _PERSIST_LOCK:
         path = snapshot_path()
         payload = {
@@ -127,7 +127,9 @@ def _persist() -> None:
         directory = os.path.dirname(path) or "."
         try:
             os.makedirs(directory, exist_ok=True)
-            handle, tmp_path = tempfile.mkstemp(prefix=".background_tasks.", suffix=".tmp", dir=directory)
+            handle, tmp_path = tempfile.mkstemp(
+                prefix=".background_tasks.", suffix=".tmp", dir=directory
+            )
             with os.fdopen(handle, "w", encoding="utf-8") as fp:
                 json.dump(payload, fp, ensure_ascii=False)
                 fp.flush()
@@ -141,7 +143,7 @@ def _persist() -> None:
 
 
 def _load_from_disk() -> None:
-    """启动时读入快照，坏快照只记日志不挡启动。"""
+    """启动时读入任务快照，坏快照只告警不阻挡启动"""
     path = snapshot_path()
     try:
         with open(path, encoding="utf-8") as fp:
@@ -149,7 +151,7 @@ def _load_from_disk() -> None:
     except FileNotFoundError:
         return
     except (OSError, ValueError):
-        # 快照坏了不能挡住启动；任务表退化为空，下一轮写入会覆盖它。
+        # 坏快照不阻挡启动，任务表退化为空并由下一轮写入覆盖
         logger.warning("后台任务快照读取失败，已忽略：%s", path, exc_info=True)
         return
 
@@ -157,7 +159,9 @@ def _load_from_disk() -> None:
     for raw in payload.get("tasks") or []:
         if not isinstance(raw, dict) or not raw.get("id"):
             continue
-        record = TaskRecord(**{key: value for key, value in raw.items() if key in known})
+        record = TaskRecord(
+            **{key: value for key, value in raw.items() if key in known}
+        )
         _tasks[record.id] = record
 
 
@@ -170,7 +174,7 @@ def _ensure_loaded() -> None:
 
 
 def _trim() -> None:
-    """只保留最近 100 条，运行中的任务不淘汰。"""
+    """将任务记录裁剪至最近 100 条，保留运行中任务"""
     excess = len(_tasks) - TASK_LIMIT
     if excess <= 0:
         return
@@ -187,14 +191,14 @@ def _trim() -> None:
 
 
 def get_task(task_id: str) -> dict[str, Any] | None:
-    """按 id 返回任务状态字典，不存在时返回 None。"""
+    """按 id 返回任务状态字典，不存在返回 None"""
     _ensure_loaded()
     record = _tasks.get(task_id)
     return record.to_dict() if record else None
 
 
 def list_tasks(*, active_only: bool = False) -> list[dict[str, Any]]:
-    """任务列表，最新的在前。`active_only` 只返回 pending / running。"""
+    """返回任务列表，最新在前，`active_only` 仅返回 pending 与 running"""
     _ensure_loaded()
     records = list(_tasks.values())
     if active_only:
@@ -203,7 +207,7 @@ def list_tasks(*, active_only: bool = False) -> list[dict[str, Any]]:
 
 
 def accepted(record: TaskRecord) -> dict[str, str]:
-    """202 响应体：任务 id、初始状态与查询地址。"""
+    """构造 202 响应体，含任务 id、初始状态与查询地址"""
     return {
         "task_id": record.id,
         "status": record.status,
@@ -215,15 +219,15 @@ def accepted(record: TaskRecord) -> dict[str, str]:
 
 
 def start_task(name: str, key: str, coro_factory: TaskFactory) -> TaskRecord:
-    """登记并启动一个后台任务，同一 key 正在运行则抛 `TaskBusyError`。
+    """登记并启动后台任务，同一 key 正在运行时抛出 `TaskBusyError`
 
     Args:
-        name: 任务展示名。
-        key: 单飞 key，同一业务对象共用。
-        coro_factory: 接收任务 id、返回协程的工厂。
+        name: 任务展示名
+        key: 单飞 key，同一业务对象共用
+        coro_factory: 接收任务 id 并返回协程的工厂
 
     Raises:
-        TaskBusyError: 同一 key 已有任务在运行。
+        TaskBusyError: 同一 key 已有任务在运行
     """
     _ensure_loaded()
     busy_id = _active_by_key.get(key)
@@ -236,20 +240,20 @@ def start_task(name: str, key: str, coro_factory: TaskFactory) -> TaskRecord:
     _trim()
     _persist()
 
-    # 惰性导入：`app.main` 在装配路由时会导入本模块，模块级导入会成环。
+    # 惰性导入以避免 `app.main` 装配路由时的循环依赖
     from app.services.task_tracker import track_background_task
 
     started: asyncio.Task = track_background_task(_run_task(record, coro_factory))
-    # 协程在被调度前就失败（例如工厂本身抛错）时，记录仍要落到终态。
+    # 协程调度前失败时记录仍需落到终态
     started.add_done_callback(lambda _task: _settle(record))
     return record
 
 
 async def _run_task(record: TaskRecord, coro_factory: TaskFactory) -> None:
-    """执行任务协程并把状态与结果落到快照。"""
+    """执行任务协程并将状态与结果写入快照"""
     record.status = RUNNING
     record.started_at = now_local_iso()
-    # 快照写盘含 fsync，在协程里直接调用会阻塞事件循环，统一下放线程。
+    # 快照写盘含 fsync，需下放线程以免阻塞事件循环
     await asyncio.to_thread(_persist)
     try:
         result = await coro_factory(record.id)
@@ -260,7 +264,7 @@ async def _run_task(record: TaskRecord, coro_factory: TaskFactory) -> None:
         logger.exception("后台任务失败：%s（%s）", record.name, record.key)
         _mark(record, FAILED, error=_short_error(exc))
     else:
-        # 已被 mark_interrupted 判死的记录不因协程晚返回而改成 done。
+        # 已判定中断的记录不因协程晚返回改为 done
         if record.status == RUNNING:
             record.result = _jsonable(result)
             _mark(record, DONE, progress=100)
@@ -269,8 +273,14 @@ async def _run_task(record: TaskRecord, coro_factory: TaskFactory) -> None:
         await asyncio.to_thread(_persist)
 
 
-def _mark(record: TaskRecord, status: str, *, progress: int | None = None, error: str | None = None) -> None:
-    """更新状态与进度，终态记录不再改动。"""
+def _mark(
+    record: TaskRecord,
+    status: str,
+    *,
+    progress: int | None = None,
+    error: str | None = None,
+) -> None:
+    """更新任务状态与进度，终态记录不再改动"""
     if record.status in TERMINAL_STATUSES:
         return
     record.status = status
@@ -283,7 +293,7 @@ def _mark(record: TaskRecord, status: str, *, progress: int | None = None, error
 
 
 def _settle(record: TaskRecord) -> None:
-    """兜底收尾：协程在进入 `_run_task` 之前就被取消或抛错时，记录仍要释放。"""
+    """兜底释放协程进入 `_run_task` 前即失败的任务记录"""
     if record.status in ACTIVE_STATUSES:
         record.status = INTERRUPTED
         record.error = INTERRUPTED_ERROR
@@ -303,7 +313,7 @@ def _short_error(exc: BaseException) -> str:
 
 
 def update_progress(task_id: str, progress: int) -> dict[str, Any] | None:
-    """更新进度（0–100），终态任务不再接受更新，快照按 5% 步进落盘。"""
+    """更新 0 至 100 的任务进度，终态任务不接受更新，快照按 5% 步进落盘"""
     _ensure_loaded()
     record = _tasks.get(task_id)
     if record is None or record.status not in ACTIVE_STATUSES:
@@ -321,7 +331,7 @@ def update_progress(task_id: str, progress: int) -> dict[str, Any] | None:
 
 
 def mark_interrupted() -> int:
-    """启动时把上一次进程留下的 pending/running 全部标为中断，返回改动条数。"""
+    """将上次进程遗留的 pending 与 running 任务标为中断并返回条数"""
     _ensure_loaded()
     changed = 0
     finished_at = now_local_iso()
@@ -339,7 +349,7 @@ def mark_interrupted() -> int:
 
 
 def reset_tasks() -> None:
-    """清空注册表与快照文件。用于测试隔离，也可在本地演示前手动重置。"""
+    """清空任务注册表与快照文件，用于测试隔离或本地演示重置"""
     global _loaded
     _tasks.clear()
     _active_by_key.clear()

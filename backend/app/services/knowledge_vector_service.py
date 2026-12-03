@@ -1,4 +1,4 @@
-"""知识库条目的向量化规则，管理端与索引管理任务共用。"""
+"""知识库条目向量化规则"""
 
 from __future__ import annotations
 
@@ -8,16 +8,16 @@ from app.services.rag_service import RAGService
 
 
 def vectorize_entry(entry: KnowledgeEntry, *, upgrade: bool = False) -> tuple[int, int]:
-    """（重新）索引一条知识库条目，不改动 `entry` 本身。
+    """重建单条知识库条目的向量
 
     Args:
-        entry: 知识库条目，只读已加载的标量字段，版本回写由调用方在事件循环线程完成。
-        upgrade: 为 True 时强制升级到当前向量格式。
+        entry: 知识库条目
+        upgrade: 是否强制升级向量格式
 
     Returns:
-        写入的向量数与该行应记的版本号；正文为空时向量数为 0，便于区分跳过与已索引。
+        向量数与应记录的版本号
     """
-    # 版本 0 的行存的是遗留的分块向量；版本 1 及以上是每条一个向量。
+    # 版本 0 为遗留分块向量，版本 1 起每条一向量
     version = entry.vectorization_version or 0
     chunked = version < VECTORIZATION_VERSION_CURRENT
     if upgrade:

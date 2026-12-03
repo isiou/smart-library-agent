@@ -1,11 +1,11 @@
-"""会话标题提示词：标题只用于侧栏展示，不参与回答。"""
+"""会话标题生成提示词，标题仅用于侧栏展示"""
 
 
 def build_title_system_prompt(max_chars: int) -> str:
-    """构造会话标题的系统提示词。
+    """构造会话标题生成提示词
 
     Args:
-        max_chars: 标题长度上限，由调用方传入。
+        max_chars: 标题字数上限
     """
     return f"""
 ## 角色

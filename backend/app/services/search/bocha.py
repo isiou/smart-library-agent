@@ -1,4 +1,4 @@
-"""博查 Web Search Provider（默认）。"""
+"""博查 Web Search Provider"""
 
 from __future__ import annotations
 
@@ -19,36 +19,40 @@ logger = logging.getLogger(__name__)
 
 
 def _map_item(item: dict[str, Any]) -> SearchResult:
-    """映射单条结果；`summary` 是更长的模型生成摘要，存在时优先。"""
+    """映射单条搜索结果"""
     return SearchResult(
         title=(item.get("name") or "").strip(),
         url=(item.get("url") or "").strip(),
-        snippet=(item.get("summary") or item.get("snippet") or item.get("content") or "").strip(),
+        snippet=(
+            item.get("summary") or item.get("snippet") or item.get("content") or ""
+        ).strip(),
         published=(item.get("datePublished") or "").strip(),
     )
 
 
 class BochaSearchProvider(SearchProvider):
-    """基于博查 Web Search 的搜索 Provider。"""
+    """基于博查的搜索 Provider"""
 
     name = "bocha"
 
     @classmethod
     def is_configured(cls) -> bool:
-        """博查 API Key 已配置时返回 True。"""
+        """判断博查 API Key 是否已配置"""
         return bool(BOCHA_API_KEY)
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """未配置时展示给管理员的提示。"""
+        """返回未配置时的管理员提示"""
         return "在线搜索未配置：请设置 BOCHA_API_KEY（博查搜索 API Key）。注册地址 https://open.bochaai.com/"
 
-    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
-        """执行博查网页搜索，畸形响应降级为空结果。
+    async def search(
+        self, query: str, limit: int, *, ori_question: str = ""
+    ) -> list[SearchResult]:
+        """执行博查网页搜索
 
         Args:
-            query: 检索词。
-            limit: 最多返回的结果条数。
+            query: 检索词
+            limit: 最大返回条数
         """
         payload = {
             "query": query,
@@ -72,11 +76,11 @@ class BochaSearchProvider(SearchProvider):
             msg = body.get("msg") or body.get("message") or "unknown error"
             raise SearchProviderError(f"在线搜索返回错误 (code={code}): {msg}")
 
-        # 载荷可能包在 data 里且为 null，逐层判类型，畸形响应降级为空结果而不抛异常。
+        # 逐层校验响应形态，畸形响应降级为空结果
         data = body.get("data") or body
         pages = data.get("webPages") if isinstance(data, dict) else None
         entries = pages.get("value") if isinstance(pages, dict) else None
         if not isinstance(entries, list):
-            logger.warning("bocha payload has no usable webPages.value; degrading to empty")
+            logger.warning("博查响应缺少有效的 webPages.value，按空结果处理")
             entries = []
         return build_results(entries, _map_item, limit)

@@ -1,4 +1,4 @@
-"""每轮注入的上下文块与字面标记，标记与提示词按原文匹配，改动必须同步相关服务与前端。"""
+"""每轮注入的上下文块与字面标记，改动须同步相关服务与前端"""
 
 ATTACHMENT_HEADER = "[用户上传的文件：{name}]"
 ATTACHMENT_FALLBACK_NAME = "附件"
@@ -37,10 +37,10 @@ LIFECYCLE_IDENTITY_PREFIX = "专业背景："
 
 
 def attachment_block(name: str | None, text: str) -> str:
-    """构造附件正文块，排在本轮上下文最前。
+    """构造排在本轮上下文最前的附件正文块
 
     Args:
-        name: 附件文件名，缺失时用兜底名。
-        text: 抽取出的附件正文。
+        name: 附件文件名（缺失时用兜底名）
+        text: 抽取出的附件正文
     """
     return f"{ATTACHMENT_HEADER.format(name=name or ATTACHMENT_FALLBACK_NAME)}\n{text}"

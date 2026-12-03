@@ -1,4 +1,4 @@
-"""经过校验的图书馆常见流程卡片。"""
+"""经过校验的图书馆流程卡片"""
 
 from __future__ import annotations
 
@@ -14,10 +14,26 @@ _WORKFLOWS = {
         "title": "寻找一本书",
         "steps": [
             {"title": "咨询需求", "description": "确认书名、作者或主题", "to": None},
-            {"title": "检索书目", "description": "按书名、作者或 ISBN 查找", "to": "/books"},
-            {"title": "查看详情", "description": "核对版本、索书号与馆藏状态", "to": None},
-            {"title": "到馆定位", "description": "按馆藏位置和索书号前往书架", "to": None},
-            {"title": "人工借阅", "description": "携书到服务台或自助设备办理", "to": None},
+            {
+                "title": "检索书目",
+                "description": "按书名、作者或 ISBN 查找",
+                "to": "/books",
+            },
+            {
+                "title": "查看详情",
+                "description": "核对版本、索书号与馆藏状态",
+                "to": None,
+            },
+            {
+                "title": "到馆定位",
+                "description": "按馆藏位置和索书号前往书架",
+                "to": None,
+            },
+            {
+                "title": "人工借阅",
+                "description": "携书到服务台或自助设备办理",
+                "to": None,
+            },
         ],
     }
 }

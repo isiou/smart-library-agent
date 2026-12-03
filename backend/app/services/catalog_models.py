@@ -1,8 +1,4 @@
-"""在线 OPAC 目录的领域模型。
-
-定义放在服务层，API 的 `app.schemas.catalog` 只做 re-export，
-避免 Service 反向依赖接口层。
-"""
+"""在线 OPAC 目录领域模型"""
 
 from __future__ import annotations
 
@@ -10,14 +6,14 @@ from pydantic import BaseModel, Field
 
 
 class CatalogOption(BaseModel):
-    """一个可选的检索字段或排序方式。"""
+    """可选检索字段或排序方式"""
 
     code: str
     label: str
 
 
 class CatalogHolding(BaseModel):
-    """OPAC 返回的一条馆藏复本。"""
+    """OPAC 返回的一条馆藏复本"""
 
     call_no: str = ""
     barcode: str = ""
@@ -29,7 +25,7 @@ class CatalogHolding(BaseModel):
 
 
 class CatalogBook(BaseModel):
-    """在线目录中的一条书目；检索列表不填充 holdings。"""
+    """在线目录书目条目"""
 
     id: str
     marc_no: str
@@ -54,7 +50,7 @@ class CatalogBook(BaseModel):
 
 
 class CatalogFacetItem(BaseModel):
-    """一个分面取值及其命中数。"""
+    """分面取值及其命中数"""
 
     code: str
     name: str
@@ -62,7 +58,7 @@ class CatalogFacetItem(BaseModel):
 
 
 class CatalogFacet(BaseModel):
-    """一组检索分面。"""
+    """检索分面集合"""
 
     id: str
     label: str
@@ -70,7 +66,7 @@ class CatalogFacet(BaseModel):
 
 
 class CatalogSearchResult(BaseModel):
-    """在线检索的分页结果。"""
+    """在线检索分页结果"""
 
     items: list[CatalogBook] = Field(default_factory=list)
     total: int = 0
@@ -80,7 +76,7 @@ class CatalogSearchResult(BaseModel):
 
 
 class CatalogConfig(BaseModel):
-    """当前数据源与前端可用的检索选项。"""
+    """当前数据源与前端检索选项"""
 
     source: str
     online: bool
@@ -94,7 +90,7 @@ class CatalogConfig(BaseModel):
 
 
 class CatalogHighlightItem(BaseModel):
-    """热门榜或书单里的一条条目。"""
+    """热门榜或书单条目"""
 
     source: str
     kind: str
@@ -114,7 +110,7 @@ class CatalogHighlightItem(BaseModel):
 
 
 class CatalogHighlightGroup(BaseModel):
-    """一个热门榜或书单栏目。"""
+    """热门榜或书单栏目"""
 
     source: str
     kind: str
@@ -126,7 +122,7 @@ class CatalogHighlightGroup(BaseModel):
 
 
 class CatalogHighlightsResponse(BaseModel):
-    """热门榜与书单的快照响应。"""
+    """热门榜与书单快照响应"""
 
     groups: list[CatalogHighlightGroup] = Field(default_factory=list)
     latest_synced_at: str | None = None
@@ -134,7 +130,7 @@ class CatalogHighlightsResponse(BaseModel):
 
 
 class CatalogHighlightSyncResult(BaseModel):
-    """一个栏目抓取同步的结果。"""
+    """栏目抓取同步结果"""
 
     source: str
     kind: str

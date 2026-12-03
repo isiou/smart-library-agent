@@ -1,4 +1,4 @@
-"""自助改密端点 `POST /api/v1/auth/password` 的契约与令牌吊销语义。"""
+"""自助改密端点 `POST /api/v1/auth/password` 的契约与令牌吊销语义"""
 
 # 用例必须自建专属账号，改动公共账号口令会让同会话后续用例登录失败
 
@@ -9,7 +9,7 @@ import uuid
 
 
 def _create_user(client, admin: dict, *, role: str = "student") -> tuple[str, str]:
-    """建一个一次性账号，返回 `(username, 初始密码)`。"""
+    """建一个一次性账号，返回 `(username, 初始密码)`"""
     username = f"pwtest_{uuid.uuid4().hex[:10]}"
     resp = client.post(
         "/api/v1/admin/users",
@@ -21,24 +21,26 @@ def _create_user(client, admin: dict, *, role: str = "student") -> tuple[str, st
 
 
 def _login(client, username: str, password: str):
-    """发送登录请求并返回响应。"""
-    return client.post("/api/v1/auth/login", data={"username": username, "password": password})
+    """发送登录请求并返回响应"""
+    return client.post(
+        "/api/v1/auth/login", data={"username": username, "password": password}
+    )
 
 
 def _headers(token: str) -> dict:
-    """由 token 构造认证请求头。"""
+    """由 token 构造认证请求头"""
     return {"Authorization": f"Bearer {token}"}
 
 
 def _get_token(client, username: str, password: str) -> str:
-    """登录并返回访问令牌。"""
+    """登录并返回访问令牌"""
     resp = _login(client, username, password)
     assert resp.status_code == 200, resp.text
     return resp.json()["access_token"]
 
 
 def test_change_password_revokes_old_sessions(client, admin):
-    """成功改密后：旧 token 失效、旧密码不能再登录、新密码可以。"""
+    """成功改密后：旧 token 失效、旧密码不能再登录、新密码可以"""
     username, old_password = _create_user(client, admin)
     new_password = "newpass456"
 
@@ -59,12 +61,14 @@ def test_change_password_revokes_old_sessions(client, admin):
     assert _login(client, username, old_password).status_code == 401
     relogin = _login(client, username, new_password)
     assert relogin.status_code == 200, relogin.text
-    fresh = client.get("/api/v1/borrowing/my", headers=_headers(relogin.json()["access_token"]))
+    fresh = client.get(
+        "/api/v1/borrowing/my", headers=_headers(relogin.json()["access_token"])
+    )
     assert fresh.status_code == 200, fresh.text
 
 
 def test_wrong_old_password_keeps_account_intact(client, admin):
-    """旧密码错误返回 400，且不改口令、不吊销现有会话。"""
+    """旧密码错误返回 400，且不改口令、不吊销现有会话"""
     username, old_password = _create_user(client, admin)
     token = _get_token(client, username, old_password)
 
@@ -83,7 +87,7 @@ def test_wrong_old_password_keeps_account_intact(client, admin):
 
 
 def test_same_password_is_rejected(client, admin):
-    """新旧密码相同返回 400，账号保持原状。"""
+    """新旧密码相同返回 400，账号保持原状"""
     username, old_password = _create_user(client, admin)
     token = _get_token(client, username, old_password)
 
@@ -102,7 +106,7 @@ def test_same_password_is_rejected(client, admin):
 
 
 def test_new_password_below_minimum_is_422(client, admin):
-    """新密码低于最小长度返回 422。"""
+    """新密码低于最小长度返回 422"""
     username, old_password = _create_user(client, admin)
     token = _get_token(client, username, old_password)
 
@@ -115,7 +119,7 @@ def test_new_password_below_minimum_is_422(client, admin):
 
 
 def test_new_password_over_bcrypt_bytes_is_422(client, admin):
-    """超过 72 字节即使字符数在 128 以内也必须拒绝（bcrypt 只看前 72 字节）。"""
+    """超过 72 字节即使字符数在 128 以内也必须拒绝（bcrypt 只看前 72 字节）"""
     username, old_password = _create_user(client, admin)
     token = _get_token(client, username, old_password)
 
@@ -130,7 +134,7 @@ def test_new_password_over_bcrypt_bytes_is_422(client, admin):
 
 
 def test_requires_login(client):
-    """未登录改密返回 401。"""
+    """未登录改密返回 401"""
     resp = client.post(
         "/api/v1/auth/password",
         json={"old_password": "x", "new_password": "newpass456"},
@@ -139,7 +143,7 @@ def test_requires_login(client):
 
 
 def test_success_and_failure_are_audited(client, admin, caplog):
-    """改密走审计：成功记 ok，失败记 failure，且不落口令内容。"""
+    """改密走审计：成功记 ok，失败记 failure，且不落口令内容"""
     username, old_password = _create_user(client, admin)
     token = _get_token(client, username, old_password)
 
@@ -156,7 +160,11 @@ def test_success_and_failure_are_audited(client, admin, caplog):
     )
 
     messages = [record.getMessage() for record in caplog.records]
-    assert any("action=user_password_change" in m and "result=failure" in m for m in messages), messages
-    assert any("action=user_password_change" in m and "result=ok" in m for m in messages), messages
+    assert any(
+        "action=user_password_change" in m and "result=failure" in m for m in messages
+    ), messages
+    assert any(
+        "action=user_password_change" in m and "result=ok" in m for m in messages
+    ), messages
     # 口令明文不得进入审计日志
     assert all("newpass456" not in m for m in messages), messages

@@ -1,16 +1,16 @@
-"""对话端点的模型：会话、消息请求、附件与消息响应。"""
+"""对话会话、消息、附件与能力配置模型"""
 
 from pydantic import BaseModel, Field, field_validator
 
 
 class SessionCreate(BaseModel):
-    """新建会话的请求体。"""
+    """创建会话请求体"""
 
     title: str | None = None
 
 
 class SessionUpdate(BaseModel):
-    """会话重命名 / 置顶；两个字段都可单独出现。"""
+    """更新会话标题或置顶状态请求体"""
 
     title: str | None = Field(default=None, max_length=200)
     pinned: bool | None = None
@@ -27,7 +27,7 @@ class SessionUpdate(BaseModel):
 
 
 class SessionIdsRequest(BaseModel):
-    """批量会话操作的 id 列表。"""
+    """批量会话操作 ID 列表请求体"""
 
     session_ids: list[str] = Field(..., min_length=1, max_length=100)
 
@@ -47,13 +47,13 @@ class SessionIdsRequest(BaseModel):
 
 
 class PinSessionsRequest(SessionIdsRequest):
-    """批量置顶/取消置顶的请求体。"""
+    """批量置顶会话请求体"""
 
     pinned: bool
 
 
 class SessionResponse(BaseModel):
-    """一个会话的响应结构。"""
+    """会话响应模型"""
 
     id: str
     title: str | None
@@ -65,15 +65,15 @@ class SessionResponse(BaseModel):
 
 
 class MessageRequest(BaseModel):
-    """发送一条对话消息的请求体。"""
+    """发送对话消息请求体"""
 
     session_id: str
-    # 有上限，避免一轮请求把任意大的载荷推给模型。
+    # 单轮文本输入字符上限
     content: str = Field(..., min_length=1, max_length=8000)
     keep_context: bool = True
-    # 是否使用读者画像，与是否保留对话历史相互独立。
+    # 是否启用读者画像注入
     use_reader_profile: bool = True
-    # 虚拟馆员人格。未知取值退回默认而不是报错，旧客户端仍然可用。
+    # 虚拟馆员人格标识（未知值回退默认）
     persona: str | None = Field(default=None, max_length=40)
     deep_think: bool = False
     web_search: bool = False
@@ -81,7 +81,7 @@ class MessageRequest(BaseModel):
 
 
 class AttachmentResponse(BaseModel):
-    """附件上传结果。`text` 与原始字节不回传 —— 前端只需要预览与元数据。"""
+    """对话附件上传响应"""
 
     id: str
     name: str
@@ -90,12 +90,12 @@ class AttachmentResponse(BaseModel):
     kind: str
     chars: int
     preview: str
-    # 登录用户的附件已在本机落盘，可凭 id 下载；游客附件只在进程内。
+    # 原文件是否支持鉴权下载
     downloadable: bool = False
 
 
 class ChatCapabilities(BaseModel):
-    """对话页可用的输入能力，由后端配置决定；前端据此隐藏入口。"""
+    """前端对话输入能力开关"""
 
     thinking_enabled: bool
     reasoning_effort: str | None = None
@@ -104,25 +104,25 @@ class ChatCapabilities(BaseModel):
 
 
 class MessageResponse(BaseModel):
-    """一条历史消息的响应结构。"""
+    """历史对话消息响应模型"""
 
     id: int
     session_id: str
     role: str
     content: str
-    # 结构化工具步骤（历史回放用）：[{tool, status, summary}]；summary 是服务端算好的一行结果。
+    # 工具调用摘要步骤列表
     tool_steps: list[dict] | None = None
-    # 思考与工具按发生顺序的完整时间线；旧消息为空，前端退回 reasoning + tool_steps。
+    # 思考与工具交错时间线
     process_steps: list[dict] | None = None
-    # 结构化 RAG 引用，渲染成「参考 N 条来源」面板。
+    # 参考来源引用列表
     sources: list[dict] | None = None
-    # 结构化结果卡片：[{kind, mode, items}]。书目字段由工具提供，模型不参与。
+    # 结构化结果卡片列表
     cards: list[dict] | None = None
-    # 旧消息只有一个附件名时的兼容字段；新消息用下面的 `attachments` 列表。
+    # 单附件名称（兼容历史消息）
     attachment_name: str | None = None
-    # 这条用户消息带过的附件摘要：[{id,name,mime,size,kind}]；助手消息上恒为 None。
+    # 多附件摘要列表
     attachments: list[dict] | None = None
-    # 助手消息的思考内容与耗时（开了「深度思考」才有）；用户消息上恒为 None。
+    # 深度思考正文与耗时（秒）
     reasoning: str | None = None
     reasoning_seconds: int | None = None
     created_at: str

@@ -1,4 +1,4 @@
-"""特藏领域实现：学人论文解析与画像。"""
+"""特藏学人论文解析与画像实现"""
 
 from __future__ import annotations
 
@@ -27,13 +27,13 @@ _YEAR_RE = re.compile(r"(?:19|20)\d{2}")
 
 
 def parse_papers(content: str | None) -> list[dict[str, str]]:
-    """把学人档案正文解析成论文列表，缺字段的行仍保留题名。"""
+    """将学人档案正文解析为论文列表，缺字段行仍保留题名"""
     papers: list[dict[str, str]] = []
     for line in (content or "").splitlines():
         text = line.strip()
         if not text:
             continue
-        # 导入侧在超过 200 篇时会追加「…（另有 N 篇未列出）」；它是提示，不是论文。
+        # 导入侧超过 200 篇时追加的省略提示不是论文
         if re.fullmatch(r"…（另有 \d+ 篇未列出）", text):
             continue
         parts = [part.strip() for part in _PAPER_SPLIT.split(text)]
@@ -53,7 +53,7 @@ def parse_papers(content: str | None) -> list[dict[str, str]]:
 
 
 def _top_counts(values: list[str], limit: int) -> list[dict]:
-    """按出现次数降序统计；同次数按名称排序，保证结果稳定可复现。"""
+    """按出现次数降序统计，同次数按名称排序以保证结果稳定可复现"""
     counts: dict[str, int] = {}
     for value in values:
         if value:
@@ -62,8 +62,10 @@ def _top_counts(values: list[str], limit: int) -> list[dict]:
     return [{"name": name, "count": count} for name, count in ordered[:limit]]
 
 
-async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: int = 12) -> dict | None:
-    """学者完整档案：论文、期刊、年份、机构与同机构学人；找不到返回 None。"""
+async def scholar_profile(
+    session: AsyncSession, item_id: int, *, peer_limit: int = 12
+) -> dict | None:
+    """返回学者完整档案，含论文、期刊、年份、机构与同机构学人，找不到返回 None"""
     item = await session.get(SpecialCollectionItem, item_id)
     if item is None or not is_scholar_source(item.source_url):
         return None
@@ -94,7 +96,7 @@ async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: in
     ]
     org_names = [org["name"] for org in org_relations]
 
-    # 同机构学人来自真实的「任职于」三元组，不是推测的合作者。
+    # 同机构学人来自任职于三元组，不是推测的合作者
     peers: list[dict] = []
     if org_names:
         peer_rows = (
@@ -113,7 +115,7 @@ async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: in
                     KnowledgeTriple.object.in_(org_names),
                     KnowledgeTriple.item_id != item_id,
                     SpecialCollectionItem.collection_type == "hongshu",
-                    # 只列有论文档案的学人，避免点进去 404。
+                    # 只列有论文档案的学人，避免出现 404
                     SpecialCollectionItem.source_url.like(f"{SCHOLAR_SOURCE_PREFIX}%"),
                     or_(
                         SpecialCollectionItem.status.is_(None),
@@ -125,7 +127,10 @@ async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: in
                 .limit(peer_limit)
             )
         ).all()
-        peers = [{"item_id": row[0], "name": row[1], "shared_orgs": row[2]} for row in peer_rows]
+        peers = [
+            {"item_id": row[0], "name": row[1], "shared_orgs": row[2]}
+            for row in peer_rows
+        ]
 
     return {
         "item_id": item.id,
@@ -145,7 +150,7 @@ async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: in
         "venues": _top_counts([p["venue"] for p in papers], 12),
         "orgs": _top_counts([org["name"] for org in org_relations], 12),
         "peers": peers,
-        # 字段必须与 TripleOut 完全对齐，id 为必填。
+        # 字段须与 TripleOut 对齐，id 必填
         "relations": [
             {
                 "id": triple.id,

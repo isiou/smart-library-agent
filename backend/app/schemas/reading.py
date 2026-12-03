@@ -1,4 +1,4 @@
-"""官网阅读活动档案的响应模型。"""
+"""阅读活动档案响应模型"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 
 class ReadingArticleOut(BaseModel):
-    """一篇阅读活动档案文章。"""
+    """阅读活动档案文章"""
 
     id: int
     project_key: str
@@ -23,7 +23,7 @@ class ReadingArticleOut(BaseModel):
 
 
 class ReadingProjectOut(BaseModel):
-    """一个专题及其文章数。"""
+    """专题及其文章数"""
 
     key: str
     label: str
@@ -31,7 +31,7 @@ class ReadingProjectOut(BaseModel):
 
 
 class ReadingListOut(BaseModel):
-    """阅读活动档案分页列表。"""
+    """阅读活动档案分页列表"""
 
     enabled: bool
     items: list[ReadingArticleOut]

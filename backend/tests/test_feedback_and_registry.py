@@ -1,4 +1,4 @@
-"""反馈书名匹配与工具注册表、提示词、前端的防漂移守卫。"""
+"""反馈书名匹配与工具注册表、提示词、前端的防漂移守卫"""
 
 import re
 from pathlib import Path
@@ -12,7 +12,7 @@ from app.services.recommendation_feedback_service import (
 
 
 class TestTitleMatching:
-    """推荐反馈的书名匹配。"""
+    """推荐反馈的书名匹配"""
 
     @pytest.mark.parametrize(
         ("feedback", "stored"),
@@ -23,7 +23,7 @@ class TestTitleMatching:
         ],
     )
     def test_matches(self, feedback, stored):
-        """反馈书名命中存储书名，含书名号与续作。"""
+        """反馈书名命中存储书名，含书名号与续作"""
         assert title_matches_feedback(feedback, stored) is True
 
     @pytest.mark.parametrize(
@@ -36,27 +36,27 @@ class TestTitleMatching:
         ],
     )
     def test_non_matches(self, feedback, stored):
-        """空书名或无关书名不命中。"""
+        """空书名或无关书名不命中"""
         assert title_matches_feedback(feedback, stored) is False
 
     def test_whitespace_is_ignored(self):
-        """首尾空白不影响匹配。"""
+        """首尾空白不影响匹配"""
         assert title_matches_feedback("  活着  ", " 活着 ") is True
 
 
 class TestNormalizeRecommendedBooks:
-    """推荐书目列表的归一化。"""
+    """推荐书目列表的归一化"""
 
     def test_non_list_becomes_empty(self):
-        """非列表输入归一为空列表。"""
+        """非列表输入归一为空列表"""
         assert _normalize_recommended_books("nope") == []
 
     def test_strings_become_title_dicts(self):
-        """字符串条目转成 title 字典。"""
+        """字符串条目转成 title 字典"""
         assert _normalize_recommended_books(["活着"]) == [{"title": "活着"}]
 
     def test_dicts_are_copied_not_aliased(self):
-        """字典条目被复制而非引用。"""
+        """字典条目被复制而非引用"""
         source = [{"title": "活着"}]
         result = _normalize_recommended_books(source)
         result[0]["title"] = "changed"
@@ -64,10 +64,10 @@ class TestNormalizeRecommendedBooks:
 
 
 class TestToolRegistry:
-    """工具注册表与提示词、前端的一致性。"""
+    """工具注册表与提示词、前端的一致性"""
 
     def test_registers_the_expected_tool_set(self):
-        """注册表的工具集合与预期清单一致。"""
+        """注册表的工具集合与预期清单一致"""
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()
@@ -118,27 +118,37 @@ class TestToolRegistry:
         }
 
     def test_frontend_tool_meta_covers_every_tool(self):
-        """前端 TOOL_META 的键与注册表一致。"""
+        """前端 TOOL_META 的键与注册表一致"""
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()
         names = {tool.name for tool in ToolRegistry.get_all()}
-        meta_path = Path(__file__).resolve().parents[2] / "frontend" / "src" / "utils" / "toolMeta.js"
+        meta_path = (
+            Path(__file__).resolve().parents[2]
+            / "frontend"
+            / "src"
+            / "utils"
+            / "toolMeta.js"
+        )
         source = meta_path.read_text(encoding="utf-8")
         keys = set(re.findall(r"^\s{2}([a-z_]+):\s*\{", source, re.MULTILINE))
         assert keys == names
 
     def test_every_registered_tool_is_documented_in_the_prompt(self):
-        """每个注册工具都出现在 TOOL_GUIDANCE。"""
+        """每个注册工具都出现在 TOOL_GUIDANCE"""
         from app.prompts.chat_prompt import TOOL_GUIDANCE
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()
-        undocumented = [t.name for t in ToolRegistry.get_all() if t.name not in TOOL_GUIDANCE]
+        undocumented = [
+            t.name for t in ToolRegistry.get_all() if t.name not in TOOL_GUIDANCE
+        ]
         assert not undocumented, f"tools missing from TOOL_GUIDANCE: {undocumented}"
 
-    def test_every_registered_tool_appears_in_the_quick_reference(self, quick_reference_section):
-        """每个注册工具都出现在场景工具速查表。"""
+    def test_every_registered_tool_appears_in_the_quick_reference(
+        self, quick_reference_section
+    ):
+        """每个注册工具都出现在场景工具速查表"""
         from app.prompts.chat_prompt import TOOL_GUIDANCE
         from app.tools.registry import ToolRegistry
 
@@ -147,8 +157,10 @@ class TestToolRegistry:
         missing = [t.name for t in ToolRegistry.get_all() if t.name not in section]
         assert not missing, f"tools missing from the quick-reference table: {missing}"
 
-    def test_broad_activity_queries_use_all_sources_and_current_time(self, quick_reference_section):
-        """笼统活动查询覆盖三路检索并先取当前时间。"""
+    def test_broad_activity_queries_use_all_sources_and_current_time(
+        self, quick_reference_section
+    ):
+        """笼统活动查询覆盖三路检索并先取当前时间"""
         from app.prompts.chat_prompt import TOOL_GUIDANCE
 
         section = quick_reference_section(TOOL_GUIDANCE)
@@ -160,7 +172,7 @@ class TestToolRegistry:
         assert "两组" in TOOL_GUIDANCE
 
     def test_initialize_defaults_is_idempotent(self):
-        """重复初始化不重复注册。"""
+        """重复初始化不重复注册"""
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()
@@ -169,7 +181,7 @@ class TestToolRegistry:
         assert len(ToolRegistry.get_all()) == first
 
     def test_every_tool_has_a_description(self):
-        """每个工具都有非空描述。"""
+        """每个工具都有非空描述"""
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()
@@ -177,9 +189,11 @@ class TestToolRegistry:
             assert tool.description.strip(), f"{tool.name} has no description"
 
     def test_merged_rag_tool_accepts_scope(self):
-        """search_knowledge_base 靠 scope 参数区分检索范围。"""
+        """search_knowledge_base 靠 scope 参数区分检索范围"""
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()
-        tool = next(t for t in ToolRegistry.get_all() if t.name == "search_knowledge_base")
+        tool = next(
+            t for t in ToolRegistry.get_all() if t.name == "search_knowledge_base"
+        )
         assert set(tool.args) == {"query", "scope", "limit"}

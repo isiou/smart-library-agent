@@ -1,4 +1,4 @@
-"""DeepSeek Files API：上传解析与删除；purpose 字段必须先于 file。"""
+"""DeepSeek Files API 上传与删除"""
 
 from __future__ import annotations
 
@@ -12,34 +12,34 @@ from app.services.deepseek.endpoints import FILES_PATH, api_base
 
 logger = logging.getLogger(__name__)
 
-# 上传加服务端解析的总超时：解析最长 120 秒，留上传余量。
+# 上传与服务端解析的总超时秒数
 UPLOAD_TIMEOUT_SECONDS = 180.0
 DELETE_TIMEOUT_SECONDS = 15.0
-# 文件有效期 30 天，到期上游自动清理。
+# 远端文件有效期天数
 FILE_TTL_SECONDS = 2592000
-# httpx.InvalidURL 不继承 HTTPError，畸形基址在组装请求时就抛出，必须单独并入。
+# 将畸形基址异常并入文件 API 错误
 _OUTBOUND_ERRORS = (httpx.HTTPError, httpx.InvalidURL)
 
 
 class FileApiError(RuntimeError):
-    """Files API 失败；消息是用户可读中文。"""
+    """Files API 调用失败"""
 
 
 async def upload_file(data: bytes, filename: str, purpose: str) -> dict:
-    """上传文件并等待服务端解析完成，返回文件对象（含 id 与 expires_at）。
+    """上传文件并等待解析完成
 
     Args:
-        data: 文件字节。
-        filename: 文件名。
-        purpose: text_recognition / rich_layout_recognition / user_data。
+        data: 文件字节
+        filename: 文件名
+        purpose: 文件用途
 
     Raises:
-        FileApiError: 未配置、上游失败或响应畸形。
+        FileApiError: 未配置、上游失败或响应畸形
     """
     if not DEEPSEEK_API_KEY:
         raise FileApiError("文件解析服务未配置")
     url = f"{api_base(DEEPSEEK_BASE_URL)}{FILES_PATH}"
-    # 有序元组列表保证 purpose 在 file 之前（官方硬要求，颠倒返回 400）。
+    # 有序元组保证 purpose 字段先于 file 字段
     fields = [
         ("purpose", (None, purpose)),
         ("expires_after[anchor]", (None, "created_at")),
@@ -49,14 +49,16 @@ async def upload_file(data: bytes, filename: str, purpose: str) -> dict:
     try:
         async with httpx.AsyncClient(timeout=UPLOAD_TIMEOUT_SECONDS) as client:
             response = await client.post(
-                url, headers={"Authorization": f"Bearer {DEEPSEEK_API_KEY}"}, files=fields
+                url,
+                headers={"Authorization": f"Bearer {DEEPSEEK_API_KEY}"},
+                files=fields,
             )
     except _OUTBOUND_ERRORS as e:
-        logger.warning("Files upload failed: %s", e)
+        logger.warning("文件上传失败：%s", e)
         raise FileApiError("文件解析暂时不可用，请稍后重试") from e
     if response.status_code != 200:
-        logger.warning("Files upload returned HTTP %d", response.status_code)
-        # 4xx 是这份文件本身不被接受，原样重传没有意义
+        logger.warning("文件上传返回 HTTP %d", response.status_code)
+        # 4xx 错误不重试上传
         if 400 <= response.status_code < 500:
             raise FileApiError("文件格式或大小不受支持，请检查后重新上传")
         raise FileApiError("文件解析暂时不可用，请稍后重试")
@@ -70,7 +72,7 @@ async def upload_file(data: bytes, filename: str, purpose: str) -> dict:
 
 
 async def delete_file(file_id: str) -> bool:
-    """best-effort 删除远端文件；失败只记日志，不阻断调用方。"""
+    """尽力删除远端文件并记录失败日志"""
     if not DEEPSEEK_API_KEY or not file_id:
         return False
     url = f"{api_base(DEEPSEEK_BASE_URL)}{FILES_PATH}/{file_id}"
@@ -81,5 +83,5 @@ async def delete_file(file_id: str) -> bool:
             )
         return response.status_code == 200
     except _OUTBOUND_ERRORS:
-        logger.warning("Files delete failed for %s", file_id)
+        logger.warning("文件 %s 删除失败", file_id)
         return False

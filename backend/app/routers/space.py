@@ -1,4 +1,4 @@
-"""空间使用分析端点，读取需登录、重算需管理员。"""
+"""空间使用分析端点"""
 
 from __future__ import annotations
 
@@ -37,12 +37,14 @@ router = APIRouter(prefix="/api/v1/space", tags=["space"])
 
 
 def _counts(rows) -> list[CountItem]:
-    """把分组计数行转成响应项。"""
-    return [CountItem(label=str(label), count=int(count)) for label, count in rows if label]
+    """将分组计数行转换为响应项"""
+    return [
+        CountItem(label=str(label), count=int(count)) for label, count in rows if label
+    ]
 
 
 def _thresholds_payload() -> dict:
-    """七个判定阈值的统一载荷。"""
+    """构造判定阈值载荷"""
     return {
         "peak_hour_ratio": svc.PEAK_HOUR_RATIO,
         "quiet_hour_ratio": svc.QUIET_HOUR_RATIO,
@@ -55,8 +57,12 @@ def _thresholds_payload() -> dict:
 
 
 async def _date_range(session: AsyncSession, column) -> dict:
-    """取日期列的最小最大值。"""
-    row = (await session.execute(select(func.min(column), func.max(column)).where(column.is_not(None)))).one()
+    """查询日期列的最小最大值"""
+    row = (
+        await session.execute(
+            select(func.min(column), func.max(column)).where(column.is_not(None))
+        )
+    ).one()
     lo, hi = row
     return {"from": str(lo) if lo else None, "to": str(hi) if hi else None}
 
@@ -66,15 +72,17 @@ async def space_overview(
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
-    """空间使用分析概览计数。"""
+    """查询空间使用分析概览计数"""
     counts = await svc.overview_counts(session)
-    insights = (await session.execute(select(func.count(SpaceInsight.id)))).scalar() or 0
+    insights = (
+        await session.execute(select(func.count(SpaceInsight.id)))
+    ).scalar() or 0
     return SpaceOverviewOut(**counts, insights=insights)
 
 
 @router.get("/thresholds", response_model=SpaceThresholdsOut)
 async def space_thresholds(_user=Depends(get_current_user)):
-    """判定阈值，便于复核页面上每一条结论是怎么来的。"""
+    """查询空间分析判定阈值"""
     return SpaceThresholdsOut(**_thresholds_payload())
 
 
@@ -84,10 +92,10 @@ async def space_insights(
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
-    """空间使用分析结论列表，默认读快照。
+    """查询空间分析结论
 
     Args:
-        refresh: 只重算不落库，且仅管理员可用。
+        refresh: 是否只重算不落库
     """
     if refresh and not is_admin(_user):
         raise HTTPException(
@@ -111,7 +119,9 @@ async def space_insights(
             ]
     except Exception as exc:
         logger.exception("space analysis failed")
-        raise HTTPException(status_code=503, detail="空间分析暂时不可用，请稍后重试。") from exc
+        raise HTTPException(
+            status_code=503, detail="空间分析暂时不可用，请稍后重试。"
+        ) from exc
 
     by_severity: dict[str, int] = {}
     for d in drafts:
@@ -129,12 +139,14 @@ async def space_refresh(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """显式重算空间使用分析并落库。"""
+    """重算空间分析并落库"""
     try:
         drafts = await svc.analyze_space_usage(session, persist=True)
     except Exception as exc:
         logger.exception("space analysis refresh failed")
-        raise HTTPException(status_code=503, detail="空间分析暂时不可用，请稍后重试。") from exc
+        raise HTTPException(
+            status_code=503, detail="空间分析暂时不可用，请稍后重试。"
+        ) from exc
     by_severity: dict[str, int] = {}
     for d in drafts:
         by_severity[d.severity] = by_severity.get(d.severity, 0) + 1
@@ -151,8 +163,10 @@ async def seat_usage(
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
-    """座位使用分布：区域 / 楼层 / 时段 / 状态。全部是聚合计数。"""
-    total = (await session.execute(select(func.count(SeatReservation.id)))).scalar() or 0
+    """查询座位使用分布"""
+    total = (
+        await session.execute(select(func.count(SeatReservation.id)))
+    ).scalar() or 0
 
     by_area = (
         await session.execute(
@@ -173,14 +187,18 @@ async def seat_usage(
     by_slot = (
         await session.execute(
             select(SeatReservation.time_slot, func.count(SeatReservation.id))
-            .where(SeatReservation.time_slot.is_not(None), SeatReservation.time_slot != "")
+            .where(
+                SeatReservation.time_slot.is_not(None), SeatReservation.time_slot != ""
+            )
             .group_by(SeatReservation.time_slot)
             .order_by(SeatReservation.time_slot)
         )
     ).all()
     by_status = (
         await session.execute(
-            select(SeatReservation.status, func.count(SeatReservation.id)).group_by(SeatReservation.status)
+            select(SeatReservation.status, func.count(SeatReservation.id)).group_by(
+                SeatReservation.status
+            )
         )
     ).all()
 
@@ -199,8 +217,10 @@ async def room_usage(
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
-    """研讨室使用分布：每间预约量 + 平均到组人数。"""
-    total = (await session.execute(select(func.count(StudyRoomReservation.id)))).scalar() or 0
+    """查询研讨室使用分布"""
+    total = (
+        await session.execute(select(func.count(StudyRoomReservation.id)))
+    ).scalar() or 0
     rooms = await svc._room_usage(session)
     by_slot = (
         await session.execute(
@@ -227,7 +247,7 @@ async def gate_flow(
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
-    """门禁人流分布：小时 / 通道 / 院系 + 到馆频次结构。"""
+    """查询门禁人流分布"""
     total = (await session.execute(select(func.count(GateAccess.id)))).scalar() or 0
     by_hour = await svc._gate_by_hour(session)
     by_gate = await svc._gate_by_gate(session)
@@ -256,11 +276,13 @@ async def top_readers_by_department(
     session: AsyncSession = Depends(get_session),
     _user=Depends(get_current_user),
 ):
-    """院系级到馆总量汇总，非个人排行。"""
+    """查询院系级到馆总量"""
     rows = (
         await session.execute(
             select(GateVisitCount.department, func.sum(GateVisitCount.visit_count))
-            .where(GateVisitCount.department.is_not(None), GateVisitCount.department != "")
+            .where(
+                GateVisitCount.department.is_not(None), GateVisitCount.department != ""
+            )
             .group_by(GateVisitCount.department)
             .order_by(func.sum(GateVisitCount.visit_count).desc())
             .limit(limit)

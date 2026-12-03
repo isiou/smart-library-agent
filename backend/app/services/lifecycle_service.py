@@ -1,4 +1,4 @@
-"""全生命周期读者服务：把读者阶段渲染成智能体的服务指引块。"""
+"""读者生命周期阶段的服务指引生成"""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from app.prompts.context_blocks import (
 from app.utils.datetimes import now_local_naive
 
 
-# 阶段标识
+# 生命周期阶段标识
 FRESHMAN = "freshman"
 SOPHOMORE = "sophomore"
 JUNIOR = "junior"
@@ -29,19 +29,19 @@ UNKNOWN = "unknown"
 
 @dataclass(frozen=True)
 class LifecycleStage:
-    """一个生命周期阶段的服务重点与工具偏好。"""
+    """阶段服务重点与工具偏好"""
 
     key: str
     label: str
-    # 该阶段读者服务的重点（会渲染进 prompt）
+    # 阶段服务重点
     focus: tuple[str, ...]
-    # 该阶段应优先使用的工具
+    # 阶段优先工具
     preferred_tools: tuple[str, ...] = ()
-    # 该阶段特有的提示（给 Agent 的行为约束）
+    # 阶段特有行为约束
     cautions: tuple[str, ...] = field(default=())
 
     def to_dict(self) -> dict:
-        """转成可序列化字典。"""
+        """转换为可序列化字典"""
         return {
             "stage": self.key,
             "label": self.label,
@@ -170,8 +170,10 @@ _LABEL_MAP = {
 }
 
 
-def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | None = None) -> LifecycleStage:
-    """把库里存的 `grade`（以及 `role`）映射到生命周期阶段。"""
+def infer_stage(
+    grade: str | None, role: str | None = None, *, now: datetime | None = None
+) -> LifecycleStage:
+    """将年级与角色映射到生命周期阶段"""
     year = (now or now_local_naive()).year
 
     if role == "teacher":
@@ -183,12 +185,12 @@ def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | N
     if not raw:
         return STAGES[UNKNOWN]
 
-    # 显式标签，可能带后缀，如「大二在读」。
+    # 显式阶段标签样例
     for label, key in _LABEL_MAP.items():
         if label in raw:
             return STAGES[key]
 
-    # 入学年份：2023 / 2023级 / 23，两位形式必须是独立数字。
+    # 入学年份格式样例
     four = re.search(r"(20\d{2})", raw)
     if four:
         enrolled = int(four.group(1))
@@ -201,7 +203,7 @@ def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | N
     if not (1990 <= enrolled <= year + 1):
         return STAGES[UNKNOWN]
 
-    years_in = year - enrolled + 1  # 入学当年 = 第 1 年
+    years_in = year - enrolled + 1  # 入学当年为第一阶段
     if years_in <= 1:
         return STAGES[FRESHMAN]
     if years_in == 2:
@@ -218,7 +220,7 @@ def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | N
 def build_lifecycle_block(
     stage: LifecycleStage, *, department: str | None = None, major: str | None = None
 ) -> str:
-    """渲染注入智能体上下文的本阶段服务指引。"""
+    """渲染当前阶段的服务指引"""
     who = "、".join(p for p in (department, major) if p)
     lines = [LIFECYCLE_HEADER.format(label=stage.label)]
     if who:
@@ -233,7 +235,7 @@ def build_lifecycle_block(
 
 
 def stage_for_user(user) -> LifecycleStage:
-    """ORM `User`（游客传 `None`）的便捷包装。"""
+    """包装用户对象为生命周期读者"""
     if user is None:
         return STAGES[UNKNOWN]
     return infer_stage(getattr(user, "grade", None), getattr(user, "role", None))

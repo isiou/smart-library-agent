@@ -654,8 +654,7 @@ async def seed():
             ),
             KnowledgeEntry(
                 title="开馆时间",
-                content=(
-                    """
+                content=("""
                     开放时间
                     1. 平日开放时间：07:00-23:00
 
@@ -667,8 +666,7 @@ async def seed():
                     周一至周五 08:00-12:00，13:00-17:00
 
                     2. 短时开放时间：08:00-17:00
-                    （寒暑假及国家法定节假日短时开放，具体以图书馆公告为准）"""
-                ),
+                    （寒暑假及国家法定节假日短时开放，具体以图书馆公告为准）"""),
                 category="常见问题",
                 source="手动录入",
             ),
@@ -749,10 +747,16 @@ async def seed():
             ),
         ]
         # 种子脚本绕过 API 校验，分类与来源在此自行拦截。
-        invalid_categories = sorted({e.category for e in knowledge_entries} - set(KNOWLEDGE_CATEGORIES))
-        invalid_sources = sorted({e.source for e in knowledge_entries} - set(KNOWLEDGE_SOURCES))
+        invalid_categories = sorted(
+            {e.category for e in knowledge_entries} - set(KNOWLEDGE_CATEGORIES)
+        )
+        invalid_sources = sorted(
+            {e.source for e in knowledge_entries} - set(KNOWLEDGE_SOURCES)
+        )
         if invalid_categories or invalid_sources:
-            raise ValueError(f"种子知识条目包含非法分类 {invalid_categories} 或来源 {invalid_sources}")
+            raise ValueError(
+                f"种子知识条目包含非法分类 {invalid_categories} 或来源 {invalid_sources}"
+            )
         session.add_all(knowledge_entries)
 
         await session.flush()
@@ -822,17 +826,39 @@ async def seed():
         # 偏好标签（由借阅与对话习得）
 
         preference_tags = [
-            UserPreferenceTag(user_id=users[1].id, tag="科幻", weight=5, source="borrowing"),
-            UserPreferenceTag(user_id=users[1].id, tag="算法", weight=4, source="borrowing"),
-            UserPreferenceTag(user_id=users[1].id, tag="Python", weight=4, source="borrowing"),
-            UserPreferenceTag(user_id=users[1].id, tag="深度学习", weight=3, source="borrowing"),
-            UserPreferenceTag(user_id=users[1].id, tag="人工智能", weight=3, source="explicit"),
-            UserPreferenceTag(user_id=users[1].id, tag="刘慈欣", weight=3, source="chat"),
-            UserPreferenceTag(user_id=users[2].id, tag="古典文学", weight=5, source="borrowing"),
-            UserPreferenceTag(user_id=users[2].id, tag="历史", weight=4, source="borrowing"),
-            UserPreferenceTag(user_id=users[2].id, tag="诗歌", weight=3, source="explicit"),
-            UserPreferenceTag(user_id=users[2].id, tag="哲学", weight=2, source="borrowing"),
-            UserPreferenceTag(user_id=users[2].id, tag="小说", weight=3, source="explicit"),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="科幻", weight=5, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="算法", weight=4, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="Python", weight=4, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="深度学习", weight=3, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="人工智能", weight=3, source="explicit"
+            ),
+            UserPreferenceTag(
+                user_id=users[1].id, tag="刘慈欣", weight=3, source="chat"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="古典文学", weight=5, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="历史", weight=4, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="诗歌", weight=3, source="explicit"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="哲学", weight=2, source="borrowing"
+            ),
+            UserPreferenceTag(
+                user_id=users[2].id, tag="小说", weight=3, source="explicit"
+            ),
         ]
         session.add_all(preference_tags)
 

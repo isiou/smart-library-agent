@@ -1,4 +1,4 @@
-"""健康检查端点：轻量存活与依赖就绪。"""
+"""存活探测与依赖就绪健康检查端点"""
 
 from __future__ import annotations
 
@@ -36,22 +36,24 @@ _external_lock = asyncio.Lock()
 
 
 def _base_payload() -> dict:
-    """构造基础响应字段。"""
+    """构造健康检查基础响应字段"""
     return {"service": "AI Library System", "version": "0.1.0"}
 
 
 def _check(status: str, latency_ms: float, detail: str = "") -> dict:
-    """构造单项检查结果。"""
+    """构造单项依赖检查结果"""
     return {"status": status, "latency_ms": round(latency_ms, 1), "detail": detail}
 
 
 def _log_failure(name: str, exc: BaseException | None = None) -> None:
-    """把内部异常写进日志；响应只保留固定类别文案。"""
-    logger.warning("health check %s failed (request_id=%s)", name, request_id.get(""), exc_info=exc)
+    """将内部异常写入日志，响应仅保留固定文案"""
+    logger.warning(
+        "依赖检查 %s 失败，request_id=%s", name, request_id.get(""), exc_info=exc
+    )
 
 
 async def _check_database() -> dict:
-    """探测数据库连通性。"""
+    """探测 SQLite 数据库连通性"""
     started = time.perf_counter()
     try:
 
@@ -67,7 +69,7 @@ async def _check_database() -> dict:
 
 
 async def _check_chroma() -> dict:
-    """探测向量库连通性。"""
+    """探测 ChromaDB 向量库连通性"""
     started = time.perf_counter()
     try:
 
@@ -84,7 +86,7 @@ async def _check_chroma() -> dict:
 
 
 def _check_embedding() -> dict:
-    """读取嵌入模型就绪状态。"""
+    """读取嵌入模型就绪状态"""
     from app.utils.runtime_status import embedding_status
 
     ready, error = embedding_status()
@@ -96,7 +98,7 @@ def _check_embedding() -> dict:
 
 
 async def _check_deepseek() -> dict:
-    """探测 DeepSeek API 连通性。"""
+    """探测 DeepSeek API 连通性"""
     if LLM_PROVIDER != "deepseek":
         return _check("disabled", 0.0, "LLM_PROVIDER 不是 deepseek")
     if not DEEPSEEK_API_KEY:
@@ -117,11 +119,13 @@ async def _check_deepseek() -> dict:
         return _check("ok", (time.perf_counter() - started) * 1000)
     except Exception as exc:
         _log_failure("deepseek", exc)
-        return _check("error", (time.perf_counter() - started) * 1000, "DeepSeek 连接失败")
+        return _check(
+            "error", (time.perf_counter() - started) * 1000, "DeepSeek 连接失败"
+        )
 
 
 async def _check_opac() -> dict:
-    """探测在线 OPAC 连通性。"""
+    """探测在线 OPAC 连通性"""
     if not ONLINE_DATA_ENABLED or BOOK_DATA_SOURCE != "online":
         return _check("disabled", 0.0, "当前未启用在线 OPAC")
     started = time.perf_counter()
@@ -141,14 +145,20 @@ async def _check_opac() -> dict:
 
 
 async def _external_checks() -> dict:
-    """带缓存与锁的外部依赖检查。"""
+    """执行带缓存与锁保护的外部依赖检查"""
     global _external_cache
     now = time.monotonic()
-    if _external_cache is not None and now - _external_cache[0] < _EXTERNAL_CACHE_SECONDS:
+    if (
+        _external_cache is not None
+        and now - _external_cache[0] < _EXTERNAL_CACHE_SECONDS
+    ):
         return _external_cache[1]
     async with _external_lock:
         now = time.monotonic()
-        if _external_cache is not None and now - _external_cache[0] < _EXTERNAL_CACHE_SECONDS:
+        if (
+            _external_cache is not None
+            and now - _external_cache[0] < _EXTERNAL_CACHE_SECONDS
+        ):
             return _external_cache[1]
         deepseek, opac = await asyncio.gather(_check_deepseek(), _check_opac())
         checks = {"deepseek": deepseek, "opac": opac}
@@ -158,24 +168,29 @@ async def _external_checks() -> dict:
 
 @router.get("/api/v1/health")
 async def health_check():
-    """轻量存活检查，兼容启动脚本与探活。"""
+    """返回轻量存活状态供启动脚本与探活使用"""
     return {"status": "ok", **_base_payload()}
 
 
 @router.get("/api/v1/health/live")
 async def health_live():
-    """进程存活检查，不触依赖。"""
+    """返回进程存活状态，不探测任何依赖"""
     return {"status": "ok", **_base_payload()}
 
 
 @router.get("/api/v1/health/ready")
 async def health_ready():
-    """依赖就绪检查：核心依赖失败返回 503，辅助依赖失败仅标记 degraded。"""
+    """检查依赖就绪状态，核心失败返回 503 且辅助失败标记 degraded"""
     database, chroma = await asyncio.gather(_check_database(), _check_chroma())
     embedding = _check_embedding()
     external = await _external_checks()
 
-    checks = {"database": database, "chroma": chroma, "embedding": embedding, **external}
+    checks = {
+        "database": database,
+        "chroma": chroma,
+        "embedding": embedding,
+        **external,
+    }
     core_ok = all(checks[key]["status"] == "ok" for key in _CORE_KEYS)
     aux_ok = all(checks[key]["status"] in ("ok", "disabled") for key in _AUX_KEYS)
     if not core_ok:
@@ -186,8 +201,10 @@ async def health_ready():
         status = "ok"
 
     if core_ok and not aux_ok:
-        degraded = sorted(key for key in _AUX_KEYS if checks[key]["status"] not in ("ok", "disabled"))
-        logger.error("health degraded but returning 200: %s", ", ".join(degraded))
+        degraded = sorted(
+            key for key in _AUX_KEYS if checks[key]["status"] not in ("ok", "disabled")
+        )
+        logger.error("健康状态降级但返回 200：%s", ", ".join(degraded))
 
     payload = {
         "status": status,

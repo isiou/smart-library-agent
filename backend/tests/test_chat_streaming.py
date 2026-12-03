@@ -1,4 +1,4 @@
-"""最终回答的流式行为：首 token、工具轮撤回与思考时长。"""
+"""最终回答的流式行为：首 token、工具轮撤回与思考时长"""
 
 from __future__ import annotations
 
@@ -12,23 +12,29 @@ from app.services.agent_service import AgentService
 
 
 class _Chunk:
-    """最小流式分片：只暴露回答、思考与工具调用三个信号。"""
+    """最小流式分片：只暴露回答、思考与工具调用三个信号"""
 
-    def __init__(self, content: str = "", reasoning: str | None = None, tool: bool = False):
+    def __init__(
+        self, content: str = "", reasoning: str | None = None, tool: bool = False
+    ):
         self.content = content
-        self.additional_kwargs = {"reasoning_content": reasoning} if reasoning is not None else {}
-        self.tool_call_chunks = [{"name": "lookup", "args": "", "id": "call-1", "index": 0}] if tool else []
+        self.additional_kwargs = (
+            {"reasoning_content": reasoning} if reasoning is not None else {}
+        )
+        self.tool_call_chunks = (
+            [{"name": "lookup", "args": "", "id": "call-1", "index": 0}] if tool else []
+        )
 
 
 class _FakeAgent:
-    """按延迟回放事件的 Agent 替身。"""
+    """按延迟回放事件的 Agent 替身"""
 
     def __init__(self, events: list[tuple[float, dict]], state: dict):
         self.events = events
         self.state = state
 
     async def astream_events(self, *args, **kwargs):
-        """按预设延迟逐个发出事件。"""
+        """按预设延迟逐个发出事件"""
         for delay, event in self.events:
             if delay:
                 await asyncio.sleep(delay)
@@ -38,20 +44,24 @@ class _FakeAgent:
 
 
 def _install_agent(monkeypatch, events: list[tuple[float, dict]], state: dict) -> None:
-    """把假 Agent 安装进 AgentService。"""
+    """把假 Agent 安装进 AgentService"""
 
     async def fake_get_agent(cls, persona_key=None, thinking=False, server_web=False):
-        """返回假 Agent 的工厂桩。"""
+        """返回假 Agent 的工厂桩"""
         return _FakeAgent(events, state)
 
     monkeypatch.setattr(AgentService, "_get_agent", classmethod(fake_get_agent))
 
 
-async def _collect(events: list[tuple[float, dict]], state: dict, **kwargs) -> tuple[list[dict], float]:
-    """收集 run_stream 事件并记录首 token 时间。"""
+async def _collect(
+    events: list[tuple[float, dict]], state: dict, **kwargs
+) -> tuple[list[dict], float]:
+    """收集 run_stream 事件并记录首 token 时间"""
     emitted = []
     started = time.monotonic()
-    async for event in AgentService.run_stream([{"role": "user", "content": "测试问题"}], **kwargs):
+    async for event in AgentService.run_stream(
+        [{"role": "user", "content": "测试问题"}], **kwargs
+    ):
         if event["type"] == "token" and "first_token_at" not in state:
             state["first_token_at"] = time.monotonic()
         emitted.append(event)
@@ -59,16 +69,44 @@ async def _collect(events: list[tuple[float, dict]], state: dict, **kwargs) -> t
 
 
 async def test_final_answer_starts_before_model_end(monkeypatch):
-    """首 token 在模型 end 事件之前下发。"""
+    """首 token 在模型 end 事件之前下发"""
     state = {}
     _install_agent(
         monkeypatch,
         [
             (0.0, {"event": "on_chat_model_start", "run_id": "r1"}),
-            (0.0, {"event": "on_chat_model_stream", "run_id": "r1", "data": {"chunk": _Chunk("第一")}}),
-            (0.05, {"event": "on_chat_model_stream", "run_id": "r1", "data": {"chunk": _Chunk("段")}}),
-            (0.20, {"event": "on_chat_model_stream", "run_id": "r1", "data": {"chunk": _Chunk("完成")}}),
-            (0.21, {"event": "on_chat_model_end", "run_id": "r1", "data": {"output": AIMessage(content="")}}),
+            (
+                0.0,
+                {
+                    "event": "on_chat_model_stream",
+                    "run_id": "r1",
+                    "data": {"chunk": _Chunk("第一")},
+                },
+            ),
+            (
+                0.05,
+                {
+                    "event": "on_chat_model_stream",
+                    "run_id": "r1",
+                    "data": {"chunk": _Chunk("段")},
+                },
+            ),
+            (
+                0.20,
+                {
+                    "event": "on_chat_model_stream",
+                    "run_id": "r1",
+                    "data": {"chunk": _Chunk("完成")},
+                },
+            ),
+            (
+                0.21,
+                {
+                    "event": "on_chat_model_end",
+                    "run_id": "r1",
+                    "data": {"output": AIMessage(content="")},
+                },
+            ),
         ],
         state,
     )
@@ -84,7 +122,7 @@ async def test_final_answer_starts_before_model_end(monkeypatch):
 
 
 async def test_tool_round_text_is_retracted_before_final_answer(monkeypatch):
-    """工具轮的过程文字经 token_reset 撤回，不进最终答案。"""
+    """工具轮的过程文字经 token_reset 撤回，不进最终答案"""
     state = {}
     _install_agent(
         monkeypatch,
@@ -158,7 +196,7 @@ async def test_tool_round_text_is_retracted_before_final_answer(monkeypatch):
 
 
 async def test_reasoning_seconds_excludes_answer_generation(monkeypatch):
-    """思考时长只计思考段，不含回答生成时间。"""
+    """思考时长只计思考段，不含回答生成时间"""
     state = {}
     _install_agent(
         monkeypatch,
@@ -172,8 +210,22 @@ async def test_reasoning_seconds_excludes_answer_generation(monkeypatch):
                     "data": {"chunk": _Chunk("", reasoning="先想一想")},
                 },
             ),
-            (0.6, {"event": "on_chat_model_stream", "run_id": "r1", "data": {"chunk": _Chunk("答案")}}),
-            (1.8, {"event": "on_chat_model_end", "run_id": "r1", "data": {"output": AIMessage(content="")}}),
+            (
+                0.6,
+                {
+                    "event": "on_chat_model_stream",
+                    "run_id": "r1",
+                    "data": {"chunk": _Chunk("答案")},
+                },
+            ),
+            (
+                1.8,
+                {
+                    "event": "on_chat_model_end",
+                    "run_id": "r1",
+                    "data": {"output": AIMessage(content="")},
+                },
+            ),
         ],
         state,
     )
@@ -185,7 +237,7 @@ async def test_reasoning_seconds_excludes_answer_generation(monkeypatch):
 
 
 async def test_end_only_answer_is_still_emitted(monkeypatch):
-    """只在 end 给出完整文本回答时也要下发。"""
+    """只在 end 给出完整文本回答时也要下发"""
     state = {}
     _install_agent(
         monkeypatch,
@@ -204,16 +256,19 @@ async def test_end_only_answer_is_still_emitted(monkeypatch):
     )
 
     emitted, _ = await _collect([], state)
-    assert "".join(e["data"]["text"] for e in emitted if e["type"] == "token") == "完整回答"
+    assert (
+        "".join(e["data"]["text"] for e in emitted if e["type"] == "token")
+        == "完整回答"
+    )
 
 
 def test_route_forwards_token_reset_and_sources_before_tokens(client, monkeypatch):
-    """路由提前发 sources 并转发 token_reset，full_response 不含前缀。"""
+    """路由提前发 sources 并转发 token_reset，full_response 不含前缀"""
     from app.routers import chat as chat_router
     from app.utils.context import get_sources_collector
 
     async def fake_run_stream(messages, **kwargs):
-        """发出来源、撤回与最终答案的流式桩。"""
+        """发出来源、撤回与最终答案的流式桩"""
         collector = get_sources_collector()
         assert collector is not None
         collector.add(
@@ -228,18 +283,25 @@ def test_route_forwards_token_reset_and_sources_before_tokens(client, monkeypatc
                 }
             ]
         )
-        yield {"type": "tool_result", "data": {"tool": "search_knowledge_base", "content": "[参考 1] 规则"}}
+        yield {
+            "type": "tool_result",
+            "data": {"tool": "search_knowledge_base", "content": "[参考 1] 规则"},
+        }
         yield {"type": "token", "data": {"text": "工具轮前缀"}}
         yield {"type": "token_reset", "data": {"keep_chars": 0}}
         yield {"type": "token", "data": {"text": "最终答案"}}
         yield {"type": "done", "data": {"reasoning_seconds": None}}
 
     async def fake_clear(cls, session_id):
-        """checkpoint 清理桩。"""
+        """checkpoint 清理桩"""
         return None
 
-    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
-    monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
+    monkeypatch.setattr(
+        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
+    )
+    monkeypatch.setattr(
+        chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
+    )
 
     response = client.post(
         "/api/v1/chat/messages",
@@ -266,7 +328,7 @@ def test_route_forwards_token_reset_and_sources_before_tokens(client, monkeypatc
 
 
 async def test_route_closes_local_tool_step_by_result(client, student, monkeypatch):
-    """本地工具先发 running，再由 `tool_result` 收口。"""
+    """本地工具先发 running，再由 `tool_result` 收口"""
     from sqlalchemy import select
 
     from app.database.models import ChatMessage
@@ -274,8 +336,11 @@ async def test_route_closes_local_tool_step_by_result(client, student, monkeypat
     from app.routers import chat as chat_router
 
     async def fake_run_stream(messages, **kwargs):
-        """回放一轮本地工具调用与结果。"""
-        yield {"type": "tool_call", "data": {"tool": "search_books", "args": {"q": "三体"}}}
+        """回放一轮本地工具调用与结果"""
+        yield {
+            "type": "tool_call",
+            "data": {"tool": "search_books", "args": {"q": "三体"}},
+        }
         yield {
             "type": "tool_result",
             "data": {"tool": "search_books", "content": "- 《三体》\n- 《球状闪电》"},
@@ -284,11 +349,15 @@ async def test_route_closes_local_tool_step_by_result(client, student, monkeypat
         yield {"type": "done", "data": {"reasoning_seconds": None}}
 
     async def fake_clear(cls, session_id):
-        """checkpoint 清理桩。"""
+        """checkpoint 清理桩"""
         return None
 
-    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
-    monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
+    monkeypatch.setattr(
+        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
+    )
+    monkeypatch.setattr(
+        chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
+    )
 
     created = client.post("/api/v1/chat/sessions", json={}, headers=student)
     assert created.status_code == 201, created.text
@@ -313,7 +382,7 @@ async def test_route_closes_local_tool_step_by_result(client, student, monkeypat
             ).scalar_one()
 
         step = {"tool": "search_books", "status": "done", "summary": "找到 2 条结果"}
-        # 回归绊线：把 tool_call 一律当终态会留下 running 步骤，并重复追加一条工具记录。
+        # 回归绊线：把 tool_call 一律当终态会留下 running 步骤，并重复追加一条工具记录
         assert row.process_steps == [{"type": "tool", "call": step}]
         assert row.tool_steps == [step]
     finally:
@@ -321,7 +390,7 @@ async def test_route_closes_local_tool_step_by_result(client, student, monkeypat
 
 
 def test_route_sets_current_question_for_whole_turn(client, monkeypatch):
-    """路由在流式期间把本轮用户问题写进 current_question，回合结束后复原。"""
+    """路由在流式期间把本轮用户问题写进 current_question，回合结束后复原"""
     from app.routers import chat as chat_router
     from app.utils.context import current_question
 
@@ -330,18 +399,22 @@ def test_route_sets_current_question_for_whole_turn(client, monkeypatch):
     tail: list[str] = []
 
     async def fake_run_stream(messages, **kwargs):
-        """记录流式期间与收尾前的原始问题值的流式桩。"""
+        """记录流式期间与收尾前的原始问题值的流式桩"""
         during.append(current_question.get())
         yield {"type": "token", "data": {"text": "答案"}}
         yield {"type": "done", "data": {"reasoning_seconds": None}}
         tail.append(current_question.get())
 
     async def fake_clear(cls, session_id):
-        """checkpoint 清理桩。"""
+        """checkpoint 清理桩"""
         return None
 
-    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
-    monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
+    monkeypatch.setattr(
+        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
+    )
+    monkeypatch.setattr(
+        chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
+    )
 
     response = client.post(
         "/api/v1/chat/messages",
@@ -349,7 +422,7 @@ def test_route_sets_current_question_for_whole_turn(client, monkeypatch):
     )
     assert response.status_code == 200
 
-    # 回归绊线：删掉路由的 set 行后这里拿到空串，检索只能退回 query，原问题静默丢失。
+    # 回归绊线：删掉路由的 set 行后这里拿到空串，检索只能退回 query，原问题静默丢失
     assert during == [question]
     assert tail == [question]
     assert current_question.get() == ""

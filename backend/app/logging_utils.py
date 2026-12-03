@@ -1,4 +1,4 @@
-"""日志过滤器：access log 不记录查询串，应用日志带 request_id。"""
+"""日志过滤器（剥离查询串与注入 request_id）"""
 
 from __future__ import annotations
 
@@ -8,19 +8,19 @@ from app.utils.context import get_request_id
 
 
 class RequestIDFilter(logging.Filter):
-    """把当前请求的 request_id 写进 LogRecord，供 formatter 关联同一次请求。"""
+    """向日志记录注入当前请求的 request_id"""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        """给记录附上 request_id，始终放行。"""
+        """注入 request_id 属性并放行日志"""
         record.request_id = get_request_id() or "-"
         return True
 
 
 class StripQueryFilter(logging.Filter):
-    """把 uvicorn access log 里的 path?query 截断为 path，避免查询内容落盘。"""
+    """截断访问日志路径中的 URL 查询字符串"""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        """截断 access log 路径里的查询串，始终放行。"""
+        """清理访问日志路径参数中的查询串并放行日志"""
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3:
             full_path = str(args[2])

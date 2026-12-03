@@ -1,4 +1,4 @@
-"""阅读活动档案工具：按专题检索官网阅读活动文章，发布日期不是活动开始时间。"""
+"""阅读活动档案检索工具"""
 
 from __future__ import annotations
 
@@ -22,12 +22,14 @@ _MAX_ROWS = 20
 _DEFAULT_ROWS = 8
 
 
-def resolve_project(value: str, projects: list[tuple[str, str]]) -> tuple[str, str] | None:
-    """按专题 key、完整标题或包含关系解析专题，空输入返回 None。
+def resolve_project(
+    value: str, projects: list[tuple[str, str]]
+) -> tuple[str, str] | None:
+    """解析专题标识或名称
 
     Args:
-        value: 专题 key 或名称。
-        projects: 可用专题的 (key, label) 列表。
+        value: 专题标识或名称
+        projects: 可用专题列表
     """
     text = (value or "").strip().lower()
     if not text:
@@ -43,29 +45,37 @@ def resolve_project(value: str, projects: list[tuple[str, str]]) -> tuple[str, s
 
 
 def _project_catalog(rows: list[tuple[str, str, int]]) -> str:
-    """把专题列表格式化为行文本。"""
+    """将专题列表格式化为文本"""
     return "\n".join(f"- {label}（{count} 篇）" for _key, label, count in rows)
 
 
 def _date_label(item: ReadingArticle) -> str:
-    """格式化文章发布日期，缺失时给兜底文字。"""
+    """格式化文章发布日期"""
     return item.published_at.strftime("%Y-%m-%d") if item.published_at else "日期未注明"
 
 
 async def _load_projects(session) -> list[tuple[str, str, int]]:
-    """按专题聚合文章数，按数量降序返回。"""
+    """按专题聚合文章数"""
     rows = (
         await session.execute(
-            select(ReadingArticle.project_key, ReadingArticle.project_label, func.count(ReadingArticle.id))
+            select(
+                ReadingArticle.project_key,
+                ReadingArticle.project_label,
+                func.count(ReadingArticle.id),
+            )
             .group_by(ReadingArticle.project_key, ReadingArticle.project_label)
-            .order_by(func.count(ReadingArticle.id).desc(), ReadingArticle.project_label)
+            .order_by(
+                func.count(ReadingArticle.id).desc(), ReadingArticle.project_label
+            )
         )
     ).all()
     return [(key, label, count) for key, label, count in rows]
 
 
 @tool
-async def list_reading_activities(project: str = "", keyword: str = "", limit: int = 8) -> str:
+async def list_reading_activities(
+    project: str = "", keyword: str = "", limit: int = 8
+) -> str:
     """
     工具作用：按专题或关键词检索图书馆官网的阅读活动档案文章。
     使用条件：读者询问读书节、阅读推广专题、讲座回顾、比赛或往期阅读活动文章时调用；本工具对应活动中心的「阅读活动档案」视图。读者笼统询问近期活动时，先取 `get_current_datetime`，再与 `list_activities`、`search_latest_news` 在同一轮并用；本工具返回的是文章档案，不是排期活动，`published_at` 不是活动开始时间，超过 30 天的文章不得称为“最近活动”。
@@ -93,13 +103,18 @@ async def list_reading_activities(project: str = "", keyword: str = "", limit: i
             projects = [(key, label) for key, label, _count in project_rows]
             selected = resolve_project(normalized_project, projects)
             if normalized_project and selected is None:
-                return f"没有找到专题「{normalized_project}」。可用专题：\n" + _project_catalog(project_rows)
+                return (
+                    f"没有找到专题「{normalized_project}」。可用专题：\n"
+                    + _project_catalog(project_rows)
+                )
 
             stmt = select(ReadingArticle)
             if selected is not None:
                 stmt = stmt.where(ReadingArticle.project_key == selected[0])
 
-            words = [word.strip("，。？?！!、：:；;（）()\"'") for word in keyword.split()]
+            words = [
+                word.strip("，。？?！!、：:；;（）()\"'") for word in keyword.split()
+            ]
             words = [word for word in words if len(word) >= 2][:5]
             if words:
                 terms = [
@@ -111,7 +126,9 @@ async def list_reading_activities(project: str = "", keyword: str = "", limit: i
                 ]
                 stmt = stmt.where(or_(*terms))
 
-            total = (await session.scalar(select(func.count()).select_from(stmt.subquery()))) or 0
+            total = (
+                await session.scalar(select(func.count()).select_from(stmt.subquery()))
+            ) or 0
             rows = (
                 await session.scalars(
                     stmt.order_by(
@@ -124,7 +141,10 @@ async def list_reading_activities(project: str = "", keyword: str = "", limit: i
             if not rows:
                 scope = f"专题「{selected[1]}」" if selected else "全部专题"
                 suffix = f"（关键词「{keyword}」）" if keyword else ""
-                return f"{scope}没有匹配的阅读活动文章{suffix}。可用专题：\n" + _project_catalog(project_rows)
+                return (
+                    f"{scope}没有匹配的阅读活动文章{suffix}。可用专题：\n"
+                    + _project_catalog(project_rows)
+                )
 
             source_items = [
                 {
@@ -163,9 +183,11 @@ async def list_reading_activities(project: str = "", keyword: str = "", limit: i
             if item.summary:
                 lines.append(f"  摘要：{item.summary[:180]}")
         lines.append("")
-        lines.append("以上为官网文章档案；发布日期不是活动开始时间，活动时间与报名以原文为准。")
+        lines.append(
+            "以上为官网文章档案；发布日期不是活动开始时间，活动时间与报名以原文为准。"
+        )
         return "\n".join(lines)
     except Exception:
-        # 工具返回文本会进入模型上下文，不能带 SQL、文件路径等内部细节。
+        # 工具返回文本不含内部实现细节
         logger.exception("list_reading_activities tool failed")
         return "阅读活动查询失败，请稍后重试。"

@@ -1,4 +1,4 @@
-"""DeepSeek ASR 代理：校验音频形状，整段转发转写。"""
+"""DeepSeek ASR 音频校验与整段转发转写代理"""
 
 from __future__ import annotations
 
@@ -17,28 +17,28 @@ MAX_ASR_BYTES = 8 * 1024 * 1024
 MAX_ASR_SECONDS = 120
 ASR_TIMEOUT_SECONDS = 60.0
 
-# 零长 chunk 可让遍历在上传上限内空转，超过该块数按无效音频处理。
+# 零长 chunk 可使遍历空转，超过该块数按无效音频处理
 MAX_WAV_CHUNKS = 16
 
-# Ogg 页固定头 27 字节，granule position 在偏移 6 的 8 字节小端；Opus 按 48kHz 计数。
+# Ogg 页头 27 字节，granule position 为偏移 6 处 8 字节小端，Opus 按 48kHz 计数
 _OGG_HEADER_BYTES = 27
 _OGG_GRANULE_OFFSET = 6
 _OPUS_GRANULE_RATE = 48000
-# 单页最大约 65 KiB，末页页头必然落在尾部窗口内；窗口与候选数一起把扫描成本限成常数。
+# 单页最大约 65 KiB，尾部窗口与候选页数将扫描成本限为常数
 _OGG_SCAN_BYTES = 96 * 1024
 _OGG_SCAN_PAGES = 256
 
 
 class AsrError(RuntimeError):
-    """音频不合法或上游转写失败；消息是用户可读中文。"""
+    """音频不合法或上游转写失败异常，消息可直接展示给用户"""
 
 
 class AsrUnavailable(AsrError):
-    """上游服务不可用；与音频校验失败区分。"""
+    """上游服务不可用异常，与音频校验失败区分"""
 
 
 def _wav_seconds(data: bytes) -> float | None:
-    """解析 WAV 头时长；不是有效 16 位 PCM WAV 时返回 None。"""
+    """解析 WAV 头时长，非 16 位 PCM WAV 返回 None"""
     if len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         return None
     pos = 12
@@ -53,7 +53,7 @@ def _wav_seconds(data: bytes) -> float | None:
             chunk_id = data[pos : pos + 4]
             size = struct.unpack("<I", data[pos + 4 : pos + 8])[0]
             if chunk_id == b"fmt " and size >= 16:
-                # 块头声明的长度可能超出剩余字节，解包前先确认 fmt 载荷完整。
+                # 块头声明长度可能超出剩余字节，解包前先确认 fmt 载荷完整
                 if pos + 24 > len(data):
                     return None
                 audio_format, _channels, _rate, byte_rate, _align, bits = struct.unpack(
@@ -73,25 +73,27 @@ def _wav_seconds(data: bytes) -> float | None:
 
 
 def _ogg_page_seconds(data: bytes, pos: int) -> float | None:
-    """解析从 `pos` 开始的 Ogg 页时长；页不完整或 granule 缺省时返回 None。"""
+    """解析指定位置 Ogg 页时长，页不完整或 granule 缺省返回 None"""
     if pos + _OGG_HEADER_BYTES > len(data):
         return None
     page_segments = data[pos + 26]
     body_start = pos + _OGG_HEADER_BYTES + page_segments
     if body_start > len(data):
         return None
-    # 段表各项之和是页体长度；页没有完整落在缓冲区内就不能信它的 granule。
+    # 段表各项之和为页体长度，页不完整时其 granule 不可信
     if body_start + sum(data[pos + _OGG_HEADER_BYTES : body_start]) > len(data):
         return None
-    granule = struct.unpack("<q", data[pos + _OGG_GRANULE_OFFSET : pos + _OGG_GRANULE_OFFSET + 8])[0]
-    # -1 表示该页没有完整包，时长要退到前一个有效页。
+    granule = struct.unpack(
+        "<q", data[pos + _OGG_GRANULE_OFFSET : pos + _OGG_GRANULE_OFFSET + 8]
+    )[0]
+    # -1 表示该页无完整包，需退到前一个有效页取时长
     if granule < 0:
         return None
     return granule / _OPUS_GRANULE_RATE
 
 
 def _ogg_seconds(data: bytes) -> float | None:
-    """从尾部扫描 Ogg 页取最后一个有效 granule 换算秒数；解析不出时返回 None。"""
+    """从尾部扫描 Ogg 页并以最后有效 granule 换算秒数，解析失败返回 None"""
     window_start = max(0, len(data) - _OGG_SCAN_BYTES)
     pos = data.rfind(b"OggS", window_start)
     scanned = 0
@@ -105,13 +107,13 @@ def _ogg_seconds(data: bytes) -> float | None:
 
 
 def validate_audio(data: bytes) -> str:
-    """校验音频形状并返回类型（wav/opus）。
+    """校验音频形状并返回类型 wav 或 opus
 
     Args:
-        data: 完整音频字节。
+        data: 完整音频字节
 
     Raises:
-        AsrError: 空音频、超 8MiB、WAV 或 Ogg 超 120 秒、格式不支持。
+        AsrError: 空音频、超 8MiB、WAV 或 Ogg 超 120 秒、格式不支持
     """
     if not data:
         raise AsrError("音频为空，请重新录音")
@@ -130,14 +132,14 @@ def validate_audio(data: bytes) -> str:
 
 
 async def transcribe(data: bytes, filename: str) -> dict:
-    """调用 DeepSeek ASR 整段转写，返回 `{text, duration_ms}`。
+    """调用 DeepSeek ASR 整段转写并返回 `{text, duration_ms}`
 
     Args:
-        data: 已通过校验的音频字节。
-        filename: 上报给上游的文件名。
+        data: 已通过校验的音频字节
+        filename: 上报给上游的文件名
 
     Raises:
-        AsrUnavailable: 未配置、上游失败或响应畸形。
+        AsrUnavailable: 未配置、上游失败或响应畸形
     """
     if not DEEPSEEK_API_KEY:
         raise AsrUnavailable("语音识别服务未配置")
@@ -150,10 +152,10 @@ async def transcribe(data: bytes, filename: str) -> dict:
                 files={"file": (filename, data, "application/octet-stream")},
             )
     except httpx.HTTPError as e:
-        logger.warning("ASR upstream request failed: %s", e)
+        logger.warning("语音识别上游请求失败：%s", e)
         raise AsrUnavailable("语音识别暂时不可用，请稍后重试") from e
     if response.status_code != 200:
-        logger.warning("ASR upstream returned HTTP %d", response.status_code)
+        logger.warning("语音识别上游返回 HTTP %d", response.status_code)
         raise AsrUnavailable("语音识别暂时不可用，请稍后重试")
     try:
         body = response.json()
@@ -163,4 +165,7 @@ async def transcribe(data: bytes, filename: str) -> dict:
     if not isinstance(text, str):
         raise AsrUnavailable("语音识别返回了无法解析的内容")
     duration = body.get("duration_ms")
-    return {"text": text.strip(), "duration_ms": duration if isinstance(duration, int) else 0}
+    return {
+        "text": text.strip(),
+        "duration_ms": duration if isinstance(duration, int) else 0,
+    }

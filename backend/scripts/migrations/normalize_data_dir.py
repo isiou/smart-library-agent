@@ -1,8 +1,4 @@
-"""把 backend/data 的旧布局迁移到按用途分层的目录。
-
-默认只打印将要发生的移动，加 `--apply` 才执行。幂等：源不存在时跳过，
-目标已存在时也跳过，绝不覆盖已有文件。迁移完成后 data/ 根目录只剩各用途子目录。
-"""
+"""把 backend/data 的旧布局迁移到按用途分层的目录。 默认只打印将要发生的移动，加 `--apply` 才执行。幂等：源不存在时跳过， 目标已存在时也跳过，绝不覆盖已有文件。迁移完成后 data/ 根目录只剩各用途子目录"""
 
 from __future__ import annotations
 
@@ -14,7 +10,7 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parent.parent
 DATA_DIR = BACKEND / "data"
 
-#: (旧相对路径, 新相对路径)；SQLite 的 -wal / -shm 必须跟着主库一起走。
+# (旧相对路径, 新相对路径)；SQLite 的 -wal / -shm 必须跟着主库一起走
 MOVES: tuple[tuple[str, str], ...] = (
     ("library.db", "db/library.db"),
     ("library.db-wal", "db/library.db-wal"),
@@ -37,13 +33,12 @@ MOVES: tuple[tuple[str, str], ...] = (
 
 
 def _move(src: Path, dst: Path, *, apply: bool) -> str:
-    """移动单个文件或目录，返回可打印的状态说明。
+    """移动单个文件或目录，返回可打印的状态说明
 
     Args:
-        src: 旧路径。
-        dst: 新路径。
-        apply: False 时只报告，不落盘。
-    """
+        src: 旧路径
+        dst: 新路径
+        apply: False 时只报告，不落盘"""
     if not src.exists():
         return "skip: 源不存在"
     if dst.exists():
@@ -57,7 +52,7 @@ def _move(src: Path, dst: Path, *, apply: bool) -> str:
 
 
 def main() -> int:
-    """按 MOVES 迁移；返回 0 表示全部成功或已就绪。"""
+    """按 MOVES 迁移；返回 0 表示全部成功或已就绪"""
     parser = argparse.ArgumentParser(description="规范化 backend/data 目录布局")
     parser.add_argument("--apply", action="store_true", help="真正执行移动；默认只预览")
     args = parser.parse_args()

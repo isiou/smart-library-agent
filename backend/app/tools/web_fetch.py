@@ -1,4 +1,4 @@
-"""网页正文抓取工具：调用 DeepSeek Fetch API 把 Markdown 正文交给模型。"""
+"""网页正文与图片抓取工具"""
 
 from __future__ import annotations
 
@@ -28,7 +28,11 @@ from app.services.web_image_service import (
     image_file,
 )
 from app.tools.arguments import clean_text
-from app.utils.context import get_cards_collector, get_sources_collector, web_search_blocked
+from app.utils.context import (
+    get_cards_collector,
+    get_sources_collector,
+    web_search_blocked,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -36,7 +40,7 @@ _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 
 
 def _publish_images(images, *, source_url: str, title: str) -> None:
-    """把缓存图片发布为网页图片卡片。"""
+    """发布缓存图片卡片"""
     cards = get_cards_collector()
     if cards is None or not images:
         return
@@ -57,7 +61,7 @@ def _publish_images(images, *, source_url: str, title: str) -> None:
 
 
 async def _model_image_blocks(text: str, images) -> list[dict]:
-    """将同一份缓存图片作为视觉输入交给当前对话模型。"""
+    """将缓存图片作为视觉输入"""
     blocks: list[dict] = [{"type": "text", "text": text}]
     total = 0
     for image in images[:3]:
@@ -74,18 +78,20 @@ async def _model_image_blocks(text: str, images) -> list[dict]:
         blocks.append(
             {
                 "type": "image_url",
-                "image_url": {"url": f"data:{image.mime};base64,{base64.b64encode(data).decode('ascii')}"},
+                "image_url": {
+                    "url": f"data:{image.mime};base64,{base64.b64encode(data).decode('ascii')}"
+                },
             }
         )
     return blocks
 
 
 async def _fetch_direct_image(url: str) -> str | list[dict]:
-    """直接图片链接走图片缓存与视觉输入，不请求网页正文 Fetch API。"""
+    """直接图片链接走缓存与视觉输入"""
     try:
         image = await cache_image(url, alt="用户提供的网页图片", source_url=url)
     except Exception as exc:
-        logger.info("Direct web image could not be cached: %s", exc)
+        logger.info("网页图片无法缓存：%s", exc)
         return "无法读取这张图片：下载失败、图片格式不受支持，或图片站点拒绝了请求。"
     _publish_images([image], source_url=url, title="用户提供的网页图片")
     text = (
@@ -117,23 +123,23 @@ async def fetch_web_page(url: str) -> str | list[dict]:
     except ValueError as e:
         return str(e)
 
-    # 用户可以直接粘贴 jpg/png/webp/gif 地址。无需先把图片地址交给网页正文抓取 API。
+    # 直接图片地址无需网页正文抓取
     if urlsplit(value).path.lower().endswith(_IMAGE_SUFFIXES):
         return await _fetch_direct_image(value)
 
     if not is_fetch_configured():
-        # 配置项名只进日志；返回给模型的文案不得携带 DEEPSEEK_* 这类部署细节。
-        logger.warning("web fetch unavailable: %s", fetch_configuration_hint())
+        # 配置名只写入日志，返回文案不含部署细节
+        logger.warning("网页抓取不可用：%s", fetch_configuration_hint())
         return fetch_unavailable_message()
 
     try:
         page = await fetch_page(value)
     except ValueError as e:
-        # URL 校验文案是给读者看的固定中文，与配置无关，可原样返回。
+        # 地址校验文案可原样返回给读者
         return str(e)
     except SearchProviderError as e:
-        # 上游错误文本可能带 Provider 的原始 message，不进模型上下文；详情只留日志。
-        logger.warning("Web fetch failed: %s", e)
+        # 上游错误文本只写入日志
+        logger.warning("网页抓取失败：%s", e)
         return "网页抓取暂时不可用，请稍后重试。"
     except Exception:
         logger.exception("Web fetch failed unexpectedly")
@@ -153,17 +159,22 @@ async def fetch_web_page(url: str) -> str | list[dict]:
         )
         ref = assigned[0] if assigned else None
 
-    # Fetch API 的 Markdown 有时会省略原始 img 标签；总是补抓 HTML，再合并两路结果。
+    # 补抓 HTML 以合并缺失的图片标签
     image_urls = extract_image_urls(page.content, value)
     with suppress(Exception):
         html_images = await fetch_html_image_urls(value)
         known = {image_url for image_url, _ in image_urls}
-        image_urls.extend((image_url, alt) for image_url, alt in html_images if image_url not in known)
+        image_urls.extend(
+            (image_url, alt) for image_url, alt in html_images if image_url not in known
+        )
     image_urls = image_urls[:4]
     cached_images = []
     if image_urls:
         results = await asyncio.gather(
-            *[cache_image(image_url, alt=alt, source_url=value) for image_url, alt in image_urls],
+            *[
+                cache_image(image_url, alt=alt, source_url=value)
+                for image_url, alt in image_urls
+            ],
             return_exceptions=True,
         )
         cached_images = [item for item in results if not isinstance(item, Exception)]
@@ -197,6 +208,9 @@ async def fetch_web_page(url: str) -> str | list[dict]:
             return f"已抓取「{page.title or value}」，但页面没有可提取的正文或图片。"
         return text
     if not vision_available():
-        return text + "\n当前对话模型不支持图片输入；图片已展示，但模型仅依据网页正文回答。"
+        return (
+            text
+            + "\n当前对话模型不支持图片输入；图片已展示，但模型仅依据网页正文回答。"
+        )
     blocks = await _model_image_blocks(text, cached_images)
     return blocks if len(blocks) > 1 else text + "\n图片已展示，但未能附加到模型输入。"

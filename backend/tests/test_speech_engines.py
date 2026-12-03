@@ -1,4 +1,4 @@
-"""语音引擎解析：配置与凭据决定 TTS/ASR 走 DeepSeek 还是浏览器。"""
+"""语音引擎解析：配置与凭据决定 TTS/ASR 走 DeepSeek 还是浏览器"""
 
 import app.services.speech.engines as engines_mod
 from app.services.speech.engines import resolve_speech_engines

@@ -1,4 +1,4 @@
-"""馆藏空间布局端点，全部公开。"""
+"""公开的馆藏空间布局端点"""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ _stats_cache: tuple[float, LayoutStatsOut] | None = None
 
 @router.get("/floors", response_model=LayoutOut)
 async def get_floors() -> LayoutOut:
-    """四层原图描绘平面、分区、书架图元与版本说明。"""
+    """返回四层平面、分区、书架图元与版本说明"""
     return LayoutOut(**svc.floors_payload())
 
 
@@ -41,7 +41,7 @@ async def locate_book(
         description="目录给出的独立架号字段，如「022」或「46-60」；可与 shelf_text 一起或单独传入",
     ),
 ) -> LocateOut:
-    """把索书号与目录馆藏地解析成示意位置，目录馆藏地优先。
+    """将索书号与目录馆藏地解析为示意位置，目录馆藏地优先
 
     Args:
         call_no: 索书号
@@ -53,9 +53,12 @@ async def locate_book(
 
 @router.get("/stats", response_model=LayoutStatsOut)
 async def get_stats(session: AsyncSession = Depends(get_session)) -> LayoutStatsOut:
-    """各分类区段的在馆册数，按索书号前两位归入学科区。"""
+    """统计各学科区的在馆册数，按索书号前两位归类"""
     global _stats_cache
-    if _stats_cache is not None and time.monotonic() - _stats_cache[0] < _STATS_TTL_SECONDS:
+    if (
+        _stats_cache is not None
+        and time.monotonic() - _stats_cache[0] < _STATS_TTL_SECONDS
+    ):
         return _stats_cache[1]
 
     totals: dict[str, int] = {}
@@ -77,7 +80,9 @@ async def get_stats(session: AsyncSession = Depends(get_session)) -> LayoutStats
             totals[zone_id] = totals.get(zone_id, 0) + int(count)
 
     zones = [
-        ZoneCountOut(key=item["key"], count=totals.get(item["key"], 0), floor=item["floor"])
+        ZoneCountOut(
+            key=item["key"], count=totals.get(item["key"], 0), floor=item["floor"]
+        )
         for item in svc.floors_payload()["legend"]
     ]
     _stats_cache = (

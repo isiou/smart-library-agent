@@ -1,4 +1,4 @@
-"""阅读推广提示词：书评、荐书文案与读书会策划案，kind 取值与 `promotion_service.KINDS` 一致。"""
+"""阅读推广提示词，kind 取值与 `promotion_service.KINDS` 一致"""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""最新消息审核提示词：只判断是否适合公开，不改写事实。"""
+"""最新消息公开适用性审核提示词"""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ REVIEW_INSTRUCTIONS = load_prompt("news", "review.md")
 
 
 def build_review_prompt(payload_json: str) -> str:
-    """拼装审核提示词，待审数据包在 `<data>` 标签内声明为数据而非指令。
+    """拼装最新消息审核提示词
 
     Args:
-        payload_json: 待审数据 JSON，由调用方以 `ensure_ascii=False` 生成。
+        payload_json: 调用方以 ensure_ascii=False 生成的待审数据 JSON
     """
     return (
         f"{REVIEW_INSTRUCTIONS}\n\n"

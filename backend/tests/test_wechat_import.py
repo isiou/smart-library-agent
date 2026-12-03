@@ -1,4 +1,5 @@
 """公众号导入链路的回归测试"""
+
 # 回归绊线：验证页会以 HTTP 200 返回，没有内容校验时会把验证页正文存成知识条目并报告成功
 
 import httpx
@@ -63,9 +64,7 @@ class TestValidateWechatUrl:
             DocumentService.validate_wechat_url(url)
 
     def test_strips_surrounding_whitespace(self):
-        """
-        粘贴链接时常见的首尾空白不应导致失败
-        """
+        """粘贴链接时常见的首尾空白不应导致失败"""
         assert (
             DocumentService.validate_wechat_url("  https://mp.weixin.qq.com/s/abc  ")
             == "https://mp.weixin.qq.com/s/abc"
@@ -94,15 +93,15 @@ _REAL_ARTICLE = (
 
 @pytest.fixture
 def mock_wechat(monkeypatch):
-    """
-    给任何外发的 `httpx.Client` 请求返回一份预先准备好的 HTML 正文
-    """
+    """给任何外发的 `httpx.Client` 请求返回一份预先准备好的 HTML 正文"""
 
     def install(html: str, status: int = 200):
         real_client = httpx.Client
 
         def factory(*args, **kwargs):
-            kwargs["transport"] = httpx.MockTransport(lambda request: httpx.Response(status, text=html))
+            kwargs["transport"] = httpx.MockTransport(
+                lambda request: httpx.Response(status, text=html)
+            )
             return real_client(*args, **kwargs)
 
         monkeypatch.setattr(httpx, "Client", factory)
@@ -119,9 +118,7 @@ def mock_wechat(monkeypatch):
 
 class TestScrapeWechatUrl:
     def test_rejects_captcha_wall_instead_of_storing_it(self, mock_wechat):
-        """
-        验证页必须被拒绝，旧代码会把验证页正文存成知识条目并报告成功
-        """
+        """验证页必须被拒绝，旧代码会把验证页正文存成知识条目并报告成功"""
         mock_wechat(_CAPTCHA_WALL)
         with pytest.raises(ValueError, match="不是文章正文"):
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/whatever")
@@ -140,9 +137,7 @@ class TestScrapeWechatUrl:
         assert "设计2030年的嘉庚学院图书馆" in text
 
     def test_upstream_http_error_becomes_value_error(self, mock_wechat):
-        """
-        HTTP 失败要变成 ValueError（端点据此返回 400），不能泄漏为 500
-        """
+        """HTTP 失败要变成 ValueError（端点据此返回 400），不能泄漏为 500"""
         mock_wechat("<html></html>", status=404)
         with pytest.raises(ValueError, match="无法访问公众号文章"):
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/missing")
@@ -164,9 +159,7 @@ class TestScrapeWechatUrl:
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/redirect")
 
     def test_redirect_with_a_target_is_not_followed(self, monkeypatch):
-        """
-        带 `Location` 的重定向才是真正危险的那种
-        """
+        """带 `Location` 的重定向才是真正危险的那种"""
         # 回归绊线：没有 `Location` 的 302 无论 `follow_redirects` 设成什么都不影响结果，那个用例永远通过，这道防线实际没有覆盖
         import httpx
 
@@ -175,7 +168,9 @@ class TestScrapeWechatUrl:
         def handler(request: httpx.Request) -> httpx.Response:
             seen.append(str(request.url))
             if str(request.url) == "https://mp.weixin.qq.com/s/redirect":
-                return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest/"})
+                return httpx.Response(
+                    302, headers={"Location": "http://169.254.169.254/latest/"}
+                )
             return httpx.Response(
                 200,
                 text="<html><body><div id='js_content'>内网内容</div></body></html>",
@@ -200,12 +195,12 @@ class TestScrapeWechatUrl:
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/redirect")
 
         # 最有力的断言：内网地址一次都没有被请求过，只看是否抛异常会漏掉先跟随、再因为别的原因报错这种情形
-        assert not any("169.254.169.254" in url for url in seen), f"重定向目标被真实请求了：{seen}"
+        assert not any(
+            "169.254.169.254" in url for url in seen
+        ), f"重定向目标被真实请求了：{seen}"
 
     def test_validation_runs_before_any_request(self, mock_wechat):
-        """
-        SSRF 目标必须在发起请求之前就被拒绝
-        """
+        """SSRF 目标必须在发起请求之前就被拒绝"""
         called = {"n": 0}
 
         def factory(*args, **kwargs):
@@ -218,7 +213,9 @@ class TestScrapeWechatUrl:
         ds.httpx.Client = factory
         try:
             with pytest.raises(ValueError, match="不允许访问内网或本机地址"):
-                DocumentService.scrape_wechat_url("http://169.254.169.254/latest/meta-data/")
+                DocumentService.scrape_wechat_url(
+                    "http://169.254.169.254/latest/meta-data/"
+                )
         finally:
             ds.httpx.Client = original
         assert called["n"] == 0, "对 SSRF 目标不应发起任何请求"
@@ -235,9 +232,7 @@ class _FakeAdmin:
 
 @pytest.fixture
 def admin_client(client):
-    """
-    在 `client` 上把 `require_admin` 满足掉，端点逻辑本身因此可测
-    """
+    """在 `client` 上把 `require_admin` 满足掉，端点逻辑本身因此可测"""
     from app.main import app
     from app.utils.auth import require_admin
 
@@ -248,9 +243,7 @@ def admin_client(client):
 
 class TestImportWechatEndpoint:
     def test_requires_admin(self, client):
-        """
-        游客必须被挡在门外（未认证 401）
-        """
+        """游客必须被挡在门外（未认证 401）"""
         response = client.post(
             "/api/v1/knowledge/import-wechat",
             json={"url": "https://mp.weixin.qq.com/s/x"},
@@ -266,9 +259,7 @@ class TestImportWechatEndpoint:
         assert "内网" in response.json()["detail"]
 
     def test_rejects_captcha_wall_with_400(self, admin_client, mock_wechat):
-        """
-        端到端：验证页走到 HTTP 层必须是 400，而不是 200 + 垃圾条目
-        """
+        """端到端：验证页走到 HTTP 层必须是 400，而不是 200 + 垃圾条目"""
         mock_wechat(_CAPTCHA_WALL)
         response = admin_client.post(
             "/api/v1/knowledge/import-wechat",
@@ -284,9 +275,7 @@ class TestImportWechatEndpoint:
 
 
 class TestSpecialCollectionImportEndpoint:
-    """
-    特藏导入复用同一条抓取链路，因此同样需要防护
-    """
+    """特藏导入复用同一条抓取链路，因此同样需要防护"""
 
     def test_requires_admin(self, client):
         response = client.post(

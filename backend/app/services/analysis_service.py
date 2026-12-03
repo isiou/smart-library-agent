@@ -1,4 +1,4 @@
-"""AI 解读层：事实由确定性计算产出，AI 只写解读。"""
+"""确定性事实的 AI 解读与缓存"""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from app.utils.json_extract import try_extract_json_object
 
 logger = logging.getLogger(__name__)
 
-# 允许的 scope。新增 scope 时记得同步路由的权限校验。
+# 允许的解读 scope 集合
 SCOPE_SPACE = "space"
 SCOPE_READER = "reader"
 
@@ -32,7 +32,7 @@ GENERATE_TIMEOUT_HINT = "LLM 未配置或不可用时，确定性洞察仍然可
 
 @dataclass
 class AnalysisResult:
-    """一次 AI 解读的结果与缓存元数据。"""
+    """单次解读结果与缓存元数据"""
 
     scope: str
     subject_key: str
@@ -45,11 +45,11 @@ class AnalysisResult:
     provider: str = ""
     cached: bool = False
     generated_at: str = ""
-    # 生成失败的结果不落库：强制重生成失败时不能覆盖上一次成功的缓存。
+    # 生成失败的结果不写入缓存
     failed: bool = False
 
     def to_dict(self) -> dict:
-        """转成可序列化字典。"""
+        """转换为可序列化字典"""
         return {
             "scope": self.scope,
             "subject_key": self.subject_key,
@@ -68,7 +68,7 @@ class AnalysisResult:
 
 
 def fingerprint(facts: Any) -> str:
-    """输入事实的稳定哈希 —— 数据一变它就变。"""
+    """计算输入事实的稳定哈希"""
     payload = json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -81,7 +81,7 @@ def _normalise(token: str) -> str:
 
 
 def collect_numbers(facts: Any) -> set[str]:
-    """收集事实里的所有数字，并补上比率的百分比写法以免误判为编造。"""
+    """收集事实数字及其百分比写法"""
     text = json.dumps(facts, ensure_ascii=False, default=str)
     tokens = {_normalise(m) for m in _NUMBER.findall(text)}
     for token in list(tokens):
@@ -90,14 +90,14 @@ def collect_numbers(facts: Any) -> set[str]:
         except ValueError:
             continue
         if 0 < value <= 1:
-            # 0.9592 -> "95.92"，以及四舍五入后的 "96"
+            # 小数点与百分比的转换样例
             tokens.add(f"{value * 100:.2f}".rstrip("0").rstrip("."))
             tokens.add(str(round(value * 100)))
     return tokens
 
 
 def verify_citations(result_text: str, facts: Any) -> list[str]:
-    """返回模型用了、但没有逐字出现在事实里的数字，命中仅表示需要核对。"""
+    """找出事实中未逐字出现的数字"""
     allowed = collect_numbers(facts)
     suspicious: list[str] = []
     for match in _NUMBER.findall(result_text):
@@ -108,7 +108,7 @@ def verify_citations(result_text: str, facts: Any) -> list[str]:
             value = float(token)
         except ValueError:
             continue
-        # 只忽略小整数（「3 条建议」）；小范围的小数（5.2% 超时率）才是常见编造点。
+        # 仅忽略小整数以避免漏判小数编造
         if value < 10 and value.is_integer():
             continue
         suspicious.append(match)
@@ -126,23 +126,27 @@ def build_analysis(
     instruction: str,
     provider: str = "",
 ) -> AnalysisResult:
-    """同步阻塞的 LLM 调用；调用方用 `app.utils.executors.run_llm` 下放。
+    """同步执行模型调用生成解读
 
     Args:
-        scope: 检索范围
-        subject_key: 主语键
-        facts: 已核准的事实数据
+        scope: 解读范围
+        subject_key: 主体键
+        facts: 已核准事实数据
     """
     fp = fingerprint(facts)
     payload = json.dumps(facts, ensure_ascii=False, indent=2, default=str)
     prompt = f"{SYSTEM_PROMPT}\n\n任务：{instruction}"
     resolved_provider = normalize_refine_provider(provider or None)
 
-    result = AnalysisResult(scope=scope, subject_key=subject_key, fingerprint=fp, provider=resolved_provider)
+    result = AnalysisResult(
+        scope=scope, subject_key=subject_key, fingerprint=fp, provider=resolved_provider
+    )
     try:
-        raw = generate_text(prompt, payload, provider=resolved_provider, temperature=0.3)
+        raw = generate_text(
+            prompt, payload, provider=resolved_provider, temperature=0.3
+        )
     except Exception:
-        # 原始异常文本会带 provider、URL 等内部信息，不能进入 API 响应或缓存。
+        # 异常原文含内部信息不进入响应或缓存
         logger.exception("AI analysis failed for scope=%s", scope)
         result.summary = f"AI 解读生成失败，请稍后重试。{GENERATE_TIMEOUT_HINT}"
         result.failed = True
@@ -156,8 +160,12 @@ def build_analysis(
 
     result.title = str(parsed.get("title") or "")[:300]
     result.summary = str(parsed.get("summary") or "")
-    result.findings = [f for f in (parsed.get("findings") or []) if isinstance(f, dict)][:6]
-    result.actions = [a for a in (parsed.get("actions") or []) if isinstance(a, dict)][:5]
+    result.findings = [
+        f for f in (parsed.get("findings") or []) if isinstance(f, dict)
+    ][:6]
+    result.actions = [a for a in (parsed.get("actions") or []) if isinstance(a, dict)][
+        :5
+    ]
 
     blob = json.dumps(
         {
@@ -170,9 +178,9 @@ def build_analysis(
     )
     result.cited_numbers = verify_citations(blob, facts)
     if result.cited_numbers:
-        # 暴露出来而不是藏起来：界面会把它作为面板上的提示展示。
+        # 错误信息作为面板提示对外展示
         logger.warning(
-            "AI analysis (scope=%s) cited numbers absent from the facts: %s",
+            "AI 解读（范围 %s）引用了事实中不存在的数字：%s",
             scope,
             result.cited_numbers[:8],
         )
@@ -182,11 +190,15 @@ def build_analysis(
 # 缓存
 
 
-async def load_cached(session: AsyncSession, scope: str, subject_key: str) -> AiAnalysis | None:
-    """按 (scope, subject_key) 读取缓存的解读行。"""
+async def load_cached(
+    session: AsyncSession, scope: str, subject_key: str
+) -> AiAnalysis | None:
+    """按范围与主语键读取缓存解读"""
     return (
         await session.execute(
-            select(AiAnalysis).where(AiAnalysis.scope == scope, AiAnalysis.subject_key == subject_key)
+            select(AiAnalysis).where(
+                AiAnalysis.scope == scope, AiAnalysis.subject_key == subject_key
+            )
         )
     ).scalar_one_or_none()
 
@@ -201,7 +213,7 @@ async def analyze(
     provider: str = "",
     force: bool = False,
 ) -> AnalysisResult:
-    """事实未变时返回缓存结果，否则生成一份新的。"""
+    """按事实指纹读取或生成解读"""
     fp = fingerprint(facts)
     cached = await load_cached(session, scope, subject_key)
 
@@ -220,7 +232,7 @@ async def analyze(
             generated_at=as_local_iso(cached.created_at) or "",
         )
 
-    # 读缓存的事务不能跨 LLM 调用：先释放连接，生成后再按 id 取行。
+    # 生成前释放缓存读取连接
     cached_id = cached.id if cached is not None else None
     await session.commit()
 
@@ -235,8 +247,8 @@ async def analyze(
             timeout=90,
         )
     except LLMTimeoutError:
-        # 线程不可取消，但调用方必须拿到可读结果，而不是一个永久挂起的请求。
-        logger.warning("AI analysis timed out for scope=%s", scope)
+        # 为阻塞调用设置总超时
+        logger.warning("范围 %s 的 AI 解读超时", scope)
         result = AnalysisResult(
             scope=scope,
             subject_key=subject_key,
@@ -249,7 +261,7 @@ async def analyze(
     result.generated_at = now_local_iso()
 
     if result.failed:
-        # 不写库：缓存里的上一次成功结果（如果有）应继续可读。
+        # 生成失败时保留已有缓存
         return result
 
     def _apply(row: AiAnalysis) -> None:
@@ -281,7 +293,7 @@ async def analyze(
     try:
         await session.commit()
     except IntegrityError:
-        # 并发请求先插入同一 (scope, subject_key)：回滚后更新那一行。
+        # 并发插入冲突时回退为更新
         await session.rollback()
         existing = await load_cached(session, scope, subject_key)
         if existing is not None:

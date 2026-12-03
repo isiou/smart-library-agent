@@ -28,7 +28,7 @@ class TestDeploymentGuard:
 
 
 class TestDemoPasswordWarning:
-    """SE-07：非 loopback 绑定被放行后，管理员仍是演示口令必须产生启动告警。"""
+    """SE-07：非 loopback 绑定被放行后，管理员仍是演示口令必须产生启动告警"""
 
     async def _collect_warnings(self, lookup, caplog) -> list[str]:
         import run as run_module
@@ -93,7 +93,7 @@ class TestRequestIDFilter:
 
 
 class TestExecutorContextPropagation:
-    """专用线程池里的日志必须仍能拿到 request_id。"""
+    """专用线程池里的日志必须仍能拿到 request_id"""
 
     @staticmethod
     def _probe(seen: dict) -> None:
@@ -170,7 +170,9 @@ class TestTokenVersion:
         )
         assert login.status_code == 200, login.text
         old_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-        assert client.get("/api/v1/memory/profile", headers=old_headers).status_code == 200
+        assert (
+            client.get("/api/v1/memory/profile", headers=old_headers).status_code == 200
+        )
 
         reset = client.post(
             f"/api/v1/admin/users/{user_id}/reset-password",
@@ -178,7 +180,9 @@ class TestTokenVersion:
             headers=admin,
         )
         assert reset.status_code == 200, reset.text
-        assert client.get("/api/v1/memory/profile", headers=old_headers).status_code == 401
+        assert (
+            client.get("/api/v1/memory/profile", headers=old_headers).status_code == 401
+        )
 
         relogin = client.post(
             "/api/v1/auth/login",
@@ -206,7 +210,8 @@ class TestAuditLog:
         )
         assert response.status_code == 401
         assert any(
-            "audit action=login" in record.getMessage() and "result=failure" in record.getMessage()
+            "action=login" in record.getMessage()
+            and "result=failure" in record.getMessage()
             for record in caplog.records
         )
 
@@ -282,7 +287,7 @@ class TestHealthReady:
         assert response.json()["status"] == "degraded"
 
     def test_embedding_failure_is_degraded_200(self, client, monkeypatch):
-        """DB-08：Ollama 未就绪不算核心故障 —— 只读浏览与检索仍然可用，整站 503 会误导编排层重启。"""
+        """DB-08：Ollama 未就绪不算核心故障 —— 只读浏览与检索仍然可用，整站 503 会误导编排层重启"""
         from app.routers import health
 
         self._patch_checks(
@@ -324,7 +329,7 @@ class TestHealthReady:
         assert response.json()["status"] == "unavailable"
 
     def test_chroma_failure_is_unavailable_503(self, client, monkeypatch):
-        """向量库仍在核心组：语义检索与对话 RAG 没有它不能服务。"""
+        """向量库仍在核心组：语义检索与对话 RAG 没有它不能服务"""
         from app.routers import health
 
         self._patch_checks(

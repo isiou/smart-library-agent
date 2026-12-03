@@ -1,4 +1,4 @@
-"""同步官网服务指南、读者规章与阅读活动档案，仅在 `ONLINE_DATA_MODE=on` 下运行。"""
+"""同步官网服务指南、读者规章与阅读活动档案，仅在 `ONLINE_DATA_MODE=on` 下运行"""
 
 from __future__ import annotations
 
@@ -8,18 +8,24 @@ import json
 import pathlib
 import sys
 
+from app.config import (
+    OFFICIAL_CONTENT_MONTHS,
+    ONLINE_DATA_ENABLED,
+    ONLINE_DATA_MODE,
+)
+
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from app.config import OFFICIAL_CONTENT_MONTHS, ONLINE_DATA_ENABLED, ONLINE_DATA_MODE  # noqa: E402
+
 from app.database.session import async_session, init_database  # noqa: E402
 from app.services.official_content_service import sync_all  # noqa: E402
 
 
 async def _run(months: int) -> None:
-    """初始化数据库并执行同步，打印 JSON 结果。"""
+    """初始化数据库并执行同步，打印 JSON 结果"""
     await init_database()
     async with async_session() as session:
         result = await sync_all(session, months=months)
@@ -27,8 +33,10 @@ async def _run(months: int) -> None:
 
 
 def main() -> int:
-    """解析参数并执行同步，off 模式拒绝运行。"""
-    parser = argparse.ArgumentParser(description="Sync official library website content.")
+    """解析参数并执行同步，off 模式拒绝运行"""
+    parser = argparse.ArgumentParser(
+        description="Sync official library website content."
+    )
     parser.add_argument("--months", type=int, default=OFFICIAL_CONTENT_MONTHS)
     args = parser.parse_args()
     if not ONLINE_DATA_ENABLED:

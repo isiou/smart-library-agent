@@ -1,4 +1,4 @@
-"""空间使用分析工具：向 Agent 暴露分布级结论，绝不返回个人信息。"""
+"""空间使用分布结论查询工具"""
 
 from __future__ import annotations
 
@@ -43,12 +43,16 @@ async def get_space_utilization(kind: str = "") -> str:
 
     want = clean_text(kind).lower()
     if want and want not in _KIND_LABELS:
-        return "kind 参数无效：可选 " + "、".join(f"`{key}`" for key in _KIND_LABELS) + "。"
+        return (
+            "kind 参数无效：可选 "
+            + "、".join(f"`{key}`" for key in _KIND_LABELS)
+            + "。"
+        )
 
     try:
         async with async_session() as session:
             counts = await svc.overview_counts(session)
-            # 优先读已落库快照，快照不存在才只读重算；替换快照只走 POST /space/refresh。
+            # 优先读快照，缺失时才只读重算
             drafts = await svc.load_persisted_insights(session)
             if not drafts:
                 drafts = await svc.analyze_space_usage(session, persist=False)

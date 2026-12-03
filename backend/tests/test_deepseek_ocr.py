@@ -1,4 +1,4 @@
-"""OCR 客户端：multipart 顺序、按页拼接、标记剥离与错误映射。"""
+"""OCR 客户端：multipart 顺序、按页拼接、标记剥离与错误映射"""
 
 import types
 
@@ -13,13 +13,13 @@ from app.utils import rate_limit
 
 @pytest.fixture(autouse=True)
 def _stable_config(monkeypatch):
-    """固定 Key 与基址，避免读到开发者本机配置。"""
+    """固定 Key 与基址，避免读到开发者本机配置"""
     monkeypatch.setattr(ocr_mod, "DEEPSEEK_API_KEY", "k")
     monkeypatch.setattr(ocr_mod, "DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 
 
 def _response(pages, **extra):
-    """构造一份成功的 OCR 响应体。"""
+    """构造一份成功的 OCR 响应体"""
     body = {
         "id": "ocr-1",
         "object": "ocr.result",
@@ -32,7 +32,7 @@ def _response(pages, **extra):
 
 
 class TestRecognize:
-    """识别请求的形状与文本拼接。"""
+    """识别请求的形状与文本拼接"""
 
     @pytest.mark.asyncio
     async def test_joins_pages_and_strips_markers(self, mock_httpx, tmp_path):
@@ -55,7 +55,9 @@ class TestRecognize:
 
         mock_httpx(handler)
         text = await ocr_mod.recognize_document(str(pdf))
-        assert seen["body"].index(b'name="purpose"') < seen["body"].index(b'name="file"')
+        assert seen["body"].index(b'name="purpose"') < seen["body"].index(
+            b'name="file"'
+        )
         assert text == "第一页标题\n\n第二页"
 
     @pytest.mark.asyncio
@@ -63,7 +65,9 @@ class TestRecognize:
         pdf = tmp_path / "a.pdf"
         pdf.write_bytes(b"%PDF-1.4 fake")
         mock_httpx(
-            lambda request: httpx.Response(200, json={"error": {"message": "OCR did not finish in time"}})
+            lambda request: httpx.Response(
+                200, json={"error": {"message": "OCR did not finish in time"}}
+            )
         )
         with pytest.raises(OcrError):
             await ocr_mod.recognize_document(str(pdf))
@@ -87,16 +91,22 @@ class TestRecognize:
 
     @pytest.mark.asyncio
     async def test_pages_without_text_raises(self, mock_httpx, tmp_path):
-        """整份文档没有可保留文字时不能返回空串，调用方需要回退。"""
+        """整份文档没有可保留文字时不能返回空串，调用方需要回退"""
         pdf = tmp_path / "a.pdf"
         pdf.write_bytes(b"%PDF-1.4 fake")
-        mock_httpx(lambda request: _response([{"index": 0, "text": "  ", "finish_reason": "stop"}]))
+        mock_httpx(
+            lambda request: _response(
+                [{"index": 0, "text": "  ", "finish_reason": "stop"}]
+            )
+        )
         with pytest.raises(OcrError):
             await ocr_mod.recognize_document(str(pdf))
 
     @pytest.mark.asyncio
-    async def test_malformed_base_url_raises_ocr_error(self, mock_httpx, monkeypatch, tmp_path):
-        """畸形基址在组装请求时抛 InvalidURL，必须折算成 OcrError 才能回退。"""
+    async def test_malformed_base_url_raises_ocr_error(
+        self, mock_httpx, monkeypatch, tmp_path
+    ):
+        """畸形基址在组装请求时抛 InvalidURL，必须折算成 OcrError 才能回退"""
         calls = []
 
         def handler(request):
@@ -113,7 +123,7 @@ class TestRecognize:
 
 
 async def _insert_placeholder(title: str) -> int:
-    """写入一条 processing 占位条目。"""
+    """写入一条 processing 占位条目"""
     from app.database.models import KnowledgeEntry
     from app.database.session import async_session
 
@@ -132,7 +142,7 @@ async def _insert_placeholder(title: str) -> int:
 
 
 async def _read_entry(entry_id: int):
-    """读取占位条目的当前状态。"""
+    """读取占位条目的当前状态"""
     from app.database.models import KnowledgeEntry
     from app.database.session import async_session
 
@@ -141,19 +151,23 @@ async def _read_entry(entry_id: int):
 
 
 async def _delete_entry(entry_id: int) -> None:
-    """清理用例写入的条目。"""
+    """清理用例写入的条目"""
     from sqlalchemy import delete
 
     from app.database.models import KnowledgeEntry
     from app.database.session import async_session
 
     async with async_session() as session:
-        await session.execute(delete(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
+        await session.execute(
+            delete(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
+        )
         await session.commit()
 
 
-def _wire_pipeline(monkeypatch, calls: dict, *, provider: str, ocr_result, api_key: str = "k"):
-    """把流水线步骤 1 的外部依赖换成计数替身。"""
+def _wire_pipeline(
+    monkeypatch, calls: dict, *, provider: str, ocr_result, api_key: str = "k"
+):
+    """把流水线步骤 1 的外部依赖换成计数替身"""
     from app.routers import knowledge as knowledge_router
 
     async def fake_ocr(file_path, purpose="text_recognition"):
@@ -170,14 +184,20 @@ def _wire_pipeline(monkeypatch, calls: dict, *, provider: str, ocr_result, api_k
     monkeypatch.setattr(knowledge_router, "KNOWLEDGE_OCR_PROVIDER", provider)
     monkeypatch.setattr(knowledge_router, "DEEPSEEK_API_KEY", api_key)
     monkeypatch.setattr(knowledge_router.ocr, "recognize_document", fake_ocr)
-    monkeypatch.setattr(knowledge_router.DocumentService, "extract_text_from_pdf", staticmethod(fake_pypdf))
     monkeypatch.setattr(
-        knowledge_router.RAGService, "replace_entry_vectors", staticmethod(lambda **kwargs: 1)
+        knowledge_router.DocumentService,
+        "extract_text_from_pdf",
+        staticmethod(fake_pypdf),
+    )
+    monkeypatch.setattr(
+        knowledge_router.RAGService,
+        "replace_entry_vectors",
+        staticmethod(lambda **kwargs: 1),
     )
 
 
 async def _run_pipeline(tmp_path, entry_marker: str) -> tuple[int, object]:
-    """跑一次不整理档的 PDF 流水线，返回条目 id 与条目快照。"""
+    """跑一次不整理档的 PDF 流水线，返回条目 id 与条目快照"""
     from app.routers.knowledge import _process_pdf_task
 
     pdf = tmp_path / "a.pdf"
@@ -188,7 +208,7 @@ async def _run_pipeline(tmp_path, entry_marker: str) -> tuple[int, object]:
 
 
 class TestKnowledgeWiring:
-    """知识库流水线步骤 1：deepseek 轨走 OCR，失败回退 pypdf。"""
+    """知识库流水线步骤 1：deepseek 轨走 OCR，失败回退 pypdf"""
 
     @pytest.mark.asyncio
     async def test_deepseek_track_uses_ocr(self, monkeypatch, tmp_path):
@@ -207,7 +227,9 @@ class TestKnowledgeWiring:
     @pytest.mark.asyncio
     async def test_ocr_failure_falls_back_to_pypdf(self, monkeypatch, tmp_path):
         calls = {"ocr": 0, "pypdf": 0}
-        _wire_pipeline(monkeypatch, calls, provider="deepseek", ocr_result=OcrError("识别失败"))
+        _wire_pipeline(
+            monkeypatch, calls, provider="deepseek", ocr_result=OcrError("识别失败")
+        )
         entry_id, entry = await _run_pipeline(tmp_path, "OCR 回退用例")
         try:
             assert calls["ocr"] == 1
@@ -231,9 +253,11 @@ class TestKnowledgeWiring:
 
     @pytest.mark.asyncio
     async def test_missing_key_skips_ocr(self, monkeypatch, tmp_path):
-        """provider 选了 deepseek 但没有 Key 时不发请求，直接用 pypdf。"""
+        """provider 选了 deepseek 但没有 Key 时不发请求，直接用 pypdf"""
         calls = {"ocr": 0, "pypdf": 0}
-        _wire_pipeline(monkeypatch, calls, provider="deepseek", ocr_result="不该被调用", api_key="")
+        _wire_pipeline(
+            monkeypatch, calls, provider="deepseek", ocr_result="不该被调用", api_key=""
+        )
         entry_id, entry = await _run_pipeline(tmp_path, "缺 Key 用例")
         try:
             assert calls["ocr"] == 0
@@ -244,20 +268,22 @@ class TestKnowledgeWiring:
 
 
 class TestUploadQuota:
-    """上传端点的管理端 AI 配额：OCR 轨是付费调用，与整理开关无关。"""
+    """上传端点的管理端 AI 配额：OCR 轨是付费调用，与整理开关无关"""
 
     @classmethod
     def _consume_admin_ai(cls, client, admin, times: int = 1) -> None:
-        """直接向管理端 AI 桶记账，主体与端点解析结果一致。"""
+        """直接向管理端 AI 桶记账，主体与端点解析结果一致"""
         admin_id = client.get("/api/v1/auth/me", headers=admin).json()["id"]
         request = types.SimpleNamespace(client=None, headers={})
         user = types.SimpleNamespace(id=admin_id)
         for _ in range(times):
-            rate_limit.check(request, user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
+            rate_limit.check(
+                request, user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
+            )
 
     @staticmethod
     def _upload(client, admin, *, refine: str):
-        """以管理员身份上传一份内容非法的 PDF，请求只走到限流与文件校验。"""
+        """以管理员身份上传一份内容非法的 PDF，请求只走到限流与文件校验"""
         return client.post(
             "/api/v1/knowledge/upload-pdf",
             files={"file": ("quota.pdf", b"%PDF-1.4\nfake", "application/pdf")},
@@ -265,8 +291,10 @@ class TestUploadQuota:
             headers=admin,
         )
 
-    def test_deepseek_track_counts_admin_ai_without_refine(self, client, admin, monkeypatch):
-        """deepseek 轨的 OCR 不看整理开关，未整理也要占用管理端 AI 配额。"""
+    def test_deepseek_track_counts_admin_ai_without_refine(
+        self, client, admin, monkeypatch
+    ):
+        """deepseek 轨的 OCR 不看整理开关，未整理也要占用管理端 AI 配额"""
         from app.routers import knowledge as knowledge_router
 
         monkeypatch.setattr(knowledge_router, "KNOWLEDGE_OCR_PROVIDER", "deepseek")
@@ -277,13 +305,15 @@ class TestUploadQuota:
         response = self._upload(client, admin, refine="false")
         assert response.status_code != 429
 
-        # 唯一剩余名额已被 OCR 轨用掉，桶随之用尽。
+        # 唯一剩余名额已被 OCR 轨用掉，桶随之用尽
         with pytest.raises(HTTPException) as excinfo:
             self._consume_admin_ai(client, admin)
         assert excinfo.value.status_code == 429
 
-    def test_local_track_skips_admin_ai_without_refine(self, client, admin, monkeypatch):
-        """local 轨没有付费调用，未整理时不动管理端 AI 配额。"""
+    def test_local_track_skips_admin_ai_without_refine(
+        self, client, admin, monkeypatch
+    ):
+        """local 轨没有付费调用，未整理时不动管理端 AI 配额"""
         from app.routers import knowledge as knowledge_router
 
         monkeypatch.setattr(knowledge_router, "KNOWLEDGE_OCR_PROVIDER", "local")

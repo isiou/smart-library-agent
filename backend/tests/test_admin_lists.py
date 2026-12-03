@@ -1,4 +1,4 @@
-"""管理端列表分页契约与最后一个管理员保护。"""
+"""管理端列表分页契约与最后一个管理员保护"""
 
 from __future__ import annotations
 
@@ -6,15 +6,21 @@ import pytest
 
 
 def _headers(client, user: str) -> dict:
-    """登录指定账号并返回认证请求头。"""
-    resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
+    """登录指定账号并返回认证请求头"""
+    resp = client.post(
+        "/api/v1/auth/login", data={"username": user, "password": "123456"}
+    )
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
 def test_admin_lists_return_pagination_envelope(client):
-    """管理端列表统一返回 items/total/page/size 分页包裹。"""
+    """管理端列表统一返回 items/total/page/size 分页包裹"""
     admin = _headers(client, "admin")
-    for path in ("/api/v1/admin/books", "/api/v1/admin/users", "/api/v1/admin/borrowing"):
+    for path in (
+        "/api/v1/admin/books",
+        "/api/v1/admin/users",
+        "/api/v1/admin/borrowing",
+    ):
         resp = client.get(path, headers=admin)
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -23,7 +29,7 @@ def test_admin_lists_return_pagination_envelope(client):
 
 
 def test_admin_locations_are_sorted_and_typed(client, admin):
-    """架位列表字段齐全并按楼层、分区、架号排序。"""
+    """架位列表字段齐全并按楼层、分区、架号排序"""
     resp = client.get("/api/v1/admin/locations", headers=admin)
     assert resp.status_code == 200, resp.text
     rows = resp.json()
@@ -35,12 +41,12 @@ def test_admin_locations_are_sorted_and_typed(client, admin):
 
 
 def test_admin_locations_require_admin(client, student):
-    """学生读取管理端架位列表返回 403。"""
+    """学生读取管理端架位列表返回 403"""
     assert client.get("/api/v1/admin/locations", headers=student).status_code == 403
 
 
 def test_cannot_demote_last_admin(client):
-    """降级最后一个管理员返回 400。"""
+    """降级最后一个管理员返回 400"""
     admin = _headers(client, "admin")
     users = client.get("/api/v1/admin/users?size=200", headers=admin).json()["items"]
     if sum(1 for u in users if u["role"] == "admin") > 1:
@@ -56,7 +62,7 @@ def test_cannot_demote_last_admin(client):
 
 
 def test_admin_can_clear_optional_user_fields(client):
-    """管理员可用 null 清空用户可选资料字段。"""
+    """管理员可用 null 清空用户可选资料字段"""
     admin = _headers(client, "admin")
     users = client.get("/api/v1/admin/users?size=200", headers=admin).json()["items"]
     target = next(item for item in users if item["username"] == "student1")
@@ -86,7 +92,7 @@ def test_admin_can_clear_optional_user_fields(client):
 
 
 def test_admin_can_clear_regulation_effective_date(client):
-    """管理员可用 null 清空规章生效日期。"""
+    """管理员可用 null 清空规章生效日期"""
     admin = _headers(client, "admin")
     created = client.post(
         "/api/v1/regulations",
@@ -113,7 +119,7 @@ def test_admin_can_clear_regulation_effective_date(client):
 
 
 async def test_admin_can_return_overdue_record(client, admin):
-    """归还逾期记录落为 returned_late。"""
+    """归还逾期记录落为 returned_late"""
     from datetime import date
 
     from sqlalchemy import delete, select
@@ -123,7 +129,11 @@ async def test_admin_can_return_overdue_record(client, admin):
 
     async with async_session() as session:
         user = (await session.execute(select(User).limit(1))).scalar_one()
-        book = (await session.execute(select(Book).where(Book.status == "available").limit(1))).scalar_one()
+        book = (
+            await session.execute(
+                select(Book).where(Book.status == "available").limit(1)
+            )
+        ).scalar_one()
         record = BorrowingRecord(
             user_id=user.id,
             book_id=book.id,
@@ -136,19 +146,23 @@ async def test_admin_can_return_overdue_record(client, admin):
         record_id = record.id
 
     try:
-        response = client.post(f"/api/v1/admin/borrowing/{record_id}/return", headers=admin)
+        response = client.post(
+            f"/api/v1/admin/borrowing/{record_id}/return", headers=admin
+        )
         assert response.status_code == 200, response.text
         async with async_session() as session:
             saved = await session.get(BorrowingRecord, record_id)
             assert saved.status == "returned_late"
     finally:
         async with async_session() as session:
-            await session.execute(delete(BorrowingRecord).where(BorrowingRecord.id == record_id))
+            await session.execute(
+                delete(BorrowingRecord).where(BorrowingRecord.id == record_id)
+            )
             await session.commit()
 
 
 async def test_returning_already_returned_record_conflicts_409(client, admin):
-    """CT-09：请求合法但资源状态不允许重复还书，按 API_STYLE 是 409 而不是 400。"""
+    """CT-09：请求合法但资源状态不允许重复还书，按 API_STYLE 是 409 而不是 400"""
     from datetime import date
 
     from sqlalchemy import delete, select
@@ -158,7 +172,11 @@ async def test_returning_already_returned_record_conflicts_409(client, admin):
 
     async with async_session() as session:
         user = (await session.execute(select(User).limit(1))).scalar_one()
-        book = (await session.execute(select(Book).where(Book.status == "available").limit(1))).scalar_one()
+        book = (
+            await session.execute(
+                select(Book).where(Book.status == "available").limit(1)
+            )
+        ).scalar_one()
         record = BorrowingRecord(
             user_id=user.id,
             book_id=book.id,
@@ -171,10 +189,14 @@ async def test_returning_already_returned_record_conflicts_409(client, admin):
         record_id = record.id
 
     try:
-        response = client.post(f"/api/v1/admin/borrowing/{record_id}/return", headers=admin)
+        response = client.post(
+            f"/api/v1/admin/borrowing/{record_id}/return", headers=admin
+        )
         assert response.status_code == 409, response.text
         assert "借出状态" in response.json()["detail"]
     finally:
         async with async_session() as session:
-            await session.execute(delete(BorrowingRecord).where(BorrowingRecord.id == record_id))
+            await session.execute(
+                delete(BorrowingRecord).where(BorrowingRecord.id == record_id)
+            )
             await session.commit()

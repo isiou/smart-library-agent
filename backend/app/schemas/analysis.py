@@ -1,4 +1,4 @@
-"""AI 解读层的响应模型。"""
+"""AI 解读响应模型"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 
 class AnalysisOut(BaseModel):
-    """AI 解读结果响应。"""
+    """AI 解读结果响应"""
 
     scope: str
     subject_key: str = ""
@@ -19,7 +19,7 @@ class AnalysisOut(BaseModel):
     cached: bool = False
     stale: bool = False
     generated_at: str = ""
-    # 数据边界说明（例如画像不含到馆数据）
+    # 数据范围边界说明
     scope_note: str = ""
-    # 仅阅读画像使用：样本是否足以支撑结论
+    # 样本充分性标记（仅阅读画像使用）
     sufficient: bool | None = None

@@ -122,7 +122,8 @@ def residue() -> dict[str, int]:
         (f"{DEMO_URL_PREFIX}%",),
     ).fetchone()[0]
     out["demo 用户"] = db.execute(
-        "select count(*) from users where username like ? escape '\\'", (DEMO_USERNAME_PATTERN,)
+        "select count(*) from users where username like ? escape '\\'",
+        (DEMO_USERNAME_PATTERN,),
     ).fetchone()[0]
     db.close()
     return out
@@ -217,7 +218,9 @@ section("真实数据完整性")
 for key in REAL_KEYS:
     before, after = baseline[key], third[key]
     ok = before == after
-    print(f"  {key:<28} {before:>9,} -> {after:>9,}  {'不变' if ok else '** 被改了 **'}")
+    print(
+        f"  {key:<28} {before:>9,} -> {after:>9,}  {'不变' if ok else '** 被改了 **'}"
+    )
     if not ok:
         problems.append(f"{key} 被改了：{before} -> {after}")
 

@@ -1,4 +1,4 @@
-"""实体对齐：把三元组里的字符串名字映射到统一的规范名。"""
+"""三元组实体名到规范名的对齐"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 import unicodedata
 
 
-# 常用简繁对照，只收语料里真实出现的字形，目标是同一实体不裂成两个节点。
+# 语料中出现的简繁字形对照表
 _TRAD_SIMP_PAIRS = """
 臺台 檯台 灣湾 閩闽 廈厦 門门 陳陈 鄭郑 語语 學学 國国 縣县 區区 鎮镇 島岛
 陽阳 龍龙 鳳凤 華华 僑侨 慶庆 廣广 東东 寧宁 蘇苏 紀纪 錄录 術术 藝艺 館馆
@@ -27,13 +27,13 @@ for _pair in _TRAD_SIMP_PAIRS.split():
     if len(_pair) == 2:
         _TRAD_TO_SIMP[ord(_pair[0])] = _pair[1]
 _SIMP_TO_TRAD = {value: chr(key) for key, value in _TRAD_TO_SIMP.items()}
-# 修正多对一反向映射的高频字形（台→臺、钟→鍾），只覆盖实体名常用字。
+# 多对一反向映射的高频字形修正表
 _SIMP_TO_TRAD.update({"台": "臺", "钟": "鍾"})
 
 TRAD_TO_SIMP_TABLE = str.maketrans(_TRAD_TO_SIMP)
 SIMP_TO_TRAD_TABLE = str.maketrans(_SIMP_TO_TRAD)
 
-# 收纳模型常写的类型别名，避免机构节点被降级成 concept。
+# 模型常用实体类型别名表
 _KIND_ALIASES = {
     "people": "person",
     "human": "person",
@@ -54,31 +54,31 @@ _ALLOWED_KINDS = ("person", "place", "org", "work", "event", "time", "concept")
 
 
 def canonical_kind(value: str | None, default: str = "concept") -> str:
-    """把模型给的实体类型收窄到图谱支持的七类。"""
+    """将实体类型收窄到图谱支持的类型"""
     key = str(value or "").strip().lower()
     kind = _KIND_ALIASES.get(key, key)
     return kind if kind in _ALLOWED_KINDS else default
 
 
-# 末尾敬称不参与实体身份，只去后缀、不动中间的词。
+# 仅去除末尾敬称
 _HONORIFIC_RE = re.compile(r"\s*(先生|女士|教授|博士|老师|馆长|院士|同志)$")
 
-# 全角/半角统一后，名字内部的多余空白都要折叠。
+# 统一全角半角并折叠名字内部空白
 _SPACE_RE = re.compile(r"\s+")
 
 
 def to_simplified(text: str) -> str:
-    """按内置字表转简体。"""
+    """按内置字表转换简体"""
     return (text or "").translate(TRAD_TO_SIMP_TABLE)
 
 
 def to_traditional(text: str) -> str:
-    """按内置字表转繁体。"""
+    """按内置字表转换繁体"""
     return (text or "").translate(SIMP_TO_TRAD_TABLE)
 
 
 def normalize_entity_name(name: str) -> str:
-    """机械归一化：NFKC、空白折叠、去末尾敬称、转简体，不做大小写折叠。"""
+    """机械归一化实体名"""
     text = unicodedata.normalize("NFKC", str(name or "")).strip()
     text = _SPACE_RE.sub(" ", text)
     text = _HONORIFIC_RE.sub("", text).strip()
@@ -86,24 +86,24 @@ def normalize_entity_name(name: str) -> str:
 
 
 def name_variants(name: str) -> set[str]:
-    """返回 SQL 精确匹配用的表层写法集合：原始、归一化与简繁互换写法。"""
+    """返回 SQL 精确匹配的表层写法集合"""
     raw = str(name or "").strip()
     base = normalize_entity_name(raw)
     if not base:
         return set()
     variants = {raw, base, to_simplified(raw), to_traditional(raw)}
-    # 去掉敬称后的写法也要进集合：库里存的是「陈嘉庚先生」而用户输入「陈嘉庚」。
+    # 将去敬称后的写法纳入匹配集合
     variants.add(_HONORIFIC_RE.sub("", raw).strip())
     variants.add(to_simplified(_HONORIFIC_RE.sub("", raw).strip()))
     return {value for value in variants if value}
 
 
 class EntityResolver:
-    """按别名表把名字解析成规范名。"""
+    """按别名表解析规范名"""
 
     def __init__(self, alias_map: dict[str, str] | None = None):
         self._alias: dict[str, str] = {}
-        # 规范化后的别名 → 规范化后的规范名。保留原始写法用于展示。
+        # 规范化别名到规范化规范名的映射
         self._display: dict[str, str] = {}
         for alias, canonical in (alias_map or {}).items():
             alias_base = normalize_entity_name(alias)
@@ -114,7 +114,7 @@ class EntityResolver:
             self._display[canonical_base] = str(canonical).strip()
 
     def canonical(self, name: str) -> str:
-        """沿别名链解析出规范名。"""
+        """沿别名链解析规范名"""
         base = normalize_entity_name(name)
         if not base:
             return str(name or "").strip()
@@ -125,22 +125,22 @@ class EntityResolver:
         return base
 
     def display(self, name: str) -> str:
-        """节点展示名：规范名的原始写法（若有），否则归一化写法。"""
+        """取节点展示名"""
         canonical = self.canonical(name)
         return self._display.get(canonical, canonical)
 
     def variants(self, name: str) -> set[str]:
-        """返回某实体在 SQL 里可能出现的全部写法，含简繁互换、敬称与别名链。"""
+        """返回实体在 SQL 中的全部可能写法"""
         canonical = self.canonical(name)
         surfaces = set(name_variants(name)) | set(name_variants(canonical))
         for alias_base in self._alias:
-            # 别名可成链，需比较链末的规范名而不是直接目标。
+            # 别名可成链，需比较链末的规范名
             if self.canonical(alias_base) == canonical:
                 surfaces |= name_variants(alias_base)
         return surfaces
 
     def aliases_of(self, name: str) -> list[str]:
-        """返回以该名字为规范名的全部别名，按字典序排列。"""
+        """返回以该名字为规范名的全部别名"""
         canonical = self.canonical(name)
         out = [alias for alias in self._alias if self.canonical(alias) == canonical]
         out.sort()

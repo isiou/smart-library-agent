@@ -1,4 +1,4 @@
-"""联网搜索工具：把配置好的 Search Provider 结果整理成模型可读文本。"""
+"""联网搜索结果整理工具"""
 
 from __future__ import annotations
 
@@ -9,7 +9,11 @@ from langchain_core.tools import tool
 from app.services.search import get_search_provider
 from app.services.search.base import SearchProviderError, SearchResult
 from app.tools.arguments import clamp_int, clean_text
-from app.utils.context import current_question, get_sources_collector, web_search_blocked
+from app.utils.context import (
+    current_question,
+    get_sources_collector,
+    web_search_blocked,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -20,12 +24,12 @@ MAX_SUMMARY_CHARS = 800
 
 
 def _truncate(text: str, limit: int) -> str:
-    """把文本截断到指定长度并加省略号。"""
+    """截断文本并添加省略号"""
     return text if len(text) <= limit else text[:limit].rstrip() + "……"
 
 
 def _format_result(index: int, result: SearchResult) -> str:
-    """单条结果的展示格式；DeepSeek 的 summary / content 在其余 Provider 为空。"""
+    """生成单条结果的展示文本"""
     lines = [f"{index}. {result.title or '（无标题）'}"]
     meta = " · ".join(part for part in (result.site_name, result.published) if part)
     if meta:
@@ -63,10 +67,12 @@ async def search_web(query: str, limit: int = 5) -> str:
         return "在线搜索服务未启用。请使用馆内图书检索和推荐工具；如需联网，请联系管理员开启。"
 
     try:
-        results = await provider.search(query, limit, ori_question=current_question.get() or query)
+        results = await provider.search(
+            query, limit, ori_question=current_question.get() or query
+        )
     except SearchProviderError as e:
-        # 上游错误文本可能带 Provider 的原始 message，不进模型上下文；详情只留日志。
-        logger.warning("Online search failed via %s: %s", provider.name, e)
+        # 上游错误文本只写入日志
+        logger.warning("经 %s 的联网检索失败：%s", provider.name, e)
         return "联网搜索服务暂时不可用，请稍后重试。"
     except Exception:
         logger.exception("Online search failed unexpectedly via %s", provider.name)
@@ -75,7 +81,7 @@ async def search_web(query: str, limit: int = 5) -> str:
     if not results:
         return "未在互联网上找到相关信息。可以调整关键词重试，或改用馆内检索。"
 
-    # 网络结果同样发布到参考来源收集器，编号必须回写进给模型的文本。
+    # 网络结果发布到来源收集器并回写编号
     refs_by_url: dict[str, int] = {}
     collector = get_sources_collector()
     if collector is not None:
@@ -92,7 +98,9 @@ async def search_web(query: str, limit: int = 5) -> str:
                 for result in with_url
             ]
         )
-        refs_by_url = {result.url: index for result, index in zip(with_url, assigned, strict=False)}
+        refs_by_url = {
+            result.url: index for result, index in zip(with_url, assigned, strict=False)
+        }
 
     lines = [f"互联网搜索「{query}」的结果："]
     for i, result in enumerate(results, 1):

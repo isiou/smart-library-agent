@@ -1,4 +1,4 @@
-"""活动领域实现：AI 整理与批量重抽。"""
+"""活动 AI 整理与批量重抽"""
 
 from __future__ import annotations
 
@@ -22,13 +22,13 @@ from app.utils.executors import run_llm
 logger = logging.getLogger(__name__)
 
 
-# 整理后需要写回 Activity 的字段。
+# 整理结果写回的字段集合
 _REFINED_TEXT_FIELDS = ("content", "summary", "kind", "location", "organizer")
 _REFINED_TIME_FIELDS = ("start_at", "end_at")
 
 
 def _parse_ai_datetime(value) -> datetime | None:
-    """只接受模型实际会产出的日期格式，其余一律拒绝。"""
+    """校验模型输出的日期格式"""
     text = str(value or "").strip()
     if not text:
         return None
@@ -49,7 +49,7 @@ def _parse_ai_datetime(value) -> datetime | None:
 
 
 def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") -> dict:
-    """把模型输出写回活动，首次整理保留原文，返回变更摘要。"""
+    """将模型结果写回活动"""
     raw_source = activity.content_raw or activity.content or ""
     if not activity.content_raw:
         activity.content_raw = raw_source
@@ -66,7 +66,7 @@ def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") ->
         setattr(activity, field, text)
         changed.append(field)
 
-    # kind 必须是已知取值，模型偶尔会自创一个。
+    # 校验活动类型取值合法性
     if activity.kind not in KINDS:
         activity.kind = guess_kind(activity.title, activity.content or "")
 
@@ -77,10 +77,10 @@ def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") ->
         setattr(activity, field, value)
         changed.append(field)
 
-    # 时间顺序矛盾时清掉 end_at，保留开始时间与其余字段。
+    # 清除早于开始时间的结束时间
     if activity.start_at and activity.end_at and activity.end_at < activity.start_at:
         logger.warning(
-            "refinement produced end_at < start_at for activity %s; clearing end_at",
+            "活动 %s 整理后结束时间早于开始时间，已清空结束时间",
             activity.id,
         )
         activity.end_at = None
@@ -89,12 +89,14 @@ def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") ->
 
     verified = verify_evidence(parsed, raw_source)
     unverified = [f for f, ok in verified.items() if not ok]
-    # 依据不通过不清空值，但降级为草稿待人工核对。
+    # 依据校验失败时降级为草稿
     if unverified and activity.status == "published":
         activity.status = "draft"
         changed.append("status->draft")
 
-    activity.field_evidence = {f: str(parsed.get(f"{f}_evidence") or "") for f in EVIDENCE_FIELDS}
+    activity.field_evidence = {
+        f: str(parsed.get(f"{f}_evidence") or "") for f in EVIDENCE_FIELDS
+    }
     activity.field_verified = verified
     conf = parsed.get("confidence")
     activity.field_confidence = conf if isinstance(conf, dict) else {}
@@ -105,8 +107,10 @@ def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") ->
     return {"changed": changed, "unverified": unverified}
 
 
-async def refine_activity(session: AsyncSession, activity: Activity, *, provider: str = "") -> dict:
-    """整理一条活动：重排正文、抽取字段并回填校验。"""
+async def refine_activity(
+    session: AsyncSession, activity: Activity, *, provider: str = ""
+) -> dict:
+    """整理单条活动并回填校验结果"""
     from app.services.document_service import DocumentService
 
     source = activity.content_raw or activity.content or ""
@@ -119,15 +123,17 @@ async def refine_activity(session: AsyncSession, activity: Activity, *, provider
     activity.refine_status = "running"
     await session.commit()
 
-    # 先解析默认 provider，避免把空字符串记进 `refine_provider`。
+    # 解析有效的整理模型提供方
     from app.services.document_service import normalize_refine_provider
 
     resolved_provider = normalize_refine_provider(provider or None)
 
     try:
-        parsed = await run_llm(DocumentService.refine_activity, source, resolved_provider, timeout=120)
+        parsed = await run_llm(
+            DocumentService.refine_activity, source, resolved_provider, timeout=120
+        )
     except Exception as exc:
-        logger.warning("Activity %s refinement failed: %s", activity.id, exc)
+        logger.warning("活动 %s 整理失败：%s", activity.id, exc)
         activity.refine_status = "failed"
         activity.refine_notes = f"整理失败：{exc}"[:2000]
         await session.commit()
@@ -151,7 +157,7 @@ async def refine_many(
     provider: str = "",
     progress=None,
 ) -> dict:
-    """批量整理，每条一个独立 session，一条失败不影响其余。"""
+    """批量整理活动"""
     done = failed = skipped = 0
     unverified_fields: list[str] = []
 
@@ -178,13 +184,15 @@ async def refine_many(
         "failed": failed,
         "skipped": skipped,
         "total": len(activity_ids),
-        # 汇总「哪些字段追溯不到出处」，让管理员一眼看到要重点核对什么。
+        # 汇总缺少依据的字段
         "unverified_fields": sorted(set(unverified_fields)),
     }
 
 
-async def refine_pending(session_factory, *, limit: int = 50, provider: str = "", progress=None) -> dict:
-    """整理所有处于 pending/failed 状态的活动。导入后的后台任务调它。"""
+async def refine_pending(
+    session_factory, *, limit: int = 50, provider: str = "", progress=None
+) -> dict:
+    """整理全部待处理与失败的活动"""
     async with session_factory() as session:
         rows = (
             (
@@ -206,11 +214,13 @@ async def refine_pending(session_factory, *, limit: int = 50, provider: str = ""
             "total": 0,
             "unverified_fields": [],
         }
-    return await refine_many(session_factory, list(rows), provider=provider, progress=progress)
+    return await refine_many(
+        session_factory, list(rows), provider=provider, progress=progress
+    )
 
 
 async def schedule_refinement(activity_ids: list[int], *, provider: str = "") -> dict:
-    """导入完成后在后台任务里整理这批活动，失败不回滚导入。"""
+    """后台整理导入的活动"""
     from app.database.session import async_session
     from app.services.task_tracker import track_background_task
 
@@ -218,7 +228,7 @@ async def schedule_refinement(activity_ids: list[int], *, provider: str = "") ->
         try:
             result = await refine_many(async_session, activity_ids, provider=provider)
             logger.info(
-                "background activity refinement finished: done=%s failed=%s unverified=%s",
+                "活动后台整理完成，成功 %s 失败 %s 待核对 %s",
                 result.get("done"),
                 result.get("failed"),
                 result.get("unverified_fields"),

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 
 def _headers(client, user: str) -> dict:
-    response = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
+    response = client.post(
+        "/api/v1/auth/login", data={"username": user, "password": "123456"}
+    )
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
@@ -38,7 +40,9 @@ def test_rebuild_all_requires_confirmation_marker(client):
 
 def test_rebuild_unknown_collection_is_rejected(client):
     admin = _headers(client, "admin")
-    response = client.post("/api/v1/admin/indexes/not_a_collection/rebuild", headers=admin)
+    response = client.post(
+        "/api/v1/admin/indexes/not_a_collection/rebuild", headers=admin
+    )
     assert response.status_code == 422
 
 

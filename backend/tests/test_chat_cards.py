@@ -1,4 +1,5 @@
 """对话结构化书目卡片的守卫"""
+
 # 回归绊线：卡片字段少一层（工具不发布、路由不发帧、列不存在、响应不暴露）时对话照常回答，只是卡片与反馈整块静默消失
 
 from __future__ import annotations
@@ -21,9 +22,7 @@ TEST_TITLE = "卡片测试用书"
 
 @pytest.fixture
 async def sample_book():
-    """
-    插入一本编号已知的书，用完删掉
-    """
+    """插入一本编号已知的书，用完删掉"""
     async with async_session() as session:
         await session.execute(delete(Book).where(Book.marc_no == TEST_MARC))
         await session.commit()
@@ -48,9 +47,7 @@ async def sample_book():
 
 class TestCardCollector:
     def test_merges_same_group_and_deduplicates(self):
-        """
-        同一模式的多次工具调用合并成一组，重复书目只保留一次
-        """
+        """同一模式的多次工具调用合并成一组，重复书目只保留一次"""
         collector = CardCollector()
         first = {"book_id": 1, "title": "甲", "source": "db"}
         second = {"book_id": 2, "title": "乙", "source": "db"}
@@ -65,11 +62,11 @@ class TestCardCollector:
         assert [item["book_id"] for item in cards[0]["items"]] == [1, 2]
 
     def test_recommend_and_location_stay_separate(self):
-        """
-        推荐与馆藏位置是两张卡片，不能互相覆盖
-        """
+        """推荐与馆藏位置是两张卡片，不能互相覆盖"""
         collector = CardCollector()
-        collector.add("books", "recommend", [{"book_id": 1, "title": "甲", "source": "db"}])
+        collector.add(
+            "books", "recommend", [{"book_id": 1, "title": "甲", "source": "db"}]
+        )
         collector.add(
             "books",
             "location",
@@ -79,9 +76,7 @@ class TestCardCollector:
         assert [card["mode"] for card in collector.items] == ["recommend", "location"]
 
     def test_items_returns_copy_including_holdings(self):
-        """
-        调用方改返回值不能污染收集器，嵌套的复本列表同样要复制
-        """
+        """调用方改返回值不能污染收集器，嵌套的复本列表同样要复制"""
         collector = CardCollector()
         collector.add(
             "books",
@@ -115,7 +110,10 @@ class TestCardCollector:
         collector.add(
             "books",
             "recommend",
-            [{"book_id": index, "title": str(index), "source": "db"} for index in range(20)],
+            [
+                {"book_id": index, "title": str(index), "source": "db"}
+                for index in range(20)
+            ],
         )
         assert len(collector.items[0]["items"]) == 12
 
@@ -125,9 +123,7 @@ class TestCardCollector:
 
 class TestCitedBookOrdering:
     def test_reorders_recommend_cards_by_answer_citations(self):
-        """
-        正文提到的书置于候选卡片前部；其余候选保持原顺序
-        """
+        """正文提到的书置于候选卡片前部；其余候选保持原顺序"""
         from app.routers.chat import _prioritize_cited_books
 
         cards = [
@@ -144,9 +140,7 @@ class TestCitedBookOrdering:
         assert result[0]["featured_count"] == 2
 
     def test_matches_answer_titles_with_different_punctuation_and_edition(self):
-        """
-        正文与卡片的冒号、版次写法不同时仍要按正文顺序前置
-        """
+        """正文与卡片的冒号、版次写法不同时仍要按正文顺序前置"""
         from app.routers.chat import _prioritize_cited_books
 
         cards = [
@@ -178,8 +172,16 @@ class TestCitedBookOrdering:
         from app.routers.chat import _prioritize_cited_books
 
         cards = [
-            {"kind": "books", "mode": "search", "items": [{"title": "甲"}, {"title": "乙"}]},
-            {"kind": "books", "mode": "location", "items": [{"title": "乙"}, {"title": "甲"}]},
+            {
+                "kind": "books",
+                "mode": "search",
+                "items": [{"title": "甲"}, {"title": "乙"}],
+            },
+            {
+                "kind": "books",
+                "mode": "location",
+                "items": [{"title": "乙"}, {"title": "甲"}],
+            },
         ]
 
         result = _prioritize_cited_books(cards, "《乙》")
@@ -212,9 +214,7 @@ class TestToolsPublishCards:
         assert item["status"] == "可借"
 
     async def test_recommend_without_collector_keeps_output_clean(self, sample_book):
-        """
-        脚本或测试直接调用工具时没有收集器，不能附加界面提示
-        """
+        """脚本或测试直接调用工具时没有收集器，不能附加界面提示"""
         from app.tools.book_recommend import recommend_books
 
         assert get_cards_collector() is None
@@ -224,9 +224,7 @@ class TestToolsPublishCards:
         assert "界面以卡片呈现" not in output
 
     async def test_search_publishes_card_and_notes_it(self, sample_book):
-        """
-        推荐工具失败后模型会退回 search_books，这条路径同样必须有卡片
-        """
+        """推荐工具失败后模型会退回 search_books，这条路径同样必须有卡片"""
         from app.tools.book_search import search_books
 
         collector = CardCollector()
@@ -247,9 +245,7 @@ class TestToolsPublishCards:
 
     @pytest.mark.parametrize("error_type", [CatalogUnavailableError, CatalogError])
     async def test_online_search_retries_catalog_errors(self, monkeypatch, error_type):
-        """
-        瞬时超时与 OPAC 应用层错误都重试一次；参数错误不在此列
-        """
+        """瞬时超时与 OPAC 应用层错误都重试一次；参数错误不在此列"""
         from app.schemas.catalog import CatalogBook, CatalogSearchResult
         from app.services.catalog_service import CatalogService
         from app.tools import book_search
@@ -274,10 +270,10 @@ class TestToolsPublishCards:
         assert "重试成功的检索书" in output
         assert len(calls) == 2
 
-    async def test_online_recommend_sorts_by_accession_and_drops_periodicals(self, monkeypatch):
-        """
-        宽泛中文词按相关度会返回旧书与期刊；荐书必须按入藏日期并排除期刊
-        """
+    async def test_online_recommend_sorts_by_accession_and_drops_periodicals(
+        self, monkeypatch
+    ):
+        """宽泛中文词按相关度会返回旧书与期刊；荐书必须按入藏日期并排除期刊"""
         from app.schemas.catalog import CatalogBook, CatalogSearchResult
         from app.services.catalog_service import CatalogService
         from app.tools import book_recommend
@@ -315,7 +311,9 @@ class TestToolsPublishCards:
         collector = CardCollector()
         token = current_cards.set(collector)
         try:
-            output = await book_recommend.recommend_books.ainvoke({"preferences": "计算机"})
+            output = await book_recommend.recommend_books.ainvoke(
+                {"preferences": "计算机"}
+            )
         finally:
             current_cards.reset(token)
 
@@ -327,9 +325,7 @@ class TestToolsPublishCards:
         assert [item["title"] for item in collector.items[0]["items"]] == ["计算机导论"]
 
     async def test_online_recommend_retries_a_timeout(self, monkeypatch):
-        """
-        外部目录的瞬时超时应重试一次，而不是立刻把失败交给模型
-        """
+        """外部目录的瞬时超时应重试一次，而不是立刻把失败交给模型"""
         from app.schemas.catalog import CatalogBook, CatalogSearchResult
         from app.services.catalog_service import CatalogService, CatalogUnavailableError
         from app.tools import book_recommend
@@ -341,7 +337,11 @@ class TestToolsPublishCards:
             if len(calls) == 1:
                 raise CatalogUnavailableError("在线目录请求超时，请稍后重试")
             return CatalogSearchResult(
-                items=[CatalogBook(id="M1", marc_no="M1", title="重试成功的书", doc_type="中文图书")],
+                items=[
+                    CatalogBook(
+                        id="M1", marc_no="M1", title="重试成功的书", doc_type="中文图书"
+                    )
+                ],
                 total=1,
             )
 
@@ -412,7 +412,9 @@ class TestToolsPublishCards:
         collector = CardCollector()
         token = current_cards.set(collector)
         try:
-            output = await book_location.get_book_location.ainvoke({"marc_no": "0004661997"})
+            output = await book_location.get_book_location.ainvoke(
+                {"marc_no": "0004661997"}
+            )
         finally:
             current_cards.reset(token)
 
@@ -424,9 +426,7 @@ class TestToolsPublishCards:
         assert [holding["status"] for holding in item["holdings"]] == ["可借", "已借出"]
 
     async def test_online_miss_publishes_nothing(self, monkeypatch):
-        """
-        查询失败时不发布卡片，前端只应看到文字说明
-        """
+        """查询失败时不发布卡片，前端只应看到文字说明"""
         from app.services.catalog_service import CatalogService
         from app.tools import book_location
 
@@ -436,13 +436,17 @@ class TestToolsPublishCards:
             return CatalogSearchResult(items=[], total=0)
 
         monkeypatch.setattr(book_location, "is_online_mode", lambda: True)
-        monkeypatch.setattr(CatalogService, "get_detail", staticmethod(lambda *a, **k: _none()))
+        monkeypatch.setattr(
+            CatalogService, "get_detail", staticmethod(lambda *a, **k: _none())
+        )
         monkeypatch.setattr(CatalogService, "search_books", staticmethod(fake_search))
 
         collector = CardCollector()
         token = current_cards.set(collector)
         try:
-            output = await book_location.get_book_location.ainvoke({"marc_no": "NOSUCH"})
+            output = await book_location.get_book_location.ainvoke(
+                {"marc_no": "NOSUCH"}
+            )
         finally:
             current_cards.reset(token)
 
@@ -486,24 +490,34 @@ CARD_ITEM = {
 
 
 class TestCardsSseAndPersistence:
-    def test_svg_tool_preview_survives_session_reload(self, client, student, monkeypatch):
-        """经真实工具发布 SVG，验证流式帧与刷新后的会话返回一致。"""
+    def test_svg_tool_preview_survives_session_reload(
+        self, client, student, monkeypatch
+    ):
+        """经真实工具发布 SVG，验证流式帧与刷新后的会话返回一致"""
         from app.routers import chat as chat_router
         from app.services import chat_title_service
         from app.tools.svg_preview import render_svg
 
         async def fake_run_stream(messages, **kwargs):
             output = await render_svg.ainvoke(
-                {"title": "借阅示意", "svg": '<svg viewBox="0 0 100 50"><text x="5" y="20">借书</text></svg>'}
+                {
+                    "title": "借阅示意",
+                    "svg": '<svg viewBox="0 0 100 50"><text x="5" y="20">借书</text></svg>',
+                }
             )
             assert "已生成" in output
-            yield {"type": "tool_result", "data": {"tool": "render_svg", "content": output}}
+            yield {
+                "type": "tool_result",
+                "data": {"tool": "render_svg", "content": output},
+            }
             yield {"type": "done", "data": {}}
 
         async def fake_title(content: str) -> str:
             return "SVG 预览"
 
-        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(
+            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
+        )
         monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
         created = client.post("/api/v1/chat/sessions", json={}, headers=student)
         assert created.status_code == 201
@@ -523,9 +537,13 @@ class TestCardsSseAndPersistence:
             item = cards[0]["items"][0]
             assert item["title"] == "借阅示意"
             assert "借书" in item["svg"]
-            history = client.get(f"/api/v1/chat/sessions/{session_id}/messages", headers=student)
+            history = client.get(
+                f"/api/v1/chat/sessions/{session_id}/messages", headers=student
+            )
             assert history.status_code == 200
-            assistant = next(message for message in history.json() if message["role"] == "assistant")
+            assistant = next(
+                message for message in history.json() if message["role"] == "assistant"
+            )
             assert assistant["cards"] == cards
         finally:
             client.delete(f"/api/v1/chat/sessions/{session_id}", headers=student)
@@ -544,7 +562,7 @@ class TestCardsSseAndPersistence:
         ],
     )
     async def test_svg_tool_rejects_unsafe_or_oversized_input(self, svg):
-        """拒绝主动内容、外部资源、XML 实体和超限输入，收集器保持为空。"""
+        """拒绝主动内容、外部资源、XML 实体和超限输入，收集器保持为空"""
         from app.tools.svg_preview import render_svg
 
         collector = CardCollector()
@@ -566,7 +584,10 @@ class TestCardsSseAndPersistence:
             assert published is True, "router must install a cards collector"
             yield {
                 "type": "tool_result",
-                "data": {"tool": "recommend_books", "content": f"- 《{TEST_TITLE}》 作者: 卡片作者"},
+                "data": {
+                    "tool": "recommend_books",
+                    "content": f"- 《{TEST_TITLE}》 作者: 卡片作者",
+                },
             }
             yield {"type": "token", "data": {"text": "为你推荐一本书。"}}
             if fail_after_cards:
@@ -580,7 +601,9 @@ class TestCardsSseAndPersistence:
         from app.routers import chat as chat_router
         from app.services import chat_title_service
 
-        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(
+            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
+        )
         monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
     def test_cards_frame_arrives_before_done(self, client, monkeypatch):
@@ -601,9 +624,7 @@ class TestCardsSseAndPersistence:
         ]
 
     def test_cards_frame_survives_stream_error(self, client, monkeypatch):
-        """
-        工具成功但回答失败时，已经产出的卡片不能跟着丢掉
-        """
+        """工具成功但回答失败时，已经产出的卡片不能跟着丢掉"""
         self._stub_agent(monkeypatch, fail_after_cards=True)
 
         response = client.post(
@@ -617,9 +638,7 @@ class TestCardsSseAndPersistence:
         assert events.index("cards") < events.index("error")
 
     def test_title_frame_arrives_before_done(self, client, student, monkeypatch):
-        """
-        会话标题帧必须早于 done：前端在 onDone 里写回会话列表，晚到就丢（AGENTS §5）
-        """
+        """会话标题帧必须早于 done：前端在 onDone 里写回会话列表，晚到就丢（AGENTS §5）"""
         self._stub_agent(monkeypatch)
         created = client.post("/api/v1/chat/sessions", json={}, headers=student)
         assert created.status_code == 201, created.text
@@ -641,9 +660,7 @@ class TestCardsSseAndPersistence:
             client.delete(f"/api/v1/chat/sessions/{session_id}", headers=student)
 
     def test_sources_frame_survives_stream_error(self, client, monkeypatch):
-        """
-        失败路径也必须发 sources：检索成功但回答失败时引用不能丢（AGENTS §5）
-        """
+        """失败路径也必须发 sources：检索成功但回答失败时引用不能丢（AGENTS §5）"""
         from app.utils.context import get_sources_collector
 
         async def fake_run_stream(messages, **kwargs):
@@ -672,18 +689,25 @@ class TestCardsSseAndPersistence:
         from app.routers import chat as chat_router
         from app.services import chat_title_service
 
-        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(
+            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
+        )
         monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
         response = client.post(
             "/api/v1/chat/messages",
-            json={"session_id": "guest-sources-error-0001", "content": "借阅规则是什么"},
+            json={
+                "session_id": "guest-sources-error-0001",
+                "content": "借阅规则是什么",
+            },
         )
         assert response.status_code == 200
         frames = _frames(response.text)
         events = [name for name, _ in frames]
 
-        assert "sources" in events, f"sources frame missing on failure path; got {events}"
+        assert (
+            "sources" in events
+        ), f"sources frame missing on failure path; got {events}"
         assert events.index("sources") < events.index("error")
 
     def test_cards_are_persisted_and_replayed(self, client, student, monkeypatch):
@@ -700,11 +724,15 @@ class TestCardsSseAndPersistence:
             )
             assert response.status_code == 200
 
-            history = client.get(f"/api/v1/chat/sessions/{session_id}/messages", headers=student)
+            history = client.get(
+                f"/api/v1/chat/sessions/{session_id}/messages", headers=student
+            )
             assert history.status_code == 200, history.text
             assistant = [msg for msg in history.json() if msg["role"] == "assistant"]
             assert len(assistant) == 1
-            assert assistant[0]["cards"] == [{"kind": "books", "mode": "recommend", "items": [CARD_ITEM]}]
+            assert assistant[0]["cards"] == [
+                {"kind": "books", "mode": "recommend", "items": [CARD_ITEM]}
+            ]
         finally:
             client.delete(f"/api/v1/chat/sessions/{session_id}", headers=student)
 

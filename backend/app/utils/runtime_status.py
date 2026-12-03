@@ -1,4 +1,4 @@
-"""轻量运行时状态：供健康检查读取，避免为了探活导入重量级依赖。"""
+"""轻量级嵌入模型运行时状态存储"""
 
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ _embedding_error: str | None = None
 
 
 def set_embedding_status(ready: bool, error: Exception | None = None) -> None:
-    """更新嵌入模型最近一次调用状态。
+    """更新嵌入模型最近一次探测或调用状态
 
     Args:
-        ready: 是否就绪。
-        error: 最近一次错误，None 表示无错误。
+        ready: 模型是否可用
+        error: 最近发生的异常实例
     """
     global _embedding_ready, _embedding_error
     with _lock:
@@ -24,6 +24,6 @@ def set_embedding_status(ready: bool, error: Exception | None = None) -> None:
 
 
 def embedding_status() -> tuple[bool, str | None]:
-    """返回 (是否就绪, 最近错误摘要)。"""
+    """返回嵌入模型状态与最近错误摘要"""
     with _lock:
         return _embedding_ready, _embedding_error

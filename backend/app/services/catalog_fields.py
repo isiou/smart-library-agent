@@ -1,11 +1,11 @@
-"""在线目录的字段、排序与参数归一化。"""
+"""在线目录字段与参数归一化"""
 
 from __future__ import annotations
 
 from app.services.catalog_models import CatalogOption
 
 
-# 阅读端公开的检索字段，服务层另支持更细的字段映射。
+# 阅读端公开的检索字段
 SEARCH_FIELD_OPTIONS = [
     CatalogOption(code="any", label="任意词"),
     CatalogOption(code="title", label="题名"),
@@ -24,7 +24,7 @@ SORT_OPTIONS = [
     CatalogOption(code="pub_year", label="出版日期"),
 ]
 
-# 工具与端点可接受的别名，中文展示名也接受。
+# 检索字段的可用别名
 _FIELD_ALIASES = {
     "": "any",
     "any": "any",
@@ -64,7 +64,7 @@ _FIELD_ALIASES = {
     "记录号": "marc_no",
 }
 
-# 内部字段 -> OPAC fieldCode。marc_no 不是 OPAC 检索字段，由服务层改走详情端点。
+# 内部字段到 OPAC 检索字段码的映射
 _FIELD_TO_OPAC = {
     "any": "any",
     "title": "02",
@@ -103,28 +103,28 @@ _SORT_TYPES = {"asc", "desc"}
 
 
 def normalize_search_field(field: str | None) -> str:
-    """把用户输入的字段名归一化为内部字段。未知字段按任意词处理。"""
+    """将用户输入字段名归一化为内部字段"""
     return _FIELD_ALIASES.get((field or "").strip().lower(), "any")
 
 
 def opac_field_code(field: str | None) -> str:
-    """返回 OPAC 检索字段码；marc_no 没有检索字段码。"""
+    """返回 OPAC 检索字段码"""
     normalized = normalize_search_field(field)
     return _FIELD_TO_OPAC.get(normalized, "any")
 
 
 def normalize_sort_field(field: str | None) -> str:
-    """把排序字段名归一化为 OPAC 排序字段，未知值按相关度处理。"""
+    """将排序字段归一化为 OPAC 排序字段"""
     return _SORT_ALIASES.get((field or "").strip().lower(), "relevance")
 
 
 def normalize_sort_type(sort_type: str | None) -> str:
-    """归一化排序方向，非法值按 desc 处理。"""
+    """归一化排序方向"""
     value = (sort_type or "desc").strip().lower()
     return value if value in _SORT_TYPES else "desc"
 
 
 def is_marc_query(value: str) -> bool:
-    """判断查询值是否为 10 位纯数字的书目记录号。"""
+    """判断查询值是否为书目记录号"""
     text = (value or "").strip()
     return len(text) == 10 and text.isdigit()

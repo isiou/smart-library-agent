@@ -8,16 +8,20 @@ import pytest
 import app.services.search.deepseek_search as deepseek_mod
 import app.tools.web_fetch as web_fetch_mod
 from app.services.search.base import SearchProviderError
-from app.services.search.deepseek_search import FetchedPage, fetch_page, validate_fetch_url
+from app.services.search.deepseek_search import (
+    FetchedPage,
+    fetch_page,
+    validate_fetch_url,
+)
 
 
 @pytest.fixture(autouse=True)
 def _stable_fetch_config(monkeypatch):
-    """
-    每个用例都不受开发者本机 `backend/.env` 的影响
-    """
+    """每个用例都不受开发者本机 `backend/.env` 的影响"""
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_API_KEY", "k")
-    monkeypatch.setattr(deepseek_mod, "DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com")
+    monkeypatch.setattr(
+        deepseek_mod, "DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com"
+    )
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_FETCH_ENABLED", True)
     monkeypatch.setattr(deepseek_mod, "DEEPSEEK_FETCH_TIMEOUT_SECONDS", 20.0)
     monkeypatch.setattr(web_fetch_mod, "DEEPSEEK_FETCH_MAX_CHARS", 6000)
@@ -87,7 +91,11 @@ class TestFetchPage:
 
     @pytest.mark.asyncio
     async def test_http_error_raises_with_status(self, mock_httpx):
-        mock_httpx(lambda request: httpx.Response(403, json={"error": {"message": "blocked by policy"}}))
+        mock_httpx(
+            lambda request: httpx.Response(
+                403, json={"error": {"message": "blocked by policy"}}
+            )
+        )
         with pytest.raises(SearchProviderError) as exc:
             await fetch_page("https://example.com")
         assert exc.value.status_code == 403
@@ -123,7 +131,9 @@ class TestFetchTool:
     @pytest.mark.asyncio
     async def test_online_gate_off_returns_message(self, monkeypatch):
         async def exploding_fetch(url):
-            raise AssertionError("fetch_page should not be called when online data is off")
+            raise AssertionError(
+                "fetch_page should not be called when online data is off"
+            )
 
         monkeypatch.setattr(web_fetch_mod, "ONLINE_DATA_ENABLED", False)
         monkeypatch.setattr(web_fetch_mod, "fetch_page", exploding_fetch)
@@ -133,7 +143,9 @@ class TestFetchTool:
     @pytest.mark.asyncio
     async def test_unconfigured_returns_hint(self, monkeypatch):
         monkeypatch.setattr(web_fetch_mod, "is_fetch_configured", lambda: False)
-        monkeypatch.setattr(web_fetch_mod, "fetch_configuration_hint", lambda: "网页抓取未配置")
+        monkeypatch.setattr(
+            web_fetch_mod, "fetch_configuration_hint", lambda: "网页抓取未配置"
+        )
         out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com"})
         assert "未配置" in out
         # 模型版文案不得携带配置项名；管理员版细节只进日志
@@ -145,7 +157,9 @@ class TestFetchTool:
             raise SearchProviderError("抓取失败：目标站点拒绝访问 (HTTP 403)")
 
         monkeypatch.setattr(web_fetch_mod, "fetch_page", failing_fetch)
-        out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
+        out = await web_fetch_mod.fetch_web_page.ainvoke(
+            {"url": "https://example.com/a"}
+        )
         assert "网页抓取暂时不可用" in out
         # 失败文案不得携带内部/英文标记（AGENTS 工具契约：错误文本不得包含异常类型与配置项）
         assert "目标站点" not in out
@@ -168,7 +182,9 @@ class TestFetchTool:
             return FetchedPage(title="标题", content="正文内容")
 
         monkeypatch.setattr(web_fetch_mod, "fetch_page", fake_fetch)
-        out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
+        out = await web_fetch_mod.fetch_web_page.ainvoke(
+            {"url": "https://example.com/a"}
+        )
         assert "标题" in out
         assert "https://example.com/a" in out
         assert "正文内容" in out
@@ -184,7 +200,9 @@ class TestFetchTool:
         collector = SourcesCollector()
         token = current_sources.set(collector)
         try:
-            out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
+            out = await web_fetch_mod.fetch_web_page.ainvoke(
+                {"url": "https://example.com/a"}
+            )
         finally:
             current_sources.reset(token)
 
@@ -203,7 +221,9 @@ class TestFetchTool:
             return FetchedPage(title="T", content="0123456789")
 
         monkeypatch.setattr(web_fetch_mod, "fetch_page", fake_fetch)
-        out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
+        out = await web_fetch_mod.fetch_web_page.ainvoke(
+            {"url": "https://example.com/a"}
+        )
         assert "01234" in out
         assert "56789" not in out
         assert "正文已截断" in out
@@ -214,5 +234,7 @@ class TestFetchTool:
             return FetchedPage(title="空页", content="")
 
         monkeypatch.setattr(web_fetch_mod, "fetch_page", fake_fetch)
-        out = await web_fetch_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
+        out = await web_fetch_mod.fetch_web_page.ainvoke(
+            {"url": "https://example.com/a"}
+        )
         assert "没有可提取的正文" in out

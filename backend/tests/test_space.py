@@ -1,4 +1,4 @@
-"""空间使用分析在解析器、洞察构建与 API 三层的测试。"""
+"""空间使用分析在解析器、洞察构建与 API 三层的测试"""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import pytest
 from app.lib_data import lib_data_path
 from app.services import space_service as svc
 
-#: 空间类数据集在磁盘上的位置只从 `app.lib_data` 取
+
+# 空间类数据集在磁盘上的位置只从 `app.lib_data` 取
 SPACE_FILES_ON_DISK = (
     "seat_reservations",
     "study_rooms",
@@ -25,9 +26,7 @@ requires_space_files = pytest.mark.skipif(
 
 
 class TestDateParsing:
-    """
-    源数据混用多种日期格式，一种解析失败就会丢掉整行
-    """
+    """源数据混用多种日期格式，一种解析失败就会丢掉整行"""
 
     @pytest.mark.parametrize(
         ("raw", "expected"),
@@ -45,31 +44,23 @@ class TestDateParsing:
 
     @pytest.mark.parametrize("raw", ["", None, "不是日期", "2022-13-45", "abc"])
     def test_returns_none_instead_of_raising(self, raw):
-        """
-        一个坏单元格不能中断 16.5 万行的导入
-        """
+        """一个坏单元格不能中断 16.5 万行的导入"""
         assert svc.parse_datetime(raw) is None
 
     def test_parse_date_returns_a_date(self):
-        """
-        `parse_date` 是 `parse_datetime` 的取日期版本，两者不能各写一套格式表
-        """
+        """`parse_date` 是 `parse_datetime` 的取日期版本，两者不能各写一套格式表"""
         assert svc.parse_date("2022/3/16 9:52") == date(2022, 3, 16)
         assert svc.parse_date(None) is None
 
     def test_passthrough_for_datetime_objects(self):
-        """
-        `openpyxl` 会直接交回真正的 `datetime`，原样传下去，不能再解析一遍
-        """
+        """`openpyxl` 会直接交回真正的 `datetime`，原样传下去，不能再解析一遍"""
         value = datetime(2018, 1, 7, 20, 0)
         assert svc.parse_datetime(value) is value
         assert svc.parse_date(date(2018, 1, 7)) == date(2018, 1, 7)
 
 
 class TestMemberCount:
-    """
-    “组员”列是逗号分隔的账号串，人数要加上预约人自己
-    """
+    """“组员”列是逗号分隔的账号串，人数要加上预约人自己"""
 
     def test_empty_means_just_the_booker(self):
         assert svc.parse_member_count("") == 1
@@ -88,9 +79,7 @@ class TestMemberCount:
 
 class TestClean:
     def test_strips_trailing_tab_from_student_ids(self):
-        """
-        座位预约.csv 的学号带尾随制表符；不 strip 会让去重失效
-        """
+        """座位预约.csv 的学号带尾随制表符；不 strip 会让去重失效"""
         assert svc._clean("27620205575562\t") == "27620205575562"
 
     def test_none_becomes_empty(self):
@@ -105,9 +94,7 @@ def _hour(hour: str, count: int) -> dict:
 
 
 class TestPeakHoursRegression:
-    """
-    高峰必须相对于最忙的那个时段判定，不能用全天固定百分比
-    """
+    """高峰必须相对于最忙的那个时段判定，不能用全天固定百分比"""
 
     # 回归绊线：最高峰 18:00 的 19,380 次只占全天 11.70%，低于当时的 12% 阈值，于是没有任何小时达标，整条高峰洞察被静默丢弃
 
@@ -171,9 +158,7 @@ class TestPeakHoursRegression:
 
 
 class TestAreaImbalanceHonesty:
-    """
-    西区只有 56 条预约（占 0.11%）。给出“413 倍”算术正确但会误导决策
-    """
+    """西区只有 56 条预约（占 0.11%）。给出“413 倍”算术正确但会误导决策"""
 
     def _drafts(self, by_area):
         return svc.build_space_insights(
@@ -283,9 +268,7 @@ class TestRealFiles:
         assert all(r["reserve_date"] is not None for r in rows)
 
     def test_room_xlsx_skips_the_merged_pseudo_header(self):
-        """
-        该表第 1 行是合并单元格“预约记录”，真实表头在第 2 行
-        """
+        """该表第 1 行是合并单元格“预约记录”，真实表头在第 2 行"""
         rows = list(svc.iter_room_rows(lib_data_path("study_rooms")))
         assert len(rows) > 15000
         assert all(r["room"].startswith("图书馆") for r in rows), "表头行被当成数据了"
@@ -298,9 +281,7 @@ class TestRealFiles:
         assert all(r["gate"].endswith("号通道") for r in rows)
 
     def test_visit_counts_read_the_filled_range_only(self):
-        """
-        入馆人次只能数非空行，`max_row` 会高估到 56,818
-        """
+        """入馆人次只能数非空行，`max_row` 会高估到 56,818"""
         rows = list(svc.iter_visit_rows(lib_data_path("gate_visits")))
         assert len(rows) == 40000
         assert all(r["visit_count"] >= 0 for r in rows)
@@ -372,9 +353,7 @@ class TestSpaceApi:
         assert client.post("/api/v1/space/refresh", headers=headers).status_code == 403
 
     def test_insights_default_does_not_write(self, client, login_headers, space_corpus):
-        """
-        `GET` 默认读快照，重算是写操作，不能由翻页隐式触发
-        """
+        """`GET` 默认读快照，重算是写操作，不能由翻页隐式触发"""
         headers = login_headers(client)
         body = client.get("/api/v1/space/insights", headers=headers).json()
         assert body["total"] == len(body["items"])
@@ -398,9 +377,7 @@ class TestSpaceTool:
 
 
 class TestDepartmentCoverage:
-    """
-    院系明细是 Top-N，端点必须标注截断，不能把截断的列表当成完整数据
-    """
+    """院系明细是 Top-N，端点必须标注截断，不能把截断的列表当成完整数据"""
 
     # 回归绊线：AI 解读算出院系之和与门禁总量相差 13.7%，据此判定院系缺失，而差额只是被 `limit` 截掉的院系
 
@@ -432,9 +409,7 @@ class TestDepartmentCoverage:
         assert huge["other_departments_records"] == 0, "取全量时不应有未列出的院系"
 
     async def test_no_department_is_actually_missing(self, space_corpus):
-        """
-        数据本身完整，院系缺失是 Top-N 截断造成的误判
-        """
+        """数据本身完整，院系缺失是 Top-N 截断造成的误判"""
         from sqlalchemy import func, select
 
         from app.database.models import GateAccess

@@ -10,23 +10,23 @@
 | `check_docs.py`     | 文档计数一致性；`--fix` 直接改写数字              |
 | `check_comments.py` | 注释 / docstring 规范；`--fingerprint-*` 比对 AST |
 
-## 演示数据
+## 初始化
 
-| 脚本                    | 用途                                             |
-| ----------------------- | ------------------------------------------------ |
+| 脚本                   | 用途                                             |
+| ---------------------- | ------------------------------------------------ |
+| `init.py`              | 初始化总入口：轻量 / 完整档、逐项自检            |
+| `seed_demo.py`         | 填充演示数据；`--reset` 只删演示数据             |
 | `fetch_demo_sources.py` | 从 Wikidata 抓取可再生的演示语料（需联网）       |
-| `init_demo.py`          | 演示数据总入口：轻量 / 完整档、逐项自检          |
-| `seed_demo.py`          | 填充演示数据；`--reset` 只删演示数据             |
 | `generate_demo_data.py` | 虚拟读者生成函数，被 `seed_demo.py` 调用，非 CLI |
-| `verify_demo_seed.py`   | 填充 / 幂等 / 重置的完整循环验证                 |
+| `verify_demo_seed.py`  | 填充 / 幂等 / 重置的完整循环验证                 |
 
 ## 数据导入与迁移
 
-| 脚本                         | 用途                                                              |
-| ---------------------------- | ----------------------------------------------------------------- |
-| `import_lib_data.py`         | 图书馆开放数据导入（scholars / books / borrowings / space / all） |
-| `migrate_lib_data_layout.py` | 把 `LibData/` 迁到 ASCII 布局；默认试运行                         |
-| `normalize_data_dir.py`      | 把 `backend/data/` 迁到分层布局；默认试运行                       |
+| 脚本                                 | 用途                                                              |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| `import_lib_data.py`                 | 图书馆开放数据导入（scholars / books / borrowings / space / all） |
+| `migrations/normalize_data_dir.py`   | 把 `backend/data/` 迁到分层布局；默认试运行                       |
+| `migrations/migrate_lib_data_layout.py` | 把 `LibData/` 迁到 ASCII 布局；默认试运行                     |
 
 ## 运维
 

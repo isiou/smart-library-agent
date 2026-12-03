@@ -1,7 +1,4 @@
-"""请求级上下文，随 ContextVar 传入 Agent 工具的执行过程。
-
-收集器实现放在 `app.utils.collectors`，这里 re-export 保持旧导入路径可用。
-"""
+"""请求级 ContextVar 上下文及收集器重导出"""
 
 from __future__ import annotations
 
@@ -17,35 +14,41 @@ from app.utils.collectors import (
 )
 
 
-current_user_id: contextvars.ContextVar[int | None] = contextvars.ContextVar("current_user_id", default=None)
+current_user_id: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "current_user_id", default=None
+)
 
-# 当前请求角色：None 表示不在对话请求内；管理员工具只在角色显式非 admin 时拒绝。
+# 当前请求主体角色
 current_user_role: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "current_user_role", default=None
 )
 
-# 请求关联编号：由中间件生成或透传，审计日志与错误编号共用。
-request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
+# 请求链路关联标识
+request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "request_id", default=None
+)
 
 
 def get_request_id() -> str | None:
-    """返回当前请求的关联编号；不在请求上下文时返回 None。"""
+    """获取当前请求的关联标识"""
     return request_id.get()
 
 
-# 本轮是否授权联网：None 表示不在对话请求内，False 是显式关闭，工具必须拒绝外发查询。
+# 本轮对话联网权限标记
 web_search_allowed: contextvars.ContextVar[bool | None] = contextvars.ContextVar(
     "web_search_allowed", default=None
 )
 
 
 def web_search_blocked() -> bool:
-    """本轮对话明确关闭联网时返回 True。"""
+    """判断本轮对话是否显式禁止联网检索"""
     return web_search_allowed.get() is False
 
 
-# 本轮用户原始问题：搜索工具把它作为 ori_question 传给搜索服务，帮助理解检索意图。
-current_question: contextvars.ContextVar[str] = contextvars.ContextVar("current_question", default="")
+# 本轮用户原始提问文本
+current_question: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "current_question", default=""
+)
 
 
 __all__ = [

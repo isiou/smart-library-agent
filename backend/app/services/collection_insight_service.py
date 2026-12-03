@@ -1,4 +1,4 @@
-"""馆藏分析：从借阅与馆藏数据产出采购、闲置与编目重复洞察。"""
+"""馆藏分析洞察生成"""
 
 from __future__ import annotations
 
@@ -14,23 +14,23 @@ from app.utils.datetimes import now_local_naive
 from app.utils.sql import severity_rank
 
 
-# 判定阈值 —— 与空间分析一样做成模块常量，便于按馆调整而不碰逻辑。
-IDLE_DAYS = 365  # 超过一年没被借过视为闲置
-ACTIVE_DAYS = 180  # 统计窗口
-HIGH_DEMAND_BORROWS = 2  # 窗口内借阅次数达到此值视为高需求
-LOW_COPIES = 1  # 复本数低于此值视为供给不足
-# 上限刻意压小：洞察列表是给人看的，而结果集有界才保证这个端点不会把整个馆藏读进内存。
+# 洞察判定阈值常量
+IDLE_DAYS = 365  # 超过一年未借阅视为闲置的秒数
+ACTIVE_DAYS = 180  # 借阅统计窗口天数
+HIGH_DEMAND_BORROWS = 2  # 高需求借阅次数阈值
+LOW_COPIES = 1  # 供给不足复本数阈值
+# 洞察结果集条数上限
 MAX_PURCHASE_INSIGHTS = 10
 SAMPLE_SIZE = 8
 
 
 @dataclass(frozen=True)
 class KindDefinition:
-    """分析类别的展示与归属元数据。前端只渲染这里返回的文案。"""
+    """分析类别的展示与归属元数据"""
 
     key: str
     label: str
-    source: str  # owned / open
+    source: str  # 自有与开放数据类别标识
     order: int
     hint: str
     description: str
@@ -39,11 +39,11 @@ class KindDefinition:
 
     @property
     def source_label(self) -> str:
-        """来源的中文标签。"""
+        """来源中文标签"""
         return "开放数据" if self.source == "open" else "本系统分析"
 
     def to_dict(self) -> dict:
-        """转成可序列化字典。"""
+        """转换为可序列化字典"""
         return {
             "key": self.key,
             "label": self.label,
@@ -114,14 +114,16 @@ OWNED_KINDS = tuple(kind.key for kind in KIND_DEFINITIONS if kind.source == "own
 
 
 def kind_definitions() -> list[dict]:
-    """返回全部类别的展示与归属元数据。"""
+    """返回全部分析类别元数据"""
     return [kind.to_dict() for kind in KIND_DEFINITIONS]
 
 
 def ownership_note() -> str:
-    """拼出类别归属说明文案。"""
+    """生成类别归属说明文案"""
     owned = "、".join(kind.label for kind in KIND_DEFINITIONS if kind.source == "owned")
-    imported = "、".join(kind.label for kind in KIND_DEFINITIONS if kind.source == "open")
+    imported = "、".join(
+        kind.label for kind in KIND_DEFINITIONS if kind.source == "open"
+    )
     return f"{owned}由本系统分析；{imported}来自开放数据导入，重新分析不会改动它们"
 
 
@@ -130,7 +132,7 @@ LIMITATION_NOTE = "「自动盘点」仅基于借阅与馆藏数据，不含馆�
 
 @dataclass
 class Insight:
-    """一条馆藏分析洞察。"""
+    """馆藏分析洞察条目"""
 
     kind: str
     title: str
@@ -139,7 +141,7 @@ class Insight:
     evidence: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        """转成可序列化字典。"""
+        """转换为可序列化字典"""
         return {
             "kind": self.kind,
             "title": self.title,
@@ -149,15 +151,17 @@ class Insight:
         }
 
 
-# SQL 聚合（结果集恒定大小，不随馆藏规模增长）
+# 固定结果集大小的 SQL 聚合
 
 
 async def _idle_counts(session: AsyncSession, cutoff: datetime) -> tuple[int, int]:
-    """(从未借阅数, 最近一次借阅早于 cutoff 的数量)。两个标量查询。"""
+    """统计从未借阅与长期未借阅数量"""
     never = (
         await session.execute(
             select(func.count(Book.id)).where(
-                ~select(BorrowingRecord.id).where(BorrowingRecord.book_id == Book.id).exists()
+                ~select(BorrowingRecord.id)
+                .where(BorrowingRecord.book_id == Book.id)
+                .exists()
             )
         )
     ).scalar() or 0
@@ -165,7 +169,9 @@ async def _idle_counts(session: AsyncSession, cutoff: datetime) -> tuple[int, in
     stale = (
         await session.execute(
             select(func.count(Book.id)).where(
-                select(BorrowingRecord.id).where(BorrowingRecord.book_id == Book.id).exists(),
+                select(BorrowingRecord.id)
+                .where(BorrowingRecord.book_id == Book.id)
+                .exists(),
                 ~select(BorrowingRecord.id)
                 .where(
                     BorrowingRecord.book_id == Book.id,
@@ -180,7 +186,7 @@ async def _idle_counts(session: AsyncSession, cutoff: datetime) -> tuple[int, in
 
 
 async def _duplicate_titles(session: AsyncSession) -> tuple[int, list[dict]]:
-    """(同书名分组数, 样例)。计数用子查询聚合，样例单独 LIMIT。"""
+    """统计同名分组数与样例"""
     grouped = (
         select(Book.title)
         .where(Book.title.is_not(None), Book.title != "")
@@ -188,7 +194,9 @@ async def _duplicate_titles(session: AsyncSession) -> tuple[int, list[dict]]:
         .having(func.count(Book.id) > 1)
         .subquery()
     )
-    total = (await session.execute(select(func.count()).select_from(grouped))).scalar() or 0
+    total = (
+        await session.execute(select(func.count()).select_from(grouped))
+    ).scalar() or 0
 
     sample_rows = (
         await session.execute(
@@ -205,7 +213,7 @@ async def _duplicate_titles(session: AsyncSession) -> tuple[int, list[dict]]:
 
 
 async def _hot_low_supply(session: AsyncSession, window_start: datetime) -> list[dict]:
-    """高需求低供给候选：先按借阅聚合取前 N 本，再补元数据与复本数。"""
+    """查询高需求低供给候选书目"""
     hot_rows = (
         await session.execute(
             select(BorrowingRecord.book_id, func.count(BorrowingRecord.id).label("n"))
@@ -256,7 +264,7 @@ async def _hot_low_supply(session: AsyncSession, window_start: datetime) -> list
     return out[:MAX_PURCHASE_INSIGHTS]
 
 
-# 纯函数：把聚合结果转成洞察（可单测，无 IO）
+# 聚合结果到洞察的纯函数转换
 
 
 def build_insights(
@@ -268,7 +276,7 @@ def build_insights(
     duplicate_groups: int,
     duplicate_sample: list[dict],
 ) -> list[Insight]:
-    """把聚合结果拼成洞察，无数据库访问。"""
+    """将聚合结果转换为洞察"""
     insights: list[Insight] = []
 
     for item in hot_low_supply:
@@ -324,7 +332,7 @@ def build_insights(
     return insights
 
 
-# 编排
+# 分析编排
 
 
 async def run_analysis(
@@ -333,14 +341,16 @@ async def run_analysis(
     persist: bool = True,
     kinds: tuple[str, ...] | None = None,
 ) -> list[Insight]:
-    """分析馆藏，并按 `kinds` 的范围聚合与落库，绝不把馆藏目录读进内存。
+    """分析馆藏并按范围聚合落库
 
     Args:
-        session: 数据库会话。
-        persist: 是否把结果落库替换。
-        kinds: 计算与替换的类别范围，None 表示全部自有类别。
+        session: 数据库会话
+        persist: 是否替换落库结果
+        kinds: 计算与替换的类别范围
     """
-    owned = tuple(k for k in (kinds if kinds is not None else OWNED_KINDS) if k in OWNED_KINDS)
+    owned = tuple(
+        k for k in (kinds if kinds is not None else OWNED_KINDS) if k in OWNED_KINDS
+    )
 
     now = now_local_naive()
     window_start = now - timedelta(days=ACTIVE_DAYS)
@@ -358,15 +368,22 @@ async def run_analysis(
 
     if "idle" in owned:
         idle_never, idle_stale = await _idle_counts(session, idle_cutoff)
-        # 闲置图书的有界样例，只用于依据面板。
+        # 闲置图书的有界样例
         idle_sample_rows = (
             await session.execute(
                 select(Book.id, Book.title, Book.category)
-                .where(~select(BorrowingRecord.id).where(BorrowingRecord.book_id == Book.id).exists())
+                .where(
+                    ~select(BorrowingRecord.id)
+                    .where(BorrowingRecord.book_id == Book.id)
+                    .exists()
+                )
                 .limit(SAMPLE_SIZE)
             )
         ).all()
-        idle_sample = [{"book_id": row[0], "title": row[1], "category": row[2]} for row in idle_sample_rows]
+        idle_sample = [
+            {"book_id": row[0], "title": row[1], "category": row[2]}
+            for row in idle_sample_rows
+        ]
 
     if "duplicate" in owned:
         duplicate_groups, duplicate_sample = await _duplicate_titles(session)
@@ -387,8 +404,10 @@ async def run_analysis(
     if persist and owned:
         from sqlalchemy import delete
 
-        # 只替换本次负责的类别，开放数据导入的洞察必须在重算后存活。
-        await session.execute(delete(CollectionInsight).where(CollectionInsight.kind.in_(owned)))
+        # 仅替换本次负责的类别洞察
+        await session.execute(
+            delete(CollectionInsight).where(CollectionInsight.kind.in_(owned))
+        )
         for insight in insights:
             session.add(
                 CollectionInsight(
@@ -405,26 +424,30 @@ async def run_analysis(
 
 
 async def load_persisted(session: AsyncSession) -> list[CollectionInsight]:
-    """按级别序读取已落库的洞察。"""
-    # severity 是字符串列，直接排序走字典序（high 会垫底）；用共享的级别序映射。
+    """按级别顺序读取已落库洞察"""
+    # 按严重级别映射排序而非字典序
     result = await session.execute(
-        select(CollectionInsight).order_by(severity_rank(CollectionInsight.severity), CollectionInsight.id)
+        select(CollectionInsight).order_by(
+            severity_rank(CollectionInsight.severity), CollectionInsight.id
+        )
     )
     return list(result.scalars().all())
 
 
 async def summary_counts(session: AsyncSession) -> dict:
-    """按类别统计已落库的洞察条数。"""
+    """按类别统计已落库洞察条数"""
     rows = (
         await session.execute(
-            select(CollectionInsight.kind, func.count(CollectionInsight.id)).group_by(CollectionInsight.kind)
+            select(CollectionInsight.kind, func.count(CollectionInsight.id)).group_by(
+                CollectionInsight.kind
+            )
         )
     ).all()
     return dict(rows)
 
 
 async def overview_metrics(session: AsyncSession) -> dict:
-    """馆藏与流通总量的标量聚合，不产出洞察、不写库。"""
+    """聚合馆藏与流通总量"""
     now = now_local_naive()
     window_start = now - timedelta(days=ACTIVE_DAYS)
 

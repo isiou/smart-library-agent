@@ -1,4 +1,4 @@
-"""自定义长期记忆与阅读偏好：CRUD、越权隔离、校验与上下文注入。"""
+"""自定义长期记忆与阅读偏好：CRUD、越权隔离、校验与上下文注入"""
 
 from __future__ import annotations
 
@@ -19,7 +19,9 @@ from app.database.session import async_session
 
 
 def _run_async(coro):
-    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+    kwargs = (
+        {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+    )
     return asyncio.run(coro, **kwargs)
 
 
@@ -57,16 +59,26 @@ def test_memory_item_crud_and_ownership(client, student, admin):
         assert updated.json()["active"] is False
         assert updated.json()["title"] == "暂不推荐的科幻主题"
 
-        # 非本人条目按不存在处理，列表也不应泄露。
+        # 非本人条目按不存在处理，列表也不应泄露
         admin_list = client.get("/api/v1/memory/items", headers=admin).json()
         assert all(row["id"] != item_id for row in admin_list)
         assert (
-            client.patch(f"/api/v1/memory/items/{item_id}", json={"title": "x"}, headers=admin).status_code
+            client.patch(
+                f"/api/v1/memory/items/{item_id}", json={"title": "x"}, headers=admin
+            ).status_code
             == 404
         )
-        assert client.delete(f"/api/v1/memory/items/{item_id}", headers=admin).status_code == 404
+        assert (
+            client.delete(f"/api/v1/memory/items/{item_id}", headers=admin).status_code
+            == 404
+        )
 
-        assert client.delete(f"/api/v1/memory/items/{item_id}", headers=student).status_code == 200
+        assert (
+            client.delete(
+                f"/api/v1/memory/items/{item_id}", headers=student
+            ).status_code
+            == 200
+        )
         item_id = 0
     finally:
         if item_id:
@@ -74,7 +86,12 @@ def test_memory_item_crud_and_ownership(client, student, admin):
 
 
 def test_memory_item_validation(client, student):
-    assert client.post("/api/v1/memory/items", json={"title": "   "}, headers=student).status_code == 422
+    assert (
+        client.post(
+            "/api/v1/memory/items", json={"title": "   "}, headers=student
+        ).status_code
+        == 422
+    )
     assert (
         client.post(
             "/api/v1/memory/items",
@@ -143,15 +160,27 @@ def test_profile_text_and_reset_for_dedicated_user():
 
     async def assert_reset(user_id: int) -> None:
         async with async_session() as session:
-            for model in (UserMemoryItem, UserReadingPreference, UserPreferenceTag, UserMemoryEntry):
+            for model in (
+                UserMemoryItem,
+                UserReadingPreference,
+                UserPreferenceTag,
+                UserMemoryEntry,
+            ):
                 count = await session.scalar(
-                    select(func.count()).select_from(model).where(model.user_id == user_id)
+                    select(func.count())
+                    .select_from(model)
+                    .where(model.user_id == user_id)
                 )
                 assert count == 0
 
     async def cleanup(user_id: int) -> None:
         async with async_session() as session:
-            for model in (UserMemoryItem, UserReadingPreference, UserPreferenceTag, UserMemoryEntry):
+            for model in (
+                UserMemoryItem,
+                UserReadingPreference,
+                UserPreferenceTag,
+                UserMemoryEntry,
+            ):
                 await session.execute(delete(model).where(model.user_id == user_id))
             await session.execute(delete(User).where(User.id == user_id))
             await session.commit()

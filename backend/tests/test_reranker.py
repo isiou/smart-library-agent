@@ -1,4 +1,5 @@
 """重排模型加载安全性的测试"""
+
 # 回归绊线：第一次 RAG 查询曾在主线程里就地加载模型并持有无上限的 `Event.wait()`，一次坏掉的 HuggingFace 下载会把所有并发检索无限期堵死
 
 import sys
@@ -14,9 +15,7 @@ from app.services.reranker_service import RerankerService
 
 @pytest.fixture(autouse=True)
 def _reset_service(monkeypatch):
-    """
-    复位类级单例状态，避免用例之间互相串
-    """
+    """复位类级单例状态，避免用例之间互相串"""
     monkeypatch.setattr(RerankerService, "_model", None)
     monkeypatch.setattr(RerankerService, "_loading", False)
     monkeypatch.setattr(RerankerService, "_last_attempt", 0.0)
@@ -43,7 +42,9 @@ class TestDeviceSelection:
         ("configured", "cuda_available", "expected"),
         [("auto", True, "cuda"), ("cuda", False, "cpu")],
     )
-    def test_load_model_passes_resolved_device(self, monkeypatch, configured, cuda_available, expected):
+    def test_load_model_passes_resolved_device(
+        self, monkeypatch, configured, cuda_available, expected
+    ):
         seen = []
 
         class FakeCrossEncoder:
@@ -88,11 +89,11 @@ class TestDeviceSelection:
 
 class TestNoHang:
     def test_rerank_returns_when_model_unavailable(self, monkeypatch):
-        """
-        模型不可用时必须立刻返回，而不是等一个卡住的下载
-        """
+        """模型不可用时必须立刻返回，而不是等一个卡住的下载"""
         # 真的加载一律不发生
-        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: None))
+        monkeypatch.setattr(
+            RerankerService, "_load_model", classmethod(lambda cls: None)
+        )
         # 让加载看起来永远在进行中
         monkeypatch.setattr(RerankerService, "_loading", True)
         monkeypatch.setattr(RerankerService, "_last_attempt", time.monotonic())
@@ -108,7 +109,9 @@ class TestNoHang:
         assert [score for _, score, _ in result] == [1.0, 0.9]
 
     def test_fallback_preserves_original_indices(self, monkeypatch):
-        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: None))
+        monkeypatch.setattr(
+            RerankerService, "_load_model", classmethod(lambda cls: None)
+        )
         monkeypatch.setattr(RerankerService, "_loading", True)
         monkeypatch.setattr(RerankerService, "_last_attempt", time.monotonic())
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.0)
@@ -126,15 +129,15 @@ class TestNoHang:
         assert len(result) == 2
 
     def test_load_only_ever_happens_on_a_worker_thread(self, monkeypatch):
-        """
-        请求路径自己绝不能去下载模型
-        """
+        """请求路径自己绝不能去下载模型"""
         seen = {}
 
         def fake_load():
             seen["thread"] = threading.current_thread().name
 
-        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: fake_load()))
+        monkeypatch.setattr(
+            RerankerService, "_load_model", classmethod(lambda cls: fake_load())
+        )
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.2)
 
         RerankerService.rerank_with_indices("q", ["a"], 1)
@@ -150,15 +153,15 @@ class TestNoHang:
 
 class TestCooldown:
     def test_failed_load_is_not_retried_on_every_request(self, monkeypatch):
-        """
-        坏掉的下载不能每次检索都重试一遍
-        """
+        """坏掉的下载不能每次检索都重试一遍"""
         starts = []
 
         def fake_load():
             starts.append(time.monotonic())
 
-        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: fake_load()))
+        monkeypatch.setattr(
+            RerankerService, "_load_model", classmethod(lambda cls: fake_load())
+        )
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.0)
         monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN_SECONDS", 60.0)
 
@@ -170,7 +173,9 @@ class TestCooldown:
 
     def test_cooldown_expiry_allows_a_retry(self, monkeypatch):
         starts = []
-        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: starts.append(1)))
+        monkeypatch.setattr(
+            RerankerService, "_load_model", classmethod(lambda cls: starts.append(1))
+        )
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.0)
         monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN_SECONDS", 0.0)  # 不设冷却期
 
@@ -189,15 +194,15 @@ class TestReadiness:
         assert RerankerService.is_ready() is True
 
     def test_warm_up_async_does_not_block(self, monkeypatch):
-        """
-        启动不能等一个几 GB 的下载
-        """
+        """启动不能等一个几 GB 的下载"""
         release = threading.Event()
 
         def slow_load():
             release.wait(timeout=5)
 
-        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: slow_load()))
+        monkeypatch.setattr(
+            RerankerService, "_load_model", classmethod(lambda cls: slow_load())
+        )
 
         started = time.monotonic()
         RerankerService.warm_up_async()
@@ -222,9 +227,7 @@ class TestReadiness:
 
 class TestHfEnvironment:
     def test_cache_home_is_set_before_huggingface_import(self):
-        """
-        模型缓存必须落在一个可写目录里
-        """
+        """模型缓存必须落在一个可写目录里"""
         # 回归绊线：全局 `~/.cache/huggingface` 在某些 Windows 环境不可写（`WinError 5: Access is denied`），重排因此静默降级为按向量分数排序
         import os
 
@@ -234,17 +237,13 @@ class TestHfEnvironment:
         assert "hf_cache" in HF_HOME
 
     def test_endpoint_defaults_to_the_domestic_mirror(self):
-        """
-        默认走国内镜像，因为直连 huggingface.co 常在握手或传输中途断开
-        """
+        """默认走国内镜像，因为直连 huggingface.co 常在握手或传输中途断开"""
         from app.config import HF_ENDPOINT
 
         assert HF_ENDPOINT == "https://hf-mirror.com"
 
     def test_endpoint_is_exported_before_huggingface_reads_it(self):
-        """
-        与 HF_HOME 同一个陷阱：`huggingface_hub` 在自身 import 时读一次就固化
-        """
+        """与 HF_HOME 同一个陷阱：`huggingface_hub` 在自身 import 时读一次就固化"""
         import os
 
         from app.config import HF_ENDPOINT
@@ -253,18 +252,14 @@ class TestHfEnvironment:
 
     @pytest.mark.parametrize("raw", ["off", "OFF", "none", "false", "0", "no", " off "])
     def test_off_switch_disables_the_mirror(self, raw):
-        """
-        `HF_ENDPOINT=off` 表示走官方站点
-        """
+        """`HF_ENDPOINT=off` 表示走官方站点"""
         from app.config import resolve_hf_endpoint
 
         assert resolve_hf_endpoint(raw) == ""
 
     @pytest.mark.parametrize("raw", [None, ""])
     def test_blank_means_unset_not_official(self, raw):
-        """
-        留空视为未设置（走默认镜像），只有显式 `off` 才是关掉
-        """
+        """留空视为未设置（走默认镜像），只有显式 `off` 才是关掉"""
         from app.config import resolve_hf_endpoint
 
         assert resolve_hf_endpoint(raw) == "https://hf-mirror.com"
@@ -272,12 +267,13 @@ class TestHfEnvironment:
     def test_custom_mirror_is_kept(self):
         from app.config import resolve_hf_endpoint
 
-        assert resolve_hf_endpoint("https://mirror.example.com") == "https://mirror.example.com"
+        assert (
+            resolve_hf_endpoint("https://mirror.example.com")
+            == "https://mirror.example.com"
+        )
 
     def test_off_does_not_leave_a_bogus_endpoint_in_the_environment(self, monkeypatch):
-        """
-        `off` 必须从环境里删掉，否则客户端会把 off 当端点请求
-        """
+        """`off` 必须从环境里删掉，否则客户端会把 off 当端点请求"""
         import os
 
         from app.config import resolve_hf_endpoint

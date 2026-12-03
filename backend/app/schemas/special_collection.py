@@ -1,16 +1,18 @@
-"""特藏数字人文与馆藏分析的响应模型。"""
+"""特藏数字人文与馆藏分析响应模型"""
 
 from pydantic import BaseModel, Field
 
 from app.schemas.datetimes import LocalDatetimeOptional
 
 
-# 特藏
+# 特藏资源模型
 class SpecialCollectionCreate(BaseModel):
-    """录入特藏条目的请求体。"""
+    """创建特藏条目请求体"""
 
     title: str = Field(..., min_length=1, max_length=200)
-    collection_type: str = Field(default="other", description="minnan / hongshu / language / other")
+    collection_type: str = Field(
+        default="other", description="minnan / hongshu / language / other"
+    )
     creator: str | None = Field(None, max_length=120)
     era: str | None = Field(None, max_length=60)
     language: str = Field(default="zh", max_length=40)
@@ -18,12 +20,12 @@ class SpecialCollectionCreate(BaseModel):
     description: str | None = None
     content: str | None = None
     source_url: str | None = Field(None, max_length=500)
-    # 开放数据导入的记录把出处存成结构化 JSON 对象；管理员编辑这类记录时不能丢结构。
+    # 标签列表或开放数据来源字典
     keywords: list[str] | dict | None = None
 
 
 class SpecialCollectionUpdate(BaseModel):
-    """更新特藏条目的请求体。"""
+    """更新特藏条目请求体"""
 
     title: str | None = Field(None, min_length=1, max_length=200)
     collection_type: str | None = None
@@ -38,7 +40,7 @@ class SpecialCollectionUpdate(BaseModel):
 
 
 class SpecialCollectionOut(BaseModel):
-    """一条特藏条目的响应结构。"""
+    """特藏条目响应模型"""
 
     id: int
     title: str
@@ -51,15 +53,15 @@ class SpecialCollectionOut(BaseModel):
     description: str | None = None
     content: str | None = None
     source_url: str | None = None
-    # 手工录入存标签列表，开放数据导入存 dict，列类型是 JSON 故用联合类型。
+    # 标签列表或开放数据元数据字典
     keywords: list[str] | dict | None = None
     is_vectorized: bool = False
-    # 只有开放数据导入的学人档案才走论文页，由来源前缀确定。
+    # 是否为开放数据导入的学人档案
     is_scholar: bool = False
     status: str = "completed"
     archived_at: LocalDatetimeOptional = None
     archive_reason: str | None = None
-    # 归档条目的清理前原文是否已保存；原文本身不随列表返回。
+    # 是否保留归档前正文快照
     has_content_archive: bool = False
     triple_count: int = 0
 
@@ -67,14 +69,14 @@ class SpecialCollectionOut(BaseModel):
 
 
 class SpecialCollectionStatusUpdate(BaseModel):
-    """管理员归档 / 恢复一条特藏资料。"""
+    """更新特藏归档状态请求体"""
 
     status: str = Field(..., pattern="^(completed|archived)$")
     reason: str | None = Field(None, max_length=200)
 
 
 class SpecialCollectionSearchOut(BaseModel):
-    """特藏检索分页结果。"""
+    """特藏分页检索结果"""
 
     items: list[SpecialCollectionOut]
     total: int
@@ -83,7 +85,7 @@ class SpecialCollectionSearchOut(BaseModel):
 
 
 class SpecialCollectionImportRequest(BaseModel):
-    """把公众号文章或粘贴正文导入特藏的请求体。"""
+    """特藏文章或正文导入请求体"""
 
     url: str | None = None
     content: str | None = None
@@ -95,7 +97,7 @@ class SpecialCollectionImportRequest(BaseModel):
 
 
 class TripleOut(BaseModel):
-    """一条知识三元组。"""
+    """知识三元组响应模型"""
 
     id: int
     subject: str
@@ -109,7 +111,7 @@ class TripleOut(BaseModel):
 
 
 class PaperOut(BaseModel):
-    """学者档案里的一篇论文。"""
+    """学者发表论文条目"""
 
     title: str
     venue: str = ""
@@ -117,14 +119,14 @@ class PaperOut(BaseModel):
 
 
 class CountOut(BaseModel):
-    """一个名称及其计数。"""
+    """名称计数统计项"""
 
     name: str
     count: int
 
 
 class PeerOut(BaseModel):
-    """一位同机构学人。"""
+    """同机构关联学者项"""
 
     item_id: int
     name: str
@@ -132,7 +134,7 @@ class PeerOut(BaseModel):
 
 
 class ScholarProfileOut(BaseModel):
-    """学者完整档案。"""
+    """学人完整档案响应"""
 
     item_id: int
     title: str
@@ -155,43 +157,43 @@ class ScholarProfileOut(BaseModel):
 
 
 class GraphOut(BaseModel):
-    """知识图谱邻接数据。"""
+    """知识图谱邻接数据响应"""
 
     nodes: list[dict]
     edges: list[dict]
     triple_count: int
-    # 融合后的边数。`triple_count` 是原始行数，二者不等说明关系融合生效了。
+    # 关系融合后的边数量
     edge_count: int = 0
     fused: bool = True
     truncated: bool = False
-    # 聚焦实体/关键词的跨资料摘要：命中的资料、关键词、类别、别名。
+    # 聚焦实体的跨资料摘要统计
     focus: dict | None = None
 
 
 class GraphStatsOut(BaseModel):
-    """特藏知识图谱的聚合统计。"""
+    """特藏知识图谱聚合统计"""
 
     items: int
-    # 归档条目仍在库中，但不参与检索、图谱与策展。
+    # 已归档条目计数
     archived: int = 0
     triples: int
     indexed: int = 0
     by_type: list[dict]
     top_subjects: list[dict]
     by_predicate: list[dict] = []
-    # 关键词聚焦的候选来源。
+    # 关键词聚焦候选统计
     top_keywords: list[dict] = []
 
 
 class EntitySuggestionOut(BaseModel):
-    """一个实体候选及其关联度。"""
+    """实体补全候选条目"""
 
     name: str
     count: int
 
 
 class EntityAliasCreate(BaseModel):
-    """登记实体别名的请求体。"""
+    """创建实体别名请求体"""
 
     alias: str = Field(..., min_length=1, max_length=200)
     canonical: str = Field(..., min_length=1, max_length=200)
@@ -200,7 +202,7 @@ class EntityAliasCreate(BaseModel):
 
 
 class EntityAliasOut(BaseModel):
-    """一条实体别名。"""
+    """实体别名响应模型"""
 
     id: int
     alias: str
@@ -210,9 +212,9 @@ class EntityAliasOut(BaseModel):
 
 
 class CurationRequest(BaseModel):
-    """AI 辅助策展的请求体。"""
+    """AI 虚拟策展生成请求体"""
 
-    # 主题与语义化描述共同交给模型：单靠一个主题词无法表达真实策展意图。
+    # 策展主题与意图说明
     theme: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=2000)
     collection_type: str | None = None
@@ -221,7 +223,7 @@ class CurationRequest(BaseModel):
 
 
 class CurationStopIn(BaseModel):
-    """策展里的一个展项。"""
+    """策展展项编辑输入"""
 
     item_id: int
     title: str | None = Field(None, max_length=200)
@@ -230,7 +232,7 @@ class CurationStopIn(BaseModel):
 
 
 class ExhibitionUpdate(BaseModel):
-    """更新展线元数据与展项的请求体。"""
+    """更新虚拟展览请求体"""
 
     title: str | None = Field(None, min_length=1, max_length=200)
     subtitle: str | None = Field(None, max_length=300)
@@ -248,13 +250,13 @@ class ExhibitionUpdate(BaseModel):
 
 
 class ExhibitionStatusUpdate(BaseModel):
-    """展线状态流转的请求体。"""
+    """更新虚拟展览发布状态请求体"""
 
     status: str = Field(..., pattern="^(draft|published|archived)$")
 
 
 class ExhibitionOut(BaseModel):
-    """一条展线的响应结构。"""
+    """虚拟展览响应模型"""
 
     id: int
     title: str
@@ -276,9 +278,9 @@ class ExhibitionOut(BaseModel):
     updated_at: str | None = None
 
 
-# 馆藏分析
+# 馆藏分析模型
 class InsightOut(BaseModel):
-    """一条馆藏分析结论。"""
+    """单条馆藏分析洞察"""
 
     kind: str
     severity: str
@@ -288,7 +290,7 @@ class InsightOut(BaseModel):
 
 
 class InsightKindOut(BaseModel):
-    """一个分析类别的元数据与口径文案。"""
+    """馆藏分析维度元数据"""
 
     key: str
     label: str
@@ -302,7 +304,7 @@ class InsightKindOut(BaseModel):
 
 
 class InsightReportOut(BaseModel):
-    """馆藏分析报告。"""
+    """馆藏分析报告响应"""
 
     generated_at: str
     total: int
@@ -314,7 +316,7 @@ class InsightReportOut(BaseModel):
 
 
 class CollectionOverviewOut(BaseModel):
-    """馆藏与流通总量概览。"""
+    """馆藏与借阅总量概览"""
 
     total_books: int
     active_books: int

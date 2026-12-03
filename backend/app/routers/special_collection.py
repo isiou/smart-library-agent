@@ -1,4 +1,4 @@
-"""特藏数字人文端点：检索公开，录入、图谱重建与策展仅管理员。"""
+"""特藏数字人文端点"""
 
 import asyncio
 import logging
@@ -62,21 +62,21 @@ _graph_stats_lock = asyncio.Lock()
 
 
 def _invalidate_graph_stats() -> None:
-    """条目或三元组变化后立即失效统计，避免管理员重建后仍读到旧数字。"""
+    """数据变更后失效统计缓存"""
     global _graph_stats_cache
     _graph_stats_cache = None
 
 
 def _extract_error_category(exc: BaseException) -> str:
-    """把批量重抽的单条异常折算成短类别文案。"""
+    """将批量重抽异常映射为短类别文案"""
     if is_model_unavailable_error(exc):
-        # 模型 API 连不上、超时或返回错误响应，最终都落到这几类。
+        # 模型调用异常归入同一类别
         return "模型服务不可用"
     return "三元组抽取失败"
 
 
 async def _triple_counts(session: AsyncSession, item_ids: list[int]) -> dict[int, int]:
-    """统计各条目的三元组数量。"""
+    """统计各条目的三元组数量"""
     if not item_ids:
         return {}
     rows = (
@@ -95,7 +95,7 @@ def _to_out(
     *,
     include_content: bool = True,
 ) -> SpecialCollectionOut:
-    """构造特藏条目响应。"""
+    """构造特藏条目响应"""
     return SpecialCollectionOut(
         id=item.id,
         title=item.title,
@@ -121,7 +121,7 @@ def _to_out(
 
 @router.get("/types")
 async def list_types():
-    """特藏类别字典（供前端下拉与筛选使用）。"""
+    """查询特藏类别字典"""
     return [{"value": k, "label": v} for k, v in scs.COLLECTION_TYPES.items()]
 
 
@@ -132,34 +132,42 @@ async def search(
     collection_type: str = Query(default=""),
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=100),
-    include_archived: bool = Query(default=False, description="仅管理员生效：包含清理后归档的条目"),
+    include_archived: bool = Query(
+        default=False, description="仅管理员生效：包含清理后归档的条目"
+    ),
     status: str = Query(
         default="",
         description="active / archived / all（仅管理员）；active 表示未归档（含 status 为 completed 或未录入的条目）",
     ),
-    include_content: bool = Query(default=False, description="是否在列表里返回完整正文（默认不返回）"),
+    include_content: bool = Query(
+        default=False, description="是否在列表里返回完整正文（默认不返回）"
+    ),
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """按元数据检索特藏，归档条目默认不出现。
+    """按元数据检索特藏
 
     Args:
         q: 检索词
         collection_type: 特藏类型
-        page: 页码，从 1 开始
+        page: 页码
         size: 每页条数
-        include_archived: 是否包含归档条目
+        include_archived: 是否含归档条目
         status: 状态值
         include_content: 是否返回正文
     """
-    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
+    rate_limit.check(
+        request, current_user, limit=rate_limit.READ_LIMIT, scope="special_read"
+    )
     offset, limit = page_window(page, size)
     query = select(SpecialCollectionItem)
-    # `status` 是管理端归档筛选；非管理员一律强制 active，查询参数不能成为入口。
+    # 非管理员强制按活跃状态过滤
     if is_admin(current_user):
         mode = (status or ("all" if include_archived else "active")).lower()
         if mode not in {"active", "archived", "all"}:
-            raise HTTPException(status_code=422, detail="status 只能是 active / archived / all")
+            raise HTTPException(
+                status_code=422, detail="status 只能是 active / archived / all"
+            )
     else:
         mode = "active"
     if mode == "archived":
@@ -184,16 +192,27 @@ async def search(
     if collection_type:
         query = query.where(SpecialCollectionItem.collection_type == collection_type)
 
-    total = (await session.execute(select(func.count()).select_from(query.subquery()))).scalar() or 0
+    total = (
+        await session.execute(select(func.count()).select_from(query.subquery()))
+    ).scalar() or 0
     rows = (
-        (await session.execute(query.order_by(SpecialCollectionItem.id.desc()).offset(offset).limit(limit)))
+        (
+            await session.execute(
+                query.order_by(SpecialCollectionItem.id.desc())
+                .offset(offset)
+                .limit(limit)
+            )
+        )
         .scalars()
         .all()
     )
 
     counts = await _triple_counts(session, [r.id for r in rows])
     return SpecialCollectionSearchOut(
-        items=[_to_out(r, counts.get(r.id, 0), include_content=include_content) for r in rows],
+        items=[
+            _to_out(r, counts.get(r.id, 0), include_content=include_content)
+            for r in rows
+        ],
         total=total,
         page=page,
         size=size,
@@ -208,15 +227,19 @@ async def semantic_search(
     session: AsyncSession = Depends(get_session),
     _current_user=Depends(get_optional_user),
 ):
-    """特藏语义检索，按数据库当前状态过滤命中。"""
-    rate_limit.check(request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
+    """特藏语义检索"""
+    rate_limit.check(
+        request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read"
+    )
     try:
         hits = await run_rag(scs.retrieve_special, q, top_k=top_k)
     except Exception as exc:
         logger.exception("special collection semantic search failed")
-        raise HTTPException(status_code=503, detail="特藏检索服务暂时不可用，请稍后重试。") from exc
+        raise HTTPException(
+            status_code=503, detail="特藏检索服务暂时不可用，请稍后重试。"
+        ) from exc
 
-    # 归档、缺失于 SQLite、以及内容已变更但尚未重建索引的条目都不能返回。
+    # 过滤归档与内容已变更的命中项
     hits = await scs.filter_active_hits(session, hits)
     return {"query": q, "items": hits}
 
@@ -230,28 +253,34 @@ async def graph(
         default=None,
         description="只看某一类关系（发表 / 刊载于 / 任职于 / 发表日期 …）",
     ),
-    subject: str | None = Query(default=None, description="以某个实体为中心的自我网络（匹配起点或终点）"),
+    subject: str | None = Query(
+        default=None, description="以某个实体为中心的自我网络（匹配起点或终点）"
+    ),
     keyword: str | None = Query(
         default=None,
         description="以某个关键词为中心，返回命中资料及其主体实体；关键词同时是实体时改按实体自我网络返回",
     ),
     limit: int = Query(default=300, ge=1, le=1000),
-    fuse: bool = Query(default=True, description="合并同一 (源, 谓词, 目标) 的重复关系"),
+    fuse: bool = Query(
+        default=True, description="合并同一 (源, 谓词, 目标) 的重复关系"
+    ),
     session: AsyncSession = Depends(get_session),
     _current_user=Depends(get_optional_user),
 ):
-    """知识图谱邻接数据；subject 与 keyword 互斥，同时传返回 422。
+    """查询知识图谱邻接数据
 
     Args:
         collection_type: 特藏类型
-        item_id: 条目 ID
+        item_id: 条目标识
         predicate: 关系谓词
         subject: 主语
         keyword: 关键词
         limit: 返回条数上限
         fuse: 是否融合多路结果
     """
-    rate_limit.check(request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
+    rate_limit.check(
+        request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read"
+    )
     if subject and keyword:
         raise HTTPException(status_code=422, detail="subject 与 keyword 不能同时使用")
     return GraphOut(
@@ -276,9 +305,14 @@ async def graph_entities(
     session: AsyncSession = Depends(get_session),
     _current_user=Depends(get_optional_user),
 ):
-    """实体候选，按关联度排序，供聚焦输入框提示。"""
-    rate_limit.check(request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
-    return [EntitySuggestionOut(**row) for row in await scs.entity_suggestions(session, q, limit=limit)]
+    """查询实体候选项"""
+    rate_limit.check(
+        request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read"
+    )
+    return [
+        EntitySuggestionOut(**row)
+        for row in await scs.entity_suggestions(session, q, limit=limit)
+    ]
 
 
 @router.get("/graph/aliases", response_model=list[EntityAliasOut])
@@ -287,8 +321,10 @@ async def list_entity_aliases(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """实体别名列表。"""
-    query = select(KnowledgeEntityAlias).order_by(KnowledgeEntityAlias.canonical, KnowledgeEntityAlias.alias)
+    """查询实体别名列表"""
+    query = select(KnowledgeEntityAlias).order_by(
+        KnowledgeEntityAlias.canonical, KnowledgeEntityAlias.alias
+    )
     if q.strip():
         pattern = f"%{escape_like(q.strip())}%"
         query = query.where(
@@ -299,7 +335,13 @@ async def list_entity_aliases(
         )
     rows = (await session.execute(query.limit(200))).scalars().all()
     return [
-        EntityAliasOut(id=row.id, alias=row.alias, canonical=row.canonical, kind=row.kind, note=row.note)
+        EntityAliasOut(
+            id=row.id,
+            alias=row.alias,
+            canonical=row.canonical,
+            kind=row.kind,
+            note=row.note,
+        )
         for row in rows
     ]
 
@@ -310,15 +352,21 @@ async def create_entity_alias(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """登记一条人工别名。规则能推导的简繁/敬称差异不需要登记。"""
+    """登记人工实体别名"""
     alias = body.alias.strip()
     canonical = body.canonical.strip()
     if not alias or not canonical:
         raise HTTPException(status_code=422, detail="别名与规范名不能为空")
     if normalize_entity_name(alias) == normalize_entity_name(canonical):
-        raise HTTPException(status_code=422, detail="别名与规范名归一化后相同，无需登记")
+        raise HTTPException(
+            status_code=422, detail="别名与规范名归一化后相同，无需登记"
+        )
 
-    rows = (await session.execute(select(KnowledgeEntityAlias.alias, KnowledgeEntityAlias.canonical))).all()
+    rows = (
+        await session.execute(
+            select(KnowledgeEntityAlias.alias, KnowledgeEntityAlias.canonical)
+        )
+    ).all()
     normalized = {normalize_entity_name(a): normalize_entity_name(c) for a, c in rows}
     if normalize_entity_name(alias) in normalized:
         raise HTTPException(status_code=409, detail="该别名已登记")
@@ -330,7 +378,7 @@ async def create_entity_alias(
             value = normalized[value]
         return value
 
-    # 新别名 A -> B，若 B 已经沿链指回 A，就形成环。
+    # 检测新别名是否形成环
     if resolves(normalize_entity_name(canonical)) == normalize_entity_name(alias):
         raise HTTPException(status_code=422, detail="别名关系会形成环")
 
@@ -347,7 +395,13 @@ async def create_entity_alias(
         await session.rollback()
         raise HTTPException(status_code=409, detail="该别名已登记") from exc
     await session.refresh(row)
-    return EntityAliasOut(id=row.id, alias=row.alias, canonical=row.canonical, kind=row.kind, note=row.note)
+    return EntityAliasOut(
+        id=row.id,
+        alias=row.alias,
+        canonical=row.canonical,
+        kind=row.kind,
+        note=row.note,
+    )
 
 
 @router.delete("/graph/aliases/{alias_id}")
@@ -356,7 +410,7 @@ async def delete_entity_alias(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """删除一条实体别名。"""
+    """删除实体别名"""
     row = await session.get(KnowledgeEntityAlias, alias_id)
     if row is None:
         raise HTTPException(status_code=404, detail="别名不存在")
@@ -371,9 +425,11 @@ async def graph_stats(
     session: AsyncSession = Depends(get_session),
     _current_user=Depends(get_optional_user),
 ):
-    """图谱聚合统计，带短缓存。"""
-    # 与 /graph 一样是匿名可访问的全表聚合；没有限流时可以被反复触发。
-    rate_limit.check(request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read")
+    """查询图谱聚合统计"""
+    # 聚合端点需限流以防反复触发
+    rate_limit.check(
+        request, _current_user, limit=rate_limit.READ_LIMIT, scope="special_read"
+    )
     global _graph_stats_cache
 
     def _cached() -> dict | None:
@@ -385,7 +441,7 @@ async def graph_stats(
 
     if (cached := _cached()) is not None:
         return GraphStatsOut(**cached)
-    # 冷缓存并发时只让一个请求跑聚合，其余等待后复用结果。
+    # 冷缓存并发时只放行一个聚合请求
     async with _graph_stats_lock:
         if (cached := _cached()) is not None:
             return GraphStatsOut(**cached)
@@ -395,12 +451,12 @@ async def graph_stats(
 
 
 def _public_source_url(value) -> str | None:
-    """把演示数据里的 Wikidata 标记还原成可访问的网络来源。"""
+    """将演示数据标记还原为网络来源"""
     return scs.public_source_url(value)
 
 
 async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> ExhibitionOut:
-    """构造展线详情，归档藏品只留展项元数据。"""
+    """构造展线详情"""
     rows = (
         await session.execute(
             select(ExhibitionStop, SpecialCollectionItem)
@@ -414,7 +470,9 @@ async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> Exhibiti
     ).all()
     stops = []
     for stop, item in rows:
-        visible = item if item is not None and item.status != scs.ARCHIVED_STATUS else None
+        visible = (
+            item if item is not None and item.status != scs.ARCHIVED_STATUS else None
+        )
         stops.append(
             {
                 "order": stop.order_index,
@@ -427,11 +485,15 @@ async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> Exhibiti
                 "collection_type_label": scs.COLLECTION_TYPES.get(
                     visible.collection_type if visible else "", ""
                 ),
-                "is_scholar": scs.is_scholar_source(visible.source_url) if visible else False,
+                "is_scholar": (
+                    scs.is_scholar_source(visible.source_url) if visible else False
+                ),
                 "creator": visible.creator if visible else None,
                 "era": visible.era if visible else None,
                 "description": visible.description if visible else None,
-                "source_url": _public_source_url(visible.source_url) if visible else None,
+                "source_url": (
+                    _public_source_url(visible.source_url) if visible else None
+                ),
             }
         )
     return ExhibitionOut(
@@ -458,12 +520,16 @@ async def _exhibition_detail(session: AsyncSession, row: Exhibition) -> Exhibiti
 
 @router.get("/exhibitions", response_model=list[ExhibitionOut])
 async def list_exhibitions(
-    include_unpublished: bool = Query(default=False, description="仅管理员生效：包含草稿与归档展线"),
-    status: str | None = Query(default=None, description="published / draft / archived（仅管理员）"),
+    include_unpublished: bool = Query(
+        default=False, description="仅管理员生效：包含草稿与归档展线"
+    ),
+    status: str | None = Query(
+        default=None, description="published / draft / archived（仅管理员）"
+    ),
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """展线列表，公开端只返回已发布展线。"""
+    """查询已发布的展线列表"""
     query = select(Exhibition)
     if is_admin(current_user) and include_unpublished:
         if status:
@@ -471,7 +537,13 @@ async def list_exhibitions(
     else:
         query = query.where(Exhibition.status == "published")
     rows = (
-        (await session.execute(query.order_by(Exhibition.updated_at.desc(), Exhibition.id.desc()).limit(100)))
+        (
+            await session.execute(
+                query.order_by(
+                    Exhibition.updated_at.desc(), Exhibition.id.desc()
+                ).limit(100)
+            )
+        )
         .scalars()
         .all()
     )
@@ -506,15 +578,19 @@ async def get_exhibition(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """一条展线详情，草稿对非管理员按不存在处理。"""
+    """查询单条展线详情"""
     row = await session.get(Exhibition, exhibition_id)
-    if row is None or (not is_admin(current_user) and (row.status or "published") != "published"):
+    if row is None or (
+        not is_admin(current_user) and (row.status or "published") != "published"
+    ):
         raise HTTPException(status_code=404, detail="展览不存在")
     return await _exhibition_detail(session, row)
 
 
-async def _run_curation_task(task_id: str, body: CurationRequest, user_id: int | None) -> dict:
-    """策展生成的后台执行：整条展线落库后返回详情。"""
+async def _run_curation_task(
+    task_id: str, body: CurationRequest, user_id: int | None
+) -> dict:
+    """后台保存策展结果"""
     async with async_session() as session:
         try:
             exhibition = await scs.generate_exhibition(
@@ -530,7 +606,9 @@ async def _run_curation_task(task_id: str, body: CurationRequest, user_id: int |
             raise RuntimeError("策展生成失败，请稍后重试。") from exc
 
         if exhibition is None:
-            raise ValueError("没有可用于策展的特藏资料，或模型输出无法解析。请先录入特藏资料后重试。")
+            raise ValueError(
+                "没有可用于策展的特藏资料，或模型输出无法解析。请先录入特藏资料后重试。"
+            )
         task_service.update_progress(task_id, 90)
         audit("exhibition_create", actor_id=user_id, target=exhibition.id)
         detail = await _exhibition_detail(session, exhibition)
@@ -548,11 +626,11 @@ async def create_exhibition(
     body: CurationRequest,
     _admin=Depends(require_admin),
 ):
-    """AI 辅助虚拟策展，后台任务执行并返回 202。"""
+    """后台执行虚拟策展"""
     rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     if body.collection_type and body.collection_type not in scs.COLLECTION_TYPES:
         raise HTTPException(status_code=422, detail="未知的特藏类别")
-    # 先取出主键：请求 session 在响应后关闭，后台任务里不能再碰请求的 ORM 对象。
+    # 后台任务前取出主键以脱离请求会话
     user_id = _admin.id
     try:
         record = task_service.start_task(
@@ -573,7 +651,7 @@ async def update_exhibition(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """更新策展元数据与展项（管理员）。"""
+    """更新策展元数据与展项"""
     row = await session.get(Exhibition, exhibition_id)
     if row is None:
         raise HTTPException(status_code=404, detail="展览不存在")
@@ -586,8 +664,10 @@ async def update_exhibition(
         await scs.update_exhibition(session, row, updates=updates, stops=stops)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # 审计（SE-01）：只记动作与主键，不记叙事与展项内容。
-    audit("exhibition_update", actor_id=_admin.id, target=exhibition_id, request=request)
+    # 审计只记动作与主键
+    audit(
+        "exhibition_update", actor_id=_admin.id, target=exhibition_id, request=request
+    )
     return await _exhibition_detail(session, row)
 
 
@@ -599,7 +679,7 @@ async def update_exhibition_status(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """状态管理：草稿 / 已发布 / 已归档。"""
+    """管理展线状态"""
     row = await session.get(Exhibition, exhibition_id)
     if row is None:
         raise HTTPException(status_code=404, detail="展览不存在")
@@ -607,7 +687,9 @@ async def update_exhibition_status(
         stop_rows = (
             (
                 await session.execute(
-                    select(ExhibitionStop.item_id).where(ExhibitionStop.exhibition_id == exhibition_id)
+                    select(ExhibitionStop.item_id).where(
+                        ExhibitionStop.exhibition_id == exhibition_id
+                    )
                 )
             )
             .scalars()
@@ -619,7 +701,9 @@ async def update_exhibition_status(
             (
                 await session.execute(
                     select(SpecialCollectionItem.id).where(
-                        SpecialCollectionItem.id.in_([item_id for item_id in stop_rows if item_id]),
+                        SpecialCollectionItem.id.in_(
+                            [item_id for item_id in stop_rows if item_id]
+                        ),
                         or_(
                             SpecialCollectionItem.status.is_(None),
                             SpecialCollectionItem.status != scs.ARCHIVED_STATUS,
@@ -630,8 +714,12 @@ async def update_exhibition_status(
             .scalars()
             .all()
         )
-        if not active_stops or any(item_id is None or item_id not in active_stops for item_id in stop_rows):
-            raise HTTPException(status_code=422, detail="展线包含已归档或不存在的藏品，不能发布")
+        if not active_stops or any(
+            item_id is None or item_id not in active_stops for item_id in stop_rows
+        ):
+            raise HTTPException(
+                status_code=422, detail="展线包含已归档或不存在的藏品，不能发布"
+            )
     try:
         scs.set_exhibition_status(row, body.status)
     except ValueError as exc:
@@ -654,13 +742,15 @@ async def delete_exhibition(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """删除展线及其展项（管理员）。"""
+    """删除展线及其展项"""
     row = await session.get(Exhibition, exhibition_id)
     if row is None:
         raise HTTPException(status_code=404, detail="展览不存在")
     await session.delete(row)
     await session.commit()
-    audit("exhibition_delete", actor_id=_admin.id, target=exhibition_id, request=request)
+    audit(
+        "exhibition_delete", actor_id=_admin.id, target=exhibition_id, request=request
+    )
     return {"deleted": True}
 
 
@@ -671,7 +761,7 @@ async def create_item(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """录入特藏条目并建立索引。"""
+    """录入特藏条目并建立索引"""
     if body.collection_type not in scs.COLLECTION_TYPES:
         raise HTTPException(
             status_code=422,
@@ -696,14 +786,14 @@ async def create_item(
     try:
         written = await asyncio.to_thread(scs.index_item, item)
     except Exception as exc:
-        logger.warning("Special collection indexing failed for %s: %s", item.id, exc)
+        logger.warning("条目 %s 的特藏索引失败：%s", item.id, exc)
         written = 0
 
     item.is_vectorized = written > 0
     await session.commit()
     await session.refresh(item)
     _invalidate_graph_stats()
-    # 审计（SE-01）：面向学生的内容写入统一入审计；只记主键，不记正文与提要。
+    # 内容写入统一记入审计
     audit("special_item_create", actor_id=_admin.id, target=item.id, request=request)
     return _to_out(item)
 
@@ -715,7 +805,7 @@ async def import_special(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """从公众号文章或粘贴正文导入特藏资料。"""
+    """从文章或正文导入特藏资料"""
     if body.url:
         try:
             text = await asyncio.to_thread(DocumentService.scrape_wechat_url, body.url)
@@ -749,7 +839,7 @@ async def import_special(
     try:
         written = await asyncio.to_thread(scs.index_item, item)
     except Exception as exc:
-        logger.warning("Special collection indexing failed for %s: %s", item.id, exc)
+        logger.warning("条目 %s 的特藏索引失败：%s", item.id, exc)
         written = 0
 
     item.is_vectorized = written > 0
@@ -768,14 +858,19 @@ async def update_item(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """更新特藏条目并重建索引与关系。"""
+    """更新特藏条目并重建索引与关系"""
     item = (
-        await session.execute(select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
+        await session.execute(
+            select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id)
+        )
     ).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=404, detail="特藏条目不存在")
 
-    if body.collection_type is not None and body.collection_type not in scs.COLLECTION_TYPES:
+    if (
+        body.collection_type is not None
+        and body.collection_type not in scs.COLLECTION_TYPES
+    ):
         raise HTTPException(status_code=422, detail="未知的特藏类别")
 
     updates = body.model_dump(exclude_unset=True, exclude_none=True)
@@ -801,14 +896,16 @@ async def update_item(
         ) from exc
 
     if graph_source_changed:
-        # 旧关系引用的是旧原文；等索引成功后再删除，失败路径保留旧图谱。
-        await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id))
+        # 索引成功后再删除旧关系
+        await session.execute(
+            delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id)
+        )
     item.is_vectorized = written > 0
     await session.commit()
     await session.refresh(item)
     _invalidate_graph_stats()
     counts = await _triple_counts(session, [item.id])
-    # 审计（SE-01）：挂在全部提交成功之后的返回路径上，失败路径（500）不计。
+    # 审计挂在全部提交成功的路径上
     audit("special_item_update", actor_id=_admin.id, target=item_id, request=request)
     return _to_out(item, counts.get(item.id, 0))
 
@@ -821,16 +918,18 @@ async def update_item_status(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """归档或恢复特藏资料，归档保留正文、三元组与向量。"""
+    """归档或恢复特藏资料"""
     item = (
-        await session.execute(select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
+        await session.execute(
+            select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id)
+        )
     ).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=404, detail="特藏条目不存在")
 
     if body.status == scs.ARCHIVED_STATUS:
         if (item.status or "completed") != scs.ARCHIVED_STATUS:
-            # 首次归档保存原文快照；已经归档过的条目不覆盖更早的快照。
+            # 首次归档保存原文快照
             item.content_archive = item.content_archive or item.content
             item.archived_at = now_local_naive()
             item.archive_reason = (body.reason or "管理员归档").strip()[:200]
@@ -844,8 +943,12 @@ async def update_item_status(
     await session.refresh(item)
     _invalidate_graph_stats()
     counts = await _triple_counts(session, [item.id])
-    # 审计（SE-01）：归档 / 恢复是可见性流转，方向写进动作名；不记归档理由。
-    status_action = "special_item_archive" if body.status == scs.ARCHIVED_STATUS else "special_item_restore"
+    # 审计记录可见性流转方向
+    status_action = (
+        "special_item_archive"
+        if body.status == scs.ARCHIVED_STATUS
+        else "special_item_restore"
+    )
     audit(status_action, actor_id=_admin.id, target=item_id, request=request)
     return _to_out(item, counts.get(item.id, 0))
 
@@ -857,14 +960,16 @@ async def delete_item(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """删除特藏条目、向量与三元组。"""
+    """删除特藏条目及其关联数据"""
     item = (
-        await session.execute(select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
+        await session.execute(
+            select(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id)
+        )
     ).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=404, detail="特藏条目不存在")
 
-    # 已发布展览仍引用该资料时拒绝删除：外键是 SET NULL，删完展项会变成空壳。
+    # 被已发布展览引用时拒绝删除
     published_refs = (
         await session.execute(
             select(func.count())
@@ -886,17 +991,21 @@ async def delete_item(
     await session.commit()
 
     try:
-        await asyncio.to_thread(scs.RAGService.delete_entry_vectors, item_id, scs.SPECIAL_COLLECTION_CHROMA)
+        await asyncio.to_thread(
+            scs.RAGService.delete_entry_vectors, item_id, scs.SPECIAL_COLLECTION_CHROMA
+        )
     except Exception as exc:
-        # 向量没删掉、行保留且已标 False：不谎称已索引，管理员重试删除即可收敛。
+        # 向量删除失败时保留行并标记未索引
         logger.exception("delete special collection vectors failed")
         raise HTTPException(status_code=500, detail="删除失败，请稍后重试。") from exc
 
-    await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item_id))
+    await session.execute(
+        delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item_id)
+    )
     await session.delete(item)
     await session.commit()
     _invalidate_graph_stats()
-    # 审计（SE-01）：行已删除，只有主键可记；正文与向量删除失败会在上面先抛 500。
+    # 审计仅记录已删除条目的主键
     audit("special_item_delete", actor_id=_admin.id, target=item_id, request=request)
     return {"deleted": True}
 
@@ -907,9 +1016,11 @@ async def get_item(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """特藏条目详情，归档条目对非管理员按不存在处理。"""
+    """查询特藏条目详情"""
     item = await session.get(SpecialCollectionItem, item_id)
-    if item is None or (not is_admin(current_user) and item.status == scs.ARCHIVED_STATUS):
+    if item is None or (
+        not is_admin(current_user) and item.status == scs.ARCHIVED_STATUS
+    ):
         raise HTTPException(status_code=404, detail="特藏条目不存在")
     counts = await _triple_counts(session, [item.id])
     return _to_out(item, counts.get(item.id, 0))
@@ -921,14 +1032,18 @@ async def item_triples(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """特藏条目的三元组列表。"""
+    """查询条目的三元组列表"""
     item = await session.get(SpecialCollectionItem, item_id)
-    if item is None or (not is_admin(current_user) and item.status == scs.ARCHIVED_STATUS):
+    if item is None or (
+        not is_admin(current_user) and item.status == scs.ARCHIVED_STATUS
+    ):
         raise HTTPException(status_code=404, detail="特藏条目不存在")
     rows = (
         (
             await session.execute(
-                select(KnowledgeTriple).where(KnowledgeTriple.item_id == item_id).order_by(KnowledgeTriple.id)
+                select(KnowledgeTriple)
+                .where(KnowledgeTriple.item_id == item_id)
+                .order_by(KnowledgeTriple.id)
             )
         )
         .scalars()
@@ -956,9 +1071,11 @@ async def scholar_profile_endpoint(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """学者完整档案：论文列表、期刊分布、机构与同机构学人。"""
+    """查询学者完整档案"""
     item = await session.get(SpecialCollectionItem, item_id)
-    if item is None or (not is_admin(current_user) and item.status == scs.ARCHIVED_STATUS):
+    if item is None or (
+        not is_admin(current_user) and item.status == scs.ARCHIVED_STATUS
+    ):
         raise HTTPException(status_code=404, detail="特藏条目不存在")
     profile = await scs.scholar_profile(session, item_id)
     if profile is None:
@@ -967,7 +1084,7 @@ async def scholar_profile_endpoint(
 
 
 async def _run_extract_task(task_id: str, item_id: int) -> dict:
-    """单条特藏重抽关系；失败时保留旧三元组（由服务层保证）。"""
+    """单条重抽关系"""
     async with async_session() as session:
         item = await session.get(SpecialCollectionItem, item_id)
         if item is None:
@@ -994,7 +1111,7 @@ async def extract_item(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """对单条特藏运行知识抽取并重建三元组，后台执行返回 202。"""
+    """后台重建单条特藏三元组"""
     item = await session.get(SpecialCollectionItem, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="特藏条目不存在")
@@ -1010,8 +1127,10 @@ async def extract_item(
     return task_service.accepted(record)
 
 
-async def _run_graph_rebuild_task(task_id: str, collection_type: str | None, limit: int) -> dict:
-    """批量重抽关系：逐条处理，单条失败不中断整批。"""
+async def _run_graph_rebuild_task(
+    task_id: str, collection_type: str | None, limit: int
+) -> dict:
+    """批量重抽关系"""
     async with async_session() as session:
         query = select(SpecialCollectionItem).where(
             or_(
@@ -1020,8 +1139,18 @@ async def _run_graph_rebuild_task(task_id: str, collection_type: str | None, lim
             )
         )
         if collection_type:
-            query = query.where(SpecialCollectionItem.collection_type == collection_type)
-        items = (await session.execute(query.order_by(SpecialCollectionItem.id).limit(limit))).scalars().all()
+            query = query.where(
+                SpecialCollectionItem.collection_type == collection_type
+            )
+        items = (
+            (
+                await session.execute(
+                    query.order_by(SpecialCollectionItem.id).limit(limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
 
         ok = 0
         failed: list[dict] = []
@@ -1032,10 +1161,14 @@ async def _run_graph_rebuild_task(task_id: str, collection_type: str | None, lim
                 total_triples += await scs.rebuild_graph_for_item(session, item)
                 ok += 1
             except Exception as exc:
-                logger.warning("triple extraction failed for item %s", item.id, exc_info=True)
-                failed.append({"item_id": item.id, "error": _extract_error_category(exc)})
-            # 逐条落进度，管理员能看到还剩多少；分批提交由服务层自己控制。
-            task_service.update_progress(task_id, int(index * 100 / total) if total else 100)
+                logger.warning("条目 %s 的三元组抽取失败", item.id, exc_info=True)
+                failed.append(
+                    {"item_id": item.id, "error": _extract_error_category(exc)}
+                )
+            # 逐条落进度供管理员查看
+            task_service.update_progress(
+                task_id, int(index * 100 / total) if total else 100
+            )
 
         _invalidate_graph_stats()
         return {
@@ -1061,7 +1194,7 @@ async def rebuild_graph(
     limit: int = Query(default=500, ge=1, le=2000, description="本次最多处理多少条"),
     _admin=Depends(require_admin),
 ):
-    """批量重建知识图谱，仅活跃条目、失败不中断整批。"""
+    """批量重建知识图谱"""
     rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         record = task_service.start_task(
@@ -1080,11 +1213,13 @@ async def _run_special_reindex_task(
     force: bool,
     include_archived: bool,
 ) -> dict:
-    """批量重建特藏向量索引的后台执行。"""
+    """后台批量重建向量索引"""
     async with async_session() as session:
 
         def progress(done: int, total: int) -> None:
-            task_service.update_progress(task_id, int(done * 100 / total) if total else 100)
+            task_service.update_progress(
+                task_id, int(done * 100 / total) if total else 100
+            )
 
         stats = await scs.reindex_items(
             session,
@@ -1097,10 +1232,15 @@ async def _run_special_reindex_task(
 
 
 @router.post(
-    "/reindex", response_model=TaskAcceptedOut, status_code=202, responses={409: {"model": TaskConflictOut}}
+    "/reindex",
+    response_model=TaskAcceptedOut,
+    status_code=202,
+    responses={409: {"model": TaskConflictOut}},
 )
 async def reindex_vectors(
-    limit: int | None = Query(default=None, ge=1, le=20000, description="只处理前 N 条（试跑用）"),
+    limit: int | None = Query(
+        default=None, ge=1, le=20000, description="只处理前 N 条（试跑用）"
+    ),
     force: bool = Query(default=False, description="连已标记索引过的也重做"),
     include_archived: bool = Query(
         default=False,
@@ -1108,18 +1248,20 @@ async def reindex_vectors(
     ),
     _admin=Depends(require_admin),
 ):
-    """批量建立特藏向量索引，后台任务执行并返回 202。
+    """批量建立特藏向量索引
 
     Args:
         limit: 返回条数上限
         force: 是否强制执行
-        include_archived: 是否包含归档条目
+        include_archived: 是否含归档条目
     """
     try:
         record = task_service.start_task(
             "重建特藏语义索引",
             task_service.KEY_SPECIAL_REINDEX,
-            lambda task_id: _run_special_reindex_task(task_id, limit, force, include_archived),
+            lambda task_id: _run_special_reindex_task(
+                task_id, limit, force, include_archived
+            ),
         )
     except task_service.TaskBusyError as exc:
         return JSONResponse(status_code=409, content=exc.payload())

@@ -1,4 +1,4 @@
-"""图书馆开放数据：馆藏目录与借阅需求导入。"""
+"""馆藏目录与借阅需求开放数据导入"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from app.database.models import Book, CollectionInsight
 from app.lib_data import lib_data_path
 
 
-# 中图法一级类（22 类）
+# 中图法一级类目
 CLCN_CLASSES: dict[str, str] = {
     "A": "马列主义",
     "B": "哲学宗教",
@@ -40,16 +40,16 @@ CLCN_CLASSES: dict[str, str] = {
     "Z": "综合性图书",
 }
 
-# 用于洞察的阈值
-MIN_DEMAND_ROWS = 30  # 分类内借阅样本太少则不做结论
-MIN_HOLDINGS = 100  # 馆藏太少则倍率不稳定
-GAP_RATIO = 1.3  # 借阅占比 / 馆藏占比 达到此值视为缺口
+# 洞察判定阈值
+MIN_DEMAND_ROWS = 30  # 分类借阅样本数下限
+MIN_HOLDINGS = 100  # 馆藏量下限
+GAP_RATIO = 1.3  # 供需比缺口阈值
 
 _CALLNO_CLASS_RE = re.compile(r"^\s*([A-Za-z])")
 
 
 def classify_callno(call_no: str) -> str | None:
-    """把索书号映射成中图法类目标签，无法识别时返回 None 而不是「其他」。"""
+    """将索书号映射为中图法类目标签"""
     match = _CALLNO_CLASS_RE.match(call_no or "")
     if not match:
         return None
@@ -60,7 +60,7 @@ def classify_callno(call_no: str) -> str | None:
 
 @dataclass
 class CatalogRow:
-    """馆藏目录 CSV 的一行。"""
+    """馆藏目录 CSV 行记录"""
 
     marc_no: str
     title: str
@@ -73,7 +73,7 @@ class CatalogRow:
 
 
 def iter_catalog_rows(path, *, limit: int | None = None) -> Iterator[CatalogRow]:
-    """流式读取馆藏目录 CSV，绝不整体载入。"""
+    """流式读取馆藏目录 CSV"""
     with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
         reader = csv.DictReader(fh)
         yielded = 0
@@ -83,7 +83,7 @@ def iter_catalog_rows(path, *, limit: int | None = None) -> Iterator[CatalogRow]
             if not marc_no:
                 continue
             if not title:
-                # title 是 NOT NULL；源数据里恰好有 1 行没有题名。
+                # 缺失题名时使用占位值
                 title = "(无题名)"
 
             call_no = (row.get("CALLNO") or "").strip()
@@ -104,7 +104,7 @@ def iter_catalog_rows(path, *, limit: int | None = None) -> Iterator[CatalogRow]
 
 @dataclass
 class BookImportStats:
-    """馆藏目录导入的计数与错误摘要。"""
+    """馆藏目录导入计数与错误摘要"""
 
     rows: int = 0
     created: int = 0
@@ -113,7 +113,7 @@ class BookImportStats:
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        """转成可序列化字典。"""
+        """转换为可序列化字典"""
         return {
             "rows": self.rows,
             "created": self.created,
@@ -131,7 +131,7 @@ async def import_catalog(
     batch_size: int = 1000,
     progress=None,
 ) -> BookImportStats:
-    """把馆藏目录 upsert 进 `books`，以 `marc_no` 为键。"""
+    """按记录号 upsert 馆藏目录到图书表"""
     stats = BookImportStats()
     buffer: list[CatalogRow] = []
     done = 0
@@ -144,7 +144,11 @@ async def import_catalog(
             keys = [row.marc_no for row in batch]
             existing = {
                 b.marc_no: b
-                for b in (await session.execute(select(Book).where(Book.marc_no.in_(keys)))).scalars().all()
+                for b in (
+                    await session.execute(select(Book).where(Book.marc_no.in_(keys)))
+                )
+                .scalars()
+                .all()
             }
             for row in batch:
                 book = existing.get(row.marc_no)
@@ -157,8 +161,12 @@ async def import_catalog(
                             publisher=row.publisher or None,
                             call_no=row.call_no or None,
                             category=row.category,
-                            # 语种与文献类型没有独立列，放进 description 以便检索时可见
-                            description=(f"{row.doc_type}｜{row.language}" if row.doc_type else None),
+                            # 将语种与文献类型写入简介供检索
+                            description=(
+                                f"{row.doc_type}｜{row.language}"
+                                if row.doc_type
+                                else None
+                            ),
                             status="available",
                         )
                     )
@@ -185,19 +193,19 @@ async def import_catalog(
     return stats
 
 
-# 借阅需求 -> 洞察（聚合级，不是行级）
+# 借阅需求到洞察的聚合转换
 
 
 @dataclass
 class DemandRow:
-    """借阅快照里的一条需求记录。"""
+    """借阅快照需求记录"""
 
     call_no: str
     title: str
 
 
 def iter_demand_rows(path) -> Iterator[DemandRow]:
-    """流式读取借阅记录以提取需求信号（没有日期列可用）。"""
+    """流式读取借阅记录提取需求信号"""
     from openpyxl import load_workbook
 
     workbook = load_workbook(path, read_only=True, data_only=True)
@@ -219,11 +227,11 @@ def build_demand_insights(
     demand_by_class: Counter,
     hot_titles: list[tuple[str, int]],
 ) -> list[dict]:
-    """把类目级的供需计数转成洞察载荷。
+    """将分类供需计数转换为洞察载荷
 
     Args:
-        holdings_by_class: 按分类统计的馆藏量
-        demand_by_class: 按分类统计的借阅需求
+        holdings_by_class: 分类馆藏量
+        demand_by_class: 分类借阅需求
         hot_titles: 热门题名列表
     """
     insights: list[dict] = []
@@ -243,9 +251,13 @@ def build_demand_insights(
                 continue
             ratio = demand_share / holding_share
             if ratio >= GAP_RATIO:
-                gaps.append((ratio, label, demand, holdings, demand_share, holding_share))
+                gaps.append(
+                    (ratio, label, demand, holdings, demand_share, holding_share)
+                )
 
-        for ratio, label, demand, holdings, demand_share, holding_share in sorted(gaps, reverse=True):
+        for ratio, label, demand, holdings, demand_share, holding_share in sorted(
+            gaps, reverse=True
+        ):
             insights.append(
                 {
                     "kind": "category_gap",
@@ -295,7 +307,7 @@ async def import_demand_insights(
     lib_data_dir,
     progress=None,
 ) -> dict:
-    """根据借阅快照计算并落库需求侧洞察。"""
+    """计算并落库需求侧洞察"""
     demand_by_class: Counter = Counter()
     titles: Counter = Counter()
 
@@ -306,7 +318,7 @@ async def import_demand_insights(
         if row.title:
             titles[row.title] += 1
 
-    # 馆藏侧数据来自已导入的馆藏目录。
+    # 馆藏侧数据取自已导入的目录
     async with session_factory() as session:
         rows = (
             await session.execute(
@@ -324,9 +336,11 @@ async def import_demand_insights(
     )
 
     async with session_factory() as session:
-        # 只替换本次导入负责的类别，避免抹掉按需分析器产出的洞察（idle / duplicate）。
+        # 仅替换本次导入负责的类别洞察
         await session.execute(
-            delete(CollectionInsight).where(CollectionInsight.kind.in_(["category_gap", "borrowed_hot"]))
+            delete(CollectionInsight).where(
+                CollectionInsight.kind.in_(["category_gap", "borrowed_hot"])
+            )
         )
         for payload in insights:
             session.add(CollectionInsight(**payload))
@@ -338,7 +352,9 @@ async def import_demand_insights(
         "holding_classes": len(holdings_by_class),
         "insights": len(insights),
         "top_gap": (
-            insights[0]["evidence"]["class"] if insights and insights[0]["kind"] == "category_gap" else None
+            insights[0]["evidence"]["class"]
+            if insights and insights[0]["kind"] == "category_gap"
+            else None
         ),
     }
     if progress is not None:

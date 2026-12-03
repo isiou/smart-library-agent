@@ -1,4 +1,4 @@
-"""兴趣图谱与学习社群匹配。"""
+"""兴趣图谱构建与学习社群匹配"""
 
 from __future__ import annotations
 
@@ -25,23 +25,23 @@ from app.utils.executors import run_rag
 
 logger = logging.getLogger(__name__)
 
-# 一个主题至少要有这么多位感兴趣的读者，才够格成为一个社群。
+# 成为社群所需的最小感兴趣读者数
 MIN_COMMUNITY_SIZE = 2
-# 读者被算作社群成员所需的最小余弦相似度。
+# 社群成员的最小余弦相似度
 MIN_AFFINITY = 0.35
-# 最多保留这么多个社群（按人数降序），以免图谱挤得看不清。
+# 图谱保留的最大社群数
 MAX_COMMUNITIES = 8
-# 图谱只给出现频次最高的主题建节点；其余长尾词不画，避免读者被拉成一圈散点。
+# 建节点的主题最低出现频次
 MAX_THEME_NODES = 24
-# 每位读者最多保留的相近读者数，防止同好边退化成完全图。
+# 每位读者保留的最大相近读者数
 PEER_TOP_K = 3
-# 同好边的最低余弦相似度。
+# 同好边的最小余弦相似度
 MIN_PEER_SIMILARITY = 0.6
-# 构建画像文本时每位读者取用的兴趣词上限。
+# 画像文本中每位读者的兴趣词上限
 MAX_TERMS_PER_USER = 12
-# 快照 TTL：过期后先返回旧快照并后台刷新，避免请求承担完整重算。
+# 画像快照有效期秒数
 SNAPSHOT_TTL_SECONDS = 300
-# 后台刷新失败后的冷却时间，避免 Ollama 挂住时每个请求都再排一次刷新。
+# 刷新失败后的冷却秒数
 SNAPSHOT_RETRY_SECONDS = 30.0
 
 _snapshot_cache: dict | None = None
@@ -54,7 +54,7 @@ _refresh_task: asyncio.Task | None = None
 
 @dataclass
 class InterestProfile:
-    """一位读者的兴趣画像与嵌入向量。"""
+    """读者兴趣画像与嵌入向量"""
 
     user_id: int
     username: str
@@ -71,12 +71,12 @@ class InterestProfile:
 
     @property
     def display_name(self) -> str:
-        """显示名，优先真实姓名。"""
+        """取画像显示名"""
         return self.full_name or self.username
 
     @property
     def terms(self) -> list[str]:
-        """有序、去重的兴趣词，标签排在借阅类目与关注词之前。"""
+        """取有序去重的兴趣词"""
         seen: list[str] = []
         for term in [*self.tags, *self.categories, *self.keywords]:
             if term and term not in seen:
@@ -84,7 +84,7 @@ class InterestProfile:
         return seen[:MAX_TERMS_PER_USER]
 
     def profile_text(self) -> str:
-        """拼出送去嵌入的画像文本，意图与行为带标签区分。"""
+        """拼接用于嵌入的画像文本"""
         parts: list[str] = []
         if self.department:
             parts.append(f"院系:{self.department}")
@@ -99,7 +99,7 @@ class InterestProfile:
         return "；".join(parts)
 
     def to_dict(self, *, include_vector: bool = False) -> dict:
-        """转成可序列化字典。"""
+        """转换为可序列化字典"""
         data = {
             "user_id": self.user_id,
             "username": self.username,
@@ -119,7 +119,7 @@ class InterestProfile:
 
 @dataclass
 class Community:
-    """一个以主题锚定的兴趣社群。"""
+    """以主题锚定的兴趣社群"""
 
     name: str
     theme: str
@@ -134,20 +134,24 @@ class Community:
         viewer_id: int | None = None,
         include_affiliation: bool = True,
     ) -> dict:
-        """按可见性过滤成员后输出社群字典。"""
+        """按可见性过滤成员并输出社群字典"""
         members = []
         for uid, aff in self.members:
             if visible_ids is not None and uid not in visible_ids:
                 continue
             profile = profiles.get(uid)
             show_affiliation = (
-                include_affiliation or uid == viewer_id or bool(profile and profile.show_affiliation)
+                include_affiliation
+                or uid == viewer_id
+                or bool(profile and profile.show_affiliation)
             )
             members.append(
                 {
                     "user_id": uid,
                     "display_name": profile.display_name if profile else str(uid),
-                    "department": profile.department if profile and show_affiliation else None,
+                    "department": (
+                        profile.department if profile and show_affiliation else None
+                    ),
                     "affinity": round(aff, 3),
                 }
             )
@@ -161,7 +165,7 @@ class Community:
 
 
 def cosine(a: list[float], b: list[float]) -> float:
-    """余弦相似度；任一向量退化时返回 0.0。"""
+    """计算向量余弦相似度"""
     if not a or not b or len(a) != len(b):
         return 0.0
     dot = na = nb = 0.0
@@ -191,8 +195,10 @@ def _centroid(vectors: list[list[float]]) -> list[float] | None:
 # 画像构建
 
 
-async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[InterestProfile]:
-    """按标签、借阅历史与历史检索为每位读者构建兴趣画像。"""
+async def build_profiles(
+    session: AsyncSession, *, embed: bool = True
+) -> list[InterestProfile]:
+    """为每位读者构建兴趣画像"""
     user_rows = (
         await session.execute(
             select(
@@ -212,19 +218,27 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
 
     tag_rows = (
         await session.execute(
-            select(UserPreferenceTag.user_id, UserPreferenceTag.tag, UserPreferenceTag.weight)
+            select(
+                UserPreferenceTag.user_id,
+                UserPreferenceTag.tag,
+                UserPreferenceTag.weight,
+            )
         )
     ).all()
     category_rows = (
         await session.execute(
-            select(BorrowingRecord.user_id, Book.category, func.count(BorrowingRecord.id))
+            select(
+                BorrowingRecord.user_id, Book.category, func.count(BorrowingRecord.id)
+            )
             .join(Book, Book.id == BorrowingRecord.book_id)
             .where(Book.category.is_not(None), Book.category != "")
             .group_by(BorrowingRecord.user_id, Book.category)
         )
     ).all()
     rec_rows = (
-        await session.execute(select(RecommendationRecord.user_id, RecommendationRecord.keywords_used))
+        await session.execute(
+            select(RecommendationRecord.user_id, RecommendationRecord.keywords_used)
+        )
     ).all()
 
     tags: dict[int, list[tuple[str, float]]] = {}
@@ -255,7 +269,7 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
     ) in user_rows:
         user_tags = sorted(tags.get(user_id, []), key=lambda kv: kv[1], reverse=True)
         user_cats = [c for c, _ in categories.get(user_id, Counter()).most_common(6)]
-        # 关键词去重，并保持首次出现的顺序。
+        # 兴趣词去重并保持首次出现顺序
         seen: set[str] = set()
         user_kw: list[str] = []
         for kw in keywords.get(user_id, []):
@@ -282,7 +296,7 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
     if embed:
         texts = [p.profile_text() for p in profiles]
         try:
-            # bge-m3 嵌入是同步的，必须经 run_rag 下放，不能跑在事件循环上。
+            # 经 run_rag 下放同步嵌入调用
             embedder = EmbeddingService.get_instance()
 
             def _embed() -> list[list[float]]:
@@ -291,8 +305,8 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
             vectors = await run_rag(_embed)
             for profile, vector in zip(profiles, vectors, strict=False):
                 profile.vector = vector
-        except Exception as exc:  # 嵌入后端不可用：降级为兴趣词重合度
-            logger.warning("Interest embedding unavailable, falling back to term overlap: %s", exc)
+        except Exception as exc:  # 嵌入不可用时降级为兴趣词重合度
+            logger.warning("兴趣嵌入不可用，回退词项重合度：%s", exc)
 
     return profiles
 
@@ -301,7 +315,7 @@ async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[I
 
 
 def term_overlap(a: InterestProfile, b: InterestProfile) -> float:
-    """嵌入不可用时的兜底相似度（类 Jaccard）。"""
+    """基于兴趣词重合度的兜底相似度"""
     ta, tb = set(a.terms), set(b.terms)
     if not ta or not tb:
         return 0.0
@@ -309,7 +323,7 @@ def term_overlap(a: InterestProfile, b: InterestProfile) -> float:
 
 
 def similarity(a: InterestProfile, b: InterestProfile) -> float:
-    """优先用向量余弦，无向量时退回兴趣词重合度。"""
+    """计算两位读者的相似度"""
     if a.vector and b.vector:
         return cosine(a.vector, b.vector)
     return term_overlap(a, b)
@@ -322,20 +336,20 @@ def match_peers(
     limit: int = 5,
     include_private: bool = False,
 ) -> list[dict]:
-    """学习伙伴撮合：返回与 `me` 最相似的读者，空画像不参与。
+    """查找与指定读者最相近的读者
 
     Args:
-        me: 当前读者画像。
-        others: 候选读者画像列表。
-        limit: 最多返回的相近读者数。
-        include_private: 管理员审查全量时包含 private 读者。
+        me: 当前读者画像
+        others: 候选读者画像列表
+        limit: 最多返回数量
+        include_private: 是否包含 private 读者
     """
     if not me.terms:
         return []
     scored: list[tuple[float, InterestProfile]] = []
     for other in others:
         if other.user_id == me.user_id or not other.terms:
-            # 空画像的向量来自空文本，余弦仍可能很高；没有兴趣词就不参与撮合。
+            # 无兴趣词的画像不参与撮合
             continue
         if other.profile_visibility == "private" and not include_private:
             continue
@@ -368,13 +382,15 @@ def build_communities(
     min_affinity: float = MIN_AFFINITY,
     max_communities: int = MAX_COMMUNITIES,
 ) -> list[Community]:
-    """把读者聚成可解释的兴趣社群：锚定共同主题，按与质心的余弦相似度接纳成员。"""
+    """将读者聚合成兴趣社群"""
     counts: Counter = Counter()
     for profile in profiles:
         for term in profile.terms:
             counts[term] += 1
 
-    themes = [term for term, n in counts.most_common() if n >= min_size][:max_communities]
+    themes = [term for term, n in counts.most_common() if n >= min_size][
+        :max_communities
+    ]
     communities: list[Community] = []
     assigned: dict[int, set[str]] = {}
 
@@ -386,9 +402,11 @@ def build_communities(
 
         members: list[tuple[int, float]] = []
         for profile in interested:
-            affinity = cosine(profile.vector, centroid) if profile.vector and centroid else 0.0
+            affinity = (
+                cosine(profile.vector, centroid) if profile.vector and centroid else 0.0
+            )
             if not profile.vector:
-                # 没有嵌入向量时只凭兴趣词证据接纳，并据此标记。
+                # 无嵌入向量时凭兴趣词证据接纳成员
                 affinity = 1.0 / max(len(profile.terms), 1)
             if affinity >= min_affinity:
                 members.append((profile.user_id, affinity))
@@ -417,8 +435,12 @@ def build_communities(
 
 
 def build_graph(profiles: list[InterestProfile], communities: list[Community]) -> dict:
-    """构建前端兴趣分析的邻接数据：读者与主题节点、兴趣边与限流的同好边。"""
-    member_of = {uid: community.theme for community in communities for uid, _ in community.members}
+    """构建兴趣图谱邻接数据"""
+    member_of = {
+        uid: community.theme
+        for community in communities
+        for uid, _ in community.members
+    }
     theme_counts: Counter = Counter()
     for profile in profiles:
         for term in profile.terms:
@@ -462,7 +484,7 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
             seen_interest.add((source, target))
             edges.append({"source": source, "target": target, "kind": "interest"})
 
-    # 按分数全局贪心连边，两端都未满 PEER_TOP_K 才保留，防止度数失控。
+    # 按分数贪心连边并限制节点度数
     scores: dict[tuple[int, int], float] = {}
     for i, a in enumerate(profiles):
         if not a.terms:
@@ -478,7 +500,9 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
 
     degree: Counter = Counter()
     kept: list[tuple[int, int, float]] = []
-    for (a_id, b_id), score in sorted(scores.items(), key=lambda item: (-item[1], item[0])):
+    for (a_id, b_id), score in sorted(
+        scores.items(), key=lambda item: (-item[1], item[0])
+    ):
         if degree[a_id] >= PEER_TOP_K or degree[b_id] >= PEER_TOP_K:
             continue
         kept.append((a_id, b_id, score))
@@ -497,7 +521,9 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
     return {
         "nodes": nodes,
         "edges": edges,
-        "communities": [c.to_dict({p.user_id: p for p in profiles}) for c in communities],
+        "communities": [
+            c.to_dict({p.user_id: p for p in profiles}) for c in communities
+        ],
     }
 
 
@@ -505,7 +531,7 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
 
 
 def reset_cache() -> None:
-    """清空画像快照与图谱缓存。显式重新聚类和测试隔离使用。"""
+    """清空画像快照与图谱缓存"""
     global _snapshot_cache, _graph_cache, _snapshot_generation
     global _snapshot_refreshing, _snapshot_refresh_failed_at, _refresh_task
     _snapshot_generation += 1
@@ -519,10 +545,10 @@ def reset_cache() -> None:
 
 
 async def _refresh_snapshot(version: int) -> None:
-    """后台重建快照；版本变了就丢弃结果，避免覆盖刚完成的强制重算。"""
+    """后台重建画像快照"""
     global _snapshot_cache, _snapshot_refreshing, _snapshot_refresh_failed_at
     try:
-        # 不能复用请求的 session：请求结束后它会被关闭。
+        # 后台任务使用独立会话
         from app.database.session import async_session
 
         async with async_session() as session:
@@ -532,7 +558,7 @@ async def _refresh_snapshot(version: int) -> None:
         raise
     except Exception as exc:
         _snapshot_refresh_failed_at = time.monotonic()
-        logger.warning("Interest snapshot refresh failed; keeping stale snapshot: %s", exc)
+        logger.warning("兴趣快照刷新失败，保留旧快照：%s", exc)
     else:
         if version == _snapshot_generation:
             _snapshot_cache = {
@@ -552,7 +578,7 @@ def _clear_refresh_task(task: asyncio.Task) -> None:
 
 
 def _schedule_snapshot_refresh() -> None:
-    """过期后启动一次后台刷新；不阻塞当前请求。"""
+    """过期后启动后台刷新"""
     global _snapshot_refreshing, _refresh_task
     if _snapshot_refreshing:
         return
@@ -571,7 +597,7 @@ def _schedule_snapshot_refresh() -> None:
 async def load_snapshot(
     session: AsyncSession, *, force: bool = False
 ) -> tuple[list[InterestProfile], list[Community]]:
-    """带 TTL 的画像与社群快照，过期先返回旧值并后台刷新，force 时同步重建。"""
+    """带有效期与后台刷新的画像快照"""
     global _snapshot_cache, _snapshot_generation
 
     now = time.monotonic()
@@ -583,7 +609,7 @@ async def load_snapshot(
         return _snapshot_cache["profiles"], _snapshot_cache["communities"]
 
     if force:
-        # 让正在进行的后台刷新结果失效，避免它稍后覆盖这次强制重算。
+        # 强制重算时使在途刷新结果失效
         _snapshot_generation += 1
         if _refresh_task is not None and not _refresh_task.done():
             _refresh_task.cancel()
@@ -603,7 +629,7 @@ async def load_snapshot(
 async def load_graph_snapshot(
     session: AsyncSession,
 ) -> tuple[list[InterestProfile], list[Community], dict]:
-    """图谱与画像共用同一份快照；快照变了才重算 O(n²) 的关系图。"""
+    """复用快照重算图谱关系"""
     global _graph_cache
     profiles, communities = await load_snapshot(session)
     if _graph_cache is not None and _graph_cache["snapshot"] is _snapshot_cache:

@@ -1,4 +1,4 @@
-"""对话 Agent 的系统提示词与跨工具路由表，正文在同目录 .md 文件中，字面标记须与 `context_blocks.py` 同步。"""
+"""对话系统提示词与跨工具路由表，字面标记须与 `context_blocks` 同步"""
 
 from app.prompts.loader import load_prompt
 

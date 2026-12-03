@@ -1,4 +1,4 @@
-"""对话模型工厂：按 `LLM_PROVIDER` 构建对话模型。"""
+"""对话模型工厂"""
 
 from __future__ import annotations
 
@@ -36,35 +36,37 @@ logger = logging.getLogger(__name__)
 
 
 def thinking_available() -> bool:
-    """深度思考功能是否对用户开放；只控制开关，不改变默认是否思考。"""
+    """判断深度思考功能是否对用户开放"""
     return LLM_PROVIDER == "deepseek" and DEEPSEEK_THINKING == "enabled"
 
 
-#: `deepseek-flash` 是当前支持 text+image 的模型；退役别名不再列入。
+# 当前支持图文输入的对话模型
 _VISION_MODELS = {"deepseek-flash"}
 
 
 def vision_available() -> bool:
-    """当前 provider/model 是否能读图片内容块。"""
+    """判断当前模型是否支持图片输入"""
     return LLM_PROVIDER == "deepseek" and DEEPSEEK_MODEL in _VISION_MODELS
 
 
 def _deepseek_extra_body() -> dict[str, Any] | None:
-    """DeepSeek 扩展参数；未开启内容安全审核时不传，保持请求最小。"""
+    """生成 DeepSeek 内容安全扩展参数"""
     if DEEPSEEK_SAFETY_CHECK == "off":
         return None
     return {"safety_check": {"level": DEEPSEEK_SAFETY_CHECK}}
 
 
-def _build_deepseek(*, thinking: bool = False, web_search: bool = False) -> BaseChatModel:
-    """构建 DeepSeek Responses 模型。
+def _build_deepseek(
+    *, thinking: bool = False, web_search: bool = False
+) -> BaseChatModel:
+    """构建 DeepSeek Responses 对话模型
 
     Args:
-        thinking: 是否启用深度思考。
-        web_search: 本轮是否允许联网；仅在服务端联网模式下影响工具声明。
+        thinking: 是否启用深度思考
+        web_search: 是否允许联网
 
     Raises:
-        RuntimeError: 未配置 API Key。
+        RuntimeError: 未配置 API Key
     """
     if not DEEPSEEK_API_KEY:
         raise RuntimeError(
@@ -78,16 +80,22 @@ def _build_deepseek(*, thinking: bool = False, web_search: bool = False) -> Base
 
     install_reasoning_text_stream()
 
-    server_tools = SERVER_WEB_TOOLS if (web_search and server_web_tools_available()) else ()
-    model_kwargs = {"max_output_tokens": DEEPSEEK_MAX_OUTPUT_TOKENS} if DEEPSEEK_MAX_OUTPUT_TOKENS else {}
+    server_tools = (
+        SERVER_WEB_TOOLS if (web_search and server_web_tools_available()) else ()
+    )
+    model_kwargs = (
+        {"max_output_tokens": DEEPSEEK_MAX_OUTPUT_TOKENS}
+        if DEEPSEEK_MAX_OUTPUT_TOKENS
+        else {}
+    )
     return DeepSeekChatOpenAI(
         model=DEEPSEEK_MODEL,
         api_key=DEEPSEEK_API_KEY,
         base_url=api_base(DEEPSEEK_BASE_URL),
-        # 文档：思考模式不支持 temperature（传入不报错但不生效），因此思考时省略该参数。
+        # 思考模式省略 temperature 参数
         temperature=None if thinking else LLM_TEMPERATURE,
         max_retries=LLM_RETRY_COUNT,
-        # 普通请求用 reasoning.effort="none" 显式关闭思考；用户打开「深度思考」时才用配置值。
+        # 普通请求显式关闭思考
         use_responses_api=True,
         reasoning_effort=DEEPSEEK_REASONING_EFFORT if thinking else "none",
         server_tools=server_tools,
@@ -118,15 +126,17 @@ _PROVIDER_LABEL = {
 }
 
 
-def build_chat_model(*, thinking: bool = False, web_search: bool = False) -> BaseChatModel:
-    """为当前配置的 provider 新建一个对话模型。
+def build_chat_model(
+    *, thinking: bool = False, web_search: bool = False
+) -> BaseChatModel:
+    """按当前配置构建对话模型
 
     Args:
-        thinking: 是否启用深度思考，仅在功能已开放时有效，Ollama 不支持。
-        web_search: 本轮是否允许联网；服务端联网模式下据此声明联网工具。
+        thinking: 是否启用深度思考
+        web_search: 是否允许联网
 
     Raises:
-        RuntimeError: 请求深度思考但功能未开放。
+        RuntimeError: 请求深度思考但功能未开放
     """
     if LLM_PROVIDER == "ollama":
         return _build_ollama()
@@ -136,23 +146,23 @@ def build_chat_model(*, thinking: bool = False, web_search: bool = False) -> Bas
 
 
 def provider_label() -> str:
-    """当前对话 provider 的可读描述，用于启动日志与初始化日志。"""
+    """返回当前对话 provider 的可读描述"""
     return _PROVIDER_LABEL[LLM_PROVIDER]
 
 
 class LLMService:
-    """进程级单例，持有配置好的对话模型。"""
+    """对话模型进程级单例"""
 
     _instance: LLMService | None = None
     _lock = threading.Lock()
 
     def __init__(self) -> None:
         self.llm = build_chat_model()
-        logger.info("Chat provider initialised: %s", provider_label())
+        logger.info("对话模型提供方已初始化 %s", provider_label())
 
     @classmethod
     def get_instance(cls) -> LLMService:
-        """返回共享实例，首次使用时创建。"""
+        """获取共享对话模型实例"""
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:

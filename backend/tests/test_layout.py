@@ -1,4 +1,4 @@
-"""馆藏布局 v5.1：直角化手动描点、目录优先定位与数据完整性。"""
+"""馆藏布局 v5.1：直角化手动描点、目录优先定位与数据完整性"""
 
 from __future__ import annotations
 
@@ -31,7 +31,9 @@ def _ring_is_orthogonal(ring: list[list[float]]) -> bool:
         ("  z12/3  ", "Z", "Z"),
     ],
 )
-def test_parse_call_number_prefers_two_letter_prefixes(call_no: str, code: str, prefix: str) -> None:
+def test_parse_call_number_prefers_two_letter_prefixes(
+    call_no: str, code: str, prefix: str
+) -> None:
     parsed = svc.parse_call_number(call_no)
     assert parsed["classCode"] == code
     assert parsed["classPrefix"] == prefix
@@ -89,7 +91,7 @@ def test_exact_catalogue_location_wins_over_class_fallback() -> None:
     assert result["shelf"] == 22
     assert result["status"] == "catalogue_exact_floor_and_rack"
     assert result["source"] == "catalogue-location"
-    # 目录说三楼时不能把四楼 TP 分区硬套上去。
+    # 目录说三楼时不能把四楼 TP 分区硬套上去
     assert result["zone_id"] is None
     assert result["anchors"] == []
     assert result["anchor_uv"] is None
@@ -162,7 +164,9 @@ def test_dense_stacks_are_staff_assisted_not_navigated_into() -> None:
         ("五楼报纸", "F5-报纸", 5),
     ],
 )
-def test_bound_periodicals_resolve_to_v51_f5_zone(holding: str, zone_id: str, floor: int) -> None:
+def test_bound_periodicals_resolve_to_v51_f5_zone(
+    holding: str, zone_id: str, floor: int
+) -> None:
     result = svc.locate("A123/9", holding)
     assert result["floor"] == floor
     assert result["zone_id"] == zone_id
@@ -205,7 +209,15 @@ def test_floors_payload_shape() -> None:
     assert payload["source"].startswith("https://")
     assert payload["legend"]
     assert sum(len(floor["features"]) for floor in payload["floors"]) == 36
-    assert sum(1 for floor in payload["floors"] for zone in floor["zones"] if zone["feature_ids"]) == 27
+    assert (
+        sum(
+            1
+            for floor in payload["floors"]
+            for zone in floor["zones"]
+            if zone["feature_ids"]
+        )
+        == 27
+    )
     for floor in payload["floors"]:
         assert floor["aspect"]["east_west"] > 0
         assert floor["footprint_uv"]
@@ -220,12 +232,16 @@ def test_uv_geometry_stays_in_normalized_range() -> None:
             assert all(0 <= value <= 1 for value in point), f"{floor['id']} 轮廓越界"
         for area in floor.get("openAreas") or []:
             for point in area.get("polygonUV") or []:
-                assert all(0 <= value <= 1 for value in point), f"{area['id']} 开敞区越界"
+                assert all(
+                    0 <= value <= 1 for value in point
+                ), f"{area['id']} 开敞区越界"
         for feature in floor.get("features") or []:
             if feature.get("anchorUV"):
                 assert all(0 <= value <= 1 for value in feature["anchorUV"])
             for point in feature.get("polygonUV") or []:
-                assert all(0 <= value <= 1 for value in point), f"{feature['id']} 图元越界"
+                assert all(
+                    0 <= value <= 1 for value in point
+                ), f"{feature['id']} 图元越界"
             if feature.get("bboxUV"):
                 u0, v0, u1, v1 = feature["bboxUV"]
                 assert u1 > u0 and v1 > v0
@@ -233,11 +249,17 @@ def test_uv_geometry_stays_in_normalized_range() -> None:
 
 def test_floor_footprints_and_features_are_orthogonal() -> None:
     for floor in svc.load_layout()["floors"]:
-        assert _ring_is_orthogonal(floor["footprintPx"]), f"{floor['id']} 轮廓不是直角边"
+        assert _ring_is_orthogonal(
+            floor["footprintPx"]
+        ), f"{floor['id']} 轮廓不是直角边"
         for feature in floor.get("features") or []:
-            assert _ring_is_orthogonal(feature["sourcePolygonPx"]), f"{feature['id']} 不是直角边"
+            assert _ring_is_orthogonal(
+                feature["sourcePolygonPx"]
+            ), f"{feature['id']} 不是直角边"
         for area in floor.get("openAreas") or []:
-            assert _ring_is_orthogonal(area["sourcePolygonPx"]), f"{area['id']} 不是直角矩形"
+            assert _ring_is_orthogonal(
+                area["sourcePolygonPx"]
+            ), f"{area['id']} 不是直角矩形"
 
 
 def test_open_area_is_common_centered_rectangle() -> None:
@@ -264,7 +286,15 @@ def test_empty_zones_are_preserved_but_not_rendered() -> None:
         for zone in floor.get("zones") or []
         if not zone.get("featureIds")
     }
-    assert {"F2-报纸", "F4-PQRS", "F4-TTM", "F4-TN", "F4-TU", "F4-UVXZ", "F4-NEW"} <= empty
+    assert {
+        "F2-报纸",
+        "F4-PQRS",
+        "F4-TTM",
+        "F4-TN",
+        "F4-TU",
+        "F4-UVXZ",
+        "F4-NEW",
+    } <= empty
     legend_keys = {item["key"] for item in svc.floors_payload()["legend"]}
     assert not (empty & legend_keys)
 
@@ -306,7 +336,9 @@ def test_class_zone_map_covers_core_codes_without_duplicates() -> None:
     for floor in svc.load_layout()["floors"]:
         for zone in floor.get("zones") or []:
             for code in zone.get("classificationCodes") or []:
-                assert code not in seen, f"分类号 {code} 同时属于 {seen[code]} 与 {zone['id']}"
+                assert (
+                    code not in seen
+                ), f"分类号 {code} 同时属于 {seen[code]} 与 {zone['id']}"
                 seen[code] = zone["id"]
 
 
@@ -371,7 +403,7 @@ def test_layout_locate_endpoint_with_shelf_number(client) -> None:
     )
     body = response.json()
     assert body["shelf"] == 22
-    # 只有独立架号、没有楼层时，楼层仍来自分类号兜底；不能升级为目录精确楼层。
+    # 只有独立架号、没有楼层时，楼层仍来自分类号兜底；不能升级为目录精确楼层
     assert body["floor"] == 4
     assert body["zone_id"] == "F4-TP"
     assert len(body["anchors"]) == 2
@@ -379,7 +411,7 @@ def test_layout_locate_endpoint_with_shelf_number(client) -> None:
 
 
 class TestLayoutStatsCache:
-    """分类册数缓存 60 秒；陈旧一分钟可接受，避免每次进页面全表扫描。"""
+    """分类册数缓存 60 秒；陈旧一分钟可接受，避免每次进页面全表扫描"""
 
     async def test_fresh_cache_is_served_without_recomputing(self, client, monkeypatch):
         import time

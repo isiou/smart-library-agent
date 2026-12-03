@@ -1,9 +1,9 @@
-"""文档处理提示词：AI 整理与结构化解析，正文在同目录 `document/` 的 .md 文件中。"""
+"""文档整理与结构化解析提示词"""
 
 from app.prompts.loader import load_prompt
 
 
-# 活动整理：一次调用同时重排正文并抽取字段
+# 活动整理提示词：一次调用同时整理正文并抽取字段
 ACTIVITY_REFINE_PROMPT = load_prompt("document", "activity_refine.md")
 
 # 整理提示词（按文档类型选择）

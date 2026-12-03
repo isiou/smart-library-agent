@@ -1,4 +1,4 @@
-"""FastAPI 应用装配：lifespan 初始化与关闭、后台任务登记、路由与 CORS 注册。"""
+"""FastAPI 应用装配与生命周期管理"""
 
 import asyncio
 import logging
@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 
 
 def _cors_policy(raw: str) -> dict:
-    """由 `CORS_ORIGINS` 推出中间件参数；通配来源与 `allow_credentials` 不能并存。"""
+    """根据 `CORS_ORIGINS` 生成 CORS 中间件配置"""
     origins = [item.strip() for item in raw.split(",") if item.strip()]
     wildcard = "*" in origins
     if wildcard:
@@ -59,21 +59,21 @@ def _cors_policy(raw: str) -> dict:
         "allow_credentials": not wildcard,
         "allow_methods": ["*"],
         "allow_headers": ["*"],
-        # 429 的 Retry-After 要让跨域前端读得到，否则只能看到「请求失败」。
+        # 暴露 Retry-After 响应头以供跨域读取限流等待时间
         "expose_headers": ["Retry-After"],
     }
 
 
 async def _warm_books_fts() -> None:
-    """启动后后台重建馆藏 FTS 索引；失败时搜索自动回退两段扫描。"""
+    """异步重建馆藏 FTS 全文索引"""
     from app.services.book_search_service import rebuild_fts_index
 
     ready = await asyncio.to_thread(rebuild_fts_index)
-    logger.info("Books FTS ready=%s", ready)
+    logger.info("馆藏全文索引就绪状态 %s", ready)
 
 
 async def _warm_runtime() -> None:
-    """在后台预热嵌入模型、对话运行时与 checkpoint，失败只记日志不阻塞启动。"""
+    """后台预热嵌入模型与对话运行时依赖"""
     try:
         from app.services.embedding_service import EmbeddingService
 
@@ -84,7 +84,7 @@ async def _warm_runtime() -> None:
     try:
 
         def _import_chat_runtime() -> None:
-            # 这些 import 在首次对话时本来会阻塞事件循环约 1.5 秒，放到线程里预热。
+            # 预导入重量级运行时依赖以减少首次请求阻塞
             from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver  # noqa: F401
 
             from app.services.llm_factory import LLMService
@@ -101,28 +101,28 @@ async def _warm_runtime() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """应用生命周期：启动初始化与后台任务，关闭时清理资源。
+    """应用生命周期初始化与资源清理
 
     Args:
-        app: 装配完成的 FastAPI 应用（本函数未使用）。
+        app: FastAPI 应用实例
     """
     assert_safe_bind(HOST, ALLOW_INSECURE_DEPLOYMENT)
     if not ENABLE_API_DOCS:
-        logger.info("API docs disabled; set ENABLE_API_DOCS=true for local demo")
+        logger.info("API 文档已关闭，本地演示可设置 ENABLE_API_DOCS=true")
     logger.warning("演示安全边界：默认管理员口令仅限本机/内网；当前未启用 TLS")
 
     ensure_directories()
-    # 上一进程遗留的 pending/running 长任务统一标成 interrupted，避免面板假运行中与重复触发 409。
+    # 标记遗留未完成的后台长任务为中断状态
     from app.services.task_service import mark_interrupted as mark_tasks_interrupted
 
     await asyncio.to_thread(mark_tasks_interrupted)
-    # 数据库迁移与 Chroma 初始化互不依赖，并行执行以缩短健康检查前的等待。
+    # 并行初始化关系数据库迁移与向量库集合
     await asyncio.gather(init_database(), asyncio.to_thread(init_chromadb))
 
-    # 上一进程遗留的 PDF `processing` 行不会再有后台任务推进，启动时收尾。
+    # 清理遗留处于 processing 状态的 PDF 条目
     recovered_pdfs = await knowledge.recover_stale_pdf_entries()
     if recovered_pdfs:
-        logger.info("Marked %d stale PDF entries as failed", recovered_pdfs)
+        logger.info("已将 %d 条过期 PDF 条目标记为失败", recovered_pdfs)
 
     from app.services.sync_admin_service import mark_interrupted_runs
 
@@ -136,11 +136,10 @@ async def lifespan(app: FastAPI):
 
     ToolRegistry.initialize_defaults()
 
-    logger.info("Chat provider: %s", provider_label())
+    logger.info("对话模型提供方 %s", provider_label())
 
-    # 后台加载重排模型；就绪前降级为按分数排序，不阻塞请求。
+    # 异步预加载本地重排模型与对话运行时
     RerankerService.warm_up_async()
-    # 后台线程预热重量级 import，避免首条检索或首条对话承担冷导入。
     track_background_task(_warm_runtime())
 
     from app.config import BOOK_SEARCH_FTS_ENABLED, ONLINE_DATA_ENABLED
@@ -148,11 +147,15 @@ async def lifespan(app: FastAPI):
     if BOOK_SEARCH_FTS_ENABLED:
         track_background_task(_warm_books_fts())
 
-    # 三个循环在 online 模式下都启动，是否执行由每轮读取的落库配置决定，改配置不必重启。
+    # 联网模式下启动官网内容与书单周期同步任务
     if ONLINE_DATA_ENABLED:
-        from app.services.catalog_highlight_service import sync_loop as catalog_sync_loop
+        from app.services.catalog_highlight_service import (
+            sync_loop as catalog_sync_loop,
+        )
         from app.services.latest_news_service import hourly_sync_loop
-        from app.services.official_content_service import sync_loop as official_sync_loop
+        from app.services.official_content_service import (
+            sync_loop as official_sync_loop,
+        )
 
         track_background_task(hourly_sync_loop(async_session))
         track_background_task(catalog_sync_loop(async_session))
@@ -160,12 +163,11 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # 取消尚未结束的后台任务
+    # 取消运行中的后台协程
     await shutdown_background_tasks()
 
-    # checkpoint 连接必须在这里关掉，否则 aiosqlite 句柄会一直开到进程退出。
+    # 释放检查点连接、向量库句柄与数据库连接池
     await AgentService.shutdown()
-    # ChromaDB 是同步 API，关闭动作不能跑在事件循环上。
     await asyncio.to_thread(close_chromadb)
     await close_database()
 
@@ -208,5 +210,5 @@ app.include_router(speech.router)
 
 @app.get("/")
 async def root():
-    """返回服务名与版本，供探活。"""
+    """返回服务名与版本，供探活"""
     return {"service": "AI Library System", "version": "0.1.0"}

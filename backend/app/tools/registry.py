@@ -1,4 +1,4 @@
-"""工具注册表：工具名即函数名，新增工具须同步注册表、`TOOL_GUIDANCE` 速查表与前端 `TOOL_META` 三处。"""
+"""模型可见工具注册表"""
 
 from collections.abc import Container
 
@@ -6,26 +6,26 @@ from langchain_core.tools import BaseTool
 
 
 class ToolRegistry:
-    """模型可见工具的注册表。"""
+    """工具注册表"""
 
     _tools: dict[str, BaseTool] = {}
     _default_descriptions: dict[str, str] = {}
 
     @classmethod
     def register(cls, tool: BaseTool) -> None:
-        """按 `tool.name` 注册一个工具。
+        """注册单个工具
 
         Args:
-            tool: 要注册的工具实例。
+            tool: 工具实例
         """
         cls._tools[tool.name] = tool
 
     @classmethod
     def get_all(cls, exclude: Container[str] = ()) -> list[BaseTool]:
-        """返回全部已注册工具。
+        """返回已注册工具
 
         Args:
-            exclude: 需要摘掉的工具名；服务端联网模式用它隐藏本地联网工具。
+            exclude: 需排除的工具名
         """
         if not exclude:
             return list(cls._tools.values())
@@ -33,7 +33,7 @@ class ToolRegistry:
 
     @classmethod
     def initialize_defaults(cls) -> None:
-        """注册默认工具集；按工具名建键，重复调用无副作用。"""
+        """注册默认工具集"""
         from app.tools.activity import get_activity_detail, list_activities
         from app.tools.ask_user import ask_user
         from app.tools.book_detail import get_book_detail
@@ -110,7 +110,7 @@ class ToolRegistry:
         ):
             cls.register(tool)
 
-        # 工具名在两种数据源下保持一致，只替换模型看到的描述。
+        # 两种数据源下工具名保持一致，仅替换描述
         from app.tools.book_descriptions import ONLINE_BOOK_TOOL_DESCRIPTIONS
         from app.tools.common import is_online_mode
 

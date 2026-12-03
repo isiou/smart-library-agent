@@ -1,4 +1,4 @@
-"""官网最新消息的抓取与 AI 审核流程。"""
+"""官网最新消息抓取与审核流程"""
 
 from __future__ import annotations
 
@@ -39,10 +39,10 @@ _CONTENT_SELECTORS = (
 )
 _MAX_CONTENT = 20000
 _MAX_HTML = 200000
-# 旧消息没有 content_html 时，每次同步最多回填这么多篇，避免把源站压垮。
+# 每次同步回填正文的最大旧消息数
 _BACKFILL_LIMIT = 10
 
-# 详情页保留官网正文的段落、表格与图片，其余标签/属性一律剥离。
+# 详情页仅保留正文结构标签
 _ALLOWED_HTML_TAGS = frozenset(
     {
         "a",
@@ -115,7 +115,9 @@ _DROP_HTML_TAGS = frozenset(
 )
 _LAZY_IMG_ATTRS = ("data-src", "data-original", "data-lazy-src", "data-url")
 _TABLE_ATTRS = frozenset({"align", "border", "cellpadding", "cellspacing", "width"})
-_CELL_ATTRS = frozenset({"align", "colspan", "height", "rowspan", "scope", "valign", "width"})
+_CELL_ATTRS = frozenset(
+    {"align", "colspan", "height", "rowspan", "scope", "valign", "width"}
+)
 
 
 def _clean_text(node) -> str:
@@ -131,7 +133,7 @@ def _attr_text(value) -> str:
 
 
 def _absolute_url(value, base_url: str) -> str:
-    """只接受可展示的 http(s) 地址；相对地址按文章 URL 补全。"""
+    """规范化文章图片地址"""
     text = _attr_text(value).strip()
     if not text or text.startswith(("#", "data:", "javascript:")):
         return ""
@@ -151,7 +153,7 @@ def _first_srcset_url(value) -> str:
 
 
 def _sanitize_article_html(raw_html: str, base_url: str) -> str:
-    """把官网正文转成可安全 v-html 渲染的结构化 HTML。"""
+    """将官网正文转为安全的结构化 HTML"""
     soup = BeautifulSoup((raw_html or "")[: _MAX_HTML * 2], "html.parser")
     for comment in soup.find_all(string=lambda text: isinstance(text, Comment)):
         comment.extract()
@@ -172,7 +174,11 @@ def _sanitize_article_html(raw_html: str, base_url: str) -> str:
             candidates.append(tag.get("src"))
             candidates.append(_first_srcset_url(tag.get("srcset")))
             src = next(
-                (candidate for value in candidates if (candidate := _absolute_url(value, base_url))),
+                (
+                    candidate
+                    for value in candidates
+                    if (candidate := _absolute_url(value, base_url))
+                ),
                 "",
             )
             if not src:
@@ -188,7 +194,7 @@ def _sanitize_article_html(raw_html: str, base_url: str) -> str:
                     attrs[attr] = value
             attrs["loading"] = "lazy"
             attrs["decoding"] = "async"
-            # 外链图片强制 no-referrer，避免站内 URL 经 Referer 泄露，与前端渲染规则对齐。
+            # 外链图片设置 no-referrer 以防止来源泄露
             attrs["referrerpolicy"] = "no-referrer"
             tag.attrs = attrs
             continue
@@ -197,7 +203,9 @@ def _sanitize_article_html(raw_html: str, base_url: str) -> str:
             href = _absolute_url(tag.get("href"), base_url)
             attrs = {}
             if href:
-                attrs.update({"href": href, "target": "_blank", "rel": "noopener noreferrer"})
+                attrs.update(
+                    {"href": href, "target": "_blank", "rel": "noopener noreferrer"}
+                )
             title = _attr_text(tag.get("title")).strip()
             if title:
                 attrs["title"] = title
@@ -242,8 +250,10 @@ def _parse_date(text: str) -> datetime | None:
         return None
 
 
-async def _fetch_category(client: httpx.AsyncClient, category: str, list_url: str) -> list[dict]:
-    """抓取一个栏目列表页的文章链接与发布日期。"""
+async def _fetch_category(
+    client: httpx.AsyncClient, category: str, list_url: str
+) -> list[dict]:
+    """抓取栏目列表页的文章链接与日期"""
     response = await client.get(list_url)
     response.raise_for_status()
     soup = BeautifulSoup(response.content, "lxml")
@@ -267,7 +277,7 @@ async def _fetch_category(client: httpx.AsyncClient, category: str, list_url: st
 
 
 async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
-    """抓取单篇文章的正文、结构化 HTML 与摘要。"""
+    """抓取单篇文章正文与摘要"""
     response = await client.get(item["source_url"])
     response.raise_for_status()
     soup = BeautifulSoup(response.content, "lxml")
@@ -275,12 +285,16 @@ async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
     if title_node and title_node.get_text(strip=True):
         item["title"] = " ".join(title_node.get_text(" ", strip=True).split())[:500]
     article = next(
-        (soup.select_one(selector) for selector in _CONTENT_SELECTORS if soup.select_one(selector)),
+        (
+            soup.select_one(selector)
+            for selector in _CONTENT_SELECTORS
+            if soup.select_one(selector)
+        ),
         None,
     )
     if article is None:
         article = soup.body or soup
-    # 先取结构化 HTML（此时 article 还没被 _clean_text 改写），再取纯文本。
+    # 先取结构化 HTML 再取纯文本
     item["content_html"] = _sanitize_article_html(str(article), item["source_url"])
     item["content"] = _clean_text(article)[:_MAX_CONTENT]
     item["summary"] = item["content"][:500] or None
@@ -290,7 +304,7 @@ async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
 
 
 def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
-    """审核官网内容；模型响应无法解析或模型报错时一律留待审。"""
+    """审核抓取内容并留待审处理异常"""
     from app.services.document_service import generate_text
 
     payload = [
@@ -303,7 +317,7 @@ def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
     ]
     prompt = build_review_prompt(json.dumps(payload, ensure_ascii=False))
     raw = generate_text(prompt, "", temperature=0.0)
-    # 解析失败抛 ValueError，由 review_pending 捕获后整批留待审。
+    # 解析失败由调用方整批留待审
     decoded = extract_json_array(raw)
     expected = {i["source_url"] for i in items}
     result = {}
@@ -319,18 +333,18 @@ def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
 
 
 async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, int]:
-    """AI 审核待审消息并发布或驳回，返回 (发布数, 驳回数)。"""
+    """审核待审消息并返回发布与驳回数量"""
     rows = (
         await session.scalars(
             select(LatestNews)
             .where(LatestNews.status == "pending")
-            # 短正文占位记录不自动发布；过滤下推 SQL，避免占满 LIMIT 名额饿死合格记录。
+            # SQL 过滤占位记录以保留限额
             .where(func.length(func.trim(func.coalesce(LatestNews.content, ""))) >= 30)
             .order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc())
             .limit(limit)
         )
     ).all()
-    # 先把 ORM 行转成纯数据并释放读事务，再进入最多 4 次模型往返。
+    # 转纯数据并释放读事务后再调用模型
     payloads = [
         {
             "id": r.id,
@@ -378,7 +392,7 @@ async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, i
 
 
 def _dedupe_by_url(items: list[dict]) -> list[dict]:
-    """按 `source_url` 去重，栏目取最先出现的那个。"""
+    """按来源地址去重并保留最先出现的栏目"""
     deduped: dict[str, dict] = {}
     for item in items:
         deduped.setdefault(item["source_url"], item)
@@ -386,15 +400,17 @@ def _dedupe_by_url(items: list[dict]) -> list[dict]:
 
 
 async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncRun:
-    """抓取官网栏目、入库新消息并触发 AI 审核，返回本次运行记录。"""
+    """抓取官网栏目入库并触发审核"""
     if _sync_lock.locked():
         raise RuntimeError("最新消息同步正在进行，请稍后再试")
     async with _sync_lock, session_factory() as session:
-        run = LatestNewsSyncRun(trigger=trigger, status="running", started_at=now_local_naive())
+        run = LatestNewsSyncRun(
+            trigger=trigger, status="running", started_at=now_local_naive()
+        )
         session.add(run)
         await session.commit()
         await session.refresh(run)
-        # 先取出 id：rollback 后读 ORM 属性会触发懒加载并抛 MissingGreenlet，盖掉真实异常。
+        # 回滚前取出标识以避免懒加载异常
         run_id = run.id
         try:
             async with httpx.AsyncClient(
@@ -409,15 +425,17 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                         listed.extend(await _fetch_category(client, category, url))
                     except Exception as exc:
                         logger.warning(
-                            "Unable to fetch latest-news category %s",
+                            "抓取栏目 %s 的最新消息失败",
                             category,
                             exc_info=True,
                         )
                         source_errors.append(f"{category}: {exc}")
                 if source_errors and not listed:
-                    raise RuntimeError("全部官网栏目均同步失败：" + "；".join(source_errors))
+                    raise RuntimeError(
+                        "全部官网栏目均同步失败：" + "；".join(source_errors)
+                    )
 
-                # 跨栏目去重，避免同一 source_url 重复入库撞唯一约束。
+                # 跨栏目去重以避免唯一约束冲突
                 listed = _dedupe_by_url(listed)
 
                 run.fetched = len(listed)
@@ -426,7 +444,9 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                         (
                             await session.scalars(
                                 select(LatestNews).where(
-                                    LatestNews.source_url.in_([i["source_url"] for i in listed])
+                                    LatestNews.source_url.in_(
+                                        [i["source_url"] for i in listed]
+                                    )
                                 )
                             )
                         ).all()
@@ -437,8 +457,10 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 existing = {row.source_url for row in existing_rows}
                 fresh = [i for i in listed if i["source_url"] not in existing]
 
-                # 缺结构化 HTML 的旧记录有界补抓，失败条目下次同步再试。
-                for row in [r for r in existing_rows if not r.content_html][:_BACKFILL_LIMIT]:
+                # 有界补抓缺失正文的旧记录
+                for row in [r for r in existing_rows if not r.content_html][
+                    :_BACKFILL_LIMIT
+                ]:
                     article = {
                         "category": row.category,
                         "title": row.title,
@@ -449,7 +471,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                         await _fetch_article(client, article)
                     except Exception:
                         logger.warning(
-                            "Unable to backfill news article %s",
+                            "回填文章 %s 失败",
                             row.source_url,
                             exc_info=True,
                         )
@@ -459,25 +481,27 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                     if len((article.get("content") or "").strip()) >= 30:
                         row.content = article["content"]
                         row.summary = article.get("summary") or row.summary
-                # 正文请求有界且串行，避免把源站压垮。
+                # 串行且有界地请求正文
                 for item in fresh:
                     try:
                         await _fetch_article(client, item)
                     except Exception:
                         logger.warning(
-                            "Unable to fetch news article %s",
+                            "抓取文章 %s 失败",
                             item["source_url"],
                             exc_info=True,
                         )
                         item["content"] = item.get("content", "")
                         item["summary"] = None
                     if len((item.get("content") or "").strip()) < 30:
-                        item["review_reason"] = "官网正文暂时无法完整获取，等待管理员核验"
+                        item["review_reason"] = (
+                            "官网正文暂时无法完整获取，等待管理员核验"
+                        )
                 now = now_local_naive()
                 for item in fresh:
                     session.add(LatestNews(**item, last_seen_at=now, status="pending"))
                 if existing:
-                    # 已存在条目合并成一条 IN 更新，只续 last_seen_at。
+                    # 合并已存在条目为单条更新
                     await session.execute(
                         LatestNews.__table__.update()
                         .where(LatestNews.source_url.in_(existing))
@@ -489,7 +513,9 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
             run.pending = int(
                 (
                     await session.scalar(
-                        select(func.count()).select_from(LatestNews).where(LatestNews.status == "pending")
+                        select(func.count())
+                        .select_from(LatestNews)
+                        .where(LatestNews.status == "pending")
                     )
                 )
                 or 0
@@ -499,7 +525,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 run.error = "部分栏目同步失败：" + "；".join(source_errors)[:1800]
         except Exception as exc:
             await session.rollback()
-            # 用先前取出的 run_id，rollback 后读 run.id 会抛 MissingGreenlet 盖掉真实异常。
+            # 使用预先取出的运行标识
             run = await session.get(LatestNewsSyncRun, run_id)
             run.status = "failed"
             run.error = str(exc)[:2000]
@@ -512,13 +538,15 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
 
 
 async def hourly_sync_loop(session_factory) -> None:
-    """启动时立刻同步一次，之后按落库配置的间隔执行；关闭时短暂轮询等待启用。"""
+    """周期同步官网消息并在关闭时等待启用"""
     from app.services.sync_admin_service import configurable_sync_loop
 
     async def _work(_setting: dict) -> None:
         await sync_news(session_factory, trigger="scheduled")
 
-    await configurable_sync_loop(session_factory, "latest_news", _work, record=False, log=logger)
+    await configurable_sync_loop(
+        session_factory, "latest_news", _work, record=False, log=logger
+    )
 
 
 async def list_news(
@@ -530,7 +558,7 @@ async def list_news(
     page: int = 1,
     size: int = 20,
 ):
-    """按栏目、关键词与状态分页查询消息，返回 (行列表, 总数)。"""
+    """分页查询消息并返回总数"""
     stmt = select(LatestNews)
     count_stmt = select(func.count()).select_from(LatestNews)
     if status:
@@ -551,7 +579,9 @@ async def list_news(
     total = int((await session.scalar(count_stmt)) or 0)
     rows = (
         await session.scalars(
-            stmt.order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc())
+            stmt.order_by(
+                LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()
+            )
             .offset((page - 1) * size)
             .limit(size)
         )

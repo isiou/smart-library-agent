@@ -1,4 +1,4 @@
-"""把用户的图书反馈匹配到最近的 RecommendationRecord 行。"""
+"""将图书反馈匹配到最近的推荐记录"""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ logger = logging.getLogger(__name__)
 RECENT_RECORDS_LIMIT = 20
 
 
-# 短于两字的书名不足以指认一本书，避免单字反馈命中不相干的长题名。
+# 反馈书名的最小匹配长度
 _MIN_TITLE_LEN = 2
 
-# 不携带身份信息的装饰：书名号与分隔符。
+# 匹配时忽略的装饰字符
 _TITLE_DECORATION = str.maketrans("", "", "《》〈〉「」『』()（）[]【】 \t\u3000")
 
 
@@ -28,11 +28,11 @@ def _normalize_title(title: str) -> str:
 
 
 def title_matches_feedback(book_title: str, stored_title: str) -> bool:
-    """判断反馈书名是否命中推荐题名：剥装饰后按前缀匹配，较短一侧至少两字。
+    """判断反馈书名是否命中推荐题名
 
     Args:
-        book_title: 用户反馈的书名。
-        stored_title: 推荐记录里存储的题名。
+        book_title: 用户反馈的书名
+        stored_title: 推荐记录的题名
     """
     bt = _normalize_title(book_title)
     st = _normalize_title(stored_title)
@@ -47,7 +47,7 @@ def title_matches_feedback(book_title: str, stored_title: str) -> bool:
 
 
 def _normalize_recommended_books(rec_books: Any) -> list[dict[str, Any]]:
-    """返回可直接赋给 JSON 列的字典副本列表。"""
+    """返回可赋给 JSON 列的字典副本"""
     if not isinstance(rec_books, list):
         return []
     out: list[dict[str, Any]] = []
@@ -65,16 +65,16 @@ async def apply_recommendation_feedback(
     book_title: str,
     interested: bool,
 ) -> bool:
-    """在最近 N 条推荐记录里给命中且最新的一条置上 accepted，更新到行时返回 True。
+    """在最近推荐记录中标记接受状态
 
     Args:
-        user_id: 用户 ID
+        user_id: 用户标识
         book_title: 书名
-        interested: 读者是否感兴趣
+        interested: 是否感兴趣
     """
     bt = (book_title or "").strip()
     if not bt:
-        logger.warning("apply_recommendation_feedback: empty book_title, skipping")
+        logger.warning("记录推荐反馈时书名为空，已跳过")
         return False
 
     result = await session.execute(
@@ -106,12 +106,12 @@ async def record_recommendation_feedback(
     book_title: str,
     interested: bool,
 ) -> bool:
-    """记录反馈并返回是否命中已有推荐，未命中时落一条轻量兜底记录。
+    """记录反馈并落兜底记录
 
     Args:
-        user_id: 用户 ID
+        user_id: 用户标识
         book_title: 书名
-        interested: 读者是否感兴趣
+        interested: 是否感兴趣
     """
     matched = await apply_recommendation_feedback(
         session,

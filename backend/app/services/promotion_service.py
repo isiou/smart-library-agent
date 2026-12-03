@@ -1,4 +1,4 @@
-"""阅读推广智能体：基于真实馆藏事实生成推广内容。"""
+"""基于真实馆藏事实的阅读推广内容生成"""
 
 from __future__ import annotations
 
@@ -18,20 +18,20 @@ from app.utils.sql import like_pattern
 
 logger = logging.getLogger(__name__)
 
-# 三种产出类型
+# 推广产出类型
 KIND_REVIEW = "review"  # 书评
-KIND_RECOMMENDATION = "recommendation"  # 荐书文案 / 书单导读
+KIND_RECOMMENDATION = "recommendation"  # 荐书文案与书单导读
 KIND_ACTIVITY = "activity"  # 阅读活动策划
 
 KINDS = (KIND_REVIEW, KIND_RECOMMENDATION, KIND_ACTIVITY)
 
-# FTS5 trigram 对不足 3 字的查询不生效，与 book_search_service._FTS_MIN_CHARS 同一口径。
+# FTS5 短查询的最小字符数
 _FTS_MIN_CHARS = 3
 
 
 @dataclass
 class PromotionResult:
-    """一次阅读推广生成的产物。"""
+    """一次推广生成的产物"""
 
     kind: str
     title: str
@@ -40,7 +40,7 @@ class PromotionResult:
     provider: str
 
     def to_dict(self) -> dict:
-        """转成可序列化字典。"""
+        """转换为可序列化字典"""
         return {
             "kind": self.kind,
             "title": self.title,
@@ -51,17 +51,23 @@ class PromotionResult:
 
 
 async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, int]:
-    """取该题名的真实馆藏事实与借阅次数。"""
+    """取题名的馆藏事实与借阅次数"""
     stripped = (book_title or "").strip()
     book = None
     if len(stripped) >= _FTS_MIN_CHARS:
-        # 只取题名包含检索词的候选，窗口取小值即可。
-        matches, _total = await book_search_service.search_page(session, stripped, limit=5)
+        # 仅取题名含检索词的候选
+        matches, _total = await book_search_service.search_page(
+            session, stripped, limit=5
+        )
         lowered = stripped.lower()
-        book = next((item for item in matches if lowered in (item.title or "").lower()), None)
+        book = next(
+            (item for item in matches if lowered in (item.title or "").lower()), None
+        )
     if book is None:
         result = await session.execute(
-            select(Book).where(Book.title.ilike(like_pattern(stripped), escape="\\")).limit(1)
+            select(Book)
+            .where(Book.title.ilike(like_pattern(stripped), escape="\\"))
+            .limit(1)
         )
         book = result.scalar_one_or_none()
     if book is None:
@@ -69,7 +75,9 @@ async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, i
 
     borrows = (
         await session.execute(
-            select(func.count(BorrowingRecord.id)).where(BorrowingRecord.book_id == book.id)
+            select(func.count(BorrowingRecord.id)).where(
+                BorrowingRecord.book_id == book.id
+            )
         )
     ).scalar() or 0
 
@@ -89,7 +97,7 @@ async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, i
 
 
 def _render_book_block(book: dict, borrows: int) -> str:
-    """把馆藏事实渲染成提示词里的书目块。"""
+    """将馆藏事实渲染为提示词书目块"""
     if not book.get("found"):
         return (
             f"书名：{book['title']}\n"
@@ -119,17 +127,17 @@ async def run_generate(
     provider: str = "",
     extra: str = "",
 ) -> PromotionResult:
-    """基于真实馆藏数据生成一份推广产物。
+    """基于馆藏数据生成推广产物
 
     Args:
-        session: 数据库会话，等待 LLM 前会先结束读事务。
-        book_title: 目标书名。
-        kind: 产出类型，取 `KINDS` 之一。
-        provider: LLM provider，留空用默认配置。
-        extra: 补充写作要求。
+        session: 数据库会话
+        book_title: 目标书名
+        kind: 产出类型
+        provider: 模型提供方
+        extra: 补充写作要求
 
     Raises:
-        ValueError: kind 不在支持范围内。
+        ValueError: 产出类型不支持
     """
     kind = (kind or KIND_REVIEW).strip().lower()
     if kind not in KINDS:
@@ -139,11 +147,13 @@ async def run_generate(
     block = _render_book_block(book, borrows)
     if extra.strip():
         block += f"\n\n补充要求：{extra.strip()}"
-    # 书目标量与借阅次数已经取成纯数据；结束读事务后再等 LLM。
+    # 结束读事务后再等待模型返回
     await session.commit()
 
     prompt = SYSTEM + "\n" + PROMPTS[kind]
-    content = await run_llm(generate_text, prompt, block, provider=provider, timeout=120)
+    content = await run_llm(
+        generate_text, prompt, block, provider=provider, timeout=120
+    )
 
     title = book.get("title") or book_title
     if kind == KIND_REVIEW:
@@ -168,7 +178,7 @@ async def save_promotion(
     *,
     user_id: int | None = None,
 ) -> ReadingPromotion:
-    """把生成产物落库并返回刷新后的行。"""
+    """保存推广产物并返回刷新结果"""
     row = ReadingPromotion(
         kind=result.kind,
         book_title=result.book_title,

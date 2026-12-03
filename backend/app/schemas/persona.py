@@ -1,10 +1,10 @@
-"""虚拟馆员人格与全生命周期的响应模型。"""
+"""虚拟馆员与生命周期响应模型"""
 
 from pydantic import BaseModel, Field
 
 
 class PersonaOut(BaseModel):
-    """一个虚拟馆员人格的公开设定。"""
+    """虚拟馆员人格设定"""
 
     key: str
     name: str
@@ -19,7 +19,7 @@ class PersonaOut(BaseModel):
 
 
 class LifecycleOut(BaseModel):
-    """一个服务阶段的重点与工具偏好。"""
+    """服务阶段重点与工具偏好"""
 
     stage: str
     label: str
@@ -29,17 +29,19 @@ class LifecycleOut(BaseModel):
 
 
 class LifecycleMeOut(BaseModel):
-    """当前登录读者自己的阶段，以及推导它所用的原始字段。"""
+    """读者当前阶段与推导字段"""
 
     stage: LifecycleOut
     grade: str | None = None
     department: str | None = None
     major: str | None = None
-    inferred_from: str = Field(description="服务阶段的推导来源：grade_year / grade_label / role / none")
+    inferred_from: str = Field(
+        description="服务阶段的推导来源：grade_year / grade_label / role / none"
+    )
 
 
 class PersonaListOut(BaseModel):
-    """人格列表与默认人格。"""
+    """人格列表与默认人格"""
 
     items: list[PersonaOut]
     default: str

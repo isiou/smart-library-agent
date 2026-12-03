@@ -1,4 +1,4 @@
-"""语音双引擎：DeepSeek TTS/ASR 优先，浏览器 Web Speech 回退。"""
+"""语音引擎解析，DeepSeek TTS/ASR 优先并在缺凭据时回退浏览器"""
 
 from app.services.speech.engines import resolve_speech_engines
 

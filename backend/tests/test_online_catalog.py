@@ -59,10 +59,10 @@ AJAX_HOLDINGS_HTML = """
 
 
 class TestCatalogFields:
-    """检索字段映射与 OPAC 请求体构造。"""
+    """校验检索字段映射与 OPAC 请求体构造"""
 
     def test_known_fields_map_to_opac_codes(self):
-        """已知检索字段映射为 OPAC 字段代码。"""
+        """校验已知检索字段映射为 OPAC 字段代码"""
         assert normalize_search_field("题名") == "title"
         assert opac_field_code("title") == "02"
         assert opac_field_code("isbn") == "05"
@@ -70,11 +70,11 @@ class TestCatalogFields:
         assert opac_field_code("marc_no") == "any"
 
     def test_unknown_field_falls_back_to_any(self):
-        """未知字段回退为任意字段检索。"""
+        """校验未知字段回退为任意字段检索"""
         assert normalize_search_field("not-a-field") == "any"
 
     def test_build_body_uses_page_and_sort(self):
-        """请求体携带字段代码、页码与排序参数。"""
+        """校验请求体携带字段代码、页码与排序参数"""
         body = _build_search_body(
             "人工智能",
             field="call_no",
@@ -91,10 +91,10 @@ class TestCatalogFields:
 
 
 class TestCatalogParsing:
-    """OPAC 详情页、馆藏与检索响应的解析。"""
+    """校验 OPAC 详情页、馆藏与检索响应的解析"""
 
     def test_parse_item_page_fields_and_title(self):
-        """详情页解析出书名、作者、出版项等书目字段。"""
+        """解析详情页的书名、作者与出版项等书目字段"""
         book = _parse_item_page(ITEM_HTML, "0004661997")
         assert book is not None
         assert book.title == "人工智能应用基础"
@@ -108,7 +108,7 @@ class TestCatalogParsing:
         assert book.call_no == ""
 
     def test_parse_holdings_keeps_shelf_and_status(self):
-        """馆藏解析保留馆藏地、架位、索书号与借阅状态。"""
+        """解析馆藏并保留馆藏地、架位、索书号与借阅状态"""
         holdings = _parse_holdings(AJAX_HOLDINGS_HTML)
         assert len(holdings) == 1
         holding = holdings[0]
@@ -119,7 +119,7 @@ class TestCatalogParsing:
         assert holding.return_location == ""
 
     def test_parse_item_page_returns_none_for_not_found(self):
-        """题名为空的页面判定为记录不存在。"""
+        """将题名为空的页面判定为记录不存在"""
         html = """
         <html><body>
         <dl class="booklist"><dt></dt><dd></dd></dl>
@@ -130,9 +130,7 @@ class TestCatalogParsing:
         assert _parse_item_page(html, "0000000000") is None
 
     def test_parse_item_page_keeps_valid_record_without_holdings(self):
-        """
-        无复本的有效记录也带“请访问厦大图书馆”提示，不能被判成不存在
-        """
+        """无复本记录带提示时仍判定为有效记录"""
         html = """
         <dl class="booklist"><dt>题名/责任者:</dt><dd>陈嘉庚与集美鳌园/黄顺通著</dd></dl>
         <table id="item">
@@ -149,18 +147,20 @@ class TestCatalogParsing:
         assert book.author == "黄顺通著"
 
     def test_parse_pub_splits_publisher_and_year(self):
-        """出版发行项拆分出出版社与年份，缺失年份时留空。"""
+        """拆分出版发行项并在缺失年份时留空"""
         assert _parse_pub("北京:国防工业出版社,2025") == ("国防工业出版社", "2025")
         assert _parse_pub("北京:国防工业出版社") == ("国防工业出版社", "")
         assert _parse_pub("") == ("", "")
 
     def test_parse_search_response_raises_on_app_error(self):
-        """HTTP 200 但带 `err` 的应用层错误抛出 `CatalogError`。"""
+        """校验带 err 的应用层错误抛出 CatalogError"""
         with pytest.raises(CatalogError, match="在线目录检索失败"):
-            _parse_search_response({"err": True, "errMsg": "检索失败，参数错误"}, page=1, page_size=20)
+            _parse_search_response(
+                {"err": True, "errMsg": "检索失败，参数错误"}, page=1, page_size=20
+            )
 
     def test_parse_search_response_includes_facets(self):
-        """检索响应解析出条目与分面统计，记录号补齐前导零。"""
+        """解析检索响应的条目与分面统计并补齐记录号前导零"""
         data = {
             "total": 1,
             "content": [
@@ -191,7 +191,7 @@ class TestCatalogParsing:
 
 
 def _fake_book(holdings: list[CatalogHolding] | None = None) -> CatalogBook:
-    """构造带指定复本的样例书目。"""
+    """构造带指定复本的样例书目"""
     return CatalogBook(
         id="0004661997",
         marc_no="0004661997",
@@ -211,7 +211,7 @@ def _fake_book(holdings: list[CatalogHolding] | None = None) -> CatalogBook:
 
 
 def _fake_result() -> CatalogSearchResult:
-    """构造含单条书目与分面的检索结果。"""
+    """构造含单条书目与分面的检索结果"""
     return CatalogSearchResult(
         items=[_fake_book()],
         total=1,
@@ -228,11 +228,11 @@ def _fake_result() -> CatalogSearchResult:
 
 
 class TestOnlineBookTools:
-    """在线模式下书目工具的输出契约。"""
+    """在线模式下书目工具的输出契约"""
 
     @pytest.fixture
     def online_tools(self, monkeypatch):
-        """把书目工具切到在线模式并替换 `CatalogService` 响应。"""
+        """把书目工具切到在线模式并替换 `CatalogService` 响应"""
         from app.services.catalog_service import CatalogService
         from app.tools import book_detail, book_location, book_recommend, book_search
 
@@ -257,18 +257,22 @@ class TestOnlineBookTools:
 
         monkeypatch.setattr(CatalogService, "search_books", fake_search)
         monkeypatch.setattr(CatalogService, "get_detail", fake_detail)
-        monkeypatch.setattr(CatalogService, "get_holdings", lambda *args, **kwargs: _async_value([]))
+        monkeypatch.setattr(
+            CatalogService, "get_holdings", lambda *args, **kwargs: _async_value([])
+        )
         return book_search, book_detail, book_location, book_recommend
 
     async def test_search_output_includes_marc_no(self, online_tools):
-        """在线检索输出包含书目记录号 `marc_no`。"""
+        """在线检索输出包含书目记录号 `marc_no`"""
         book_search, *_ = online_tools
-        result = await book_search.search_books.ainvoke({"query": "人工智能", "field": "title"})
+        result = await book_search.search_books.ainvoke(
+            {"query": "人工智能", "field": "title"}
+        )
         assert "在线目录命中" in result
         assert "marc_no: 0004661997" in result
 
     async def test_detail_output_includes_holdings(self, online_tools):
-        """在线详情输出包含馆藏地与借阅状态。"""
+        """在线详情输出包含馆藏地与借阅状态"""
         _, book_detail, *_ = online_tools
         result = await book_detail.get_book_detail.ainvoke({"marc_no": "0004661997"})
         assert "人工智能应用基础" in result
@@ -278,26 +282,30 @@ class TestOnlineBookTools:
         assert "书目记录号: 0004661997" in result
 
     async def test_location_output_includes_status(self, online_tools):
-        """在线位置输出同时给出索书号与借阅状态。"""
+        """在线位置输出同时给出索书号与借阅状态"""
         _, _, book_location, _ = online_tools
-        result = await book_location.get_book_location.ainvoke({"marc_no": "0004661997"})
+        result = await book_location.get_book_location.ainvoke(
+            {"marc_no": "0004661997"}
+        )
         assert "在线馆藏" in result
         assert "可借" in result
         assert "TP18/1574" in result
 
     async def test_recommend_output_includes_marc_no(self, online_tools):
-        """在线推荐输出包含书目记录号 `marc_no`。"""
+        """在线推荐输出包含书目记录号 `marc_no`"""
         *_, book_recommend = online_tools
-        result = await book_recommend.recommend_books.ainvoke({"preferences": "人工智能"})
+        result = await book_recommend.recommend_books.ainvoke(
+            {"preferences": "人工智能"}
+        )
         assert "人工智能应用基础" in result
         assert "marc_no: 0004661997" in result
 
 
 class TestOnlineDescriptions:
-    """工具描述随数据源模式切换。"""
+    """工具描述随数据源模式切换"""
 
     def test_online_registry_descriptions_are_mode_specific(self, monkeypatch):
-        """online 与 db 模式下注册表里的工具描述各自对应。"""
+        """online 与 db 模式下注册表里的工具描述各自对应"""
         from app.tools.registry import ToolRegistry
 
         monkeypatch.setattr("app.tools.common.BOOK_DATA_SOURCE", "online")
@@ -314,10 +322,10 @@ class TestOnlineDescriptions:
 
 
 class TestCatalogRouter:
-    """在线目录公开端点的行为与错误映射。"""
+    """在线目录公开端点的行为与错误映射"""
 
     def test_config_reports_online_mode(self, client, monkeypatch):
-        """配置端点报告在线模式与可用检索字段。"""
+        """配置端点报告在线模式与可用检索字段"""
         monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
         response = client.get("/api/v1/catalog/config")
         assert response.status_code == 200
@@ -327,13 +335,13 @@ class TestCatalogRouter:
         assert any(item["code"] == "isbn" for item in body["search_fields"])
 
     def test_search_requires_keyword(self, client, monkeypatch):
-        """无关键词的在线检索返回 400。"""
+        """无关键词的在线检索返回 400"""
         monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
         response = client.get("/api/v1/catalog/search")
         assert response.status_code == 400
 
     def test_search_returns_catalog_result(self, client, monkeypatch):
-        """在线检索端点返回带记录号的检索结果。"""
+        """在线检索端点返回带记录号的检索结果"""
         from app.services.catalog_service import CatalogService
 
         async def fake_search(*args, **kwargs):
@@ -341,14 +349,16 @@ class TestCatalogRouter:
 
         monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
         monkeypatch.setattr(CatalogService, "search_books", fake_search)
-        response = client.get("/api/v1/catalog/search", params={"q": "人工智能", "field": "title"})
+        response = client.get(
+            "/api/v1/catalog/search", params={"q": "人工智能", "field": "title"}
+        )
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["total"] == 1
         assert body["items"][0]["marc_no"] == "0004661997"
 
     def test_detail_returns_holdings(self, client, monkeypatch):
-        """详情端点返回复本及其借阅状态。"""
+        """详情端点返回复本及其借阅状态"""
         from app.services.catalog_service import CatalogService
 
         async def fake_detail(*args, **kwargs):
@@ -371,13 +381,13 @@ class TestCatalogRouter:
         assert body["holdings"][0]["status"] == "可借"
 
     def test_online_guard_rejects_db_mode(self, client, monkeypatch):
-        """db 模式下在线目录端点返回 409。"""
+        """db 模式下在线目录端点返回 409"""
         monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: False)
         response = client.get("/api/v1/catalog/search", params={"q": "人工智能"})
         assert response.status_code == 409
 
     def test_unavailable_maps_to_503(self, client, monkeypatch):
-        """OPAC 不可用异常映射为 503。"""
+        """OPAC 不可用异常映射为 503"""
         from app.services.catalog_service import CatalogService
 
         async def failing_search(*args, **kwargs):
@@ -390,12 +400,12 @@ class TestCatalogRouter:
 
 
 async def _async_value(value):
-    """把普通值包装成协程返回。"""
+    """把普通值包装成协程返回"""
     return value
 
 
 def test_catalog_rate_limit_uses_authenticated_identity(client, admin, monkeypatch):
-    """登录用户按账号限流；游客仍按 IP（传 None）。"""
+    """登录用户按账号限流；游客仍按 IP（传 None）"""
     from app.routers import catalog
     from app.services.catalog_service import CatalogService
 
@@ -412,7 +422,9 @@ def test_catalog_rate_limit_uses_authenticated_identity(client, admin, monkeypat
     monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
     monkeypatch.setattr(CatalogService, "search_books", fake_search)
 
-    response = client.get("/api/v1/catalog/search", params={"q": "人工智能"}, headers=admin)
+    response = client.get(
+        "/api/v1/catalog/search", params={"q": "人工智能"}, headers=admin
+    )
     assert response.status_code == 200, response.text
     assert captured["user"] is not None
 
@@ -423,10 +435,10 @@ def test_catalog_rate_limit_uses_authenticated_identity(client, admin, monkeypat
 
 
 class TestHoldingsCache:
-    """复本查询的进程内缓存：命中不触底、记录号互不串、失败不缓存。"""
+    """复本查询的进程内缓存：命中不触底、记录号互不串、失败不缓存"""
 
     def test_holdings_are_cached_per_record(self, client, monkeypatch):
-        """复本按记录号缓存，同一记录号只请求 OPAC 一次。"""
+        """复本按记录号缓存，同一记录号只请求 OPAC 一次"""
         from app.routers import catalog
         from app.services.catalog_service import CatalogService
 
@@ -469,7 +481,7 @@ class TestHoldingsCache:
         catalog._holdings_cache.clear()
 
     def test_failed_holdings_are_not_cached(self, client, monkeypatch):
-        """失败不进缓存：一次 OPAC 抖动不能放大成 30 秒错误。"""
+        """失败不进缓存：一次 OPAC 抖动不能放大成 30 秒错误"""
         from app.routers import catalog
         from app.services.catalog_service import CatalogService, CatalogUnavailableError
 

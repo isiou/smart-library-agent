@@ -1,40 +1,4 @@
-"""一键把每个功能都填满演示数据。
-
-解决的问题：
-
-项目里长期有六张表是空的，对应三个功能根本没法演示：
-
-    community_groups / community_members   兴趣图谱与学习社群
-    exhibitions / exhibition_stops         AI 虚拟策展
-    reading_promotions                     阅读推广
-    user_memory_entries                    助手长期记忆
-
-另一处更明显：特藏表里全是同一份英文文献库（海洋/环境学科 SCI 论文），
-`minnan`（闽南地方文献）与 `language`（语言文化资料）一条都没有 ——
-而页面上就写着这两类。
-
-数据来源：
-
-- 中文特藏：`data/seed/demo_sources.json`，由 `fetch_demo_sources.py` 从 Wikidata
-  抓取（CC0，可再分发）。里面的「位于」关系取自 Wikidata 的 `P131`，
-  是真实存在的关系，不是为了让图谱好看而编的。
-- 用户、借阅、偏好标签：复用 `generate_demo_data.py` 的生成函数，不重复实现一遍。
-- 两者之外的策展、推广、记忆、社区由本脚本按固定随机种子生成，可复现。
-
-三个刻意的设计：
-
-1) 抓取与播种分离。抓取要联网、可能失败；播种只读本地缓存，
-   所以离线可跑、CI 里也能跑。
-2) 幂等。重复运行是更新而不是叠加。特藏与活动用 `source_url` 认人，
-   其余表用一个 manifest 记录自己造了哪些行。
-3) `--reset` 只删自己造的。靠 manifest 与 `demo_` 前缀认人，不会误删真实数据。
-
-用法：
-    .venv/Scripts/python.exe scripts/seed_demo.py                # 填充
-    .venv/Scripts/python.exe scripts/seed_demo.py --reset        # 只删演示数据
-    .venv/Scripts/python.exe scripts/seed_demo.py --dry-run      # 只看会做什么
-    .venv/Scripts/python.exe scripts/seed_demo.py --skip-vectors # 不建向量索引
-"""
+"""一键把每个功能都填满演示数据。 解决的问题： 项目里长期有六张表是空的，对应三个功能根本没法演示： community_groups / community_members   兴趣图谱与学习社群 exhibitions / exhibition_stops         AI 虚拟策展 reading_promotions                     阅读推广 user_memory_entries                    助手长期记忆 另一处更明显：特藏表里全是同一份英文文献库（海洋/环境学科 SCI 论文）， `minnan`（闽南地方文献）与 `language`（语言文化资料）一条都没有 —— 而页面上就写着这两类。 数据来源： - 中文特藏：`data/seed/demo_sources.json`，由 `fetch_demo_sources.py` 从 Wikidata 抓取（CC0，可再分发）。里面的「位于」关系取自 Wikidata 的 `P131`， 是真实存在的关系，不是为了让图谱好看而编的。 - 用户、借阅、偏好标签：复用 `generate_demo_data.py` 的生成函数，不重复实现一遍。 - 两者之外的策展、推广、记忆、社区由本脚本按固定随机种子生成，可复现。 三个刻意的设计： 1) 抓取与播种分离。抓取要联网、可能失败；播种只读本地缓存， 所以离线可跑、CI 里也能跑。 2) 幂等。重复运行是更新而不是叠加。特藏与活动用 `source_url` 认人， 其余表用一个 manifest 记录自己造了哪些行。 3) `--reset` 只删自己造的。靠 manifest 与 `demo_` 前缀认人，不会误删真实数据。 用法： .venv/Scripts/python.exe scripts/seed_demo.py                # 填充 .venv/Scripts/python.exe scripts/seed_demo.py --reset        # 只删演示数据 .venv/Scripts/python.exe scripts/seed_demo.py --dry-run      # 只看会做什么 .venv/Scripts/python.exe scripts/seed_demo.py --skip-vectors # 不建向量索引"""
 
 from __future__ import annotations
 
@@ -95,17 +59,17 @@ logger = logging.getLogger("seed_demo")
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 FIXTURE = BACKEND / "data" / "seed" / "demo_sources.json"
-# 人工整理语料，与 FIXTURE 分开存放，避免重跑抓取时被覆盖。
+# 人工整理语料，与 FIXTURE 分开存放，避免重跑抓取时被覆盖
 CURATED = BACKEND / "resources" / "demo_curated.json"
 MANIFEST = BACKEND / "data" / "seed" / "demo_seed.json"
-# 读写必须是同一个库，统一走 `sqlite_file_path()`。
+# 读写必须是同一个库，统一走 `sqlite_file_path()`
 DB_PATH = pathlib.Path(sqlite_file_path())
 
 SEED = 20260404
 DEMO_URL_PREFIX = "demo:"
 # 没有 source_url 可用时，用 provider 字段做标记（展线、阅读推广）
 DEMO_PROVIDER = "demo"
-# `_` 是 LIKE 通配符，前缀必须转义并配 `escape="\\"` 使用。
+# `_` 是 LIKE 通配符，前缀必须转义并配 `escape="\\"` 使用
 DEMO_USERNAME_PATTERN = f"{escape_like(DEMO_PREFIX)}%"
 ADMIN_USERNAME = "admin"
 
@@ -113,7 +77,7 @@ ADMIN_USERNAME = "admin"
 
 
 def load_manifest() -> dict:
-    """读取播种清单，损坏时按空处理。"""
+    """读取播种清单，损坏时按空处理"""
     if MANIFEST.exists():
         try:
             return json.loads(MANIFEST.read_text(encoding="utf-8"))
@@ -123,7 +87,7 @@ def load_manifest() -> dict:
 
 
 def save_manifest(data: dict) -> None:
-    """写入播种清单。"""
+    """写入播种清单"""
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     with open(MANIFEST, "w", encoding="utf-8", newline="") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)
@@ -147,7 +111,7 @@ CARRIER_BY_TYPE = {"minnan": "地方文献", "language": "音像资料", "hongsh
 
 
 def load_fixture() -> dict:
-    """读取 Wikidata 抓取语料，缺失时报错退出。"""
+    """读取 Wikidata 抓取语料，缺失时报错退出"""
     if not FIXTURE.exists():
         raise SystemExit(
             f"找不到 {FIXTURE}\n请先运行： .venv/Scripts/python.exe scripts/fetch_demo_sources.py"
@@ -155,12 +119,12 @@ def load_fixture() -> dict:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
-# 只收标题含中文的条目。
+# 只收标题含中文的条目
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def load_curated() -> list[dict]:
-    """读取人工整理语料。文件缺失时返回空列表而不是报错 —— 抓取语料仍可用。"""
+    """读取人工整理语料。文件缺失时返回空列表而不是报错 —— 抓取语料仍可用"""
     if not CURATED.exists():
         return []
     data = json.loads(CURATED.read_text(encoding="utf-8"))
@@ -168,12 +132,12 @@ def load_curated() -> list[dict]:
 
 
 def _normalize(text: str) -> str:
-    """去掉所有空白，用于依据的逐字比较。"""
+    """去掉所有空白，用于依据的逐字比较"""
     return "".join(str(text or "").split())
 
 
 def validate_curated(entries: list[dict]) -> list[str]:
-    """自校验每条 fact 的依据逐字出现在条目正文里，返回问题清单。"""
+    """自校验每条 fact 的依据逐字出现在条目正文里，返回问题清单"""
     problems: list[str] = []
     for entry in entries:
         body = _normalize("\n".join(entry.get("content") or []))
@@ -181,19 +145,25 @@ def validate_curated(entries: list[dict]) -> list[str]:
         if not facts:
             problems.append(f"{entry.get('key')}: 人工语料没有 facts")
         for fact in facts:
-            if not (fact.get("subject") and fact.get("predicate") and fact.get("object")):
-                problems.append(f"{entry.get('key')}: fact 缺少 subject/predicate/object")
+            if not (
+                fact.get("subject") and fact.get("predicate") and fact.get("object")
+            ):
+                problems.append(
+                    f"{entry.get('key')}: fact 缺少 subject/predicate/object"
+                )
                 continue
             evidence = _normalize(fact.get("evidence", ""))
             if not evidence:
                 problems.append(f"{entry.get('key')}: {fact.get('predicate')} 缺少依据")
             elif evidence not in body:
-                problems.append(f"{entry.get('key')}: 依据不在正文里 —— {str(fact.get('evidence'))[:44]}")
+                problems.append(
+                    f"{entry.get('key')}: 依据不在正文里 —— {str(fact.get('evidence'))[:44]}"
+                )
     return problems
 
 
 def build_curated_rows(entries: list[dict]) -> list[dict]:
-    """把人工语料变成特藏条目，`source_url` 用 `demo:curated:<key>` 标记。"""
+    """把人工语料变成特藏条目，`source_url` 用 `demo:curated:<key>` 标记"""
     rows: list[dict] = []
     for entry in entries:
         key = entry.get("key")
@@ -220,8 +190,10 @@ def build_curated_rows(entries: list[dict]) -> list[dict]:
     return rows
 
 
-def build_curated_triples(entries: list[dict], item_id_by_key: dict[str, int]) -> list[dict]:
-    """人工语料的三元组。`source_span` 写来源页面里的原句，不是复述。"""
+def build_curated_triples(
+    entries: list[dict], item_id_by_key: dict[str, int]
+) -> list[dict]:
+    """人工语料的三元组。`source_span` 写来源页面里的原句，不是复述"""
     triples: list[dict] = []
     for entry in entries:
         item_id = item_id_by_key.get(entry.get("key"))
@@ -232,7 +204,8 @@ def build_curated_triples(entries: list[dict], item_id_by_key: dict[str, int]) -
         for fact in entry.get("facts") or []:
             default_subject_type = (
                 "person"
-                if entry.get("collection_type") == "hongshu" and fact["subject"] == creator
+                if entry.get("collection_type") == "hongshu"
+                and fact["subject"] == creator
                 else "concept"
             )
             triples.append(
@@ -251,7 +224,7 @@ def build_curated_triples(entries: list[dict], item_id_by_key: dict[str, int]) -
 
 
 def _curated_content_overlap(entry: dict, content: str | None) -> float:
-    """旧条目的正文有多少比例的段落来自这份人工语料。"""
+    """旧条目的正文有多少比例的段落来自这份人工语料"""
     lines = [_normalize(line) for line in entry.get("content") or []]
     lines = [line for line in lines if line]
     if not lines:
@@ -260,8 +233,10 @@ def _curated_content_overlap(entry: dict, content: str | None) -> float:
     return sum(1 for line in lines if line in body) / len(lines)
 
 
-async def merge_legacy_curated_duplicates(session: AsyncSession, entries: list[dict]) -> int:
-    """合并遗留播种数据中的同源条目，题名/来源/提要/正文一致才认领。"""
+async def merge_legacy_curated_duplicates(
+    session: AsyncSession, entries: list[dict]
+) -> int:
+    """合并遗留播种数据中的同源条目，题名/来源/提要/正文一致才认领"""
     merged = 0
     for entry in entries:
         key = entry.get("key")
@@ -272,7 +247,9 @@ async def merge_legacy_curated_duplicates(session: AsyncSession, entries: list[d
         marker = f"{DEMO_URL_PREFIX}curated:{key}"
         demo = (
             await session.execute(
-                select(SpecialCollectionItem).where(SpecialCollectionItem.source_url == marker)
+                select(SpecialCollectionItem).where(
+                    SpecialCollectionItem.source_url == marker
+                )
             )
         ).scalar_one_or_none()
         candidates = (
@@ -293,15 +270,21 @@ async def merge_legacy_curated_duplicates(session: AsyncSession, entries: list[d
             if _curated_content_overlap(entry, legacy.content) < 0.6:
                 continue
             if demo is None:
-                # 没有带标记的新行时，直接把旧行认领为 demo 行，保留 id 与关系。
+                # 没有带标记的新行时，直接把旧行认领为 demo 行，保留 id 与关系
                 legacy.source_url = marker
                 demo = legacy
                 merged += 1
                 print(f"    认领旧版语料行：{title}（id {legacy.id}）")
                 continue
-            await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == legacy.id))
+            await session.execute(
+                delete(KnowledgeTriple).where(KnowledgeTriple.item_id == legacy.id)
+            )
             try:
-                await asyncio.to_thread(RAGService.delete_entry_vectors, legacy.id, SPECIAL_COLLECTION_CHROMA)
+                await asyncio.to_thread(
+                    RAGService.delete_entry_vectors,
+                    legacy.id,
+                    SPECIAL_COLLECTION_CHROMA,
+                )
             except Exception as exc:
                 logger.warning("清理重复语料条目的旧向量失败 %s: %s", legacy.id, exc)
             await session.delete(legacy)
@@ -313,7 +296,7 @@ async def merge_legacy_curated_duplicates(session: AsyncSession, entries: list[d
 
 
 def build_special_rows(fixture: dict) -> list[dict]:
-    """把 Wikidata fixture 变成特藏条目，qid 写进 `source_url` 保证幂等。"""
+    """把 Wikidata fixture 变成特藏条目，qid 写进 `source_url` 保证幂等"""
     relations = fixture.get("relations", {})
     rows: list[dict] = []
     skipped: list[str] = []
@@ -333,7 +316,9 @@ def build_special_rows(fixture: dict) -> list[dict]:
             info = relations.get(qid, {})
             parents = info.get("parents") or []
             types = info.get("types") or []
-            desc_bits = [b for b in [item.get("description"), "、".join(types[:2])] if b]
+            desc_bits = [
+                b for b in [item.get("description"), "、".join(types[:2])] if b
+            ]
             location = f"位于{'、'.join(parents[:2])}。" if parents else ""
             rows.append(
                 {
@@ -350,7 +335,11 @@ def build_special_rows(fixture: dict) -> list[dict]:
                             f"名称：{label}",
                             f"类别：{'、'.join(types)}" if types else "",
                             f"所在地：{'、'.join(parents)}" if parents else "",
-                            (f"说明：{item.get('description')}" if item.get("description") else ""),
+                            (
+                                f"说明：{item.get('description')}"
+                                if item.get("description")
+                                else ""
+                            ),
                             f"数据来源：Wikidata {qid}（CC0）",
                         ]
                         if part
@@ -366,7 +355,7 @@ def build_special_rows(fixture: dict) -> list[dict]:
 
 
 def _apply_special_row(existing: SpecialCollectionItem, row: dict) -> bool:
-    """把语料行写进已有条目，仅内容变化时撤销索引标记。"""
+    """把语料行写进已有条目，仅内容变化时撤销索引标记"""
     changed = (
         existing.title != row.get("title")
         or existing.content != row.get("content")
@@ -379,8 +368,10 @@ def _apply_special_row(existing: SpecialCollectionItem, row: dict) -> bool:
     return changed
 
 
-async def seed_special(session: AsyncSession, rows: list[dict], manifest: dict) -> list[int]:
-    """写入/更新特藏条目，返回它们的 id。"""
+async def seed_special(
+    session: AsyncSession, rows: list[dict], manifest: dict
+) -> list[int]:
+    """写入/更新特藏条目，返回它们的 id"""
     ids: list[int] = []
     changed_ids: list[int] = []
     created = 0
@@ -388,7 +379,9 @@ async def seed_special(session: AsyncSession, rows: list[dict], manifest: dict) 
     for row in rows:
         existing = (
             await session.execute(
-                select(SpecialCollectionItem).where(SpecialCollectionItem.source_url == row["source_url"])
+                select(SpecialCollectionItem).where(
+                    SpecialCollectionItem.source_url == row["source_url"]
+                )
             )
         ).scalar_one_or_none()
         if existing is None:
@@ -402,29 +395,39 @@ async def seed_special(session: AsyncSession, rows: list[dict], manifest: dict) 
                 changed_ids.append(existing.id)
             ids.append(existing.id)
             updated += 1
-    # 同步语义：删掉产物里没有的 demo 行，只动带 demo 标记的。
+    # 同步语义：删掉产物里没有的 demo 行，只动带 demo 标记的
     wanted = {row["source_url"] for row in rows}
     stale = (
         await session.execute(
             select(SpecialCollectionItem.id, SpecialCollectionItem.source_url).where(
                 # 两个前缀都要同步：抓取语料（wikidata）与人工整理语料（curated）
                 or_(
-                    SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}wikidata:%"),
-                    SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}curated:%"),
+                    SpecialCollectionItem.source_url.like(
+                        f"{DEMO_URL_PREFIX}wikidata:%"
+                    ),
+                    SpecialCollectionItem.source_url.like(
+                        f"{DEMO_URL_PREFIX}curated:%"
+                    ),
                 )
             )
         )
     ).all()
     stale_ids = [item_id for item_id, url in stale if url not in wanted]
     if stale_ids:
-        await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id.in_(stale_ids)))
-        await session.execute(delete(SpecialCollectionItem).where(SpecialCollectionItem.id.in_(stale_ids)))
+        await session.execute(
+            delete(KnowledgeTriple).where(KnowledgeTriple.item_id.in_(stale_ids))
+        )
+        await session.execute(
+            delete(SpecialCollectionItem).where(SpecialCollectionItem.id.in_(stale_ids))
+        )
         ids = [item_id for item_id in ids if item_id not in set(stale_ids)]
 
-    # 内容变化或条目删除时同步清掉旧向量。
+    # 内容变化或条目删除时同步清掉旧向量
     for item_id in set(changed_ids) | set(stale_ids):
         try:
-            await asyncio.to_thread(RAGService.delete_entry_vectors, item_id, SPECIAL_COLLECTION_CHROMA)
+            await asyncio.to_thread(
+                RAGService.delete_entry_vectors, item_id, SPECIAL_COLLECTION_CHROMA
+            )
         except Exception as exc:
             logger.warning("清理解除 demo 条目的旧向量失败 %s: %s", item_id, exc)
 
@@ -436,13 +439,23 @@ async def seed_special(session: AsyncSession, rows: list[dict], manifest: dict) 
 
 
 def wikidata_subject_type(types: list[str]) -> str:
-    """把 Wikidata 的 P31 类型标签映射到图谱实体类型。"""
-    # Wikidata 的标签可能是繁体（人類/組織）；不转写会让所有人物落成 concept。
+    """把 Wikidata 的 P31 类型标签映射到图谱实体类型"""
+    # Wikidata 的标签可能是繁体（人類/組織）；不转写会让所有人物落成 concept
     joined = to_simplified("、".join(types or []))
     for person in ("人类", "人物", "政治人物", "教育家", "企业家"):
         if person in joined:
             return "person"
-    for org in ("组织", "大学", "学院", "学校", "公司", "机构", "图书馆", "博物馆", "乐团"):
+    for org in (
+        "组织",
+        "大学",
+        "学院",
+        "学校",
+        "公司",
+        "机构",
+        "图书馆",
+        "博物馆",
+        "乐团",
+    ):
         if org in joined:
             return "org"
     for work in ("电影", "书籍", "著作", "期刊", "论文", "数据库", "文物保护单位"):
@@ -483,7 +496,7 @@ def wikidata_subject_type(types: list[str]) -> str:
 
 
 def build_triples(fixture: dict, item_id_by_qid: dict[str, int]) -> list[dict]:
-    """从 Wikidata 的 P131/P31 生成三元组，只转换数据里真实存在的关系。"""
+    """从 Wikidata 的 P131/P31 生成三元组，只转换数据里真实存在的关系"""
     relations = fixture.get("relations", {})
     label_by_qid: dict[str, str] = {}
     for items in fixture.get("groups", {}).values():
@@ -527,13 +540,17 @@ def build_triples(fixture: dict, item_id_by_qid: dict[str, int]) -> list[dict]:
     return triples
 
 
-async def seed_triples(session: AsyncSession, triples: list[dict], manifest: dict) -> None:
-    """替换这些条目的三元组（与重新抽取的语义一致：替换而非追加）。"""
+async def seed_triples(
+    session: AsyncSession, triples: list[dict], manifest: dict
+) -> None:
+    """替换这些条目的三元组（与重新抽取的语义一致：替换而非追加）"""
     item_ids = sorted({t["item_id"] for t in triples})
     if not item_ids:
         print("  三元组：没有可写入的关系")
         return
-    await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id.in_(item_ids)))
+    await session.execute(
+        delete(KnowledgeTriple).where(KnowledgeTriple.item_id.in_(item_ids))
+    )
     session.add_all([KnowledgeTriple(**t) for t in triples])
     await session.commit()
     print(f"  三元组：{len(triples)} 条，覆盖 {len(item_ids)} 个条目")
@@ -640,7 +657,7 @@ ACTIVITIES = [
 
 
 async def seed_activities(session: AsyncSession, manifest: dict) -> list[int]:
-    """写入/更新演示活动。"""
+    """写入/更新演示活动"""
     now = now_local_naive()
     ids: list[int] = []
     for spec in ACTIVITIES:
@@ -671,7 +688,9 @@ async def seed_activities(session: AsyncSession, manifest: dict) -> list[int]:
             "refine_notes": "演示活动数据，字段由脚本生成",
         }
         existing = (
-            await session.execute(select(Activity).where(Activity.source_url == source_url))
+            await session.execute(
+                select(Activity).where(Activity.source_url == source_url)
+            )
         ).scalar_one_or_none()
         if existing is None:
             activity = Activity(**row)
@@ -690,7 +709,7 @@ async def seed_activities(session: AsyncSession, manifest: dict) -> list[int]:
 
 # 三、社区 / 兴趣图谱
 
-# 关键词 -> 社群。关键词要能命中演示用户的偏好标签或特藏标题。
+# 关键词 -> 社群。关键词要能命中演示用户的偏好标签或特藏标题
 COMMUNITY_THEMES = [
     (
         "闽南文化研习社",
@@ -717,8 +736,10 @@ COMMUNITY_THEMES = [
 ]
 
 
-async def seed_theme_interests(session: AsyncSession, demo_user_ids: list[int], manifest: dict) -> None:
-    """给演示用户写社群主题兴趣标签，使轻量档用户也能匹配社群。"""
+async def seed_theme_interests(
+    session: AsyncSession, demo_user_ids: list[int], manifest: dict
+) -> None:
+    """给演示用户写社群主题兴趣标签，使轻量档用户也能匹配社群"""
     if not demo_user_ids:
         return
 
@@ -767,9 +788,11 @@ async def seed_theme_interests(session: AsyncSession, demo_user_ids: list[int], 
     print(f"    主题兴趣标签 {len(fresh)} 条（覆盖 {len(assigned)} 个演示用户）")
 
 
-async def seed_communities(session: AsyncSession, demo_user_ids: list[int], manifest: dict) -> None:
-    """按偏好标签把演示用户分进社群，亲和度按关键词命中率计算。"""
-    # 只读已写好的偏好标签，不读之后才会写的表，保证幂等。
+async def seed_communities(
+    session: AsyncSession, demo_user_ids: list[int], manifest: dict
+) -> None:
+    """按偏好标签把演示用户分进社群，亲和度按关键词命中率计算"""
+    # 只读已写好的偏好标签，不读之后才会写的表，保证幂等
     tags_by_user: dict[int, list[str]] = {}
     if demo_user_ids:
         pref_rows = (
@@ -786,10 +809,14 @@ async def seed_communities(session: AsyncSession, demo_user_ids: list[int], mani
     member_ids: list[int] = []
     for name, theme, keywords in COMMUNITY_THEMES:
         group = (
-            await session.execute(select(CommunityGroup).where(CommunityGroup.name == name))
+            await session.execute(
+                select(CommunityGroup).where(CommunityGroup.name == name)
+            )
         ).scalar_one_or_none()
         if group is None:
-            group = CommunityGroup(name=name, theme=theme, keywords=keywords, member_count=0)
+            group = CommunityGroup(
+                name=name, theme=theme, keywords=keywords, member_count=0
+            )
             session.add(group)
             await session.flush()
         else:
@@ -815,18 +842,24 @@ async def seed_communities(session: AsyncSession, demo_user_ids: list[int], mani
                 )
             ).scalar_one_or_none()
             if exists is None:
-                member = CommunityMember(group_id=group.id, user_id=user_id, affinity=f"{affinity:.3f}")
+                member = CommunityMember(
+                    group_id=group.id, user_id=user_id, affinity=f"{affinity:.3f}"
+                )
                 session.add(member)
                 await session.flush()
                 member_ids.append(member.id)
         group.member_count = (
             await session.execute(
-                select(func.count()).select_from(CommunityMember).where(CommunityMember.group_id == group.id)
+                select(func.count())
+                .select_from(CommunityMember)
+                .where(CommunityMember.group_id == group.id)
             )
         ).scalar_one()
 
     await session.commit()
-    total_members = (await session.execute(select(func.count()).select_from(CommunityMember))).scalar_one()
+    total_members = (
+        await session.execute(select(func.count()).select_from(CommunityMember))
+    ).scalar_one()
     print(f"  社区：{len(group_ids)} 个社群，{total_members} 条成员关系")
     manifest["community_group_ids"] = group_ids
     manifest["community_member_ids"] = member_ids
@@ -838,7 +871,7 @@ CURATED_EXHIBITIONS = BACKEND / "resources" / "curated_exhibitions.json"
 
 
 def _load_exhibition_blueprints() -> list[dict]:
-    """读取人工策展语料，缺失时返回空列表。"""
+    """读取人工策展语料，缺失时返回空列表"""
     if not CURATED_EXHIBITIONS.exists():
         return []
     return json.loads(CURATED_EXHIBITIONS.read_text(encoding="utf-8"))
@@ -848,7 +881,7 @@ EXHIBITION_BLUEPRINTS = _load_exhibition_blueprints()
 
 
 async def seed_exhibitions(session: AsyncSession, manifest: dict) -> None:
-    """按人工策展语料重建 demo 展线，不调用模型。"""
+    """按人工策展语料重建 demo 展线，不调用模型"""
     all_items = (
         (
             await session.execute(
@@ -887,8 +920,14 @@ async def seed_exhibitions(session: AsyncSession, manifest: dict) -> None:
                 candidates = by_title.get(title, [])
                 needle = str(spec.get("description_contains") or "").strip()
                 if needle:
-                    candidates = [item for item in candidates if needle in (item.description or "")]
-                item = next((row for row in candidates if row.id not in used_item_ids), None)
+                    candidates = [
+                        item
+                        for item in candidates
+                        if needle in (item.description or "")
+                    ]
+                item = next(
+                    (row for row in candidates if row.id not in used_item_ids), None
+                )
                 if item is None:
                     continue
                 used_item_ids.add(item.id)
@@ -905,7 +944,9 @@ async def seed_exhibitions(session: AsyncSession, manifest: dict) -> None:
             if stop_orders:
                 sections.append(
                     {
-                        "title": str(section.get("title") or f"第 {section_index + 1} 章").strip(),
+                        "title": str(
+                            section.get("title") or f"第 {section_index + 1} 章"
+                        ).strip(),
                         "description": str(section.get("description") or "").strip(),
                         "stop_orders": stop_orders,
                     }
@@ -947,7 +988,11 @@ async def seed_exhibitions(session: AsyncSession, manifest: dict) -> None:
             exhibition = existing
             for key, value in payload.items():
                 setattr(exhibition, key, value)
-            await session.execute(delete(ExhibitionStop).where(ExhibitionStop.exhibition_id == exhibition.id))
+            await session.execute(
+                delete(ExhibitionStop).where(
+                    ExhibitionStop.exhibition_id == exhibition.id
+                )
+            )
         exhibition_ids.append(exhibition.id)
 
         for index, stop in enumerate(stops_payload):
@@ -965,7 +1010,7 @@ async def seed_exhibitions(session: AsyncSession, manifest: dict) -> None:
 
     await session.commit()
 
-    # 清理不在当前语料里的旧 demo 展线，只动 provider=demo 的行。
+    # 清理不在当前语料里的旧 demo 展线，只动 provider=demo 的行
     stale = (
         (
             await session.execute(
@@ -979,19 +1024,27 @@ async def seed_exhibitions(session: AsyncSession, manifest: dict) -> None:
         .all()
     )
     if stale:
-        await session.execute(delete(ExhibitionStop).where(ExhibitionStop.exhibition_id.in_(stale)))
+        await session.execute(
+            delete(ExhibitionStop).where(ExhibitionStop.exhibition_id.in_(stale))
+        )
         await session.execute(delete(Exhibition).where(Exhibition.id.in_(stale)))
         await session.commit()
 
     all_exhibition_ids = list(
-        (await session.execute(select(Exhibition.id).where(Exhibition.provider == DEMO_PROVIDER)))
+        (
+            await session.execute(
+                select(Exhibition.id).where(Exhibition.provider == DEMO_PROVIDER)
+            )
+        )
         .scalars()
         .all()
     )
     all_stop_ids = (
         (
             await session.execute(
-                select(ExhibitionStop.id).where(ExhibitionStop.exhibition_id.in_(all_exhibition_ids or [0]))
+                select(ExhibitionStop.id).where(
+                    ExhibitionStop.exhibition_id.in_(all_exhibition_ids or [0])
+                )
             )
         )
         .scalars()
@@ -1049,11 +1102,13 @@ PROMOTION_BLUEPRINTS = [
 
 
 async def seed_promotions(session: AsyncSession, manifest: dict) -> None:
-    """写入演示阅读推广。"""
+    """写入演示阅读推广"""
     existing_titles = set(
         (
             await session.execute(
-                select(ReadingPromotion.title).where(ReadingPromotion.provider == DEMO_PROVIDER)
+                select(ReadingPromotion.title).where(
+                    ReadingPromotion.provider == DEMO_PROVIDER
+                )
             )
         )
         .scalars()
@@ -1074,9 +1129,15 @@ async def seed_promotions(session: AsyncSession, manifest: dict) -> None:
         await session.flush()
         ids.append(promo.id)
     await session.commit()
-    # 记录全部 demo 推广的 id，避免 manifest 被覆盖成空列表。
+    # 记录全部 demo 推广的 id，避免 manifest 被覆盖成空列表
     manifest["promotion_ids"] = list(
-        (await session.execute(select(ReadingPromotion.id).where(ReadingPromotion.provider == DEMO_PROVIDER)))
+        (
+            await session.execute(
+                select(ReadingPromotion.id).where(
+                    ReadingPromotion.provider == DEMO_PROVIDER
+                )
+            )
+        )
         .scalars()
         .all()
     )
@@ -1104,8 +1165,10 @@ MEMORY_TEMPLATES = [
 ]
 
 
-async def seed_memory(session: AsyncSession, demo_user_ids: list[int], manifest: dict) -> None:
-    """给演示用户写入记忆与偏好，namespace 遵循 `memory_store` 约定。"""
+async def seed_memory(
+    session: AsyncSession, demo_user_ids: list[int], manifest: dict
+) -> None:
+    """给演示用户写入记忆与偏好，namespace 遵循 `memory_store` 约定"""
     if not demo_user_ids:
         print("  助手记忆：没有演示用户，跳过")
         return
@@ -1130,13 +1193,17 @@ async def seed_memory(session: AsyncSession, demo_user_ids: list[int], manifest:
                 )
             ).scalar_one_or_none()
             if existing is None:
-                entry = UserMemoryEntry(user_id=user_id, namespace=namespace, key=key, value=value)
+                entry = UserMemoryEntry(
+                    user_id=user_id, namespace=namespace, key=key, value=value
+                )
                 session.add(entry)
                 await session.flush()
                 ids.append(entry.id)
                 entries.append(entry)
     await session.commit()
-    covered = len({entry.namespace.split("/")[1] for entry in entries}) if entries else 0
+    covered = (
+        len({entry.namespace.split("/")[1] for entry in entries}) if entries else 0
+    )
     print(f"  助手记忆：新增 {len(ids)} 条，覆盖 {covered} 个用户")
     manifest["memory_ids"] = ids
 
@@ -1147,13 +1214,12 @@ async def seed_memory(session: AsyncSession, demo_user_ids: list[int], manifest:
 async def seed_users_and_books(
     session: AsyncSession, students: int, borrowings: int, manifest: dict
 ) -> list[int]:
-    """造演示用户、借阅、偏好标签与推荐记录，复用 `generate_demo_data`。
+    """造演示用户、借阅、偏好标签与推荐记录，复用 `generate_demo_data`
 
     Args:
         students: 学生列表
         borrowings: 借阅记录集合
-        manifest: 数据清单
-    """
+        manifest: 数据清单"""
     rng = random.Random(SEED)
     try:
         db = sqlite3.connect(str(DB_PATH))
@@ -1172,7 +1238,9 @@ async def seed_users_and_books(
     existing = set(
         (
             await session.execute(
-                select(User.username).where(User.username.like(DEMO_USERNAME_PATTERN, escape="\\"))
+                select(User.username).where(
+                    User.username.like(DEMO_USERNAME_PATTERN, escape="\\")
+                )
             )
         )
         .scalars()
@@ -1182,7 +1250,7 @@ async def seed_users_and_books(
     for spec in user_specs:
         if spec["username"] in existing:
             continue
-        # 关键字参数必须与 User 模型逐一对应，不传模型没有的键。
+        # 关键字参数必须与 User 模型逐一对应，不传模型没有的键
         session.add(
             User(
                 username=spec["username"],
@@ -1200,7 +1268,9 @@ async def seed_users_and_books(
 
     rows = (
         await session.execute(
-            select(User.id, User.username).where(User.username.like(DEMO_USERNAME_PATTERN, escape="\\"))
+            select(User.id, User.username).where(
+                User.username.like(DEMO_USERNAME_PATTERN, escape="\\")
+            )
         )
     ).all()
     id_by_name = {name: uid for uid, name in rows}
@@ -1237,7 +1307,14 @@ async def seed_users_and_books(
         if loan_rows:
             await session.execute(
                 BorrowingRecord.__table__.insert(),
-                [{k: v for k, v in row.items() if k not in ("book_title", "category")} for row in loan_rows],
+                [
+                    {
+                        k: v
+                        for k, v in row.items()
+                        if k not in ("book_title", "category")
+                    }
+                    for row in loan_rows
+                ],
             )
             total_loans += len(loan_rows)
 
@@ -1297,30 +1374,38 @@ async def seed_users_and_books(
 
 
 async def reset(session: AsyncSession, manifest: dict) -> None:
-    """只删本脚本造的数据，按标记或归属认人，绝不用宽条件。"""
+    """只删本脚本造的数据，按标记或归属认人，绝不用宽条件"""
     removed = {}
 
     async def drop(label: str, stmt):
         result = await session.execute(stmt)
         removed[label] = result.rowcount or 0
 
-    # 优先按标记删除，manifest 只作补充。
+    # 优先按标记删除，manifest 只作补充
     await drop(
         "阅读推广",
         delete(ReadingPromotion).where(ReadingPromotion.provider == DEMO_PROVIDER),
     )
 
     demo_exhibition_ids = (
-        (await session.execute(select(Exhibition.id).where(Exhibition.provider == DEMO_PROVIDER)))
+        (
+            await session.execute(
+                select(Exhibition.id).where(Exhibition.provider == DEMO_PROVIDER)
+            )
+        )
         .scalars()
         .all()
     )
     if demo_exhibition_ids:
         await drop(
             "展线停靠点",
-            delete(ExhibitionStop).where(ExhibitionStop.exhibition_id.in_(demo_exhibition_ids)),
+            delete(ExhibitionStop).where(
+                ExhibitionStop.exhibition_id.in_(demo_exhibition_ids)
+            ),
         )
-        await drop("展线", delete(Exhibition).where(Exhibition.id.in_(demo_exhibition_ids)))
+        await drop(
+            "展线", delete(Exhibition).where(Exhibition.id.in_(demo_exhibition_ids))
+        )
     if ids := manifest.get("exhibition_stop_ids"):
         await drop(
             "展线停靠点(manifest)",
@@ -1345,36 +1430,50 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
             "社群成员",
             delete(CommunityMember).where(CommunityMember.group_id.in_(demo_group_ids)),
         )
-        await drop("社群", delete(CommunityGroup).where(CommunityGroup.id.in_(demo_group_ids)))
+        await drop(
+            "社群", delete(CommunityGroup).where(CommunityGroup.id.in_(demo_group_ids))
+        )
 
-    # 特藏与活动按 `source_url` 前缀认人，因此即使 manifest 丢了也能删干净。
+    # 特藏与活动按 `source_url` 前缀认人，因此即使 manifest 丢了也能删干净
     await drop(
         "活动",
-        delete(Activity).where(Activity.source_url.like(f"{DEMO_URL_PREFIX}activity:%")),
+        delete(Activity).where(
+            Activity.source_url.like(f"{DEMO_URL_PREFIX}activity:%")
+        ),
     )
-    # 三元组按 item_id 归属删除，必须先于特藏条目删除。
+    # 三元组按 item_id 归属删除，必须先于特藏条目删除
     demo_item_ids = select(SpecialCollectionItem.id).where(
         SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}%")
     )
     vector_ids = (await session.execute(demo_item_ids)).scalars().all()
     for item_id in vector_ids:
         try:
-            await asyncio.to_thread(RAGService.delete_entry_vectors, item_id, SPECIAL_COLLECTION_CHROMA)
+            await asyncio.to_thread(
+                RAGService.delete_entry_vectors, item_id, SPECIAL_COLLECTION_CHROMA
+            )
         except Exception as exc:
             logger.warning("清理解除 demo 条目的向量失败 %s: %s", item_id, exc)
     await drop(
         "demo 三元组",
         delete(KnowledgeTriple).where(KnowledgeTriple.item_id.in_(demo_item_ids)),
     )
-    # 特藏覆盖整个 demo: 家族（wikidata 与 curated）。
+    # 特藏覆盖整个 demo: 家族（wikidata 与 curated）
     await drop(
         "特藏",
-        delete(SpecialCollectionItem).where(SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}%")),
+        delete(SpecialCollectionItem).where(
+            SpecialCollectionItem.source_url.like(f"{DEMO_URL_PREFIX}%")
+        ),
     )
 
-    # 先清依赖表再删用户，避免外键约束拒绝删除。
+    # 先清依赖表再删用户，避免外键约束拒绝删除
     user_ids = (
-        (await session.execute(select(User.id).where(User.username.like(DEMO_USERNAME_PATTERN, escape="\\"))))
+        (
+            await session.execute(
+                select(User.id).where(
+                    User.username.like(DEMO_USERNAME_PATTERN, escape="\\")
+                )
+            )
+        )
         .scalars()
         .all()
     )
@@ -1390,7 +1489,11 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
 
         # 消息 -> 会话 是外键链，消息必须先删
         session_ids = (
-            (await session.execute(select(ChatSession.id).where(ChatSession.user_id.in_(user_ids))))
+            (
+                await session.execute(
+                    select(ChatSession.id).where(ChatSession.user_id.in_(user_ids))
+                )
+            )
             .scalars()
             .all()
         )
@@ -1399,10 +1502,14 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
                 "对话消息",
                 delete(ChatMessage).where(ChatMessage.session_id.in_(session_ids)),
             )
-            await drop("对话会话", delete(ChatSession).where(ChatSession.id.in_(session_ids)))
+            await drop(
+                "对话会话", delete(ChatSession).where(ChatSession.id.in_(session_ids))
+            )
 
         # created_by 是软引用，不阻止删除，但会留下悬空 id
-        await drop("活动(按创建者)", delete(Activity).where(Activity.created_by.in_(user_ids)))
+        await drop(
+            "活动(按创建者)", delete(Activity).where(Activity.created_by.in_(user_ids))
+        )
         await drop(
             "展线(按创建者)",
             delete(Exhibition).where(Exhibition.created_by.in_(user_ids)),
@@ -1425,23 +1532,31 @@ async def reset(session: AsyncSession, manifest: dict) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """构建命令行参数解析器。"""
+    """构建命令行参数解析器"""
     parser = argparse.ArgumentParser(
-        description="把每个功能都填满演示数据（与 seed_data.py 并存）",
+        description="把每个功能都填满演示数据",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
     parser.add_argument("--reset", action="store_true", help="只删除本脚本造的演示数据")
-    parser.add_argument("--dry-run", action="store_true", help="只报告将写入多少数据，不落库")
-    parser.add_argument("--students", type=int, default=60, help="演示用户数（默认 60）")
-    parser.add_argument("--borrowings", type=int, default=40, help="每位用户的借阅数（默认 40）")
-    parser.add_argument("--skip-vectors", action="store_true", help="跳过向量索引（需要 Ollama）")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="只报告将写入多少数据，不落库"
+    )
+    parser.add_argument(
+        "--students", type=int, default=60, help="演示用户数（默认 60）"
+    )
+    parser.add_argument(
+        "--borrowings", type=int, default=40, help="每位用户的借阅数（默认 40）"
+    )
+    parser.add_argument(
+        "--skip-vectors", action="store_true", help="跳过向量索引（需要 Ollama）"
+    )
     parser.add_argument("--verbose", action="store_true")
     return parser
 
 
 async def run(args: argparse.Namespace) -> int:
-    """执行播种或重置。"""
+    """执行播种或重置"""
     # 全新克隆的库可能一张表都没有 —— 先建表，再谈填充
     await init_database()
 
@@ -1461,7 +1576,9 @@ async def run(args: argparse.Namespace) -> int:
 
         if args.dry_run:
             print(f"  [dry-run] 将写入特藏 {len(rows)} 条、活动 {len(ACTIVITIES)} 条、")
-            print(f"            社群 {len(COMMUNITY_THEMES)} 个、展线 {len(EXHIBITION_BLUEPRINTS)} 条、")
+            print(
+                f"            社群 {len(COMMUNITY_THEMES)} 个、展线 {len(EXHIBITION_BLUEPRINTS)} 条、"
+            )
             print(f"            阅读推广 {len(PROMOTION_BLUEPRINTS)} 条")
             return 0
 
@@ -1477,11 +1594,17 @@ async def run(args: argparse.Namespace) -> int:
             print(f"  人工语料：{len(curated)} 条，依据自校验通过")
             await merge_legacy_curated_duplicates(session, curated)
 
-        # 同名条目保留人工整理的那条，避免两张同名卡片。
-        curated_titles = {_normalize(entry.get("title")) for entry in curated if entry.get("title")}
+        # 同名条目保留人工整理的那条，避免两张同名卡片
+        curated_titles = {
+            _normalize(entry.get("title")) for entry in curated if entry.get("title")
+        }
         if curated_titles:
             before = len(rows)
-            rows = [row for row in rows if _normalize(row.get("title")) not in curated_titles]
+            rows = [
+                row
+                for row in rows
+                if _normalize(row.get("title")) not in curated_titles
+            ]
             if before != len(rows):
                 print(f"  跳过 {before - len(rows)} 条与人工语料同名的抓取条目")
 
@@ -1504,7 +1627,9 @@ async def run(args: argparse.Namespace) -> int:
 
         await seed_activities(session, manifest)
 
-        demo_user_ids = await seed_users_and_books(session, args.students, args.borrowings, manifest)
+        demo_user_ids = await seed_users_and_books(
+            session, args.students, args.borrowings, manifest
+        )
 
         # 必须在 seed_communities 之前：社群成员是按偏好标签匹配出来的
         await seed_theme_interests(session, demo_user_ids, manifest)
@@ -1516,15 +1641,19 @@ async def run(args: argparse.Namespace) -> int:
     save_manifest(manifest)
     print()
     print("完成。接下来：")
-    print("  1. 重建图谱统计：在特藏页点「重新抽取关系」或调用 POST /special-collections/graph/rebuild")
+    print(
+        "  1. 重建图谱统计：在特藏页点「重新抽取关系」或调用 POST /special-collections/graph/rebuild"
+    )
     if not args.skip_vectors:
-        print("  2. 建立向量索引：POST /special-collections/reindex（需要 Ollama 提供嵌入）")
+        print(
+            "  2. 建立向量索引：POST /special-collections/reindex（需要 Ollama 提供嵌入）"
+        )
     print(f"  清理演示数据： {pathlib.Path(__file__).name} --reset")
     return 0
 
 
 def main() -> int:
-    """入口：解析参数并运行播种。"""
+    """入口：解析参数并运行播种"""
     args = build_parser().parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING)
     try:

@@ -1,4 +1,4 @@
-"""活动领域实现：活动查询、增删改与统计。"""
+"""活动查询增删改与统计"""
 
 from __future__ import annotations
 
@@ -18,9 +18,11 @@ logger = logging.getLogger(__name__)
 
 
 def _apply_when(stmt, when: str, now: datetime):
-    """施加 upcoming / ongoing / past 时间筛选，缺 `end_at` 按开始当天结束兜底。"""
-    # 没有 end_at 时用 start_at 当天末尾（次日 00:00）兜底。
-    effective_end = func.coalesce(Activity.end_at, func.datetime(func.date(Activity.start_at), "+1 day"))
+    """按时间状态过滤活动"""
+    # 缺省结束时间取开始日次日零点
+    effective_end = func.coalesce(
+        Activity.end_at, func.datetime(func.date(Activity.start_at), "+1 day")
+    )
 
     if when == "upcoming":
         return stmt.where(Activity.start_at.is_not(None), Activity.start_at >= now)
@@ -31,7 +33,7 @@ def _apply_when(stmt, when: str, now: datetime):
             effective_end >= now,
         )
     if when == "past":
-        # 与 ongoing 互补：用同一个 effective_end 判断，两者不会重叠。
+        # 按同一有效结束时间判定已结束状态
         return stmt.where(
             Activity.start_at.is_not(None),
             effective_end < now,
@@ -49,17 +51,17 @@ async def list_activities(
     page: int = 1,
     size: int = 20,
 ) -> tuple[list[Activity], int]:
-    """分页查询活动，返回条目与总数。
+    """分页查询活动
 
     Args:
-        include_unpublished: 是否含草稿与已取消，供管理端使用。
-        when: 时间筛选，取 upcoming / ongoing / past。
+        include_unpublished: 是否包含未发布活动
+        when: 时间状态筛选条件
     """
-    # 活动时间是北京时间墙钟，筛选也必须用同一口径；用 UTC 会整体偏移 8 小时。
+    # 按北京时间墙钟进行时间筛选
     now = now_local_naive()
     conditions = []
     if not include_unpublished:
-        # 学生只看得到已发布。草稿与已取消都不出现。
+        # 非管理端仅返回已发布活动
         conditions.append(Activity.status == "published")
     if kind:
         conditions.append(Activity.kind == kind)
@@ -83,26 +85,38 @@ async def list_activities(
 
     total = (await session.execute(count_stmt)).scalar() or 0
 
-    # 排序：即将开始的按时间正序（最近的在最前），往期按时间倒序（最新的在最前）。
+    # 按时间状态决定排序方向
     if when == "past":
-        list_stmt = list_stmt.order_by(Activity.start_at.desc().nullslast(), Activity.id.desc())
+        list_stmt = list_stmt.order_by(
+            Activity.start_at.desc().nullslast(), Activity.id.desc()
+        )
     else:
-        list_stmt = list_stmt.order_by(Activity.start_at.asc().nullslast(), Activity.id.desc())
+        list_stmt = list_stmt.order_by(
+            Activity.start_at.asc().nullslast(), Activity.id.desc()
+        )
 
-    rows = (await session.execute(list_stmt.offset(max(page - 1, 0) * size).limit(size))).scalars().all()
+    rows = (
+        (await session.execute(list_stmt.offset(max(page - 1, 0) * size).limit(size)))
+        .scalars()
+        .all()
+    )
     return list(rows), total
 
 
 async def get_activity(session: AsyncSession, activity_id: int) -> Activity | None:
-    """按编号取单条活动。"""
-    return (await session.execute(select(Activity).where(Activity.id == activity_id))).scalar_one_or_none()
+    """按编号查询单条活动"""
+    return (
+        await session.execute(select(Activity).where(Activity.id == activity_id))
+    ).scalar_one_or_none()
 
 
-# 写
+# 写入操作
 
 
-async def create_activity(session: AsyncSession, data: dict, *, user: User | None = None) -> Activity:
-    """创建活动，手动录入默认发布。"""
+async def create_activity(
+    session: AsyncSession, data: dict, *, user: User | None = None
+) -> Activity:
+    """创建活动"""
     payload = {k: v for k, v in data.items() if hasattr(Activity, k)}
     payload.setdefault("source", SOURCE_MANUAL)
     payload.setdefault("status", "published")
@@ -115,8 +129,10 @@ async def create_activity(session: AsyncSession, data: dict, *, user: User | Non
     return activity
 
 
-async def update_activity(session: AsyncSession, activity: Activity, data: dict) -> Activity:
-    """按 `data` 更新活动，并校验开始/结束时间顺序。"""
+async def update_activity(
+    session: AsyncSession, activity: Activity, data: dict
+) -> Activity:
+    """按给定数据更新活动"""
     for key, value in data.items():
         if hasattr(Activity, key):
             setattr(activity, key, value)
@@ -128,17 +144,19 @@ async def update_activity(session: AsyncSession, activity: Activity, data: dict)
 
 
 async def delete_activity(session: AsyncSession, activity: Activity) -> None:
-    """删除活动。"""
+    """删除活动"""
     await session.delete(activity)
     await session.commit()
 
 
 async def activity_stats(session: AsyncSession) -> dict:
-    """页头统计。学生视角与管理员视角用同一个端点，未发布的由路由决定是否计入。"""
+    """统计活动页头计数"""
     now = now_local_naive()
     total = (await session.execute(select(func.count(Activity.id)))).scalar() or 0
     published = (
-        await session.execute(select(func.count(Activity.id)).where(Activity.status == "published"))
+        await session.execute(
+            select(func.count(Activity.id)).where(Activity.status == "published")
+        )
     ).scalar() or 0
     upcoming = (
         await session.execute(
@@ -150,10 +168,14 @@ async def activity_stats(session: AsyncSession) -> dict:
         )
     ).scalar() or 0
     drafts = (
-        await session.execute(select(func.count(Activity.id)).where(Activity.status == "draft"))
+        await session.execute(
+            select(func.count(Activity.id)).where(Activity.status == "draft")
+        )
     ).scalar() or 0
     by_source = (
-        await session.execute(select(Activity.source, func.count(Activity.id)).group_by(Activity.source))
+        await session.execute(
+            select(Activity.source, func.count(Activity.id)).group_by(Activity.source)
+        )
     ).all()
     return {
         "total": total,

@@ -1,4 +1,4 @@
-"""在中国大陆可访问的百度千帆搜索 API 中检索并展示网页图片。"""
+"""基于百度千帆的网页图片检索与展示"""
 
 from __future__ import annotations
 
@@ -15,7 +15,11 @@ from app.services.llm_factory import vision_available
 from app.services.search.base import SearchProviderError, request_json
 from app.services.web_image_service import cache_image, image_file
 from app.tools.arguments import clean_text
-from app.utils.context import get_cards_collector, get_sources_collector, web_search_blocked
+from app.utils.context import (
+    get_cards_collector,
+    get_sources_collector,
+    web_search_blocked,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -23,23 +27,30 @@ MAX_IMAGE_RESULTS = 4
 
 
 def _public_http_url(value: object) -> str:
-    """只接受普通公开网页 URL，DNS 级校验由 `cache_image` 完成。"""
+    """校验图片来源地址"""
     if not isinstance(value, str):
         return ""
     value = value.strip()
     parsed = urlsplit(value)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
         return ""
     return value
 
 
 def _image_fields(reference: dict) -> tuple[str, str, str]:
-    """从引用条目提取图片地址、来源页与标题。"""
+    """提取图片地址来源页与标题"""
     image = reference.get("image")
     image = image if isinstance(image, dict) else {}
     image_url = _public_http_url(image.get("url") or reference.get("image_url"))
     source_url = _public_http_url(reference.get("url") or reference.get("source_url"))
-    title = str(reference.get("title") or reference.get("web_anchor") or "网页图片").strip()[:160]
+    title = str(
+        reference.get("title") or reference.get("web_anchor") or "网页图片"
+    ).strip()[:160]
     return image_url, source_url, title
 
 
@@ -78,8 +89,8 @@ async def search_web_images(query: str) -> str | list[dict]:
             },
         )
     except SearchProviderError as exc:
-        # 上游错误文本可能带 Provider 的原始 message，不进模型上下文；详情只留日志。
-        logger.warning("Image search failed: %s", exc)
+        # 上游错误文本只写入日志
+        logger.warning("图片检索失败：%s", exc)
         return "图片搜索服务暂时不可用，请稍后重试。"
     except Exception:
         logger.exception("Image search failed unexpectedly")
@@ -113,15 +124,25 @@ async def search_web_images(query: str) -> str | list[dict]:
             if source
         ]
         assigned = sources.add(source_items)
-        source_refs = {item["source_url"]: index for item, index in zip(source_items, assigned, strict=False)}
+        source_refs = {
+            item["source_url"]: index
+            for item, index in zip(source_items, assigned, strict=False)
+        }
 
     downloads = await asyncio.gather(
-        *(cache_image(url, alt=title, source_url=source) for url, source, title in candidates),
+        *(
+            cache_image(url, alt=title, source_url=source)
+            for url, source, title in candidates
+        ),
         return_exceptions=True,
     )
     cached = [item for item in downloads if not isinstance(item, Exception)]
     if not cached:
-        refs = "、".join(f"[参考 {source_refs[url]}]" for _, url, _ in candidates if url in source_refs)
+        refs = "、".join(
+            f"[参考 {source_refs[url]}]"
+            for _, url, _ in candidates
+            if url in source_refs
+        )
         return f"找到了图片结果，但图片站点拒绝了安全缓存请求。可打开搜索来源 {refs or '查看来源面板'}。"
 
     card_items = [
@@ -139,7 +160,7 @@ async def search_web_images(query: str) -> str | list[dict]:
     if cards is not None:
         cards.append("web_images", "search", card_items, identity="id")
 
-    # 视觉可用时附少量图片内容块；UI 图库不依赖视觉能力，纯文本模型同样可用。
+    # 视觉可用时附少量图片内容块
     lines = [
         f"已为「{query}」找到 {len(cached)} 张图片。图片是网络素材，不代表本馆实景。",
         "需要在回答中展示时，可使用下面已缓存的 Markdown 图片地址；请保留来源引用：",
@@ -154,7 +175,11 @@ async def search_web_images(query: str) -> str | list[dict]:
     total = 0
     for item in cached[:3]:
         found = image_file(item.id)
-        if found is None or item.size > 1024 * 1024 or total + item.size > 2.5 * 1024 * 1024:
+        if (
+            found is None
+            or item.size > 1024 * 1024
+            or total + item.size > 2.5 * 1024 * 1024
+        ):
             continue
         try:
             data = await asyncio.to_thread(Path(found[0]).read_bytes)
@@ -162,5 +187,10 @@ async def search_web_images(query: str) -> str | list[dict]:
             continue
         total += len(data)
         encoded = base64.b64encode(data).decode("ascii")
-        blocks.append({"type": "image_url", "image_url": {"url": f"data:{item.mime};base64,{encoded}"}})
+        blocks.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{item.mime};base64,{encoded}"},
+            }
+        )
     return blocks if len(blocks) > 1 else text

@@ -1,4 +1,4 @@
-"""馆藏分析端点：采购缺口、闲置复本与编目重复。"""
+"""馆藏分析端点，覆盖采购缺口、闲置复本与编目重复"""
 
 import logging
 
@@ -22,8 +22,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/insights", tags=["insights"])
 
 
-def _report(insights: list[cis.Insight], generated_at: str | None = None) -> InsightReportOut:
-    """把分析结果组装成报告响应。"""
+def _report(
+    insights: list[cis.Insight], generated_at: str | None = None
+) -> InsightReportOut:
+    """将分析结果组装为报告响应"""
     counts: dict[str, int] = {}
     for insight in insights:
         counts[insight.kind] = counts.get(insight.kind, 0) + 1
@@ -45,10 +47,10 @@ async def collection_report(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """馆藏分析报告，默认只读上次快照。
+    """查询馆藏分析报告，默认只读上次快照
 
     Args:
-        kind: 类别过滤；refresh 时仅限本服务自有类别，否则返回 422。
+        kind: 类别过滤，refresh 时仅限本服务自有类别，否则 422
     """
     if refresh and kind and kind not in cis.OWNED_KINDS:
         raise HTTPException(
@@ -62,7 +64,9 @@ async def collection_report(
     generated_at = None
     try:
         if refresh:
-            insights = await cis.run_analysis(session, persist=False, kinds=(kind,) if kind else None)
+            insights = await cis.run_analysis(
+                session, persist=False, kinds=(kind,) if kind else None
+            )
         else:
             rows = await cis.load_persisted(session)
             newest = max((row.created_at for row in rows), default=None)
@@ -79,7 +83,9 @@ async def collection_report(
             ]
     except Exception as exc:
         logger.exception("collection analysis failed")
-        raise HTTPException(status_code=503, detail="馆藏分析暂时不可用，请稍后重试。") from exc
+        raise HTTPException(
+            status_code=503, detail="馆藏分析暂时不可用，请稍后重试。"
+        ) from exc
 
     if kind:
         insights = [i for i in insights if i.kind == kind]
@@ -91,7 +97,7 @@ async def collection_overview(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """馆藏与流通总量（只读标量聚合，不触发分析、不写库）。"""
+    """查询馆藏与流通总量，仅做只读标量聚合"""
     try:
         metrics = await cis.overview_metrics(session)
     except Exception as exc:
@@ -105,7 +111,7 @@ async def collection_summary(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """上一份快照的分类计数（不重新分析，用于仪表盘）。"""
+    """查询上一份快照的分类计数供仪表盘使用"""
     return {"counts": await cis.summary_counts(session)}
 
 
@@ -115,10 +121,10 @@ async def refresh_collection(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """显式触发一次馆藏分析并落库。
+    """显式触发一次馆藏分析并落库
 
     Args:
-        kind: 限定重算与替换的类别；非本服务自有类别返回 422。
+        kind: 限定重算与替换的类别，非自有类别返回 422
     """
     if kind and kind not in cis.OWNED_KINDS:
         raise HTTPException(
@@ -130,10 +136,14 @@ async def refresh_collection(
             ),
         )
     try:
-        insights = await cis.run_analysis(session, persist=True, kinds=(kind,) if kind else None)
+        insights = await cis.run_analysis(
+            session, persist=True, kinds=(kind,) if kind else None
+        )
     except Exception as exc:
         logger.exception("collection analysis refresh failed")
-        raise HTTPException(status_code=503, detail="馆藏分析暂时不可用，请稍后重试。") from exc
+        raise HTTPException(
+            status_code=503, detail="馆藏分析暂时不可用，请稍后重试。"
+        ) from exc
     return _report(insights)
 
 
@@ -141,21 +151,33 @@ async def refresh_collection(
 async def thresholds(
     _admin=Depends(require_admin),
 ):
-    """当前使用的判定阈值，供复核结论。"""
+    """返回当前判定阈值供复核分析结论"""
     return {
         "idle_days": cis.IDLE_DAYS,
         "active_days": cis.ACTIVE_DAYS,
         "high_demand_borrows": cis.HIGH_DEMAND_BORROWS,
         "low_copies": cis.LOW_COPIES,
         "fields": [
-            {"key": "active_days", "label": "统计窗口", "value": f"近 {cis.ACTIVE_DAYS} 天"},
+            {
+                "key": "active_days",
+                "label": "统计窗口",
+                "value": f"近 {cis.ACTIVE_DAYS} 天",
+            },
             {
                 "key": "high_demand_borrows",
                 "label": "高需求",
                 "value": f"借阅 ≥ {cis.HIGH_DEMAND_BORROWS} 次",
             },
-            {"key": "low_copies", "label": "供给不足", "value": f"复本 ≤ {cis.LOW_COPIES} 册"},
-            {"key": "idle_days", "label": "闲置", "value": f"≥ {cis.IDLE_DAYS} 天未借阅"},
+            {
+                "key": "low_copies",
+                "label": "供给不足",
+                "value": f"复本 ≤ {cis.LOW_COPIES} 册",
+            },
+            {
+                "key": "idle_days",
+                "label": "闲置",
+                "value": f"≥ {cis.IDLE_DAYS} 天未借阅",
+            },
         ],
         "note": (
             "指标仅基于借阅记录，不含馆内阅览、破损与丢失情况；"

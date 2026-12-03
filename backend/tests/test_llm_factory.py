@@ -1,4 +1,4 @@
-"""对话模型工厂的 Provider 选择与配置错误，缺密钥时必须大声失败。"""
+"""对话模型工厂的 Provider 选择与配置错误，缺密钥时必须大声失败"""
 
 import pytest
 from langchain_openai import ChatOpenAI
@@ -8,9 +8,7 @@ import app.services.llm_factory as factory
 
 @pytest.fixture(autouse=True)
 def _reset_singleton(monkeypatch):
-    """
-    把模块级的 `LLMService` 单例复位，避免状态串到下一个用例
-    """
+    """把模块级的 `LLMService` 单例复位，避免状态串到下一个用例"""
     monkeypatch.setattr(factory.LLMService, "_instance", None)
 
 

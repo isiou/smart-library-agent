@@ -1,4 +1,4 @@
-"""馆藏检索工具：本地 SQLite 与在线 OPAC 共用同一个工具入口。"""
+"""馆藏检索工具"""
 
 import asyncio
 import logging
@@ -28,9 +28,11 @@ _ONLINE_RETRY_DELAY_SECONDS = 0.2
 
 logger = logging.getLogger(__name__)
 
-_SEARCH_CARD_NOTE = "\n\n（以上检索结果已由界面以卡片呈现，回答中概括结论即可，不要逐条复述书目字段。）"
+_SEARCH_CARD_NOTE = (
+    "\n\n（以上检索结果已由界面以卡片呈现，回答中概括结论即可，不要逐条复述书目字段。）"
+)
 
-# 本地库支持的字段；OPAC 独有字段不暴露在工具参数里，避免模型当成通用能力。
+# 工具参数仅暴露本地库支持的检索字段
 _LOCAL_FIELD_COLUMNS = {
     "any": (Book.title, Book.author, Book.isbn, Book.call_no, Book.marc_no),
     "title": (Book.title,),
@@ -41,7 +43,7 @@ _LOCAL_FIELD_COLUMNS = {
 
 
 def _format_local_books(books: list[Book]) -> str:
-    """把本地书目检索结果格式化为行列表。"""
+    """将本地检索结果格式化为行列表"""
     return "\n".join(
         f"- 《{b.title}》 作者: {b.author or '未知'} "
         f"| ISBN: {b.isbn or 'N/A'} "
@@ -53,7 +55,7 @@ def _format_local_books(books: list[Book]) -> str:
 
 
 def _format_online_books_for_search(result) -> str:
-    """把在线目录检索结果格式化为行列表。"""
+    """将在线检索结果格式化为行列表"""
     if not result.items:
         return "未在在线目录中找到相关图书"
     lines = [f"在线目录命中 {result.total} 条，显示前 {len(result.items)} 条："]
@@ -67,7 +69,9 @@ def _format_online_books_for_search(result) -> str:
             f"| marc_no: {item.marc_no}"
         )
     if result.total > len(result.items):
-        lines.append("当前只展示候选页，不代表全部馆藏；如需更多结果，请缩小关键词或改用其它书目工具。")
+        lines.append(
+            "当前只展示候选页，不代表全部馆藏；如需更多结果，请缩小关键词或改用其它书目工具。"
+        )
     return "\n".join(lines)
 
 
@@ -92,7 +96,11 @@ async def search_books(query: str, field: str = "any", limit: int = 10) -> str:
     normalized_field = normalize_search_field(field)
 
     if is_online_mode():
-        from app.services.catalog_service import CatalogError, CatalogInputError, CatalogService
+        from app.services.catalog_service import (
+            CatalogError,
+            CatalogInputError,
+            CatalogService,
+        )
 
         async def online_search():
             try:
@@ -104,9 +112,9 @@ async def search_books(query: str, field: str = "any", limit: int = 10) -> str:
             except CatalogInputError:
                 raise
             except CatalogError as exc:
-                # OPAC 瞬时错误短延迟后重试一次；参数错误不重试。
+                # 瞬时错误短延迟重试一次
                 logger.warning(
-                    "search_books retrying after catalog error: query_len=%d field=%s error=%s",
+                    "目录错误后重试图书检索，查询长度 %d，字段 %s，错误 %s",
                     len(query or ""),
                     normalized_field,
                     exc,
@@ -122,31 +130,42 @@ async def search_books(query: str, field: str = "any", limit: int = 10) -> str:
             result = await online_search()
         except CatalogError as exc:
             logger.warning(
-                "search_books failed: query_len=%d field=%s error=%s",
+                "图书检索失败，查询长度 %d，字段 %s，错误 %s",
                 len(query or ""),
                 normalized_field,
                 exc,
             )
             return str(exc)
         text = _format_online_books_for_search(result)
-        if result.items and publish_books_card("search", online_card_items(result.items)):
+        if result.items and publish_books_card(
+            "search", online_card_items(result.items)
+        ):
             text += _SEARCH_CARD_NOTE
         return text
 
     if normalized_field == "marc_no":
         conditions = identifier_conditions(marc_no=query)
     else:
-        columns = _LOCAL_FIELD_COLUMNS.get(normalized_field, _LOCAL_FIELD_COLUMNS["any"])
+        columns = _LOCAL_FIELD_COLUMNS.get(
+            normalized_field, _LOCAL_FIELD_COLUMNS["any"]
+        )
         conditions = keyword_conditions(columns, query)
     if not conditions:
         return "参数错误：请提供检索词。"
 
     try:
         async with async_session() as session:
-            stmt = select(Book).options(joinedload(Book.location)).where(*conditions).limit(limit)
+            stmt = (
+                select(Book)
+                .options(joinedload(Book.location))
+                .where(*conditions)
+                .limit(limit)
+            )
             books = list((await session.execute(stmt)).unique().scalars().all())
     except Exception:
-        logger.exception("search_books local lookup failed: query_len=%d", len(query or ""))
+        logger.exception(
+            "search_books local lookup failed: query_len=%d", len(query or "")
+        )
         return "馆藏检索暂时不可用，请稍后重试。"
 
     if not books:

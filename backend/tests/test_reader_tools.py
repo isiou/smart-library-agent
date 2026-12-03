@@ -1,4 +1,4 @@
-"""读者账户、阅读画像与学习社群工具的权限和隐私边界。"""
+"""读者账户、阅读画像与学习社群工具的权限和隐私边界"""
 
 from __future__ import annotations
 
@@ -30,7 +30,9 @@ def _as_user(user_id: int | None, role: str | None = None):
 async def _pick_books(count: int = 2):
     async with async_session() as session:
         rows = (
-            await session.execute(select(Book.id, Book.title, Book.category).order_by(Book.id).limit(50))
+            await session.execute(
+                select(Book.id, Book.title, Book.category).order_by(Book.id).limit(50)
+            )
         ).all()
     if not rows:
         pytest.skip("测试库没有书目，无法验证借阅工具")
@@ -57,8 +59,12 @@ async def _make_probe_user(username: str) -> int:
 
 async def _cleanup_user(user_id: int, username: str):
     async with async_session() as session:
-        await session.execute(delete(BorrowingRecord).where(BorrowingRecord.user_id == user_id))
-        await session.execute(delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id))
+        await session.execute(
+            delete(BorrowingRecord).where(BorrowingRecord.user_id == user_id)
+        )
+        await session.execute(
+            delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id)
+        )
         await session.execute(delete(User).where(User.username == username))
         await session.commit()
 
@@ -98,7 +104,11 @@ async def _seed_reading_profile(user_id: int, books):
                     status="returned",
                 )
             )
-        session.add(UserPreferenceTag(user_id=user_id, tag="探针偏好", weight=3.0, source="chat"))
+        session.add(
+            UserPreferenceTag(
+                user_id=user_id, tag="探针偏好", weight=3.0, source="chat"
+            )
+        )
         await session.commit()
 
 

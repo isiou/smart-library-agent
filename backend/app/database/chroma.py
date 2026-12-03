@@ -1,4 +1,4 @@
-"""ChromaDB 客户端与集合清单：客户端是同步 API，调用方必须经 `run_rag` 专用线程池，进程内只保留一个实例。"""
+"""ChromaDB 客户端单例与集合管理"""
 
 from __future__ import annotations
 
@@ -20,10 +20,10 @@ _client_lock = threading.Lock()
 
 
 def get_chroma_client() -> chromadb.PersistentClient:
-    """返回进程内唯一的 ChromaDB 客户端；模块导入时不加载 chromadb。"""
+    """获取进程内 ChromaDB 持久化客户端单例"""
     global _client
     if _client is None:
-        # 双重检查加锁：并发首次调用只建一个客户端。
+        # 双重检查锁保证并发初始化仅创建单一实例
         with _client_lock:
             if _client is None:
                 import chromadb
@@ -37,33 +37,33 @@ def get_chroma_client() -> chromadb.PersistentClient:
 
 
 def get_or_create_collection(name: str):
-    """按名字取集合，不存在时创建。
+    """获取或创建指定名称的向量集合
 
     Args:
-        name: 集合名，取自 `COLLECTIONS`。
+        name: 集合名称，取值来自 `COLLECTIONS`
     """
     client = get_chroma_client()
     return client.get_or_create_collection(name=name)
 
 
-# 会被 `init_chromadb` 预创建的集合，清单必须与真实读写方一致，目前只有这三个。
+# 预初始化向量集合清单
 COLLECTIONS = {
     "knowledge_entries": "通用知识库",
     "regulations": "规章制度",
-    # 特藏独立于 knowledge_entries：检索按集合限定，避免与通用条目互相稀释。
+    # 独立特藏集合避免与通用知识库条目混排稀释
     "special_collections": "特藏数字人文资源",
 }
 
 
 def init_chromadb():
-    """启动时预创建 `COLLECTIONS` 里的集合。"""
+    """预创建全部预定义向量集合"""
     client = get_chroma_client()
     for name in COLLECTIONS:
         client.get_or_create_collection(name=name)
 
 
 def close_chromadb():
-    """关闭并释放进程内客户端。"""
+    """关闭并释放进程内 ChromaDB 客户端"""
     global _client
     with _client_lock:
         if _client is not None:

@@ -1,4 +1,4 @@
-"""虚拟馆员人格层：解析 `personas/` 的 .md 人格文案并渲染人格块，块前置在 `CHAT_SYSTEM_PROMPT` 之前。"""
+"""虚拟馆员人格解析与提示词块渲染"""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ _TEXT_FIELDS = ("name", "tagline", "identity", "tone", "avatar", "greeting")
 
 @dataclass(frozen=True)
 class Persona:
-    """从 .md 文件解析出的人格定义。"""
+    """从 .md 文件解析出的人格定义"""
 
     key: str
     name: str
@@ -31,13 +31,13 @@ class Persona:
     avatar: str
     # 开场白
     greeting: str
-    # 语气示例：只校准表达方式，不进入 to_dict（前端不需要）
+    # 语气示例只校准表达方式，不进入 to_dict
     voice_examples: tuple[str, ...] = ()
-    # 多模态能力声明（前端据此显示按钮）
+    # 多模态能力声明，前端据此显示按钮
     modalities: tuple[str, ...] = ("text",)
 
     def to_dict(self) -> dict:
-        """转成前端展示用的字典，不含语气示例。"""
+        """生成前端展示用字典，不含语气示例"""
         return {
             "key": self.key,
             "name": self.name,
@@ -53,7 +53,7 @@ class Persona:
 
 
 def _parse_sections(text: str) -> dict[str, str]:
-    """按 `## 小节` 切分人格 .md；返回小节名 → 正文（已 strip）。"""
+    """按 Markdown 二级标题切分人格 .md 并返回小节正文"""
     sections: dict[str, str] = {}
     current: str | None = None
     buffer: list[str] = []
@@ -71,19 +71,23 @@ def _parse_sections(text: str) -> dict[str, str]:
 
 
 def _bullets(content: str) -> tuple[str, ...]:
-    """提取 `- ` 开头的列表项。"""
-    return tuple(line[2:].strip() for line in content.splitlines() if line.startswith("- "))
+    """提取 Markdown 无序列表项"""
+    return tuple(
+        line[2:].strip() for line in content.splitlines() if line.startswith("- ")
+    )
 
 
 def _paragraphs(content: str) -> tuple[str, ...]:
-    """按空行切分出段落列表。"""
+    """按空行切分出段落列表"""
     return tuple(part.strip() for part in content.split("\n\n") if part.strip())
 
 
 def _load_persona(path: Path) -> Persona:
-    """解析单个人格 .md 文件，缺少必需小节时报错。"""
+    """解析单个人格 .md 文件，缺少必需小节时抛错"""
     sections = _parse_sections(path.read_text(encoding="utf-8"))
-    missing = [name for name in (*_TEXT_FIELDS, *_LIST_FIELDS) if not sections.get(name)]
+    missing = [
+        name for name in (*_TEXT_FIELDS, *_LIST_FIELDS) if not sections.get(name)
+    ]
     if missing:
         raise ValueError(f"人格文件 {path.name} 缺少小节：{missing}")
     return Persona(
@@ -102,7 +106,7 @@ def _load_persona(path: Path) -> Persona:
 
 
 def _load_personas() -> dict[str, Persona]:
-    """按 `personas/*.md` 构建人格表；默认人格排在最前，其余按 key 排序。"""
+    """加载全部人格并按默认人格优先排序"""
     paths = sorted(
         (p for p in PERSONAS_DIR.glob("*.md") if not p.name.startswith("_")),
         key=lambda p: (p.stem != DEFAULT_PERSONA, p.stem),
@@ -116,10 +120,10 @@ PERSONAS: dict[str, Persona] = _load_personas()
 
 
 def get_persona(key: str | None) -> Persona:
-    """查找人格，key 未知或为空时回退到默认人格。
+    """按 key 查找人格，未知或为空时回退默认人格
 
     Args:
-        key: 人格 key，大小写不敏感。
+        key: 人格标识（大小写不敏感）
     """
     if not key:
         return PERSONAS[DEFAULT_PERSONA]
@@ -127,19 +131,19 @@ def get_persona(key: str | None) -> Persona:
 
 
 def list_personas() -> list[dict]:
-    """返回全部人格的展示字典，默认人格排在最前。"""
+    """返回全部人格的展示字典，默认人格在最前"""
     return [p.to_dict() for p in PERSONAS.values()]
 
 
 def build_persona_block(persona: Persona) -> str:
-    """把人格渲染成提示词块，注入在 `CHAT_SYSTEM_PROMPT` 之前。
+    """将人格渲染为提示词块
 
     Args:
-        persona: 要渲染的人格。
+        persona: 待渲染人格
     """
     examples = ""
     if persona.voice_examples:
-        # 首尾换行是块内的拼装结构（语气示例段独立成段），文案本身在 .md 里。
+        # 首尾换行属于块内拼装结构，文案正文在 .md 中
         examples = (
             "\n"
             + render(

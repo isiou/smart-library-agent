@@ -1,4 +1,4 @@
-"""核对文档里的计数声明是否与代码实测一致，支持 --fix 改写与 --selftest 自检。"""
+"""核对文档里的计数声明是否与代码实测一致，支持 --fix 改写与 --selftest 自检"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import sys
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 ROOT = BACKEND.parent
-#: 参与计数核对的文档，缺失即失败，不允许静默缩小检查面。
+# 参与计数核对的文档，缺失即失败，不允许静默缩小检查面
 DOCS = [
     "README.md",
     "AGENTS.md",
@@ -24,7 +24,7 @@ DOCS = [
 
 
 def measure() -> dict[str, int]:
-    """从代码里数出全部计数，文档中的这些数字以此为准。"""
+    """从代码里数出全部计数"""
     sys.path.insert(0, str(BACKEND))
 
     from app.cli.support import child_env
@@ -34,7 +34,7 @@ def measure() -> dict[str, int]:
 
     ToolRegistry.initialize_defaults()
 
-    # pytest 收集输出必须显式按 UTF-8 解码，默认代码页会出错。
+    # pytest 收集输出必须显式按 UTF-8 解码，默认代码页会出错
     collected = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "--collect-only"],
         cwd=BACKEND,
@@ -46,13 +46,13 @@ def measure() -> dict[str, int]:
     ).stdout
     match = re.search(r"(\d+)\s+tests?\s+collected", collected)
     if not match:
-        # 收集失败必须报错，不能退回 0，否则 --fix 会把文档里的测试数全改成 0。
+        # 收集失败必须报错，不能退回 0，否则 --fix 会把文档里的测试数全改成 0
         raise SystemExit(
             "pytest --collect-only produced no test count; fix collection before checking docs.\n"
             + collected[-2000:]
         )
 
-    # 端点数从 OpenAPI 展开后的路径清单统计，它是对外契约的事实源。
+    # 端点数从 OpenAPI 展开后的路径清单统计，它是对外契约的事实源
     openapi_paths = app.openapi()["paths"]
     http_methods = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 
@@ -66,9 +66,27 @@ def measure() -> dict[str, int]:
             if method in http_methods
         ),
         "tables": len(Base.metadata.tables),
-        "routers": len([p for p in (BACKEND / "app/routers").glob("*.py") if p.name != "__init__.py"]),
-        "services": len([p for p in (BACKEND / "app/services").glob("*.py") if p.name != "__init__.py"]),
-        "schemas": len([p for p in (BACKEND / "app/schemas").glob("*.py") if p.name != "__init__.py"]),
+        "routers": len(
+            [
+                p
+                for p in (BACKEND / "app/routers").glob("*.py")
+                if p.name != "__init__.py"
+            ]
+        ),
+        "services": len(
+            [
+                p
+                for p in (BACKEND / "app/services").glob("*.py")
+                if p.name != "__init__.py"
+            ]
+        ),
+        "schemas": len(
+            [
+                p
+                for p in (BACKEND / "app/schemas").glob("*.py")
+                if p.name != "__init__.py"
+            ]
+        ),
         "views": len(list((ROOT / "frontend/src/views").glob("*.vue"))),
         "api_modules": len(list((ROOT / "frontend/src/api").glob("*.js"))),
         "test_files": len(list((BACKEND / "tests").glob("test_*.py"))),
@@ -84,7 +102,7 @@ PATTERNS: dict[str, list[str]] = {
         r"(\d+)\s*个 API\]",
     ],
     "tables": [r"(\d+)\s*张\*{0,2}\s*表", r"表（\s*(\d+)\s*张\s*）"],
-    # routers 目录的树注释写成「N 个模块，M 个端点」，只在后接端点计数时才算路由模块数。
+    # routers 目录的树注释写成「N 个模块，M 个端点」，只在后接端点计数时才算路由模块数
     "routers": [
         r"(\d+)\s*个\*{0,2}\s*路由模块",
         r"(\d+)\s*个\*{0,2}\s*模块(?=\s*[，,、]\s*\d+\s*个端点)",
@@ -104,14 +122,14 @@ PATTERNS: dict[str, list[str]] = {
 
 
 def _in_inline_code(text: str, start: int) -> bool:
-    """`start` 是否落在同一行的行内代码里（单反引号包裹）。"""
+    """`start` 是否落在同一行的行内代码里（单反引号包裹）"""
     line_start = text.rfind("\n", 0, start) + 1
-    # 行内代码不跨行，所以只数本行匹配位置之前的反引号；奇数个说明在代码里。
+    # 行内代码不跨行，所以只数本行匹配位置之前的反引号；奇数个说明在代码里
     return text.count("`", line_start, start) % 2 == 1
 
 
 def _matches(metric: str, text: str) -> list[re.Match]:
-    """返回指标在文本里的全部命中，按捕获数字位置去重并跳过行内代码。"""
+    """返回指标在文本里的全部命中，按捕获数字位置去重并跳过行内代码"""
     out: list[re.Match] = []
     for pattern in PATTERNS[metric]:
         out.extend(re.finditer(pattern, text))
@@ -129,14 +147,13 @@ def _matches(metric: str, text: str) -> list[re.Match]:
 
 
 def check(fix: bool) -> tuple[list[str], int]:
-    """逐文档核对每个指标的计数声明。
+    """逐文档核对每个指标的计数声明
 
     Args:
-        fix: 为真时把不一致的数字改写成实测值。
+        fix: 为真时把不一致的数字改写成实测值
 
     Returns:
-        失败信息列表与实际修改处数。
-    """
+        失败信息列表与实际修改处数"""
     m = measure()
     print("measured:")
     for key, value in m.items():
@@ -145,9 +162,11 @@ def check(fix: bool) -> tuple[list[str], int]:
     failures: list[str] = []
     replaced = 0
 
-    # 文档存在性先整体校验，避免静默缩小检查面或同一缺失被重复报告。
+    # 文档存在性先整体校验，避免静默缩小检查面或同一缺失被重复报告
     missing_docs = [rel for rel in DOCS if not (ROOT / rel).exists()]
-    failures.extend(f"{rel}: listed in DOCS but the file does not exist" for rel in missing_docs)
+    failures.extend(
+        f"{rel}: listed in DOCS but the file does not exist" for rel in missing_docs
+    )
 
     for metric in PATTERNS:
         expected = str(m[metric])
@@ -170,14 +189,16 @@ def check(fix: bool) -> tuple[list[str], int]:
 
             if not fix:
                 for mm in wrong:
-                    failures.append(f"{rel}: {metric} documented {mm.group(1)}, actual {expected}")
+                    failures.append(
+                        f"{rel}: {metric} documented {mm.group(1)}, actual {expected}"
+                    )
                 continue
 
-            # 从后往前替换，避免改写打乱前面匹配的偏移量。
+            # 从后往前替换，避免改写打乱前面匹配的偏移量
             for mm in reversed(wrong):
                 text = text[: mm.start(1)] + expected + text[mm.end(1) :]
                 replaced += 1
-            # newline="" 保留原有行尾，避免 Windows 下把 LF 转成 CRLF。
+            # newline="" 保留原有行尾，避免 Windows 下把 LF 转成 CRLF
             with open(path, "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
             print(f"  FIXED {rel}: {metric} -> {expected} ({len(wrong)} 处)")
@@ -192,7 +213,7 @@ def check(fix: bool) -> tuple[list[str], int]:
 
 
 def selftest() -> int:
-    """自检每个指标在文档里都有正则命中。"""
+    """自检每个指标在文档里都有正则命中"""
     m = measure()
     problems = 0
     for metric in PATTERNS:
@@ -214,10 +235,16 @@ def selftest() -> int:
 
 
 def main() -> int:
-    """解析参数并执行核对、修复或自检。"""
-    parser = argparse.ArgumentParser(description="Check documented counts against the code.")
-    parser.add_argument("--fix", action="store_true", help="rewrite the numbers in the docs")
-    parser.add_argument("--selftest", action="store_true", help="show which patterns match what")
+    """解析参数并执行核对、修复或自检"""
+    parser = argparse.ArgumentParser(
+        description="Check documented counts against the code."
+    )
+    parser.add_argument(
+        "--fix", action="store_true", help="rewrite the numbers in the docs"
+    )
+    parser.add_argument(
+        "--selftest", action="store_true", help="show which patterns match what"
+    )
     args = parser.parse_args()
 
     if args.selftest:

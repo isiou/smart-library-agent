@@ -1,4 +1,4 @@
-"""公开在线目录端点：供图书检索页在 BOOK_DATA_SOURCE=online 时使用。"""
+"""公开在线馆藏目录端点，BOOK_DATA_SOURCE=online 时供图书检索页使用"""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ _holdings_cache: dict[str, tuple[float, list]] = {}
 
 
 def _holdings_cache_get(key: str) -> list | None:
-    """读取未过期的复本缓存。"""
+    """读取未过期的复本缓存"""
     entry = _holdings_cache.get(key)
     if entry is None:
         return None
@@ -54,7 +54,7 @@ def _holdings_cache_get(key: str) -> list | None:
 
 
 def _holdings_cache_put(key: str, holdings: list) -> None:
-    """写入复本缓存并淘汰最旧条目。"""
+    """写入复本缓存并淘汰最旧条目"""
     _holdings_cache[key] = (time.monotonic() + _HOLDINGS_TTL_SECONDS, holdings)
     if len(_holdings_cache) > _HOLDINGS_CACHE_MAX:
         oldest = min(_holdings_cache, key=lambda k: _holdings_cache[k][0])
@@ -62,25 +62,25 @@ def _holdings_cache_put(key: str, holdings: list) -> None:
 
 
 def _ensure_online() -> None:
-    """非在线 OPAC 模式时拒绝请求。"""
+    """非在线 OPAC 模式时拒绝请求"""
     if not is_online_mode():
         raise HTTPException(status_code=409, detail="当前图书数据源不是在线 OPAC")
 
 
 def _catalog_http_error(exc: CatalogError) -> HTTPException:
-    """把服务层错误收敛为稳定的 HTTP 语义。"""
+    """将服务层错误收敛为稳定的 HTTP 语义"""
     if isinstance(exc, CatalogInputError):
         return HTTPException(status_code=400, detail=str(exc))
     if isinstance(exc, CatalogUnavailableError):
-        logger.warning("Catalog unavailable: %s", exc)
+        logger.warning("在线目录不可用 %s", exc)
         return HTTPException(status_code=503, detail=str(exc))
-    logger.warning("Catalog request failed: %s", exc)
+    logger.warning("在线目录请求失败 %s", exc)
     return HTTPException(status_code=502, detail=str(exc))
 
 
 @router.get("/config", response_model=CatalogConfig)
 async def get_catalog_config():
-    """返回当前数据源与前端可用的检索选项；db 模式也会返回，便于统一初始化。"""
+    """返回当前数据源与前端可用的检索选项"""
     online = is_online_mode()
     return CatalogConfig(
         source="online" if online else "db",
@@ -102,7 +102,7 @@ async def get_catalog_highlights(
     source: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
 ):
-    """热门榜与馆员推荐快照；两种图书数据源下都可用。
+    """查询热门榜与馆员推荐快照
 
     Args:
         limit: 返回条数上限
@@ -124,10 +124,12 @@ async def _search_catalog_response(
     category: str,
     current_user,
 ):
-    """在线检索的共用实现。"""
+    """执行在线馆藏检索的共用实现"""
     _ensure_online()
-    # 登录用户按账号限流；游客仍按 IP，避免校园 NAT 下所有读者共享一个桶。
-    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read")
+    # 登录用户按账号限流以避免校园 NAT 下共享游客桶
+    rate_limit.check(
+        request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read"
+    )
     keyword = (q or "").strip()
     if not keyword:
         raise HTTPException(status_code=400, detail="请输入检索词")
@@ -157,7 +159,7 @@ async def browse_catalog(
     category: str = Query(default=""),
     current_user=Depends(get_optional_user),
 ):
-    """在线 OPAC 集合查询（REST 风格）；`/search` 是历史兼容别名。
+    """在线 OPAC 馆藏检索，/search 为兼容别名
 
     Args:
         q: 检索词
@@ -193,7 +195,7 @@ async def search_catalog(
     category: str = Query(default=""),
     current_user=Depends(get_optional_user),
 ):
-    """在线 OPAC 检索的兼容别名；新调用方请使用 `GET /api/v1/catalog`。
+    """在线 OPAC 检索兼容别名，新调用方应使用 `GET /api/v1/catalog`
 
     Args:
         q: 检索词
@@ -223,9 +225,11 @@ async def get_catalog_book(
     marc_no: str,
     current_user=Depends(get_optional_user),
 ):
-    """在线书目详情。"""
+    """获取在线书目详情"""
     _ensure_online()
-    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read")
+    rate_limit.check(
+        request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read"
+    )
     key = (marc_no or "").strip()
     if not key:
         raise HTTPException(status_code=400, detail="请提供书目记录号")
@@ -244,9 +248,11 @@ async def get_catalog_holdings(
     marc_no: str,
     current_user=Depends(get_optional_user),
 ):
-    """在线书目的复本馆藏，带短缓存。"""
+    """获取在线书目的复本馆藏，带短时缓存"""
     _ensure_online()
-    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read")
+    rate_limit.check(
+        request, current_user, limit=rate_limit.READ_LIMIT, scope="catalog_read"
+    )
     key = (marc_no or "").strip()
     if not key:
         raise HTTPException(status_code=400, detail="请提供书目记录号")

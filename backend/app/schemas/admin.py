@@ -1,4 +1,4 @@
-"""管理端书目、用户与借阅的请求与响应模型（含口令字节上限校验）。"""
+"""管理端书目、用户与借阅请求及响应模型"""
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -6,13 +6,13 @@ from app.schemas.datetimes import LocalDatetimeOptional
 from app.utils.auth import MAX_PASSWORD_BYTES
 
 
-# 系统认得的角色。
+# 允许的用户角色与图书状态枚举
 ALLOWED_ROLES = ("admin", "student", "teacher")
 BOOK_STATUSES = ("available", "borrowed", "reserved")
 
 
 def _validate_password(v: str) -> str:
-    """按 UTF-8 字节数拒绝 bcrypt 处理不了的口令长度。"""
+    """校验明文密码 UTF-8 字节长度不超过 bcrypt 上限"""
     if len(v.encode("utf-8")) > MAX_PASSWORD_BYTES:
         raise ValueError(
             f"密码过长：不能超过 {MAX_PASSWORD_BYTES} 字节"
@@ -22,15 +22,15 @@ def _validate_password(v: str) -> str:
 
 
 def _validate_role(v: str | None) -> str | None:
-    """校验角色取值，None 表示未提交。"""
+    """校验用户角色枚举取值"""
     if v is not None and v not in ALLOWED_ROLES:
         raise ValueError(f"角色必须是以下之一：{'、'.join(ALLOWED_ROLES)}")
     return v
 
 
-# 概览统计
+# 概览统计模型
 class AdminStatsOut(BaseModel):
-    """管理端概览的六个计数。"""
+    """管理端系统概览计数"""
 
     total_books: int
     total_regulations: int
@@ -40,9 +40,9 @@ class AdminStatsOut(BaseModel):
     active_borrowing: int
 
 
-# 书目管理
+# 书目管理模型
 class _BookIdentifierFields(BaseModel):
-    """索书号与书目记录号，空串归一为 None 以避开唯一索引冲突。"""
+    """书目控制号与索书号字段归一化基类"""
 
     marc_no: str | None = Field(None, max_length=40)
     call_no: str | None = Field(None, max_length=60)
@@ -50,13 +50,13 @@ class _BookIdentifierFields(BaseModel):
     @field_validator("marc_no", "call_no")
     @classmethod
     def blank_to_none(cls, v: str | None) -> str | None:
-        """空白编号归一为 None。"""
+        """将空白标识字符串归一化为 None"""
         text = (v or "").strip()
         return text or None
 
 
 class BookCreate(_BookIdentifierFields):
-    """新增图书的请求体。"""
+    """新增图书请求体"""
 
     title: str = Field(..., min_length=1, max_length=200)
     author: str | None = Field(None, max_length=100)
@@ -70,14 +70,14 @@ class BookCreate(_BookIdentifierFields):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str) -> str:
-        """校验图书状态取值。"""
+        """校验图书借阅状态枚举值"""
         if v not in BOOK_STATUSES:
             raise ValueError(f"图书状态必须是以下之一：{'、'.join(BOOK_STATUSES)}")
         return v
 
 
 class BookUpdate(_BookIdentifierFields):
-    """更新图书的请求体，未提交字段保持原值。"""
+    """更新图书请求体"""
 
     title: str | None = Field(None, min_length=1, max_length=200)
     author: str | None = Field(None, max_length=100)
@@ -91,14 +91,14 @@ class BookUpdate(_BookIdentifierFields):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str | None) -> str | None:
-        """校验图书状态取值，允许为空。"""
+        """校验可选图书借阅状态枚举值"""
         if v is not None and v not in BOOK_STATUSES:
             raise ValueError(f"图书状态必须是以下之一：{'、'.join(BOOK_STATUSES)}")
         return v
 
 
 class BookAdminResponse(BaseModel):
-    """管理端的一条图书响应。"""
+    """管理端图书响应模型"""
 
     id: int
     title: str
@@ -117,7 +117,7 @@ class BookAdminResponse(BaseModel):
 
 
 class BookAdminListResponse(BaseModel):
-    """管理端图书分页列表。"""
+    """管理端图书分页列表响应"""
 
     items: list[BookAdminResponse] = Field(default_factory=list)
     total: int = 0
@@ -126,7 +126,7 @@ class BookAdminListResponse(BaseModel):
 
 
 class LocationAdminResponse(BaseModel):
-    """管理端的一处馆藏架位。"""
+    """管理端馆藏架位响应"""
 
     id: int
     floor: int
@@ -137,9 +137,9 @@ class LocationAdminResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# 用户管理
+# 用户管理模型
 class UserCreate(BaseModel):
-    """新建用户的请求体。"""
+    """新建用户请求体"""
 
     username: str = Field(..., min_length=3, max_length=50)
     password: str = Field(..., min_length=6)
@@ -154,7 +154,7 @@ class UserCreate(BaseModel):
 
 
 class UserUpdate(BaseModel):
-    """更新用户资料与角色的请求体。"""
+    """更新用户资料与角色请求体"""
 
     full_name: str | None = Field(None, max_length=100)
     role: str | None = None
@@ -166,7 +166,7 @@ class UserUpdate(BaseModel):
 
 
 class UserAdminResponse(BaseModel):
-    """管理端的一位用户响应，不含密码哈希。"""
+    """管理端用户响应模型"""
 
     id: int
     username: str
@@ -181,7 +181,7 @@ class UserAdminResponse(BaseModel):
 
 
 class UserAdminListResponse(BaseModel):
-    """管理端用户分页列表。"""
+    """管理端用户分页列表响应"""
 
     items: list[UserAdminResponse] = Field(default_factory=list)
     total: int = 0
@@ -190,16 +190,16 @@ class UserAdminListResponse(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    """管理员重置密码的请求体。"""
+    """管理员重置密码请求体"""
 
     new_password: str = Field(..., min_length=6)
 
     _check_password = field_validator("new_password")(_validate_password)
 
 
-# 借阅管理
+# 借阅管理模型
 class BorrowingAdminResponse(BaseModel):
-    """管理端的一条借阅记录。"""
+    """管理端借阅记录响应"""
 
     id: int
     user_name: str | None = None
@@ -213,7 +213,7 @@ class BorrowingAdminResponse(BaseModel):
 
 
 class BorrowingAdminListResponse(BaseModel):
-    """管理端借阅分页列表。"""
+    """管理端借阅分页列表响应"""
 
     items: list[BorrowingAdminResponse] = Field(default_factory=list)
     total: int = 0
@@ -221,9 +221,9 @@ class BorrowingAdminListResponse(BaseModel):
     size: int = 50
 
 
-# 索引管理
+# 索引管理模型
 class IndexCollectionStatus(BaseModel):
-    """一个向量集合的索引健康状态。"""
+    """向量集合索引健康状态"""
 
     key: str
     label: str
@@ -251,7 +251,7 @@ class IndexCollectionStatus(BaseModel):
 
 
 class IndexSummary(BaseModel):
-    """全部集合的索引汇总计数。"""
+    """全部集合索引汇总统计"""
 
     total: int
     indexed: int
@@ -262,7 +262,7 @@ class IndexSummary(BaseModel):
 
 
 class IndexJobOut(BaseModel):
-    """一个后台索引任务的状态。"""
+    """后台索引任务状态"""
 
     id: str
     status: str
@@ -281,7 +281,7 @@ class IndexJobOut(BaseModel):
 
 
 class IndexStatusResponse(BaseModel):
-    """索引管理页的完整状态响应。"""
+    """索引管理页完整状态响应"""
 
     collections: list[IndexCollectionStatus]
     summary: IndexSummary
@@ -291,15 +291,15 @@ class IndexStatusResponse(BaseModel):
 
 
 class IndexRebuildAllRequest(BaseModel):
-    """重建全部索引的请求体。"""
+    """全量重建索引请求体"""
 
     include_special: bool = False
-    # 防止误触的显式确认；前端确认框会带上这个固定串。
+    # 二次确认固定口令字符串
     confirm: str = ""
 
 
 class IndexCleanCollectionResult(BaseModel):
-    """一个集合的孤儿清理结果。"""
+    """单集合孤儿向量清理结果"""
 
     key: str
     label: str
@@ -310,7 +310,7 @@ class IndexCleanCollectionResult(BaseModel):
 
 
 class IndexCleanResult(BaseModel):
-    """孤儿向量清理的汇总结果。"""
+    """孤儿向量清理汇总结果"""
 
     deleted: int
     collections: list[IndexCleanCollectionResult]

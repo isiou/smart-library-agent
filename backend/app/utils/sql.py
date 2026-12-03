@@ -1,31 +1,31 @@
-"""SQL 辅助函数。"""
+"""SQL 查询表达式构造辅助函数"""
 
 from sqlalchemy import case
 
 
 def escape_like(value: str) -> str:
-    """转义用户输入里的 SQL LIKE 通配符 % 与 _。
+    """转义 SQL LIKE 通配符字符
 
     Args:
-        value: 用户输入原文。
+        value: 原始查询字符串
     """
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def like_pattern(value: str) -> str:
-    """构造已转义的 `%value%` LIKE 模式。
+    """构造包含两端通配符的安全 LIKE 匹配模式
 
     Args:
-        value: 用户输入原文。
+        value: 原始查询字符串
     """
     return f"%{escape_like(value)}%"
 
 
 def severity_rank(column):
-    """给 severity 字符串列生成级别排序表达式（high、medium、info、其它），避免字典序错排。
+    """构造告警级别枚举排序 SQL CASE 表达式
 
     Args:
-        column: severity 字符串列。
+        column: 告警级别列对象
     """
     return case(
         (column == "high", 0),

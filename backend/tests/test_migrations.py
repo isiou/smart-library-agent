@@ -1,4 +1,5 @@
 """存量库迁移守卫：给已有表补列必须走 `_run_migrations`"""
+
 # 回归绊线：`Base.metadata.create_all` 只创建缺失的表，表已存在时什么都不做，“模型有列、`_run_migrations` 没补”是存量库首次写入即失败的根因
 
 from __future__ import annotations
@@ -47,7 +48,9 @@ class TestLegacySchemaUpgrade:
                 await conn.run_sync(Base.metadata.create_all)
             async with engine.begin() as conn:
                 for table, column in RESTORED_COLUMNS:
-                    await conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
+                    await conn.execute(
+                        text(f"ALTER TABLE {table} DROP COLUMN {column}")
+                    )
             async with engine.begin() as conn:
                 await _run_migrations(conn)
 
@@ -57,16 +60,16 @@ class TestLegacySchemaUpgrade:
                         lambda sync_conn, t=table: inspect(sync_conn).get_columns(t)
                     )
                     names = {item["name"] for item in columns}
-                    assert column in names, f"{table}.{column} 没有被迁移补回，存量库会首次写入即失败"
+                    assert (
+                        column in names
+                    ), f"{table}.{column} 没有被迁移补回，存量库会首次写入即失败"
         finally:
             await engine.dispose()
 
 
 class TestBeijingTimeMigration:
     async def test_only_system_timestamps_shift(self, tmp_path):
-        """
-        历史迁移只能加系统 UTC 列的 8 小时，不能动业务本地时间
-        """
+        """历史迁移只能加系统 UTC 列的 8 小时，不能动业务本地时间"""
         from app.database.models import Base
         from app.database.session import _run_migrations
 
@@ -116,10 +119,14 @@ class TestBeijingTimeMigration:
                 )
                 await _run_migrations(conn)
 
-                user_created = (await conn.execute(text("SELECT created_at FROM users"))).scalar_one()
+                user_created = (
+                    await conn.execute(text("SELECT created_at FROM users"))
+                ).scalar_one()
                 activity = (
                     await conn.execute(
-                        text("SELECT start_at, end_at, created_at, refined_at FROM activities")
+                        text(
+                            "SELECT start_at, end_at, created_at, refined_at FROM activities"
+                        )
                     )
                 ).one()
                 news = (
@@ -131,9 +138,13 @@ class TestBeijingTimeMigration:
                     )
                 ).all()
                 latest_run = (
-                    await conn.execute(text("SELECT started_at FROM latest_news_sync_runs"))
+                    await conn.execute(
+                        text("SELECT started_at FROM latest_news_sync_runs")
+                    )
                 ).scalar_one()
-                sync_run = (await conn.execute(text("SELECT started_at FROM sync_runs"))).scalar_one()
+                sync_run = (
+                    await conn.execute(text("SELECT started_at FROM sync_runs"))
+                ).scalar_one()
                 version = (await conn.execute(text("PRAGMA user_version"))).scalar_one()
 
             assert user_created == "2026-01-01 08:00:00"
@@ -156,9 +167,7 @@ class TestBeijingTimeMigration:
 
 class TestActivityRefineRunningReset:
     async def test_legacy_activity_refine_status_is_added_before_reset(self, tmp_path):
-        """
-        存量库缺 refine_status 时，迁移必须先补列再重置 running
-        """
+        """存量库缺 refine_status 时，迁移必须先补列再重置 running"""
         from app.database.models import Base
         from app.database.session import _run_migrations
 
@@ -171,7 +180,9 @@ class TestActivityRefineRunningReset:
                 await conn.run_sync(Base.metadata.create_all)
             async with engine.begin() as conn:
                 await conn.execute(text("DROP INDEX ix_activities_refine_status"))
-                await conn.execute(text("ALTER TABLE activities DROP COLUMN refine_status"))
+                await conn.execute(
+                    text("ALTER TABLE activities DROP COLUMN refine_status")
+                )
             async with engine.begin() as conn:
                 await _run_migrations(conn)
             async with engine.begin() as conn:
@@ -184,7 +195,11 @@ class TestActivityRefineRunningReset:
             async with engine.begin() as conn:
                 await _run_migrations(conn)
                 status = (
-                    await conn.execute(text("SELECT refine_status FROM activities WHERE title = 'legacy'"))
+                    await conn.execute(
+                        text(
+                            "SELECT refine_status FROM activities WHERE title = 'legacy'"
+                        )
+                    )
                 ).scalar_one()
             assert status == "failed"
         finally:
@@ -192,9 +207,7 @@ class TestActivityRefineRunningReset:
 
 
 class TestSpecialCollectionSourceUrlIndex:
-    """
-    导入幂等键只在带标记的行上唯一，管理端来源链接允许重复
-    """
+    """导入幂等键只在带标记的行上唯一，管理端来源链接允许重复"""
 
     async def test_marker_urls_conflict_but_admin_urls_do_not(self, tmp_path):
         from sqlalchemy.exc import IntegrityError
@@ -202,7 +215,9 @@ class TestSpecialCollectionSourceUrlIndex:
         from app.database.models import Base
 
         db_path = tmp_path / "unique-index.db"
-        engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}", poolclass=NullPool)
+        engine = create_async_engine(
+            f"sqlite+aiosqlite:///{db_path.as_posix()}", poolclass=NullPool
+        )
         insert = (
             "INSERT INTO special_collection_items (title, collection_type, source_url) "
             "VALUES (:title, 'hongshu', :url)"
@@ -214,15 +229,23 @@ class TestSpecialCollectionSourceUrlIndex:
             async with engine.begin() as conn:
                 for index in range(2):
                     await conn.execute(
-                        text(insert), {"title": f"管理端条目{index}", "url": "https://example.com/same-page"}
+                        text(insert),
+                        {
+                            "title": f"管理端条目{index}",
+                            "url": "https://example.com/same-page",
+                        },
                     )
 
             async with engine.begin() as conn:
-                await conn.execute(text(insert), {"title": "学者甲", "url": "libdata:scholar:张三"})
+                await conn.execute(
+                    text(insert), {"title": "学者甲", "url": "libdata:scholar:张三"}
+                )
 
             async with engine.begin() as conn:
                 try:
-                    await conn.execute(text(insert), {"title": "学者乙", "url": "libdata:scholar:张三"})
+                    await conn.execute(
+                        text(insert), {"title": "学者乙", "url": "libdata:scholar:张三"}
+                    )
                 except IntegrityError:
                     pass
                 else:
@@ -232,9 +255,7 @@ class TestSpecialCollectionSourceUrlIndex:
 
 
 class TestChatSessionUserIdMigration:
-    """
-    `chat_sessions.user_id` 由建表之后的提交加入模型，存量库必须能补上这一列
-    """
+    """`chat_sessions.user_id` 由建表之后的提交加入模型，存量库必须能补上这一列"""
 
     def test_model_declares_the_column(self):
         from app.database.models import ChatSession
@@ -242,38 +263,26 @@ class TestChatSessionUserIdMigration:
         assert "user_id" in ChatSession.__table__.columns
 
     def test_migration_covers_the_column(self):
-        """
-        列加了但没进 `_run_migrations`，早于该提交的库会在首次写入会话时报缺列
-        """
+        """列加了但没进 `_run_migrations`，早于该提交的库会在首次写入会话时报缺列"""
         assert "chat_sessions ADD COLUMN user_id" in _session_source()
 
     def test_migration_covers_the_index(self):
-        """
-        模型上这一列是索引列，`create_all` 同样不会给已有表补索引
-        """
+        """模型上这一列是索引列，`create_all` 同样不会给已有表补索引"""
         assert "ix_chat_sessions_user_id" in _session_source()
 
 
 class TestListSortColumnIndexes:
-    """
-    DB-17：会话列表（chat.py）与知识库列表（knowledge.py）每次请求都按
-    `updated_at` 倒序分页，存量库必须补上这两列的索引，否则每条列表请求
-    都是一次全表排序
-    """
+    """DB-17：会话列表（chat.py）与知识库列表（knowledge.py）每次请求都按 `updated_at` 倒序分页，存量库必须补上这两列的索引，否则每条列表请求 都是一次全表排序"""
 
     def test_model_declares_the_indexes(self):
-        """
-        新库由 `create_all` 按模型声明建索引；声明缺失时连新库都会全表排序
-        """
+        """新库由 `create_all` 按模型声明建索引；声明缺失时连新库都会全表排序"""
         from app.database.models import ChatSession, KnowledgeEntry
 
         assert ChatSession.__table__.columns["updated_at"].index is True
         assert KnowledgeEntry.__table__.columns["updated_at"].index is True
 
     async def test_migration_recreates_dropped_indexes(self, tmp_path):
-        """
-        `create_all` 不会给已有表补索引：老库缺这两个索引时必须由 `_run_migrations` 补回
-        """
+        """`create_all` 不会给已有表补索引：老库缺这两个索引时必须由 `_run_migrations` 补回"""
         from app.database.models import Base
         from app.database.session import _run_migrations
 
@@ -306,9 +315,7 @@ class TestListSortColumnIndexes:
 
 
 class TestChatMessageToolStepsContract:
-    """
-    助手消息的工具步骤按结构化的 `tool_steps` 落库并回放
-    """
+    """助手消息的工具步骤按结构化的 `tool_steps` 落库并回放"""
 
     # 回归绊线：三层缺一层（模型列、迁移、响应字段），刷新后的过程时间线就会静默丢失
 

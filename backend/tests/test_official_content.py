@@ -1,4 +1,4 @@
-"""官网内容接入的解析、环境开关与 API 守卫"""
+"""官网内容接入的解析、环境开关与端点守卫"""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ SAMPLE_ARTICLE = """
 
 
 def test_parse_list_items_and_pagination():
-    """解析官网列表页条目并提取总页数。"""
+    """解析官网列表页条目并提取总页数"""
     items = parse_list_items(SAMPLE_LIST, "https://library.xujc.com/xszl/list.htm")
     assert len(items) == 2
     assert items[0]["title"] == "活动报名丨午间治愈手作"
@@ -50,7 +50,7 @@ def test_parse_list_items_and_pagination():
 
 
 def test_parse_article_preserves_table_rows():
-    """解析文章正文时保留表格行的文本内容。"""
+    """解析文章正文时保留表格行文本"""
     text = parse_article_text(SAMPLE_ARTICLE)
     assert "活动时间" in text
     assert "读者类型 | 借书总量" in text
@@ -58,19 +58,19 @@ def test_parse_article_preserves_table_rows():
 
 
 def test_title_normalization_only_affects_dedup():
-    """标题归一化只用于去重，去掉前缀并统一小写。"""
+    """标题归一化仅用于去重，去掉前缀并统一小写"""
     assert normalize_title("活动报名丨周末阅读") == normalize_title("周末阅读")
     assert normalize_title("A B") == "ab"
 
 
 def test_official_source_is_allowed():
-    """知识库来源允许 `图书馆官网`，旧英文代码归一化为中文值。"""
+    """知识库来源接受图书馆官网并把旧英文代码归一化为中文值"""
     assert normalize_knowledge_source("图书馆官网") == "图书馆官网"
     assert normalize_knowledge_source("library_official") == "图书馆官网"
 
 
 def test_off_mode_disables_online_capabilities():
-    """off 模式下全部在线数据能力被强制关闭。"""
+    """校验 off 模式强制关闭全部在线数据能力"""
     from app import config
 
     assert config.ONLINE_DATA_MODE == "off"
@@ -85,7 +85,7 @@ def test_off_mode_disables_online_capabilities():
 
 
 def test_off_mode_overrides_online_settings():
-    """子进程中 off 模式覆盖环境变量里显式开启的在线设置。"""
+    """校验子进程中 off 模式覆盖显式开启的在线设置"""
     env = os.environ.copy()
     env.update(
         {
@@ -118,7 +118,7 @@ def test_off_mode_overrides_online_settings():
 
 
 def test_on_mode_enables_online_capabilities():
-    """子进程中 on 模式下各项在线能力按环境变量生效。"""
+    """校验子进程中 on 模式按环境变量启用在线能力"""
     env = os.environ.copy()
     env.update(
         {
@@ -151,7 +151,7 @@ def test_on_mode_enables_online_capabilities():
 
 
 async def test_reading_api_is_disabled_locally(client):
-    """本地模式下阅读活动端点返回未启用与空列表。"""
+    """校验本地模式阅读活动端点返回未启用与空列表"""
     response = client.get("/api/v1/reading-activities")
     assert response.status_code == 200
     body = response.json()
@@ -160,7 +160,7 @@ async def test_reading_api_is_disabled_locally(client):
 
 
 async def test_reading_api_filters_and_paginates(client, monkeypatch):
-    """启用后阅读活动端点按专题与关键词过滤并返回专题列表。"""
+    """校验启用后阅读活动端点按专题与关键词过滤"""
     from app.database.models import ReadingArticle
     from app.database.session import async_session
     from app.routers import reading as reading_router
@@ -191,7 +191,9 @@ async def test_reading_api_filters_and_paginates(client, monkeypatch):
         await session.commit()
 
     monkeypatch.setattr(reading_router, "ONLINE_DATA_ENABLED", True)
-    response = client.get("/api/v1/reading-activities", params={"project": "AIxlzt", "q": "AI"})
+    response = client.get(
+        "/api/v1/reading-activities", params={"project": "AIxlzt", "q": "AI"}
+    )
     assert response.status_code == 200
     body = response.json()
     assert body["enabled"] is True
@@ -201,7 +203,7 @@ async def test_reading_api_filters_and_paginates(client, monkeypatch):
 
 
 async def test_new_knowledge_entry_commits_before_embedding(monkeypatch):
-    """新建知识条目必须先提交拿到 id，再在事务外引用嵌入。"""
+    """校验新建知识条目先提交再在事务外嵌入"""
     from sqlalchemy import delete
 
     from app.database.models import KnowledgeEntry
@@ -221,7 +223,9 @@ async def test_new_knowledge_entry_commits_before_embedding(monkeypatch):
         seen["id"] = entry.id
         seen["in_transaction"] = session.in_transaction()
 
-    monkeypatch.setattr(ocs, "SERVICE_GUIDES", (("测试官网指南", "test-guide", "通用资料"),))
+    monkeypatch.setattr(
+        ocs, "SERVICE_GUIDES", (("测试官网指南", "test-guide", "通用资料"),)
+    )
     monkeypatch.setattr(ocs, "_fetch", fake_fetch)
     monkeypatch.setattr(ocs, "parse_article_text", fake_parse)
     monkeypatch.setattr(ocs, "_index_knowledge", fake_index)
@@ -234,12 +238,14 @@ async def test_new_knowledge_entry_commits_before_embedding(monkeypatch):
         assert seen["in_transaction"] is False, "嵌入开始时仍有未提交的写事务"
     finally:
         async with async_session() as session:
-            await session.execute(delete(KnowledgeEntry).where(KnowledgeEntry.source_url == url))
+            await session.execute(
+                delete(KnowledgeEntry).where(KnowledgeEntry.source_url == url)
+            )
             await session.commit()
 
 
 async def test_new_regulation_commits_before_embedding(monkeypatch):
-    """新建规章同样要先提交，再在事务外嵌入。"""
+    """校验新建规章先提交再在事务外嵌入"""
     from sqlalchemy import delete
 
     from app.database.models import Regulation
@@ -262,7 +268,9 @@ async def test_new_regulation_commits_before_embedding(monkeypatch):
         seen["id"] = regulation.id
         seen["in_transaction"] = session.in_transaction()
 
-    monkeypatch.setattr(ocs, "RULE_COLUMNS", (("test-rule", "测试官网规章", "service"),))
+    monkeypatch.setattr(
+        ocs, "RULE_COLUMNS", (("test-rule", "测试官网规章", "service"),)
+    )
     monkeypatch.setattr(ocs, "RULE_STATIC_PAGES", ())
     monkeypatch.setattr(ocs, "RULE_OTHER_TITLES", ())
     monkeypatch.setattr(ocs, "_fetch", fake_fetch)
@@ -278,15 +286,17 @@ async def test_new_regulation_commits_before_embedding(monkeypatch):
         assert seen["in_transaction"] is False, "嵌入开始时仍有未提交的写事务"
     finally:
         async with async_session() as session:
-            await session.execute(delete(Regulation).where(Regulation.source_url == url))
+            await session.execute(
+                delete(Regulation).where(Regulation.source_url == url)
+            )
             await session.commit()
 
 
 class TestSyncLoopMonths:
-    """同步循环把每轮读到的 `months` 设置传给回调，缺失时回退默认值。"""
+    """校验同步循环传递每轮 months 设置并在缺失时回退默认值"""
 
     async def test_months_comes_from_setting_with_default_fallback(self, monkeypatch):
-        """`months` 取自同步设置，无有效值时回退环境默认值。"""
+        """校验 months 取自同步设置并在无有效值时回退默认值"""
         import asyncio
 
         import pytest

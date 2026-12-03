@@ -1,4 +1,4 @@
-"""在线搜索与抓取 Provider 的公共契约，以及请求与结果映射两段共用逻辑。"""
+"""搜索 Provider 公共契约与请求映射逻辑"""
 
 from __future__ import annotations
 
@@ -14,13 +14,13 @@ from app.config import SEARCH_TIMEOUT_SECONDS
 
 @dataclass(slots=True)
 class SearchResult:
-    """单条网络搜索结果，与具体 Provider 无关。"""
+    """与具体 Provider 无关的搜索结果"""
 
     title: str
     url: str
     snippet: str = ""
     published: str = ""
-    # DeepSeek 等 Provider 返回的补充字段；其余 Provider 留空。
+    # DeepSeek 等 Provider 返回的补充字段
     summary: str = ""
     content: str = ""
     site_name: str = ""
@@ -30,7 +30,7 @@ class SearchResult:
 
 
 class SearchProviderError(RuntimeError):
-    """传输层或 Provider 层失败；调用方据此降级为可读提示，不抛原始异常。"""
+    """传输层或 Provider 层失败"""
 
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
@@ -38,7 +38,7 @@ class SearchProviderError(RuntimeError):
 
 
 def _response_error_detail(response: httpx.Response) -> str:
-    """从 OpenAI 兼容错误体里提取一条可读原因；取不到时返回空串。"""
+    """从错误体提取可读原因"""
     try:
         body = response.json()
     except ValueError:
@@ -66,21 +66,21 @@ async def request_json(
     headers: dict[str, str] | None = None,
     timeout: float = SEARCH_TIMEOUT_SECONDS,
 ) -> Any:
-    """发起一次搜索 / 抓取请求并解析 JSON 响应体。
+    """发起请求并解析 JSON 响应
 
     Args:
-        url: Provider 端点地址。
-        method: HTTP 方法。
-        json_body: JSON 请求体。
-        params: URL 查询参数。
-        headers: 附加请求头。
-        timeout: 超时秒数。
+        url: 端点地址
+        method: HTTP 方法
+        json_body: JSON 请求体
+        params: 查询参数
+        headers: 附加请求头
+        timeout: 超时秒数
 
     Returns:
-        解析后的 JSON 原值，未必是 dict，形态由各 Provider 自行校验。
+        解析后的 JSON 原值
 
     Raises:
-        SearchProviderError: 超时、非 2xx、传输错误或响应体不是 JSON。
+        SearchProviderError: 请求失败或响应非 JSON
     """
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -103,8 +103,10 @@ async def request_json(
             message = f"在线搜索出错 (HTTP {status})：{detail}"
         raise SearchProviderError(message, status_code=status) from e
     except httpx.HTTPError as e:
-        raise SearchProviderError("在线搜索服务暂不可用，请使用馆内图书检索和推荐工具") from e
-    except ValueError as e:  # 响应体不是 JSON
+        raise SearchProviderError(
+            "在线搜索服务暂不可用，请使用馆内图书检索和推荐工具"
+        ) from e
+    except ValueError as e:  # 响应体不是合法 JSON
         raise SearchProviderError("在线搜索返回了无法解析的内容") from e
 
 
@@ -113,12 +115,12 @@ def build_results(
     mapper: Callable[[dict[str, Any]], SearchResult],
     limit: int,
 ) -> list[SearchResult]:
-    """把 Provider 的原始条目列表映射成 `SearchResult` 列表，最多 `limit` 条。
+    """映射 Provider 原始条目
 
     Args:
-        items: Provider 返回的原始条目。
-        mapper: 单条原始条目到 `SearchResult` 的映射函数。
-        limit: 最多返回的结果条数。
+        items: 原始条目列表
+        mapper: 单条映射函数
+        limit: 最大返回条数
     """
     results: list[SearchResult] = []
     for item in items:
@@ -131,26 +133,28 @@ def build_results(
 
 
 class SearchProvider(ABC):
-    """异步网络搜索后端。"""
+    """异步网络搜索后端接口"""
 
     name: str = "abstract"
 
     @classmethod
     @abstractmethod
     def is_configured(cls) -> bool:
-        """本 Provider 所需的凭据或地址齐备时返回 True。"""
+        """判断 Provider 凭据是否齐备"""
 
     @abstractmethod
-    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
-        """执行搜索，返回不超过 `limit` 条结果，失败时抛 `SearchProviderError`。
+    async def search(
+        self, query: str, limit: int, *, ori_question: str = ""
+    ) -> list[SearchResult]:
+        """执行搜索
 
         Args:
-            query: 检索词。
-            limit: 最多返回的结果条数。
-            ori_question: 触发搜索的用户原始问题；不支持的 Provider 可忽略。
+            query: 检索词
+            limit: 最大返回条数
+            ori_question: 用户原始问题
         """
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """未配置时展示给管理员的提示。"""
+        """返回未配置时的管理员提示"""
         return f"搜索服务 {cls.name} 未配置"

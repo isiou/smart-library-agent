@@ -1,4 +1,4 @@
-"""最新消息列表、详情、编辑与同步运行状态的模型。"""
+"""最新消息列表、详情、编辑与同步运行状态的模型"""
 
 from datetime import datetime
 
@@ -9,12 +9,12 @@ from app.utils.datetimes import normalize_local_naive
 
 
 def _zero_if_none(value):
-    """把计数列里的 NULL 当成 0。"""
+    """把计数列里的 NULL 当成 0"""
     return 0 if value is None else value
 
 
 class LatestNewsOut(BaseModel):
-    """一条最新消息的完整响应。"""
+    """一条最新消息的完整响应"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -34,7 +34,7 @@ class LatestNewsOut(BaseModel):
 
 
 class LatestNewsSummaryOut(BaseModel):
-    """列表用的消息摘要。"""
+    """列表用的消息摘要"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -51,7 +51,7 @@ class LatestNewsSummaryOut(BaseModel):
 
 
 class LatestNewsListOut(BaseModel):
-    """最新消息分页列表。"""
+    """最新消息分页列表"""
 
     items: list[LatestNewsSummaryOut]
     total: int
@@ -60,25 +60,27 @@ class LatestNewsListOut(BaseModel):
 
 
 class LatestNewsUpdate(BaseModel):
-    """管理员编辑消息的请求体。"""
+    """管理员编辑消息的请求体"""
 
     title: str | None = Field(default=None, min_length=1, max_length=500)
     category: str | None = Field(default=None, pattern="^(latest|notice|lecture)$")
     summary: str | None = Field(default=None, max_length=2000)
     content: str | None = Field(default=None, max_length=30000)
     published_at: datetime | None = None
-    status: str | None = Field(default=None, pattern="^(published|withdrawn|rejected|pending)$")
+    status: str | None = Field(
+        default=None, pattern="^(published|withdrawn|rejected|pending)$"
+    )
     source_url: HttpUrl | None = None
 
     @field_validator("published_at")
     @classmethod
     def to_local_wall_clock(cls, value: datetime | None) -> datetime | None:
-        """归一化为北京时间 naive。"""
+        """归一化为北京时间 naive"""
         return normalize_local_naive(value)
 
 
 class LatestNewsSyncOut(BaseModel):
-    """一次同步运行的结果。"""
+    """一次同步运行的结果"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -87,7 +89,7 @@ class LatestNewsSyncOut(BaseModel):
     status: str
     started_at: LocalDatetime
     finished_at: LocalDatetimeOptional = None
-    # 五个计数列在库里允许 NULL，见 `_zero_if_none`。
+    # 将数据库 NULL 计数转换为 0
     fetched: int = 0
     added: int = 0
     published: int = 0
@@ -95,13 +97,13 @@ class LatestNewsSyncOut(BaseModel):
     pending: int = 0
     error: str | None = None
 
-    _coerce_counts = field_validator("fetched", "added", "published", "rejected", "pending", mode="before")(
-        _zero_if_none
-    )
+    _coerce_counts = field_validator(
+        "fetched", "added", "published", "rejected", "pending", mode="before"
+    )(_zero_if_none)
 
 
 class LatestNewsStatsOut(BaseModel):
-    """各状态消息计数与最近同步。"""
+    """各状态消息计数与最近同步"""
 
     total: int
     published: int

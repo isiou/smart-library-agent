@@ -25,21 +25,17 @@
 ```bash
 cd backend
 
-python -m venv .venv                                        # 首次创建
-.venv/Scripts/python.exe -m pip install -r requirements.txt  # Windows
-.venv/bin/python -m pip install -r requirements.txt          # Linux/macOS
+python -m venv .venv                                          # 首次创建
+.venv/Scripts/python.exe -m pip install -r requirements.txt   # Windows
+.venv/bin/python -m pip install -r requirements.txt           # Linux/macOS
 
-cp .env.example .env        # 编辑并至少填写 DEEPSEEK_API_KEY
+cp .env.example .env                                          # 编辑并至少填写 DEEPSEEK_API_KEY
 
-.venv/Scripts/python.exe seed_data.py    # 示例数据（无需 Ollama，向量化失败会告警跳过）
-.venv/Scripts/python.exe run.py          # http://127.0.0.1:8000
+.venv/Scripts/python.exe scripts/init.py                      # 初始化数据（轻量档，约 1-2 分钟）
+.venv/Scripts/python.exe run.py                               # http://127.0.0.1:8000
 ```
 
 Swagger UI：默认关闭；在 `.env` 设 `ENABLE_API_DOCS=true` 并重启后访问 <http://127.0.0.1:8000/docs>。
-
-> **必须用 `.venv/Scripts/python.exe`，不要用 `py` 或裸 `python`。**
-> `.venv/pyvenv.cfg` 是 `include-system-site-packages = false`，用系统解释器会直接
-> `ModuleNotFoundError: No module named 'dotenv'`。
 
 对话模型默认走 DeepSeek 在线 API。缺少 `DEEPSEEK_API_KEY` 时，第一次对话会**快速失败**并给出配置提示（不会静默回退到 Ollama）；完全离线开发请设 `LLM_PROVIDER=ollama`。
 
@@ -51,12 +47,11 @@ backend/
 ├── seed_data.py                 # 数据库填充脚本
 ├── pull_models.py               # 拉取 Ollama / HuggingFace 模型
 ├── scripts/                     # 数据与运维脚本（见下表）
-│   ├── init_demo.py             # 演示数据总入口 + 逐项自检
+│   ├── init.py                  # 初始化总入口：分阶段执行 + 逐项自检
 │   ├── seed_demo.py             # 填满各功能的演示数据（含 --reset）
 │   ├── fetch_demo_sources.py    # 从 Wikidata 抓取闽南语料（需联网）
 │   ├── import_lib_data.py       # 图书馆开放数据导入 CLI（scholars / books / borrowings / space / all）
-│   ├── migrate_lib_data_layout.py  # 把 LibData/ 迁到 ASCII 布局
-│   ├── verify_demo_seed.py      # 填充 / 幂等 / 重置 全循环验证
+│   ├── migrations/              # 一次性目录迁移脚本（幂等，可重跑）
 │   ├── generate_demo_data.py    # 虚拟读者生成函数（被 seed_demo 调用，非 CLI）
 │   └── check_docs.py            # 文档计数一致性检查
 ├── requirements.txt             # 统一的运行与开发依赖清单
@@ -262,7 +257,7 @@ backend/
 | `chroma_db/`、`hf_cache/`       | 向量库与模型缓存                                |
 | `backups/`                      | 数据库备份                                      |
 
-旧布局用 `scripts/normalize_data_dir.py --apply` 迁移；脚本幂等，目标存在时只跳过、不覆盖。
+旧布局用 `scripts/migrations/normalize_data_dir.py --apply` 迁移；脚本幂等，目标存在时只跳过、不覆盖。
 
 ### ChromaDB 集合（3 个）
 

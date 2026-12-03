@@ -1,4 +1,5 @@
 """`build_profiles` 的类目计数读取路径与借阅频次顺序"""
+
 # 回归绊线：分组写错不会报错，只会让读得最多的类目不再是第一位，图谱看着正常而结论是错的
 
 from __future__ import annotations
@@ -13,9 +14,7 @@ from app.services import interest_graph_service as igs
 
 
 async def _pick_two_categories():
-    """
-    取两个不同类目的书目 id，供探针借阅使用
-    """
+    """取两个不同类目的书目 id，供探针借阅使用"""
     async with async_session() as session:
         rows = (
             await session.execute(
@@ -50,20 +49,36 @@ async def test_build_profiles_ranks_categories_by_borrow_count():
 
             # 同一类目 3 次、另一类目 1 次：分组正确时前者必须排在第一位
             for book_id in (majority[0], majority[0], majority[0], minority[0]):
-                session.add(BorrowingRecord(user_id=user_id, book_id=book_id, due_date=date(2099, 1, 1)))
-            session.add(UserPreferenceTag(user_id=user_id, tag="探针标签", weight=2.0, source="chat"))
+                session.add(
+                    BorrowingRecord(
+                        user_id=user_id, book_id=book_id, due_date=date(2099, 1, 1)
+                    )
+                )
+            session.add(
+                UserPreferenceTag(
+                    user_id=user_id, tag="探针标签", weight=2.0, source="chat"
+                )
+            )
             await session.commit()
 
             profiles = await igs.build_profiles(session, embed=False)
-            user_total = (await session.execute(select(func.count(User.id)))).scalar_one()
+            user_total = (
+                await session.execute(select(func.count(User.id)))
+            ).scalar_one()
     finally:
         async with async_session() as session:
             uid = (
-                await session.execute(select(User.id).where(User.username == probe_username))
+                await session.execute(
+                    select(User.id).where(User.username == probe_username)
+                )
             ).scalar_one_or_none()
             if uid is not None:
-                await session.execute(delete(BorrowingRecord).where(BorrowingRecord.user_id == uid))
-                await session.execute(delete(UserPreferenceTag).where(UserPreferenceTag.user_id == uid))
+                await session.execute(
+                    delete(BorrowingRecord).where(BorrowingRecord.user_id == uid)
+                )
+                await session.execute(
+                    delete(UserPreferenceTag).where(UserPreferenceTag.user_id == uid)
+                )
                 await session.execute(delete(User).where(User.id == uid))
             await session.commit()
 
