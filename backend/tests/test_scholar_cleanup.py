@@ -13,6 +13,14 @@ from app.services import scholar_cleanup_service as cleanup
 
 
 def _item(**overrides) -> dict:
+    """条目信息
+
+    Args:
+        overrides: 参数值
+
+    Returns:
+        字典结果
+    """
     data = {
         "id": 1,
         "title": "Yan, Chongling",
@@ -27,6 +35,7 @@ def _item(**overrides) -> dict:
 
 
 def _rules(**overrides) -> cleanup.CleanupRules:
+    """rules信息"""
     data = {
         "include_patterns": ["mangrove", "红树"],
         "exclude_patterns": ["retraction"],
@@ -40,6 +49,11 @@ def _rules(**overrides) -> cleanup.CleanupRules:
 
 class TestLoadRules:
     def test_reads_and_compiles(self, tmp_path):
+        """测试读取compiles信息
+
+        Args:
+            tmp_path: 参数值
+        """
         path = tmp_path / "rules.json"
         path.write_text(
             json.dumps(
@@ -64,6 +78,7 @@ class TestLoadRules:
             cleanup.load_rules(path)
 
     def test_bad_regex_fails_loudly(self, tmp_path):
+        """测试badregexfailsloudly信息"""
         path = tmp_path / "rules.json"
         path.write_text(json.dumps({"include_patterns": ["("]}), encoding="utf-8")
         with pytest.raises(re.error):
@@ -72,6 +87,7 @@ class TestLoadRules:
 
 class TestPlanItem:
     def test_trim_keeps_only_topic_lines(self):
+        """测试trim保持topiclines信息"""
         content = "\n".join(
             [
                 "Mangrove carbon storage | Estuarine Coastal and Shelf Science | 2019",
@@ -89,12 +105,14 @@ class TestPlanItem:
         assert plan.description.startswith("共 3 篇")
 
     def test_below_threshold_archives_item(self):
+        """测试belowthresholdarchives条目信息"""
         content = "One mangrove paper | Estuarine Coastal and Shelf Science | 2019"
         plan = cleanup.plan_item(_item(content=content), _rules())
         assert plan.action == "archive"
         assert plan.reasons["below_min_kept"] == 1
 
     def test_exclusion_pattern_wins_over_topic_match(self):
+        """测试exclusion模式winsovertopicmatch信息"""
         content = "\n".join(
             [
                 "Mangrove study | Estuarine Coastal and Shelf Science | 2019",
@@ -115,6 +133,7 @@ class TestPlanItem:
         assert plan.action == "trim"
 
     def test_already_clean_item_is_a_noop(self):
+        """测试already清理条目判断noop信息"""
         content = "Mangrove A | Wetlands | 2019\nMangrove B | Wetlands | 2020"
         plan = cleanup.plan_item(
             _item(
@@ -126,26 +145,20 @@ class TestPlanItem:
         assert plan.action == "keep"
 
     def test_summary_is_closed(self):
+        """测试摘要判断closed信息"""
         content = "Mangrove A | Wetlands | 2019\nUnrelated | X | 2020"
         plans = [
             cleanup.plan_item(_item(id=1, content=content), _rules()),
             cleanup.plan_item(_item(id=2, content="Unrelated | X | 2020"), _rules()),
         ]
         summary = cleanup.summarize(plans, _rules())
-        assert (
-            summary["scanned"]
-            == summary["kept"] + summary["trimmed"] + summary["archived"]
-        )
-        assert (
-            summary["papers_total"]
-            == summary["papers_kept"] + summary["papers_removed"]
-        )
+        assert summary["scanned"] == summary["kept"] + summary["trimmed"] + summary["archived"]
+        assert summary["papers_total"] == summary["papers_kept"] + summary["papers_removed"]
 
     def test_markdown_report_contains_counts_and_rollback(self, tmp_path):
+        """测试markdown报告contains统计rollback信息"""
         content = "Mangrove A | Wetlands | 2019\nUnrelated | X | 2020"
-        summary = cleanup.summarize(
-            [cleanup.plan_item(_item(content=content), _rules())], _rules()
-        )
+        summary = cleanup.summarize([cleanup.plan_item(_item(content=content), _rules())], _rules())
         summary["backup"] = "data/backups/example.db"
         path = cleanup.write_markdown_report(summary, tmp_path / "report.md")
         text = path.read_text(encoding="utf-8")
@@ -158,6 +171,7 @@ class TestBackupAndRollback:
     """真实 SQLite 上的 apply → rollback：正文、状态、三元组逐项恢复"""
 
     def _database(self, tmp_path):
+        """数据库信息"""
         path = tmp_path / "library.db"
         engine = create_engine(f"sqlite:///{path.as_posix()}")
         Base.metadata.create_all(engine)
@@ -165,6 +179,11 @@ class TestBackupAndRollback:
         return path
 
     def test_apply_then_rollback_restores_everything(self, tmp_path):
+        """测试应用thenrollbackrestoreseverything信息
+
+        Args:
+            tmp_path: 参数值
+        """
         from app.cli.support import connect_sqlite
 
         path = self._database(tmp_path)
@@ -271,9 +290,7 @@ class TestBackupAndRollback:
             assert archived_status == "archived"
             # 归档不删三元组：图谱按 status 排除它们，回滚才有完整依据
             assert (
-                connection.execute(
-                    "SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 2"
-                ).fetchone()[0]
+                connection.execute("SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 2").fetchone()[0]
                 == 1
             )
 
@@ -285,15 +302,11 @@ class TestBackupAndRollback:
             assert "Unrelated" in content
             assert status == "completed"
             assert (
-                connection.execute(
-                    "SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 1"
-                ).fetchone()[0]
+                connection.execute("SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 1").fetchone()[0]
                 == 3
             )
             assert (
-                connection.execute(
-                    "SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 2"
-                ).fetchone()[0]
+                connection.execute("SELECT COUNT(*) FROM knowledge_triples WHERE item_id = 2").fetchone()[0]
                 == 1
             )
             archived_content, archived_restored_status = connection.execute(

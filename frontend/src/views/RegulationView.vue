@@ -27,8 +27,7 @@ const authStore = useAuthStore()
 const regulations = ref([])
 const total = ref(0)
 const page = ref(1)
-// 防过期交给 useAsyncGuard：搜索/翻页共用 latestKey 'regulations'，
-// 只有最后一次请求能写列表；loading 只看 pending，error 由 guard 统一收口。
+// 防过期交给 useAsyncGuard：搜索/翻页共用 latestKey 'regulations'， 只有最后一次请求能写列表；loading 只看 pending，error 由 guard 统一收口
 const { loading, error, run } = useAsyncGuard('搜索失败')
 const query = ref('')
 const category = ref('')
@@ -48,7 +47,7 @@ const deletingReg = ref(null)
 const deleting = ref(false)
 const deleteError = ref('')
 
-/** 输入法选字时的 Enter 只上屏，不触发搜索。 */
+/** 输入法选字时的 Enter 只上屏，不触发搜索 */
 function onSearchEnter(event) {
   if (isImeEnter(event)) return
   doSearch()
@@ -78,11 +77,15 @@ onMounted(() => {
   doSearch()
 })
 
+/** do检索信息 */
 async function doSearch() {
   page.value = 1
   await fetchPage()
 }
 
+/**
+ * 抓取页码信息
+ */
 async function fetchPage() {
   const data = await run(
     () =>
@@ -100,17 +103,20 @@ async function fetchPage() {
   total.value = data.total
 }
 
+/** change页码信息 */
 function changePage(next) {
   page.value = next
   fetchPage()
 }
 
+/** 重置Filters信息 */
 function resetFilters() {
   query.value = ''
   category.value = ''
   doSearch()
 }
 
+/** 显示ReindexNotice信息 */
 function showReindexAllNotice(result) {
   const total = result?.total ?? 0
   const indexed = result?.indexed ?? 0
@@ -124,23 +130,31 @@ function showReindexAllNotice(result) {
 
 // 管理员：表单处理
 
+/** 打开NewForm信息 */
 function openNewForm() {
   editingReg.value = null
   formError.value = ''
   showForm.value = true
 }
 
+/** 打开EditForm信息 */
 function openEditForm(reg) {
   editingReg.value = reg
   formError.value = ''
   showForm.value = true
 }
 
+/** 打开EditDetail信息 */
 function openEditFromDetail(reg) {
   selectedReg.value = null
   openEditForm(reg)
 }
 
+/**
+ * 处理保存信息
+ *
+ * @param data 参数值
+ */
 async function handleSave(data) {
   formSaving.value = true
   formError.value = ''
@@ -162,12 +176,16 @@ async function handleSave(data) {
   }
 }
 
+/** 处理删除Click信息 */
 function handleDeleteClick(reg) {
   deletingReg.value = reg
   deleteError.value = ''
   showDeleteConfirm.value = true
 }
 
+/**
+ * 处理删除确认信息
+ */
 async function handleDeleteConfirm() {
   if (!deletingReg.value) return
   const deletedId = deletingReg.value.id
@@ -180,14 +198,16 @@ async function handleDeleteConfirm() {
     notify('规章已删除')
     doSearch()
   } catch (e) {
-    // 失败时报在确认框内部：页面横幅会被弹窗遮罩挡住，而横幅上的「重试」
-    // 重跑的是搜索，对删除失败文不对题。确认框留着，用户可直接再试一次。
+    // 失败时报在确认框内部：页面横幅会被弹窗遮罩挡住，而横幅上的「重试」 重跑的是搜索，对删除失败文不对题
     deleteError.value = extractErrorMessage(e, '删除失败')
   } finally {
     deleting.value = false
   }
 }
 
+/**
+ * 处理Reindex信息
+ */
 async function handleReindexAll() {
   reindexing.value = true
   error.value = ''
@@ -202,6 +222,11 @@ async function handleReindexAll() {
   }
 }
 
+/**
+ * 处理ReindexOne信息
+ *
+ * @param reg 参数值
+ */
 async function handleReindexOne(reg) {
   if (reindexingId.value) return
   error.value = null
@@ -274,9 +299,7 @@ async function handleReindexOne(reg) {
     </div>
 
     <div v-else class="reg-list">
-      <!-- 卡片外壳本身不可点：整卡 @click 会让键盘用户只能靠卡内小按钮进详情，
-           而把外壳声明成 role="button" 又会出现「按钮里套按钮」。入口统一收敛到
-           卡片内的「查看全文」按钮（带 aria-label），鼠标与键盘走同一入口。 -->
+      <!-- 卡片外壳本身不可点：整卡 @click 会让键盘用户只能靠卡内小按钮进详情， -->
       <div v-for="reg in regulations" :key="reg.id" class="reg-card">
         <div class="reg-header">
           <h3>{{ reg.title }}</h3>
@@ -393,8 +416,8 @@ async function handleReindexOne(reg) {
   gap: var(--space-3);
 }
 
-/* 卡片外壳。与 KnowledgeManageView 的卡片长得像，但不共用样式，改一边不会同步另一边。 */
-/* 不设 cursor: pointer：外壳不可点，可点的只有卡内「查看全文」等按钮。 */
+/** 卡片外壳 */
+/** 不设 cursor: pointer：外壳不可点，可点的只有卡内「查看全文」等按钮 */
 .reg-card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -451,7 +474,7 @@ async function handleReindexOne(reg) {
   color: var(--color-primary-text);
 }
 
-/* 悬停或键盘聚焦时显示操作；触屏没有 hover，必须常显。 */
+/** 悬停或键盘聚焦时显示操作；触屏没有 hover，必须常显 */
 .card-actions {
   display: flex;
   gap: 2px;
@@ -490,8 +513,7 @@ async function handleReindexOne(reg) {
     color var(--transition-fast);
 }
 
-/* 视觉保持原尺寸，实际命中区扩到 40px：四个操作按钮 gap 2px 相邻，
-   视觉尺寸加大会挤散卡片，扩命中区才是达 WCAG 2.5.8（24×24）的正确做法。 */
+/** 视觉保持原尺寸，实际命中区扩到 40px：四个操作按钮 gap 2px 相邻， */
 .act-btn::before {
   content: '';
   position: absolute;
@@ -504,8 +526,7 @@ async function handleReindexOne(reg) {
 }
 .act-del:hover {
   background: var(--color-error-bg);
-  /* 错误底色上的前景用 --color-error-text：亮色下 --color-error 只有 4.4:1，
-     达不到 4.5:1。与 .tag-remove:hover / .attach-del:hover 同款。 */
+  /** 错误底色上的前景用 --color-error-text：亮色下 --color-error 只有 4.4:1， */
   color: var(--color-error-text);
 }
 

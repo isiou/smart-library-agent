@@ -78,9 +78,7 @@ async def _model_image_blocks(text: str, images) -> list[dict]:
         blocks.append(
             {
                 "type": "image_url",
-                "image_url": {
-                    "url": f"data:{image.mime};base64,{base64.b64encode(data).decode('ascii')}"
-                },
+                "image_url": {"url": f"data:{image.mime};base64,{base64.b64encode(data).decode('ascii')}"},
             }
         )
     return blocks
@@ -164,17 +162,12 @@ async def fetch_web_page(url: str) -> str | list[dict]:
     with suppress(Exception):
         html_images = await fetch_html_image_urls(value)
         known = {image_url for image_url, _ in image_urls}
-        image_urls.extend(
-            (image_url, alt) for image_url, alt in html_images if image_url not in known
-        )
+        image_urls.extend((image_url, alt) for image_url, alt in html_images if image_url not in known)
     image_urls = image_urls[:4]
     cached_images = []
     if image_urls:
         results = await asyncio.gather(
-            *[
-                cache_image(image_url, alt=alt, source_url=value)
-                for image_url, alt in image_urls
-            ],
+            *[cache_image(image_url, alt=alt, source_url=value) for image_url, alt in image_urls],
             return_exceptions=True,
         )
         cached_images = [item for item in results if not isinstance(item, Exception)]
@@ -208,9 +201,6 @@ async def fetch_web_page(url: str) -> str | list[dict]:
             return f"已抓取「{page.title or value}」，但页面没有可提取的正文或图片。"
         return text
     if not vision_available():
-        return (
-            text
-            + "\n当前对话模型不支持图片输入；图片已展示，但模型仅依据网页正文回答。"
-        )
+        return text + "\n当前对话模型不支持图片输入；图片已展示，但模型仅依据网页正文回答。"
     blocks = await _model_image_blocks(text, cached_images)
     return blocks if len(blocks) > 1 else text + "\n图片已展示，但未能附加到模型输入。"

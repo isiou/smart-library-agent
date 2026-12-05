@@ -1,10 +1,4 @@
-// 馆藏布局的几何守卫（v5.1 直角化手动描点模型）。
-//
-// v5.1 的源数据是手动描点像素坐标；这里守住四类静默退化：
-//   1) 楼层比例丢失，或手绘斜边/零宽台阶重新出现；
-//   2) 中庭不是统一的居中矩形，或图元锚点被放到图元/裁切框之外；
-//   3) 分区引用了不存在的 feature，或空分组被悄悄当成可定位区域；
-//   4) UV 与源像素不一致，导致页面画到另一层或画布外。
+// 馆藏布局的几何守卫（v5.1 直角化手动描点模型）
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -25,6 +19,7 @@ const layout = JSON.parse(fs.readFileSync(layoutPath, 'utf8'))
 const floors = layout.floors || []
 const failures = []
 
+/** 检查UV信息 */
 function checkUV(point, where) {
   if (!Array.isArray(point) || point.length !== 2) {
     failures.push(`${where} 不是 [u,v]`)
@@ -37,6 +32,14 @@ function checkUV(point, where) {
   return true
 }
 
+/**
+ * 检查Ring信息
+ *
+ * @param ring 参数值
+ * @param where 参数值
+ *
+ * @returns 处理结果
+ */
 function checkRing(ring, where) {
   if (!Array.isArray(ring) || ring.length < 3) {
     failures.push(`${where} 至少需要 3 个点`)
@@ -50,6 +53,7 @@ function checkRing(ring, where) {
   return ok
 }
 
+/** 判断Orthogonal信息 */
 function isOrthogonal(ring) {
   return ring.every((point, index) => {
     const other = ring[(index + 1) % ring.length]
@@ -57,6 +61,14 @@ function isOrthogonal(ring) {
   })
 }
 
+/**
+ * 检查SourceRing信息
+ *
+ * @param ring 参数值
+ * @param where 参数值
+ *
+ * @returns 处理结果
+ */
 function checkSourceRing(ring, where) {
   if (!Array.isArray(ring) || ring.length < 4) {
     failures.push(`${where} 至少需要 4 个点`)
@@ -84,6 +96,14 @@ function checkSourceRing(ring, where) {
   return ok
 }
 
+/**
+ * pointPolygon信息
+ *
+ * @param point 参数值
+ * @param ring 参数值
+ *
+ * @returns 处理结果
+ */
 function pointInPolygon(point, ring) {
   const [x, y] = point
   let inside = false
@@ -98,6 +118,13 @@ function pointInPolygon(point, ring) {
   return inside
 }
 
+/**
+ * 检查Projected信息
+ *
+ * @param points 参数值
+ * @param floor 参数值
+ * @param where 参数值
+ */
 function checkProjected(points, floor, where) {
   if (!points.length) {
     failures.push(`${where} 无法换算到平面坐标`)
@@ -158,7 +185,7 @@ for (const floor of floors) {
   }
 
   if (!checkSourceRing(floor.footprintPx, `${where} footprintPx`)) {
-    // 继续检查图元，便于一次看到全部问题。
+    // 继续检查图元，便于一次看到全部问题
   }
   const footprint = floor.footprintUV || []
   checkRing(footprint, `${where} footprintUV`)
@@ -294,7 +321,7 @@ for (const floor of floors) {
   }
 }
 
-// 分类兜底链路依赖这些代码；缺少任何一个时页面会静默退到“仅楼层”。
+// 校验分类兜底链路的常量定义
 for (const code of [
   'A',
   'B',

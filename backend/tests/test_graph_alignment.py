@@ -80,9 +80,7 @@ class TestEntityResolver:
 
     def test_alias_chain_is_followed(self):
         """别名链被传递解析"""
-        resolver = EntityResolver(
-            {"嘉庚学院": "厦门大学嘉庚学院", "厦大嘉庚": "嘉庚学院"}
-        )
+        resolver = EntityResolver({"嘉庚学院": "厦门大学嘉庚学院", "厦大嘉庚": "嘉庚学院"})
         assert resolver.canonical("厦大嘉庚") == "厦门大学嘉庚学院"
 
     def test_variants_include_alias_surfaces(self):
@@ -99,9 +97,7 @@ class TestEntityResolver:
 
     def test_alias_chain_is_included_in_variants_and_aliases(self):
         """别名链同时进入变体与反查"""
-        resolver = EntityResolver(
-            {"嘉庚学院": "厦门大学嘉庚学院", "厦大嘉庚": "嘉庚学院"}
-        )
+        resolver = EntityResolver({"嘉庚学院": "厦门大学嘉庚学院", "厦大嘉庚": "嘉庚学院"})
         assert "厦大嘉庚" in resolver.variants("厦门大学嘉庚学院")
         assert set(resolver.aliases_of("厦门大学嘉庚学院")) == {"嘉庚学院", "厦大嘉庚"}
 

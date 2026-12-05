@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 活动中心内的阅读活动档案视图。
- *
- * 这里展示官网“阅读活动”各专题的文章目录，而不是排期活动：发布日期不是活动时间，
- * 所以不提供“即将开始/进行中”筛选，活动报名与时间以原文为准。
- */
+/** 活动中心内的阅读活动档案视图 */
 import { computed, nextTick, onMounted, ref } from 'vue'
 import * as api from '../../api/reading'
 import AppIcon from '../common/AppIcon.vue'
@@ -35,7 +30,7 @@ const activeProjectLabel = computed(
   () => projects.value.find((item) => item.key === project.value)?.label || '全部专题',
 )
 
-/** 专题书架只展示收录量最高的 6 个；其余收进“更多专题”，避免 20 项平铺压过正文。 */
+/** 专题书架只展示收录量最高的 6 个；其余收进“更多专题”，避免 20 项平铺压过正文 */
 const featuredProjects = computed(() =>
   [...projects.value]
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'))
@@ -46,7 +41,7 @@ const remainingProjects = computed(() => {
   return projects.value.filter((item) => !featured.has(item.key))
 })
 
-/** 当前页文章按发布日期分组；跨页时同月标题可能重复，这是分页边界，不伪造汇总。 */
+/** 当前页文章按发布日期分组；跨页时同月标题可能重复，这是分页边界，不伪造汇总 */
 const monthGroups = computed(() => {
   const groups = []
   const byKey = new Map()
@@ -63,26 +58,33 @@ const monthGroups = computed(() => {
   return groups
 })
 
+/** monthLabel信息 */
 function monthLabel(key) {
   if (key === 'undated') return '日期未注明'
   const [year, month] = key.split('-')
   return `${year}年${Number(month)}月`
 }
 
+/** day信息 */
 function dayOf(value) {
   return typeof value === 'string' && value.length >= 10 ? value.slice(8, 10) : '—'
 }
 
+/** monthShort信息 */
 function monthShort(value) {
   return typeof value === 'string' && value.length >= 7 ? `${value.slice(0, 4)}.${value.slice(5, 7)}` : '—'
 }
 
+/** 滚动Archive信息 */
 function scrollToArchive() {
   nextTick(() => {
     archiveRef.value?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
   })
 }
 
+/**
+ * 加载信息
+ */
 async function load() {
   const ticket = ++loadSeq
   const data = await run(
@@ -96,7 +98,7 @@ async function load() {
     { latest: true, latestKey: 'reading-list' },
   )
   if (!data) {
-    // 只有仍然是最后一次请求时才清空：同一筛选重试时，旧请求失败不能清掉新结果。
+    // 只有仍然是最后一次请求时才清空：同一筛选重试时，旧请求失败不能清掉新结果
     if (ticket === loadSeq) {
       items.value = []
       total.value = 0
@@ -109,6 +111,7 @@ async function load() {
   total.value = data.total || 0
 }
 
+/** 选择Project信息 */
 function selectProject(key) {
   if (key === project.value) return
   project.value = key
@@ -120,10 +123,12 @@ function selectProject(key) {
   scrollToArchive()
 }
 
+/** changeProject信息 */
 function changeProject(event) {
   selectProject(event.target.value)
 }
 
+/** 应用查询信息 */
 function applyQuery() {
   appliedQuery.value = query.value.trim()
   page.value = 1
@@ -131,11 +136,13 @@ function applyQuery() {
   scrollToArchive()
 }
 
+/** 检索Enter信息 */
 function onSearchEnter(event) {
   if (isImeEnter(event)) return
   applyQuery()
 }
 
+/** 重置Filters信息 */
 function resetFilters() {
   project.value = ''
   query.value = ''
@@ -146,10 +153,12 @@ function resetFilters() {
   scrollToArchive()
 }
 
+/** guardExternalLink信息 */
 function guardExternalLink(event, url) {
   if (!safeExternalUrl(url)) event.preventDefault()
 }
 
+/** go页码信息 */
 function goPage(next) {
   if (next === page.value) return
   page.value = next

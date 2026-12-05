@@ -42,6 +42,9 @@ async def recognize_document(file_path: str, purpose: str = "text_recognition") 
 
     Raises:
         OcrError: 未配置、上游失败或响应畸形
+
+    Returns:
+        文本结果
     """
     if not DEEPSEEK_API_KEY:
         raise OcrError("OCR 服务未配置")

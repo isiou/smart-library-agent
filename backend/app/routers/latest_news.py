@@ -63,44 +63,44 @@ async def get_news(
         include_unpublished: 是否包含未发布条目
         page: 页码，从 1 开始
         size: 每页条数
+        request: 请求参数
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
     """
-    rate_limit.check(
-        request, current_user, limit=rate_limit.READ_LIMIT, scope="latest_news_read"
-    )
-    resolved_status = _resolve_status(
-        is_admin(current_user), status, include_unpublished
-    )
+    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="latest_news_read")
+    resolved_status = _resolve_status(is_admin(current_user), status, include_unpublished)
     items, total = await svc.list_news(
         session, category=category, q=q, status=resolved_status, page=page, size=size
     )
     output = [LatestNewsSummaryOut.model_validate(item) for item in items]
     if not is_admin(current_user):
-        output = [
-            item.model_copy(update={"review_reason": None, "reviewed_at": None})
-            for item in output
-        ]
+        output = [item.model_copy(update={"review_reason": None, "reviewed_at": None}) for item in output]
     return LatestNewsListOut(items=output, total=total, page=page, size=size)
 
 
 @router.get("/admin/status", response_model=LatestNewsStatsOut)
-async def get_admin_status(
-    _admin_user=Depends(require_admin), session: AsyncSession = Depends(get_session)
-):
-    """查询各状态消息计数与最近一次同步记录"""
+async def get_admin_status(_admin_user=Depends(require_admin), session: AsyncSession = Depends(get_session)):
+    """查询各状态消息计数与最近一次同步记录
+
+    Args:
+        _admin_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     status_rows = (
-        await session.execute(
-            select(LatestNews.status, func.count()).group_by(LatestNews.status)
-        )
+        await session.execute(select(LatestNews.status, func.count()).group_by(LatestNews.status))
     ).all()
     status_counts = {status: int(n or 0) for status, n in status_rows}
     counts = {
-        status: status_counts.get(status, 0)
-        for status in ("published", "pending", "withdrawn", "rejected")
+        status: status_counts.get(status, 0) for status in ("published", "pending", "withdrawn", "rejected")
     }
     total = sum(counts.values())
-    last = await session.scalar(
-        select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(1)
-    )
+    last = await session.scalar(select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(1))
     return LatestNewsStatsOut(total=total, **counts, last_sync=last)
 
 
@@ -120,10 +120,20 @@ async def manual_sync(
     session: AsyncSession = Depends(get_session),
     _admin_user=Depends(require_admin),
 ):
-    """后台手动同步官网栏目并立即返回 202"""
-    rate_limit.check(
-        request, _admin_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
-    )
+    """后台手动同步官网栏目并立即返回 202
+
+    Args:
+        request: 请求参数
+        session: 会话参数
+        _admin_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    rate_limit.check(request, _admin_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     if not ONLINE_DATA_ENABLED:
         raise HTTPException(
             status_code=503,
@@ -139,9 +149,7 @@ async def manual_sync(
     if running is not None:
         raise HTTPException(status_code=409, detail="最新消息同步正在进行，请稍后再试")
     try:
-        record = task_service.start_task(
-            "同步最新消息", _KEY_LATEST_NEWS_SYNC, _run_latest_news_sync
-        )
+        record = task_service.start_task("同步最新消息", _KEY_LATEST_NEWS_SYNC, _run_latest_news_sync)
     except task_service.TaskBusyError as exc:
         return JSONResponse(status_code=409, content=exc.payload())
     return task_service.accepted(record)
@@ -153,7 +161,19 @@ async def get_news_item(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """获取消息详情，未发布消息对非管理员返回 404"""
+    """获取消息详情，未发布消息对非管理员返回 404
+
+    Args:
+        news_id: 整数结果
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     item = await session.get(LatestNews, news_id)
     if item is None or (item.status != "published" and not is_admin(current_user)):
         raise HTTPException(status_code=404, detail="消息不存在")
@@ -177,6 +197,14 @@ async def update_news(
         news_id: 消息 ID
         body: 请求体
         _admin_user: 管理员身份，仅用于权限校验
+        request: 请求参数
+        session: 会话参数
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
     """
     item = await session.get(LatestNews, news_id)
     if item is None:
@@ -191,9 +219,7 @@ async def update_news(
             or parsed.hostname != "library.xujc.com"
             or not parsed.path.endswith("/page.htm")
         ):
-            raise HTTPException(
-                status_code=422, detail="来源链接必须是图书馆官网文章页"
-            )
+            raise HTTPException(status_code=422, detail="来源链接必须是图书馆官网文章页")
         values["source_url"] = str(values["source_url"])
         duplicate = await session.scalar(
             select(LatestNews.id).where(

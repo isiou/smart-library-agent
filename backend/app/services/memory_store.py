@@ -30,14 +30,17 @@ _mem_logger = logging.getLogger(__name__)
 
 
 def _namespace_to_str(namespace: tuple[str, ...]) -> str:
+    """namespacestr信息"""
     return "/".join(str(part) for part in namespace)
 
 
 def _namespace_from_str(namespace: str) -> tuple[str, ...]:
+    """namespacestr信息"""
     return tuple(part for part in namespace.split("/") if part)
 
 
 def _user_id_from_namespace(namespace: tuple[str, ...]) -> int | None:
+    """用户标识namespace信息"""
     if len(namespace) >= 2 and namespace[0] == "users":
         try:
             return int(namespace[1])
@@ -47,15 +50,15 @@ def _user_id_from_namespace(namespace: tuple[str, ...]) -> int | None:
 
 
 def _namespace_prefix_filter(column, namespace: str):
+    """namespace前缀过滤信息"""
     return or_(
         column == namespace,
         column.like(f"{escape_like(namespace)}/%", escape="\\"),
     )
 
 
-def _matches_query_filter(
-    value: dict[str, Any] | None, query_filter: dict[str, Any]
-) -> bool:
+def _matches_query_filter(value: dict[str, Any] | None, query_filter: dict[str, Any]) -> bool:
+    """匹配查询过滤信息"""
     if not isinstance(value, dict):
         return False
     return all(value.get(key) == expected for key, expected in query_filter.items())
@@ -80,12 +83,14 @@ class LibraryMemoryStore(BaseStore):
             key: 键名
             value: 值
             index: 索引位置
+            ttl: 参数值
+
+        Raises:
+            ValueError: 异常情形
         """
         user_id = _user_id_from_namespace(namespace)
         if user_id is None:
-            raise ValueError(
-                "LibraryMemoryStore namespaces must start with ('users', user_id)"
-            )
+            raise ValueError("LibraryMemoryStore namespaces must start with ('users', user_id)")
 
         ns_str = _namespace_to_str(namespace)
         async with async_session() as session:
@@ -128,7 +133,15 @@ class LibraryMemoryStore(BaseStore):
                 await session.commit()
 
     async def aget(self, namespace: tuple[str, ...], key: str) -> Item | None:
-        """读取一条记忆"""
+        """读取一条记忆
+
+        Args:
+            namespace: 参数值
+            key: 文本结果
+
+        Returns:
+            处理结果
+        """
         user_id = _user_id_from_namespace(namespace)
         if user_id is None:
             return None
@@ -159,9 +172,7 @@ class LibraryMemoryStore(BaseStore):
 
     async def _aget_preferences(self, session, user_id: int, key: str) -> Item | None:
         """从标签表现算偏好条目"""
-        result = await session.execute(
-            select(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id)
-        )
+        result = await session.execute(select(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id))
         tags = result.scalars().all()
         if not tags:
             return None
@@ -173,7 +184,12 @@ class LibraryMemoryStore(BaseStore):
         )
 
     async def adelete(self, namespace: tuple[str, ...], key: str) -> None:
-        """删除一条记忆"""
+        """删除一条记忆
+
+        Args:
+            namespace: 参数值
+            key: 文本结果
+        """
         user_id = _user_id_from_namespace(namespace)
         if user_id is None:
             return
@@ -199,7 +215,19 @@ class LibraryMemoryStore(BaseStore):
         query: str | None = None,
         **kwargs,
     ) -> list[Item]:
-        """按命名空间检索记忆列表"""
+        """按命名空间检索记忆列表
+
+        Args:
+            namespace: 参数值
+            limit: 整数结果
+            offset: 整数结果
+            query_filter: 参数值
+            query: 查询参数
+            kwargs: 参数参数
+
+        Returns:
+            处理结果
+        """
         user_id = _user_id_from_namespace(namespace)
         ns_str = _namespace_to_str(namespace)
         async with async_session() as session:
@@ -207,9 +235,7 @@ class LibraryMemoryStore(BaseStore):
             if user_id is not None:
                 stmt = stmt.where(UserMemoryEntry.user_id == user_id)
             if ns_str:
-                stmt = stmt.where(
-                    _namespace_prefix_filter(UserMemoryEntry.namespace, ns_str)
-                )
+                stmt = stmt.where(_namespace_prefix_filter(UserMemoryEntry.namespace, ns_str))
             if not query_filter:
                 stmt = stmt.limit(limit).offset(offset)
             result = await session.execute(stmt)
@@ -222,11 +248,9 @@ class LibraryMemoryStore(BaseStore):
                     ns_str,
                     len(entries),
                 )
-                entries = [
-                    entry
-                    for entry in entries
-                    if _matches_query_filter(entry.value, query_filter)
-                ][offset : offset + limit]
+                entries = [entry for entry in entries if _matches_query_filter(entry.value, query_filter)][
+                    offset : offset + limit
+                ]
 
             return [
                 Item(
@@ -240,16 +264,26 @@ class LibraryMemoryStore(BaseStore):
             ]
 
     async def abatch(self, ops: Iterable[Op]) -> list[Result]:
-        """未实现的接口，改用异步方法"""
-        raise NotImplementedError(
-            "Use individual async methods (aput, aget, asearch, etc.)"
-        )
+        """未实现的接口，改用异步方法
+
+        Args:
+            ops: 参数值
+
+        Raises:
+            NotImplementedError: 异常情形
+        """
+        raise NotImplementedError("Use individual async methods (aput, aget, asearch, etc.)")
 
     def batch(self, ops: Iterable[Op]) -> list[Result]:
-        """未实现的接口，改用异步方法"""
-        raise NotImplementedError(
-            "Use individual async methods (aput, aget, asearch, etc.)"
-        )
+        """未实现的接口，改用异步方法
+
+        Args:
+            ops: 参数值
+
+        Raises:
+            NotImplementedError: 异常情形
+        """
+        raise NotImplementedError("Use individual async methods (aput, aget, asearch, etc.)")
 
     async def alist_namespaces(
         self,
@@ -260,14 +294,23 @@ class LibraryMemoryStore(BaseStore):
         limit: int = 100,
         offset: int = 0,
     ) -> list[tuple[str, ...]]:
-        """列出给定前缀下的子命名空间"""
+        """列出给定前缀下的子命名空间
+
+        Args:
+            prefix: 前缀参数
+            suffix: 参数值
+            max_depth: 参数值
+            limit: 整数结果
+            offset: 整数结果
+
+        Returns:
+            处理结果
+        """
         ns_str = _namespace_to_str(prefix)
         async with async_session() as session:
             stmt = select(UserMemoryEntry.namespace.distinct())
             if ns_str:
-                stmt = stmt.where(
-                    _namespace_prefix_filter(UserMemoryEntry.namespace, ns_str)
-                )
+                stmt = stmt.where(_namespace_prefix_filter(UserMemoryEntry.namespace, ns_str))
             result = await session.execute(stmt)
             rows = result.scalars().all()
             seen = set()
@@ -285,9 +328,7 @@ class LibraryMemoryStore(BaseStore):
 
 
 # 供对话路由管理记忆的辅助函数
-async def upsert_preference_tag(
-    user_id: int, tag: str, source: str = "chat", delta: int = 1
-):
+async def upsert_preference_tag(user_id: int, tag: str, source: str = "chat", delta: int = 1):
     """自增偏好标签权重
 
     Args:
@@ -309,9 +350,7 @@ async def upsert_preference_tag(
             await session.commit()
             return
 
-        session.add(
-            UserPreferenceTag(user_id=user_id, tag=tag, weight=delta, source=source)
-        )
+        session.add(UserPreferenceTag(user_id=user_id, tag=tag, weight=delta, source=source))
         try:
             await session.commit()
         except IntegrityError:
@@ -331,7 +370,14 @@ async def upsert_preference_tag(
 
 
 async def get_user_profile_text(user_id: int) -> str:
-    """将用户数据拼成自然语言画像摘要"""
+    """将用户数据拼成自然语言画像摘要
+
+    Args:
+        user_id: 整数结果
+
+    Returns:
+        文本结果
+    """
     from app.database.models import Book, BorrowingRecord, User
 
     async with async_session() as session:
@@ -386,15 +432,11 @@ async def get_user_profile_text(user_id: int) -> str:
                 if len(content) > 200:
                     content = content[:200].rstrip() + "…"
                 label = kind_labels.get(item.kind, item.kind)
-                item_parts.append(
-                    f"{label}: {item.title}" + (f" — {content}" if content else "")
-                )
+                item_parts.append(f"{label}: {item.title}" + (f" — {content}" if content else ""))
             parts.append("自定义记忆: " + "；".join(item_parts))
 
         pref_result = await session.execute(
-            select(UserReadingPreference).where(
-                UserReadingPreference.user_id == user_id
-            )
+            select(UserReadingPreference).where(UserReadingPreference.user_id == user_id)
         )
         pref = pref_result.scalar_one_or_none()
         if pref:
@@ -429,20 +471,14 @@ async def get_user_profile_text(user_id: int) -> str:
 
 
 async def reset_user_memory(user_id: int):
-    """删除用户的全部长期记忆"""
+    """删除用户的全部长期记忆
+
+    Args:
+        user_id: 整数结果
+    """
     async with async_session() as session:
-        await session.execute(
-            delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id)
-        )
-        await session.execute(
-            delete(UserMemoryEntry).where(UserMemoryEntry.user_id == user_id)
-        )
-        await session.execute(
-            delete(UserMemoryItem).where(UserMemoryItem.user_id == user_id)
-        )
-        await session.execute(
-            delete(UserReadingPreference).where(
-                UserReadingPreference.user_id == user_id
-            )
-        )
+        await session.execute(delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id))
+        await session.execute(delete(UserMemoryEntry).where(UserMemoryEntry.user_id == user_id))
+        await session.execute(delete(UserMemoryItem).where(UserMemoryItem.user_id == user_id))
+        await session.execute(delete(UserReadingPreference).where(UserReadingPreference.user_id == user_id))
         await session.commit()

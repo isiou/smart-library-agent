@@ -1,11 +1,5 @@
 <script setup>
-/**
- * 线上展览编辑器。
- *
- * 管理端在发布 AI 生成的展线前需要逐项校对：章节、展项顺序、展项说明与来源。
- * 保存走 `PUT /special-collections/exhibitions/{id}`，整份展项一起提交 ——
- * 后端按数组顺序重建 `ExhibitionStop` 并重算章节的 `stop_orders`。
- */
+/** 线上展览编辑器 */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
 import * as api from '../../api/specialCollection'
@@ -58,6 +52,7 @@ let searchTimer = null
 const canAddSections = computed(() => form.sections.length < 20)
 const canAddStops = computed(() => form.stops.length < 50)
 
+/** 归一化Sections信息 */
 function normalizeSections(sections) {
   const list = Array.isArray(sections) ? sections : []
   return list.map((section) => ({
@@ -67,6 +62,13 @@ function normalizeSections(sections) {
   }))
 }
 
+/**
+ * 归一化Stops信息
+ *
+ * @param stops 参数值
+ *
+ * @returns 处理结果
+ */
 function normalizeStops(stops) {
   const list = Array.isArray(stops) ? stops : []
   return [...list]
@@ -80,6 +82,7 @@ function normalizeStops(stops) {
     }))
 }
 
+/** 归一化Sources信息 */
 function normalizeSources(sources) {
   return (Array.isArray(sources) ? sources : []).map((source) => ({
     label: source?.label || '',
@@ -92,10 +95,12 @@ const hasUnsavedChanges = computed(
   () => Boolean(initialSnapshot.value) && JSON.stringify(form) !== initialSnapshot.value,
 )
 
+/** snapshotForm信息 */
 function snapshotForm() {
   return JSON.stringify(form)
 }
 
+/** request关闭信息 */
 function requestClose() {
   if (saving.value) return
   if (hasUnsavedChanges.value) {
@@ -105,11 +110,17 @@ function requestClose() {
   emit('close')
 }
 
+/** discard关闭信息 */
 function discardAndClose() {
   showDiscardConfirm.value = false
   emit('close')
 }
 
+/**
+ * fillForm信息
+ *
+ * @param data 参数值
+ */
 function fillForm(data) {
   form.title = data.title || ''
   form.subtitle = data.subtitle || ''
@@ -125,6 +136,9 @@ function fillForm(data) {
   initialSnapshot.value = snapshotForm()
 }
 
+/**
+ * 加载信息
+ */
 async function load() {
   if (!props.show) return
   loadFailed.value = false
@@ -139,7 +153,7 @@ async function load() {
   } catch (e) {
     if (ticket === loadSeq) {
       error.value = extractErrorMessage(e, '无法读取展览')
-      // 读取失败时表单是空的，允许保存会用空 sections/stops 覆盖原展览。
+      // 读取失败时表单是空的，允许保存会用空 sections/stops 覆盖原展览
       loadFailed.value = true
     }
   } finally {
@@ -149,22 +163,26 @@ async function load() {
 
 watch(() => [props.show, props.exhibitionId], load, { immediate: true })
 
+/** maxSection索引信息 */
 function maxSectionIndex() {
   return Math.max(form.sections.length - 1, 0)
 }
 
+/** clampStops信息 */
 function clampStops() {
   for (const stop of form.stops) {
     stop.section_index = Math.min(Math.max(Number(stop.section_index) || 0, 0), maxSectionIndex())
   }
 }
 
+/** addSection信息 */
 function addSection() {
   form.sections.push({ title: `第 ${form.sections.length + 1} 章`, description: '', stop_orders: [] })
 }
 
+/** 移除Section信息 */
 function removeSection(index) {
-  // 编辑中的删除不会立即落库，取消整个编辑器即可还原；不额外弹确认。
+  // 编辑中的删除不会立即落库，取消整个编辑器即可还原；不额外弹确认
   const target = Math.max(index - 1, 0)
   form.sections.splice(index, 1)
   for (const stop of form.stops) {
@@ -174,6 +192,7 @@ function removeSection(index) {
   clampStops()
 }
 
+/** moveSection信息 */
 function moveSection(index, delta) {
   const next = index + delta
   if (next < 0 || next >= form.sections.length) return
@@ -185,6 +204,7 @@ function moveSection(index, delta) {
   }
 }
 
+/** add停止信息 */
 function addStop(item) {
   if (form.stops.some((stop) => stop.item_id === item.id)) return
   form.stops.push({
@@ -196,10 +216,12 @@ function addStop(item) {
   })
 }
 
+/** 移除停止信息 */
 function removeStop(index) {
   form.stops.splice(index, 1)
 }
 
+/** move停止信息 */
 function moveStop(index, delta) {
   const next = index + delta
   if (next < 0 || next >= form.stops.length) return
@@ -207,20 +229,22 @@ function moveStop(index, delta) {
   form.stops.splice(next, 0, stop)
 }
 
+/** addSource信息 */
 function addSource() {
   form.sources.push({ label: '', url: '', kind: 'reference' })
 }
 
+/** 移除Source信息 */
 function removeSource(index) {
   form.sources.splice(index, 1)
 }
 
 let stopSearchSeq = 0
 
-// 行稳定标识：只用于 v-for 跟踪 DOM 复用，不进数据模型、不进保存 payload。
-// 删除或上移/下移行时按 index 复用 DOM 会让焦点与输入法组合状态跳到别的行。
+// 行稳定标识：只用于 v-for 跟踪 DOM 复用，不进数据模型、不进保存 payload
 const rowUids = new WeakMap()
 let rowUidSeed = 0
+/** rowUid信息 */
 function rowUid(row) {
   let uid = rowUids.get(row)
   if (!uid) {
@@ -231,6 +255,9 @@ function rowUid(row) {
   return uid
 }
 
+/**
+ * 检索Stops信息
+ */
 function searchStops() {
   window.clearTimeout(searchTimer)
   const ticket = ++stopSearchSeq
@@ -255,6 +282,7 @@ function searchStops() {
   }, 250)
 }
 
+/** validSourceUrl信息 */
 function validSourceUrl(value) {
   return Boolean(safeExternalUrl(value))
 }
@@ -263,6 +291,9 @@ onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
 })
 
+/**
+ * 保存信息
+ */
 async function save() {
   if (!form.title.trim()) {
     error.value = '展览标题不能为空'

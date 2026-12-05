@@ -18,9 +18,6 @@ def test_publish_respects_total_card_limit():
     """卡片总数达到上限后拒绝继续发布"""
     collector = CardCollector()
     for index in range(6):
-        assert (
-            collector.publish("web_images", f"page-{index}", [{"id": str(index)}])
-            is True
-        )
+        assert collector.publish("web_images", f"page-{index}", [{"id": str(index)}]) is True
     assert collector.publish("form", "ask", [{"id": "late"}]) is False
     assert len(collector.items) == 6

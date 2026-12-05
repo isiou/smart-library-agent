@@ -13,9 +13,7 @@ from sqlalchemy import select
 from app.services.agent_service import AgentService
 
 
-def _search_item(
-    item_id: str = "srvtoolu_s_1", kind: str = "search", status: str = "completed"
-) -> dict:
+def _search_item(item_id: str = "srvtoolu_s_1", kind: str = "search", status: str = "completed") -> dict:
     """构造一个流式聚合后的 `web_search_call` 块；`index` 是聚合器留下的临时键"""
     return {
         "type": "web_search_call",
@@ -59,6 +57,7 @@ class _FakeAgent:
     """按脚本回放事件的 Agent 替身"""
 
     def __init__(self, events: list[dict]):
+        """初始化信息"""
         self.events = events
 
     async def astream_events(self, *args, **kwargs):
@@ -80,9 +79,7 @@ def _install_agent(monkeypatch, events: list[dict]) -> None:
 async def _collect() -> list[dict]:
     """驱动 run_stream 并收集全部事件"""
     emitted: list[dict] = []
-    async for event in AgentService.run_stream(
-        [{"role": "user", "content": "测试问题"}]
-    ):
+    async for event in AgentService.run_stream([{"role": "user", "content": "测试问题"}]):
         emitted.append(event)
     return emitted
 
@@ -101,9 +98,7 @@ class TestCapture:
                     "event": "on_chat_model_end",
                     "run_id": "r1",
                     "data": {
-                        "output": AIMessage(
-                            content=[item, {"type": "text", "text": "回答", "index": 1}]
-                        )
+                        "output": AIMessage(content=[item, {"type": "text", "text": "回答", "index": 1}])
                     },
                 },
             ],
@@ -130,28 +125,20 @@ class TestCapture:
                 {
                     "event": "on_chat_model_end",
                     "run_id": "r2",
-                    "data": {
-                        "output": AIMessage(
-                            content=[item, {"type": "text", "text": "最终回答"}]
-                        )
-                    },
+                    "data": {"output": AIMessage(content=[item, {"type": "text", "text": "最终回答"}])},
                 },
             ],
         )
 
         emitted = await _collect()
         done = next(event for event in emitted if event["type"] == "done")
-        assert [entry["id"] for entry in done["data"]["server_tool_items"]] == [
-            item["id"]
-        ]
+        assert [entry["id"] for entry in done["data"]["server_tool_items"]] == [item["id"]]
 
 
 class TestPersistence:
     """落库：助手消息保存 item，供后续回合原样回传上游"""
 
-    async def test_route_persists_items_to_chat_message(
-        self, client, student, monkeypatch
-    ):
+    async def test_route_persists_items_to_chat_message(self, client, student, monkeypatch):
         """路由把 done 帧的 item 写进助手消息"""
         from app.database.models import ChatMessage
         from app.database.session import async_session
@@ -169,17 +156,15 @@ class TestPersistence:
             }
 
         async def fake_title(content: str) -> str:
+            """fake标题信息"""
             return "联网工具落库"
 
         async def fake_clear(cls, session_id):
+            """fake清空信息"""
             return None
 
-        monkeypatch.setattr(
-            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-        )
-        monkeypatch.setattr(
-            chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
-        )
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
         monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
         created = client.post("/api/v1/chat/sessions", json={}, headers=student)
@@ -222,6 +207,7 @@ class _BlockChunk:
     """只带内容块的流式分片；聚合器把 `web_search_call` 放在 content 里"""
 
     def __init__(self, content: list):
+        """初始化信息"""
         self.content = content
         self.additional_kwargs = {}
         self.tool_call_chunks = []
@@ -329,12 +315,7 @@ class TestTimeline:
         ]
         # 回归绊线：块被误判成工具调用信号时，这里会多一个 token_reset 并吞掉回答
         assert not [event for event in emitted if event["type"] == "token_reset"]
-        assert (
-            "".join(
-                event["data"]["text"] for event in emitted if event["type"] == "token"
-            )
-            == "回答"
-        )
+        assert "".join(event["data"]["text"] for event in emitted if event["type"] == "token") == "回答"
 
 
 class TestTimelinePersistence:
@@ -359,14 +340,11 @@ class TestTimelinePersistence:
             yield {"type": "done", "data": {"reasoning_seconds": None}}
 
         async def fake_clear(cls, session_id):
+            """fake清空信息"""
             return None
 
-        monkeypatch.setattr(
-            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-        )
-        monkeypatch.setattr(
-            chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
-        )
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
 
         created = client.post("/api/v1/chat/sessions", json={}, headers=student)
         assert created.status_code == 201, created.text
@@ -400,18 +378,16 @@ class TestContract:
     """列、迁移与响应边界"""
 
     def test_model_declares_the_column(self):
+        """测试模型declarescolumn信息"""
         from app.database.models import ChatMessage
 
         assert "server_tool_items" in ChatMessage.__table__.columns
 
     def test_migration_covers_server_tool_items(self):
         """存量库补列；漏掉时首次写入助手消息静默失败"""
-        import pathlib
+        from tests.conftest import migration_columns
 
-        from app.database import session as session_module
-
-        source = pathlib.Path(session_module.__file__).read_text(encoding="utf-8")
-        assert "chat_messages ADD COLUMN server_tool_items" in source
+        assert "server_tool_items" in migration_columns()["chat_messages"]
 
     def test_response_does_not_expose_items(self):
         """signature 只回传上游，不下发前端"""
@@ -515,9 +491,7 @@ class TestReplay:
         with caplog.at_level(logging.INFO, logger="app.services.agent_service"):
             _replay_messages(messages)
 
-        dropped = [
-            record for record in caplog.records if "丢弃最旧" in record.getMessage()
-        ]
+        dropped = [record for record in caplog.records if "丢弃最旧" in record.getMessage()]
         assert dropped, caplog.text
         assert "丢弃最旧 5 条" in dropped[0].getMessage()
 
@@ -544,17 +518,15 @@ class TestReplay:
             yield {"type": "done", "data": {"reasoning_seconds": None}}
 
         async def fake_title(content: str) -> str:
+            """fake标题信息"""
             return "历史回传"
 
         async def fake_clear(cls, session_id):
+            """fake清空信息"""
             return None
 
-        monkeypatch.setattr(
-            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-        )
-        monkeypatch.setattr(
-            chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
-        )
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+        monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
         monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
         created = client.post("/api/v1/chat/sessions", json={}, headers=student)
@@ -574,9 +546,7 @@ class TestReplay:
             assistant = [m for m in messages if m["role"] == "assistant"]
             assert assistant[0]["server_tool_items"] == [item]
             # 回归绊线：空值也带键时，助手判定与历史回放口径会分叉
-            assert all(
-                "server_tool_items" not in m for m in messages if m["role"] == "user"
-            )
+            assert all("server_tool_items" not in m for m in messages if m["role"] == "user")
         finally:
             client.delete(f"/api/v1/chat/sessions/{session_id}", headers=student)
 
@@ -591,6 +561,7 @@ class TestReplay:
         seen: dict = {}
 
         def handler(request: httpx2.Request) -> httpx2.Response:
+            """处理器信息"""
             seen["body"] = json.loads(request.content)
             return httpx2.Response(200, json=_completion())
 
@@ -601,9 +572,7 @@ class TestReplay:
             {"role": "user", "content": "再问一句"},
         ]
 
-        async with httpx2.AsyncClient(
-            transport=httpx2.MockTransport(handler)
-        ) as client:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
             model = DeepSeekChatOpenAI(
                 model="deepseek-flash",
                 api_key="sk-test",
@@ -616,9 +585,7 @@ class TestReplay:
 
         input_ = seen["body"]["input"]
         item_index = next(
-            index
-            for index, entry in enumerate(input_)
-            if entry.get("type") == "web_search_call"
+            index for index, entry in enumerate(input_) if entry.get("type") == "web_search_call"
         )
         message_index = next(
             index

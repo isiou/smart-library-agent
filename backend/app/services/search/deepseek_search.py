@@ -62,6 +62,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _headers() -> dict[str, str]:
+    """请求头信息"""
     return auth_headers(DEEPSEEK_SEARCH_API_KEY)
 
 
@@ -103,27 +104,36 @@ class DeepSeekSearchProvider(SearchProvider):
 
     @classmethod
     def is_configured(cls) -> bool:
-        """判断搜索 API Key 是否已配置"""
+        """判断搜索 API Key 是否已配置
+
+        Returns:
+            布尔结果
+        """
         return bool(DEEPSEEK_SEARCH_API_KEY)
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """返回未配置时的管理员提示"""
+        """返回未配置时的管理员提示
+
+        Returns:
+            文本结果
+        """
         return (
             "在线搜索未配置：请设置 DEEPSEEK_API_KEY（或 DEEPSEEK_SEARCH_API_KEY），"
             "并设 SEARCH_PROVIDER=deepseek。文档 "
             "https://api-docs.deepseek.com/zh-cn/guides/search"
         )
 
-    async def search(
-        self, query: str, limit: int, *, ori_question: str = ""
-    ) -> list[SearchResult]:
+    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
         """执行 DeepSeek 搜索
 
         Args:
             query: 检索词
             limit: 最大返回条数
             ori_question: 用户原始问题
+
+        Returns:
+            处理结果
         """
         payload = {
             "query": _normalize_query(query),
@@ -161,6 +171,9 @@ def validate_fetch_url(url: str) -> str:
 
     Raises:
         ValueError: 链接形状不合法
+
+    Returns:
+        文本结果
     """
     value = (url or "").strip()
     if not value:
@@ -178,19 +191,31 @@ def validate_fetch_url(url: str) -> str:
 
 
 def is_fetch_configured() -> bool:
-    """判断 Fetch 是否已启用且凭据齐备"""
+    """判断 Fetch 是否已启用且凭据齐备
+
+    Returns:
+        布尔结果
+    """
     return bool(DEEPSEEK_FETCH_ENABLED and DEEPSEEK_SEARCH_API_KEY)
 
 
 def fetch_configuration_hint() -> str:
-    """返回未配置时的管理员提示"""
+    """返回未配置时的管理员提示
+
+    Returns:
+        文本结果
+    """
     if not DEEPSEEK_FETCH_ENABLED:
         return "网页抓取已关闭（DEEPSEEK_FETCH_ENABLED=0）。"
     return "网页抓取未配置：请设置 DEEPSEEK_API_KEY（或 DEEPSEEK_SEARCH_API_KEY）。"
 
 
 def fetch_unavailable_message() -> str:
-    """返回未启用时的固定模型文案"""
+    """返回未启用时的固定模型文案
+
+    Returns:
+        文本结果
+    """
     if not DEEPSEEK_FETCH_ENABLED:
         return "网页抓取服务已关闭，请改用馆内资料回答。"
     return "网页抓取服务未配置，请改用馆内资料回答。"
@@ -205,6 +230,9 @@ async def fetch_page(url: str) -> FetchedPage:
     Raises:
         SearchProviderError: 未启用或未配置
         ValueError: 链接形状不合法
+
+    Returns:
+        处理结果
     """
     if not is_fetch_configured():
         logger.warning("DeepSeek 网页抓取不可用：%s", fetch_configuration_hint())

@@ -41,7 +41,14 @@ def _clean(value: Any) -> str:
 
 
 def parse_datetime(value: Any) -> datetime | None:
-    """解析数据集中混杂的日期格式"""
+    """解析数据集中混杂的日期格式
+
+    Args:
+        value: 参数值
+
+    Returns:
+        处理结果
+    """
     if isinstance(value, datetime):
         return value
     if isinstance(value, date):
@@ -68,12 +75,27 @@ def parse_datetime(value: Any) -> datetime | None:
 
 
 def parse_date(value: Any) -> date | None:
+    """解析日期信息
+
+    Args:
+        value: 参数值
+
+    Returns:
+        处理结果
+    """
     parsed = parse_datetime(value)
     return parsed.date() if parsed else None
 
 
 def parse_member_count(members: Any) -> int:
-    """计算研讨室预约的到组人数"""
+    """计算研讨室预约的到组人数
+
+    Args:
+        members: 参数值
+
+    Returns:
+        整数结果
+    """
     text = _clean(members)
     if not text:
         return 1
@@ -81,9 +103,7 @@ def parse_member_count(members: Any) -> int:
     return len(parts) + 1
 
 
-def _xlsx_rows(
-    path: Path, sheet: str | None = None, header_row: int = 1
-) -> Iterator[tuple]:
+def _xlsx_rows(path: Path, sheet: str | None = None, header_row: int = 1) -> Iterator[tuple]:
     """逐行产出工作表数据行"""
     wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
     try:

@@ -30,6 +30,11 @@ async def _pick_two_categories():
 
 
 async def test_build_profiles_ranks_categories_by_borrow_count():
+    """测试构建profilesrankscategoriesborrow统计信息
+
+    Raises:
+        AssertionError: 异常情形
+    """
     majority, minority = await _pick_two_categories()
     if minority is None:
         raise AssertionError("测试库缺少两个不同类目的书目，无法验证类目排序")
@@ -49,36 +54,20 @@ async def test_build_profiles_ranks_categories_by_borrow_count():
 
             # 同一类目 3 次、另一类目 1 次：分组正确时前者必须排在第一位
             for book_id in (majority[0], majority[0], majority[0], minority[0]):
-                session.add(
-                    BorrowingRecord(
-                        user_id=user_id, book_id=book_id, due_date=date(2099, 1, 1)
-                    )
-                )
-            session.add(
-                UserPreferenceTag(
-                    user_id=user_id, tag="探针标签", weight=2.0, source="chat"
-                )
-            )
+                session.add(BorrowingRecord(user_id=user_id, book_id=book_id, due_date=date(2099, 1, 1)))
+            session.add(UserPreferenceTag(user_id=user_id, tag="探针标签", weight=2.0, source="chat"))
             await session.commit()
 
             profiles = await igs.build_profiles(session, embed=False)
-            user_total = (
-                await session.execute(select(func.count(User.id)))
-            ).scalar_one()
+            user_total = (await session.execute(select(func.count(User.id)))).scalar_one()
     finally:
         async with async_session() as session:
             uid = (
-                await session.execute(
-                    select(User.id).where(User.username == probe_username)
-                )
+                await session.execute(select(User.id).where(User.username == probe_username))
             ).scalar_one_or_none()
             if uid is not None:
-                await session.execute(
-                    delete(BorrowingRecord).where(BorrowingRecord.user_id == uid)
-                )
-                await session.execute(
-                    delete(UserPreferenceTag).where(UserPreferenceTag.user_id == uid)
-                )
+                await session.execute(delete(BorrowingRecord).where(BorrowingRecord.user_id == uid))
+                await session.execute(delete(UserPreferenceTag).where(UserPreferenceTag.user_id == uid))
                 await session.execute(delete(User).where(User.id == uid))
             await session.commit()
 
@@ -91,6 +80,7 @@ async def test_build_profiles_ranks_categories_by_borrow_count():
 
 
 def _profile(uid: int, *, tags: list[str], vector: list[float]) -> igs.InterestProfile:
+    """资料信息"""
     return igs.InterestProfile(
         user_id=uid,
         username=f"probe{uid}",
@@ -104,6 +94,7 @@ def _profile(uid: int, *, tags: list[str], vector: list[float]) -> igs.InterestP
 
 
 def test_match_peers_skips_reader_without_interest_terms():
+    """测试matchpeers跳过readerinterestterms信息"""
     me = _profile(1, tags=["文学"], vector=[1.0, 0.0])
     empty = _profile(2, tags=[], vector=[1.0, 0.0])
     peer = _profile(3, tags=["文学"], vector=[1.0, 0.0])
@@ -114,6 +105,7 @@ def test_match_peers_skips_reader_without_interest_terms():
 
 
 def test_build_graph_has_no_peer_edge_without_terms():
+    """测试构建图谱判断peeredgeterms信息"""
     me = _profile(1, tags=["文学"], vector=[1.0, 0.0])
     empty = _profile(2, tags=[], vector=[1.0, 0.0])
 

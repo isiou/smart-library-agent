@@ -20,14 +20,10 @@ from app.tools.common import (
 
 _MAX_MATCHES = 3
 
-_LOCATION_CARD_NOTE = (
-    "\n\n（以上馆藏位置已由界面以卡片呈现，回答中直接说明结论即可，不要逐条复述复本。）"
-)
+_LOCATION_CARD_NOTE = "\n\n（以上馆藏位置已由界面以卡片呈现，回答中直接说明结论即可，不要逐条复述复本。）"
 
 
-def _online_holding_lines(
-    title: str, marc_no: str, holdings: list, call_no: str = ""
-) -> list[str]:
+def _online_holding_lines(title: str, marc_no: str, holdings: list, call_no: str = "") -> list[str]:
     """将在线复本馆藏格式化为行列表"""
     if not holdings:
         fallback = f"，按索书号 {call_no} 排架" if call_no else ""
@@ -62,9 +58,7 @@ def _holding_entry(holding) -> dict:
 
 def _online_card_item(book, holdings: list, call_no: str = "") -> dict:
     """构造在线书目的位置卡片"""
-    first = next(
-        (holding for holding in holdings if holding.location or holding.shelf), None
-    )
+    first = next((holding for holding in holdings if holding.location or holding.shelf), None)
     place = ""
     if first is not None:
         place = " ".join(part for part in (first.location, first.shelf) if part)
@@ -85,9 +79,7 @@ def _online_card_item(book, holdings: list, call_no: str = "") -> dict:
     }
 
 
-async def _online_location(
-    marc_no: str, title: str, call_no: str
-) -> tuple[str, list[dict]]:
+async def _online_location(marc_no: str, title: str, call_no: str) -> tuple[str, list[dict]]:
     """按编号或书名查询在线馆藏位置"""
     from app.services.catalog_service import CatalogError, CatalogService
 
@@ -96,13 +88,9 @@ async def _online_location(
             detail = await CatalogService.get_detail(marc_no)
             if detail is not None:
                 text = "\n".join(
-                    _online_holding_lines(
-                        detail.title, detail.marc_no, detail.holdings, detail.call_no
-                    )
+                    _online_holding_lines(detail.title, detail.marc_no, detail.holdings, detail.call_no)
                 )
-                return text, [
-                    _online_card_item(detail, detail.holdings, detail.call_no)
-                ]
+                return text, [_online_card_item(detail, detail.holdings, detail.call_no)]
             if not title and not call_no:
                 return f"未找到 marc_no={marc_no} 的在线馆藏", []
 
@@ -129,9 +117,7 @@ async def _online_location(
             # 题名匹配仅保留吻合条目
             terms = [term.lower() for term in title.split() if term]
             candidates = [
-                item
-                for item in candidates
-                if terms and all(term in item.title.lower() for term in terms)
+                item for item in candidates if terms and all(term in item.title.lower() for term in terms)
             ]
             if not candidates:
                 return f"未找到《{title}》的在线馆藏位置", []
@@ -143,9 +129,7 @@ async def _online_location(
                 holdings = await CatalogService.get_holdings(item.marc_no)
             except CatalogError:
                 holdings = []
-            lines.extend(
-                _online_holding_lines(item.title, item.marc_no, holdings, item.call_no)
-            )
+            lines.extend(_online_holding_lines(item.title, item.marc_no, holdings, item.call_no))
             items.append(_online_card_item(item, holdings, item.call_no))
         return "\n".join(lines), items
     except CatalogError as exc:
@@ -154,9 +138,7 @@ async def _online_location(
 
 @tool
 @tool_guard("馆藏位置查询暂时不可用，请稍后重试。")
-async def get_book_location(
-    marc_no: str = "", call_no: str = "", title: str = ""
-) -> str:
+async def get_book_location(marc_no: str = "", call_no: str = "", title: str = "") -> str:
     """
     工具作用：查询图书各复本的馆藏位置与借阅状态。
     使用条件：读者询问某本书在哪里、是否在架，或已给出索书号、书目记录号时调用。查书目详情或推荐时改用 `get_book_detail` 或 `recommend_books`。
@@ -189,10 +171,7 @@ async def get_book_location(
         if conditions:
             used_identifier = True
             result = await session.execute(
-                select(Book)
-                .options(joinedload(Book.location))
-                .where(or_(*conditions))
-                .limit(_MAX_MATCHES)
+                select(Book).options(joinedload(Book.location)).where(or_(*conditions)).limit(_MAX_MATCHES)
             )
             books = result.unique().scalars().all()
 
@@ -202,17 +181,12 @@ async def get_book_location(
             fell_back = used_identifier
             conditions = keyword_conditions((Book.title,), title)
             result = await session.execute(
-                select(Book)
-                .options(joinedload(Book.location))
-                .where(*conditions)
-                .limit(_MAX_MATCHES)
+                select(Book).options(joinedload(Book.location)).where(*conditions).limit(_MAX_MATCHES)
             )
             books = result.unique().scalars().all()
 
     if not books:
-        asked = "、".join(
-            x for x in (marc_no and "marc_no", call_no and "call_no") if x
-        )
+        asked = "、".join(x for x in (marc_no and "marc_no", call_no and "call_no") if x)
         if asked and not title:
             return f"未找到 {asked} 对应的馆藏。请核对编号，或改用书名查询。"
         return f"未找到“{title or asked}”的位置信息。请核对书名或编号。"

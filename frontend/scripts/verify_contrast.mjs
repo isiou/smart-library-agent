@@ -1,14 +1,13 @@
-// 对比度守卫：把 style.css 注释里「≥4.5:1」的承诺变成可执行检查。
-// 之前调色只能靠肉眼，语义色小字（success / warning）实测只有 4.5x:1，
-// 几乎没有余量，任何一次调色都可能静默掉到阈值以下。
-// 同时检查亮色 --color-* 令牌在暗色块里都有对应值，防止「只改亮色」的漏改。
+// 校验 style.css 令牌的文字对比度不低于 4.5:1
 import fs from 'node:fs'
 import path from 'node:path'
 
 const root = path.resolve(import.meta.dirname, '..')
 const css = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8')
 
-/** 取出一个顶层规则块的内容（令牌块是扁平的，但注释里可能有花括号，逐字符配平）。 */
+/** 取出一个顶层规则块的内容（令牌块是扁平的，但注释里可能有花括号，逐字符配平）
+ * @param selector 参数值
+ */
 function blockOf(selector) {
   const start = css.indexOf(selector)
   if (start < 0) throw new Error(`找不到选择器 ${selector}`)
@@ -25,6 +24,7 @@ function blockOf(selector) {
   throw new Error(`${selector} 规则块没有闭合`)
 }
 
+/** tokens信息 */
 function tokensOf(selector) {
   const out = new Map()
   for (const match of blockOf(selector).matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
@@ -36,7 +36,7 @@ function tokensOf(selector) {
 const light = tokensOf(':root {')
 const dark = tokensOf(":root[data-theme='dark'] {")
 
-/** #rgb / #rrggbb -> 线性亮度；只处理守卫里用到的纯色值。 */
+/** #rgb / #rrggbb -> 线性亮度；只处理守卫里用到的纯色值 */
 function luminance(value) {
   const hex = value.trim().replace('#', '')
   if (!/^[0-9a-f]{3}$|^[0-9a-f]{6}$/i.test(hex)) return null
@@ -46,6 +46,7 @@ function luminance(value) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
+/** contrast信息 */
 function contrast(fg, bg) {
   const a = luminance(fg)
   const b = luminance(bg)
@@ -55,7 +56,7 @@ function contrast(fg, bg) {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-// [前景, 背景, 最低比值, 说明]：全部是承载信息的文字/控件，按 WCAG AA 4.5:1 检查。
+// [前景, 背景, 最低比值, 说明]：全部是承载信息的文字/控件，按 WCAG AA 4.5:1 检查
 const PAIRS = [
   ['--color-text', '--color-bg', 4.5, '正文 / 页面底'],
   ['--color-text', '--color-surface', 4.5, '正文 / 白卡片'],
@@ -73,8 +74,7 @@ const PAIRS = [
   ['--dh-text-muted', '--dh-hero', 4.5, 'DH 深底次要文字'],
 ]
 
-// 禁用态与纯装饰按 WCAG 豁免 4.5:1；这里只记录基线，防止后续调色继续变淡。
-// DH 金色只用于装饰线/大字，信息性小字必须改用 --dh-ink-soft。
+// 记录禁用态与装饰色的对比度基线
 const EXEMPT = [
   ['--color-text-faint', '--color-surface', '禁用态 / 装饰'],
   ['--dh-gold', '--dh-surface', 'DH 金色装饰'],
@@ -109,8 +109,7 @@ for (const [theme, tokens] of [
   }
 }
 
-// 亮色 --color-* 必须在暗色块里有对应定义；尺寸/动效/阴影令牌不随主题，不在此列。
-// DH 语义色明暗同值是有意的设计选择（独立暖纸子主题），只列清单不判失败。
+// 亮色 --color-* 必须在暗色块里有对应定义；尺寸/动效/阴影令牌不随主题，不在此列
 for (const name of light.keys()) {
   if (!name.startsWith('--color-')) continue
   if (!dark.has(name)) failures.push(`暗色主题缺少令牌定义：${name}`)
@@ -119,12 +118,7 @@ const sameValue = [...light.keys()].filter(
   (name) => name.startsWith('--color-') && dark.has(name) && dark.get(name) === light.get(name),
 )
 
-// UX-01 守卫：DH 页面的暖纸/朱砂/金色 rgba 字面量已收敛为令牌或 color-mix，
-// 这里写死清单防止回潮。刻意不做通用解析：纯黑/白覆盖与「有意保留，不随主题」
-// 的阴影墨色（rgb(0 0 0 …)、rgb(36 31 25 …)）是注释声明过的装饰字面值，不在禁用列。
-// 同一批字面量的逗号形式（rgb(R, …) / rgba(R, …)）一并禁用（V2-15），防止换个
-// 写法绕过检查；前缀按各清单字面量的 R 通道构造，合法保留项的 R 值（0 / 36）
-// 不在任何禁用清单里，现状的 rgba(0, 0, 0 …) 阴影与 rgba(36, 31, 25 …) 墨色阴影不受影响。
+// 校验 DH 页面语义色使用令牌或 color-mix
 const rgbBans = [
   [
     'src/views/SpecialCollectionView.vue',
@@ -134,9 +128,7 @@ const rgbBans = [
     'src/components/special/ItemDetailDrawer.vue',
     ['247 241 229', '181 72 58', '164 123 69', '201 168 106', '255 255 255'],
   ],
-  // 学人档案页：门厅的 rgb(181 72 58 / 30%) 朱砂辉光是有意保留的冻结装饰色
-  // （与 --dh-accent-glow 同基色、档位 30% ≠ 32%，且不能从随主题变化的
-  // --dh-accent-soft 派生），因此 181 72 58 不列进本页的禁用清单。
+  // 学人档案页门厅辉光使用冻结装饰色，不列入禁用清单
   ['src/views/ScholarProfileView.vue', ['247 241 229', '164 123 69']],
   ['src/views/ExhibitionView.vue', ['247 241 229']],
 ]

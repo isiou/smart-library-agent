@@ -10,7 +10,7 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parent.parent
 DATA_DIR = BACKEND / "data"
 
-# (旧相对路径, 新相对路径)；SQLite 的 -wal / -shm 必须跟着主库一起走
+# 数据目录新旧路径映射
 MOVES: tuple[tuple[str, str], ...] = (
     ("library.db", "db/library.db"),
     ("library.db-wal", "db/library.db-wal"),
@@ -38,7 +38,8 @@ def _move(src: Path, dst: Path, *, apply: bool) -> str:
     Args:
         src: 旧路径
         dst: 新路径
-        apply: False 时只报告，不落盘"""
+        apply: False 时只报告，不落盘
+    """
     if not src.exists():
         return "skip: 源不存在"
     if dst.exists():
@@ -52,7 +53,11 @@ def _move(src: Path, dst: Path, *, apply: bool) -> str:
 
 
 def main() -> int:
-    """按 MOVES 迁移；返回 0 表示全部成功或已就绪"""
+    """按 MOVES 迁移；返回 0 表示全部成功或已就绪
+
+    Returns:
+        整数结果
+    """
     parser = argparse.ArgumentParser(description="规范化 backend/data 目录布局")
     parser.add_argument("--apply", action="store_true", help="真正执行移动；默认只预览")
     args = parser.parse_args()

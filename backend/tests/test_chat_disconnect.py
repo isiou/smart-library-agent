@@ -21,6 +21,7 @@ class _Peer:
     """Request 替身，只暴露 `client` 与 `headers`"""
 
     def __init__(self) -> None:
+        """初始化信息"""
         self.client = types.SimpleNamespace(host="203.0.113.9")
         self.headers: dict[str, str] = {}
 
@@ -28,9 +29,7 @@ class _Peer:
 async def _cleanup(session, session_id: str) -> None:
     """清理测试会话及其消息"""
     # 批量删除不经过 ORM 的 cascade，必须先删子行再删会话
-    await session.execute(
-        delete(ChatMessage).where(ChatMessage.session_id == session_id)
-    )
+    await session.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
     await session.execute(delete(ChatSession).where(ChatSession.id == session_id))
     await session.commit()
 
@@ -51,20 +50,14 @@ async def test_disconnect_still_persists_answer_and_title(monkeypatch):
         await asyncio.sleep(0.01)
         return "借阅规则咨询"
 
-    monkeypatch.setattr(
-        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-    )
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
     monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
     async with async_session() as session:
-        user_id = (
-            await session.execute(select(User.id).where(User.username == "student1"))
-        ).scalar_one()
+        user_id = (await session.execute(select(User.id).where(User.username == "student1"))).scalar_one()
         session.add(ChatSession(id=session_id, user_id=user_id, title=None))
         await session.commit()
-        user = (
-            await session.execute(select(User).where(User.id == user_id))
-        ).scalar_one()
+        user = (await session.execute(select(User).where(User.id == user_id))).scalar_one()
         body = MessageRequest(session_id=session_id, content="借阅规则是什么")
 
         try:
@@ -90,9 +83,7 @@ async def test_disconnect_still_persists_answer_and_title(monkeypatch):
                 .all()
             )
             settled = (
-                await session.execute(
-                    select(ChatSession).where(ChatSession.id == session_id)
-                )
+                await session.execute(select(ChatSession).where(ChatSession.id == session_id))
             ).scalar_one()
             # 立刻取值：finally 删掉这行之后 ORM 属性会失效
             assistant = [m for m in rows if m.role == "assistant"]
@@ -101,9 +92,7 @@ async def test_disconnect_still_persists_answer_and_title(monkeypatch):
         finally:
             await _cleanup(session, session_id)
 
-    assert (
-        stored_content is not None
-    ), "断连后回答没有落库，用户刷新只会看到自己那句提问"
+    assert stored_content is not None, "断连后回答没有落库，用户刷新只会看到自己那句提问"
     assert "前半段回答" in stored_content
     assert "[响应中断]" in stored_content
     assert "不该出现" not in stored_content
@@ -129,20 +118,14 @@ async def test_anyio_cancellation_still_persists_answer_and_title(monkeypatch):
         """返回固定标题的桩"""
         return "取消场景标题"
 
-    monkeypatch.setattr(
-        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-    )
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
     monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
     async with async_session() as session:
-        user_id = (
-            await session.execute(select(User.id).where(User.username == "student1"))
-        ).scalar_one()
+        user_id = (await session.execute(select(User.id).where(User.username == "student1"))).scalar_one()
         session.add(ChatSession(id=session_id, user_id=user_id, title=None))
         await session.commit()
-        user = (
-            await session.execute(select(User).where(User.id == user_id))
-        ).scalar_one()
+        user = (await session.execute(select(User).where(User.id == user_id))).scalar_one()
         body = MessageRequest(session_id=session_id, content="取消测试")
 
         try:
@@ -174,20 +157,14 @@ async def test_anyio_cancellation_still_persists_answer_and_title(monkeypatch):
                 .all()
             )
             settled = (
-                await session.execute(
-                    select(ChatSession).where(ChatSession.id == session_id)
-                )
+                await session.execute(select(ChatSession).where(ChatSession.id == session_id))
             ).scalar_one()
             stored = next(
                 (message.content for message in rows if message.role == "assistant"),
                 None,
             )
             stored_reasoning_seconds = next(
-                (
-                    message.reasoning_seconds
-                    for message in rows
-                    if message.role == "assistant"
-                ),
+                (message.reasoning_seconds for message in rows if message.role == "assistant"),
                 None,
             )
             stored_title = settled.title
@@ -214,20 +191,14 @@ async def test_empty_completion_does_not_persist_a_blank_message(monkeypatch):
         """返回固定标题的桩"""
         return "空回答会话"
 
-    monkeypatch.setattr(
-        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-    )
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
     monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
     async with async_session() as session:
-        user_id = (
-            await session.execute(select(User.id).where(User.username == "student1"))
-        ).scalar_one()
+        user_id = (await session.execute(select(User.id).where(User.username == "student1"))).scalar_one()
         session.add(ChatSession(id=session_id, user_id=user_id, title=None))
         await session.commit()
-        user = (
-            await session.execute(select(User).where(User.id == user_id))
-        ).scalar_one()
+        user = (await session.execute(select(User).where(User.id == user_id))).scalar_one()
         body = MessageRequest(session_id=session_id, content="零 token 测试")
 
         try:
@@ -236,22 +207,12 @@ async def test_empty_completion_does_not_persist_a_blank_message(monkeypatch):
             )
             frames = [frame async for frame in response.body_iterator]
             roles = (
-                (
-                    await session.execute(
-                        select(ChatMessage.role).where(
-                            ChatMessage.session_id == session_id
-                        )
-                    )
-                )
+                (await session.execute(select(ChatMessage.role).where(ChatMessage.session_id == session_id)))
                 .scalars()
                 .all()
             )
             settled_title = (
-                (
-                    await session.execute(
-                        select(ChatSession).where(ChatSession.id == session_id)
-                    )
-                )
+                (await session.execute(select(ChatSession).where(ChatSession.id == session_id)))
                 .scalar_one()
                 .title
             )

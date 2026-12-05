@@ -59,9 +59,7 @@ class RAGService:
         raise last_error
 
     @staticmethod
-    def _query_one(
-        collection_name: str, embedding: list[float], top_k: int
-    ) -> tuple[list[str], list[dict]]:
+    def _query_one(collection_name: str, embedding: list[float], top_k: int) -> tuple[list[str], list[dict]]:
         """从集合读取文档与元数据"""
         results = get_or_create_collection(collection_name).query(
             query_embeddings=[embedding],
@@ -74,7 +72,14 @@ class RAGService:
 
     @staticmethod
     def l2_distance_to_cosine(distance: float | None) -> float | None:
-        """将平方欧氏距离换算为余弦相似度"""
+        """将平方欧氏距离换算为余弦相似度
+
+        Args:
+            distance: 参数值
+
+        Returns:
+            处理结果
+        """
         if distance is None:
             return None
         return round(1.0 - float(distance) / 2.0, 3)
@@ -156,18 +161,13 @@ class RAGService:
         failed: list[str] = []
         for name in collection_names:
             try:
-                docs, metas = await run_rag(
-                    RAGService._query_one, name, query_embedding, top_k
-                )
+                docs, metas = await run_rag(RAGService._query_one, name, query_embedding, top_k)
             except Exception as e:
                 logger.warning("集合 %s 的向量检索失败：%s", name, e)
                 failed.append(name)
                 continue
             per_collection.append(
-                [
-                    (doc, {**meta, "_collection": name})
-                    for doc, meta in zip(docs, metas, strict=False)
-                ]
+                [(doc, {**meta, "_collection": name}) for doc, meta in zip(docs, metas, strict=False)]
             )
 
         # 全部集合失败时标记服务不可用
@@ -192,9 +192,7 @@ class RAGService:
 
         # 候选数受限且重排走独立线程池
         if RAG_RERANK_ENABLED:
-            reranked = await run_rerank(
-                RerankerService.rerank_with_indices, query, documents, rerank_top_k
-            )
+            reranked = await run_rerank(RerankerService.rerank_with_indices, query, documents, rerank_top_k)
         else:
             # 降级排序留在事件循环执行
             reranked = degrade_by_original_order(documents, rerank_top_k)
@@ -281,9 +279,7 @@ class RAGService:
                 }
                 for i in range(len(documents))
             ]
-            ids = [
-                f"{collection_name}_{entry_id}_{uuid.uuid4().hex}" for _ in documents
-            ]
+            ids = [f"{collection_name}_{entry_id}_{uuid.uuid4().hex}" for _ in documents]
         else:
             documents = [f"[{title}]\n{content}" if title else content]
             metadatas = [
@@ -303,9 +299,7 @@ class RAGService:
 
         # 新向量先写旧向量后删
         with _WRITE_LOCK:
-            old_ids = RAGService._find_entry_vector_ids(
-                collection, entry_id, collection_name
-            )
+            old_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
             try:
                 collection.add(
                     ids=ids,
@@ -327,38 +321,36 @@ class RAGService:
                     collection.delete(ids=list(old_ids))
                 except Exception:
                     # 清理失败仍抛出并保留可检索副本
-                    logger.exception(
-                        "Could not remove superseded vectors for entry %s", entry_id
-                    )
+                    logger.exception("Could not remove superseded vectors for entry %s", entry_id)
                     raise
         return len(documents)
 
     @staticmethod
-    def delete_entry_vectors(
-        entry_id: int, collection_name: str = KNOWLEDGE_COLLECTION
-    ) -> int:
-        """删除条目的全部向量"""
+    def delete_entry_vectors(entry_id: int, collection_name: str = KNOWLEDGE_COLLECTION) -> int:
+        """删除条目的全部向量
+
+        Args:
+            entry_id: 整数结果
+            collection_name: 文本结果
+
+        Returns:
+            整数结果
+        """
         collection = get_or_create_collection(collection_name)
         with _WRITE_LOCK:
-            vector_ids = RAGService._find_entry_vector_ids(
-                collection, entry_id, collection_name
-            )
+            vector_ids = RAGService._find_entry_vector_ids(collection, entry_id, collection_name)
             if not vector_ids:
                 return 0
             collection.delete(ids=sorted(vector_ids))
             return len(vector_ids)
 
     @staticmethod
-    def _find_entry_vector_ids(
-        collection, entry_id: int, collection_name: str
-    ) -> set[str]:
+    def _find_entry_vector_ids(collection, entry_id: int, collection_name: str) -> set[str]:
         """按元数据查询条目的向量标识"""
         vector_ids: set[str] = set()
         for metadata_value in (str(entry_id), entry_id):
             try:
-                results = collection.get(
-                    where={"entry_id": metadata_value}, include=["metadatas"]
-                )
+                results = collection.get(where={"entry_id": metadata_value}, include=["metadatas"])
             except Exception as e:
                 logger.debug(
                     "在 %s 中按值 %r 查询条目 %s 的向量元数据失败：%s",

@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 新建 / 编辑一条自定义记忆。
- *
- * 表单只负责收集与校验，保存请求由 MemoryView 统一发出：这样新建与编辑共用
- * 同一套错误提示和列表刷新逻辑。
- */
+/** 新建 / 编辑一条自定义记忆 */
 import { computed, ref, watch } from 'vue'
 import { MEMORY_KINDS, MEMORY_KIND_MAP } from '../../utils/memoryMeta'
 import AppIcon from '../common/AppIcon.vue'
@@ -20,6 +15,7 @@ const emit = defineEmits(['close', 'save'])
 
 const form = ref({ kind: 'fact', title: '', content: '', tagsText: '', pinned: false, active: true })
 
+/** 重置信息 */
 function reset() {
   const source = props.item
   form.value = {
@@ -43,6 +39,7 @@ watch(
 const kindHint = computed(() => MEMORY_KIND_MAP[form.value.kind]?.hint || '')
 const canSave = computed(() => form.value.title.trim().length > 0 && !props.saving)
 
+/** 解析Tags信息 */
 function parseTags(text) {
   const seen = []
   for (const raw of String(text || '').split(/[,，、\n]/)) {
@@ -52,6 +49,7 @@ function parseTags(text) {
   return seen.slice(0, 10)
 }
 
+/** 提交信息 */
 function submit() {
   if (!canSave.value) return
   emit('save', {

@@ -31,9 +31,7 @@ async def _set_fts_ready(ready: bool) -> None:
 
     async with async_session() as session:
         await session.execute(
-            text(
-                "UPDATE search_index_state SET ready = :ready WHERE name = 'books_fts'"
-            ),
+            text("UPDATE search_index_state SET ready = :ready WHERE name = 'books_fts'"),
             {"ready": 1 if ready else 0},
         )
         await session.commit()
@@ -45,9 +43,7 @@ async def test_fts_search_matches_title(client):
     if not title:
         return
     assert bss.rebuild_fts_index(force=True) is True
-    response = client.get(
-        "/api/v1/books/search", params={"q": title[: max(3, len(title))]}
-    )
+    response = client.get("/api/v1/books/search", params={"q": title[: max(3, len(title))]})
     assert response.status_code == 200, response.text
     assert any(item["title"] == title for item in response.json()["items"])
 
@@ -106,9 +102,7 @@ def test_history_budget_keeps_oversized_last_message():
 
 async def test_multi_keyword_search_splits_terms(client):
     """`三体 黑暗森林` 必须按两个词 AND 命中《三体II：黑暗森林》"""
-    response = client.get(
-        "/api/v1/books/search", params={"q": "三体 黑暗森林", "size": 20}
-    )
+    response = client.get("/api/v1/books/search", params={"q": "三体 黑暗森林", "size": 20})
     assert response.status_code == 200, response.text
     titles = [item["title"] for item in response.json()["items"]]
     assert "三体II：黑暗森林" in titles

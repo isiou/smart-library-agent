@@ -1,7 +1,6 @@
 # API 风格约定
 
-本文件是后端 HTTP 接口的风格约定，不是对现有接口的强制重写清单。目标是在不破坏
-`/api/v1` 兼容性的前提下，让新端点保持一致、可预测、可测试。
+本文件是后端 HTTP 接口的风格约定，不是对现有接口的强制重写清单。目标是在不破坏 `/api/v1` 兼容性的前提下，让新端点保持一致、可预测、可测试。
 
 ## 1. 适用范围
 
@@ -89,13 +88,10 @@ offset, limit = page_window(page, size)  # app/utils/pagination.py
 | 422    | 参数校验失败（字段/枚举/长度）                                         |
 | 429    | 限流，带 `Retry-After`                                                 |
 | 503    | 依赖不可用（数据库、Chroma、模型、外部服务）                           |
-| 503    | 环境能力未开启（功能开关关闭时的显式拒绝，与"依赖坏了"同码但文案区分） |
+| 503    | 环境能力未开启（功能开关关闭时的显式拒绝，与“依赖坏了”同码但文案区分） |
 | 413    | 请求体超限（上传文件超过大小/页数上限）                                |
 
-**向量化失败的口径例外**：内容写入类端点（知识/规章 create/update、公众号导入）在嵌入
-失败时返回 2xx + `is_vectorized=false` + `index_warning` 提示，不因索引失败丢失正文；
-显式重建端点（知识库单条/全部、规章单条）在依赖不可用时返回 503 固定文案；规章全量
-重建逐条容错，全部失败也按 200 + `errors/failed` 计数返回。
+**向量化失败的口径例外**：内容写入类端点（知识/规章 create/update、公众号导入）在嵌入失败时返回 2xx + `is_vectorized=false` + `index_warning` 提示，不因索引失败丢失正文；显式重建端点（知识库单条/全部、规章单条）在依赖不可用时返回 503 固定文案；规章全量重建逐条容错，全部失败也按 200 + `errors/failed` 计数返回。
 
 后续若要切换 RFC 7807，只能做加法（增加 `type/title/status/instance`），保留 `detail`。
 
@@ -215,8 +211,7 @@ async def rebuild_book_index(book_id: int, _admin=Depends(require_admin)):
     return task_service.accepted(record)
 ```
 
-上面的 `_run_book_index_task(task_id, book_id)` 必须在任务内新建 `async_session()`，
-通过 `task_service.update_progress()` 回报进度，并返回可 JSON 序列化的结果。
+上面的 `_run_book_index_task(task_id, book_id)` 必须在任务内新建 `async_session()`，通过 `task_service.update_progress()` 回报进度，并返回可 JSON 序列化的结果。
 
 ## 9. 现有 RPC 例外
 

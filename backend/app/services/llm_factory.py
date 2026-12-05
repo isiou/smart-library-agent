@@ -36,7 +36,11 @@ logger = logging.getLogger(__name__)
 
 
 def thinking_available() -> bool:
-    """判断深度思考功能是否对用户开放"""
+    """判断深度思考功能是否对用户开放
+
+    Returns:
+        布尔结果
+    """
     return LLM_PROVIDER == "deepseek" and DEEPSEEK_THINKING == "enabled"
 
 
@@ -45,7 +49,11 @@ _VISION_MODELS = {"deepseek-flash"}
 
 
 def vision_available() -> bool:
-    """判断当前模型是否支持图片输入"""
+    """判断当前模型是否支持图片输入
+
+    Returns:
+        布尔结果
+    """
     return LLM_PROVIDER == "deepseek" and DEEPSEEK_MODEL in _VISION_MODELS
 
 
@@ -56,9 +64,7 @@ def _deepseek_extra_body() -> dict[str, Any] | None:
     return {"safety_check": {"level": DEEPSEEK_SAFETY_CHECK}}
 
 
-def _build_deepseek(
-    *, thinking: bool = False, web_search: bool = False
-) -> BaseChatModel:
+def _build_deepseek(*, thinking: bool = False, web_search: bool = False) -> BaseChatModel:
     """构建 DeepSeek Responses 对话模型
 
     Args:
@@ -80,14 +86,8 @@ def _build_deepseek(
 
     install_reasoning_text_stream()
 
-    server_tools = (
-        SERVER_WEB_TOOLS if (web_search and server_web_tools_available()) else ()
-    )
-    model_kwargs = (
-        {"max_output_tokens": DEEPSEEK_MAX_OUTPUT_TOKENS}
-        if DEEPSEEK_MAX_OUTPUT_TOKENS
-        else {}
-    )
+    server_tools = SERVER_WEB_TOOLS if (web_search and server_web_tools_available()) else ()
+    model_kwargs = {"max_output_tokens": DEEPSEEK_MAX_OUTPUT_TOKENS} if DEEPSEEK_MAX_OUTPUT_TOKENS else {}
     return DeepSeekChatOpenAI(
         model=DEEPSEEK_MODEL,
         api_key=DEEPSEEK_API_KEY,
@@ -105,6 +105,7 @@ def _build_deepseek(
 
 
 def _build_ollama() -> BaseChatModel:
+    """构建Ollama信息"""
     from langchain_ollama import ChatOllama
 
     return ChatOllama(
@@ -126,9 +127,7 @@ _PROVIDER_LABEL = {
 }
 
 
-def build_chat_model(
-    *, thinking: bool = False, web_search: bool = False
-) -> BaseChatModel:
+def build_chat_model(*, thinking: bool = False, web_search: bool = False) -> BaseChatModel:
     """按当前配置构建对话模型
 
     Args:
@@ -137,6 +136,9 @@ def build_chat_model(
 
     Raises:
         RuntimeError: 请求深度思考但功能未开放
+
+    Returns:
+        处理结果
     """
     if LLM_PROVIDER == "ollama":
         return _build_ollama()
@@ -146,7 +148,11 @@ def build_chat_model(
 
 
 def provider_label() -> str:
-    """返回当前对话 provider 的可读描述"""
+    """返回当前对话 provider 的可读描述
+
+    Returns:
+        文本结果
+    """
     return _PROVIDER_LABEL[LLM_PROVIDER]
 
 
@@ -157,12 +163,17 @@ class LLMService:
     _lock = threading.Lock()
 
     def __init__(self) -> None:
+        """初始化信息"""
         self.llm = build_chat_model()
         logger.info("对话模型提供方已初始化 %s", provider_label())
 
     @classmethod
     def get_instance(cls) -> LLMService:
-        """获取共享对话模型实例"""
+        """获取共享对话模型实例
+
+        Returns:
+            处理结果
+        """
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:

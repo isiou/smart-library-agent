@@ -9,5 +9,8 @@ def page_window(page: int, size: int) -> tuple[int, int]:
     Args:
         page: 页码（从 1 开始）
         size: 每页记录数
+
+    Returns:
+        处理结果
     """
     return max(0, (page - 1) * size), size

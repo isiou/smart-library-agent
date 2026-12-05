@@ -1,12 +1,5 @@
 <script setup>
-/**
- * 数据解读面板（空间解读 / 阅读画像共用）。
- *
- * 三条设计约束体现在这个组件里：
- * 1) 按钮触发，绝不自动生成 —— 一次调用要等大模型跑完，且按成功请求真实计费；
- * 2) 与确定性结论并排，并说明解读由模型生成、数字可能存在误差；
- * 3) 可疑数字要显式提示 —— 回填校验发现输入事实之外的数字时不隐藏。
- */
+/** 数据解读面板（空间解读 / 阅读画像共用） */
 import { onMounted, ref } from 'vue'
 
 import * as api from '../../api/analysis'
@@ -25,19 +18,22 @@ const loading = ref(false)
 const cachedLoading = ref(false)
 const error = ref('')
 
+/** describe信息 */
 function describe(err) {
-  // 404 是正常状态（还没生成过），不应当作错误展示。
+  // 404 是正常状态（还没生成过），不应当作错误展示
   if (err?.response?.status === 404) return ''
   return extractErrorMessage(err, '解读生成失败')
 }
 
+/**
+ * 加载Cached信息
+ */
 async function loadCached() {
   cachedLoading.value = true
   try {
     analysis.value = props.scope === 'space' ? await api.getSpaceAnalysis() : await api.getReaderAnalysis()
   } catch (err) {
-    // 404 是正常状态：还没生成过。其余错误必须显示 —— 把 500/断网伪装成
-    // 「尚未生成」会让管理员以为没有缓存，点一次生成白等甚至重复计费。
+    // 404 是正常状态：还没生成过
     if (err?.response?.status === 404) {
       analysis.value = null
       return
@@ -48,6 +44,11 @@ async function loadCached() {
   }
 }
 
+/**
+ * generate信息
+ *
+ * @param force 参数值
+ */
 async function generate(force = false) {
   loading.value = true
   error.value = ''
@@ -147,7 +148,7 @@ onMounted(loadCached)
 .ai-panel {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  /* 左侧亮蓝竖线是这一块「AI 生成」的唯一标记：主色只做标记，不做底色。 */
+  /** 左侧亮蓝竖线是这一块「AI 生成」的唯一标记：主色只做标记，不做底色 */
   border-left: 2px solid var(--color-primary);
   border-radius: var(--radius-lg);
   padding: var(--space-4) var(--space-5);

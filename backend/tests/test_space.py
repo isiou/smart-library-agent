@@ -40,6 +40,7 @@ class TestDateParsing:
         ],
     )
     def test_parses_real_formats(self, raw, expected):
+        """测试parsesrealformats信息"""
         assert svc.parse_datetime(raw) == expected
 
     @pytest.mark.parametrize("raw", ["", None, "不是日期", "2022-13-45", "abc"])
@@ -63,15 +64,18 @@ class TestMemberCount:
     """“组员”列是逗号分隔的账号串，人数要加上预约人自己"""
 
     def test_empty_means_just_the_booker(self):
+        """测试空值meansjustbooker信息"""
         assert svc.parse_member_count("") == 1
         assert svc.parse_member_count(None) == 1
         assert svc.parse_member_count("   ") == 1
 
     def test_counts_members_plus_booker(self):
+        """测试统计membersplusbooker信息"""
         assert svc.parse_member_count("A,B") == 3
         assert svc.parse_member_count("A,B,C,D") == 5
 
     def test_handles_full_width_comma_and_blanks(self):
+        """测试handlesfullwidthcommablanks信息"""
         assert svc.parse_member_count("A，B") == 3
         assert svc.parse_member_count("A,,B") == 3
         assert svc.parse_member_count("A, ,B,") == 3
@@ -83,6 +87,7 @@ class TestClean:
         assert svc._clean("27620205575562\t") == "27620205575562"
 
     def test_none_becomes_empty(self):
+        """测试空becomes空值信息"""
         assert svc._clean(None) == ""
 
 
@@ -90,6 +95,7 @@ class TestClean:
 
 
 def _hour(hour: str, count: int) -> dict:
+    """hour信息"""
     return {"hour": hour, "count": count}
 
 
@@ -100,6 +106,7 @@ class TestPeakHoursRegression:
 
     def test_flat_distribution_still_yields_a_peak(self):
         # 18 个小时近乎平均 —— 旧逻辑下这里会一条洞察都产不出来
+        """测试flatdistributionstillyieldspeak信息"""
         hours = [_hour(f"{h:02d}", 2000) for h in range(6, 24)]
         drafts = svc.build_space_insights(
             seat_by_area=[],
@@ -112,11 +119,10 @@ class TestPeakHoursRegression:
             visit_stats={},
         )
         kinds = [d.kind for d in drafts]
-        assert (
-            "peak_hours" in kinds
-        ), "分布平坦时也必须给出高峰结论，否则用户看不到任何高峰信息"
+        assert "peak_hours" in kinds, "分布平坦时也必须给出高峰结论，否则用户看不到任何高峰信息"
 
     def test_real_distribution_identifies_peaks_and_quiet(self):
+        """测试realdistributionidentifiespeaksquiet信息"""
         hours = [
             _hour("06", 119),
             _hour("12", 15100),
@@ -144,6 +150,7 @@ class TestPeakHoursRegression:
         assert "23" in quiet_hours
 
     def test_no_data_means_no_insight(self):
+        """测试数据meansinsight信息"""
         drafts = svc.build_space_insights(
             seat_by_area=[],
             seat_by_slot=[],
@@ -161,6 +168,7 @@ class TestAreaImbalanceHonesty:
     """西区只有 56 条预约（占 0.11%）。给出“413 倍”算术正确但会误导决策"""
 
     def _drafts(self, by_area):
+        """drafts信息"""
         return svc.build_space_insights(
             seat_by_area=by_area,
             seat_by_slot=[],
@@ -173,6 +181,7 @@ class TestAreaImbalanceHonesty:
         )
 
     def test_negligible_area_is_described_as_not_a_study_area(self):
+        """测试negligiblearea判断describedstudyarea信息"""
         drafts = self._drafts(
             [
                 {"area": "北", "count": 23156},
@@ -189,6 +198,7 @@ class TestAreaImbalanceHonesty:
         assert "倍" not in area.title.split("区")[-1][:8]
 
     def test_genuine_imbalance_is_still_reported(self):
+        """测试genuineimbalance判断stillreported信息"""
         drafts = self._drafts(
             [
                 {"area": "北", "count": 30000},
@@ -203,6 +213,7 @@ class TestAreaImbalanceHonesty:
 
 class TestDisciplineInsight:
     def test_timeout_and_release_rates_are_reported(self):
+        """测试timeoutreleaserates判断reported信息"""
         drafts = svc.build_space_insights(
             seat_by_area=[],
             seat_by_slot=[],
@@ -214,14 +225,11 @@ class TestDisciplineInsight:
             visit_stats={},
         )
         discipline = next(d for d in drafts if d.kind == "timeout_rate")
-        assert (
-            pytest.approx(discipline.evidence["timeout_rate"], abs=1e-4) == 2882 / 49466
-        )
-        assert (
-            pytest.approx(discipline.evidence["release_rate"], abs=1e-4) == 2227 / 49466
-        )
+        assert pytest.approx(discipline.evidence["timeout_rate"], abs=1e-4) == 2882 / 49466
+        assert pytest.approx(discipline.evidence["release_rate"], abs=1e-4) == 2227 / 49466
 
     def test_healthy_discipline_is_not_flagged(self):
+        """测试healthydiscipline判断flagged信息"""
         drafts = svc.build_space_insights(
             seat_by_area=[],
             seat_by_slot=[],
@@ -237,6 +245,7 @@ class TestDisciplineInsight:
 
 class TestRoomUtilization:
     def test_reports_busiest_and_underused(self):
+        """测试报告busiestunderused信息"""
         drafts = svc.build_space_insights(
             seat_by_area=[],
             seat_by_slot=[],
@@ -261,6 +270,7 @@ class TestRoomUtilization:
 @requires_space_files
 class TestRealFiles:
     def test_seat_csv_parses_without_empty_rows(self):
+        """测试seatcsvparses空值行信息"""
         rows = list(svc.iter_seat_rows(lib_data_path("seat_reservations")))
         assert len(rows) > 40000
         assert all(r["student_id"] for r in rows), "学号为空说明制表符没被 strip"
@@ -275,6 +285,7 @@ class TestRealFiles:
         assert all(r["member_count"] >= 1 for r in rows)
 
     def test_gate_xlsx_parses_millisecond_timestamps(self):
+        """测试gatexlsxparsesmillisecondtimestamps信息"""
         rows = list(svc.iter_gate_rows(lib_data_path("gate_accesses")))
         assert len(rows) > 150000
         assert all(r["accessed_at"] is not None for r in rows)
@@ -292,10 +303,12 @@ class TestRealFiles:
 
 class TestSpaceApi:
     def test_guest_cannot_read(self, client):
+        """测试游客cannot读取信息"""
         assert client.get("/api/v1/space/overview").status_code == 401
         assert client.get("/api/v1/space/insights").status_code == 401
 
     def test_overview_shape(self, client, login_headers):
+        """测试overviewshape信息"""
         resp = client.get("/api/v1/space/overview", headers=login_headers(client))
         assert resp.status_code == 200
         body = resp.json()
@@ -303,11 +316,19 @@ class TestSpaceApi:
         assert "note" not in body
 
     def test_thresholds_are_exposed_for_audit(self, client, login_headers):
+        """测试thresholds判断exposedaudit信息"""
         resp = client.get("/api/v1/space/thresholds", headers=login_headers(client))
         assert resp.status_code == 200
         assert resp.json()["peak_hour_ratio"] == svc.PEAK_HOUR_RATIO
 
     def test_seat_usage_is_aggregate_only(self, client, login_headers, space_corpus):
+        """测试seatusage判断aggregate信息
+
+        Args:
+            client: 客户端参数
+            login_headers: 参数值
+            space_corpus: 参数值
+        """
         resp = client.get("/api/v1/space/seats", headers=login_headers(client))
         assert resp.status_code == 200
         body = resp.json()
@@ -325,6 +346,7 @@ class TestSpaceApi:
         assert "reader_id" not in str(body)
 
     def test_gate_flow_shape(self, client, login_headers, space_corpus):
+        """测试gateflowshape信息"""
         resp = client.get("/api/v1/space/gate", headers=login_headers(client))
         assert resp.status_code == 200
         body = resp.json()
@@ -334,21 +356,13 @@ class TestSpaceApi:
         assert body["total"] >= space_corpus["gate_rows"]
 
     def test_department_limit_is_validated(self, client, login_headers):
+        """测试department上限判断validated信息"""
         headers = login_headers(client)
-        assert (
-            client.get(
-                "/api/v1/space/gate?department_limit=0", headers=headers
-            ).status_code
-            == 422
-        )
-        assert (
-            client.get(
-                "/api/v1/space/gate?department_limit=999", headers=headers
-            ).status_code
-            == 422
-        )
+        assert client.get("/api/v1/space/gate?department_limit=0", headers=headers).status_code == 422
+        assert client.get("/api/v1/space/gate?department_limit=999", headers=headers).status_code == 422
 
     def test_non_admin_cannot_refresh(self, client, login_headers):
+        """测试non管理员cannot刷新信息"""
         headers = login_headers(client, "student1")
         assert client.post("/api/v1/space/refresh", headers=headers).status_code == 403
 
@@ -363,6 +377,7 @@ class TestSpaceApi:
 
 class TestSpaceTool:
     def test_tool_requires_login(self):
+        """测试工具requires登录信息"""
         import asyncio
 
         from app.tools.space_usage import get_space_utilization
@@ -382,28 +397,25 @@ class TestDepartmentCoverage:
     # 回归绊线：AI 解读算出院系之和与门禁总量相差 13.7%，据此判定院系缺失，而差额只是被 `limit` 截掉的院系
 
     async def test_breakdown_reconciles_with_the_total(self, space_corpus):
+        """测试breakdownreconcilestotal信息"""
         from app.database.session import async_session
         from app.services import space_service as svc
 
         async with async_session() as session:
             dept = await svc._gate_by_department(session, limit=10)
-        assert (
-            dept["listed_records"] + dept["other_departments_records"]
-            == dept["total_records"]
-        )
+        assert dept["listed_records"] + dept["other_departments_records"] == dept["total_records"]
         assert dept["listed_departments"] <= dept["distinct_departments"]
         assert dept["total_records"] >= space_corpus["gate_rows"]
 
     async def test_truncation_is_flagged(self, space_corpus):
+        """测试truncation判断flagged信息"""
         from app.database.session import async_session
         from app.services import space_service as svc
 
         async with async_session() as session:
             small = await svc._gate_by_department(session, limit=3)
             huge = await svc._gate_by_department(session, limit=1000)
-        assert (
-            small["distinct_departments"] > 3
-        ), "语料的院系数不足以触发截断，这条检查会永远通过"
+        assert small["distinct_departments"] > 3, "语料的院系数不足以触发截断，这条检查会永远通过"
         assert small["truncated"] is True
         assert huge["truncated"] is False
         assert huge["other_departments_records"] == 0, "取全量时不应有未列出的院系"
@@ -417,14 +429,11 @@ class TestDepartmentCoverage:
         from app.services import space_service as svc
 
         async with async_session() as session:
-            total = (
-                await session.execute(select(func.count(GateAccess.id)))
-            ).scalar() or 0
+            total = (await session.execute(select(func.count(GateAccess.id)))).scalar() or 0
             blank = (
                 await session.execute(
                     select(func.count(GateAccess.id)).where(
-                        (GateAccess.department.is_(None))
-                        | (GateAccess.department == "")
+                        (GateAccess.department.is_(None)) | (GateAccess.department == "")
                     )
                 )
             ).scalar() or 0
@@ -432,17 +441,14 @@ class TestDepartmentCoverage:
         assert blank == 0, f"{blank:,} 条门禁记录院系为空 —— 与「数据完整」的结论不符"
         assert total >= space_corpus["gate_rows"]
         # 差额必须恰好是“未列出的院系”，而不是缺失的记录
-        assert (
-            coverage["other_departments_records"] == total - coverage["listed_records"]
-        )
+        assert coverage["other_departments_records"] == total - coverage["listed_records"]
 
     def test_api_exposes_coverage(self, client, login_headers, space_corpus):
+        """测试API暴露coverage信息"""
         resp = client.get("/api/v1/space/gate", headers=login_headers(client))
         assert resp.status_code == 200
         coverage = resp.json().get("department_coverage")
         assert coverage is not None, "缺少覆盖率，使用者会把差额误判为数据缺失"
         listed = sum(item["count"] for item in resp.json()["by_department"])
-        assert (
-            listed + coverage["other_departments_records"] == coverage["total_records"]
-        )
+        assert listed + coverage["other_departments_records"] == coverage["total_records"]
         assert coverage["distinct_departments"] >= space_corpus["departments"]

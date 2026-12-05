@@ -91,7 +91,9 @@ _ONLINE_RETRY_DELAY_SECONDS = 0.2
 _NON_BOOK_DOC_TYPES = ("期刊", "报纸", "杂志")
 
 # 卡片已呈现完整字段，不再重复输出
-_RECOMMEND_CARD_NOTE = "\n\n（以上书目已由界面以卡片呈现，回答中概括推荐方向与理由即可，不要逐条复述书名与作者。）"
+_RECOMMEND_CARD_NOTE = (
+    "\n\n（以上书目已由界面以卡片呈现，回答中概括推荐方向与理由即可，不要逐条复述书名与作者。）"
+)
 
 # 仅在两侧均为长词段时拆分连接词
 _CONJUNCTION_RE = re.compile(r"(?<=\S\S)和(?=\S\S)")
@@ -140,9 +142,7 @@ def _category_conditions(text: str) -> list:
     return conditions
 
 
-async def _fetch_books(
-    query: str, limit: int, *, include_category: bool = True
-) -> list[Book]:
+async def _fetch_books(query: str, limit: int, *, include_category: bool = True) -> list[Book]:
     """从候选池随机抽样图书"""
     pool = min(max(limit * 8, 24), 400)
     async with async_session() as session:
@@ -164,11 +164,7 @@ async def _fetch_books(
             else:
                 start = random.randint(1, max_id)
                 rows = list(
-                    (
-                        await session.execute(
-                            stmt.where(Book.id >= start).order_by(Book.id).limit(pool)
-                        )
-                    )
+                    (await session.execute(stmt.where(Book.id >= start).order_by(Book.id).limit(pool)))
                     .scalars()
                     .all()
                 )
@@ -177,9 +173,7 @@ async def _fetch_books(
                     rows.extend(
                         (
                             await session.execute(
-                                stmt.where(Book.id < start)
-                                .order_by(Book.id)
-                                .limit(remaining)
+                                stmt.where(Book.id < start).order_by(Book.id).limit(remaining)
                             )
                         )
                         .scalars()
@@ -191,9 +185,7 @@ async def _fetch_books(
     return rows[:limit]
 
 
-async def _collect_recommend_books(
-    preferences: str, limit: int
-) -> tuple[list[Book], str]:
+async def _collect_recommend_books(preferences: str, limit: int) -> tuple[list[Book], str]:
     """返回候选书目与匹配模式"""
     prefs = (preferences or "").strip()
     if not prefs:
@@ -316,6 +308,14 @@ async def _collect_online_books(preferences: str, limit: int) -> tuple[list, str
     )
 
     async def search(part: str):
+        """检索信息
+
+        Args:
+            part: 文本结果
+
+        Returns:
+            处理结果
+        """
         try:
             return await CatalogService.search_books(
                 part,
@@ -334,6 +334,15 @@ async def _collect_online_books(preferences: str, limit: int) -> tuple[list, str
             )
 
     def collect(results: list, failures: list[CatalogError]) -> list:
+        """collect信息
+
+        Args:
+            results: 列表结果
+            failures: 参数值
+
+        Returns:
+            列表结果
+        """
         seen: set[str] = set()
         merged: list = []
         for result in results:
@@ -354,14 +363,20 @@ async def _collect_online_books(preferences: str, limit: int) -> tuple[list, str
     if not parts:
         # 无偏好时以近期入藏作为兜底
         result = await search("图书")
-        return [item for item in result.items if _is_book_item(item)][
-            :limit
-        ], "empty_pref"
+        return [item for item in result.items if _is_book_item(item)][:limit], "empty_pref"
 
     # 限制并发请求数以降低超时概率
     semaphore = asyncio.Semaphore(_ONLINE_CONCURRENCY)
 
     async def limited(part: str):
+        """limited信息
+
+        Args:
+            part: 文本结果
+
+        Returns:
+            处理结果
+        """
         async with semaphore:
             return await search(part)
 
@@ -422,10 +437,7 @@ async def recommend_books(preferences: str = "", limit: int = 8) -> str:
                 return "在线目录暂时没有可取回的推荐数据。请稍后重试。"
             return "没有找到匹配的在线书目。可以更换关键词再试。"
         await _persist_recommendation_record(preferences, _online_entries(books))
-        text = (
-            "在线目录候选（按入藏日期排序）：\n"
-            + _format_online_books_for_recommend(books)
-        )
+        text = "在线目录候选（按入藏日期排序）：\n" + _format_online_books_for_recommend(books)
         if publish_books_card("recommend", online_card_items(books)):
             text += _RECOMMEND_CARD_NOTE
         return text

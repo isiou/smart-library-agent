@@ -26,6 +26,9 @@ class ToolRegistry:
 
         Args:
             exclude: 需排除的工具名
+
+        Returns:
+            处理结果
         """
         if not exclude:
             return list(cls._tools.values())

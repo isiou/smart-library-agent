@@ -89,11 +89,7 @@ def _replay_messages(messages: list[dict]) -> list:
         elif message["role"] == "assistant":
             items = (message.get("server_tool_items") or []) if carry_items else []
             if items:
-                lc_messages.append(
-                    AIMessage(
-                        content=[*items, {"type": "text", "text": message["content"]}]
-                    )
-                )
+                lc_messages.append(AIMessage(content=[*items, {"type": "text", "text": message["content"]}]))
             else:
                 lc_messages.append(AIMessage(content=message["content"]))
 
@@ -114,11 +110,7 @@ def _replay_messages(messages: list[dict]) -> list:
                 continue
             kept = []
             for block in msg.content:
-                if (
-                    to_drop > 0
-                    and isinstance(block, dict)
-                    and block.get("type") == "web_search_call"
-                ):
+                if to_drop > 0 and isinstance(block, dict) and block.get("type") == "web_search_call":
                     to_drop -= 1
                     continue
                 kept.append(block)
@@ -223,9 +215,7 @@ def _build_human_content(
     blocks: list[dict] = [{"type": "text", "text": content}]
     for item in images:
         # 为每张图片标注文件名
-        blocks.append(
-            {"type": "text", "text": f"[图片附件：{item.get('name') or '图片'}]"}
-        )
+        blocks.append({"type": "text", "text": f"[图片附件：{item.get('name') or '图片'}]"})
         encoded = base64.b64encode(item["data"]).decode("ascii")
         blocks.append(
             {
@@ -235,9 +225,7 @@ def _build_human_content(
         )
     for item in files:
         # 为每个远程文件标注文件名
-        blocks.append(
-            {"type": "text", "text": f"[文档附件：{item.get('name') or '文档'}]"}
-        )
+        blocks.append({"type": "text", "text": f"[文档附件：{item.get('name') or '文档'}]"})
         blocks.append({"type": "input_file", "file_id": item["file_id"]})
     return blocks
 
@@ -285,15 +273,12 @@ def _chunk_has_tool_calls(chunk: Any) -> bool:
     ):
         return True
     kwargs = getattr(chunk, "additional_kwargs", None)
-    if isinstance(kwargs, dict) and (
-        kwargs.get("tool_calls") or kwargs.get("function_call")
-    ):
+    if isinstance(kwargs, dict) and (kwargs.get("tool_calls") or kwargs.get("function_call")):
         return True
     content = getattr(chunk, "content", None)
     if isinstance(content, list):
         return any(
-            isinstance(block, dict) and block.get("type") in ("tool_use", "tool_call")
-            for block in content
+            isinstance(block, dict) and block.get("type") in ("tool_use", "tool_call") for block in content
         )
     return False
 
@@ -317,10 +302,7 @@ def _has_tool_calls(output: Any) -> bool:
                 if _has_tool_calls(message):
                     return True
         return False
-    return bool(
-        getattr(output, "tool_calls", None)
-        or getattr(output, "invalid_tool_calls", None)
-    )
+    return bool(getattr(output, "tool_calls", None) or getattr(output, "invalid_tool_calls", None))
 
 
 def _server_tool_step(item: dict) -> dict:
@@ -369,6 +351,9 @@ def effective_thinking(thinking: bool, server_web: bool) -> bool:
     Args:
         thinking: 用户是否开启深度思考
         server_web: 是否由服务端执行联网工具
+
+    Returns:
+        布尔结果
     """
     return thinking or server_web or safety_check_requires_thinking()
 
@@ -421,20 +406,13 @@ class AgentService:
                 if forced_thinking
                 else LLMService.get_instance().llm
             )
-            system_prompt = (
-                build_persona_block(get_persona(key))
-                + "\n"
-                + CHAT_SYSTEM_PROMPT
-                + TOOL_GUIDANCE
-            )
+            system_prompt = build_persona_block(get_persona(key)) + "\n" + CHAT_SYSTEM_PROMPT + TOOL_GUIDANCE
             if server_web:
                 # 提示词口径与已注册联网工具保持一致
                 system_prompt += SERVER_WEB_SEARCH_NOTE
             agent = create_agent(
                 model=model,
-                tools=ToolRegistry.get_all(
-                    exclude=LOCAL_WEB_TOOLS if server_web else ()
-                ),
+                tools=ToolRegistry.get_all(exclude=LOCAL_WEB_TOOLS if server_web else ()),
                 # 人格块前置且基础规则优先
                 system_prompt=system_prompt,
                 checkpointer=await CheckpointService.get_saver(),
@@ -476,6 +454,9 @@ class AgentService:
 
         Yields:
             流式事件字典
+
+        Returns:
+            处理结果
         """
         if not messages:
             yield {"type": "done", "data": {}}
@@ -485,9 +466,7 @@ class AgentService:
         server_web = web_search and server_web_tools_available()
         # 未开启深度思考时不展示不落库思考过程
         emit_reasoning = deep_think
-        agent = await cls._get_agent(
-            persona, thinking=deep_think, server_web=server_web
-        )
+        agent = await cls._get_agent(persona, thinking=deep_think, server_web=server_web)
 
         lc_messages: list = []
         if keep_context:
@@ -500,18 +479,12 @@ class AgentService:
 
         # 附件说明前置到上下文首位
         attachment_list = attachments or []
-        images = [
-            item
-            for item in attachment_list
-            if item.get("kind") == "image" and item.get("data")
-        ]
+        images = [item for item in attachment_list if item.get("kind") == "image" and item.get("data")]
         files = [item for item in attachment_list if item.get("file_id")]
         context_parts.extend(_attachment_text_blocks(attachment_list))
         if images:
             names = "、".join(item.get("name") or "图片" for item in images)
-            context_parts.append(
-                f"{IMAGE_ATTACHMENT_HEADER.format(names=names)}\n{IMAGE_ATTACHMENT_NOTE}"
-            )
+            context_parts.append(f"{IMAGE_ATTACHMENT_HEADER.format(names=names)}\n{IMAGE_ATTACHMENT_NOTE}")
 
         # 联网授权提示按开关注入
         if web_search:
@@ -533,13 +506,9 @@ class AgentService:
 
         # 画像标记须与提示词侧逐字一致
         if context_parts:
-            content = (
-                "\n\n".join(context_parts) + f"\n\n{USER_QUESTION_MARKER}\n{content}"
-            )
+            content = "\n\n".join(context_parts) + f"\n\n{USER_QUESTION_MARKER}\n{content}"
 
-        lc_messages.append(
-            HumanMessage(content=_build_human_content(content, images, files))
-        )
+        lc_messages.append(HumanMessage(content=_build_human_content(content, images, files)))
 
         yield {"type": "metadata", "data": {"status": "processing"}}
 
@@ -555,6 +524,14 @@ class AgentService:
         server_item_ids: set[str] = set()
 
         def _new_run(run_id: str) -> dict:
+            """new运行信息
+
+            Args:
+                run_id: 文本结果
+
+            Returns:
+                字典结果
+            """
             return run_states.setdefault(
                 run_id,
                 {
@@ -592,13 +569,11 @@ class AgentService:
             return removed, max(0, emitted_total)
 
         def _should_release(run: dict) -> bool:
+            """判断release信息"""
             if run["released"] or run["is_tool"]:
                 return False
             started = run["first_content_at"]
-            return (
-                started is not None
-                and time.monotonic() - started >= _STREAM_GATE_SECONDS
-            )
+            return started is not None and time.monotonic() - started >= _STREAM_GATE_SECONDS
 
         try:
             # 非正值表示不额外限制超时
@@ -632,9 +607,7 @@ class AgentService:
                         }
 
                     elif kind == "on_tool_error":
-                        error_msg = str(
-                            event.get("data", {}).get("error", "Unknown tool error")
-                        )
+                        error_msg = str(event.get("data", {}).get("error", "Unknown tool error"))
                         yield {
                             "type": "tool_result",
                             "data": {
@@ -671,10 +644,7 @@ class AgentService:
                         # 未开启深度思考时不输出思考过程
                         reasoning = _extract_reasoning(chunk) if emit_reasoning else ""
                         if reasoning:
-                            if (
-                                run["reasoning_started_at"] is None
-                                or run["reasoning_counted"]
-                            ):
+                            if run["reasoning_started_at"] is None or run["reasoning_counted"]:
                                 run["reasoning_started_at"] = time.monotonic()
                                 run["reasoning_counted"] = False
                             full_reasoning += reasoning
@@ -684,10 +654,7 @@ class AgentService:
                         chunk_content = getattr(chunk, "content", None)
                         if isinstance(chunk_content, list):
                             for block in chunk_content:
-                                if (
-                                    isinstance(block, dict)
-                                    and block.get("type") == "web_search_call"
-                                ):
+                                if isinstance(block, dict) and block.get("type") == "web_search_call":
                                     yield {
                                         "type": "tool_call",
                                         "data": _server_tool_step(block),
@@ -738,9 +705,7 @@ class AgentService:
                             if not item_id or item_id in server_item_ids:
                                 continue
                             server_item_ids.add(item_id)
-                            server_items.append(
-                                {k: v for k, v in block.items() if k != "index"}
-                            )
+                            server_items.append({k: v for k, v in block.items() if k != "index"})
 
                         if extract_refusal(output) is not None:
                             # 拒答时撤回正文并替换为固定文案
@@ -794,9 +759,7 @@ class AgentService:
                                 fallback = _extract_text(output)
                                 if fallback:
                                     run["buffer"].append(fallback)
-                                    run["first_content_at"] = (
-                                        run["first_content_at"] or time.monotonic()
-                                    )
+                                    run["first_content_at"] = run["first_content_at"] or time.monotonic()
                             run["released"] = True
                             for piece in run["buffer"]:
                                 run["emitted_chars"] += len(piece)
@@ -828,9 +791,7 @@ class AgentService:
         if user is None:
             return ""
 
-        parts: list[str] = [
-            READER_LINE_IDENTITY.format(name=user.full_name, role=user.role)
-        ]
+        parts: list[str] = [READER_LINE_IDENTITY.format(name=user.full_name, role=user.role)]
         if user.department:
             parts.append(READER_LINE_DEPARTMENT.format(value=user.department))
         if user.major:
@@ -851,7 +812,11 @@ class AgentService:
 
     @classmethod
     async def clear_session_state(cls, session_id: str) -> None:
-        """删除会话的持久化状态"""
+        """删除会话的持久化状态
+
+        Args:
+            session_id: 文本结果
+        """
         try:
             await CheckpointService.delete_thread(session_id)
         except Exception:

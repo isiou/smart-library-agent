@@ -25,7 +25,11 @@ _DEMO_ADMIN_PASSWORD = "123456"
 
 
 def get_log_config():
-    """构建带时间戳且文件输出无颜色码的日志配置"""
+    """构建带时间戳且文件输出无颜色码的日志配置
+
+    Returns:
+        处理结果
+    """
     log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "log")
     os.makedirs(log_dir, exist_ok=True)
     log_file = os.path.join(log_dir, "backend.log")
@@ -34,13 +38,13 @@ def get_log_config():
     time_fmt = "%Y-%m-%d %H:%M:%S"
 
     # 控制台格式：保留 uvicorn 的 levelprefix 颜色，附加时间戳
-    custom_log_config["formatters"]["default"][
-        "fmt"
-    ] = "%(asctime)s %(levelprefix)s [%(request_id)s] %(message)s"
+    custom_log_config["formatters"]["default"]["fmt"] = (
+        "%(asctime)s %(levelprefix)s [%(request_id)s] %(message)s"
+    )
     custom_log_config["formatters"]["default"]["datefmt"] = time_fmt
-    custom_log_config["formatters"]["access"][
-        "fmt"
-    ] = '%(asctime)s %(levelprefix)s [%(request_id)s] %(client_addr)s - "%(request_line)s" %(status_code)s'
+    custom_log_config["formatters"]["access"]["fmt"] = (
+        '%(asctime)s %(levelprefix)s [%(request_id)s] %(client_addr)s - "%(request_line)s" %(status_code)s'
+    )
     custom_log_config["formatters"]["access"]["datefmt"] = time_fmt
 
     # 文件格式：禁用颜色码，使用纯文本级别名
@@ -79,19 +83,13 @@ def get_log_config():
         "access_file_handler",
     ]
 
-    custom_log_config.setdefault("filters", {})["request_id"] = {
-        "()": "app.logging_utils.RequestIDFilter"
-    }
+    custom_log_config.setdefault("filters", {})["request_id"] = {"()": "app.logging_utils.RequestIDFilter"}
     for handler in custom_log_config["handlers"].values():
         handler.setdefault("filters", []).append("request_id")
 
     # 访问日志过滤查询串避免记录检索词与参数值
-    custom_log_config["filters"]["strip_query"] = {
-        "()": "app.logging_utils.StripQueryFilter"
-    }
-    custom_log_config["loggers"]["uvicorn.access"].setdefault("filters", []).append(
-        "strip_query"
-    )
+    custom_log_config["filters"]["strip_query"] = {"()": "app.logging_utils.StripQueryFilter"}
+    custom_log_config["loggers"]["uvicorn.access"].setdefault("filters", []).append("strip_query")
 
     # 配置根日志记录器承接应用日志
     custom_log_config["loggers"][""] = {
@@ -109,9 +107,7 @@ async def _run_server(server: uvicorn.Server, stop_event: asyncio.Event) -> int:
     """等待服务启动或停止信号并返回退出码"""
     serve_task = asyncio.create_task(server.serve())
     stop_task = asyncio.create_task(stop_event.wait())
-    done, _ = await asyncio.wait(
-        {serve_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
-    )
+    done, _ = await asyncio.wait({serve_task, stop_task}, return_when=asyncio.FIRST_COMPLETED)
 
     if stop_event.is_set():
         # 收到中断或终止信号时取消服务并按正常退出处理
@@ -190,23 +186,20 @@ async def main():
         HOST,
     )
     if not is_loopback_host(HOST):
-        _startup_logger.warning(
-            "已显式允许非 loopback 绑定：ALLOW_INSECURE_DEPLOYMENT=true"
-        )
+        _startup_logger.warning("已显式允许非 loopback 绑定：ALLOW_INSECURE_DEPLOYMENT=true")
         try:
             await warn_if_demo_admin_password()
         except Exception:
             _startup_logger.warning("演示口令检查未完成", exc_info=True)
 
-    config = uvicorn.Config(
-        "app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config
-    )
+    config = uvicorn.Config("app.main:app", host=HOST, port=PORT, reload=RELOAD, log_config=log_config)
     server = uvicorn.Server(config)
 
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
 
     def _handle_sigint():
+        """处理sigint信息"""
         stop_event.set()
 
     if sys.platform == "win32":

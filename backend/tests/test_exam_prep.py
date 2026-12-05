@@ -42,9 +42,7 @@ class TestExamPrepHonesty:
         terms = svc.load_exam_term_codes(EXAM_PREP)
         sheet1_ids = {student for student, _ in terms}
         assert len(sheet1_ids) == 7649
-        assert (
-            sheet1_ids <= superset
-        ), "Sheet1 有学号不在预约登记里 —— 前提不成立，需重新评估"
+        assert sheet1_ids <= superset, "Sheet1 有学号不在预约登记里 —— 前提不成立，需重新评估"
 
     def test_term_codes_are_enrichment_only(self):
         """学期代码只用来补字段，不增加记录数"""
@@ -107,9 +105,7 @@ class TestExamPrepApi:
 
     def _token(self, client):
         """管理员登录请求头"""
-        resp = client.post(
-            "/api/v1/auth/login", data={"username": "admin", "password": "123456"}
-        )
+        resp = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
     def test_overview_reports_the_count(self, client):
@@ -173,9 +169,7 @@ class TestExamStatsDelta:
             async with async_session() as session:
                 await session.execute(
                     delete(ExamPrepRegistration).where(
-                        ExamPrepRegistration.student_id.in_(
-                            [self.PROBE_A, self.PROBE_B]
-                        )
+                        ExamPrepRegistration.student_id.in_([self.PROBE_A, self.PROBE_B])
                     )
                 )
                 await session.commit()
@@ -193,14 +187,8 @@ class TestExamStatsDelta:
             """把类型统计映射为类型到计数的字典"""
             return {row["type"]: row["count"] for row in stats.get("by_type", [])}
 
-        assert (
-            type_counts(after).get("考研", 0) - type_counts(before).get("考研", 0) == 2
-        )
-        assert (
-            type_counts(after).get("考公务员", 0)
-            - type_counts(before).get("考公务员", 0)
-            == 1
-        )
+        assert type_counts(after).get("考研", 0) - type_counts(before).get("考研", 0) == 2
+        assert type_counts(after).get("考公务员", 0) - type_counts(before).get("考公务员", 0) == 1
 
 
 class TestExamStatsEmpty:
@@ -214,9 +202,7 @@ class TestExamStatsEmpty:
         from app.database.session import async_session
 
         async with async_session() as session:
-            remaining = (
-                await session.execute(select(func.count(ExamPrepRegistration.id)))
-            ).scalar_one()
+            remaining = (await session.execute(select(func.count(ExamPrepRegistration.id)))).scalar_one()
             if remaining:
                 pytest.skip("测试库里已有备考数据，无法验证空表短路")
             await session.execute(delete(ExamPrepRegistration))

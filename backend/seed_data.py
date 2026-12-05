@@ -29,7 +29,7 @@ from app.services.rag_service import RAGService
 from app.utils.auth import get_password_hash
 
 
-# 种子书逐本指定中图法类号，不按 demo 分类派生。
+# 种子书逐本指定中图法类号，不按 demo 分类派生
 CLCN_BY_TITLE = {
     "三体": "I247.55",
     "三体II：黑暗森林": "I247.55",
@@ -60,7 +60,7 @@ def assign_book_identifiers(books) -> None:
     """给每本种子书配索书号与唯一的书目记录号。
 
     Args:
-        books: 种子书对象列表，记录号按列表位置生成。
+        books: 种子书对象列表，记录号按列表位置生成
     """
     for index, book in enumerate(books, start=1):
         base = CLCN_BY_TITLE.get(book.title or "", "Z429")
@@ -69,7 +69,11 @@ def assign_book_identifiers(books) -> None:
 
 
 async def seed():
-    """写入演示种子数据；已有图书时跳过，仅提交用户。"""
+    """写入演示种子数据；已有图书时跳过，仅提交用户。
+
+    Raises:
+        ValueError: 异常情形
+    """
     ensure_directories()
     await init_database()
 
@@ -121,7 +125,7 @@ async def seed():
 
         count = (await session.execute(select(func.count(Book.id)))).scalar()
         if count and count > 0:
-            # 提前返回前先提交，避免回滚刚 flush 的测试账号。
+            # 提前返回前先提交，避免回滚刚 flush 的测试账号
             await session.commit()
             print(f"数据库已有 {count} 册图书，跳过播种。")
             return
@@ -654,7 +658,8 @@ async def seed():
             ),
             KnowledgeEntry(
                 title="开馆时间",
-                content=("""
+                content=(
+                    """
                     开放时间
                     1. 平日开放时间：07:00-23:00
 
@@ -666,7 +671,8 @@ async def seed():
                     周一至周五 08:00-12:00，13:00-17:00
 
                     2. 短时开放时间：08:00-17:00
-                    （寒暑假及国家法定节假日短时开放，具体以图书馆公告为准）"""),
+                    （寒暑假及国家法定节假日短时开放，具体以图书馆公告为准）"""
+                ),
                 category="常见问题",
                 source="手动录入",
             ),
@@ -746,17 +752,11 @@ async def seed():
                 source="手动录入",
             ),
         ]
-        # 种子脚本绕过 API 校验，分类与来源在此自行拦截。
-        invalid_categories = sorted(
-            {e.category for e in knowledge_entries} - set(KNOWLEDGE_CATEGORIES)
-        )
-        invalid_sources = sorted(
-            {e.source for e in knowledge_entries} - set(KNOWLEDGE_SOURCES)
-        )
+        # 种子脚本绕过 API 校验，分类与来源在此自行拦截
+        invalid_categories = sorted({e.category for e in knowledge_entries} - set(KNOWLEDGE_CATEGORIES))
+        invalid_sources = sorted({e.source for e in knowledge_entries} - set(KNOWLEDGE_SOURCES))
         if invalid_categories or invalid_sources:
-            raise ValueError(
-                f"种子知识条目包含非法分类 {invalid_categories} 或来源 {invalid_sources}"
-            )
+            raise ValueError(f"种子知识条目包含非法分类 {invalid_categories} 或来源 {invalid_sources}")
         session.add_all(knowledge_entries)
 
         await session.flush()
@@ -826,39 +826,17 @@ async def seed():
         # 偏好标签（由借阅与对话习得）
 
         preference_tags = [
-            UserPreferenceTag(
-                user_id=users[1].id, tag="科幻", weight=5, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="算法", weight=4, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="Python", weight=4, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="深度学习", weight=3, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="人工智能", weight=3, source="explicit"
-            ),
-            UserPreferenceTag(
-                user_id=users[1].id, tag="刘慈欣", weight=3, source="chat"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="古典文学", weight=5, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="历史", weight=4, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="诗歌", weight=3, source="explicit"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="哲学", weight=2, source="borrowing"
-            ),
-            UserPreferenceTag(
-                user_id=users[2].id, tag="小说", weight=3, source="explicit"
-            ),
+            UserPreferenceTag(user_id=users[1].id, tag="科幻", weight=5, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="算法", weight=4, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="Python", weight=4, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="深度学习", weight=3, source="borrowing"),
+            UserPreferenceTag(user_id=users[1].id, tag="人工智能", weight=3, source="explicit"),
+            UserPreferenceTag(user_id=users[1].id, tag="刘慈欣", weight=3, source="chat"),
+            UserPreferenceTag(user_id=users[2].id, tag="古典文学", weight=5, source="borrowing"),
+            UserPreferenceTag(user_id=users[2].id, tag="历史", weight=4, source="borrowing"),
+            UserPreferenceTag(user_id=users[2].id, tag="诗歌", weight=3, source="explicit"),
+            UserPreferenceTag(user_id=users[2].id, tag="哲学", weight=2, source="borrowing"),
+            UserPreferenceTag(user_id=users[2].id, tag="小说", weight=3, source="explicit"),
         ]
         session.add_all(preference_tags)
 

@@ -55,6 +55,9 @@ def client_ip(request: Request) -> str:
 
     Args:
         request: 当前 HTTP 请求
+
+    Returns:
+        文本结果
     """
     return _guest_ip(request)
 
@@ -65,6 +68,9 @@ def identity_for(request: Request, user) -> str:
     Args:
         request: 当前 HTTP 请求
         user: 登录用户或 None
+
+    Returns:
+        文本结果
     """
     if user is not None:
         return f"user:{user.id}"
@@ -140,9 +146,7 @@ def check(
         )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                f"{action}过于频繁：{window // 60} 分钟内最多 {cap} 次，请 {retry_after} 秒后再试。"
-            ),
+            detail=(f"{action}过于频繁：{window // 60} 分钟内最多 {cap} 次，请 {retry_after} 秒后再试。"),
             headers={"Retry-After": str(retry_after)},
         )
 

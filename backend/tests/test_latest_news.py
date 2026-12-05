@@ -19,6 +19,11 @@ def _insert_news(status: str, title: str) -> int:
     from app.database.session import async_session
 
     async def run() -> int:
+        """运行信息
+
+        Returns:
+            整数结果
+        """
         async with async_session() as session:
             row = LatestNews(
                 category="latest",
@@ -33,30 +38,33 @@ def _insert_news(status: str, title: str) -> int:
             await session.refresh(row)
             return row.id
 
-    kwargs = (
-        {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
-    )
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     return asyncio.run(run(), **kwargs)
 
 
 def _delete_news(ids: list[int]) -> None:
+    """删除资讯信息
+
+    Args:
+        ids: 参数值
+    """
     from sqlalchemy import delete
 
     from app.database.models import LatestNews
     from app.database.session import async_session
 
     async def run() -> None:
+        """运行信息"""
         async with async_session() as session:
             await session.execute(delete(LatestNews).where(LatestNews.id.in_(ids)))
             await session.commit()
 
-    kwargs = (
-        {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
-    )
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     asyncio.run(run(), **kwargs)
 
 
 def _item(url: str, category: str, title: str = "标题") -> dict:
+    """条目信息"""
     return {
         "source_url": url,
         "category": category,
@@ -69,6 +77,7 @@ class TestCrossCategoryDedup:
     """同一篇文章挂在多个栏目下时必须按 `source_url` 去重，否则一次唯一约束冲突就让整批消息进不去"""
 
     def test_removes_duplicates_keeping_first(self):
+        """测试removesduplicateskeepingfirst信息"""
         items = [
             _item("https://library.xujc.com/a/page.htm", "latest"),
             _item("https://library.xujc.com/b/page.htm", "latest"),
@@ -89,6 +98,7 @@ class TestCrossCategoryDedup:
         assert svc._dedupe_by_url(items)[0]["category"] == "latest"
 
     def test_order_is_preserved(self):
+        """测试order判断preserved信息"""
         items = [
             _item("https://library.xujc.com/1/page.htm", "latest"),
             _item("https://library.xujc.com/2/page.htm", "latest"),
@@ -98,6 +108,7 @@ class TestCrossCategoryDedup:
         assert urls == [i["source_url"] for i in items], "去重不该打乱顺序"
 
     def test_empty_is_fine(self):
+        """测试空值判断fine信息"""
         assert svc._dedupe_by_url([]) == []
 
     def test_sync_actually_calls_it(self):
@@ -143,9 +154,7 @@ class TestSyncSchema:
         )
         run.id = 9
 
-        stats = LatestNewsStatsOut(
-            total=3, published=1, pending=1, withdrawn=0, rejected=1, last_sync=run
-        )
+        stats = LatestNewsStatsOut(total=3, published=1, pending=1, withdrawn=0, rejected=1, last_sync=run)
         assert stats.last_sync is not None
         assert stats.last_sync.id == 9
         assert stats.last_sync.trigger == "scheduled"
@@ -157,9 +166,7 @@ class TestSyncSchema:
         from app.database.models import LatestNewsSyncRun
         from app.schemas.latest_news import LatestNewsStatsOut
 
-        run = LatestNewsSyncRun(
-            trigger="manual", status="completed", started_at=datetime(2026, 10, 4)
-        )
+        run = LatestNewsSyncRun(trigger="manual", status="completed", started_at=datetime(2026, 10, 4))
         run.id = 1
         payload = LatestNewsStatsOut(
             total=0, published=0, pending=0, withdrawn=0, rejected=0, last_sync=run
@@ -171,9 +178,7 @@ class TestSyncSchema:
         """没有任何同步记录时也必须能构造统计"""
         from app.schemas.latest_news import LatestNewsStatsOut
 
-        stats = LatestNewsStatsOut(
-            total=0, published=0, pending=0, withdrawn=0, rejected=0, last_sync=None
-        )
+        stats = LatestNewsStatsOut(total=0, published=0, pending=0, withdrawn=0, rejected=0, last_sync=None)
         assert stats.last_sync is None
 
 
@@ -181,26 +186,25 @@ class TestAiReviewWiring:
     """AI 审核必须调用 `document_service` 的模块级 `generate_text`，写成方法会在每次审核时抛 `AttributeError` 且被吞掉"""
 
     def test_generate_text_is_a_module_function(self):
+        """测试generate文本判断modulefunction信息"""
         from app.services import document_service
 
-        assert callable(
-            getattr(document_service, "generate_text", None)
-        ), "document_service.generate_text 不存在了 —— latest_news_service 依赖它"
-        assert not hasattr(
-            document_service.DocumentService, "generate_text"
-        ), "generate_text 变成类方法了？那就得同步改调用处"
+        assert callable(getattr(document_service, "generate_text", None)), (
+            "document_service.generate_text 不存在了 —— latest_news_service 依赖它"
+        )
+        assert not hasattr(document_service.DocumentService, "generate_text"), (
+            "generate_text 变成类方法了？那就得同步改调用处"
+        )
 
     def test_review_batch_uses_the_module_function(self):
         """源码断言只看代码，不看注释"""
         # 回归绊线：直接对整段源码做子串检查会读到 `_review_batch` docstring 里的示例写法，断言测到了注释
         func = svc._review_batch
         code = inspect.getsource(func).replace(func.__doc__ or "", "")
-        code = "\n".join(
-            line for line in code.splitlines() if not line.strip().startswith("#")
+        code = "\n".join(line for line in code.splitlines() if not line.strip().startswith("#"))
+        assert "DocumentService.generate_text" not in code, (
+            "又写成 DocumentService.generate_text 了 —— 那会在每次审核时抛 AttributeError"
         )
-        assert (
-            "DocumentService.generate_text" not in code
-        ), "又写成 DocumentService.generate_text 了 —— 那会在每次审核时抛 AttributeError"
         assert "generate_text(prompt" in code
 
 
@@ -208,28 +212,20 @@ class TestSourceUrlValidation:
     """只接受图书馆官网的文章页"""
 
     def test_accepts_official_article(self):
-        url = svc._official_url(
-            "/2026/0914/c5024a172765/page.htm", "https://library.xujc.com/zxzx/list.htm"
-        )
+        """测试接受official文章信息"""
+        url = svc._official_url("/2026/0914/c5024a172765/page.htm", "https://library.xujc.com/zxzx/list.htm")
         assert url == "https://library.xujc.com/2026/0914/c5024a172765/page.htm"
 
     def test_rejects_other_hosts(self):
-        assert (
-            svc._official_url(
-                "https://evil.example.com/a/page.htm", "https://library.xujc.com/"
-            )
-            is None
-        )
+        """测试拒绝otherhosts信息"""
+        assert svc._official_url("https://evil.example.com/a/page.htm", "https://library.xujc.com/") is None
 
     def test_rejects_http(self):
-        assert (
-            svc._official_url(
-                "http://library.xujc.com/a/page.htm", "https://library.xujc.com/"
-            )
-            is None
-        )
+        """测试拒绝HTTP信息"""
+        assert svc._official_url("http://library.xujc.com/a/page.htm", "https://library.xujc.com/") is None
 
     def test_rejects_non_article_paths(self):
+        """测试拒绝non文章paths信息"""
         for path in (
             "/index.html",
             "/zxzx/list.htm",
@@ -239,6 +235,7 @@ class TestSourceUrlValidation:
             assert svc._official_url(path, "https://library.xujc.com/") is None, path
 
     def test_strips_fragment(self):
+        """测试stripsfragment信息"""
         url = svc._official_url("/a/page.htm#section", "https://library.xujc.com/")
         assert url == "https://library.xujc.com/a/page.htm"
 
@@ -254,6 +251,7 @@ class TestArticleHtmlSanitizer:
     BASE = "https://library.xujc.com/2026/0914/c5024a172765/page.htm"
 
     def test_preserves_table_structure_and_images(self):
+        """测试preservestablestructureimages信息"""
         raw = (
             "<div><p>正文</p><table><tr><th colspan='2'>时间</th></tr>"
             "<tr><td>19:00</td><td>报告厅</td></tr></table>"
@@ -267,6 +265,7 @@ class TestArticleHtmlSanitizer:
         assert 'alt="海报"' in html
 
     def test_strips_scripts_events_and_javascript_urls(self):
+        """测试stripsscriptseventsjavascript链接信息"""
         raw = (
             "<p onclick='steal()'>段落</p><script>alert(1)</script>"
             "<img src='javascript:alert(1)'>"
@@ -280,9 +279,8 @@ class TestArticleHtmlSanitizer:
         assert "危险链接" in html
 
     def test_prefers_lazy_image_attributes(self):
-        raw = (
-            '<img src="data:image/gif;base64,xx" data-src="/_upload/real.jpg" alt="图">'
-        )
+        """测试preferslazy图片attributes信息"""
+        raw = '<img src="data:image/gif;base64,xx" data-src="/_upload/real.jpg" alt="图">'
         html = svc._sanitize_article_html(raw, self.BASE)
         assert "https://library.xujc.com/_upload/real.jpg" in html
         assert "data:image" not in html
@@ -295,6 +293,7 @@ class TestArticleHtmlSanitizer:
         assert 'referrerpolicy="no-referrer"' in html
 
     def test_detail_schema_exposes_content_html(self):
+        """测试详情模型暴露内容html信息"""
         from app.schemas.latest_news import LatestNewsOut
 
         assert "content_html" in LatestNewsOut.model_fields
@@ -302,6 +301,7 @@ class TestArticleHtmlSanitizer:
 
 class TestDateParsing:
     def test_parses_common_formats(self):
+        """测试parsescommonformats信息"""
         for text, expected in (
             ("2026-09-14 发布", "2026-09-14"),
             ("2026/9/4", "2026-09-04"),
@@ -313,10 +313,12 @@ class TestDateParsing:
             assert parsed.strftime("%Y-%m-%d") == expected, text
 
     def test_returns_none_without_a_date(self):
+        """测试返回空日期信息"""
         assert svc._parse_date("没有日期的一句话") is None
         assert svc._parse_date("") is None
 
     def test_rejects_impossible_dates(self):
+        """测试拒绝impossibledates信息"""
         assert svc._parse_date("2026-13-45") is None
 
 
@@ -337,12 +339,11 @@ class TestPendingNeverPublic:
         assert "_resolve_status(" in source, "状态参数必须经过管理员判定"
 
     def test_router_hides_review_fields_from_guests(self):
+        """测试routerhidesreview字段guests信息"""
         from app.routers import latest_news
 
         source = inspect.getsource(latest_news.get_news)
-        assert (
-            "review_reason" in source and "reviewed_at" in source
-        ), "游客不该看到审核理由与审核时间"
+        assert "review_reason" in source and "reviewed_at" in source, "游客不该看到审核理由与审核时间"
 
     def test_single_item_returns_404_not_403(self):
         """403 会泄露“这条资源存在”"""
@@ -356,23 +357,27 @@ class TestAdminStatusFilter:
     """管理员可按状态筛选；学生不能通过 status 参数绕过发布流程"""
 
     def test_student_status_is_forced_to_published(self):
+        """测试学生状态判断forcedpublished信息"""
         from app.routers.latest_news import _resolve_status
 
         assert _resolve_status(False, "withdrawn", True) == "published"
         assert _resolve_status(False, "pending", True) == "published"
 
     def test_admin_can_request_withdrawn(self):
+        """测试管理员判断请求withdrawn信息"""
         from app.routers.latest_news import _resolve_status
 
         assert _resolve_status(True, "withdrawn", True) == "withdrawn"
 
     def test_admin_default_all_and_published(self):
+        """测试管理员默认值allpublished信息"""
         from app.routers.latest_news import _resolve_status
 
         assert _resolve_status(True, "", True) == ""
         assert _resolve_status(True, "", False) == "published"
 
     def test_router_exposes_status_filter(self):
+        """测试router暴露状态过滤信息"""
         from app.routers import latest_news
 
         source = inspect.getsource(latest_news.get_news)
@@ -384,6 +389,12 @@ class TestStatusFilterApi:
     """状态筛选的端点行为，防止“只改了帮助函数、路由没用上”"""
 
     def test_admin_can_list_withdrawn(self, client, admin):
+        """测试管理员判断列出withdrawn信息
+
+        Args:
+            client: 客户端参数
+            admin: 管理员参数
+        """
         marker = f"状态筛选测试{uuid.uuid4().hex[:8]}"
         ids = [
             _insert_news("withdrawn", f"{marker}已撤下"),
@@ -408,6 +419,12 @@ class TestStatusFilterApi:
             _delete_news(ids)
 
     def test_student_cannot_filter_unpublished(self, client, student):
+        """测试学生cannot过滤unpublished信息
+
+        Args:
+            client: 客户端参数
+            student: 学生参数
+        """
         marker = f"状态筛选测试{uuid.uuid4().hex[:8]}"
         ids = [
             _insert_news("withdrawn", f"{marker}已撤下"),
@@ -451,14 +468,16 @@ class TestToolContract:
         return source
 
     def test_tool_filters_by_published(self):
+        """测试工具filterspublished信息"""
         code = self._tool_code()
         assert 'LatestNews.status == "published"' in code, "工具没有过滤已发布内容"
 
     def test_tool_emits_markdown_links(self):
+        """测试工具emitsmarkdownlinks信息"""
         code = self._tool_code()
-        assert (
-            "[{row.title}]({row.source_url})" in code
-        ), "引用必须保留原题名与官方链接 —— 这是这个需求的原始要求"
+        assert "[{row.title}]({row.source_url})" in code, (
+            "引用必须保留原题名与官方链接 —— 这是这个需求的原始要求"
+        )
 
     def test_unknown_category_is_reported_not_raised(self):
         """栏目参数写错要给模型一句可读提示，而不是抛异常中断整轮对话"""
@@ -501,9 +520,7 @@ class TestToolKeywordFallback:
             )
         finally:
             async with async_session() as session:
-                await session.execute(
-                    delete(LatestNews).where(LatestNews.id == news_id)
-                )
+                await session.execute(delete(LatestNews).where(LatestNews.id == news_id))
                 await session.commit()
 
         assert "未按关键词匹配" in output
@@ -513,6 +530,7 @@ class TestToolCitationNumbering:
     """工具必须把收集器分配的编号写回给模型的文本"""
 
     async def test_tool_output_carries_global_index(self):
+        """测试工具输出carriesglobal索引信息"""
         import uuid
         from datetime import datetime
 
@@ -540,18 +558,14 @@ class TestToolCitationNumbering:
             news_id = row.id
 
         collector = SourcesCollector()
-        collector.add(
-            [{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}]
-        )
+        collector.add([{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}])
         token = current_sources.set(collector)
         try:
             output = await tool_module.search_latest_news.ainvoke({"query": marker})
         finally:
             current_sources.reset(token)
             async with async_session() as session:
-                await session.execute(
-                    delete(LatestNews).where(LatestNews.id == news_id)
-                )
+                await session.execute(delete(LatestNews).where(LatestNews.id == news_id))
                 await session.commit()
 
         assert marker in output
@@ -560,9 +574,8 @@ class TestToolCitationNumbering:
 
 
 def _run_async(coro):
-    kwargs = (
-        {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
-    )
+    """运行async信息"""
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     return asyncio.run(coro, **kwargs)
 
 
@@ -571,18 +584,18 @@ class TestManualSyncBackgroundTask:
 
     @staticmethod
     def _fake_run(trigger: str = "manual"):
+        """fake运行信息"""
         from app.database.models import LatestNewsSyncRun
         from app.utils.datetimes import now_local_naive
 
-        run = LatestNewsSyncRun(
-            trigger=trigger, status="completed", started_at=now_local_naive()
-        )
+        run = LatestNewsSyncRun(trigger=trigger, status="completed", started_at=now_local_naive())
         run.id = 1
         run.fetched, run.added, run.published = 6, 3, 2
         run.pending, run.rejected = 1, 0
         return run
 
     def test_manual_sync_requires_admin(self, client):
+        """测试manual同步requires管理员信息"""
         assert client.post("/api/v1/latest-news/sync").status_code in {401, 403}
 
     @staticmethod
@@ -592,12 +605,22 @@ class TestManualSyncBackgroundTask:
 
         monkeypatch.setattr(latest_news_router, "ONLINE_DATA_ENABLED", True)
 
-    def test_manual_sync_returns_202_with_task_id(
-        self, client, admin, monkeypatch, wait_for_task
-    ):
+    def test_manual_sync_returns_202_with_task_id(self, client, admin, monkeypatch, wait_for_task):
+        """测试manual同步返回202任务标识信息
+
+        Args:
+            client: 客户端参数
+            admin: 管理员参数
+            monkeypatch: 参数值
+            wait_for_task: 参数值
+
+        Returns:
+            处理结果
+        """
         from app.services import latest_news_service as svc
 
         async def fake_sync(session_factory, trigger="manual"):
+            """fake同步信息"""
             return self._fake_run(trigger)
 
         self._allow_online(monkeypatch)
@@ -613,13 +636,12 @@ class TestManualSyncBackgroundTask:
         assert task["result"]["added"] == 3
         assert task["result"]["published"] == 2
 
-    def test_manual_sync_is_single_flight(
-        self, client, admin, monkeypatch, wait_for_task
-    ):
+    def test_manual_sync_is_single_flight(self, client, admin, monkeypatch, wait_for_task):
         """同一时间只允许一个手动同步；重复触发 409 并带回占用中的 task_id"""
         from app.services import latest_news_service as svc
 
         async def slow_sync(session_factory, trigger="manual"):
+            """slow同步信息"""
             await asyncio.sleep(0.5)
             return self._fake_run(trigger)
 
@@ -632,9 +654,7 @@ class TestManualSyncBackgroundTask:
         assert second.json()["task_id"] == first.json()["task_id"]
         wait_for_task(client, admin, first.json()["task_id"])
 
-    def test_manual_sync_conflicts_while_a_run_is_in_progress(
-        self, client, admin, monkeypatch
-    ):
+    def test_manual_sync_conflicts_while_a_run_is_in_progress(self, client, admin, monkeypatch):
         """定时同步或同步面板正在跑（运行记录 running）时同样 409，与改前契约一致"""
         from sqlalchemy import delete
 
@@ -644,12 +664,14 @@ class TestManualSyncBackgroundTask:
         from app.utils.datetimes import now_local_naive
 
         async def never(session_factory, trigger="manual"):  # pragma: no cover
+            """never信息"""
             raise AssertionError("运行中不应受理第二次同步")
 
         self._allow_online(monkeypatch)
         monkeypatch.setattr(svc, "sync_news", never)
 
         async def seed_running():
+            """播种running信息"""
             async with async_session() as session:
                 session.add(
                     LatestNewsSyncRun(
@@ -668,6 +690,7 @@ class TestManualSyncBackgroundTask:
         finally:
 
             async def cleanup():
+                """cleanup信息"""
                 async with async_session() as session:
                     await session.execute(delete(LatestNewsSyncRun))
                     await session.commit()
@@ -680,6 +703,7 @@ class TestManualSyncOnlineDataGate:
 
     def test_off_mode_returns_503_with_fixed_copy(self, client, admin):
         # conftest 强制 ONLINE_DATA_MODE=off，这里直接测的就是 off 路径
+        """测试off模式返回503fixedcopy信息"""
         response = client.post("/api/v1/latest-news/sync", headers=admin)
         assert response.status_code == 503, response.text
         assert response.json()["detail"] == (
@@ -689,16 +713,10 @@ class TestManualSyncOnlineDataGate:
     def test_off_mode_does_not_start_a_task(self, client, admin):
         """503 必须发生在受理之前：off 下不能新增一条注定失败的同步任务"""
         # 任务注册表是进程级的，断言只针对本次请求新增的任务
-        before = {
-            task["id"]
-            for task in client.get("/api/v1/admin/tasks", headers=admin).json()
-        }
+        before = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
         response = client.post("/api/v1/latest-news/sync", headers=admin)
         assert response.status_code == 503
-        after = {
-            task["id"]
-            for task in client.get("/api/v1/admin/tasks", headers=admin).json()
-        }
+        after = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
         assert not (after - before), "off 模式的手动同步不应受理任何后台任务"
 
     def test_on_mode_still_accepts(self, client, admin, monkeypatch, wait_for_task):
@@ -707,6 +725,7 @@ class TestManualSyncOnlineDataGate:
         from app.services import latest_news_service as svc
 
         async def fake_sync(session_factory, trigger="manual"):
+            """fake同步信息"""
             return TestManualSyncBackgroundTask._fake_run(trigger)
 
         monkeypatch.setattr(latest_news_router, "ONLINE_DATA_ENABLED", True)
@@ -721,6 +740,13 @@ class TestLatestNewsAudit:
     """SE-01：管理员更新/发布/撤下要有审计（动作+主键+操作者），不记标题与正文"""
 
     def test_update_publish_and_withdraw_are_audited(self, client, admin, caplog):
+        """测试更新publishwithdraw判断audited信息
+
+        Args:
+            client: 客户端参数
+            admin: 管理员参数
+            caplog: 参数值
+        """
         import logging
 
         caplog.set_level(logging.INFO, logger="app.audit")
@@ -754,17 +780,25 @@ class TestLatestNewsAudit:
             "latest_news_withdraw",
         ):
             assert any(
-                f"action={action}" in message and f"target={news_id}" in message
-                for message in messages
+                f"action={action}" in message and f"target={news_id}" in message for message in messages
             ), messages
 
 
 class TestHourlySyncLoop:
     """BE-11：循环骨架收口到 `configurable_sync_loop` 后行为仍等价"""
 
-    async def test_enabled_round_triggers_scheduled_sync_and_disabled_round_skips(
-        self, monkeypatch
-    ):
+    async def test_enabled_round_triggers_scheduled_sync_and_disabled_round_skips(self, monkeypatch):
+        """测试enabledroundtriggersscheduled同步disabledround跳过信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+
+        Raises:
+            asyncio.CancelledError: 异常情形
+        """
         from app.database.session import async_session
         from app.services import sync_admin_service as sas
 
@@ -772,6 +806,7 @@ class TestHourlySyncLoop:
         triggers = []
 
         async def fake_sync_news(session_factory, trigger="manual"):
+            """fake同步资讯信息"""
             triggers.append(trigger)
 
         monkeypatch.setattr(svc, "sync_news", fake_sync_news)
@@ -782,6 +817,7 @@ class TestHourlySyncLoop:
         ]
 
         async def fake_get_loop_setting(session_factory, task):
+            """fake获取loopsetting信息"""
             assert task == "latest_news"
             if not rounds:
                 # 用 CancelledError 结束循环，与进程关闭时一致

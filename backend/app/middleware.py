@@ -22,9 +22,17 @@ class RequestIDMiddleware:
     """透传或生成 X-Request-ID 并记录请求耗时日志"""
 
     def __init__(self, app) -> None:
+        """初始化信息"""
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:
+        """call信息
+
+        Args:
+            scope: 参数值
+            receive: 参数值
+            send: 参数值
+        """
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -32,9 +40,7 @@ class RequestIDMiddleware:
         incoming = dict(scope.get("headers") or [])
         raw = incoming.get(b"x-request-id", b"")
         candidate = raw.decode("latin-1", "ignore").strip()
-        value = (
-            candidate if _REQUEST_ID_RE.fullmatch(candidate) else uuid.uuid4().hex[:12]
-        )
+        value = candidate if _REQUEST_ID_RE.fullmatch(candidate) else uuid.uuid4().hex[:12]
 
         token = request_id.set(value)
 
@@ -67,6 +73,11 @@ class RequestIDMiddleware:
                 )
 
         async def send_with_header(message):
+            """send请求头信息
+
+            Args:
+                message: 消息参数
+            """
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["X-Request-ID"] = value

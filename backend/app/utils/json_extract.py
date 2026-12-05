@@ -35,9 +35,7 @@ def _span(text: str, open_char: str, close_char: str) -> str | None:
     return text[start : end + 1]
 
 
-def _extract_json(
-    text: str, expected_type: type, open_char: str, close_char: str, label: str
-):
+def _extract_json(text: str, expected_type: type, open_char: str, close_char: str, label: str):
     """提取指定 JSON 容器类型，整体解析失败时退回首尾括号截取"""
     source = _strip_fence(text or "")
     if not source:
@@ -64,6 +62,9 @@ def extract_json_object(text: str) -> dict:
 
     Raises:
         ValueError: 未包含合法 JSON 对象
+
+    Returns:
+        字典结果
     """
     return _extract_json(text, dict, "{", "}", "对象")
 
@@ -73,6 +74,9 @@ def try_extract_json_object(text: str) -> dict | None:
 
     Args:
         text: 模型输出原文
+
+    Returns:
+        处理结果
     """
     try:
         return extract_json_object(text or "")
@@ -88,5 +92,8 @@ def extract_json_array(text: str) -> list:
 
     Raises:
         ValueError: 未包含合法 JSON 数组
+
+    Returns:
+        列表结果
     """
     return _extract_json(text, list, "[", "]", "数组")

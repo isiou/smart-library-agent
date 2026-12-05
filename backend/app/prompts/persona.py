@@ -37,7 +37,11 @@ class Persona:
     modalities: tuple[str, ...] = ("text",)
 
     def to_dict(self) -> dict:
-        """生成前端展示用字典，不含语气示例"""
+        """生成前端展示用字典，不含语气示例
+
+        Returns:
+            字典结果
+        """
         return {
             "key": self.key,
             "name": self.name,
@@ -72,9 +76,7 @@ def _parse_sections(text: str) -> dict[str, str]:
 
 def _bullets(content: str) -> tuple[str, ...]:
     """提取 Markdown 无序列表项"""
-    return tuple(
-        line[2:].strip() for line in content.splitlines() if line.startswith("- ")
-    )
+    return tuple(line[2:].strip() for line in content.splitlines() if line.startswith("- "))
 
 
 def _paragraphs(content: str) -> tuple[str, ...]:
@@ -85,9 +87,7 @@ def _paragraphs(content: str) -> tuple[str, ...]:
 def _load_persona(path: Path) -> Persona:
     """解析单个人格 .md 文件，缺少必需小节时抛错"""
     sections = _parse_sections(path.read_text(encoding="utf-8"))
-    missing = [
-        name for name in (*_TEXT_FIELDS, *_LIST_FIELDS) if not sections.get(name)
-    ]
+    missing = [name for name in (*_TEXT_FIELDS, *_LIST_FIELDS) if not sections.get(name)]
     if missing:
         raise ValueError(f"人格文件 {path.name} 缺少小节：{missing}")
     return Persona(
@@ -124,6 +124,9 @@ def get_persona(key: str | None) -> Persona:
 
     Args:
         key: 人格标识（大小写不敏感）
+
+    Returns:
+        处理结果
     """
     if not key:
         return PERSONAS[DEFAULT_PERSONA]
@@ -131,7 +134,11 @@ def get_persona(key: str | None) -> Persona:
 
 
 def list_personas() -> list[dict]:
-    """返回全部人格的展示字典，默认人格在最前"""
+    """返回全部人格的展示字典，默认人格在最前
+
+    Returns:
+        处理结果
+    """
     return [p.to_dict() for p in PERSONAS.values()]
 
 
@@ -140,6 +147,9 @@ def build_persona_block(persona: Persona) -> str:
 
     Args:
         persona: 待渲染人格
+
+    Returns:
+        文本结果
     """
     examples = ""
     if persona.voice_examples:

@@ -191,9 +191,7 @@ async def test_reading_api_filters_and_paginates(client, monkeypatch):
         await session.commit()
 
     monkeypatch.setattr(reading_router, "ONLINE_DATA_ENABLED", True)
-    response = client.get(
-        "/api/v1/reading-activities", params={"project": "AIxlzt", "q": "AI"}
-    )
+    response = client.get("/api/v1/reading-activities", params={"project": "AIxlzt", "q": "AI"})
     assert response.status_code == 200
     body = response.json()
     assert body["enabled"] is True
@@ -214,18 +212,19 @@ async def test_new_knowledge_entry_commits_before_embedding(monkeypatch):
     seen: dict = {}
 
     async def fake_fetch(client, target):
+        """fake抓取信息"""
         return "<html>ok</html>"
 
     def fake_parse(html):
+        """fake解析信息"""
         return "正" * 100
 
     async def fake_index(entry, session):
+        """fake索引信息"""
         seen["id"] = entry.id
         seen["in_transaction"] = session.in_transaction()
 
-    monkeypatch.setattr(
-        ocs, "SERVICE_GUIDES", (("测试官网指南", "test-guide", "通用资料"),)
-    )
+    monkeypatch.setattr(ocs, "SERVICE_GUIDES", (("测试官网指南", "test-guide", "通用资料"),))
     monkeypatch.setattr(ocs, "_fetch", fake_fetch)
     monkeypatch.setattr(ocs, "parse_article_text", fake_parse)
     monkeypatch.setattr(ocs, "_index_knowledge", fake_index)
@@ -238,9 +237,7 @@ async def test_new_knowledge_entry_commits_before_embedding(monkeypatch):
         assert seen["in_transaction"] is False, "嵌入开始时仍有未提交的写事务"
     finally:
         async with async_session() as session:
-            await session.execute(
-                delete(KnowledgeEntry).where(KnowledgeEntry.source_url == url)
-            )
+            await session.execute(delete(KnowledgeEntry).where(KnowledgeEntry.source_url == url))
             await session.commit()
 
 
@@ -256,21 +253,23 @@ async def test_new_regulation_commits_before_embedding(monkeypatch):
     seen: dict = {}
 
     async def fake_fetch(client, target):
+        """fake抓取信息"""
         return "<html>ok</html>"
 
     def fake_list(html, base_url):
+        """fake列出信息"""
         return [{"title": "测试官网规章", "source_url": url}]
 
     def fake_parse(html):
+        """fake解析信息"""
         return "正" * 100
 
     async def fake_index(regulation, session):
+        """fake索引信息"""
         seen["id"] = regulation.id
         seen["in_transaction"] = session.in_transaction()
 
-    monkeypatch.setattr(
-        ocs, "RULE_COLUMNS", (("test-rule", "测试官网规章", "service"),)
-    )
+    monkeypatch.setattr(ocs, "RULE_COLUMNS", (("test-rule", "测试官网规章", "service"),))
     monkeypatch.setattr(ocs, "RULE_STATIC_PAGES", ())
     monkeypatch.setattr(ocs, "RULE_OTHER_TITLES", ())
     monkeypatch.setattr(ocs, "_fetch", fake_fetch)
@@ -286,9 +285,7 @@ async def test_new_regulation_commits_before_embedding(monkeypatch):
         assert seen["in_transaction"] is False, "嵌入开始时仍有未提交的写事务"
     finally:
         async with async_session() as session:
-            await session.execute(
-                delete(Regulation).where(Regulation.source_url == url)
-            )
+            await session.execute(delete(Regulation).where(Regulation.source_url == url))
             await session.commit()
 
 
@@ -309,6 +306,7 @@ class TestSyncLoopMonths:
         seen = []
 
         async def fake_sync_all(session, *, months=ocs.OFFICIAL_CONTENT_MONTHS):
+            """fake同步all信息"""
             seen.append(months)
             return {
                 "guides": {"created": 0, "updated": 0, "skipped": 0, "failed": 0},
@@ -325,6 +323,7 @@ class TestSyncLoopMonths:
         ]
 
         async def fake_get_loop_setting(session_factory, task):
+            """fake获取loopsetting信息"""
             assert task == "official_content"
             if not rounds:
                 # 用 CancelledError 结束循环，与进程关闭时一致

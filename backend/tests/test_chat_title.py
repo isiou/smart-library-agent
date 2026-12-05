@@ -35,9 +35,7 @@ class TestCleanTitle:
 
     def test_truncates_to_the_limit(self):
         """超长标题按上限截断"""
-        cleaned = title_service.clean_title(
-            "这是一个非常非常非常非常冗长的标题需要被截断处理"
-        )
+        cleaned = title_service.clean_title("这是一个非常非常非常非常冗长的标题需要被截断处理")
         assert len(cleaned) == title_service.TITLE_MAX_CHARS
 
     def test_keeps_trailing_punctuation_out(self):
@@ -79,9 +77,7 @@ class TestSessionTimestamps:
     def test_session_times_are_beijing_aware(self, client, login_headers):
         """会话创建与更新时间带 +08:00 后缀"""
         headers = login_headers(client, "admin")
-        resp = client.post(
-            "/api/v1/chat/sessions", json={"title": "时区测试"}, headers=headers
-        )
+        resp = client.post("/api/v1/chat/sessions", json={"title": "时区测试"}, headers=headers)
         assert resp.status_code == 201, resp.text
         body = resp.json()
         assert body["created_at"].endswith("+08:00")

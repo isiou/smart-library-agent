@@ -1,11 +1,5 @@
 <script setup>
-/**
- * 馆藏布局页（v5.1 直角化手动描点模型）。
- *
- * 数据边界：`resources/library_layout.json` 由 v5 手动描点导出并吸附到
- * 1px 正交网格；中庭统一为居中矩形，当前只含书架色块与中庭，不含设施点。
- * 页面必须把“目录馆藏地”“分类号兜底”与“示意色块”三种精度分开显示。
- */
+/** 馆藏布局页（v5.1 直角化手动描点模型） */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { extractErrorMessage } from '../api/client'
@@ -44,6 +38,7 @@ const zoneCounts = computed(() =>
   Object.fromEntries((stats.value?.zones || []).map((zone) => [zone.key, zone.count])),
 )
 
+/** featuresZone信息 */
 function featuresOfZone(zone, floor) {
   if (!zone || !floor) return []
   const ids = new Set(zone.feature_ids || [])
@@ -156,12 +151,14 @@ const selectedCountMeaningful = computed(
     (selectedCount.value > 0 || Boolean(selectedZone.value?.class_codes?.length)),
 )
 
+/** 格式化统计信息 */
 function formatCount(value) {
   if (value === null || value === undefined) return ''
   if (value >= 10000) return `${(value / 10000).toFixed(1)} 万册`
   return `${value} 册`
 }
 
+/** zoneCode信息 */
 function zoneCode(zone) {
   const label = zone.short_label || zone.label || ''
   if (/备考/.test(label)) return '备考'
@@ -174,6 +171,7 @@ function zoneCode(zone) {
   return zone.class_codes?.join('/') || '自定义'
 }
 
+/** shelfRange信息 */
 function shelfRange(zone) {
   const text = (zone.shelf_range_text || '').trim()
   if (!text) return ''
@@ -184,11 +182,13 @@ function shelfRange(zone) {
   return bounds.length === 2 && bounds[0] === bounds[1] ? bounds[0] : value
 }
 
+/** zoneRange信息 */
 function zoneRange(zone) {
   const range = shelfRange(zone)
   return range ? `架 ${range}` : '—'
 }
 
+/** zoneMeta信息 */
 function zoneMeta(zone, floor = null) {
   const pieces = []
   if (floor) pieces.push(`${floor}F`)
@@ -197,6 +197,13 @@ function zoneMeta(zone, floor = null) {
   return pieces.join(' · ')
 }
 
+/**
+ * featureTypeLabel信息
+ *
+ * @param type 参数值
+ *
+ * @returns 处理结果
+ */
 function featureTypeLabel(type) {
   return (
     {
@@ -214,6 +221,7 @@ function featureTypeLabel(type) {
   )
 }
 
+/** 同步查询信息 */
 function syncQuery(extra = {}) {
   const query = { floor: String(activeLevel.value) }
   if (extra.call_no) query.call_no = extra.call_no
@@ -225,7 +233,11 @@ function syncQuery(extra = {}) {
 
 let locateSeq = 0
 
-/** 定位一个索书号或馆藏地；`shelfNumber` 是复本的具体架号/架号区间。 */
+/** 定位一个索书号或馆藏地；`shelfNumber` 是复本的具体架号/架号区间
+ * @param raw 参数值
+ * @param shelfText 参数值
+ * @param shelfNumber 参数值
+ */
 async function locate(raw, shelfText = '', shelfNumber = '') {
   const callNo = (raw || '').trim()
   const holding = (shelfText || '').trim()
@@ -252,6 +264,7 @@ async function locate(raw, shelfText = '', shelfNumber = '') {
   }
 }
 
+/** 抽取Zone信息 */
 function pickZone(zone) {
   error.value = ''
   result.value = null
@@ -262,6 +275,7 @@ function pickZone(zone) {
   syncQuery()
 }
 
+/** 选择Feature信息 */
 function onSelectFeature(payload) {
   error.value = ''
   result.value = null
@@ -272,6 +286,7 @@ function onSelectFeature(payload) {
   syncQuery()
 }
 
+/** switchFloor信息 */
 function switchFloor(level) {
   error.value = ''
   activeLevel.value = level
@@ -282,6 +297,7 @@ function switchFloor(level) {
   syncQuery()
 }
 
+/** 重置View信息 */
 function resetView() {
   error.value = ''
   selectedZone.value = null
@@ -293,6 +309,9 @@ function resetView() {
   syncQuery()
 }
 
+/**
+ * 加载架位数据
+ */
 async function loadLayoutData() {
   loading.value = true
   error.value = ''
@@ -318,7 +337,9 @@ async function loadLayoutData() {
     .then((data) => {
       stats.value = data
     })
-    .catch(() => {})
+    .catch((e) => {
+      console.warn('布局统计加载失败', e)
+    })
 }
 
 onMounted(loadLayoutData)
@@ -327,7 +348,7 @@ watch(mode, (value) => {
   if (value === 'building' && viewAngle.value === 'top') viewAngle.value = 'iso'
 })
 
-// 浏览器前进/后退或从同页链接改 ?floor= 时，页面不会重新挂载。
+// 浏览器前进/后退或从同页链接改 ?floor= 时，页面不会重新挂载
 watch(
   () => route.query.floor,
   (value) => {
@@ -384,8 +405,7 @@ watch(
       <div class="layout-main">
         <section class="map-panel">
           <div class="map-toolbar">
-            <!-- 楼层切换是「按钮组单选」，不是 ARIA tabs（无 tabpanel、无方向键）；
-                 用 group + aria-pressed 表达选中态，与项目其余分段控件一致。 -->
+            <!-- 楼层切换是「按钮组单选」，不是 ARIA tabs（无 tabpanel、无方向键） -->
             <div class="floor-tabs" role="group" aria-label="楼层">
               <button
                 v-for="floor in floors"
@@ -704,7 +724,7 @@ watch(
   box-shadow: 0 0 0 1px var(--color-border);
 }
 
-/* 索书号与馆藏地是两个独立字段；馆藏地来自书目详情时可直接带入。 */
+/** 索书号与馆藏地是两个独立字段；馆藏地来自书目详情时可直接带入 */
 .callno-form {
   display: flex;
   align-items: center;

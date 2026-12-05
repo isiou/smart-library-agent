@@ -11,7 +11,8 @@ def is_model_unavailable_error(exc: BaseException) -> bool:
 
     Args:
         exc: 待判定的异常实例
+
+    Returns:
+        布尔结果
     """
-    return isinstance(
-        exc, (httpx.HTTPError, TimeoutError, ConnectionError, ResponseError)
-    )
+    return isinstance(exc, (httpx.HTTPError, TimeoutError, ConnectionError, ResponseError))

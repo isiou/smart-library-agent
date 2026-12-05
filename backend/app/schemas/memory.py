@@ -39,11 +39,13 @@ class MemoryItemCreate(BaseModel):
     @field_validator("title", "content", mode="before")
     @classmethod
     def _strip_text(cls, value):
+        """去除文本信息"""
         return value.strip() if isinstance(value, str) else value
 
     @field_validator("title")
     @classmethod
     def _title_required(cls, value: str) -> str:
+        """标题required信息"""
         if not value:
             raise ValueError("记忆标题不能为空")
         return value
@@ -51,6 +53,7 @@ class MemoryItemCreate(BaseModel):
     @field_validator("tags")
     @classmethod
     def _tags(cls, values: list[str]) -> list[str]:
+        """tags信息"""
         return _clean_tags(values)
 
 
@@ -69,11 +72,13 @@ class MemoryItemUpdate(BaseModel):
     @field_validator("title", "content", mode="before")
     @classmethod
     def _strip_text(cls, value):
+        """去除文本信息"""
         return value.strip() if isinstance(value, str) else value
 
     @field_validator("title")
     @classmethod
     def _title_required(cls, value: str | None) -> str | None:
+        """标题required信息"""
         if value is not None and not value:
             raise ValueError("记忆标题不能为空")
         return value
@@ -81,6 +86,7 @@ class MemoryItemUpdate(BaseModel):
     @field_validator("tags")
     @classmethod
     def _tags(cls, values: list[str] | None) -> list[str] | None:
+        """tags信息"""
         return None if values is None else _clean_tags(values)
 
 
@@ -129,26 +135,31 @@ class ReadingPreferencesUpdate(BaseModel):
     @field_validator("favorite_categories")
     @classmethod
     def _categories(cls, values: list[str]) -> list[str]:
+        """categories信息"""
         return _clean_list(values, limit=20, label="常用分类")
 
     @field_validator("favorite_authors")
     @classmethod
     def _authors(cls, values: list[str]) -> list[str]:
+        """authors信息"""
         return _clean_list(values, limit=10, label="偏好作者")
 
     @field_validator("formats")
     @classmethod
     def _formats(cls, values: list[str]) -> list[str]:
+        """formats信息"""
         return _clean_list(values, limit=10, label="体裁")
 
     @field_validator("languages")
     @classmethod
     def _languages(cls, values: list[str]) -> list[str]:
+        """languages信息"""
         return _clean_list(values, limit=10, label="语言")
 
     @field_validator("notes", mode="before")
     @classmethod
     def _strip_notes(cls, value):
+        """去除notes信息"""
         return value.strip() if isinstance(value, str) else value
 
 

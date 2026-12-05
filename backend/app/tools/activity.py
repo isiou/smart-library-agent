@@ -43,9 +43,7 @@ def _format(activity, now: datetime) -> str:
         stamp = activity.start_at.strftime("%Y-%m-%d %H:%M")
         if activity.end_at:
             stamp += f" ~ {activity.end_at.strftime('%Y-%m-%d %H:%M')}"
-        parts.append(
-            f"   时间：{stamp}（{_when_label(activity.start_at, activity.end_at, now)}）"
-        )
+        parts.append(f"   时间：{stamp}（{_when_label(activity.start_at, activity.end_at, now)}）")
     else:
         parts.append("   时间：待定")
 
@@ -61,9 +59,7 @@ def _format(activity, now: datetime) -> str:
 
 
 @tool
-async def list_activities(
-    when: str = "upcoming", keyword: str = "", limit: int = 5
-) -> str:
+async def list_activities(when: str = "upcoming", keyword: str = "", limit: int = 5) -> str:
     """
     工具作用：查询活动中心已发布的讲座、展览、读书会、培训与竞赛。
     使用条件：需登录，未登录返回登录提示。读者询问活动中心的排期活动、报名方式或往期活动时调用；本工具对应活动中心的「排期活动」视图。读者笼统询问“最近有哪些活动、讲座或通知”时，先调用 `get_current_datetime`，再在同一轮同时调用本工具、`search_latest_news` 与 `list_reading_activities`。官网新闻与通知由 `search_latest_news` 负责，阅读档案由 `list_reading_activities` 负责。
@@ -170,9 +166,7 @@ async def get_activity_detail(activity_id: int) -> str:
         lines.extend(["", "正文：", content])
     if activity.registration_url:
         lines.append(f"报名：{activity.registration_url}")
-    if activity.source_url and str(activity.source_url).startswith(
-        ("http://", "https://")
-    ):
+    if activity.source_url and str(activity.source_url).startswith(("http://", "https://")):
         lines.append(f"来源：{activity.source_url}")
     lines.append("")
     lines.append("活动时间、地点与报名要求以本详情和活动中心原文为准。")

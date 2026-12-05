@@ -18,9 +18,7 @@ def _make_session(client, headers) -> str:
 def _run_async(coro):
     """按平台选择事件循环运行协程"""
     # 与 conftest 同款：Windows 上多次 asyncio.run 需要 SelectorEventLoop
-    kwargs = (
-        {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
-    )
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     return asyncio.run(coro, **kwargs)
 
 
@@ -35,8 +33,7 @@ def _insert_messages(session_id: str, contents: list[str]) -> None:
         async with async_session() as session:
             # 同一秒写入的消息靠 (created_at, id) 次序定序，插入顺序即读取顺序
             session.add_all(
-                ChatMessage(session_id=session_id, role="user", content=content)
-                for content in contents
+                ChatMessage(session_id=session_id, role="user", content=content) for content in contents
             )
             await session.commit()
 
@@ -51,9 +48,7 @@ class TestMessagesLimit:
         session_id = _make_session(client, student)
         try:
             _insert_messages(session_id, ["第一条", "第二条", "第三条"])
-            resp = client.get(
-                f"/api/v1/chat/sessions/{session_id}/messages", headers=student
-            )
+            resp = client.get(f"/api/v1/chat/sessions/{session_id}/messages", headers=student)
             assert resp.status_code == 200, resp.text
             assert [m["content"] for m in resp.json()] == ["第一条", "第二条", "第三条"]
         finally:
@@ -89,9 +84,7 @@ class TestMessagesLimit:
 class TestDeleteAllSessions:
     """删除全部会话与逐会话的 checkpoint 清理"""
 
-    def test_delete_all_removes_messages_and_sessions(
-        self, client, student, monkeypatch
-    ):
+    def test_delete_all_removes_messages_and_sessions(self, client, student, monkeypatch):
         """删除全部会话后消息表与会话表都不留该用户的行；checkpoint 清理仍逐会话执行"""
         from sqlalchemy import select
 
@@ -105,9 +98,7 @@ class TestDeleteAllSessions:
             """记录 thread_id 的 checkpoint 清理桩"""
             cleared.append(thread_id)
 
-        monkeypatch.setattr(
-            chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
-        )
+        monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
 
         # 先清一次存量，保证 count 的断言不依赖本文件之外的运行顺序
         prior = client.delete("/api/v1/chat/sessions", headers=student)
@@ -132,22 +123,14 @@ class TestDeleteAllSessions:
                 messages = (
                     (
                         await session.execute(
-                            select(ChatMessage).where(
-                                ChatMessage.session_id.in_([first, second])
-                            )
+                            select(ChatMessage).where(ChatMessage.session_id.in_([first, second]))
                         )
                     )
                     .scalars()
                     .all()
                 )
                 sessions = (
-                    (
-                        await session.execute(
-                            select(ChatSession).where(
-                                ChatSession.user_id == int(user_id)
-                            )
-                        )
-                    )
+                    (await session.execute(select(ChatSession).where(ChatSession.user_id == int(user_id))))
                     .scalars()
                     .all()
                 )

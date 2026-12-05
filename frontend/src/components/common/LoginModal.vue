@@ -1,12 +1,5 @@
 <script setup>
-/**
- * 登录弹窗。外壳（遮罩 / z-index / Esc 关闭 / 焦点陷阱）来自 `BaseModal`，
- * 这里只保留表单与登录后的状态处理。点遮罩不会关闭弹窗。
- *
- * 登录成功后只清本地会话：身份换了，游客的本地历史不该留在界面上。
- * 绝不能调用服务端「清空全部会话」端点 —— 那会把该账号的全部云端历史删掉，
- * 每次登录都会清空一次。
- */
+/** 登录弹窗 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { extractErrorMessage } from '../../api/client'
@@ -30,35 +23,37 @@ const usernameInput = ref(null)
 const error = ref('')
 const loading = ref(false)
 
-// 被守卫拦下时给一句可解释的原因，而不是莫名弹回对话页。
-// reason 只描述账号状态，不带权限细节（后台对非管理员刻意返回 404 而非 403）。
+// 被守卫拦下时给一句可解释的原因，而不是莫名弹回对话页
 const loginReason = computed(() => {
   const reason = String(route.query?.reason || '')
   if (reason === 'expired') return '登录状态已过期，请重新登录'
   if (reason === 'required') return '该功能需要登录，登录后会自动返回原页面'
   return ''
 })
-// 登录请求进行中用户按 Esc / 关闭按钮时，请求仍会返回。此时不能再把已经离开
-// 弹窗的用户按 redirect 拽走。
+// 登录请求进行中用户按 Esc / 关闭按钮时，请求仍会返回；此时不再按 redirect 跳转
 let active = true
 onBeforeUnmount(() => {
   active = false
 })
 
 onMounted(() => {
-  // BaseModal 默认把焦点交给第一个可聚焦元素（关闭按钮），登录框应当落在用户名上。
+  // BaseModal 默认把焦点交给第一个可聚焦元素（关闭按钮），登录框应当落在用户名上
   usernameInput.value?.focus()
 })
 
-// 用户开始修正输入时收起旧错误，避免错误文案与当前输入脱节。
+// 用户开始修正输入时收起旧错误，避免错误文案与当前输入脱节
 watch([username, password], () => {
   if (error.value) error.value = ''
 })
 
+/** 切换Password信息 */
 function togglePassword() {
   passwordVisible.value = !passwordVisible.value
 }
 
+/**
+ * 处理登录信息
+ */
 async function handleLogin() {
   if (!username.value.trim() || !password.value.trim()) {
     error.value = '请输入用户名和密码'
@@ -68,8 +63,7 @@ async function handleLogin() {
   error.value = ''
   try {
     await authStore.login(username.value.trim(), password.value)
-    // 身份已变化：只丢弃游客的本地状态。这里不能调用「清空全部会话」端点，
-    // 那会把该账号的全部历史删掉。
+    // 身份已变化：只丢弃游客的本地状态
     chatStore.clearLocalSessions()
     if (!active) return
     const redirect = safeInternalPath(route.query?.redirect)
@@ -78,14 +72,12 @@ async function handleLogin() {
     }
     emit('close')
   } catch (e) {
-    // 登录端点的 401 只表示凭据不对。文案由界面决定，不直接透出后端的 detail ——
-    // 后端措辞或语言变化时，登录框不会跟着显示英文。
+    // 登录端点的 401 只表示凭据不对
     error.value =
       e?.response?.status === 401
         ? '用户名或密码错误'
         : extractErrorMessage(e, '登录失败，请检查用户名和密码')
-    // 提交按钮在加载中会被禁用，焦点随之落到 body；失败后把焦点送回用户名，
-    // 键盘用户可以直接重试。
+    // 提交按钮在加载中会被禁用，焦点随之落到 body；失败后把焦点送回用户名， 键盘用户可以直接重试
     await nextTick()
     usernameInput.value?.focus()
   } finally {
@@ -228,7 +220,7 @@ async function handleLogin() {
   gap: var(--space-4);
 }
 
-/* 表单间距统一由 flex gap 给：.form-group 自带的下外边距会让字段间距翻倍。 */
+/** 表单间距统一由 flex gap 给：.form-group 自带的下外边距会让字段间距翻倍 */
 .login-form .form-group {
   margin-bottom: 0;
 }

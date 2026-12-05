@@ -15,11 +15,10 @@ const emit = defineEmits(['close', 'upload'])
 const file = ref(null)
 const category = ref(KNOWLEDGE_CATEGORIES[0])
 const refine = ref(true)
-// 整理用哪个模型由服务端 `REFINE_PROVIDER` 决定，此处只允许单次上传覆盖它。
-// DeepSeek 密钥保存在后端环境变量（DEEPSEEK_API_KEY）里，从不下发到浏览器。
+// 整理用哪个模型由服务端 `REFINE_PROVIDER` 决定，此处只允许单次上传覆盖它
 const refineProvider = ref(localStorage.getItem('refine_provider') || '')
 
-// 整理是分钟级长任务：弹窗里只给「已处理秒数」，不编造百分比（后端无进度字段）。
+// 整理是分钟级长任务：弹窗里只给「已处理秒数」，不编造百分比（后端无进度字段）
 const elapsed = ref(0)
 let elapsedTimer = null
 watch(
@@ -42,12 +41,9 @@ onBeforeUnmount(() => {
   elapsedTimer = null
 })
 
-/**
- * Esc / X 关闭的唯一入口：上传进行中不直接关，先确认。
- * 不确认就关的话，后端可能已在落盘建条目，用户却看不到任何结果，
- * 误以为失败而重传会造出重复条目。
- */
+/** Esc / X 关闭的唯一入口：上传进行中不直接关，先确认 */
 const showCloseConfirm = ref(false)
+/** request关闭信息 */
 function requestClose() {
   if (props.uploading) {
     showCloseConfirm.value = true
@@ -55,6 +51,7 @@ function requestClose() {
   }
   emit('close')
 }
+/** 确认关闭信息 */
 function confirmClose() {
   showCloseConfirm.value = false
   emit('close')
@@ -71,16 +68,18 @@ watch(
   },
 )
 
+/** 保存Provider信息 */
 function saveProvider(val) {
   refineProvider.value = val
   if (val) localStorage.setItem('refine_provider', val)
   else localStorage.removeItem('refine_provider')
 }
 
-// 客户端先拦一道大小上限：等后端 400 再报，用户已经白传了一遍。
+// 客户端先拦一道大小上限：等后端 400 再报，用户已经白传了一遍
 const MAX_PDF_MB = 50
 const localError = ref('')
 
+/** 校验File信息 */
 function validateFile() {
   if (file.value && file.value.size > MAX_PDF_MB * 1024 * 1024) {
     localError.value = `文件超过 ${MAX_PDF_MB} MB 上限，请拆分后再上传`
@@ -88,19 +87,22 @@ function validateFile() {
   }
 }
 
+/** 处理FileChange信息 */
 function handleFileChange(e) {
   localError.value = ''
   file.value = e.target.files[0] || null
-  // 先清空 value：同一个文件连选两次也要能触发 change（与 ChatInput 同一条规则）。
+  // 先清空 value：同一个文件连选两次也要能触发 change（与 ChatInput 同一条规则）
   e.target.value = ''
   validateFile()
 }
 
+/** 移除File信息 */
 function removeFile() {
   file.value = null
   localError.value = ''
 }
 
+/** 处理上传信息 */
 function handleUpload() {
   if (!file.value) return
   emit('upload', file.value, category.value, refine.value, refineProvider.value)
@@ -112,6 +114,7 @@ const fileSize = computed(() => {
   return kb > 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.round(kb)} KB`
 })
 
+/** Drop信息 */
 function onDrop(e) {
   const f = e.dataTransfer.files[0]
   if (!f) return
@@ -219,8 +222,7 @@ function onDrop(e) {
       </span>
     </p>
 
-    <!-- 长任务只报已耗时（后端无进度字段，不编造百分比），并告知可以先走、
-         结果稍后出现在列表 —— 否则用户面对无限「处理中…」只能干等或误判失败。 -->
+    <!-- 长任务只报已耗时（后端无进度字段，不编造百分比），并告知可以先走、 -->
     <p v-if="uploading" class="upload-elapsed">
       <AppIcon name="loader" :size="14" />
       已处理 {{ elapsed }} 秒。可以先关闭窗口，整理完成后条目会出现在列表中。
@@ -234,7 +236,7 @@ function onDrop(e) {
       </button>
     </template>
 
-    <!-- 上传进行中按 Esc / 点 X：不直接关，先确认（BaseModal 支持叠层，确认框在上）。 -->
+    <!-- 上传进行中按 Esc / 点 X：不直接关，先确认（BaseModal 支持叠层，确认框在上） -->
     <ConfirmDialog
       :show="showCloseConfirm"
       title="正在上传"
@@ -266,7 +268,7 @@ function onDrop(e) {
   margin: 0;
 }
 
-/* 拖拽区 */
+/** 拖拽区 */
 .drop-zone {
   position: relative;
   border: 2px dashed var(--color-border);
@@ -274,7 +276,7 @@ function onDrop(e) {
   padding: var(--space-8) var(--space-6);
   text-align: center;
   cursor: pointer;
-  /* has-file 态会改 padding，hover 改边框与底色 —— 三者都在过渡里。 */
+  /** has-file 态会改 padding，hover 改边框与底色 —— 三者都在过渡里 */
   transition:
     background var(--duration-normal) ease,
     border-color var(--duration-normal) ease,
@@ -302,7 +304,7 @@ function onDrop(e) {
   cursor: pointer;
 }
 
-/* 覆盖整块拖拽区的 file input 不可见，键盘焦点必须由容器补上。 */
+/** 覆盖整块拖拽区的 file input 不可见，键盘焦点必须由容器补上 */
 .drop-zone:focus-within {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
@@ -323,7 +325,7 @@ function onDrop(e) {
   font-weight: var(--weight-medium);
 }
 
-/* 已选文件卡片 */
+/** 已选文件卡片 */
 .file-card {
   display: flex;
   align-items: center;
@@ -365,7 +367,7 @@ function onDrop(e) {
   color: var(--color-error);
 }
 
-/* 选项行 */
+/** 选项行 */
 .options-row {
   display: flex;
   gap: var(--space-4);
@@ -387,7 +389,7 @@ function onDrop(e) {
   letter-spacing: 0.03em;
 }
 
-/* AI 整理开关 */
+/** AI 整理开关 */
 .toggle-row {
   display: flex;
   align-items: center;
@@ -396,7 +398,7 @@ function onDrop(e) {
   user-select: none;
 }
 
-/* 透明而不是 display:none：隐藏输入仍要能接收键盘焦点。 */
+/** 透明而不是 display:none：隐藏输入仍要能接收键盘焦点 */
 .toggle-row input {
   position: absolute;
   width: 1px;
@@ -444,7 +446,7 @@ function onDrop(e) {
   color: var(--color-text);
 }
 
-/* 整理方式提示 */
+/** 整理方式提示 */
 .refine-config {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -507,7 +509,7 @@ function onDrop(e) {
   margin-bottom: var(--space-4);
 }
 
-/* 操作按钮 */
+/** 操作按钮 */
 .upload-btn {
   display: flex;
   align-items: center;
@@ -516,7 +518,7 @@ function onDrop(e) {
   justify-content: center;
 }
 
-/* 长任务已耗时提示：与全局 notice-banner 同一套视觉语言，但不占错误位 */
+/** 长任务已耗时提示：与全局 notice-banner 同一套视觉语言，但不占错误位 */
 .upload-elapsed {
   display: flex;
   align-items: center;

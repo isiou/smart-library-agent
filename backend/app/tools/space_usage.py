@@ -43,11 +43,7 @@ async def get_space_utilization(kind: str = "") -> str:
 
     want = clean_text(kind).lower()
     if want and want not in _KIND_LABELS:
-        return (
-            "kind 参数无效：可选 "
-            + "、".join(f"`{key}`" for key in _KIND_LABELS)
-            + "。"
-        )
+        return "kind 参数无效：可选 " + "、".join(f"`{key}`" for key in _KIND_LABELS) + "。"
 
     try:
         async with async_session() as session:

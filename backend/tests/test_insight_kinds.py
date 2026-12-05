@@ -13,14 +13,17 @@ def probe_calls(monkeypatch):
     calls: list[str] = []
 
     async def fake_idle(session, cutoff):
+        """fakeidle信息"""
         calls.append("idle")
         return 0, 0
 
     async def fake_duplicate(session):
+        """fakeduplicate信息"""
         calls.append("duplicate")
         return 0, []
 
     async def fake_hot(session, window_start):
+        """fakehot信息"""
         calls.append("purchase")
         return []
 
@@ -31,6 +34,7 @@ def probe_calls(monkeypatch):
 
 
 async def test_run_analysis_only_queries_owned_kinds(probe_calls):
+    """测试运行分析queriesownedkinds信息"""
     from app.database.session import async_session
 
     async with async_session() as session:
@@ -40,6 +44,7 @@ async def test_run_analysis_only_queries_owned_kinds(probe_calls):
 
 
 async def test_run_analysis_full_pass_queries_all_three(probe_calls):
+    """测试运行分析fullpassqueriesallthree信息"""
     from app.database.session import async_session
 
     async with async_session() as session:
@@ -53,27 +58,34 @@ async def test_run_analysis_ignores_kinds_it_does_not_own(probe_calls):
     from app.database.session import async_session
 
     async with async_session() as session:
-        insights = await cis.run_analysis(
-            session, persist=False, kinds=("category_gap",)
-        )
+        insights = await cis.run_analysis(session, persist=False, kinds=("category_gap",))
 
     assert probe_calls == []
     assert insights == []
 
 
 def test_get_refresh_forwards_kind_to_service(client, admin, monkeypatch):
+    """测试获取刷新forwards类型service信息
+
+    Args:
+        client: 客户端参数
+        admin: 管理员参数
+        monkeypatch: 参数值
+
+    Returns:
+        处理结果
+    """
     captured: dict = {}
 
     async def fake_run_analysis(session, *, persist=True, kinds=None):
+        """fake运行分析信息"""
         captured["persist"] = persist
         captured["kinds"] = kinds
         return []
 
     monkeypatch.setattr(cis, "run_analysis", fake_run_analysis)
 
-    resp = client.get(
-        "/api/v1/insights/collection?refresh=true&kind=idle", headers=admin
-    )
+    resp = client.get("/api/v1/insights/collection?refresh=true&kind=idle", headers=admin)
 
     assert resp.status_code == 200, resp.text
     assert captured["persist"] is False
@@ -81,9 +93,8 @@ def test_get_refresh_forwards_kind_to_service(client, admin, monkeypatch):
 
 
 def test_get_refresh_rejects_kind_not_owned(client, admin):
-    resp = client.get(
-        "/api/v1/insights/collection?refresh=true&kind=category_gap", headers=admin
-    )
+    """测试获取刷新拒绝类型owned信息"""
+    resp = client.get("/api/v1/insights/collection?refresh=true&kind=category_gap", headers=admin)
 
     assert resp.status_code == 422
     assert "开放数据导入" in resp.json()["detail"]
@@ -93,6 +104,7 @@ def test_get_snapshot_still_reads_imported_kinds(client, admin, monkeypatch):
     """读快照时 `kind` 不做归属校验：`category_gap` 的行是导入方写的真实结论"""
 
     async def fake_load_persisted(session):
+        """fake加载persisted信息"""
         return []
 
     monkeypatch.setattr(cis, "load_persisted", fake_load_persisted)
@@ -112,6 +124,7 @@ def test_collection_tool_forwards_kind_to_service(monkeypatch):
     captured: dict = {}
 
     async def fake_run_analysis(session, *, persist=True, kinds=None):
+        """fake运行分析信息"""
         captured["persist"] = persist
         captured["kinds"] = kinds
         return []
@@ -129,11 +142,13 @@ def test_collection_tool_forwards_kind_to_service(monkeypatch):
 
 
 def test_overview_requires_admin(client, student):
+    """测试overviewrequires管理员信息"""
     resp = client.get("/api/v1/insights/collection/overview", headers=student)
     assert resp.status_code == 403
 
 
 def test_overview_returns_holding_and_circulation_counts(client, admin):
+    """测试overview返回holdingcirculation统计信息"""
     resp = client.get("/api/v1/insights/collection/overview", headers=admin)
     assert resp.status_code == 200, resp.text
     data = resp.json()
@@ -156,15 +171,25 @@ def test_kind_definitions_cover_owned_and_open_kinds():
 
 
 def test_report_exposes_kind_metadata_and_notes(client, admin, monkeypatch):
+    """测试报告暴露类型metadatanotes信息
+
+    Args:
+        client: 客户端参数
+        admin: 管理员参数
+        monkeypatch: 参数值
+
+    Returns:
+        处理结果
+    """
+
     async def fake_load(session):
+        """fake加载信息"""
         return []
 
     monkeypatch.setattr(cis, "load_persisted", fake_load)
     body = client.get("/api/v1/insights/collection", headers=admin).json()
 
-    assert [kind["key"] for kind in body["kinds"]] == [
-        kind.key for kind in cis.KIND_DEFINITIONS
-    ]
+    assert [kind["key"] for kind in body["kinds"]] == [kind.key for kind in cis.KIND_DEFINITIONS]
     assert all(kind["source_label"] for kind in body["kinds"])
     assert "由本系统分析" in body["ownership_note"]
     assert "开放数据导入" in body["ownership_note"]
@@ -172,6 +197,7 @@ def test_report_exposes_kind_metadata_and_notes(client, admin, monkeypatch):
 
 
 def test_thresholds_expose_renderable_fields(client, admin):
+    """测试thresholdsexposerenderable字段信息"""
     body = client.get("/api/v1/insights/thresholds", headers=admin).json()
 
     assert [field["key"] for field in body["fields"]] == [

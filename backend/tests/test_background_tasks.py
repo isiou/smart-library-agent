@@ -20,9 +20,7 @@ def _reset_task_registry():
     task_service.reset_tasks()
 
 
-async def _wait_status(
-    task_id: str, statuses: set[str], *, timeout: float = 5.0
-) -> dict:
+async def _wait_status(task_id: str, statuses: set[str], *, timeout: float = 5.0) -> dict:
     """轮询等待任务进入目标状态之一"""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
@@ -109,9 +107,7 @@ class TestTaskLifecycle:
         await _wait_status(first.id, task_service.TERMINAL_STATUSES)
 
         # 完成后 key 释放，同一 key 可以再次启动
-        again = task_service.start_task(
-            "单飞任务", "test:single", lambda task_id: asyncio.sleep(0)
-        )
+        again = task_service.start_task("单飞任务", "test:single", lambda task_id: asyncio.sleep(0))
         task = await _wait_status(again.id, task_service.TERMINAL_STATUSES)
         assert task["status"] == task_service.DONE
 
@@ -160,18 +156,12 @@ class TestTaskLifecycle:
         assert task["finished_at"]
 
         # 失败路径同样释放 key；否则这个 key 会永远 409
-        again = task_service.start_task(
-            "失败任务", "test:failed", lambda task_id: asyncio.sleep(0)
-        )
-        assert (await _wait_status(again.id, task_service.TERMINAL_STATUSES))[
-            "status"
-        ] == task_service.DONE
+        again = task_service.start_task("失败任务", "test:failed", lambda task_id: asyncio.sleep(0))
+        assert (await _wait_status(again.id, task_service.TERMINAL_STATUSES))["status"] == task_service.DONE
 
     async def test_progress_is_ignored_after_terminal_state(self):
         """终态之后的进度更新被忽略"""
-        record = task_service.start_task(
-            "快速任务", "test:quick", lambda task_id: asyncio.sleep(0)
-        )
+        record = task_service.start_task("快速任务", "test:quick", lambda task_id: asyncio.sleep(0))
         done = await _wait_status(record.id, task_service.TERMINAL_STATUSES)
         assert task_service.update_progress(record.id, 10) is None
         assert task_service.get_task(record.id)["progress"] == done["progress"] == 100
@@ -271,21 +261,15 @@ class TestResultSerialization:
         saved = None
         while loop.time() < deadline:
             # Windows 上读句柄未关闭时，后台线程的 os.replace 会失败
-            with task_service._PERSIST_LOCK, open(
-                task_service.snapshot_path(), encoding="utf-8"
-            ) as fp:
+            with task_service._PERSIST_LOCK, open(task_service.snapshot_path(), encoding="utf-8") as fp:
                 stored = json.load(fp)
-            saved = next(
-                (item for item in stored["tasks"] if item["id"] == record.id), None
-            )
+            saved = next((item for item in stored["tasks"] if item["id"] == record.id), None)
             # 快照可能停在 running（result=nil）的中间态，继续等下一次落盘
             result = saved.get("result") if isinstance(saved, dict) else None
             if isinstance(result, dict) and result.get("rows") == [{"id": 1}]:
                 break
             await asyncio.sleep(0.01)
-        assert saved is not None and (saved.get("result") or {}).get("rows") == [
-            {"id": 1}
-        ], (
+        assert saved is not None and (saved.get("result") or {}).get("rows") == [{"id": 1}], (
             f"snapshot={task_service.snapshot_path()} "
             f"ids={[item['id'] for item in stored['tasks']]} record={record.id}"
         )
@@ -296,17 +280,11 @@ class TestTaskEndpoints:
 
     def test_unknown_task_is_404(self, client, admin):
         """查询未知任务返回 404"""
-        assert (
-            client.get("/api/v1/admin/tasks/not-a-task", headers=admin).status_code
-            == 404
-        )
+        assert client.get("/api/v1/admin/tasks/not-a-task", headers=admin).status_code == 404
 
     def test_student_cannot_read_tasks(self, client, student, admin):
         """学生读取任务端点返回 403"""
-        assert (
-            client.get("/api/v1/admin/tasks/not-a-task", headers=student).status_code
-            == 403
-        )
+        assert client.get("/api/v1/admin/tasks/not-a-task", headers=student).status_code == 403
         assert client.get("/api/v1/admin/tasks", headers=student).status_code == 403
 
     def test_list_can_filter_active_tasks(self, client, admin):
@@ -324,9 +302,7 @@ class TestTaskEndpoints:
         gate = threading.Event()
         started = threading.Event()
 
-        async def slow_refine(
-            session_factory, activity_ids, *, provider="", progress=None
-        ):
+        async def slow_refine(session_factory, activity_ids, *, provider="", progress=None):
             """受 gate 控制的批量整理桩"""
             started.set()
             while not gate.is_set():
@@ -342,9 +318,7 @@ class TestTaskEndpoints:
         monkeypatch.setattr(activity_service, "refine_many", slow_refine)
 
         clock = time.monotonic()
-        first = client.post(
-            "/api/v1/activities/refine-batch", json={"ids": [1]}, headers=admin
-        )
+        first = client.post("/api/v1/activities/refine-batch", json={"ids": [1]}, headers=admin)
         elapsed = time.monotonic() - clock
         assert first.status_code == 202, first.text
         body = first.json()
@@ -355,9 +329,7 @@ class TestTaskEndpoints:
         assert elapsed < 2.0, f"端点等待了任务：{elapsed:.2f}s"
 
         assert started.wait(5), "后台任务没有启动"
-        second = client.post(
-            "/api/v1/activities/refine-batch", json={"ids": [1]}, headers=admin
-        )
+        second = client.post("/api/v1/activities/refine-batch", json={"ids": [1]}, headers=admin)
         assert second.status_code == 409
         assert second.json() == {"detail": "任务正在运行", "task_id": body["task_id"]}
 
@@ -385,9 +357,7 @@ class TestTaskEndpoints:
 
         task_ids: list[str] = []
         for item_id in graph_corpus["item_ids"]:
-            response = client.post(
-                f"/api/v1/special-collections/{item_id}/extract", headers=admin
-            )
+            response = client.post(f"/api/v1/special-collections/{item_id}/extract", headers=admin)
             assert response.status_code == 202, response.text
             task_ids.append(response.json()["task_id"])
         assert len(set(task_ids)) == len(task_ids)
@@ -400,9 +370,7 @@ class TestTaskEndpoints:
 
     def test_extract_of_missing_item_is_still_404(self, client, admin):
         """抽取不存在的特藏条目返回 404"""
-        response = client.post(
-            "/api/v1/special-collections/99999999/extract", headers=admin
-        )
+        response = client.post("/api/v1/special-collections/99999999/extract", headers=admin)
         assert response.status_code == 404
 
 

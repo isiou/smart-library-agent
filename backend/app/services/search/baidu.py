@@ -35,22 +35,35 @@ class BaiduSearchProvider(SearchProvider):
 
     @classmethod
     def is_configured(cls) -> bool:
-        """判断百度 API Key 是否已配置"""
+        """判断百度 API Key 是否已配置
+
+        Returns:
+            布尔结果
+        """
         return bool(BAIDU_API_KEY)
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """返回未配置时的管理员提示"""
+        """返回未配置时的管理员提示
+
+        Returns:
+            文本结果
+        """
         return "在线搜索未配置：请设置 BAIDU_API_KEY（百度智能云千帆 API Key，免费额度 100 次/天）。"
 
-    async def search(
-        self, query: str, limit: int, *, ori_question: str = ""
-    ) -> list[SearchResult]:
+    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
         """执行百度网页搜索
 
         Args:
             query: 检索词
             limit: 最大返回条数
+            ori_question: 文本结果
+
+        Returns:
+            处理结果
+
+        Raises:
+            SearchProviderError: 异常情形
         """
         payload = {
             "messages": [{"role": "user", "content": query}],
@@ -73,9 +86,7 @@ class BaiduSearchProvider(SearchProvider):
             message = ""
             if isinstance(body, dict):
                 message = str(body.get("message") or body.get("error_msg") or "")
-            raise SearchProviderError(
-                f"在线搜索返回错误{': ' + message if message else ''}"
-            )
+            raise SearchProviderError(f"在线搜索返回错误{': ' + message if message else ''}")
 
         # 仅 references 为 null 视为错误响应
         if not isinstance(references, list):

@@ -21,10 +21,7 @@ class TestLoginProtection:
             )
             statuses.append(response.status_code)
 
-        assert (
-            statuses[: rate_limit.LOGIN_ACCOUNT_LIMIT[1]]
-            == [401] * rate_limit.LOGIN_ACCOUNT_LIMIT[1]
-        )
+        assert statuses[: rate_limit.LOGIN_ACCOUNT_LIMIT[1]] == [401] * rate_limit.LOGIN_ACCOUNT_LIMIT[1]
         assert statuses[-1] == 429
         assert "Retry-After" in response.headers
 
@@ -69,9 +66,7 @@ class TestOptionalAuth:
     @pytest.mark.parametrize("header", ["Basic abc", "Token abc", "Bearer not-a-jwt"])
     def test_present_but_invalid_credentials_are_rejected(self, client, header):
         """存在但无效的凭据返回 401"""
-        response = client.get(
-            "/api/v1/regulations/search", headers={"Authorization": header}
-        )
+        response = client.get("/api/v1/regulations/search", headers={"Authorization": header})
         assert response.status_code == 401
 
 
@@ -84,18 +79,14 @@ class TestLoginResponse:
 
         from app.config import sqlite_file_path
 
-        response = client.post(
-            "/api/v1/auth/login", data={"username": "admin", "password": "123456"}
-        )
+        response = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
         assert response.status_code == 200
         user = response.json()["user"]
         assert user["username"] == "admin"
 
         con = sqlite3.connect(sqlite_file_path())
         try:
-            row = con.execute(
-                "SELECT full_name FROM users WHERE username = 'admin'"
-            ).fetchone()
+            row = con.execute("SELECT full_name FROM users WHERE username = 'admin'").fetchone()
         finally:
             con.close()
         assert row is not None

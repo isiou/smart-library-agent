@@ -7,9 +7,7 @@ import pytest
 
 def _headers(client, user: str) -> dict:
     """登录指定账号并返回认证请求头"""
-    resp = client.post(
-        "/api/v1/auth/login", data={"username": user, "password": "123456"}
-    )
+    resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
@@ -129,11 +127,7 @@ async def test_admin_can_return_overdue_record(client, admin):
 
     async with async_session() as session:
         user = (await session.execute(select(User).limit(1))).scalar_one()
-        book = (
-            await session.execute(
-                select(Book).where(Book.status == "available").limit(1)
-            )
-        ).scalar_one()
+        book = (await session.execute(select(Book).where(Book.status == "available").limit(1))).scalar_one()
         record = BorrowingRecord(
             user_id=user.id,
             book_id=book.id,
@@ -146,18 +140,14 @@ async def test_admin_can_return_overdue_record(client, admin):
         record_id = record.id
 
     try:
-        response = client.post(
-            f"/api/v1/admin/borrowing/{record_id}/return", headers=admin
-        )
+        response = client.post(f"/api/v1/admin/borrowing/{record_id}/return", headers=admin)
         assert response.status_code == 200, response.text
         async with async_session() as session:
             saved = await session.get(BorrowingRecord, record_id)
             assert saved.status == "returned_late"
     finally:
         async with async_session() as session:
-            await session.execute(
-                delete(BorrowingRecord).where(BorrowingRecord.id == record_id)
-            )
+            await session.execute(delete(BorrowingRecord).where(BorrowingRecord.id == record_id))
             await session.commit()
 
 
@@ -172,11 +162,7 @@ async def test_returning_already_returned_record_conflicts_409(client, admin):
 
     async with async_session() as session:
         user = (await session.execute(select(User).limit(1))).scalar_one()
-        book = (
-            await session.execute(
-                select(Book).where(Book.status == "available").limit(1)
-            )
-        ).scalar_one()
+        book = (await session.execute(select(Book).where(Book.status == "available").limit(1))).scalar_one()
         record = BorrowingRecord(
             user_id=user.id,
             book_id=book.id,
@@ -189,14 +175,10 @@ async def test_returning_already_returned_record_conflicts_409(client, admin):
         record_id = record.id
 
     try:
-        response = client.post(
-            f"/api/v1/admin/borrowing/{record_id}/return", headers=admin
-        )
+        response = client.post(f"/api/v1/admin/borrowing/{record_id}/return", headers=admin)
         assert response.status_code == 409, response.text
         assert "借出状态" in response.json()["detail"]
     finally:
         async with async_session() as session:
-            await session.execute(
-                delete(BorrowingRecord).where(BorrowingRecord.id == record_id)
-            )
+            await session.execute(delete(BorrowingRecord).where(BorrowingRecord.id == record_id))
             await session.commit()

@@ -40,7 +40,11 @@ class PromotionResult:
     provider: str
 
     def to_dict(self) -> dict:
-        """转换为可序列化字典"""
+        """转换为可序列化字典
+
+        Returns:
+            字典结果
+        """
         return {
             "kind": self.kind,
             "title": self.title,
@@ -56,18 +60,12 @@ async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, i
     book = None
     if len(stripped) >= _FTS_MIN_CHARS:
         # 仅取题名含检索词的候选
-        matches, _total = await book_search_service.search_page(
-            session, stripped, limit=5
-        )
+        matches, _total = await book_search_service.search_page(session, stripped, limit=5)
         lowered = stripped.lower()
-        book = next(
-            (item for item in matches if lowered in (item.title or "").lower()), None
-        )
+        book = next((item for item in matches if lowered in (item.title or "").lower()), None)
     if book is None:
         result = await session.execute(
-            select(Book)
-            .where(Book.title.ilike(like_pattern(stripped), escape="\\"))
-            .limit(1)
+            select(Book).where(Book.title.ilike(like_pattern(stripped), escape="\\")).limit(1)
         )
         book = result.scalar_one_or_none()
     if book is None:
@@ -75,9 +73,7 @@ async def _book_context(session: AsyncSession, book_title: str) -> tuple[dict, i
 
     borrows = (
         await session.execute(
-            select(func.count(BorrowingRecord.id)).where(
-                BorrowingRecord.book_id == book.id
-            )
+            select(func.count(BorrowingRecord.id)).where(BorrowingRecord.book_id == book.id)
         )
     ).scalar() or 0
 
@@ -138,6 +134,9 @@ async def run_generate(
 
     Raises:
         ValueError: 产出类型不支持
+
+    Returns:
+        处理结果
     """
     kind = (kind or KIND_REVIEW).strip().lower()
     if kind not in KINDS:
@@ -151,9 +150,7 @@ async def run_generate(
     await session.commit()
 
     prompt = SYSTEM + "\n" + PROMPTS[kind]
-    content = await run_llm(
-        generate_text, prompt, block, provider=provider, timeout=120
-    )
+    content = await run_llm(generate_text, prompt, block, provider=provider, timeout=120)
 
     title = book.get("title") or book_title
     if kind == KIND_REVIEW:
@@ -178,7 +175,16 @@ async def save_promotion(
     *,
     user_id: int | None = None,
 ) -> ReadingPromotion:
-    """保存推广产物并返回刷新结果"""
+    """保存推广产物并返回刷新结果
+
+    Args:
+        session: 会话参数
+        result: 结果参数
+        user_id: 参数值
+
+    Returns:
+        处理结果
+    """
     row = ReadingPromotion(
         kind=result.kind,
         book_title=result.book_title,

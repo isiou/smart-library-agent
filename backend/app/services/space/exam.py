@@ -22,7 +22,11 @@ from app.services.space.common import (
 
 
 def iter_exam_rows(path: Path) -> Iterator[dict]:
-    """解析备考联盟预约登记表"""
+    """解析备考联盟预约登记表
+
+    Args:
+        path: 路径参数
+    """
     rows = _xlsx_rows(path, sheet="预约登记", header_row=1)
     header = [_clean(v) for v in next(rows, ())]
     index = {name: i for i, name in enumerate(header) if name}
@@ -44,7 +48,14 @@ def iter_exam_rows(path: Path) -> Iterator[dict]:
 
 
 def load_exam_term_codes(path: Path) -> dict[tuple[str, str], str]:
-    """按学号与时间查学期代码"""
+    """按学号与时间查学期代码
+
+    Args:
+        path: 路径参数
+
+    Returns:
+        处理结果
+    """
     out: dict[tuple[str, str], str] = {}
     rows = _xlsx_rows(path, sheet="Sheet1", header_row=1)
     for row in rows:
@@ -58,30 +69,32 @@ def load_exam_term_codes(path: Path) -> dict[tuple[str, str], str]:
 
 
 async def import_exam_prep(session_factory, path: Path) -> int:
-    """导入备考联盟登记数据"""
+    """导入备考联盟登记数据
+
+    Args:
+        session_factory: 参数值
+        path: 路径参数
+
+    Returns:
+        整数结果
+    """
     terms = await asyncio.to_thread(load_exam_term_codes, path)
     rows = []
     for row in iter_exam_rows(path):
         when = row.get("registered_at")
-        row["term_code"] = (
-            terms.get((row["student_id"], when.isoformat()), "") if when else ""
-        )
+        row["term_code"] = terms.get((row["student_id"], when.isoformat()), "") if when else ""
         rows.append(row)
     return await _replace_dataset(session_factory, ExamPrepRegistration, rows)
 
 
 async def _exam_stats(session: AsyncSession) -> dict:
     """统计备考群体规模与构成"""
-    total = (
-        await session.execute(select(func.count(ExamPrepRegistration.id)))
-    ).scalar() or 0
+    total = (await session.execute(select(func.count(ExamPrepRegistration.id)))).scalar() or 0
     if not total:
         return {"registrations": 0}
 
     students = (
-        await session.execute(
-            select(func.count(func.distinct(ExamPrepRegistration.student_id)))
-        )
+        await session.execute(select(func.count(func.distinct(ExamPrepRegistration.student_id))))
     ).scalar() or 0
 
     by_type = (

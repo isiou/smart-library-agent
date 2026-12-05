@@ -5,6 +5,7 @@ import AppIcon from '../common/AppIcon.vue'
 defineProps({ cards: { type: Array, default: () => [] } })
 const router = useRouter()
 
+/** 打开Step信息 */
 function openStep(step) {
   if (step?.to) router.push(step.to)
 }
@@ -101,8 +102,7 @@ button.workflow-step {
   place-items: center;
   border-radius: 50%;
   background: var(--color-primary-light);
-  /* 序号是文字，要用 --color-primary-text：暗色下 --color-primary 只有 3.1:1，
-     圆底上的小号数字会读不清。亮色两值相同，换用不影响观感。 */
+  /** 序号是文字，要用 --color-primary-text：暗色下 --color-primary 只有 3.1:1， */
   color: var(--color-primary-text);
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);

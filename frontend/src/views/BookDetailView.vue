@@ -1,5 +1,5 @@
 <script setup>
-/** 书目详情页：从对话书目卡片进入，展示 OPAC 或本地馆藏详情。 */
+/** 书目详情页：从对话书目卡片进入，展示 OPAC 或本地馆藏详情 */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as booksApi from '../api/books'
@@ -20,18 +20,13 @@ let requestSeq = 0
 
 const isOnline = computed(() => route.query.source === 'opac')
 
-/**
- * 平面图定位参数。
- *
- * 线上模式优先带馆藏地原文（如「三楼嘉庚新书022架」）：布局页能用它给出目录楼层/架号，
- * 只有索书号时只能按分类号做示意兜底。两者都给，让布局页按目录优先规则决定精度。
- */
+/** 平面图定位参数 */
 const locateQuery = computed(() => {
   const holding = (book.value?.holdings || []).find((item) => item.shelf || item.location)
   return buildHoldingLocateQuery(holding, book.value?.call_no)
 })
 
-/** 线上复本逐条定位；location 提供楼层，shelf 提供具体架号。 */
+/** 线上复本逐条定位；location 提供楼层，shelf 提供具体架号 */
 function holdingLocateQuery(holding) {
   return buildHoldingLocateQuery(holding, book.value?.call_no)
 }
@@ -75,6 +70,9 @@ const detailFields = computed(() => {
   return fields.filter((field) => field.value)
 })
 
+/**
+ * 加载信息
+ */
 async function load() {
   const ticket = ++requestSeq
   loading.value = true
@@ -100,7 +98,7 @@ watch(
   () => load(),
 )
 
-/** 同一标签页内返回上一页（即原对话）；新标签页没有历史时回到对话页。 */
+/** 同一标签页内返回上一页（即原对话）；新标签页没有历史时回到对话页 */
 function goBack() {
   if (window.history.state?.back) router.back()
   else router.push(route.query.from === 'chat' ? '/chat' : '/books')
@@ -246,7 +244,7 @@ h2 {
   margin-bottom: var(--space-3);
 }
 
-/* 定位入口做成轻量文字链接：它是"顺路看一眼"的动作，不该和借阅状态抢注意力。 */
+/** 定位入口做成轻量文字链接：它是"顺路看一眼"的动作，不该和借阅状态抢注意力 */
 .locate-link {
   display: inline-flex;
   align-items: center;

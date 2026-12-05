@@ -24,7 +24,15 @@ async def get_sync_dashboard(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """返回同步配置、最近运行记录与内容规模"""
+    """返回同步配置、最近运行记录与内容规模
+
+    Args:
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+    """
     return await sync_admin_service.dashboard(session)
 
 
@@ -34,7 +42,19 @@ async def update_sync_settings(
     session: AsyncSession = Depends(get_session),
     admin=Depends(require_admin),
 ):
-    """写入同步配置（下一轮循环或进程重启后生效）"""
+    """写入同步配置（下一轮循环或进程重启后生效）
+
+    Args:
+        body: 参数值
+        session: 会话参数
+        admin: 管理员参数
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     try:
         await sync_admin_service.save_settings(
             session,
@@ -53,7 +73,20 @@ async def trigger_sync(
     session: AsyncSession = Depends(get_session),
     admin=Depends(require_admin),
 ):
-    """触发一次后台同步任务并立即返回"""
+    """触发一次后台同步任务并立即返回
+
+    Args:
+        task: 文本结果
+        request: 请求参数
+        session: 会话参数
+        admin: 管理员参数
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     rate_limit.check(request, admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         return await sync_admin_service.trigger_task(session, task, user_id=admin.id)

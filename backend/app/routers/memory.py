@@ -58,9 +58,7 @@ def _item_out(item: UserMemoryItem) -> MemoryItemOut:
     )
 
 
-async def _owned_item(
-    session: AsyncSession, user: User, item_id: int
-) -> UserMemoryItem:
+async def _owned_item(session: AsyncSession, user: User, item_id: int) -> UserMemoryItem:
     """按 ID 获取归属于当前用户的记忆条目"""
     item = (
         await session.execute(
@@ -81,17 +79,22 @@ async def get_profile(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """获取当前用户完整画像摘要"""
+    """获取当前用户完整画像摘要
+
+    Args:
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     # 偏好标签
     tag_result = await session.execute(
         select(UserPreferenceTag)
         .where(UserPreferenceTag.user_id == current_user.id)
         .order_by(UserPreferenceTag.weight.desc())
     )
-    tags = [
-        {"tag": t.tag, "weight": t.weight, "source": t.source}
-        for t in tag_result.scalars().all()
-    ]
+    tags = [{"tag": t.tag, "weight": t.weight, "source": t.source} for t in tag_result.scalars().all()]
 
     # 借阅类别
     borrow_result = await session.execute(
@@ -123,9 +126,7 @@ async def get_profile(
 
     memory_count = (
         await session.execute(
-            select(func.count(UserMemoryEntry.id)).where(
-                UserMemoryEntry.user_id == current_user.id
-            )
+            select(func.count(UserMemoryEntry.id)).where(UserMemoryEntry.user_id == current_user.id)
         )
     ).scalar() or 0
 
@@ -155,7 +156,17 @@ async def update_profile_visibility(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """更新当前用户的资料可见性"""
+    """更新当前用户的资料可见性
+
+    Args:
+        body: 参数值
+        request: 请求参数
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     current_user.profile_visibility = body.profile_visibility
     current_user.show_affiliation = body.show_affiliation
     await session.commit()
@@ -181,7 +192,17 @@ async def list_memory_items(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """列出当前用户的自定义记忆，置顶优先"""
+    """列出当前用户的自定义记忆，置顶优先
+
+    Args:
+        kind: 类型参数
+        active: 参数值
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     stmt = select(UserMemoryItem).where(UserMemoryItem.user_id == current_user.id)
     if kind is not None:
         stmt = stmt.where(UserMemoryItem.kind == kind)
@@ -198,18 +219,26 @@ async def create_memory_item(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """新建一条自定义记忆"""
+    """新建一条自定义记忆
+
+    Args:
+        body: 参数值
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     count = (
         await session.scalar(
-            select(func.count(UserMemoryItem.id)).where(
-                UserMemoryItem.user_id == current_user.id
-            )
+            select(func.count(UserMemoryItem.id)).where(UserMemoryItem.user_id == current_user.id)
         )
     ) or 0
     if count >= MAX_MEMORY_ITEMS:
-        raise HTTPException(
-            status_code=409, detail=f"记忆条目已达上限（{MAX_MEMORY_ITEMS} 条）"
-        )
+        raise HTTPException(status_code=409, detail=f"记忆条目已达上限（{MAX_MEMORY_ITEMS} 条）")
     item = UserMemoryItem(user_id=current_user.id, **body.model_dump())
     session.add(item)
     await session.commit()
@@ -224,14 +253,20 @@ async def update_memory_item(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """更新当前用户的一条记忆，非本人条目按不存在处理"""
+    """更新当前用户的一条记忆，非本人条目按不存在处理
+
+    Args:
+        item_id: 整数结果
+        body: 参数值
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     item = await _owned_item(session, current_user, item_id)
     # 显式 null 视为未提供，清空内容传空串
-    updates = {
-        key: value
-        for key, value in body.model_dump(exclude_unset=True).items()
-        if value is not None
-    }
+    updates = {key: value for key, value in body.model_dump(exclude_unset=True).items() if value is not None}
     for field, value in updates.items():
         setattr(item, field, value)
     if updates:
@@ -246,7 +281,16 @@ async def delete_memory_item(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """删除当前用户的一条记忆"""
+    """删除当前用户的一条记忆
+
+    Args:
+        item_id: 整数结果
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     item = await _owned_item(session, current_user, item_id)
     await session.delete(item)
     await session.commit()
@@ -258,12 +302,18 @@ async def get_reading_preferences(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """读取显式阅读偏好，未维护时返回空偏好"""
+    """读取显式阅读偏好，未维护时返回空偏好
+
+    Args:
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     row = (
         await session.execute(
-            select(UserReadingPreference).where(
-                UserReadingPreference.user_id == current_user.id
-            )
+            select(UserReadingPreference).where(UserReadingPreference.user_id == current_user.id)
         )
     ).scalar_one_or_none()
     if row is None:
@@ -284,12 +334,19 @@ async def update_reading_preferences(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """整体替换当前用户的阅读偏好"""
+    """整体替换当前用户的阅读偏好
+
+    Args:
+        body: 参数值
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     row = (
         await session.execute(
-            select(UserReadingPreference).where(
-                UserReadingPreference.user_id == current_user.id
-            )
+            select(UserReadingPreference).where(UserReadingPreference.user_id == current_user.id)
         )
     ).scalar_one_or_none()
     values = body.model_dump()
@@ -317,7 +374,19 @@ async def recommendation_feedback(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """记录用户对推荐图书的兴趣反馈"""
+    """记录用户对推荐图书的兴趣反馈
+
+    Args:
+        body: 参数值
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     title_clean = (body.book_title or "").strip()
     if not title_clean:
         raise HTTPException(status_code=400, detail="请提供书名")
@@ -330,9 +399,7 @@ async def recommendation_feedback(
     )
 
     if body.interested:
-        await upsert_preference_tag(
-            current_user.id, title_clean, source="feedback", delta=2
-        )
+        await upsert_preference_tag(current_user.id, title_clean, source="feedback", delta=2)
     return {
         "status": "recorded",
         "book_title": title_clean,
@@ -346,11 +413,17 @@ async def clear_recommendations(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """清除当前用户的推荐记录与反馈记录"""
+    """清除当前用户的推荐记录与反馈记录
+
+    Args:
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     result = await session.execute(
-        delete(RecommendationRecord).where(
-            RecommendationRecord.user_id == current_user.id
-        )
+        delete(RecommendationRecord).where(RecommendationRecord.user_id == current_user.id)
     )
     await session.commit()
     return {"status": "cleared", "deleted": int(result.rowcount or 0)}
@@ -360,7 +433,14 @@ async def clear_recommendations(
 async def reset_memory(
     current_user: User = Depends(get_current_user),
 ):
-    """重置当前用户全部长期记忆，操作不可撤销"""
+    """重置当前用户全部长期记忆，操作不可撤销
+
+    Args:
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
     await reset_user_memory(current_user.id)
     return {"status": "reset", "message": "所有长期记忆已清除"}
 
@@ -370,5 +450,13 @@ async def rebuild_memory(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """按借阅记录重建偏好标签，仅替换 borrowing 来源"""
+    """按借阅记录重建偏好标签，仅替换 borrowing 来源
+
+    Args:
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     return await rebuild_borrowing_tags(session, current_user.id)

@@ -74,9 +74,7 @@ def _backup_before_beijing_migration() -> Path | None:
             ).fetchone()
             is not None
         )
-        has_rows = bool(
-            has_users_table and source.execute("SELECT 1 FROM users LIMIT 1").fetchone()
-        )
+        has_rows = bool(has_users_table and source.execute("SELECT 1 FROM users LIMIT 1").fetchone())
     if not has_rows:
         return None
 
@@ -132,22 +130,31 @@ async def _run_migrations(conn) -> None:
     from sqlalchemy import inspect
 
     async def get_column_names(table_name: str) -> set[str]:
-        """查询指定数据表的现有列名集合"""
-        columns = await conn.run_sync(
-            lambda sync_conn: inspect(sync_conn).get_columns(table_name)
-        )
+        """查询指定数据表的现有列名集合
+
+        Args:
+            table_name: 文本结果
+
+        Returns:
+            处理结果
+        """
+        columns = await conn.run_sync(lambda sync_conn: inspect(sync_conn).get_columns(table_name))
         return {c["name"] for c in columns}
 
-    async def ensure_columns(
-        table_name: str, columns_ddl: tuple[tuple[str, str], ...]
-    ) -> set[str]:
-        """按声明补齐数据表缺失列并返回现有列名集合"""
+    async def ensure_columns(table_name: str, columns_ddl: tuple[tuple[str, str], ...]) -> set[str]:
+        """按声明补齐数据表缺失列并返回现有列名集合
+
+        Args:
+            table_name: 文本结果
+            columns_ddl: 参数值
+
+        Returns:
+            处理结果
+        """
         existing = await get_column_names(table_name)
         for column, ddl in columns_ddl:
             if column not in existing:
-                await conn.execute(
-                    text(f"ALTER TABLE {table_name} ADD COLUMN {column} {ddl}")
-                )
+                await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {column} {ddl}"))
         return existing
 
     await ensure_columns(
@@ -170,9 +177,7 @@ async def _run_migrations(conn) -> None:
     )
     # 归一化历史规章分类到 service
     await conn.execute(
-        text(
-            "UPDATE regulations SET category = 'service' WHERE category IN ('hours', 'membership')"
-        )
+        text("UPDATE regulations SET category = 'service' WHERE category IN ('hours', 'membership')")
     )
 
     await ensure_columns(
@@ -188,16 +193,12 @@ async def _run_migrations(conn) -> None:
 
     for legacy, canonical in CATEGORY_ALIASES.items():
         await conn.execute(
-            text(
-                "UPDATE knowledge_entries SET category = :canonical WHERE category = :legacy"
-            ),
+            text("UPDATE knowledge_entries SET category = :canonical WHERE category = :legacy"),
             {"canonical": canonical, "legacy": legacy},
         )
     for legacy, canonical in SOURCE_ALIASES.items():
         await conn.execute(
-            text(
-                "UPDATE knowledge_entries SET source = :canonical WHERE source = :legacy"
-            ),
+            text("UPDATE knowledge_entries SET source = :canonical WHERE source = :legacy"),
             {"canonical": canonical, "legacy": legacy},
         )
 
@@ -234,11 +235,7 @@ async def _run_migrations(conn) -> None:
             ("pinned", "BOOLEAN NOT NULL DEFAULT 0"),
         ),
     )
-    await conn.execute(
-        text(
-            "CREATE INDEX IF NOT EXISTS ix_chat_sessions_user_id ON chat_sessions (user_id)"
-        )
-    )
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chat_sessions_user_id ON chat_sessions (user_id)"))
 
     # 补齐书目记录号、索书号及对应索引
     await ensure_columns(
@@ -248,12 +245,8 @@ async def _run_migrations(conn) -> None:
             ("call_no", "VARCHAR(64)"),
         ),
     )
-    await conn.execute(
-        text("CREATE UNIQUE INDEX IF NOT EXISTS ix_books_marc_no ON books (marc_no)")
-    )
-    await conn.execute(
-        text("CREATE INDEX IF NOT EXISTS ix_books_call_no ON books (call_no)")
-    )
+    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_books_marc_no ON books (marc_no)"))
+    await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_books_call_no ON books (call_no)"))
 
     # 初始化馆藏 FTS5 虚表、同步触发器与状态记录表
     await conn.execute(
@@ -262,11 +255,7 @@ async def _run_migrations(conn) -> None:
             "name TEXT PRIMARY KEY, ready INTEGER NOT NULL DEFAULT 0, updated_at DATETIME)"
         )
     )
-    await conn.execute(
-        text(
-            "INSERT OR IGNORE INTO search_index_state(name, ready) VALUES ('books_fts', 0)"
-        )
-    )
+    await conn.execute(text("INSERT OR IGNORE INTO search_index_state(name, ready) VALUES ('books_fts', 0)"))
     try:
         await conn.execute(
             text(
@@ -275,13 +264,16 @@ async def _run_migrations(conn) -> None:
                 "content='books', content_rowid='id', tokenize='trigram')"
             )
         )
-        await conn.execute(text("""
+        await conn.execute(
+            text("""
                 CREATE TRIGGER IF NOT EXISTS books_fts_ai AFTER INSERT ON books BEGIN
                     INSERT INTO books_fts(rowid, title, author, isbn, call_no, marc_no)
                     VALUES (new.id, new.title, new.author, new.isbn, new.call_no, new.marc_no);
                 END
-                """))
-        await conn.execute(text("""
+                """)
+        )
+        await conn.execute(
+            text("""
                 CREATE TRIGGER IF NOT EXISTS books_fts_ad AFTER DELETE ON books BEGIN
                     INSERT INTO books_fts(
                         books_fts, rowid, title, author, isbn, call_no, marc_no
@@ -290,8 +282,10 @@ async def _run_migrations(conn) -> None:
                         'delete', old.id, old.title, old.author, old.isbn, old.call_no, old.marc_no
                     );
                 END
-                """))
-        await conn.execute(text("""
+                """)
+        )
+        await conn.execute(
+            text("""
                 CREATE TRIGGER IF NOT EXISTS books_fts_au AFTER UPDATE ON books BEGIN
                     INSERT INTO books_fts(
                         books_fts, rowid, title, author, isbn, call_no, marc_no
@@ -302,15 +296,14 @@ async def _run_migrations(conn) -> None:
                     INSERT INTO books_fts(rowid, title, author, isbn, call_no, marc_no)
                     VALUES (new.id, new.title, new.author, new.isbn, new.call_no, new.marc_no);
                 END
-                """))
+                """)
+        )
     except OperationalError:
         logger.warning("SQLite FTS5 不可用，馆藏检索回退扫描模式")
 
     # 补充借阅记录书目外键索引
     await conn.execute(
-        text(
-            "CREATE INDEX IF NOT EXISTS ix_borrowing_records_book_id ON borrowing_records (book_id)"
-        )
+        text("CREATE INDEX IF NOT EXISTS ix_borrowing_records_book_id ON borrowing_records (book_id)")
     )
 
     # 补充最新消息结构化 HTML 字段
@@ -345,27 +338,13 @@ async def _run_migrations(conn) -> None:
                 ("updated_at", "DATETIME"),
             ),
         )
-        await conn.execute(
-            text("UPDATE exhibitions SET status = 'published' WHERE status IS NULL")
-        )
-        await conn.execute(
-            text(
-                "UPDATE exhibitions SET updated_at = created_at WHERE updated_at IS NULL"
-            )
-        )
-        await conn.execute(
-            text(
-                "CREATE INDEX IF NOT EXISTS ix_exhibitions_status ON exhibitions (status)"
-            )
-        )
+        await conn.execute(text("UPDATE exhibitions SET status = 'published' WHERE status IS NULL"))
+        await conn.execute(text("UPDATE exhibitions SET updated_at = created_at WHERE updated_at IS NULL"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_exhibitions_status ON exhibitions (status)"))
 
     stop_cols = await get_column_names("exhibition_stops")
     if stop_cols and "section_index" not in stop_cols:
-        await conn.execute(
-            text(
-                "ALTER TABLE exhibition_stops ADD COLUMN section_index INTEGER DEFAULT 0"
-            )
-        )
+        await conn.execute(text("ALTER TABLE exhibition_stops ADD COLUMN section_index INTEGER DEFAULT 0"))
 
     # 补充活动 AI 整理字段并重置遗留运行态
     activities_cols = await get_column_names("activities")
@@ -384,15 +363,11 @@ async def _run_migrations(conn) -> None:
             ),
         )
         await conn.execute(
-            text(
-                "CREATE INDEX IF NOT EXISTS ix_activities_refine_status ON activities (refine_status)"
-            )
+            text("CREATE INDEX IF NOT EXISTS ix_activities_refine_status ON activities (refine_status)")
         )
         # 重置进程中断遗留的 running 状态
         await conn.execute(
-            text(
-                "UPDATE activities SET refine_status = 'failed' WHERE refine_status = 'running'"
-            )
+            text("UPDATE activities SET refine_status = 'failed' WHERE refine_status = 'running'")
         )
 
     # 补充存量库高频查询索引

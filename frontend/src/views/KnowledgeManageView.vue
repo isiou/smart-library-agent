@@ -1,11 +1,5 @@
 <script setup>
-/**
- * 知识库管理页。
- *
- * 管理可检索的知识条目：正文、分类、来源、语义索引状态与批量操作。
- * 分类与来源选项统一来自 `utils/knowledgeMeta.js`；种子数据里的 `faq`
- * 等英文代码只在数据库里存在，界面一律显示中文标签。
- */
+/** 知识库管理页 */
 import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NDataTable } from 'naive-ui'
 import * as knowledgeApi from '../api/knowledge'
@@ -33,10 +27,10 @@ const categoryFilter = ref('')
 const sourceFilter = ref('')
 const page = ref(1)
 
-// 空结果有两种含义：库里确实没有内容，或者当前筛选条件没有命中。前者引导新增，
-// 后者应该引导放宽条件 —— 混在一起会让用户以为数据丢了。
+// 空结果有两种含义：库里确实没有内容，或者当前筛选条件没有命中
 const hasFilter = computed(() => !!(query.value.trim() || categoryFilter.value || sourceFilter.value))
 
+/** 清空Filters信息 */
 function clearFilters() {
   query.value = ''
   categoryFilter.value = ''
@@ -53,11 +47,10 @@ watch(pageSize, (v) => localStorage.setItem(PS_KEY, String(v)))
 const stats = ref(null)
 const statsError = ref(false)
 
-// 窄屏隐藏次要列，而不是让操作列被横向滚动藏到最右边。
-// 用「表格可用宽度」而不是视口宽度判断：1024px 时侧栏常驻，内容区反而比
-// 1023px 的抽屉式布局更窄，直接按视口断点会在 1024 处误判。
+// 窄屏隐藏次要列，而不是让操作列被横向滚动藏到最右边
 const isNarrow = ref(false)
 const isMobile = ref(false)
+/** 同步Viewport信息 */
 function syncViewport() {
   if (typeof window === 'undefined') return
   const contentWidth = window.innerWidth >= 1024 ? window.innerWidth - 240 - 48 : window.innerWidth - 48
@@ -98,7 +91,7 @@ const batchDeleteDone = ref(0)
 const selectMode = computed(() => selectedRowKeys.value.length > 0)
 const listError = computed(() => store.error || '')
 
-/** 远程分页对象：翻页 / 每页条数 / 跳页都由 Naive 分页条接管。 */
+/** 远程分页对象：翻页 / 每页条数 / 跳页都由 Naive 分页条接管 */
 const pagination = computed(() => ({
   page: page.value,
   pageSize: pageSize.value,
@@ -111,7 +104,10 @@ const pagination = computed(() => ({
   prefix: ({ itemCount }) => `共 ${formatNumber(itemCount)} 条`,
 }))
 
-/** 表格列。动作沿用全局 .btn / 内联样式的链接按钮，与管理端其余表格同一副面孔。 */
+/** 表格列
+ * @param label 参数值
+ * @param onClick 参数值
+ */
 function linkBtn(label, onClick, { danger = false } = {}) {
   return h(
     'button',
@@ -173,7 +169,7 @@ const columns = computed(() => [
     title: '操作',
     key: 'actions',
     width: isMobile.value ? 170 : 190,
-    // 极窄屏仍可能需要横向滚动：操作列固定在右侧，避免用户滑到最右才够得着。
+    // 极窄屏仍可能需要横向滚动：操作列固定在右侧，避免用户滑到最右才够得着
     fixed: 'right',
     render: (row) =>
       h('div', { style: 'display: flex; gap: 10px; white-space: nowrap' }, [
@@ -203,6 +199,7 @@ const formFields = [
   { key: 'content', label: '内容', type: 'textarea', rows: 10, placeholder: '请输入内容' },
 ]
 
+/** 抓取Params信息 */
 function fetchParams() {
   return {
     page: page.value,
@@ -213,20 +210,22 @@ function fetchParams() {
   }
 }
 
+/** 加载Stats信息 */
 async function loadStats() {
   try {
     stats.value = await knowledgeApi.getStats()
     statsError.value = false
   } catch {
-    // 概览是辅助信息；列表本身仍可用时不必因它弹错，但要说明缺了哪一块。
+    // 概览是辅助信息；列表本身仍可用时不必因它弹错，但要说明缺了哪一块
     statsError.value = true
   }
 }
 
+/** 加载Entries信息 */
 async function loadEntries() {
   loadStats()
   await store.fetchEntries(fetchParams())
-  // 删除末页最后一条后，当前页码可能已经越界；夹到最后一页并重取。
+  // 删除末页最后一条后，当前页码可能已经越界；夹到最后一页并重取
   const pages = Math.max(1, Math.ceil(store.total / pageSize.value))
   if (page.value > pages) {
     page.value = pages
@@ -234,25 +233,28 @@ async function loadEntries() {
   }
 }
 
+/** 过滤Change信息 */
 function onFilterChange() {
   page.value = 1
   clearSelection()
   loadEntries()
 }
 
+/** 检索Enter信息 */
 function onSearchEnter(event) {
-  // 中文输入法选字时的 Enter 只上屏，不触发搜索。
+  // 中文输入法选字时的 Enter 只上屏，不触发搜索
   if (isImeEnter(event)) return
   onFilterChange()
 }
 
-/** Naive 分页条回调：换页 / 改每页条数都回第一页语义由调用方定，这里保持选中清空。 */
+/** Naive 分页条回调：换页 / 改每页条数都回第一页语义由调用方定，这里保持选中清空 */
 function onPaginationChange(nextPage) {
   page.value = nextPage
   clearSelection()
   loadEntries()
 }
 
+/** 页码SizeChange信息 */
 function onPageSizeChange(size) {
   pageSize.value = size
   page.value = 1
@@ -260,15 +262,19 @@ function onPageSizeChange(size) {
   loadEntries()
 }
 
+/** CheckedRowKeys信息 */
 function onCheckedRowKeys(keys) {
   selectedRowKeys.value = keys
 }
 
+/** 清空Selection信息 */
 function clearSelection() {
   selectedRowKeys.value = []
 }
 
-/** 成功/失败反馈统一走 useNotice 的全局轻提示；批量结果按实际计数措辞。 */
+/** 成功/失败反馈统一走 useNotice 的全局轻提示；批量结果按实际计数措辞
+ * @param result 参数值
+ */
 function showReindexAllNotice(result) {
   const total = result?.total ?? 0
   const indexed = result?.indexed ?? 0
@@ -285,23 +291,31 @@ function showReindexAllNotice(result) {
   }
 }
 
+/** 处理New信息 */
 function handleNew() {
   editingEntry.value = null
   formError.value = ''
   showForm.value = true
 }
 
+/** 处理Edit信息 */
 function handleEdit(entry) {
   editingEntry.value = entry
   formError.value = ''
   showForm.value = true
 }
 
+/** edit清空Selection信息 */
 function editAndClearSelection(entry) {
   selectedEntry.value = null
   handleEdit(entry)
 }
 
+/**
+ * 处理保存信息
+ *
+ * @param data 参数值
+ */
 async function handleSave(data) {
   formSaving.value = true
   formError.value = ''
@@ -311,8 +325,7 @@ async function handleSave(data) {
       : await store.createEntry({ ...data, source: '手动录入' })
     showForm.value = false
     loadEntries()
-    // 后端在「正文已保存但嵌入失败」时返回 2xx + index_warning（API_STYLE 约定），
-    // 不消费这条通道的话，用户会以为内容已经能被检索到。
+    // 后端在「正文已保存但嵌入失败」时返回 2xx + index_warning（API_STYLE 约定）， 不消费这条通道的话，用户会以为内容已经能被检索到
     if (saved?.index_warning) notify(saved.index_warning, 'warning', { duration: 0 })
   } catch (e) {
     formError.value = extractErrorMessage(e, '保存失败')
@@ -321,6 +334,7 @@ async function handleSave(data) {
   }
 }
 
+/** 处理删除Click信息 */
 function handleDeleteClick(entry) {
   deletingEntry.value = entry
   deleteError.value = ''
@@ -328,6 +342,9 @@ function handleDeleteClick(entry) {
   showDeleteConfirm.value = true
 }
 
+/**
+ * 处理删除确认信息
+ */
 async function handleDeleteConfirm() {
   if (!deletingEntry.value || deleting.value) return
   deleting.value = true
@@ -341,20 +358,23 @@ async function handleDeleteConfirm() {
     clearSelection()
     loadEntries()
   } catch (e) {
-    // 弹窗保持打开，错误放在弹窗内：页面横幅会被遮罩挡住，用户看不到失败。
+    // 弹窗保持打开，错误放在弹窗内：页面横幅会被遮罩挡住，用户看不到失败
     deleteError.value = extractErrorMessage(e, '删除失败')
   } finally {
     deleting.value = false
   }
 }
 
+/**
+ * 处理Batch删除信息
+ */
 async function handleBatchDelete() {
   if (batchDeleting.value) return
   batchDeleting.value = true
   const ids = [...selectedRowKeys.value]
   let ok = 0
   let fail = 0
-  // 有限并发地分批删：一次全发会同时打出一两百个 DELETE，既慢又容易整批超时。
+  // 有限并发地分批删：一次全发会同时打出一两百个 DELETE，既慢又容易整批超时
   const CHUNK = 8
   for (let i = 0; i < ids.length; i += CHUNK) {
     const results = await Promise.allSettled(ids.slice(i, i + CHUNK).map((id) => store.deleteEntry(id)))
@@ -373,13 +393,16 @@ async function handleBatchDelete() {
   batchDeleteDone.value = 0
 }
 
+/**
+ * 处理BatchReindex信息
+ */
 async function handleBatchReindex() {
   if (batchReindexing.value) return
   batchReindexing.value = true
   const ids = [...selectedRowKeys.value]
   let ok = 0
   let fail = 0
-  // 与批量删除同理：分批重建，避免并发打满后端。
+  // 与批量删除同理：分批重建，避免并发打满后端
   const CHUNK = 4
   for (let i = 0; i < ids.length; i += CHUNK) {
     const results = await Promise.allSettled(ids.slice(i, i + CHUNK).map((id) => store.reindexEntry(id)))
@@ -395,10 +418,10 @@ async function handleBatchReindex() {
   batchReindexing.value = false
 }
 
-// 每个 `entry_id` 一份独立 timer：连传多个 PDF 时各跟各的状态，互不干扰。
+// 每个 `entry_id` 一份独立 timer：连传多个 PDF 时各跟各的状态，互不干扰
 const pdfPollTimers = new Map()
 
-/** 停掉单个条目的状态轮询；只清自己的 timer，不动其他条目的。 */
+/** 停掉单个条目的状态轮询；只清自己的 timer，不动其他条目的 */
 function stopPdfPoll(entryId) {
   const timer = pdfPollTimers.get(entryId)
   if (timer !== undefined) {
@@ -416,11 +439,20 @@ onUnmounted(() => {
   pdfPollTimers.clear()
 })
 
+/** 打开Pdf上传信息 */
 function openPdfUpload() {
   pdfError.value = ''
   showPdfUpload.value = true
 }
 
+/**
+ * 处理Pdf上传信息
+ *
+ * @param file 参数值
+ * @param category 参数值
+ * @param refine 参数值
+ * @param refineProvider 参数值
+ */
 async function handlePdfUpload(file, category, refine, refineProvider) {
   uploadingPdf.value = true
   pdfError.value = ''
@@ -428,13 +460,9 @@ async function handlePdfUpload(file, category, refine, refineProvider) {
     const upload = await knowledgeApi.uploadPdf(file, category, refine, refineProvider)
     showPdfUpload.value = false
     loadEntries()
-    // 上传请求返回只代表「已受理、后台开始整理」（分钟级）。这里必须给一句明确反馈，
-    // 否则弹窗关闭、列表里那条还在「处理中」，用户不知道刚才那一步成功了。
+    // 上传请求返回只代表「已受理、后台开始整理」（分钟级）
     notify('PDF 已提交，正在后台整理，完成后条目会出现在列表中')
-    // 按 `entry_id` 轮询后端的处理状态，而不是拉整张列表、靠「有没有正文为空的
-    // PDF」去猜：猜错时要么一直转圈，要么提前停下，而用户看到的是同一条条目。
-    // 同一条目已在跟进就不重复开；不同条目各开各的 timer，不再由第二次上传
-    // 杀掉第一次的跟进。
+    // 按 `entry_id` 轮询后端的处理状态，而不是拉整张列表、靠「有没有正文为空的 PDF」去猜：猜错时要么一直转圈，要么提前停下，而用户看到的是同一条条目
     const entryId = upload?.entry_id
     if (entryId && !pdfPollTimers.has(entryId)) {
       let pollCount = 0
@@ -459,8 +487,7 @@ async function handlePdfUpload(file, category, refine, refineProvider) {
       pdfPollTimers.set(entryId, timer)
     }
   } catch (e) {
-    // 上传超时可能已经在服务端落盘并建好条目，笼统的「请稍后重试」会诱导重复导入；
-    // 其它错误仍按后端 detail 展示（体积超限有明确文案）。
+    // 上传超时可能已经在服务端落盘并建好条目，笼统的「请稍后重试」会诱导重复导入； 其它错误仍按后端 detail 展示（体积超限有明确文案）
     pdfError.value = extractErrorMessage(
       e,
       'PDF上传失败',
@@ -471,11 +498,17 @@ async function handlePdfUpload(file, category, refine, refineProvider) {
   }
 }
 
+/** 打开WechatImport信息 */
 function openWechatImport() {
   wechatImportError.value = ''
   showWechatImport.value = true
 }
 
+/**
+ * 处理WechatImport信息
+ *
+ * @param data 参数值
+ */
 async function handleWechatImport(data) {
   wechatImporting.value = true
   wechatImportError.value = ''
@@ -491,6 +524,11 @@ async function handleWechatImport(data) {
   }
 }
 
+/**
+ * 处理ReindexEntry信息
+ *
+ * @param entry 参数值
+ */
 async function handleReindexEntry(entry) {
   if (reindexingId.value) return
   reindexingId.value = entry.id
@@ -505,6 +543,9 @@ async function handleReindexEntry(entry) {
   }
 }
 
+/**
+ * 处理Reindex信息
+ */
 async function handleReindexAll() {
   reindexing.value = true
   try {
@@ -518,15 +559,15 @@ async function handleReindexAll() {
   }
 }
 
-/** 只有后端明确标记 processing 才算处理中；手工新建的空正文条目不是抽取任务。 */
+/** 只有后端明确标记 processing 才算处理中；手工新建的空正文条目不是抽取任务 */
 function entryProcessing(entry) {
   if (entry.status === 'processing') return true
-  // 旧数据没有 status 时退回「正文为空」判据，保持兼容。
+  // 旧数据没有 status 时退回「正文为空」判据，保持兼容
   if (entry.status) return false
   return !entry.content
 }
 
-/** PDF 抽取失败：只有 `status` 能区分「失败」与「还在处理」，失败必须可见、可重传。 */
+/** PDF 抽取失败：只有 `status` 能区分「失败」与「还在处理」，失败必须可见、可重传 */
 function entryFailed(entry) {
   return entry.status === 'failed'
 }
@@ -659,11 +700,7 @@ function entryFailed(entry) {
       </button>
     </div>
 
-    <!--
-      列表用 NDataTable：勾选列接批量操作（表头复选框 = 全选本页），
-      翻页 / 每页条数 / 跳页 / 总数前缀都由 Naive 分页条接管，远程模式必须
-      同时给 `remote` 与 pagination 里的 itemCount，否则按 data.length 算页数。
-    -->
+    <!-- 列表用 NDataTable：勾选列接批量操作（表头复选框 = 全选本页）， -->
     <div v-else class="table-shell">
       <n-data-table
         remote
@@ -784,7 +821,7 @@ function entryFailed(entry) {
   gap: var(--space-4);
 }
 
-/* 页头 */
+/** 页头 */
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -804,7 +841,7 @@ function entryFailed(entry) {
   flex-wrap: wrap;
 }
 
-/* 批量操作 */
+/** 批量操作 */
 .batch-bar {
   display: flex;
   align-items: center;
@@ -846,7 +883,7 @@ function entryFailed(entry) {
   transform: translateY(-4px);
 }
 
-/* 列表 */
+/** 列表 */
 .entry-tags {
   display: flex;
   align-items: center;
@@ -893,7 +930,7 @@ function entryFailed(entry) {
   color: var(--color-info-text);
 }
 
-/* 状态 */
+/** 状态 */
 .state-card {
   display: grid;
   place-items: center;
@@ -916,7 +953,7 @@ function entryFailed(entry) {
   color: var(--color-primary-text);
 }
 
-/* 详情 */
+/** 详情 */
 .entry-detail {
   display: flex;
   flex-direction: column;

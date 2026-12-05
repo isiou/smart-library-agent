@@ -1,15 +1,6 @@
-// SSR 渲染用的 API 打桩。
-//
-// 为什么要打桩：`SpecialCollectionView` 的图谱区域有一段 `v-if / v-else` 分支，
-// 只有「有数据」时才会走到 GraphCanvas。不给数据的话那个分支根本不执行，
-// 「有数据却一片空白」这类 bug 就完全测不出来。
-// 回归绊线：在 v-if 与 v-else 之间插入一块元素，会把 GraphCanvas 的 v-else 偷走，
-// 结果有数据时画布被隐藏、没数据时反而渲染。
-//
-// 导出面必须与 `src/api/specialCollection.js` 一致：`verify_components_render.mjs`
-// 把整个模块别名到这里，这里少一个导出，检查就覆盖不到「视图调用了不存在的导出」
-// 这一类问题。改动真实模块时同步这里。
+// SSR 渲染用的 API 打桩
 
+/** 列出Types信息 */
 export async function listTypes() {
   return [
     { value: 'hongshu', label: '红树学人档案' },
@@ -18,6 +9,11 @@ export async function listTypes() {
   ]
 }
 
+/**
+ * 检索条目信息
+ *
+ * @returns 处理结果
+ */
 export async function searchItems() {
   return {
     total: 2,
@@ -52,34 +48,42 @@ export async function searchItems() {
   }
 }
 
+/** semantic检索信息 */
 export async function semanticSearch() {
   return { items: [] }
 }
 
+/** 获取条目信息 */
 export async function getItem() {
   return { id: 1, title: '厦门市', content: '名称：厦门市' }
 }
 
+/** 创建条目信息 */
 export async function createItem(body = {}) {
   return { id: 1, title: body.title || '新建条目' }
 }
 
+/** 更新条目信息 */
 export async function updateItem(id, body = {}) {
   return { id, title: body.title || '厦门市' }
 }
 
+/** 更新条目状态 */
 export async function updateItemStatus(id, status = 'active') {
   return { id, status }
 }
 
+/** 获取EntitySuggestions信息 */
 export async function getEntitySuggestions() {
   return []
 }
 
+/** 列出EntityAliases信息 */
 export async function listEntityAliases() {
   return []
 }
 
+/** 创建EntityAlias信息 */
 export async function createEntityAlias(body = {}) {
   return {
     id: 1,
@@ -90,15 +94,22 @@ export async function createEntityAlias(body = {}) {
   }
 }
 
+/** 删除EntityAlias信息 */
 export async function deleteEntityAlias() {
   return { deleted: true }
 }
 
+/** 删除条目信息 */
 export async function deleteItem() {
   return null
 }
 
-// 这里必须返回非空的图数据，否则测不到 GraphCanvas 那一段分支
+// 打桩返回非空图谱数据
+/**
+ * 获取图谱信息
+ *
+ * @returns 处理结果
+ */
 export async function getGraph() {
   return {
     triple_count: 3,
@@ -114,6 +125,7 @@ export async function getGraph() {
   }
 }
 
+/** 获取图谱Stats信息 */
 export async function getGraphStats() {
   return {
     items: 2,
@@ -124,6 +136,11 @@ export async function getGraphStats() {
   }
 }
 
+/**
+ * 获取ScholarProfile信息
+ *
+ * @returns 处理结果
+ */
 export async function getScholarProfile() {
   return {
     item_id: 1,
@@ -140,42 +157,52 @@ export async function getScholarProfile() {
   }
 }
 
+/** 获取条目Triples信息 */
 export async function getItemTriples() {
   return []
 }
 
+/** 提取条目信息 */
 export async function extractItem() {
   return { triples: 0 }
 }
 
+/** rebuild图谱信息 */
 export async function rebuildGraph() {
   return null
 }
 
+/** reindexSpecial信息 */
 export async function reindexSpecial() {
   return { indexed: 0, failed: 0 }
 }
 
+/** 列出Exhibitions信息 */
 export async function listExhibitions() {
   return []
 }
 
+/** 获取Exhibition信息 */
 export async function getExhibition() {
   return null
 }
 
+/** 创建Exhibition信息 */
 export async function createExhibition() {
   return null
 }
 
+/** 更新Exhibition信息 */
 export async function updateExhibition(id, body = {}) {
   return { id, ...body }
 }
 
+/** 更新Exhibition状态 */
 export async function updateExhibitionStatus(id, status = 'draft') {
   return { id, status }
 }
 
+/** 删除Exhibition信息 */
 export async function deleteExhibition() {
   return null
 }

@@ -28,14 +28,15 @@ SEPARATORS = [
 ]
 
 
-def create_splitter(
-    chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = DEFAULT_CHUNK_OVERLAP
-):
+def create_splitter(chunk_size: int = DEFAULT_CHUNK_SIZE, chunk_overlap: int = DEFAULT_CHUNK_OVERLAP):
     """构造中文递归文本分块器实例
 
     Args:
         chunk_size: 目标分块字符数
         chunk_overlap: 相邻分块重叠字符数
+
+    Returns:
+        处理结果
     """
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -48,15 +49,16 @@ def create_splitter(
     )
 
 
-def chunk_text(
-    text: str, chunk_size: int | None = None, chunk_overlap: int | None = None
-) -> list[str]:
+def chunk_text(text: str, chunk_size: int | None = None, chunk_overlap: int | None = None) -> list[str]:
     """将文本切分为向量化分块列表
 
     Args:
         text: 待切分原文
         chunk_size: 目标分块字符数
         chunk_overlap: 相邻分块重叠字符数
+
+    Returns:
+        处理结果
     """
     kwargs = {}
     if chunk_size is not None:

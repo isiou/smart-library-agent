@@ -27,7 +27,7 @@
 
 ## 快速启动
 
-### 一键启动
+### 执行启动脚本
 
 ```bash
 python start.py
@@ -52,11 +52,11 @@ python start.py
 
 ```bash
 cd backend
-.venv/Scripts/python.exe scripts/init_demo.py            # 轻量档，约 1-2 分钟
-.venv/Scripts/python.exe scripts/init_demo.py --full     # 含真实开放数据，约 3-5 分钟
+.venv/Scripts/python.exe scripts/init.py            # 轻量档，约 1-2 分钟
+.venv/Scripts/python.exe scripts/init.py --full     # 含真实开放数据，约 3-5 分钟
 ```
 
-`init_demo.py` 结束时会逐项核对每张功能表是否确实包含数据，而非仅报告脚本执行成功。
+`init.py` 结束时会逐项核对每张功能表是否确实包含数据，而非仅报告脚本执行成功。
 
 ### 手动分步
 
@@ -72,7 +72,7 @@ python -m venv .venv                                              # 如尚未创
 #    不接 DeepSeek 时设 LLM_PROVIDER=ollama，改用本地模型离线运行。
 
 # 3. 灌入示例数据（无需 Ollama；向量化失败会告警并跳过）
-.venv/Scripts/python.exe seed_data.py
+.venv/Scripts/python.exe scripts/init.py
 
 # 4. 启动后端（http://127.0.0.1:8000；Swagger 默认关闭，需设 ENABLE_API_DOCS=true 并重启后访问 /docs）
 .venv/Scripts/python.exe run.py
@@ -84,9 +84,7 @@ cd frontend
 npm ci --allow-remote=all && npm run dev
 ```
 
-> 请使用 `.venv/Scripts/python.exe`，不要使用 `py` 或系统 `python`。  
-> `.venv/pyvenv.cfg` 中为 `include-system-site-packages = false`，系统解释器会直接报  
-> `ModuleNotFoundError: No module named 'dotenv'`。
+> 请使用 `.venv/Scripts/python.exe`，不要使用 `py` 或系统 `python`；`.venv/pyvenv.cfg` 中为 `include-system-site-packages = false`，系统解释器会直接报 `ModuleNotFoundError: No module named 'dotenv'`。
 >
 > `start.py` 启动后打印的接口文档地址同样受 `ENABLE_API_DOCS` 控制；默认 `false` 时该地址不可访问，需先设为 `true` 并重启。
 
@@ -96,7 +94,7 @@ npm ci --allow-remote=all && npm run dev
 - `POST /api/v1/regulations/reindex-all`
 - `POST /api/v1/special-collections/reindex`
 
-`start.py` 与 `init_demo.py` 已包含这一步。
+`start.py` 与 `init.py` 已包含这一步。
 
 **测试账号**：
 
@@ -123,8 +121,7 @@ npm ci --allow-remote=all && npm run dev
   - **深度思考**：本轮启用模型推理，命中另一张编译好的图；
   - **联网搜索**：本轮允许模型检索馆藏与规章之外的信息，并可抓取网页正文；要求标注来源；
   - **附件**：支持图片（JPEG / PNG / GIF / WebP）与 `PDF` / `DOCX` / 纯文本，单条消息最多 4 个；
-    图片以原生内容块发送，文档默认在服务端抽取正文（`ATTACHMENT_PARSER=deepseek` 时改为上传
-    Files API、以 `input_file` 块透传）；仅对当次消息有效，原件保留在本地并可下载。
+    图片以原生内容块发送，文档默认在服务端抽取正文（`ATTACHMENT_PARSER=deepseek` 时改为上传 Files API、以 `input_file` 块透传）；仅对当次消息有效，原件保留在本地并可下载。
 - **思考过程可见**：思考与工具调用按发生顺序交错显示为一条时间线；回答开始后自动收起，可手动展开回看。思考内容与耗时随消息落库，刷新后仍可见。
 - **引用溯源**：RAG 命中时推送 `sources` 帧；回答下方展示“参考 N 条来源”（题名、所属集合、分类、来源），随消息落库，刷新后仍可见。联网搜索/抓取的网页也进入参考来源，单独归入「网络来源」组并标注「外链」。
 - **结构化书目卡片**：推荐、书目检索与馆藏位置查询由工具发布结构化结果，回答下方渲染书目卡片（作者、分类、索书号、架位与复本状态）；推荐条目内嵌“感兴趣 / 不感兴趣”反馈。卡片字段不经过模型生成，正文只保留概括。在线卡片对可见条目按需查询复本并显示馆藏数量 / 无馆藏。在线荐书按入藏日期排序并排除期刊/报纸。
@@ -157,7 +154,7 @@ npm ci --allow-remote=all && npm run dev
 | 13  | `get_collection_insights`       | 馆藏分析（采购建议 / 闲置盘点 / 编目重复）       |
 | 14  | `get_space_utilization`         | 空间使用（高峰 / 区域 / 时段 / 研讨室）          |
 | 15  | `list_activities`               | 查询已发布的图书馆活动                           |
-| 16  | `search_latest_news`            | 检索已审核发布的官网资讯、通知与讲座             |
+| 16  | `search_latest_news`            | 检索已审核发布的最新消息、通知与讲座             |
 | 17  | `get_book_highlights`           | 热门榜、馆员推荐与新书快报（读取同步快照）       |
 | 18  | `list_reading_activities`       | 按专题检索官网阅读活动档案                       |
 | 19  | `get_my_borrowing`              | 当前读者的借阅记录、应还日期与状态               |
@@ -184,12 +181,7 @@ npm ci --allow-remote=all && npm run dev
 
 人格通过系统提示词定义。每个人格编译一张独立的 LangGraph 图，共享模型、工具、checkpointer 与 store。
 
-多模态语音采用**双引擎**，由 `SPEECH_PROVIDER` 决定（默认 `auto`）：配置了 `DEEPSEEK_API_KEY`
-时走服务端 **DeepSeek ASR 整段转写 + WebSocket 流式 TTS**，音频经后端转发到 DeepSeek；
-`auto` 且没有 Key 时回退浏览器 **Web Speech API**（零密钥，音频不出本机），显式设为 `browser`
-则强制浏览器引擎；显式设为 `deepseek` 但缺 Key 时两端都不提供引擎，语音入口直接隐藏。
-引擎由能力探测决定入口是否显示，不支持的浏览器不出现麦克风与朗读按钮。
-服务端对单次朗读限制 1 万计费字符与 64 KiB 文本，语音请求与对话限流分桶。
+多模态语音采用**双引擎**，由 `SPEECH_PROVIDER` 决定（默认 `auto`）：配置了 `DEEPSEEK_API_KEY` 时走服务端 **DeepSeek ASR 整段转写 + WebSocket 流式 TTS**，音频经后端转发到 DeepSeek；`auto` 且没有 Key 时回退浏览器 **Web Speech API**（零密钥，音频不出本机），显式设为 `browser` 则强制浏览器引擎；显式设为 `deepseek` 但缺 Key 时两端都不提供引擎，语音入口直接隐藏。引擎由能力探测决定入口是否显示，不支持的浏览器不出现麦克风与朗读按钮。服务端对单次朗读限制 1 万计费字符与 64 KiB 文本，语音请求与对话限流分桶。
 
 #### 全生命周期服务
 
@@ -297,8 +289,7 @@ npm ci --allow-remote=all && npm run dev
 - 多字段检索（书名 / 作者 / ISBN / 索书号 / 书目记录号）与物理位置查询。
 - **架位回退**：中文图书馆按索书号排架，无独立架位记录时显示“按索书号 X 排架”。
 - **OPAC 对接**：设 `BOOK_DATA_SOURCE=online` 后，对话工具与图书检索页都实时查询真实 OPAC；
-  在线页隐藏本地分类、馆藏总数与“浏览全部馆藏”，详情展示 OPAC 复本状态。
-  真实接口与实测语义见 [OPAC_API.md](OPAC_API.md)。
+  在线页隐藏本地分类、馆藏总数与“浏览全部馆藏”，详情展示 OPAC 复本状态。真实接口与实测语义见 [OPAC_API.md](OPAC_API.md)。
 - **热门与馆员推荐**：后台定期同步 OPAC 热门榜与图书馆官网书单，检索首页可直接浏览；
   对话中的 `get_book_highlights` 读取同一份快照。抓取失败保留上次结果。
 - 管理员可增删改本地图书与规章制度。
@@ -360,9 +351,7 @@ npm ci --allow-remote=all && npm run dev
 | `/api/v1/reading-activities`  | 1       | 可选（游客）                 | —            |
 | **合计**                      | **140** |                              |              |
 
-Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_DOCS=true`，重启后访问
-`http://127.0.0.1:8000/docs`；逐端点清单见 [backend/README.md](backend/README.md)，风格约定见
-[API_STYLE.md](API_STYLE.md)。
+Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_DOCS=true`，重启后访问 `http://127.0.0.1:8000/docs`；逐端点清单见 [backend/README.md](backend/README.md)，风格约定见[API_STYLE.md](API_STYLE.md)。
 
 ---
 
@@ -456,7 +445,7 @@ Swagger 文档默认关闭。本地需要时在 `backend/.env` 设 `ENABLE_API_D
 --dataset all          # 全部导入（顺序有依赖：馆藏 → 借阅 → 空间 → 学者库）
 ```
 
-**已导入规模**：10,417 位学人及其约 40 万条关系、453,255 册馆藏目录、空间与备考数据 290,221 行、18 条馆藏洞察（purchase 10 / idle 1 / duplicate 1 / category_gap 5 / borrowed_hot 1）；`library.db` 约 612.8 MiB（约 613 MB，642,592,768 字节）。关系条数会随重跑略有变化——导入对每位学者是**替换**三元组，不是累加。
+**已导入规模**：10,417 位学人及其约 40 万条关系、453,255 册馆藏目录、空间与备考数据 290,221 行、18 条馆藏分析（purchase 10 / idle 1 / duplicate 1 / category_gap 5 / borrowed_hot 1）；`library.db` 约 612.8 MiB（约 613 MB，642,592,768 字节）。关系条数会随重跑略有变化——导入对每位学者是**替换**三元组，不是累加。
 
 四点执行须知：
 
@@ -528,8 +517,7 @@ ai-library-ollama/
 │   │   └── cli/support.py       # 脚本共用工具（输出 / 子进程 / 路径 / API 调用）
 │   ├── scripts/                 # 数据与运维脚本（见下表）
 │   ├── tests/                   # 86 个离线 pytest 模块
-│   ├── run.py                   # uvicorn 入口（日志轮转）
-│   └── seed_data.py             # 示例馆藏 / 管理员 / 知识条目 / 规章
+│   └── run.py                   # uvicorn 入口（日志轮转）
 ├── frontend/
 │   ├── scripts/                 # 前端守卫（npm run verify）
 │   └── src/
@@ -541,7 +529,7 @@ ai-library-ollama/
 │       ├── utils/               # 纯函数与展示映射（含 chartTheme 图表色板）
 │       └── router/              # 路由与守卫
 ├── LibData/                    # 图书馆开放数据（gitignored，约 107 MB）
-├── start.py                     # 一键启动：环境 → 依赖 → 数据 → 前后端
+├── start.py                     # 启动流程：环境 → 依赖 → 数据 → 前后端
 ├── AGENTS.md                    # 开发约束与已知陷阱（唯一事实源）
 ├── API_STYLE.md                 # HTTP 接口风格：资源/RPC、分页、错误、端点模板
 ├── DEPLOY.md                    # 部署文档
@@ -554,8 +542,7 @@ ai-library-ollama/
 
 | 脚本                         | 作用                                                                  |
 | ---------------------------- | --------------------------------------------------------------------- |
-| `init_demo.py`               | 演示数据总入口，结束时逐项核对每个功能是否真的有数据                  |
-| `seed_data.py`               | 示例馆藏 / 管理员 / 知识条目 / 规章（不需要 Ollama）                  |
+| `init.py`                    | 初始化总入口，分阶段执行并逐项核对每个功能是否真的有数据              |
 | `seed_demo.py`               | 填满各功能的演示数据；`--reset` 只删自己造的行                        |
 | `fetch_demo_sources.py`      | 从 Wikidata 抓取闽南语料（需联网，只需跑一次）                        |
 | `import_lib_data.py`         | 图书馆开放数据导入 CLI（scholars / books / borrowings / space / all） |

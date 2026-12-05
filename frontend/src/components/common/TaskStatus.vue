@@ -1,12 +1,5 @@
 <script setup>
-/**
- * 后台长任务的统一状态展示。
- *
- * `useBackgroundTask` 一直在轮询并把 task 写进响应式状态，但视图只消费了
- * `running` 布尔值，用户看不到「还在跑 / 跑了多久 / 卡住了」。这里只呈现
- * 真实状态与已耗时，绝不画百分比：后端是否返回进度字段尚未确认，
- * 编一个进度条比没有进度条更误导。
- */
+/** 后台长任务的统一状态展示 */
 import { computed } from 'vue'
 
 const props = defineProps({
@@ -60,7 +53,7 @@ const elapsedText = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* 只用全局 spin 与 --duration-spin，组件里不再写第二份 @keyframes。 */
+/** 只用全局 spin 与 --duration-spin，组件里不再写第二份 @keyframes */
 .task-spinner {
   flex-shrink: 0;
   width: 14px;

@@ -19,12 +19,7 @@ from scripts.seed_demo import (
 )
 
 
-FIXTURE = (
-    pathlib.Path(__file__).resolve().parent.parent
-    / "data"
-    / "seed"
-    / "demo_sources.json"
-)
+FIXTURE = pathlib.Path(__file__).resolve().parent.parent / "data" / "seed" / "demo_sources.json"
 
 
 @pytest.fixture(scope="module")
@@ -92,9 +87,7 @@ class TestBuildSpecialRows:
     def test_description_mentions_location_when_known(self, fixture):
         """有位置信息的条目描述里带“位于”"""
         rows = build_special_rows(fixture)
-        with_location = [
-            r for r in rows if r["description"] and "位于" in r["description"]
-        ]
+        with_location = [r for r in rows if r["description"] and "位于" in r["description"]]
         assert with_location, "没有任何条目的描述里带位置信息"
 
     def test_source_url_is_deterministic(self, fixture):
@@ -111,9 +104,7 @@ class TestBuildTriples:
         """三元组只引用语料里真实存在的关系"""
         rows = build_special_rows(fixture)
         # 映射方向是 qid -> item_id（与播种脚本一致），不是反过来
-        qid_by_item = {
-            row["source_url"].rsplit(":", 1)[-1]: i + 1 for i, row in enumerate(rows)
-        }
+        qid_by_item = {row["source_url"].rsplit(":", 1)[-1]: i + 1 for i, row in enumerate(rows)}
         triples = build_triples(fixture, qid_by_item)
         assert triples, "没有生成任何三元组"
 
@@ -123,17 +114,15 @@ class TestBuildTriples:
             qid = item_to_qid[triple["item_id"]]
             info = relations.get(qid, {})
             known = set(info.get("parents") or []) | set(info.get("types") or [])
-            assert (
-                triple["object"] in known
-            ), f"{triple['subject']} —{triple['predicate']}→ {triple['object']} 在 Wikidata 数据里找不到依据"
+            assert triple["object"] in known, (
+                f"{triple['subject']} —{triple['predicate']}→ {triple['object']} 在 Wikidata 数据里找不到依据"
+            )
 
     def test_triples_cite_their_source(self, fixture):
         """每条三元组的依据带出处与 high 置信度"""
         rows = build_special_rows(fixture)
         # 映射方向是 qid -> item_id（与播种脚本一致），不是反过来
-        qid_by_item = {
-            row["source_url"].rsplit(":", 1)[-1]: i + 1 for i, row in enumerate(rows)
-        }
+        qid_by_item = {row["source_url"].rsplit(":", 1)[-1]: i + 1 for i, row in enumerate(rows)}
         for triple in build_triples(fixture, qid_by_item):
             assert "Wikidata" in triple["source_span"]
             assert triple["confidence"] == "high"
@@ -145,13 +134,9 @@ class TestBuildTriples:
         cjk = re.compile(r"[\u4e00-\u9fff]")
         rows = build_special_rows(fixture)
         # 映射方向是 qid -> item_id（与播种脚本一致），不是反过来
-        qid_by_item = {
-            row["source_url"].rsplit(":", 1)[-1]: i + 1 for i, row in enumerate(rows)
-        }
+        qid_by_item = {row["source_url"].rsplit(":", 1)[-1]: i + 1 for i, row in enumerate(rows)}
         triples = build_triples(fixture, qid_by_item)
-        zh = sum(
-            1 for t in triples if cjk.search(t["subject"]) and cjk.search(t["object"])
-        )
+        zh = sum(1 for t in triples if cjk.search(t["subject"]) and cjk.search(t["object"]))
         assert zh / len(triples) > 0.8
 
 
@@ -209,24 +194,18 @@ class TestCuratedCorpus:
         rows = build_curated_rows(load_curated())
         entries = load_curated()
         for row, entry in zip(rows, entries, strict=False):
-            assert (
-                entry["source_url"] in row["content"]
-            ), f"{entry['key']} 正文里没有来源链接"
+            assert entry["source_url"] in row["content"], f"{entry['key']} 正文里没有来源链接"
 
     def test_triples_quote_the_source(self):
         """人工三元组的依据带出处与 high 置信度"""
         entries = load_curated()
         rows = build_curated_rows(entries)
-        key_by_item = {
-            r["source_url"].rsplit(":", 1)[-1]: i + 1 for i, r in enumerate(rows)
-        }
+        key_by_item = {r["source_url"].rsplit(":", 1)[-1]: i + 1 for i, r in enumerate(rows)}
         triples = build_curated_triples(entries, key_by_item)
         assert triples
         for triple in triples:
             assert triple["source_span"], f"{triple['subject']} 没有依据"
-            assert (
-                "（" in triple["source_span"]
-            ), f"{triple['subject']} 的依据没有标出处"
+            assert "（" in triple["source_span"], f"{triple['subject']} 的依据没有标出处"
             assert triple["confidence"] == "high"
 
     def test_missing_file_returns_empty_not_error(self):
@@ -282,9 +261,7 @@ class TestJiagengLine:
         """学院连接到厦门大学与陈嘉庚"""
         entries = load_curated()
         rows = build_curated_rows(entries)
-        key_by_item = {
-            r["source_url"].rsplit(":", 1)[-1]: i + 1 for i, r in enumerate(rows)
-        }
+        key_by_item = {r["source_url"].rsplit(":", 1)[-1]: i + 1 for i, r in enumerate(rows)}
         triples = build_curated_triples(entries, key_by_item)
 
         college_facts = [t for t in triples if t["subject"] == "厦门大学嘉庚学院"]
@@ -296,9 +273,7 @@ class TestJiagengLine:
         """学院与陈嘉庚之间的关系双向可走"""
         entries = load_curated()
         rows = build_curated_rows(entries)
-        key_by_item = {
-            r["source_url"].rsplit(":", 1)[-1]: i + 1 for i, r in enumerate(rows)
-        }
+        key_by_item = {r["source_url"].rsplit(":", 1)[-1]: i + 1 for i, r in enumerate(rows)}
         triples = build_curated_triples(entries, key_by_item)
         from_college = [t for t in triples if t["object"] == "陈嘉庚"]
         assert from_college, "没有任何关系指向陈嘉庚"

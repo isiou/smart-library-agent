@@ -1,21 +1,11 @@
 <script setup>
-/**
- * 消息列表。
- *
- * 唯一不显然的地方是滚动策略：流式回答时自动跟到底部，但用户往上滚去读历史后
- * 就不再抢滚动条 —— 距底部 80px 以内才继续跟随（`followStream`）。
- * 不这么做的话，回答越长越会把用户正在读的那一段顶走。
- *
- * 自动跟随滚动是功能，不是动效：减少动态效果时只是不再「自动」跟随、跳转也不再
- * 平滑滚（见 `motion.scrollBehavior()`），手动滚动、点击目录跳转、用户发消息后的
- * 强制到底都照常工作，绝不把整个滚动关掉。
- */
+/** 消息列表 */
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import ChatBubble from './ChatBubble.vue'
 import AppIcon from '../common/AppIcon.vue'
 import * as motion from '../../utils/motion'
 
-// 减少动态效果判定统一走 `utils/motion.js`。
+// 减少动态效果判定统一走 `utils/motion.js`
 const prefersReducedMotion = motion.prefersReducedMotion
 
 defineEmits(['send'])
@@ -37,7 +27,7 @@ const props = defineProps({
 
 const listRef = ref(null)
 
-// 长会话打开时先只渲染最近 50 条；更早的内容按需分批展开。
+// 长会话打开时先只渲染最近 50 条；更早的内容按需分批展开
 const RENDER_BATCH = 50
 const visibleCount = ref(RENDER_BATCH)
 const visibleMessages = computed(() => props.messages.slice(-visibleCount.value))
@@ -48,15 +38,17 @@ watch(
   },
 )
 
-// 右侧对话目录：只列用户提问，作为长会话的快速跳转锚点。
+// 右侧对话目录：只列用户提问，作为长会话的快速跳转锚点
 const outlineListRef = ref(null)
 const activeAnchor = ref('')
 const outlineOpen = ref(false)
 
+/** Outline聚焦Out信息 */
 function onOutlineFocusOut(event) {
   if (!event.currentTarget.contains(event.relatedTarget)) outlineOpen.value = false
 }
 
+/** 消息Anchor信息 */
 function messageAnchor(message) {
   if (!message) return ''
   if (message.id !== null && message.id !== undefined) return `id-${message.id}`
@@ -64,6 +56,13 @@ function messageAnchor(message) {
   return ''
 }
 
+/**
+ * outlineLabel信息
+ *
+ * @param message 参数值
+ *
+ * @returns 处理结果
+ */
 function outlineLabel(message) {
   const text = String(message?.content || '')
     .replace(/\s+/g, ' ')
@@ -85,6 +84,7 @@ const outlineItems = computed(() =>
 )
 
 let outlineRaf = null
+/** scheduleActiveOutline信息 */
 function scheduleActiveOutline() {
   if (outlineRaf !== null) return
   outlineRaf = requestAnimationFrame(() => {
@@ -93,6 +93,9 @@ function scheduleActiveOutline() {
   })
 }
 
+/**
+ * 更新ActiveOutline信息
+ */
 function updateActiveOutline() {
   const list = listRef.value
   if (!list) return
@@ -101,9 +104,7 @@ function updateActiveOutline() {
     activeAnchor.value = ''
     return
   }
-  // 停在底部时，最后一条用户提问可能已经在视口上方很远（回答很长）；图片、
-  // 表格等异步布局也可能让滚动条离底部差几十像素。此时仍应高亮最后一条提问，
-  // 而不是倒数第二条。阈值比 followStream 的 80px 略宽，覆盖布局抖动。
+  // 停在底部时，最后一条用户提问可能已经在视口上方很远（回答很长）；图片、 表格等异步布局也可能让滚动条离底部差几十像素
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight <= 120
   if (atBottom) {
     activeAnchor.value = nodes[nodes.length - 1].dataset.messageAnchor || ''
@@ -121,6 +122,7 @@ function updateActiveOutline() {
   activeAnchor.value = current
 }
 
+/** 滚动ActiveOutlineIntoView信息 */
 function scrollActiveOutlineIntoView() {
   const container = outlineListRef.value
   const active = container?.querySelector('.outline-item.active')
@@ -131,6 +133,11 @@ function scrollActiveOutlineIntoView() {
   else if (item.bottom > box.bottom) container.scrollTop += item.bottom - box.bottom
 }
 
+/**
+ * jump消息信息
+ *
+ * @param anchor 参数值
+ */
 function jumpToMessage(anchor) {
   const index = props.messages.findIndex((message) => messageAnchor(message) === anchor)
   if (index < 0) return
@@ -139,7 +146,7 @@ function jumpToMessage(anchor) {
     visibleCount.value = Math.min(props.messages.length, Math.ceil(required / RENDER_BATCH) * RENDER_BATCH)
   }
   activeAnchor.value = anchor
-  // 跳转后不要被后续流式 token 再次拽回底部。
+  // 跳转后不要被后续流式 token 再次拽回底部
   followStream.value = false
   nextTick(() => {
     const target = listRef.value?.querySelector(`[data-message-anchor="${anchor}"]`)
@@ -159,11 +166,7 @@ watch(outlineOpen, async (open) => {
   scrollActiveOutlineIntoView()
 })
 
-/**
- * 展开更早的消息：新内容从顶部插入，按插入前后的 scrollHeight 差值补偿 scrollTop，
- * 否则正在读的那条气泡会被整体顶走。补偿只改滚动位置，不碰 followStream ——
- * 用户当前在上滑位置时，既有「不抢滚动」的预期不受影响。
- */
+/** 展开更早的消息：新内容从顶部插入，按插入前后的 scrollHeight 差值补偿 scrollTop， */
 function loadEarlier() {
   const before = listRef.value?.scrollHeight || 0
   visibleCount.value += RENDER_BATCH
@@ -211,7 +214,7 @@ const SUGGESTIONS = {
   ],
 }
 
-/** 每次进入空白对话或切换馆员时，从清单里随机取几条，避免欢迎页永远相同。 */
+/** 每次进入空白对话或切换馆员时，从清单里随机取几条，避免欢迎页永远相同 */
 function pickSuggestions(key) {
   const pool = SUGGESTIONS[key] || SUGGESTIONS.xiaojia
   const shuffled = [...pool]
@@ -222,7 +225,7 @@ function pickSuggestions(key) {
   suggestedQuestions.value = shuffled.slice(0, SUGGESTION_COUNT)
 }
 
-// 每行固定两个，保留胶囊按文字自适应宽度的原始 flex-wrap 观感。
+// 每行固定两个，保留胶囊按文字自适应宽度的原始 flex-wrap 观感
 const suggestionRows = computed(() => {
   const rows = []
   for (let i = 0; i < suggestedQuestions.value.length; i += 2) {
@@ -251,6 +254,7 @@ const showLoading = () =>
 // followStream 表达用户意图：true = 跟随流式输出，false = 用户上滚去读历史
 const followStream = ref(true)
 
+/** 滚动信息 */
 function onScroll() {
   const el = listRef.value
   if (!el) return
@@ -260,6 +264,11 @@ function onScroll() {
 }
 
 let rafId = null
+/**
+ * 滚动Bottom信息
+ *
+ * @param force 参数值
+ */
 function scrollToBottom(force = false) {
   cancelAnimationFrame(rafId)
   if (force) followStream.value = true
@@ -285,7 +294,7 @@ watch(
   },
 )
 
-// 切换会话时消息数可能恰好相同，不能只靠长度判断：直接按会话 id 强制回到底部。
+// 切换会话时消息数可能恰好相同，不能只靠长度判断：直接按会话 id 强制回到底部
 watch(
   () => props.sessionId,
   () => {
@@ -296,7 +305,7 @@ watch(
 
 watch(visibleCount, () => nextTick(scheduleActiveOutline))
 
-// 流式回答只在开始/结束时播报，不把每个 token 都送进读屏。
+// 流式回答只在开始/结束时播报，不把每个 token 都送进读屏
 const liveAnnouncement = ref('')
 let wasStreaming = false
 watch(
@@ -308,8 +317,7 @@ watch(
   },
 )
 
-// 只用一个 watcher 跟随流式内容（正文、工具调用、步骤）。减少动态效果时不再
-// 自动把视口拽到底，由用户自己滚动；其余滚动入口（发消息、切会话、点目录）不受影响。
+// 只用一个 watcher 跟随流式内容（正文、工具调用、步骤）
 watch(
   () => [props.streamText, props.streamReasoning, props.toolCalls],
   () => {
@@ -460,8 +468,7 @@ onUnmounted(() => {
   display: none;
 }
 
-/* 会话列居中，宽度取 --chat-column（与输入区共用同一条列宽）。
-   页头是例外 —— 它贴边，不跟这条列宽对齐（见 AGENTS.md §7.1）。 */
+/** 会话列居中，宽度取 --chat-column（与输入区共用同一条列宽） */
 .message-list > * {
   width: 100%;
   max-width: var(--chat-column);
@@ -472,16 +479,14 @@ onUnmounted(() => {
   scroll-margin-top: 16px;
 }
 
-/* 右侧对话目录：默认只留一条横线标记轨，悬停/聚焦后向左展开为目录卡。
-   dock 占一条窄栏，避免与消息列表的滚动条重叠。 */
+/** 右侧对话目录：默认只留一条横线标记轨，悬停/聚焦后向左展开为目录卡 */
 .outline-dock {
   position: relative;
   flex: 0 0 36px;
   min-height: 0;
 }
 
-/* 收起时只保留横线标记轨；展开卡片是独立图层，靠透明度与轻微右移渐变，
-   不再做宽度动画，避免内容被硬拉开。 */
+/** 收起时只保留横线标记轨；展开卡片是独立图层，靠透明度与轻微右移渐变， */
 .outline-rail {
   position: absolute;
   top: 50%;
@@ -631,7 +636,7 @@ onUnmounted(() => {
   letter-spacing: var(--tracking-label);
 }
 
-/* 加载动画 */
+/** 加载动画 */
 .loading-row {
   display: flex;
   gap: var(--space-3);
@@ -639,8 +644,7 @@ onUnmounted(() => {
   animation: fadeIn var(--transition-normal);
 }
 
-/* 等待态只留三点呼吸，不加头像、不套气泡底：与参考图一致，
-   读者看到的是「回答还在路上」，而不是另一个带图标的气泡。 */
+/** 等待态只留三点呼吸，不加头像、不套气泡底：与参考图一致， */
 .loading-dots {
   display: flex;
   align-items: center;
@@ -653,7 +657,7 @@ onUnmounted(() => {
   height: 6px;
   border-radius: 50%;
   background: var(--color-text-muted);
-  /* 等待波动是循环类环境动画，走 ambient 档（见 style.css 动效节奏）。 */
+  /** 等待波动是循环类环境动画，走 ambient 档（见 style.css 动效节奏） */
   animation: dotPulse var(--duration-ambient) ease-in-out infinite both;
 }
 
@@ -701,8 +705,7 @@ onUnmounted(() => {
   margin-bottom: 0;
 }
 
-/* 欢迎区是对话页的"封面"：标题按 display 处理 —— 400 字重 + 大字号，
-   靠尺寸和留白立起来，而不是靠加粗。 */
+/** 欢迎区是对话页的"封面"：标题按 display 处理 —— 400 字重 + 大字号， */
 .welcome h2 {
   font-size: var(--text-display-lg);
   font-weight: var(--weight-regular);

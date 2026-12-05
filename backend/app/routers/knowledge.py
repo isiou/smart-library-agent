@@ -74,9 +74,7 @@ def _index_error_category(exc: BaseException) -> str:
     return "向量库写入失败"
 
 
-def _entry_response(
-    entry: KnowledgeEntry, *, index_warning: str | None = None
-) -> KnowledgeEntryResponse:
+def _entry_response(entry: KnowledgeEntry, *, index_warning: str | None = None) -> KnowledgeEntryResponse:
     """构造条目响应并附加索引提示"""
     payload = KnowledgeEntryResponse.model_validate(entry)
     payload.index_warning = index_warning
@@ -104,14 +102,14 @@ async def _vectorize_and_mark(
 
 
 async def recover_stale_pdf_entries() -> int:
-    """标记遗留的未完成任务为失败"""
+    """标记遗留的未完成任务为失败
+
+    Returns:
+        整数结果
+    """
     async with async_session() as session:
         rows = (
-            (
-                await session.execute(
-                    select(KnowledgeEntry).where(KnowledgeEntry.status == "processing")
-                )
-            )
+            (await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.status == "processing")))
             .scalars()
             .all()
         )
@@ -146,6 +144,14 @@ async def list_entries(
         q: 检索词
         category: 分类名
         source: 来源标识
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
     """
     offset, limit = page_window(page, size)
     query = select(KnowledgeEntry)
@@ -164,9 +170,7 @@ async def list_entries(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         # 分类筛选同时匹配历史别名
-        aliases = [
-            legacy for legacy, target in CATEGORY_ALIASES.items() if target == canonical
-        ]
+        aliases = [legacy for legacy, target in CATEGORY_ALIASES.items() if target == canonical]
         values = [canonical, *aliases]
         query = query.where(KnowledgeEntry.category.in_(values))
         count_query = count_query.where(KnowledgeEntry.category.in_(values))
@@ -175,11 +179,7 @@ async def list_entries(
             canonical_source = normalize_knowledge_source(source)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        aliases = [
-            legacy
-            for legacy, target in SOURCE_ALIASES.items()
-            if target == canonical_source
-        ]
+        aliases = [legacy for legacy, target in SOURCE_ALIASES.items() if target == canonical_source]
         values = [canonical_source, *aliases]
         query = query.where(KnowledgeEntry.source.in_(values))
         count_query = count_query.where(KnowledgeEntry.source.in_(values))
@@ -204,13 +204,19 @@ async def knowledge_stats(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """查询知识库总览统计"""
+    """查询知识库总览统计
+
+    Args:
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+    """
     total = (await session.scalar(select(func.count(KnowledgeEntry.id)))) or 0
     indexed = (
         await session.scalar(
-            select(func.count(KnowledgeEntry.id)).where(
-                KnowledgeEntry.is_vectorized.is_(True)
-            )
+            select(func.count(KnowledgeEntry.id)).where(KnowledgeEntry.is_vectorized.is_(True))
         )
     ) or 0
     categories = (
@@ -235,7 +241,19 @@ async def get_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """读取单条知识库条目"""
+    """读取单条知识库条目
+
+    Args:
+        entry_id: 整数结果
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     entry = await session.get(KnowledgeEntry, entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="知识条目不存在")
@@ -249,7 +267,17 @@ async def create_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """新建知识库条目"""
+    """新建知识库条目
+
+    Args:
+        body: 参数值
+        request: 请求参数
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+    """
     entry = KnowledgeEntry(
         title=body.title,
         content=body.content,
@@ -265,9 +293,7 @@ async def create_entry(
 
     await session.commit()
 
-    warning = await _vectorize_and_mark(
-        session, entry, "Vectorization failed for entry %s"
-    )
+    warning = await _vectorize_and_mark(session, entry, "Vectorization failed for entry %s")
     if warning is not None:
         return warning
     return KnowledgeEntryResponse.model_validate(entry)
@@ -281,10 +307,22 @@ async def update_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """更新知识库条目并重建向量"""
-    result = await session.execute(
-        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-    )
+    """更新知识库条目并重建向量
+
+    Args:
+        entry_id: 整数结果
+        body: 参数值
+        request: 请求参数
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="条目不存在")
@@ -303,9 +341,7 @@ async def update_entry(
     await session.commit()
 
     # 替换向量失败时保留原向量
-    warning = await _vectorize_and_mark(
-        session, entry, "Re-vectorization failed for entry %s"
-    )
+    warning = await _vectorize_and_mark(session, entry, "Re-vectorization failed for entry %s")
     if warning is not None:
         return warning
     return KnowledgeEntryResponse.model_validate(entry)
@@ -318,10 +354,21 @@ async def delete_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """删除知识库条目及其向量"""
-    result = await session.execute(
-        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-    )
+    """删除知识库条目及其向量
+
+    Args:
+        entry_id: 整数结果
+        request: 请求参数
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="条目不存在")
@@ -330,14 +377,10 @@ async def delete_entry(
     await session.commit()
 
     try:
-        deleted_vectors = await asyncio.to_thread(
-            RAGService.delete_entry_vectors, entry_id
-        )
+        deleted_vectors = await asyncio.to_thread(RAGService.delete_entry_vectors, entry_id)
     except Exception as e:
         logger.exception("Failed to delete vectors for knowledge entry %s", entry_id)
-        raise HTTPException(
-            status_code=500, detail="删除语义索引失败，请稍后重试。"
-        ) from e
+        raise HTTPException(status_code=500, detail="删除语义索引失败，请稍后重试。") from e
 
     entry = await session.get(KnowledgeEntry, entry_id)
     if entry is not None:
@@ -369,13 +412,23 @@ async def upload_pdf(
 
     Args:
         refine_provider: 整理模型提供方
+        request: 请求参数
+        file: 文件参数
+        category: 文本结果
+        refine: 布尔结果
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
     """
     rate_limit.check(request, _admin, limit=rate_limit.READ_LIMIT, scope="upload")
     # 付费识别同样占用管理端配额
     if refine or _ocr_track_enabled():
-        rate_limit.check(
-            request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
-        )
+        rate_limit.check(request, _admin, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         category = normalize_knowledge_category(category)
     except ValueError as exc:
@@ -392,9 +445,7 @@ async def upload_pdf(
     while chunk := await file.read(1024 * 1024):
         total += len(chunk)
         if total > max_bytes:
-            raise HTTPException(
-                status_code=400, detail=f"文件超过 {MAX_UPLOAD_SIZE_MB} MB 上限"
-            )
+            raise HTTPException(status_code=400, detail=f"文件超过 {MAX_UPLOAD_SIZE_MB} MB 上限")
         chunks.append(chunk)
     content = b"".join(chunks)
 
@@ -414,9 +465,7 @@ async def upload_pdf(
     except Exception as exc:
         with contextlib.suppress(OSError):
             os.remove(file_path)
-        raise HTTPException(
-            status_code=400, detail="文件不是有效的 PDF，无法读取页数"
-        ) from exc
+        raise HTTPException(status_code=400, detail="文件不是有效的 PDF，无法读取页数") from exc
     if page_count > MAX_PDF_PAGES:
         with contextlib.suppress(OSError):
             os.remove(file_path)
@@ -476,10 +525,20 @@ async def get_pdf_status(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """查询 PDF 处理进度"""
-    result = await session.execute(
-        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-    )
+    """查询 PDF 处理进度
+
+    Args:
+        entry_id: 整数结果
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="条目不存在")
@@ -510,9 +569,7 @@ async def _process_pdf_task(
     async def _mark_failed() -> None:
         """将占位条目标记为失败"""
         async with bg_session_factory() as bg_session:
-            result = await bg_session.execute(
-                select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-            )
+            result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
             placeholder = result.scalar_one_or_none()
             if placeholder:
                 placeholder.status = "failed"
@@ -542,9 +599,7 @@ async def _process_pdf_task(
         if not refine:
             # 不整理时整篇作为一个条目
             async with bg_session_factory() as bg_session:
-                result = await bg_session.execute(
-                    select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-                )
+                result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
                 entry = result.scalar_one_or_none()
                 if entry:
                     entry.content = cleaned_text
@@ -604,9 +659,7 @@ async def _process_pdf_task(
         # 步骤五：写完数据后无事务嵌入
         targets: list[tuple[int, str, str]] = []
         async with bg_session_factory() as bg_session:
-            result = await bg_session.execute(
-                select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-            )
+            result = await bg_session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
             placeholder = result.scalar_one_or_none()
 
             for i, ed in enumerate(entries):
@@ -695,7 +748,20 @@ async def import_wechat(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """从公众号链接或正文导入知识条目"""
+    """从公众号链接或正文导入知识条目
+
+    Args:
+        body: 参数值
+        request: 请求参数
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     # 正文抓取按上传同口径限流
     rate_limit.check(request, _admin, limit=rate_limit.READ_LIMIT, scope="upload")
     if body.url:
@@ -716,9 +782,7 @@ async def import_wechat(
 
     if source_url:
         existing = (
-            await session.execute(
-                select(KnowledgeEntry).where(KnowledgeEntry.source_url == source_url)
-            )
+            await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.source_url == source_url))
         ).scalar_one_or_none()
         if existing:
             # 重复导入按幂等返回已有条目
@@ -741,9 +805,7 @@ async def import_wechat(
     await session.commit()
 
     # 嵌入成功后再标记条目
-    warning = await _vectorize_and_mark(
-        session, entry, "WeChat import embedding failed for entry %s"
-    )
+    warning = await _vectorize_and_mark(session, entry, "WeChat import embedding failed for entry %s")
     if warning is not None:
         return warning
     return KnowledgeEntryResponse.model_validate(entry)
@@ -758,10 +820,20 @@ async def reindex_entry(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """重建单条知识条目的向量"""
-    result = await session.execute(
-        select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-    )
+    """重建单条知识条目的向量
+
+    Args:
+        entry_id: 整数结果
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    result = await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="条目不存在")
@@ -775,9 +847,7 @@ async def reindex_entry(
         await session.commit()
         logger.exception("Reindex failed for knowledge entry %s", entry.id)
         # 嵌入后端不可用返回 503
-        raise HTTPException(
-            status_code=503, detail="重建语义索引失败，请稍后重试。"
-        ) from e
+        raise HTTPException(status_code=503, detail="重建语义索引失败，请稍后重试。") from e
 
     entry.is_vectorized = written > 0
     await session.commit()
@@ -795,7 +865,19 @@ async def reindex_all(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """逐条重建知识向量集合"""
+    """逐条重建知识向量集合
+
+    Args:
+        upgrade: 布尔结果
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     entry_ids = list((await session.execute(select(KnowledgeEntry.id))).scalars().all())
     total = len(entry_ids)
 
@@ -806,11 +888,7 @@ async def reindex_all(
     for batch_start in range(0, total, _REINDEX_BATCH_SIZE):
         batch_ids = entry_ids[batch_start : batch_start + _REINDEX_BATCH_SIZE]
         batch_entries = (
-            (
-                await session.execute(
-                    select(KnowledgeEntry).where(KnowledgeEntry.id.in_(batch_ids))
-                )
-            )
+            (await session.execute(select(KnowledgeEntry).where(KnowledgeEntry.id.in_(batch_ids))))
             .scalars()
             .all()
         )
@@ -821,9 +899,7 @@ async def reindex_all(
             if session.in_transaction():
                 await session.commit()
             try:
-                written, version = await asyncio.to_thread(
-                    _vectorize_entry, entry, upgrade=upgrade
-                )
+                written, version = await asyncio.to_thread(_vectorize_entry, entry, upgrade=upgrade)
             except Exception as e:
                 # 原始异常只写入日志
                 logger.warning("条目 %s 的批量重建索引失败", entry.id, exc_info=True)

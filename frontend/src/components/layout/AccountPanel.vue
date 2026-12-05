@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 侧栏账户入口：头像点击弹出个人面板，集中放置资料、改密、长期记忆与退出。
- *
- * 密码修改成功后后端会吊销全部 token，因此组件只发出 `password-changed`，
- * 由 SideBar 统一清理本地凭据并重新拉起登录框。
- */
+/** 侧栏账户入口：头像点击弹出个人面板，集中放置资料、改密、长期记忆与退出 */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as authApi from '../../api/auth'
@@ -34,20 +29,28 @@ const roleLabel = computed(() => {
   return { student: '学生', teacher: '教师', admin: '管理员' }[role] || role || ''
 })
 
+/** 菜单条目信息 */
 function menuItems() {
   return menuRef.value ? Array.from(menuRef.value.querySelectorAll('[role="menuitem"]')) : []
 }
 
+/** 关闭菜单信息 */
 function closeMenu({ restoreFocus = false } = {}) {
   open.value = false
   if (restoreFocus) triggerRef.value?.focus({ preventScroll: true })
 }
 
+/** 切换菜单信息 */
 function toggleMenu() {
   if (open.value) closeMenu()
   else open.value = true
 }
 
+/**
+ * 菜单Keydown信息
+ *
+ * @param event 参数值
+ */
 function onMenuKeydown(event) {
   const items = menuItems()
   if (!items.length) return
@@ -68,11 +71,13 @@ function onMenuKeydown(event) {
   }
 }
 
+/** DocumentKeydown信息 */
 function onDocumentKeydown(event) {
   if (event.key !== 'Escape') return
   closeMenu({ restoreFocus: true })
 }
 
+/** DocumentPointerdown信息 */
 function onDocumentPointerdown(event) {
   if (rootRef.value && !rootRef.value.contains(event.target)) closeMenu()
 }
@@ -98,6 +103,9 @@ const profileSaving = ref(false)
 const profileError = ref('')
 const profileForm = ref({ full_name: '', department: '', major: '', grade: '' })
 
+/**
+ * 打开Profile信息
+ */
 function openProfile() {
   closeMenu()
   const user = auth.user || {}
@@ -111,6 +119,9 @@ function openProfile() {
   profileOpen.value = true
 }
 
+/**
+ * 保存Profile信息
+ */
 async function saveProfile() {
   if (profileSaving.value) return
   profileSaving.value = true
@@ -147,6 +158,7 @@ const pwdMismatch = computed(
   () => pwdForm.value.confirm.length > 0 && pwdForm.value.next !== pwdForm.value.confirm,
 )
 
+/** 打开Password信息 */
 function openPassword() {
   closeMenu()
   pwdForm.value = { old: '', next: '', confirm: '' }
@@ -154,12 +166,16 @@ function openPassword() {
   passwordOpen.value = true
 }
 
+/** 关闭Password信息 */
 function closePassword() {
   if (pwdSaving.value) return
   passwordOpen.value = false
   pwdError.value = ''
 }
 
+/**
+ * 提交Password信息
+ */
 async function submitPassword() {
   if (!canSubmitPwd.value || pwdSaving.value) return
   pwdSaving.value = true
@@ -176,17 +192,19 @@ async function submitPassword() {
   }
 }
 
+/** go记忆信息 */
 function goMemory() {
   closeMenu()
   router.push('/memory')
 }
 
+/** logout信息 */
 function logout() {
   closeMenu()
   emit('logout')
 }
 
-// 菜单打开后把焦点交给第一项，键盘用户可以立刻继续操作。
+// 菜单打开后把焦点交给第一项，键盘用户可以立刻继续操作
 watch(open, (value) => {
   if (!value) return
   nextTick(() => menuItems()[0]?.focus())
@@ -436,8 +454,7 @@ watch(open, (value) => {
 
 .account-menu {
   position: absolute;
-  /* 左侧与账户行对齐，右侧越过账号列到主题按钮前沿；抬高 14px，
-     既离开底部栏上边框，又不显得悬空。 */
+  /** 左侧与账户行对齐，右侧越过账号列到主题按钮前沿；抬高 14px， */
   left: 0;
   right: calc(-1 * var(--space-2));
   bottom: calc(100% + 14px);

@@ -25,7 +25,8 @@ def audit(
     request=None,
     detail: str | None = None,
 ) -> None:
-    """输出结构化安全审计日志
+    """
+    输出结构化安全审计日志
 
     Args:
         action: 操作动作标识

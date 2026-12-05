@@ -14,9 +14,7 @@ from app.utils.datetimes import now_local_naive
 
 def _headers(client, user: str) -> dict:
     """登录指定账号并返回认证请求头"""
-    resp = client.post(
-        "/api/v1/auth/login", data={"username": user, "password": "123456"}
-    )
+    resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
@@ -68,18 +66,8 @@ class TestPermissions:
 
     def test_student_cannot_write(self, client, student):
         """学生创建、更新、删除活动均返回 403"""
-        assert (
-            client.post(
-                "/api/v1/activities", json={"title": "x"}, headers=student
-            ).status_code
-            == 403
-        )
-        assert (
-            client.put(
-                "/api/v1/activities/1", json={"title": "x"}, headers=student
-            ).status_code
-            == 403
-        )
+        assert client.post("/api/v1/activities", json={"title": "x"}, headers=student).status_code == 403
+        assert client.put("/api/v1/activities/1", json={"title": "x"}, headers=student).status_code == 403
         assert client.delete("/api/v1/activities/1", headers=student).status_code == 403
 
     def test_student_cannot_import_or_sync(self, client, student):
@@ -93,18 +81,13 @@ class TestPermissions:
             == 403
         )
         assert (
-            client.post(
-                "/api/v1/activities/sync-wechat", json={"limit": 1}, headers=student
-            ).status_code
+            client.post("/api/v1/activities/sync-wechat", json={"limit": 1}, headers=student).status_code
             == 403
         )
 
     def test_student_cannot_read_wechat_status(self, client, student):
         """公众号配置状态属运维信息，学生读取返回 403"""
-        assert (
-            client.get("/api/v1/activities/wechat-status", headers=student).status_code
-            == 403
-        )
+        assert client.get("/api/v1/activities/wechat-status", headers=student).status_code == 403
 
     def test_admin_can_read_status(self, client, admin):
         """管理员可读取公众号同步的配置状态"""
@@ -123,64 +106,40 @@ class TestDraftProtection:
         """草稿活动不出现在学生列表"""
         draft = _mk(client, admin, cleanup, title="草稿活动XYZ", status="draft")
         titles = [
-            i["title"]
-            for i in client.get("/api/v1/activities?size=100", headers=student).json()[
-                "items"
-            ]
+            i["title"] for i in client.get("/api/v1/activities?size=100", headers=student).json()["items"]
         ]
         assert draft["title"] not in titles
 
     def test_cancelled_is_hidden_from_students(self, client, admin, student, cleanup):
         """已取消活动不出现在学生列表"""
-        cancelled = _mk(
-            client, admin, cleanup, title="已取消活动XYZ", status="cancelled"
-        )
+        cancelled = _mk(client, admin, cleanup, title="已取消活动XYZ", status="cancelled")
         titles = [
-            i["title"]
-            for i in client.get("/api/v1/activities?size=100", headers=student).json()[
-                "items"
-            ]
+            i["title"] for i in client.get("/api/v1/activities?size=100", headers=student).json()["items"]
         ]
         assert cancelled["title"] not in titles
 
-    def test_include_unpublished_is_ignored_for_students(
-        self, client, admin, student, cleanup
-    ):
+    def test_include_unpublished_is_ignored_for_students(self, client, admin, student, cleanup):
         """include_unpublished 参数对学生不生效，不能绕过草稿保护"""
         draft = _mk(client, admin, cleanup, title="草稿绕过测试XYZ", status="draft")
-        resp = client.get(
-            "/api/v1/activities?include_unpublished=true&size=100", headers=student
-        ).json()
+        resp = client.get("/api/v1/activities?include_unpublished=true&size=100", headers=student).json()
         assert draft["title"] not in [i["title"] for i in resp["items"]]
 
     def test_admin_can_see_drafts_when_asked(self, client, admin, cleanup):
         """管理员通过 include_unpublished 可以看到草稿"""
         draft = _mk(client, admin, cleanup, title="管理员可见草稿XYZ", status="draft")
-        resp = client.get(
-            "/api/v1/activities?include_unpublished=true&size=100", headers=admin
-        ).json()
+        resp = client.get("/api/v1/activities?include_unpublished=true&size=100", headers=admin).json()
         assert draft["title"] in [i["title"] for i in resp["items"]]
 
-    def test_student_gets_404_not_403_for_a_draft(
-        self, client, admin, student, cleanup
-    ):
+    def test_student_gets_404_not_403_for_a_draft(self, client, admin, student, cleanup):
         """学生读取单条草稿返回 404 而非 403，避免泄露存在性"""
         draft = _mk(client, admin, cleanup, title="单条草稿XYZ", status="draft")
-        assert (
-            client.get(f"/api/v1/activities/{draft['id']}", headers=student).status_code
-            == 404
-        )
-        assert (
-            client.get(f"/api/v1/activities/{draft['id']}", headers=admin).status_code
-            == 200
-        )
+        assert client.get(f"/api/v1/activities/{draft['id']}", headers=student).status_code == 404
+        assert client.get(f"/api/v1/activities/{draft['id']}", headers=admin).status_code == 200
 
     def test_stats_are_admin_only(self, client, admin, student):
         """stats 统计字段只对管理员返回"""
         assert client.get("/api/v1/activities", headers=student).json()["stats"] == {}
-        assert (
-            "total" in client.get("/api/v1/activities", headers=admin).json()["stats"]
-        )
+        assert "total" in client.get("/api/v1/activities", headers=admin).json()["stats"]
 
     def test_publishing_makes_it_visible(self, client, admin, student, cleanup):
         """草稿发布后对学生可见"""
@@ -191,10 +150,7 @@ class TestDraftProtection:
             headers=admin,
         )
         titles = [
-            i["title"]
-            for i in client.get("/api/v1/activities?size=100", headers=student).json()[
-                "items"
-            ]
+            i["title"] for i in client.get("/api/v1/activities?size=100", headers=student).json()["items"]
         ]
         assert draft["title"] in titles
 
@@ -268,14 +224,10 @@ class TestTimeFilters:
         _mk(client, admin, cleanup, title="古籍修复讲座XYZ", kind="讲座")
         _mk(client, admin, cleanup, title="摄影展XYZ", kind="展览")
 
-        by_kind = client.get(
-            "/api/v1/activities?kind=讲座&size=100", headers=admin
-        ).json()
+        by_kind = client.get("/api/v1/activities?kind=讲座&size=100", headers=admin).json()
         assert all(i["kind"] == "讲座" for i in by_kind["items"])
 
-        by_q = client.get(
-            "/api/v1/activities?q=古籍修复&size=100", headers=admin
-        ).json()
+        by_q = client.get("/api/v1/activities?q=古籍修复&size=100", headers=admin).json()
         assert any(i["title"] == "古籍修复讲座XYZ" for i in by_q["items"])
 
 
@@ -301,36 +253,22 @@ class TestValidation:
     @pytest.mark.parametrize("field,value", [("kind", "野餐"), ("status", "随便")])
     def test_invalid_enum_is_rejected(self, client, admin, field, value):
         """非法的 kind 或 status 枚举值返回 422"""
-        resp = client.post(
-            "/api/v1/activities", json={"title": "非法值", field: value}, headers=admin
-        )
+        resp = client.post("/api/v1/activities", json={"title": "非法值", field: value}, headers=admin)
         assert resp.status_code == 422
 
     def test_blank_title_is_rejected(self, client, admin):
         """空标题返回 422"""
-        assert (
-            client.post(
-                "/api/v1/activities", json={"title": ""}, headers=admin
-            ).status_code
-            == 422
-        )
+        assert client.post("/api/v1/activities", json={"title": ""}, headers=admin).status_code == 422
 
     def test_empty_url_list_is_rejected(self, client, admin):
         """空的导入 URL 列表返回 422"""
-        resp = client.post(
-            "/api/v1/activities/import-urls", json={"urls": []}, headers=admin
-        )
+        resp = client.post("/api/v1/activities/import-urls", json={"urls": []}, headers=admin)
         assert resp.status_code == 422
 
     def test_missing_activity_is_404(self, client, admin):
         """读取或删除不存在的活动返回 404"""
-        assert (
-            client.get("/api/v1/activities/99999999", headers=admin).status_code == 404
-        )
-        assert (
-            client.delete("/api/v1/activities/99999999", headers=admin).status_code
-            == 404
-        )
+        assert client.get("/api/v1/activities/99999999", headers=admin).status_code == 404
+        assert client.delete("/api/v1/activities/99999999", headers=admin).status_code == 404
 
 
 # 公众号同步的降级
@@ -381,18 +319,12 @@ class TestWechatUrlImport:
             """删除同 URL 的历史活动并返回其 id"""
             async with async_session() as session:
                 ids = (
-                    (
-                        await session.execute(
-                            select(Activity.id).where(Activity.source_url == url)
-                        )
-                    )
+                    (await session.execute(select(Activity.id).where(Activity.source_url == url)))
                     .scalars()
                     .all()
                 )
                 if ids:
-                    await session.execute(
-                        delete(Activity).where(Activity.source_url == url)
-                    )
+                    await session.execute(delete(Activity).where(Activity.source_url == url))
                     await session.commit()
                 return list(ids)
 
@@ -467,10 +399,7 @@ class TestExtraction:
         """抽不到日期时返回 None，不做猜测"""
         from app.services.activity_service import parse_datetime_hint
 
-        assert (
-            parse_datetime_hint("这是一篇没有日期的通知", today=datetime(2025, 1, 10))
-            is None
-        )
+        assert parse_datetime_hint("这是一篇没有日期的通知", today=datetime(2025, 1, 10)) is None
         assert parse_datetime_hint("") is None
 
     def test_location_and_organizer(self):
@@ -500,9 +429,7 @@ class TestExtraction:
         """needs_review 列出缺失的时间、地点与主办方"""
         from app.services.activity_service import extract_activity_fields
 
-        fields = extract_activity_fields(
-            {"title": "无信息活动", "content": "正文没有时间地点", "url": "u"}
-        )
+        fields = extract_activity_fields({"title": "无信息活动", "content": "正文没有时间地点", "url": "u"})
         assert "时间" in fields["needs_review"]
         assert "地点" in fields["needs_review"]
         assert "主办方" in fields["needs_review"]
@@ -548,9 +475,7 @@ class TestToolRegistration:
         from app.tools.activity import list_activities
         from app.utils.context import current_user_id
 
-        draft = _mk(
-            client, admin, cleanup, title="草稿不可被工具读出XYZ", status="draft"
-        )
+        draft = _mk(client, admin, cleanup, title="草稿不可被工具读出XYZ", status="draft")
         # CT-01：工具与 REST 端点同样要求登录，已登录上下文才能拿到目录
         token = current_user_id.set(1)
         try:
@@ -608,8 +533,7 @@ class TestActivityAudit:
         messages = [record.getMessage() for record in caplog.records]
         for action in ("activity_create", "activity_update", "activity_delete"):
             assert any(
-                f"action={action}" in message and f"target={activity_id}" in message
-                for message in messages
+                f"action={action}" in message and f"target={activity_id}" in message for message in messages
             ), messages
         # 标题不进审计日志
         assert not any("审计活动XYZ" in message for message in messages)
@@ -632,20 +556,15 @@ class TestActivityAudit:
         monkeypatch.setattr(activities_router.svc, "sync_from_wechat", fake_sync)
         caplog.set_level(logging.INFO, logger="app.audit")
         # refine 关掉：AI 整理是独立后台任务，这里只验证同步本身的审计
-        response = client.post(
-            "/api/v1/activities/sync-wechat", json={"refine": False}, headers=admin
-        )
+        response = client.post("/api/v1/activities/sync-wechat", json={"refine": False}, headers=admin)
         assert response.status_code == 200, response.text
 
         messages = [record.getMessage() for record in caplog.records]
         assert any(
-            "action=activity_sync_wechat" in message and "target=2" in message
-            for message in messages
+            "action=activity_sync_wechat" in message and "target=2" in message for message in messages
         ), messages
 
-    def test_wechat_sync_with_nothing_imported_still_audited(
-        self, client, admin, monkeypatch, caplog
-    ):
+    def test_wechat_sync_with_nothing_imported_still_audited(self, client, admin, monkeypatch, caplog):
         """零导入的同步仍记录 target 为 0 的审计"""
         import logging
 
@@ -661,15 +580,12 @@ class TestActivityAudit:
 
         monkeypatch.setattr(activities_router.svc, "sync_from_wechat", fake_sync)
         caplog.set_level(logging.INFO, logger="app.audit")
-        response = client.post(
-            "/api/v1/activities/sync-wechat", json={"refine": False}, headers=admin
-        )
+        response = client.post("/api/v1/activities/sync-wechat", json={"refine": False}, headers=admin)
         assert response.status_code == 200, response.text
 
         messages = [record.getMessage() for record in caplog.records]
         assert any(
-            "action=activity_sync_wechat" in message and "target=0" in message
-            for message in messages
+            "action=activity_sync_wechat" in message and "target=0" in message for message in messages
         ), messages
 
 

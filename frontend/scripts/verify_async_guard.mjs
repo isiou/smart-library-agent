@@ -13,6 +13,7 @@ const server = await createServer({
 try {
   const { useAsyncGuard } = await server.ssrLoadModule('/src/composables/useAsyncGuard.js')
 
+  /** deferred信息 */
   function deferred() {
     let resolve
     let reject

@@ -36,19 +36,27 @@ class TestDeviceSelection:
         ],
     )
     def test_resolve_reranker_device(self, configured, cuda_available, expected):
+        """测试解析rerankerdevice信息"""
         assert rr.resolve_reranker_device(configured, cuda_available) == expected
 
     @pytest.mark.parametrize(
         ("configured", "cuda_available", "expected"),
         [("auto", True, "cuda"), ("cuda", False, "cpu")],
     )
-    def test_load_model_passes_resolved_device(
-        self, monkeypatch, configured, cuda_available, expected
-    ):
+    def test_load_model_passes_resolved_device(self, monkeypatch, configured, cuda_available, expected):
+        """测试加载模型passesresolveddevice信息
+
+        Args:
+            monkeypatch: 参数值
+            configured: 参数值
+            cuda_available: 参数值
+            expected: 参数值
+        """
         seen = []
 
         class FakeCrossEncoder:
             def __init__(self, model_name, device=None):
+                """初始化信息"""
                 seen.append(device)
 
         monkeypatch.setitem(
@@ -65,10 +73,19 @@ class TestDeviceSelection:
         assert isinstance(RerankerService._model, FakeCrossEncoder)
 
     def test_cuda_load_failure_retries_on_cpu(self, monkeypatch):
+        """测试cuda加载失败retriescpu信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Raises:
+            RuntimeError: 异常情形
+        """
         seen = []
 
         class FakeCrossEncoder:
             def __init__(self, model_name, device=None):
+                """初始化信息"""
                 seen.append(device)
                 if device == "cuda":
                     raise RuntimeError("CUDA out of memory")
@@ -91,9 +108,7 @@ class TestNoHang:
     def test_rerank_returns_when_model_unavailable(self, monkeypatch):
         """模型不可用时必须立刻返回，而不是等一个卡住的下载"""
         # 真的加载一律不发生
-        monkeypatch.setattr(
-            RerankerService, "_load_model", classmethod(lambda cls: None)
-        )
+        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: None))
         # 让加载看起来永远在进行中
         monkeypatch.setattr(RerankerService, "_loading", True)
         monkeypatch.setattr(RerankerService, "_last_attempt", time.monotonic())
@@ -109,9 +124,8 @@ class TestNoHang:
         assert [score for _, score, _ in result] == [1.0, 0.9]
 
     def test_fallback_preserves_original_indices(self, monkeypatch):
-        monkeypatch.setattr(
-            RerankerService, "_load_model", classmethod(lambda cls: None)
-        )
+        """测试兜底preservesoriginalindices信息"""
+        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: None))
         monkeypatch.setattr(RerankerService, "_loading", True)
         monkeypatch.setattr(RerankerService, "_last_attempt", time.monotonic())
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.0)
@@ -120,8 +134,11 @@ class TestNoHang:
         assert [idx for _, _, idx in result] == [0, 1]
 
     def test_prediction_failure_falls_back(self, monkeypatch):
+        """测试prediction失败falls信息"""
+
         class Exploding:
             def predict(self, pairs):
+                """predict信息"""
                 raise RuntimeError("boom")
 
         monkeypatch.setattr(RerankerService, "_model", Exploding())
@@ -133,11 +150,10 @@ class TestNoHang:
         seen = {}
 
         def fake_load():
+            """fake加载信息"""
             seen["thread"] = threading.current_thread().name
 
-        monkeypatch.setattr(
-            RerankerService, "_load_model", classmethod(lambda cls: fake_load())
-        )
+        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: fake_load()))
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.2)
 
         RerankerService.rerank_with_indices("q", ["a"], 1)
@@ -157,11 +173,10 @@ class TestCooldown:
         starts = []
 
         def fake_load():
+            """fake加载信息"""
             starts.append(time.monotonic())
 
-        monkeypatch.setattr(
-            RerankerService, "_load_model", classmethod(lambda cls: fake_load())
-        )
+        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: fake_load()))
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.0)
         monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN_SECONDS", 60.0)
 
@@ -172,10 +187,9 @@ class TestCooldown:
         assert len(starts) <= 1, f"load retried {len(starts)} times"
 
     def test_cooldown_expiry_allows_a_retry(self, monkeypatch):
+        """测试cooldownexpiryallowsretry信息"""
         starts = []
-        monkeypatch.setattr(
-            RerankerService, "_load_model", classmethod(lambda cls: starts.append(1))
-        )
+        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: starts.append(1)))
         monkeypatch.setattr(rr, "RERANKER_WAIT_SECONDS", 0.0)
         monkeypatch.setattr(rr, "RERANKER_RETRY_COOLDOWN_SECONDS", 0.0)  # 不设冷却期
 
@@ -188,6 +202,7 @@ class TestCooldown:
 
 class TestReadiness:
     def test_is_ready_reflects_model_presence(self, monkeypatch):
+        """测试判断readyreflects模型presence信息"""
         monkeypatch.setattr(RerankerService, "_model", None)
         assert RerankerService.is_ready() is False
         monkeypatch.setattr(RerankerService, "_model", object())
@@ -198,11 +213,10 @@ class TestReadiness:
         release = threading.Event()
 
         def slow_load():
+            """slow加载信息"""
             release.wait(timeout=5)
 
-        monkeypatch.setattr(
-            RerankerService, "_load_model", classmethod(lambda cls: slow_load())
-        )
+        monkeypatch.setattr(RerankerService, "_load_model", classmethod(lambda cls: slow_load()))
 
         started = time.monotonic()
         RerankerService.warm_up_async()
@@ -212,9 +226,19 @@ class TestReadiness:
         release.set()
 
     def test_rerank_uses_model_when_available(self, monkeypatch):
+        """测试rerank使用模型available信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
+
         class FakeModel:
             def predict(self, pairs):
                 # 分数相对输入顺序取反，用来确认结果真的被重排过
+                """predict信息"""
                 return [float(i) for i in range(len(pairs))]
 
         monkeypatch.setattr(RerankerService, "_model", FakeModel())
@@ -265,12 +289,10 @@ class TestHfEnvironment:
         assert resolve_hf_endpoint(raw) == "https://hf-mirror.com"
 
     def test_custom_mirror_is_kept(self):
+        """测试custommirror判断kept信息"""
         from app.config import resolve_hf_endpoint
 
-        assert (
-            resolve_hf_endpoint("https://mirror.example.com")
-            == "https://mirror.example.com"
-        )
+        assert resolve_hf_endpoint("https://mirror.example.com") == "https://mirror.example.com"
 
     def test_off_does_not_leave_a_bogus_endpoint_in_the_environment(self, monkeypatch):
         """`off` 必须从环境里删掉，否则客户端会把 off 当端点请求"""

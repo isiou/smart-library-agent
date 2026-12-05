@@ -8,18 +8,24 @@ from app.routers import special_collection as special_router
 
 
 def _headers(client, user: str) -> dict:
-    response = client.post(
-        "/api/v1/auth/login", data={"username": user, "password": "123456"}
-    )
+    """请求头信息"""
+    response = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
 @pytest.fixture
 def offline_index(monkeypatch):
+    """offline索引信息"""
     monkeypatch.setattr(special_router.scs, "index_item", lambda item: 0)
 
 
 def test_archive_status_controls_visibility_and_can_be_restored(client, offline_index):
+    """测试archive状态controlsvisibility判断berestored信息
+
+    Args:
+        client: 客户端参数
+        offline_index: 参数值
+    """
     admin = _headers(client, "admin")
     student = _headers(client, "student1")
     created = client.post(
@@ -85,11 +91,8 @@ def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_
     from app.database.session import async_session
 
     def _run(coro):
-        kwargs = (
-            {"loop_factory": asyncio.SelectorEventLoop}
-            if sys.platform == "win32"
-            else {}
-        )
+        """运行信息"""
+        kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
         return asyncio.run(coro, **kwargs)
 
     admin = _headers(client, "admin")
@@ -108,10 +111,13 @@ def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_
     item_id = created.json()["id"]
 
     async def _insert_exhibition() -> int:
+        """插入展览信息
+
+        Returns:
+            整数结果
+        """
         async with async_session() as session:
-            exhibition = Exhibition(
-                title="归档展览测试", status="published", theme="归档"
-            )
+            exhibition = Exhibition(title="归档展览测试", status="published", theme="归档")
             session.add(exhibition)
             await session.flush()
             session.add(
@@ -127,24 +133,18 @@ def test_archived_item_metadata_is_hidden_and_delete_is_guarded(client, offline_
             return exhibition.id
 
     async def _set_status(exhibition_id: int, status: str) -> None:
+        """设置状态"""
         async with async_session() as session:
             row = await session.get(Exhibition, exhibition_id)
             row.status = status
             await session.commit()
 
     async def _cleanup(exhibition_id: int) -> None:
+        """cleanup信息"""
         async with async_session() as session:
-            await session.execute(
-                delete(ExhibitionStop).where(
-                    ExhibitionStop.exhibition_id == exhibition_id
-                )
-            )
-            await session.execute(
-                delete(Exhibition).where(Exhibition.id == exhibition_id)
-            )
-            await session.execute(
-                delete(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id)
-            )
+            await session.execute(delete(ExhibitionStop).where(ExhibitionStop.exhibition_id == exhibition_id))
+            await session.execute(delete(Exhibition).where(Exhibition.id == exhibition_id))
+            await session.execute(delete(SpecialCollectionItem).where(SpecialCollectionItem.id == item_id))
             await session.commit()
 
     exhibition_id = _run(_insert_exhibition())

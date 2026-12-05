@@ -9,6 +9,9 @@ def sse_event(event: str, data: dict | str) -> str:
     Args:
         event: 事件类型名称
         data: 事件载荷（字典自动序列化为 JSON）
+
+    Returns:
+        文本结果
     """
     if isinstance(data, dict):
         data = json.dumps(data, ensure_ascii=False)

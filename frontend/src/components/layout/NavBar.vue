@@ -9,8 +9,7 @@ const emit = defineEmits(['toggle-sidebar'])
 </script>
 
 <template>
-  <!-- 顶栏只在窄屏出现：桌面端的账户与主题控制已经收进侧栏底部，
-       主工作区从视口顶部开始，页面标题由各页页头承担。 -->
+  <!-- 顶栏只在窄屏出现：桌面端的账户与主题控制已经收进侧栏底部， -->
   <header class="navbar">
     <div class="navbar-left">
       <button
@@ -62,7 +61,7 @@ const emit = defineEmits(['toggle-sidebar'])
   letter-spacing: 0.01em;
 }
 
-/* 汉堡菜单按钮 */
+/** 汉堡菜单按钮 */
 .hamburger {
   display: flex;
   flex-direction: column;
@@ -84,7 +83,7 @@ const emit = defineEmits(['toggle-sidebar'])
     transform var(--transition-fast);
 }
 
-/* 桌面端没有顶栏：侧栏是常驻的，主工作区从视口顶部开始。 */
+/** 桌面端没有顶栏：侧栏是常驻的，主工作区从视口顶部开始 */
 @media (min-width: 1024px) {
   .navbar {
     display: none;

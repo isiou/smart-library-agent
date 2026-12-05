@@ -66,9 +66,7 @@ def test_patch_me_updates_trims_and_clears(client, student):
         assert body["major"] == "软件工程"
         assert body["grade"] == "2024级"
 
-        cleared = client.patch(
-            "/api/v1/auth/me", json={"major": "   "}, headers=student
-        )
+        cleared = client.patch("/api/v1/auth/me", json={"major": "   "}, headers=student)
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["major"] is None
     finally:
@@ -77,15 +75,11 @@ def test_patch_me_updates_trims_and_clears(client, student):
 
 def test_patch_me_rejects_unknown_field(client, student):
     """PATCH `/auth/me` 拒绝白名单之外的字段"""
-    resp = client.patch(
-        "/api/v1/auth/me", json={"email": "x@example.com"}, headers=student
-    )
+    resp = client.patch("/api/v1/auth/me", json={"email": "x@example.com"}, headers=student)
     assert resp.status_code == 422
 
 
 def test_patch_me_rejects_too_long(client, student):
     """PATCH `/auth/me` 拒绝超长的 full_name"""
-    resp = client.patch(
-        "/api/v1/auth/me", json={"full_name": "x" * 101}, headers=student
-    )
+    resp = client.patch("/api/v1/auth/me", json={"full_name": "x" * 101}, headers=student)
     assert resp.status_code == 422

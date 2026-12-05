@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 侧栏里的会话历史面板。
- *
- * 会话列表从对话页搬进左侧栏：对话页只保留单栏对话区，切换会话、新建与清空
- * 都在侧栏完成。选择会话走 `/chat/:sessionId` 路由，不在组件内另改一份当前会话。分组、删除确认与加载状态沿用原对话页的行为，避免两处各写一套。
- */
+/** 侧栏里的会话历史面板 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
@@ -44,9 +39,7 @@ const panelRef = ref(null)
 const groupedSessions = computed(() => groupSessions(sessions.value))
 
 onMounted(() => {
-  store.loadSessions().catch(() => {
-    // 失败状态由 sessionsError 呈现；这里只防未处理的 rejection。
-  })
+  store.loadSessions()
   document.addEventListener('pointerdown', onDocumentPointerdown)
 })
 
@@ -54,11 +47,18 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerdown)
 })
 
+/** DocumentPointerdown信息 */
 function onDocumentPointerdown(event) {
   if (event.target instanceof Element && event.target.closest('.row-menu')) return
   rowMenuId.value = ''
 }
 
+/**
+ * 切换Row菜单信息
+ *
+ * @param sessionId 参数值
+ * @param event 参数值
+ */
 function toggleRowMenu(sessionId, event) {
   if (rowMenuId.value === sessionId) {
     rowMenuId.value = ''
@@ -69,7 +69,7 @@ function toggleRowMenu(sessionId, event) {
   if (button && list) {
     const buttonRect = button.getBoundingClientRect()
     const listRect = list.getBoundingClientRect()
-    // 底部几行向下展开会被滚动容器裁掉，改为向上展开。
+    // 底部展开必须向上，否则会被滚动容器裁掉
     rowMenuUp.value = buttonRect.bottom + 150 > listRect.bottom
   }
   rowMenuTrigger = button || null
@@ -77,25 +77,34 @@ function toggleRowMenu(sessionId, event) {
   nextTick(() => rowMenuItems()[0]?.focus())
 }
 
+/** 设置Row菜单El信息 */
 function setRowMenuEl(el) {
   rowMenuEl = el
 }
 
+/** row菜单条目信息 */
 function rowMenuItems() {
   return rowMenuEl ? Array.from(rowMenuEl.querySelectorAll('[role="menuitem"]')) : []
 }
 
+/** 聚焦Row信息 */
 function focusRow(sessionId) {
   nextTick(() => {
     document.querySelector(`[data-session-id="${sessionId}"] .row-main`)?.focus()
   })
 }
 
+/** 关闭Row菜单信息 */
 function closeRowMenu({ restoreFocus = false } = {}) {
   rowMenuId.value = ''
   if (restoreFocus) nextTick(() => rowMenuTrigger?.focus())
 }
 
+/**
+ * Row菜单Keydown信息
+ *
+ * @param event 参数值
+ */
 function onRowMenuKeydown(event) {
   const items = rowMenuItems()
   if (!items.length) return
@@ -119,6 +128,7 @@ function onRowMenuKeydown(event) {
   }
 }
 
+/** 启动Rename信息 */
 function startRename(session) {
   rowMenuId.value = ''
   renamingId.value = session.id
@@ -129,6 +139,7 @@ function startRename(session) {
   })
 }
 
+/** 取消Rename信息 */
 function cancelRename(sessionId = renamingFocusId.value) {
   renamingId.value = ''
   renameDraft.value = ''
@@ -136,6 +147,11 @@ function cancelRename(sessionId = renamingFocusId.value) {
   if (sessionId) focusRow(sessionId)
 }
 
+/**
+ * commitRename信息
+ *
+ * @param session 参数值
+ */
 async function commitRename(session) {
   if (renameBusy.value) return
   const title = renameDraft.value.trim()
@@ -162,6 +178,7 @@ async function commitRename(session) {
   }
 }
 
+/** 切换Pin信息 */
 async function togglePin(session) {
   rowMenuId.value = ''
   try {
@@ -174,35 +191,39 @@ async function togglePin(session) {
   }
 }
 
+/** 打开Picker信息 */
 function openPicker() {
   rowMenuId.value = ''
   pickerOpen.value = true
 }
 
+/** 关闭Picker信息 */
 function closePicker() {
   pickerOpen.value = false
 }
 
+/** 选择会话信息 */
 async function selectSession(id) {
   const sameSession = route.name === 'chat' && String(route.params.sessionId || '') === String(id)
   if (sameSession) {
-    // 同一地址再点一次表示重试；路由不会变化，直接重新加载历史。
-    await store.loadHistory(id).catch(() => {})
+    // 同一地址再点一次表示重试；路由不会变化，直接重新加载历史
+    await store.loadHistory(id)
   } else {
-    // 会话详情走路由：刷新、分享与浏览器前进后退都回到同一条会话。
+    // 会话详情走路由：刷新、分享与浏览器前进后退都回到同一条会话
     router.push({ name: 'chat', params: { sessionId: id } })
   }
   emit('selected')
 }
 
-/** 开一个新对话。不预创建服务端会话，真正的会话在首次发送时创建。 */
+/** 开一个新对话 */
 function newChat() {
   emit('new-chat')
-  // /chat 由 ChatView 的路由监听负责清空当前会话；这里只负责把地址切回默认入口。
+  // /chat 由 ChatView 的路由监听负责清空当前会话；这里只负责把地址切回默认入口
   if (route.params.sessionId) router.push('/chat')
   else store.startNewChat()
 }
 
+/** 确认删除信息 */
 function confirmDelete(session) {
   rowMenuId.value = ''
   deletingSessionId.value = session.id
@@ -211,6 +232,9 @@ function confirmDelete(session) {
   showDeleteConfirm.value = true
 }
 
+/**
+ * 处理删除确认信息
+ */
 async function handleDeleteConfirm() {
   if (!deletingSessionId.value || confirmBusy.value) return
   confirmBusy.value = true
@@ -477,7 +501,7 @@ async function handleDeleteConfirm() {
   background: var(--color-bg-subtle);
 }
 
-/* 选中态与导航共用浅蓝药丸；亮蓝留给主行动点。 */
+/** 选中态与导航共用浅蓝药丸；亮蓝留给主行动点 */
 .session-row.active {
   background: var(--color-nav-active);
 }
@@ -520,7 +544,7 @@ async function handleDeleteConfirm() {
   flex-shrink: 0;
 }
 
-/* 更多操作悬停或键盘聚焦才出现 —— 常驻一排按钮是纯噪音 */
+/** 更多操作悬停或键盘聚焦才出现 —— 常驻一排按钮是纯噪音 */
 .row-more {
   position: relative;
   display: none;
@@ -536,7 +560,7 @@ async function handleDeleteConfirm() {
   cursor: pointer;
 }
 
-/* 视觉 24px，实际命中区扩到 32px，触屏不容易误触相邻会话。 */
+/** 视觉 24px，实际命中区扩到 32px，触屏不容易误触相邻会话 */
 .row-more::before {
   content: '';
   position: absolute;
@@ -631,7 +655,7 @@ async function handleDeleteConfirm() {
   color: var(--color-text);
 }
 
-/* 触屏没有 hover，操作入口必须常显。 */
+/** 触屏没有 hover，操作入口必须常显 */
 @media (hover: none) {
   .session-row .row-more {
     display: inline-flex;

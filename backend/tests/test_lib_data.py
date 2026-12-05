@@ -37,6 +37,7 @@ class TestParseAffiliations:
         assert result == ["Xiamen Univ", "Aarhus Univ"]
 
     def test_does_not_return_bracketed_authors(self):
+        """测试does返回bracketedauthors信息"""
         result = parse_affiliations(_REAL_AFFILIATION)
         for name in result:
             assert "Guo" not in name
@@ -45,9 +46,7 @@ class TestParseAffiliations:
 
     def test_reduces_to_leading_organisation(self):
         """“Xiamen Univ, State Key Lab..., Xiamen 361005, China”只取首段"""
-        result = parse_affiliations(
-            "[A, B] Xiamen Univ, State Key Lab, Xiamen 361005, China"
-        )
+        result = parse_affiliations("[A, B] Xiamen Univ, State Key Lab, Xiamen 361005, China")
         assert result == ["Xiamen Univ"]
 
     def test_single_parenthesised_affiliation_without_brackets(self):
@@ -59,14 +58,17 @@ class TestParseAffiliations:
         assert result == []
 
     def test_deduplicates_repeated_institutions(self):
+        """测试deduplicatesrepeatedinstitutions信息"""
         raw = "[A] Xiamen Univ, X; [B] Xiamen Univ, Y; [C] Fudan Univ, Z"
         assert parse_affiliations(raw) == ["Xiamen Univ", "Fudan Univ"]
 
     @pytest.mark.parametrize("raw", ["", "   ", None])
     def test_empty_input(self, raw):
+        """测试空值输入信息"""
         assert parse_affiliations(raw) == []
 
     def test_rejects_absurdly_long_org_names(self):
+        """测试拒绝absurdlylongorgnames信息"""
         raw = "[A] " + "X" * 200
         assert parse_affiliations(raw) == []
 
@@ -81,16 +83,20 @@ class TestParseAuthors:
         ]
 
     def test_keeps_comma_inside_name(self):
+        """测试保持commainside名称信息"""
         assert parse_authors("Lin, Boqiang") == ["Lin, Boqiang"]
 
     def test_handles_fullwidth_semicolon(self):
+        """测试handlesfullwidthsemicolon信息"""
         assert parse_authors("张三；李四") == ["张三", "李四"]
 
     @pytest.mark.parametrize("raw", ["", "   ", None, ";;;"])
     def test_empty_input(self, raw):
+        """测试空值输入信息"""
         assert parse_authors(raw) == []
 
     def test_drops_overlong_entries(self):
+        """测试dropsoverlong条目信息"""
         assert parse_authors("A" * 100 + "; Bob") == ["Bob"]
 
 
@@ -108,12 +114,15 @@ class TestNormalizeAuthor:
         ],
     )
     def test_case_and_punctuation_insensitive(self, a, b):
+        """测试casepunctuationinsensitive信息"""
         assert normalize_author(a) == normalize_author(b)
 
     def test_different_people_stay_different(self):
+        """测试differentpeoplestaydifferent信息"""
         assert normalize_author("Zhang, Jun") != normalize_author("Zhang, Rong")
 
     def test_key_is_stable_and_prefixed(self):
+        """测试键判断stableprefixed信息"""
         key = external_key_for("Xia, Ningshao")
         assert key.startswith("libdata:scholar:")
         assert key == external_key_for("XIA, NINGSHao")  # 大小写不敏感 => 幂等
@@ -131,6 +140,7 @@ class TestParseYear:
         ],
     )
     def test_extracts_four_digit_year(self, raw, expected):
+        """测试extractsfourdigityear信息"""
         assert parse_year(raw) == expected
 
 
@@ -139,6 +149,7 @@ class TestParseYear:
 
 class TestTriplesUseRealRelations:
     def _scholar(self) -> Scholar:
+        """学人信息"""
         paper = Paper(
             title="Assessing the dynamics of dissolved organic matter",
             authors=["Guo, Weidong", "Hong, Huasheng"],
@@ -150,6 +161,7 @@ class TestTriplesUseRealRelations:
         return Scholar(display_name="Guo, Weidong", papers=[paper])
 
     def test_emits_expected_predicates(self):
+        """测试emitsexpectedpredicates信息"""
         triples = build_triples(self._scholar())
         predicates = {t["predicate"] for t in triples}
         assert predicates == {"任职于", "发表", "刊载于", "发表日期"}
@@ -173,6 +185,7 @@ class TestTriplesUseRealRelations:
             assert triple["confidence"] == "high"
 
     def test_entity_types_are_meaningful(self):
+        """测试entitytypes判断meaningful信息"""
         by_predicate = {t["predicate"]: t for t in build_triples(self._scholar())}
         assert by_predicate["任职于"]["subject_type"] == "person"
         assert by_predicate["任职于"]["object_type"] == "org"
@@ -180,6 +193,7 @@ class TestTriplesUseRealRelations:
         assert by_predicate["发表日期"]["object_type"] == "time"
 
     def test_title_length_is_capped(self):
+        """测试标题length判断capped信息"""
         paper = Paper(
             title="T" * 500,
             authors=["A"],
@@ -194,6 +208,7 @@ class TestTriplesUseRealRelations:
             assert len(triple["object"]) <= 200
 
     def test_skips_paper_without_title(self):
+        """测试跳过paper标题信息"""
         paper = Paper(
             title="",
             authors=["A"],
@@ -211,6 +226,7 @@ class TestTriplesUseRealRelations:
 
 
 def _paper(title: str, authors: list[str], **kwargs) -> Paper:
+    """paper信息"""
     return Paper(
         title=title,
         authors=authors,
@@ -223,6 +239,7 @@ def _paper(title: str, authors: list[str], **kwargs) -> Paper:
 
 class TestGroupByScholar:
     def test_filters_below_threshold(self):
+        """测试filtersbelowthreshold信息"""
         papers = [_paper(f"P{i}", ["Prolific, A"]) for i in range(5)]
         papers.append(_paper("Solo", ["Onetime, B"]))
         scholars = group_by_scholar(papers, min_papers=5)
@@ -239,17 +256,20 @@ class TestGroupByScholar:
         assert len(scholars[0].papers) == 6
 
     def test_counts_coauthored_papers_for_each_author(self):
+        """测试统计coauthoredpaperseachauthor信息"""
         papers = [_paper(f"P{i}", ["A, One", "B, Two"]) for i in range(5)]
         scholars = group_by_scholar(papers, min_papers=5)
         assert len(scholars) == 2
         assert all(len(s.papers) == 5 for s in scholars)
 
     def test_empty_input(self):
+        """测试空值输入信息"""
         assert group_by_scholar([], min_papers=1) == []
 
 
 class TestRendering:
     def _scholar(self) -> Scholar:
+        """学人信息"""
         papers = [
             _paper("T1", ["Guo, Weidong"], journal="Marine Chemistry", year="2011"),
             _paper("T2", ["Guo, Weidong"], journal="Marine Chemistry", year="2013"),
@@ -258,30 +278,30 @@ class TestRendering:
         return Scholar(display_name="Guo, Weidong", papers=papers)
 
     def test_description_summarises(self):
+        """测试描述summarises信息"""
         text = build_description(self._scholar())
         assert "3 篇论文" in text
         assert "2011–2013" in text
         assert "Marine Chemistry" in text
 
     def test_content_lists_papers(self):
+        """测试内容listspapers信息"""
         content = build_content(self._scholar())
         assert "T1" in content and "T3" in content
         assert content.count("\n") == 2  # 3 行
 
     def test_content_is_capped_and_says_so(self):
-        scholar = Scholar(
-            display_name="X", papers=[_paper(f"P{i}", ["X"]) for i in range(300)]
-        )
+        """测试内容判断cappedsaysso信息"""
+        scholar = Scholar(display_name="X", papers=[_paper(f"P{i}", ["X"]) for i in range(300)])
         content = build_content(scholar, limit=10)
         assert "另有 290 篇未列出" in content
 
     def test_journals_ranked_by_frequency(self):
+        """测试journalsrankedfrequency信息"""
         assert self._scholar().journals[0] == "Marine Chemistry"
 
     def test_institutions_deduplicated(self):
-        papers = [
-            _paper(f"P{i}", ["A"], institutions=["Xiamen Univ", "Fudan Univ"])
-            for i in range(3)
-        ]
+        """测试institutionsdeduplicated信息"""
+        papers = [_paper(f"P{i}", ["A"], institutions=["Xiamen Univ", "Fudan Univ"]) for i in range(3)]
         scholar = Scholar(display_name="A", papers=papers)
         assert scholar.institutions == ["Xiamen Univ", "Fudan Univ"]

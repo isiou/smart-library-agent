@@ -1,6 +1,4 @@
-/**
- * 会话分组边界：置顶优先、今天/昨天/7天内/更早，以及空列表。
- */
+/** 会话分组边界：置顶优先、今天/昨天/7天内/更早，以及空列表 */
 import assert from 'node:assert/strict'
 import { daysAgo, groupSessions } from '../src/utils/sessionGroups.js'
 

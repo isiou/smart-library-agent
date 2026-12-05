@@ -1,16 +1,5 @@
 <script setup>
-/**
- * 知识图谱画布（AntV G6 v5）。
- *
- * 数据整形在 `utils/graphModel.js`，布局与尺度在 `utils/graphLayout.js`。
- * 本组件只负责把数据交给 G6、绑定交互，并把选中的节点/边同步到侧栏。
- *
- * 交互约定不能变：
- * - 点节点不在本地做 1 跳过滤，而是 emit 给父组件回后端重查该实体的完整关系；
- * - 点连线展示原文摘录，这是「关系不是编出来的」的落点；
- * - 标签按关联度分级显示，悬停时补全全名；
- * - 聚焦节点固定在布局中心，关键词锚点不会被节点预算挤掉。
- */
+/** 知识图谱画布（AntV G6 v5） */
 import { CanvasEvent, EdgeEvent, Graph, NodeEvent } from '@antv/g6'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 
@@ -44,11 +33,11 @@ import { CHART_LIGHT_FALLBACKS, DH_GRAPH_THEME } from '../../utils/chartTheme'
 const props = defineProps({
   nodes: { type: Array, default: () => [] },
   edges: { type: Array, default: () => [] },
-  /** 外部请求聚焦某个节点（例如从详情里点「在图谱中聚焦」）。 */
+  /** 外部请求聚焦某个节点（例如从详情里点「在图谱中聚焦」） */
   focusNodeId: { type: String, default: '' },
-  /** 不参与 1 跳聚焦、但必须保留在预算内并显示标签的节点（关键词锚点）。 */
+  /** 不参与 1 跳聚焦、但必须保留在预算内并显示标签的节点（关键词锚点） */
   pinNodeId: { type: String, default: '' },
-  /** 后端已按关系边上限截断，界面必须说明当前不是全部关系。 */
+  /** 后端已按关系边上限截断，界面必须说明当前不是全部关系 */
   truncated: { type: Boolean, default: false },
 })
 
@@ -61,16 +50,12 @@ const selectedNodeId = ref('')
 const selectedEdge = ref(null)
 const nodeBudget = ref(DEFAULT_BUDGET)
 const renderError = ref('')
-/** 实体聚焦与关键词聚焦都是「有范围的视图」，都需要画布内的返回入口。 */
+/** 实体聚焦与关键词聚焦都是「有范围的视图」，都需要画布内的返回入口 */
 const hasFocusScope = computed(() => Boolean(focusedId.value || props.pinNodeId))
 
 // 数据整形
 
-/**
- * `focusedId` 指向具体节点 id，但它不会随数据一起更新。
- * 判据是「这个 id 还在不在数据里」，而不是「数据是否变了」——
- * 后者会在每次 props 引用变化时误清用户刚设的聚焦。
- */
+/** `focusedId` 指向具体节点 id，但它不会随数据一起更新 */
 watch([() => props.nodes, () => props.edges], ([nodes]) => {
   if (focusedId.value && !nodes.some((node) => node.id === focusedId.value)) {
     focusedId.value = ''
@@ -85,8 +70,7 @@ watch(
   () => [props.focusNodeId, props.pinNodeId],
   ([focusId, pinId]) => {
     focusedId.value = focusId || ''
-    // 聚焦后画布上的名字可能很小；把锚点选中，右侧面板直接列出它的全部关系，
-    // 读者不必靠画布猜每条线是什么。
+    // 聚焦后画布上的名字可能很小；选中锚点后由右侧面板列出它的全部关系， 无需在画布上猜测每条边的含义
     const anchor = focusId || pinId
     if (anchor) {
       selectedNodeId.value = anchor
@@ -111,17 +95,17 @@ const labelled = computed(() =>
     degrees: subgraph.value.degrees,
     focusedId: focusedId.value,
     pinId: props.pinNodeId,
-    // 聚焦视图与 12 个节点以内的小图全标；大图才收敛，避免标签叠成一团。
+    // 聚焦视图与 12 个节点以内的小图全标；大图才收敛，避免标签重叠
     maxLabels: labelBudget(subgraph.value.nodes.length, { focusMode: focusMode.value }),
   }),
 )
 
-/** 聚焦自我网络与小图直接标出关系名；大图只在悬停/选中时显示。 */
+/** 聚焦自我网络与小图直接标出关系名；大图只在悬停/选中时显示 */
 const edgeLabelsVisible = computed(() =>
   showEdgeLabels(subgraph.value.edges.length, { focusMode: focusMode.value }),
 )
 
-/** 外部要求聚焦的实体根本不在这份数据里 —— 界面要说明原因，不能给一片空白。 */
+/** 外部要求聚焦的实体不在当前数据中时标记缺失，界面据此给出提示而不是显示空白 */
 const focusMissing = computed(
   () => Boolean(props.focusNodeId) && !props.nodes.some((node) => node.id === props.focusNodeId),
 )
@@ -140,15 +124,21 @@ let renderChain = Promise.resolve()
 let renderSeq = 0
 let onThemeChange = null
 let disposed = false
-/** 当前通过 selected 状态高亮的元素，数据重绘后要能清掉。 */
+/** 当前通过 selected 状态高亮的元素，数据重绘后要能清掉 */
 let selectedStateIds = []
 
+/**
+ * 读取主题信息
+ *
+ * @param el 参数值
+ *
+ * @returns 处理结果
+ */
 function readTheme(el) {
   if (typeof document === 'undefined') {
     return { ...DH_GRAPH_THEME }
   }
-  // 特藏展厅的暖纸变量定义在 `.special-view` 上；挂载后再从容器读，才能拿到继承值。
-  // 保留 --dh-* → --color-* 的逐级回退路径，只把兜底字面值换成 chartTheme.js 的常量。
+  // 特藏展厅的暖纸变量定义在 `.special-view` 上；挂载后再从容器读，才能拿到继承值
   const style = getComputedStyle(el || document.documentElement)
   const read = (name, fallback) => style.getPropertyValue(name).trim() || fallback
   return {
@@ -162,6 +152,11 @@ function readTheme(el) {
 
 let theme = readTheme()
 
+/**
+ * 构建数据
+ *
+ * @returns 处理结果
+ */
 function buildData() {
   const { nodes, edges, degrees } = subgraph.value
   const fullLabel = new Map(nodes.map((node) => [node.id, node.label || labelOf(node.id)]))
@@ -180,7 +175,7 @@ function buildData() {
           degree,
           color: colorOf(kind),
           size: nodeSizeOf(degree),
-          // 常驻标签只给一部分节点；其余悬停、选中或聚焦时才显示全名。
+          // 常驻标签只给一部分节点；其余悬停、选中或聚焦时才显示全名
           showLabel: labelled.value.has(node.id) || node.id === focusedId.value,
         },
         states: node.id === focusedId.value ? ['focused'] : [],
@@ -192,7 +187,7 @@ function buildData() {
       target: edge.target,
       data: {
         label: edge.label || '关联',
-        // 画布上的边标签只留短名；完整谓词在侧栏与悬停/选中时显示。
+        // 画布上的边标签只留短名；完整谓词在侧栏与悬停/选中时显示
         shortLabel: shortLabel(edge.label || '关联', 8),
         evidence: edge.source_span || edge.evidence || '',
         evidences: edge.evidences || [],
@@ -208,6 +203,11 @@ function buildData() {
   }
 }
 
+/**
+ * 架位Options信息
+ *
+ * @returns 处理结果
+ */
 function layoutOptions() {
   const width = container.value?.clientWidth || GRAPH_CANVAS.width
   const height = container.value?.clientHeight || GRAPH_CANVAS.height
@@ -227,7 +227,7 @@ function layoutOptions() {
   })
 }
 
-/** 视图收进内容，但限制放大倍率；缩放后相机位置不变，内容仍然居中。 */
+/** 视图收进内容，但限制放大倍率；缩放后相机位置不变，内容仍然居中 */
 async function fitCapped() {
   const instance = graph.value
   if (!instance) return
@@ -237,14 +237,16 @@ async function fitCapped() {
   }
 }
 
+/**
+ * 渲染Once信息
+ */
 async function renderOnce() {
   const instance = graph.value
   if (!instance) return
   const seq = ++renderSeq
   renderError.value = ''
   try {
-    // 旧 id 在 setData 后就不存在了；先清记录，避免布局/渲染窗口内
-    // 鼠标事件仍拿旧 id 去查 G6 状态并抛错。
+    // 旧 id 在 setData 后就不存在了；先清记录，避免布局/渲染窗口内 鼠标事件仍拿旧 id 去查 G6 状态并抛错
     hoverStateIds = []
     selectedStateIds = []
     instance.setData(buildData())
@@ -252,7 +254,7 @@ async function renderOnce() {
     await instance.render()
     if (seq !== renderSeq) return
     await fitCapped()
-    // 数据重绘会重建元素，旧的 selected 状态随之消失；当前选中的节点若还在，重新标出。
+    // 数据重绘会重建元素，旧的 selected 状态随之消失；当前选中的节点若还在，重新标出
     if (selectedNodeId.value && instance.hasNode(selectedNodeId.value)) {
       selectElements([selectedNodeId.value])
     }
@@ -264,22 +266,23 @@ async function renderOnce() {
       await instance.render()
       await fitCapped()
     } catch {
-      /* 兜底也失败就只能保留报错信息 */
+      /** 兜底也失败就只能保留报错信息 */
     }
   }
 }
 
+/** schedule渲染信息 */
 function scheduleRender() {
   renderChain = renderChain.then(renderOnce).catch((e) => {
     renderError.value = `图谱渲染失败：${e?.message || e}`
   })
 }
 
+/** 清空SelectedStates信息 */
 function clearSelectedStates() {
   const instance = graph.value
   if (!instance || !selectedStateIds.length) return
-  // 取消选中只移除 selected；聚焦节点的 focused 状态必须保留，否则全名与
-  // halo 会一起消失，直到下一次重绘才回来。
+  // 取消选中只移除 selected；聚焦节点的 focused 状态必须保留，否则全名与 halo 会一起消失，直到下一次重绘才回来
   const updates = {}
   for (const id of selectedStateIds) {
     if (elementExists(instance, id)) updates[id] = id === focusedId.value ? ['focused'] : []
@@ -288,25 +291,19 @@ function clearSelectedStates() {
   if (Object.keys(updates).length) instance.setElementState(updates, false)
 }
 
+/** elementExists信息 */
 function elementExists(instance, id) {
   return instance.hasNode(id) || instance.hasEdge(id)
 }
 
-/** 去掉 hover 施加的 active，保留 focused / selected。 */
+/** 去掉 hover 施加的 active，保留 focused / selected */
 function statesWithoutHover(instance, id) {
   return elementExists(instance, id) ? instance.getElementState(id).filter((state) => state !== 'active') : []
 }
 
 let hoverStateIds = []
 
-/**
- * 显式管理悬停高亮。
- *
- * 只给悬停节点、它的邻域和关联边加 `active`，不改其余元素的状态 ——
- * 不能用 G6 的 `hover-activate` 把非邻域设为 `inactive`：聚焦会整图重绘，
- * 旧元素上的灰色状态在重绘后仍会作用到新元素；鼠标经过任何节点时整张图都会变灰。
- * 悬停应当是强调，不是遮掉上下文。
- */
+/** 显式管理悬停高亮 */
 function applyHover({ nodeId = '', edgeId = '' } = {}) {
   const instance = graph.value
   if (!instance) return
@@ -321,7 +318,7 @@ function applyHover({ nodeId = '', edgeId = '' } = {}) {
   }
 
   const updates = {}
-  // 先清掉上一次的 active，再把新的 active 加上；其余元素完全不动。
+  // 先清掉上一次的 active，再把新的 active 加上；其余元素完全不动
   for (const id of hoverStateIds) {
     if (elementExists(instance, id)) updates[id] = statesWithoutHover(instance, id)
   }
@@ -335,6 +332,7 @@ function applyHover({ nodeId = '', edgeId = '' } = {}) {
   instance.setElementState(updates, false)
 }
 
+/** 清空HoverStates信息 */
 function clearHoverStates() {
   const instance = graph.value
   if (!instance || !hoverStateIds.length) return
@@ -346,6 +344,11 @@ function clearHoverStates() {
   if (Object.keys(updates).length) instance.setElementState(updates, false)
 }
 
+/**
+ * 选择Elements信息
+ *
+ * @param ids 参数值
+ */
 function selectElements(ids) {
   const instance = graph.value
   if (!instance) return
@@ -365,18 +368,23 @@ function selectElements(ids) {
   instance.setElementState(updates, false)
 }
 
-/** 节点与连线的选中逻辑同时服务画布鼠标事件和键盘列表，不能各写一份。 */
+/** 节点与连线的选中逻辑同时服务画布鼠标事件和键盘列表，不能各写一份 */
 function activateNode(id) {
   clearHoverStates()
   selectedEdge.value = null
   selectedNodeId.value = id
   selectElements([id])
-  // 不在本地做 1 跳过滤：把名字交给父组件重新查询完整跨资料关系。
+  // 不在本地做 1 跳过滤：把名字交给父组件重新查询完整跨资料关系
   const action = focusActionForNode(id)
   if (action.type === 'keyword') emit('focus-keyword', action.name)
   else emit('focus-entity', action.name)
 }
 
+/**
+ * activateEdge信息
+ *
+ * @param id 参数值
+ */
 function activateEdge(id) {
   const edge = props.edges.find((row) => row.id === id) || graph.value?.getEdgeData(id)
   if (!edge) return
@@ -395,12 +403,18 @@ function activateEdge(id) {
   selectElements([id, String(edge.source), String(edge.target)])
 }
 
+/** 清空Selection信息 */
 function clearSelection() {
   selectedNodeId.value = ''
   selectedEdge.value = null
   clearSelectedStates()
 }
 
+/**
+ * bindEvents信息
+ *
+ * @param instance 参数值
+ */
 function bindEvents(instance) {
   instance.on(NodeEvent.CLICK, (event) => activateNode(String(event.target.id)))
   instance.on(EdgeEvent.CLICK, (event) => activateEdge(String(event.target.id)))
@@ -423,6 +437,9 @@ function bindEvents(instance) {
   })
 }
 
+/**
+ * 初始化图谱信息
+ */
 async function initGraph() {
   if (disposed || !container.value) return
   theme = readTheme(container.value)
@@ -444,10 +461,7 @@ async function initGraph() {
       })
       bindEvents(graph.value)
       if (typeof ResizeObserver !== 'undefined') {
-        // 冷启动（首次进入图谱 tab）时初始化可能早于容器量到尺寸，fit 按空视口
-        // 缩放会把内容挤在画布一角 —— 看起来就是「默认聚焦效果差」，手动再聚焦
-        // 一次（容器已有尺寸）才正常。ResizeObserver 首次量到真实尺寸后必须补
-        // 一次 `fit`；之后用户可能已手动缩放平移，只 `resize` 不再动视口。
+        // 冷启动（首次进入图谱 tab）时初始化可能早于容器量到尺寸，fit 按空视口 缩放会把内容挤在画布一角 —— 看起来就是「默认聚焦效果差」，手动再聚焦 一次（容器已有尺寸）才正常
         let fittedToSize = false
         resizeObserver = new ResizeObserver(() => {
           graph.value?.resize()
@@ -467,7 +481,7 @@ async function initGraph() {
   }
 }
 
-/** 等容器量到真实尺寸（最多约 1 秒）：初始化与首次 fit 都依赖视口正确。 */
+/** 等容器量到真实尺寸（最多约 1 秒）：初始化与首次 fit 都依赖视口正确 */
 async function waitForContainer(frames = 60) {
   while (frames-- > 0) {
     if (container.value?.clientWidth > 0) return
@@ -477,6 +491,7 @@ async function waitForContainer(frames = 60) {
 
 watch([subgraph, labelled], scheduleRender)
 
+/** rebuild主题信息 */
 async function rebuildForTheme() {
   if (disposed || !container.value) return
   const instance = graph.value
@@ -487,10 +502,10 @@ async function rebuildForTheme() {
   await initGraph()
 }
 
+/** bind主题Watcher信息 */
 function bindThemeWatcher() {
   if (disposed || typeof window === 'undefined') return
-  // 监听 `themechange` 而不是 `prefers-color-scheme`：手动选浅/深色时后者不会变，
-  // 图谱会停在旧配色上（见 composables/useThemeMode.js）。
+  // 监听 `themechange` 而不是 `prefers-color-scheme`：手动选浅/深色时后者不会变， 图谱会停在旧配色上（见 composables/useThemeMode.js）
   onThemeChange = () => {
     renderChain = renderChain.then(rebuildForTheme).catch((e) => {
       renderError.value = `图谱主题切换失败：${e?.message || e}`
@@ -500,7 +515,7 @@ function bindThemeWatcher() {
 }
 
 onMounted(() => {
-  // 首次渲染也进同一条链：数据若在初始化途中变化，scheduleRender 不会与它并发跑布局。
+  // 首次渲染也进同一条链：数据若在初始化途中变化，scheduleRender 不会与它并发跑布局
   renderChain = renderChain
     .then(waitForContainer)
     .then(initGraph)
@@ -524,18 +539,22 @@ onBeforeUnmount(() => {
 
 // 工具栏
 
+/** zoom信息 */
 async function zoomIn() {
   await graph.value?.zoomBy(1.25)
 }
 
+/** zoomOut信息 */
 async function zoomOut() {
   await graph.value?.zoomBy(0.8)
 }
 
+/** fit信息 */
 async function fit() {
   await fitCapped()
 }
 
+/** 重置View信息 */
 function resetView() {
   focusedId.value = ''
   selectedNodeId.value = ''
@@ -543,15 +562,16 @@ function resetView() {
   clearSelectedStates()
 }
 
-/** 本地复位还不够：父组件仍持有 subject/keyword 筛选，必须让它重新载图。 */
+/** 本地复位还不够：父组件仍持有 subject/keyword 筛选，必须让它重新载图 */
 function requestReset() {
   resetView()
   emit('reset-focus')
 }
 
+/** changeBudget信息 */
 function changeBudget(value) {
   nodeBudget.value = Number(value)
-  // 只改预算，不擅自清掉当前聚焦；否则页面仍按 subject 查询，图却回到全图。
+  // 只改预算，不擅自清掉当前聚焦；否则页面仍按 subject 查询，图却回到全图
   selectedEdge.value = null
 }
 
@@ -569,11 +589,10 @@ const selectedNode = computed(() => {
 
 const relationsOfSelected = computed(() => relationsForNode(props.edges, selectedNodeId.value))
 
-// 画布本身是 canvas，无法 Tab 进入节点。键盘列表是同一份数据的可聚焦入口，
-// 上限与当前图预算一致，避免一次渲染上千个按钮。
+// 画布本身是 canvas，无法 Tab 进入节点
 const keyboardNodes = computed(() => subgraph.value.nodes.slice(0, nodeBudget.value))
 const keyboardEdges = computed(() =>
-  // G6 的边 id 是 buildData 里按顺序生成的 `e1`、`e2`…，键盘列表必须用同一套 id。
+  // G6 的边 id 是 buildData 里按顺序生成的 `e1`、`e2`…，键盘列表必须用同一套 id
   subgraph.value.edges.slice(0, nodeBudget.value).map((edge, index) => ({ ...edge, id: `e${index + 1}` })),
 )
 const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge.value))
@@ -663,8 +682,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
           :aria-label="`知识图谱，显示 ${subgraph.nodes.length} 个节点、${subgraph.edges.length} 条关系`"
         ></div>
 
-        <!-- 返回入口必须贴在画布上：聚焦摘要会把上方工具栏推出视口，
-             只看画布的读者因此找不到回全图的按钮。 -->
+        <!-- 返回入口必须贴在画布上：聚焦摘要会把上方工具栏推出视口， -->
         <button
           v-if="hasFocusScope && subgraph.nodes.length"
           class="canvas-back"
@@ -674,7 +692,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
           <AppIcon name="arrow-left" :size="13" /> 返回全图
         </button>
 
-        <!-- 空白时必须给出原因；只留一个空容器，用户只能看到一片白。 -->
+        <!-- 空白时必须给出原因；只留一个空容器，用户只能看到一片白 -->
         <div v-if="!subgraph.nodes.length" class="canvas-empty">
           <AppIcon name="info" :size="26" />
           <p v-if="focusMissing">
@@ -841,7 +859,7 @@ const hasSelection = computed(() => Boolean(selectedNodeId.value || selectedEdge
 
 .canvas {
   width: 100%;
-  /* 力导向布局天然是近似圆形的，而画布是宽的 —— 高度给足可以少浪费横向空间。 */
+  /** 力导向布局天然是近似圆形的，而画布是宽的 —— 高度给足可以少浪费横向空间 */
   height: 760px;
   touch-action: none;
 }
@@ -1093,7 +1111,7 @@ blockquote {
   color: var(--color-error-text);
 }
 
-/* .muted / .small 已提到 style.css（六个文件里的同一份） */
+/** .muted / .small 已提到 style.css（六个文件里的同一份） */
 @media (max-width: 1023px) {
   .graph-body {
     grid-template-columns: 1fr;
@@ -1103,8 +1121,7 @@ blockquote {
     height: 560px;
   }
 
-  /* 手机上点节点后，详情不能落在 560px 画布下面 —— 用户会以为点击没反应。
-     选中时改成底部浮层，关闭按钮回到画布。 */
+  /** 手机上点节点后，详情不能落在 560px 画布下面 —— 用户会以为点击没反应 */
   .side--active {
     position: fixed;
     left: 8px;

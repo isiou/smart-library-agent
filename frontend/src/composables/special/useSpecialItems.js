@@ -1,7 +1,4 @@
-/**
- * 特藏展厅的数据与操作：分类字典、列表筛选分页、语义检索、详情抽展、
- * 资料增删改、归档与批量处理。
- */
+/** 特藏展厅的数据与操作：分类字典、列表筛选分页、语义检索、详情抽展、 */
 import { computed, nextTick, ref } from 'vue'
 import * as api from '../../api/specialCollection'
 import { extractErrorMessage } from '../../api/client'
@@ -11,14 +8,19 @@ import { scrollBehavior } from '../../utils/motion'
 import { TYPE_COLORS as GRAPH_TYPE_COLORS, colorOf as graphColorOf } from '../../utils/graphModel'
 import { COLLECTION_TYPE_COLORS } from '../../utils/chartTheme'
 
-// 类型 -> 颜色。类别色与图谱节点色分开：前者用于资源卡片，后者与 GraphCanvas 共用同一份。
-// 两份色值都登记在 chartTheme.js，这里只做合并。
+// 类型 -> 颜色
 const TYPE_COLORS = { ...COLLECTION_TYPE_COLORS, ...GRAPH_TYPE_COLORS }
 
+/** color信息 */
 function colorOf(kind) {
   return TYPE_COLORS[kind] || graphColorOf(kind)
 }
 
+/**
+ * 空ResourceForm信息
+ *
+ * @returns 处理结果
+ */
 function emptyResourceForm() {
   return {
     title: '',
@@ -34,22 +36,25 @@ function emptyResourceForm() {
   }
 }
 
-/** 列表卡片只展示标签型关键词；开放数据导入的 dict 形状交给详情页。 */
+/** 列表卡片只展示标签型关键词；开放数据导入的 dict 形状交给详情页 */
 function keywordsOf(item) {
   if (!Array.isArray(item.keywords)) return []
   return item.keywords.filter((word) => typeof word === 'string' && word.trim())
 }
 
+/** paper统计信息 */
 function paperCountOf(item) {
   const matched = /共\s*(\d+)\s*篇/.exec(item.description || '')
   return matched ? Number(matched[1]) : null
 }
 
+/** yearRange信息 */
 function yearRangeOf(item) {
   const matched = /发表年份\s*([\d–\-—~]+)/.exec(item.description || '')
   return matched ? matched[1] : ''
 }
 
+/** orgs信息 */
 function orgsOf(item) {
   const matched = /主要单位[：:]\s*([^；]+)/.exec(item.description || '')
   if (!matched) return []
@@ -59,19 +64,14 @@ function orgsOf(item) {
     .filter(Boolean)
 }
 
-/** 向量库里的正文以 `[题名]` 开头；结果列表再重复一遍题名只是噪音。 */
+/** 向量库里的正文以 `[题名]` 开头，结果列表不再重复题名 */
 function snippetOf(hit) {
   const text = String(hit?.snippet || '').trim()
   const title = String(hit?.title || '').trim()
   return title && text.startsWith(`[${title}]`) ? text.slice(title.length + 2).trim() : text
 }
 
-/**
- * 展厅数据与方法。
- *
- * `tab` 决定列表是否使用管理端的归档筛选；`run` / `error` 与其它区块共用同一份
- * 提示状态；`refreshStats` 在写操作后回填页头统计。
- */
+/** 展厅数据与方法 */
 export function useSpecialItems({
   auth,
   tab,
@@ -90,7 +90,7 @@ export function useSpecialItems({
   const size = ref(12)
   const keyword = ref('')
   const itemsTypeFilter = ref('')
-  // 管理端归档筛选；公开展柜始终只请求 active，不受这里影响。
+  // 管理端归档筛选；公开展柜始终只请求 active，不受这里影响
   const itemsStatusFilter = ref('active')
 
   const semanticQuery = ref('')
@@ -107,7 +107,7 @@ export function useSpecialItems({
   const selectedIds = ref([])
   const batchBusy = ref(false)
 
-  // 详情抽展（修复「无法显示详细档案」：卡片原本不可点击，没有任何详情入口）
+  // 详情抽展：列表卡片不提供详情入口，由这里承载，避免卡片点击与勾选冲突
   const detailItemId = ref(null)
 
   const { loading: itemsLoading, error: itemsError, run: runItems } = useAsyncGuard('操作失败')
@@ -125,7 +125,7 @@ export function useSpecialItems({
   )
   const someSelected = computed(() => selectedIds.value.length > 0 && !pageAllSelected.value)
 
-  // 抽展可以在当前页内前后翻阅：列表顺序就是读者的浏览顺序。
+  // 抽展可以在当前页内前后翻阅：列表顺序就是读者的浏览顺序
   const detailIndex = computed(() =>
     items.value.findIndex((item) => Number(item.id) === Number(detailItemId.value)),
   )
@@ -138,14 +138,15 @@ export function useSpecialItems({
 
   const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
 
+  /** 加载Types信息 */
   async function loadTypes() {
     const data = await run(() => api.listTypes())
     if (Array.isArray(data)) types.value = data
   }
 
-  /** 列表会被翻页与改筛选连续重发，慢响应不能把新页覆盖回旧页。 */
+  /** 列表会被翻页与改筛选连续重发，慢响应不能把新页覆盖回旧页 */
   async function loadItems() {
-    // 翻页、筛选或刷新后勾选状态不再对应同一批行；不要静默保留。
+    // 翻页、筛选或刷新后勾选状态不再对应同一批行；不要静默保留
     selectedIds.value = []
     const data = await runItems(
       () =>
@@ -160,7 +161,7 @@ export function useSpecialItems({
     )
     if (data) {
       total.value = data.total || 0
-      // 删除末页最后一条后页码会越界；夹到最后一页再取一次。
+      // 删除末页最后一条后页码会越界；夹到最后一页再取一次
       const pages = Math.max(1, Math.ceil(total.value / size.value))
       if (page.value > pages) {
         page.value = pages
@@ -170,13 +171,14 @@ export function useSpecialItems({
     }
   }
 
-  /** 改筛选条件前先回到第 1 页：否则新结果只有 1 页时，停在第 3 页会什么都看不到。 */
+  /** 改筛选条件前先回到第 1 页，避免筛选后页数减少导致页码越界 */
   async function applyFilters() {
     page.value = 1
     await loadItems()
     scrollToItems()
   }
 
+  /** 重置Filters信息 */
   async function resetFilters() {
     keyword.value = ''
     itemsTypeFilter.value = ''
@@ -186,7 +188,7 @@ export function useSpecialItems({
     scrollToItems()
   }
 
-  /** 869 页靠点「下一页」是走不完的 —— 必须能直接跳到某一页。 */
+  /** 列表可达数百页，必须支持直接跳页 */
   async function jumpToPage(value) {
     const target = Number(value)
     if (!Number.isFinite(target) || target <= 0) return
@@ -195,6 +197,7 @@ export function useSpecialItems({
     scrollToItems()
   }
 
+  /** changeSize信息 */
   async function changeSize(value) {
     size.value = Number(value)
     page.value = 1
@@ -202,15 +205,15 @@ export function useSpecialItems({
     scrollToItems()
   }
 
-  /** 翻页后回到展柜顶部：否则读者停在页脚，看到的是新一页的末尾。 */
+  /** 翻页后回到展柜顶部：否则读者停在页脚，看到的是新一页的末尾 */
   async function scrollToItems() {
     await nextTick()
-    // “特藏展厅”与“档案管理”复用同一套分页；管理区没有 itemsSection ref，
-    // 用当前可见的 panel 兜底，翻页后同样回到列表顶部。
+    // 「特藏展厅」与「档案管理」复用同一套分页；管理区没有 itemsSection ref， 用当前可见的 panel 兜底，翻页后同样回到列表顶部
     const target = itemsSection.value || document.querySelector('.special-view .panel.dh-panel')
     target?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
   }
 
+  /** 启动创建Resource信息 */
   function startCreateResource() {
     editingItemId.value = null
     resourceForm.value = emptyResourceForm()
@@ -218,6 +221,11 @@ export function useSpecialItems({
     resourceDialogOpen.value = true
   }
 
+  /**
+   * 启动EditResource信息
+   *
+   * @param item 参数值
+   */
   async function startEditResource(item) {
     const fullItem = await run(() => api.getItem(item.id), {
       latest: true,
@@ -238,12 +246,16 @@ export function useSpecialItems({
     resourceDialogOpen.value = true
   }
 
+  /** 关闭ResourceDialog信息 */
   function closeResourceDialog() {
     if (savingItem.value) return
     resourceDialogOpen.value = false
     resourceError.value = ''
   }
 
+  /**
+   * 保存Resource信息
+   */
   async function saveResource() {
     const form = resourceForm.value
     if (!form.title.trim()) {
@@ -289,20 +301,31 @@ export function useSpecialItems({
     }
   }
 
+  /** 切换选择信息 */
   function toggleSelect(id) {
     const index = selectedIds.value.indexOf(id)
     if (index >= 0) selectedIds.value.splice(index, 1)
     else selectedIds.value.push(id)
   }
 
+  /** 切换选择信息 */
   function toggleSelectAll() {
     selectedIds.value = pageAllSelected.value ? [] : items.value.map((item) => item.id)
   }
 
+  /** 清空Selection信息 */
   function clearSelection() {
     selectedIds.value = []
   }
 
+  /**
+   * 运行Batch信息
+   *
+   * @param itemsToRun 参数值
+   * @param action 参数值
+   *
+   * @returns 处理结果
+   */
   async function runBatch(itemsToRun, action) {
     let ok = 0
     let fail = 0
@@ -317,6 +340,11 @@ export function useSpecialItems({
     return { ok, fail }
   }
 
+  /**
+   * doBatch状态
+   *
+   * @param status 参数值
+   */
   async function doBatchStatus(status) {
     const targets = selectedItems.value.filter((item) =>
       status === 'archived' ? item.status !== 'archived' : item.status === 'archived',
@@ -337,6 +365,9 @@ export function useSpecialItems({
     }
   }
 
+  /**
+   * doBatch删除信息
+   */
   async function doBatchDelete() {
     const targets = [...selectedItems.value]
     if (!targets.length) return
@@ -355,6 +386,7 @@ export function useSpecialItems({
     }
   }
 
+  /** 确认BatchArchive信息 */
   function confirmBatchArchive() {
     const count = selectedActiveCount.value
     if (!count) return
@@ -365,6 +397,7 @@ export function useSpecialItems({
     )
   }
 
+  /** 确认BatchRestore信息 */
   function confirmBatchRestore() {
     const count = selectedArchivedCount.value
     if (!count) return
@@ -373,6 +406,7 @@ export function useSpecialItems({
     )
   }
 
+  /** 确认Batch删除信息 */
   function confirmBatchDelete() {
     const count = selectedItems.value.length
     if (!count) return
@@ -383,6 +417,11 @@ export function useSpecialItems({
     )
   }
 
+  /**
+   * 提取Resource信息
+   *
+   * @param item 参数值
+   */
   async function extractResource(item) {
     extractingItemId.value = item.id
     error.value = ''
@@ -402,12 +441,14 @@ export function useSpecialItems({
     }
   }
 
+  /** 移除Resource信息 */
   async function removeResource(item) {
     askConfirm('删除资料', `确定删除「${item.title}」？该资料的语义索引与关系数据将一并删除`, () =>
       doRemoveResource(item),
     )
   }
 
+  /** do移除Resource信息 */
   async function doRemoveResource(item) {
     error.value = ''
     try {
@@ -420,10 +461,12 @@ export function useSpecialItems({
     }
   }
 
+  /** viewResource信息 */
   function viewResource(item) {
     detailItemId.value = item.id
   }
 
+  /** archiveResource信息 */
   function archiveResource(item) {
     askConfirm(
       '归档资料',
@@ -432,12 +475,19 @@ export function useSpecialItems({
     )
   }
 
+  /** restoreResource信息 */
   function restoreResource(item) {
     askConfirm('恢复资料', `确定恢复「${item.title}」？恢复后会重新出现在公开检索与图谱中。`, () =>
       doSetItemStatus(item, 'completed'),
     )
   }
 
+  /**
+   * do设置条目状态
+   *
+   * @param item 参数值
+   * @param status 参数值
+   */
   async function doSetItemStatus(item, status) {
     error.value = ''
     notice.value = ''
@@ -451,6 +501,7 @@ export function useSpecialItems({
     }
   }
 
+  /** 运行Semantic信息 */
   async function runSemantic() {
     if (!semanticQuery.value.trim()) return
     const data = await run(() => api.semanticSearch(semanticQuery.value.trim(), 8), {
@@ -463,19 +514,14 @@ export function useSpecialItems({
     }
   }
 
+  /** 清空Semantic信息 */
   function clearSemantic() {
     semanticQuery.value = ''
     semanticHits.value = []
     semanticEmpty.value = false
   }
 
-  /**
-   * 打开条目详情。
-   *
-   * 学人档案走独立页面：它有论文列表、关系、同机构学人三块内容，
-   * 挤在抽展的窄栏里读起来很累，而独立页面还能收藏、能分享链接。
-   * 其他特藏内容量小，抽展就够了。
-   */
+  /** 打开条目详情 */
   function openDetail(item) {
     if (!item?.id) return
     if (item.is_scholar) {
@@ -486,7 +532,7 @@ export function useSpecialItems({
     syncItemQuery(item.id, { push: true })
   }
 
-  /** 语义检索结果只有 id 与摘要；先取一次详情才能判断是否该进学人档案页。 */
+  /** 语义检索结果只有 id 与摘要；先取一次详情才能判断是否该进学人档案页 */
   async function openSemanticHit(hit) {
     const id = Number(hit?.item_id)
     if (!Number.isFinite(id) || id <= 0) return
@@ -497,7 +543,7 @@ export function useSpecialItems({
     if (detail) openDetail(detail)
   }
 
-  /** 抽展内前后翻阅：替换当前历史项，不把每一篇都塞进浏览记录。 */
+  /** 抽展内前后翻阅：替换当前历史项，不把每一篇都塞进浏览记录 */
   function navigateDetail(item) {
     if (!item?.id) return
     if (item.is_scholar) {
@@ -508,12 +554,13 @@ export function useSpecialItems({
     syncItemQuery(item.id)
   }
 
+  /** 关闭Detail信息 */
   function closeDetail() {
     detailItemId.value = null
     syncItemQuery(null)
   }
 
-  /** 从详情抽展进入学人档案页：先关抽展再跳，离开本页时抽展自然卸载。 */
+  /** 从详情抽展进入学人档案页：先关抽展再跳，离开本页时抽展自然卸载 */
   function openScholarProfile(item) {
     if (!item?.id) return
     detailItemId.value = null

@@ -31,12 +31,20 @@ class ApiWechatProvider(WechatProvider):
 
     @classmethod
     def is_configured(cls) -> bool:
-        """判断凭据是否齐备"""
+        """判断凭据是否齐备
+
+        Returns:
+            布尔结果
+        """
         return bool(WECHAT_APP_ID and WECHAT_APP_SECRET)
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """返回未配置时的管理员提示"""
+        """返回未配置时的管理员提示
+
+        Returns:
+            文本结果
+        """
         return (
             "未启用公众号同步；可改用批量导入，或在 backend/.env 配置 "
             "WECHAT_APP_ID、WECHAT_APP_SECRET 并设 WECHAT_SYNC_PROVIDER=api"
@@ -73,9 +81,7 @@ class ApiWechatProvider(WechatProvider):
                     data = resp.json()
             except Exception:
                 # 不保留异常链以防密钥进入日志
-                raise WechatProviderError(
-                    "获取 access_token 失败，请检查网络后重试"
-                ) from None
+                raise WechatProviderError("获取 access_token 失败，请检查网络后重试") from None
 
             # 微信错误响应同样返回 HTTP 200
             if data.get("errcode"):
@@ -96,6 +102,9 @@ class ApiWechatProvider(WechatProvider):
         Args:
             account: 公众号原始标识
             limit: 最大拉取文章数
+
+        Returns:
+            处理结果
         """
         token = await self._get_token()
         articles = await self._batch_get(token, limit)
@@ -107,6 +116,14 @@ class ApiWechatProvider(WechatProvider):
 
         # 文章正文需单独抓取
         async def build_article(item: dict) -> WechatArticle:
+            """构建文章信息
+
+            Args:
+                item: 字典结果
+
+            Returns:
+                处理结果
+            """
             url = item.get("url") or ""
             content = await self._scrape(url) if url else ""
             return WechatArticle(
@@ -122,12 +139,32 @@ class ApiWechatProvider(WechatProvider):
         semaphore = asyncio.Semaphore(5)
 
         async def bounded(item: dict) -> WechatArticle:
+            """bounded信息
+
+            Args:
+                item: 字典结果
+
+            Returns:
+                处理结果
+            """
             async with semaphore:
                 return await build_article(item)
 
         return await asyncio.gather(*(bounded(item) for item in articles))
 
     async def _batch_get(self, token: str, limit: int) -> list[dict]:
+        """batch获取信息
+
+        Args:
+            token: 文本结果
+            limit: 整数结果
+
+        Returns:
+            处理结果
+
+        Raises:
+            WechatProviderError: 异常情形
+        """
         import httpx
 
         collected: list[dict] = []
@@ -150,9 +187,7 @@ class ApiWechatProvider(WechatProvider):
                         data = resp.json()
                     except Exception:
                         # 令牌在查询串中，异常链同样不保留
-                        raise WechatProviderError(
-                            "拉取公众号发布列表失败，请稍后重试"
-                        ) from None
+                        raise WechatProviderError("拉取公众号发布列表失败，请稍后重试") from None
                     if data.get("errcode"):
                         raise WechatProviderError(
                             f"拉取发布列表被拒绝（errcode={data.get('errcode')}）：{data.get('errmsg', '')}"
@@ -162,9 +197,7 @@ class ApiWechatProvider(WechatProvider):
                         break
                     for entry in batch:
                         # 一条发布可能含多篇图文
-                        for news in (entry.get("content", {}) or {}).get(
-                            "news_item", []
-                        ) or []:
+                        for news in (entry.get("content", {}) or {}).get("news_item", []) or []:
                             collected.append(news)
                             if len(collected) >= limit:
                                 break

@@ -22,9 +22,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/insights", tags=["insights"])
 
 
-def _report(
-    insights: list[cis.Insight], generated_at: str | None = None
-) -> InsightReportOut:
+def _report(insights: list[cis.Insight], generated_at: str | None = None) -> InsightReportOut:
     """将分析结果组装为报告响应"""
     counts: dict[str, int] = {}
     for insight in insights:
@@ -51,6 +49,15 @@ async def collection_report(
 
     Args:
         kind: 类别过滤，refresh 时仅限本服务自有类别，否则 422
+        refresh: 布尔结果
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
     """
     if refresh and kind and kind not in cis.OWNED_KINDS:
         raise HTTPException(
@@ -64,9 +71,7 @@ async def collection_report(
     generated_at = None
     try:
         if refresh:
-            insights = await cis.run_analysis(
-                session, persist=False, kinds=(kind,) if kind else None
-            )
+            insights = await cis.run_analysis(session, persist=False, kinds=(kind,) if kind else None)
         else:
             rows = await cis.load_persisted(session)
             newest = max((row.created_at for row in rows), default=None)
@@ -83,9 +88,7 @@ async def collection_report(
             ]
     except Exception as exc:
         logger.exception("collection analysis failed")
-        raise HTTPException(
-            status_code=503, detail="馆藏分析暂时不可用，请稍后重试。"
-        ) from exc
+        raise HTTPException(status_code=503, detail="馆藏分析暂时不可用，请稍后重试。") from exc
 
     if kind:
         insights = [i for i in insights if i.kind == kind]
@@ -97,7 +100,18 @@ async def collection_overview(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """查询馆藏与流通总量，仅做只读标量聚合"""
+    """查询馆藏与流通总量，仅做只读标量聚合
+
+    Args:
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     try:
         metrics = await cis.overview_metrics(session)
     except Exception as exc:
@@ -111,7 +125,15 @@ async def collection_summary(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """查询上一份快照的分类计数供仪表盘使用"""
+    """查询上一份快照的分类计数供仪表盘使用
+
+    Args:
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+    """
     return {"counts": await cis.summary_counts(session)}
 
 
@@ -125,6 +147,14 @@ async def refresh_collection(
 
     Args:
         kind: 限定重算与替换的类别，非自有类别返回 422
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
     """
     if kind and kind not in cis.OWNED_KINDS:
         raise HTTPException(
@@ -136,14 +166,10 @@ async def refresh_collection(
             ),
         )
     try:
-        insights = await cis.run_analysis(
-            session, persist=True, kinds=(kind,) if kind else None
-        )
+        insights = await cis.run_analysis(session, persist=True, kinds=(kind,) if kind else None)
     except Exception as exc:
         logger.exception("collection analysis refresh failed")
-        raise HTTPException(
-            status_code=503, detail="馆藏分析暂时不可用，请稍后重试。"
-        ) from exc
+        raise HTTPException(status_code=503, detail="馆藏分析暂时不可用，请稍后重试。") from exc
     return _report(insights)
 
 
@@ -151,7 +177,14 @@ async def refresh_collection(
 async def thresholds(
     _admin=Depends(require_admin),
 ):
-    """返回当前判定阈值供复核分析结论"""
+    """返回当前判定阈值供复核分析结论
+
+    Args:
+        _admin: 参数值
+
+    Returns:
+        处理结果
+    """
     return {
         "idle_days": cis.IDLE_DAYS,
         "active_days": cis.ACTIVE_DAYS,

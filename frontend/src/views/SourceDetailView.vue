@@ -20,6 +20,9 @@ const sourceUrl = computed(() => safeExternalUrl(entry.value?.source_url || ''))
 
 let loadSeq = 0
 
+/**
+ * 加载Source信息
+ */
 async function loadSource() {
   const ticket = ++loadSeq
   loading.value = true
@@ -43,6 +46,7 @@ async function loadSource() {
   }
 }
 
+/** goBack信息 */
 function goBack() {
   if (window.history.state?.back) router.back()
   else router.push('/chat')
@@ -201,7 +205,7 @@ watch(() => [route.params.collection, route.params.id], loadSource)
   font-size: var(--text-sm);
 }
 
-/* 外链悬停：给下划线，与 LatestNewsView 的 .original-link 同款。 */
+/** 外链悬停：给下划线，与 LatestNewsView 的 .original-link 同款 */
 .original-link:hover {
   text-decoration: underline;
 }

@@ -83,9 +83,7 @@ def _fallback_split_entries(text: str) -> list[dict]:
         title = lines[0].strip()[:80]
         content = lines[1].strip() if len(lines) > 1 else part
         if title or content:
-            entries.append(
-                {"title": title or f"条目{i + 1}", "content": content or title}
-            )
+            entries.append({"title": title or f"条目{i + 1}", "content": content or title})
     return entries
 
 
@@ -131,25 +129,32 @@ def _deduplicate_entries(entries: list[dict]) -> list[dict]:
 
 
 def normalize_refine_provider(provider: str | None) -> str:
-    """归一化模型提供方标识"""
+    """归一化模型提供方标识
+
+    Args:
+        provider: 提供方参数
+
+    Returns:
+        文本结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     value = (provider or "").strip().lower()
     if not value:
         return REFINE_PROVIDER
     if value not in ("deepseek", "ollama"):
-        raise ValueError(
-            f"refine_provider={provider!r} is not supported; expected 'deepseek' or 'ollama'"
-        )
+        raise ValueError(f"refine_provider={provider!r} is not supported; expected 'deepseek' or 'ollama'")
     return value
 
 
 def _char_limit(provider: str) -> int:
     """读取指定提供方的输入上限"""
-    return (
-        DEEPSEEK_MAX_INPUT_CHARS if provider == "deepseek" else OLLAMA_MAX_INPUT_CHARS
-    )
+    return DEEPSEEK_MAX_INPUT_CHARS if provider == "deepseek" else OLLAMA_MAX_INPUT_CHARS
 
 
 def _truncate(text: str, limit: int) -> str:
+    """truncate信息"""
     if len(text) <= limit:
         return text
     logger.warning("输入 %d 字符超过上限 %d，已截断", limit, len(text))
@@ -265,9 +270,7 @@ def _call_llm(
             return result
         except Exception as e:
             last_error = e
-            logger.warning(
-                "%s 第 %d/%d 次尝试失败：%s", provider, attempt + 1, max_retries + 1, e
-            )
+            logger.warning("%s 第 %d/%d 次尝试失败：%s", provider, attempt + 1, max_retries + 1, e)
             if attempt < max_retries:
                 time.sleep(1)
 
@@ -281,7 +284,17 @@ def generate_text(
     provider: str = "",
     temperature: float = 0.7,
 ) -> str:
-    """一次性生成入口"""
+    """一次性生成入口
+
+    Args:
+        prompt: 文本结果
+        text: 文本结果
+        provider: 文本结果
+        temperature: 浮点结果
+
+    Returns:
+        文本结果
+    """
     resolved = normalize_refine_provider(provider)
     return _call_llm(prompt, text, resolved, temperature=temperature)
 
@@ -293,23 +306,49 @@ class DocumentService:
 
     @staticmethod
     def pdf_page_count(file_path: str) -> int:
-        """读取 PDF 页数"""
+        """读取 PDF 页数
+
+        Args:
+            file_path: 文本结果
+
+        Returns:
+            整数结果
+        """
         return len(PdfReader(file_path).pages)
 
     @staticmethod
     def extract_text_from_pdf(file_path: str, max_pages: int | None = None) -> str:
-        """抽取 PDF 全文"""
+        """抽取 PDF 全文
+
+        Args:
+            file_path: 文本结果
+            max_pages: 参数值
+
+        Returns:
+            文本结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         reader = PdfReader(file_path)
         if max_pages is not None and len(reader.pages) > max_pages:
             raise ValueError(f"这个 PDF 超过 {max_pages} 页，无法解析")
-        text_parts = [
-            page_text for page in reader.pages if (page_text := page.extract_text())
-        ]
+        text_parts = [page_text for page in reader.pages if (page_text := page.extract_text())]
         return "\n\n".join(text_parts)
 
     @staticmethod
     def validate_wechat_url(url: str) -> str:
-        """校验抓取地址的协议与主机"""
+        """校验抓取地址的协议与主机
+
+        Args:
+            url: 文本结果
+
+        Returns:
+            文本结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         candidate = (url or "").strip()
         if not candidate:
             raise ValueError("请提供文章 URL")
@@ -327,11 +366,7 @@ class DocumentService:
         except ValueError:
             ip = None
         if ip is not None and (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
+            ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
         ):
             raise ValueError("不允许访问内网或本机地址")
         if host in ("localhost",) or host.endswith((".local", ".internal")):
@@ -353,7 +388,14 @@ class DocumentService:
 
     @staticmethod
     def looks_like_non_article(text: str) -> str | None:
-        """检测文本是否为验证页或错误页"""
+        """检测文本是否为验证页或错误页
+
+        Args:
+            text: 文本结果
+
+        Returns:
+            处理结果
+        """
         if not text:
             return "内容为空"
         head = text[:2000]
@@ -371,6 +413,12 @@ class DocumentService:
 
         Raises:
             ValueError: 地址不合法或抓取失败
+
+        Args:
+            url: 文本结果
+
+        Returns:
+            文本结果
         """
         url = DocumentService.validate_wechat_url(url)
         host = urlsplit(url).hostname
@@ -431,11 +479,7 @@ class DocumentService:
             title = meta.get("content") if meta else ""
             for tag in soup(["script", "style"]):
                 tag.decompose()
-            lines = [
-                line.strip()
-                for line in soup.get_text(separator="\n").splitlines()
-                if line.strip()
-            ]
+            lines = [line.strip() for line in soup.get_text(separator="\n").splitlines() if line.strip()]
             body = "\n".join(lines)
             body_text = f"{title}\n{body}" if title else body
 
@@ -452,7 +496,14 @@ class DocumentService:
 
     @staticmethod
     def clean_text(raw_text: str) -> str:
-        """规整抽取文本并去除杂质"""
+        """规整抽取文本并去除杂质
+
+        Args:
+            raw_text: 文本结果
+
+        Returns:
+            文本结果
+        """
         # 保留换行与制表符的控制字符清理
         text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", raw_text)
         # 全角转半角并统一字符形态
@@ -491,7 +542,18 @@ class DocumentService:
 
     @staticmethod
     def refine_document(raw_text: str, provider: str = "") -> str:
-        """整理清洗后的文档"""
+        """整理清洗后的文档
+
+        Args:
+            raw_text: 文本结果
+            provider: 文本结果
+
+        Returns:
+            文本结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         if not raw_text.strip():
             return raw_text
 
@@ -520,6 +582,10 @@ class DocumentService:
 
         Returns:
             含正文与结构化字段的字典
+
+        Args:
+            raw_text: 文本结果
+            provider: 文本结果
         """
         if not raw_text.strip():
             return {"content": raw_text}
@@ -544,7 +610,15 @@ class DocumentService:
 
     @staticmethod
     def parse_document_to_entries(refined_text: str, provider: str = "") -> list[dict]:
-        """将整理结果解析为条目"""
+        """将整理结果解析为条目
+
+        Args:
+            refined_text: 文本结果
+            provider: 文本结果
+
+        Returns:
+            处理结果
+        """
         if not refined_text.strip():
             logger.warning("文档解析入参为空文本")
             return []
@@ -577,5 +651,8 @@ class DocumentService:
             text: 文本
             chunk_size: 分块字符数
             chunk_overlap: 分块重叠字符数
+
+        Returns:
+            处理结果
         """
         return chunk_text(text, chunk_size, chunk_overlap)

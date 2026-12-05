@@ -1,9 +1,9 @@
-/** Mermaid 懒加载与主题适配：只在回答包含流程图时加载。 */
+/** Mermaid 懒加载与主题适配：只在回答包含流程图时加载 */
 
 let mermaidPromise = null
 let renderSeq = 0
 
-/** 读取当前设计令牌，供 Mermaid 的 SVG 与站点明暗主题保持一致。 */
+/** 读取当前设计令牌，供 Mermaid 的 SVG 与站点明暗主题保持一致 */
 function readThemeVariables() {
   if (typeof window === 'undefined') return {}
   const style = getComputedStyle(document.documentElement)
@@ -31,12 +31,15 @@ function readThemeVariables() {
   }
 }
 
+/** 加载Mermaid信息 */
 async function loadMermaid() {
   if (!mermaidPromise) mermaidPromise = import('mermaid').then((module) => module.default)
   return mermaidPromise
 }
 
-/** 渲染一段 Mermaid 代码为 SVG；调用方负责在 onMounted 后执行。 */
+/** 渲染一段 Mermaid 代码为 SVG；调用方负责在 onMounted 后执行
+ * @param code 参数值
+ */
 export async function renderMermaidSvg(code) {
   if (!code || typeof document === 'undefined') return ''
   const mermaid = await loadMermaid()

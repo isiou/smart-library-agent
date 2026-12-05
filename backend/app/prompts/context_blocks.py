@@ -42,5 +42,8 @@ def attachment_block(name: str | None, text: str) -> str:
     Args:
         name: 附件文件名（缺失时用兜底名）
         text: 抽取出的附件正文
+
+    Returns:
+        文本结果
     """
     return f"{ATTACHMENT_HEADER.format(name=name or ATTACHMENT_FALLBACK_NAME)}\n{text}"

@@ -11,9 +11,7 @@ from sqlalchemy import select
 
 def _run_async(coro):
     """按平台选择事件循环运行协程"""
-    kwargs = (
-        {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
-    )
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     return asyncio.run(coro, **kwargs)
 
 
@@ -33,9 +31,7 @@ def _set_updated_at(session_id: str, value: datetime) -> None:
         """写入 updated_at 的协程"""
         async with async_session() as session:
             row = (
-                await session.execute(
-                    select(ChatSession).where(ChatSession.id == session_id)
-                )
+                await session.execute(select(ChatSession).where(ChatSession.id == session_id))
             ).scalar_one()
             row.updated_at = value
             await session.commit()
@@ -92,9 +88,7 @@ def test_pin_moves_session_to_top(client, student):
     older = _create(client, student, "旧会话")
     newer = _create(client, student, "新会话")
     try:
-        resp = client.patch(
-            f"/api/v1/chat/sessions/{older}", json={"pinned": True}, headers=student
-        )
+        resp = client.patch(f"/api/v1/chat/sessions/{older}", json={"pinned": True}, headers=student)
         assert resp.status_code == 200, resp.text
         assert resp.json()["pinned"] is True
 
@@ -132,10 +126,7 @@ def test_batch_pin_and_delete(client, student):
         )
         assert deleted.status_code == 200, deleted.text
         assert deleted.json()["count"] == 2
-        remaining = {
-            item["id"]
-            for item in client.get("/api/v1/chat/sessions", headers=student).json()
-        }
+        remaining = {item["id"] for item in client.get("/api/v1/chat/sessions", headers=student).json()}
         assert first not in remaining
         assert second not in remaining
     finally:

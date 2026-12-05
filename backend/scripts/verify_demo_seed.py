@@ -46,7 +46,11 @@ problems: list[str] = []
 
 
 def counts() -> dict[str, int]:
-    """统计演示表行数与真实数据锚点。"""
+    """统计演示表行数与真实数据锚点。
+
+    Returns:
+        处理结果
+    """
     db = L.connect_sqlite(DB)
     out: dict[str, int] = {}
     for table in DEMO_TABLES:
@@ -54,11 +58,11 @@ def counts() -> dict[str, int]:
     out["demo 特藏"] = db.execute(
         "select count(*) from special_collection_items where source_url like 'demo:%'"
     ).fetchone()[0]
-    # `demo_` 的 `_` 是 LIKE 通配符，必须显式转义。
+    # 转义 LIKE 通配符
     out["demo 用户"] = db.execute(
         "select count(*) from users where username like 'demo\\_%' escape '\\'"
     ).fetchone()[0]
-    # 真实数据锚点：三元组按 item_id 归属判定，真实学人只认 libdata:scholar: 外部键。
+    # 真实数据归属锚点
     out["_真实学人档案"] = db.execute(
         "select count(*) from special_collection_items where source_url like 'libdata:scholar:%'"
     ).fetchone()[0]
@@ -73,14 +77,25 @@ def counts() -> dict[str, int]:
 
 
 def run(*args: str) -> None:
-    """跑一遍播种脚本，实时转发输出。"""
+    """跑一遍播种脚本，实时转发输出。
+
+    Args:
+        args: 文本结果
+
+    Raises:
+        SystemExit: 异常情形
+    """
     result = L.run_script([PY, SEEDER, *args])
     if not result.ok:
         raise SystemExit(f"seed_demo {' '.join(args)} 退出码 {result.code}")
 
 
 def residue() -> dict[str, int]:
-    """统计重置后残留的带播种标记的行，不计其它生产者的合法行。"""
+    """统计重置后残留的带播种标记的行，不计其它生产者的合法行。
+
+    Returns:
+        处理结果
+    """
     from scripts.seed_demo import (
         COMMUNITY_THEMES,
         DEMO_PROVIDER,
@@ -111,7 +126,7 @@ def residue() -> dict[str, int]:
     out["reading_promotions"] = db.execute(
         "select count(*) from reading_promotions where provider = ?", (DEMO_PROVIDER,)
     ).fetchone()[0]
-    # 记忆按 demo 用户归属计数，与 seed 侧删除口径一致。
+    # 按 demo 用户统计记忆
     out["user_memory_entries"] = db.execute(
         "select count(*) from user_memory_entries where user_id in "
         "(select id from users where username like ? escape '\\')",
@@ -130,12 +145,21 @@ def residue() -> dict[str, int]:
 
 
 def section(title: str) -> None:
-    """打印阶段标题。"""
+    """打印阶段标题。
+
+    Args:
+        title: 文本结果
+    """
     L.title(title)
 
 
 def show(data: dict, keys: list[str]) -> None:
-    """按表格打印指定项目的数量。"""
+    """按表格打印指定项目的数量。
+
+    Args:
+        data: 字典结果
+        keys: 参数值
+    """
     L.table(["项目", "数量"], [[key, f"{data[key]:,}"] for key in keys])
 
 
@@ -206,7 +230,7 @@ show(left, list(left))
 for key, count in left.items():
     if count:
         problems.append(f"reset 后 {key} 还剩 {count} 条属于本脚本的行")
-# 报告其它生产者行的差额，避免被误读为没清干净。
+# 报告其它生产者的数据差额
 for table in [*DEMO_TABLES, "demo 特藏", "demo 用户"]:
     other = third[table] - left.get(table, 0)
     if other:
@@ -218,9 +242,7 @@ section("真实数据完整性")
 for key in REAL_KEYS:
     before, after = baseline[key], third[key]
     ok = before == after
-    print(
-        f"  {key:<28} {before:>9,} -> {after:>9,}  {'不变' if ok else '** 被改了 **'}"
-    )
+    print(f"  {key:<28} {before:>9,} -> {after:>9,}  {'不变' if ok else '** 被改了 **'}")
     if not ok:
         problems.append(f"{key} 被改了：{before} -> {after}")
 

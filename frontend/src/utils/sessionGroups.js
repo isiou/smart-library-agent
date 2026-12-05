@@ -1,12 +1,7 @@
-/**
- * 会话列表分组：置顶优先，其余按北京时间分为 今天 / 昨天 / 7天内 / 更早。
- *
- * 分组是纯函数，`verify_session_groups.mjs` 直接验证边界；组件只负责渲染，
- * 不再各自计算日期差。
- */
+/** 会话列表分组：置顶优先，其余按北京时间分为 今天 / 昨天 / 7天内 / 更早 */
 import { beijingDateKey } from './format.js'
 
-/** 距今天数；无效日期按 0（今天）处理。 */
+/** 距今天数；无效日期按 0（今天）处理 */
 export function daysAgo(iso, now = new Date()) {
   if (!iso) return 0
   const today = beijingDateKey(now)
@@ -14,13 +9,13 @@ export function daysAgo(iso, now = new Date()) {
   if (!then) return 0
   const [ty, tm, td] = today.split('-').map(Number)
   const [ny, nm, nd] = then.split('-').map(Number)
-  // 用 UTC 零点做日期差，避免浏览器本地时区或夏令时影响分组。
+  // 用 UTC 零点做日期差，避免浏览器本地时区或夏令时影响分组
   return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(ny, nm - 1, nd)) / 86400000)
 }
 
-/**
- * 返回非空分组数组：`[{ key, label, items }]`。
- * `sessions` 的顺序由后端给出（置顶、更新时间倒序），这里只做分组不重排。
+/** 返回非空分组数组：`[{ key, label, items }]`
+ * @param sessions 参数值
+ * @param now 参数值
  */
 export function groupSessions(sessions, now = new Date()) {
   const buckets = {

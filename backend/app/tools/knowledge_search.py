@@ -58,9 +58,7 @@ async def search_knowledge_base(query: str, scope: str = "all", limit: int = 0) 
 
     # 直接等待异步联合检索
     try:
-        result = await RAGService.retrieve_multi(
-            query, collections, rerank_top_k=limit or None
-        )
+        result = await RAGService.retrieve_multi(query, collections, rerank_top_k=limit or None)
     except Exception:
         # 单次检索失败交由模型如实说明
         logger.exception("knowledge retrieval failed")

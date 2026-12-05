@@ -49,7 +49,16 @@ def _parse_ai_datetime(value) -> datetime | None:
 
 
 def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") -> dict:
-    """将模型结果写回活动"""
+    """将模型结果写回活动
+
+    Args:
+        activity: 活动参数
+        parsed: 字典结果
+        provider: 文本结果
+
+    Returns:
+        字典结果
+    """
     raw_source = activity.content_raw or activity.content or ""
     if not activity.content_raw:
         activity.content_raw = raw_source
@@ -94,9 +103,7 @@ def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") ->
         activity.status = "draft"
         changed.append("status->draft")
 
-    activity.field_evidence = {
-        f: str(parsed.get(f"{f}_evidence") or "") for f in EVIDENCE_FIELDS
-    }
+    activity.field_evidence = {f: str(parsed.get(f"{f}_evidence") or "") for f in EVIDENCE_FIELDS}
     activity.field_verified = verified
     conf = parsed.get("confidence")
     activity.field_confidence = conf if isinstance(conf, dict) else {}
@@ -107,10 +114,17 @@ def apply_refinement(activity: Activity, parsed: dict, *, provider: str = "") ->
     return {"changed": changed, "unverified": unverified}
 
 
-async def refine_activity(
-    session: AsyncSession, activity: Activity, *, provider: str = ""
-) -> dict:
-    """整理单条活动并回填校验结果"""
+async def refine_activity(session: AsyncSession, activity: Activity, *, provider: str = "") -> dict:
+    """整理单条活动并回填校验结果
+
+    Args:
+        session: 会话参数
+        activity: 活动参数
+        provider: 文本结果
+
+    Returns:
+        字典结果
+    """
     from app.services.document_service import DocumentService
 
     source = activity.content_raw or activity.content or ""
@@ -129,9 +143,7 @@ async def refine_activity(
     resolved_provider = normalize_refine_provider(provider or None)
 
     try:
-        parsed = await run_llm(
-            DocumentService.refine_activity, source, resolved_provider, timeout=120
-        )
+        parsed = await run_llm(DocumentService.refine_activity, source, resolved_provider, timeout=120)
     except Exception as exc:
         logger.warning("活动 %s 整理失败：%s", activity.id, exc)
         activity.refine_status = "failed"
@@ -157,7 +169,17 @@ async def refine_many(
     provider: str = "",
     progress=None,
 ) -> dict:
-    """批量整理活动"""
+    """批量整理活动
+
+    Args:
+        session_factory: 参数值
+        activity_ids: 参数值
+        provider: 文本结果
+        progress: 参数值
+
+    Returns:
+        字典结果
+    """
     done = failed = skipped = 0
     unverified_fields: list[str] = []
 
@@ -189,10 +211,18 @@ async def refine_many(
     }
 
 
-async def refine_pending(
-    session_factory, *, limit: int = 50, provider: str = "", progress=None
-) -> dict:
-    """整理全部待处理与失败的活动"""
+async def refine_pending(session_factory, *, limit: int = 50, provider: str = "", progress=None) -> dict:
+    """整理全部待处理与失败的活动
+
+    Args:
+        session_factory: 参数值
+        limit: 整数结果
+        provider: 文本结果
+        progress: 参数值
+
+    Returns:
+        字典结果
+    """
     async with session_factory() as session:
         rows = (
             (
@@ -214,17 +244,24 @@ async def refine_pending(
             "total": 0,
             "unverified_fields": [],
         }
-    return await refine_many(
-        session_factory, list(rows), provider=provider, progress=progress
-    )
+    return await refine_many(session_factory, list(rows), provider=provider, progress=progress)
 
 
 async def schedule_refinement(activity_ids: list[int], *, provider: str = "") -> dict:
-    """后台整理导入的活动"""
+    """后台整理导入的活动
+
+    Args:
+        activity_ids: 参数值
+        provider: 文本结果
+
+    Returns:
+        字典结果
+    """
     from app.database.session import async_session
     from app.services.task_tracker import track_background_task
 
     async def _run() -> None:
+        """运行信息"""
         try:
             result = await refine_many(async_session, activity_ids, provider=provider)
             logger.info(

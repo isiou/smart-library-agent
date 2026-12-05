@@ -10,6 +10,7 @@ from app.utils import rate_limit as rl
 
 @pytest.fixture(autouse=True)
 def _clean():
+    """清理信息"""
     rl.reset()
     yield
     rl.reset()
@@ -17,17 +18,20 @@ def _clean():
 
 class _Req:
     def __init__(self, host: str = "10.0.0.1", forwarded_for: str = ""):
+        """初始化信息"""
         self.client = type("C", (), {"host": host})()
         self.headers = {"x-forwarded-for": forwarded_for} if forwarded_for else {}
 
 
 class _User:
     def __init__(self, uid: int = 7):
+        """初始化信息"""
         self.id = uid
 
 
 class TestWindowBehaviour:
     def test_guest_passes_until_the_limit_then_429(self):
+        """测试游客passesuntil上限then429信息"""
         req = _Req()
         for _ in range(rl.GUEST_LIMIT[1]):
             rl.check(req, None)
@@ -46,6 +50,7 @@ class TestWindowBehaviour:
         assert int(exc.value.headers["Retry-After"]) >= 1
 
     def test_logged_in_users_get_a_higher_quota(self):
+        """测试logged用户获取higherquota信息"""
         req = _Req()
         for _ in range(rl.USER_LIMIT[1]):
             rl.check(req, _User())
@@ -61,6 +66,7 @@ class TestWindowBehaviour:
         rl.check(req, _User())  # 不应抛出
 
     def test_different_ips_are_independent(self):
+        """测试differentips判断independent信息"""
         a, b = _Req("10.0.0.1"), _Req("10.0.0.2")
         for _ in range(rl.GUEST_LIMIT[1]):
             rl.check(a, None)
@@ -69,6 +75,7 @@ class TestWindowBehaviour:
         rl.check(b, None)  # 另一个 IP 不受影响
 
     def test_different_accounts_are_independent(self):
+        """测试differentaccounts判断independent信息"""
         req = _Req()
         for _ in range(rl.USER_LIMIT[1]):
             rl.check(req, _User(1))
@@ -86,9 +93,7 @@ class TestWindowBehaviour:
 
         # 把单调时钟往前推一个窗口
         real = rl.time.monotonic
-        monkeypatch.setattr(
-            rl.time, "monotonic", lambda: real() + rl.GUEST_LIMIT[0] + 1
-        )
+        monkeypatch.setattr(rl.time, "monotonic", lambda: real() + rl.GUEST_LIMIT[0] + 1)
         rl.check(req, None)  # 不应抛出
 
 
@@ -98,13 +103,16 @@ class TestIdentity:
         assert rl.identity_for(_Req("1.2.3.4"), None) == "ip:1.2.3.4"
 
     def test_users_are_keyed_by_account(self):
+        """测试用户判断keyedaccount信息"""
         assert rl.identity_for(_Req("1.2.3.4"), _User(42)) == "user:42"
 
     def test_missing_client_does_not_crash(self):
+        """测试缺失客户端doescrash信息"""
         req = type("R", (), {"client": None})()
         assert rl.identity_for(req, None) == "ip:unknown"
 
     def test_forwarded_header_is_ignored_from_untrusted_peer(self, monkeypatch):
+        """测试forwarded请求头判断ignoreduntrustedpeer信息"""
         monkeypatch.setattr(
             "app.config.TRUSTED_PROXY_NETWORKS",
             (rl.ipaddress.ip_network("10.0.0.0/8"),),
@@ -112,6 +120,7 @@ class TestIdentity:
         assert rl.identity_for(_Req("192.0.2.8", "1.2.3.4"), None) == "ip:192.0.2.8"
 
     def test_trusted_proxy_uses_first_untrusted_forwarded_ip(self, monkeypatch):
+        """测试trustedproxy使用firstuntrustedforwardedip信息"""
         monkeypatch.setattr(
             "app.config.TRUSTED_PROXY_NETWORKS",
             (
@@ -123,6 +132,7 @@ class TestIdentity:
         assert rl.identity_for(request, None) == "ip:198.51.100.8"
 
     def test_malformed_forwarded_chain_falls_back_to_peer(self, monkeypatch):
+        """测试malformedforwardedchainfallspeer信息"""
         monkeypatch.setattr(
             "app.config.TRUSTED_PROXY_NETWORKS",
             (rl.ipaddress.ip_network("10.0.0.0/8"),),
@@ -132,6 +142,7 @@ class TestIdentity:
 
 class TestUsageReporting:
     def test_usage_tracks_remaining(self):
+        """测试usagetracksremaining信息"""
         req = _Req()
         for _ in range(3):
             rl.check(req, None)
@@ -149,9 +160,7 @@ class TestSweep:
         assert rl._hits
 
         real = rl.time.monotonic
-        monkeypatch.setattr(
-            rl.time, "monotonic", lambda: real() + rl.GUEST_LIMIT[0] + 1
-        )
+        monkeypatch.setattr(rl.time, "monotonic", lambda: real() + rl.GUEST_LIMIT[0] + 1)
         rl._last_sweep = 0.0  # 允许立即清理
         rl.check(req, None)
         # 旧的空桶已被清掉，只剩刚写入的那一条
@@ -179,7 +188,5 @@ class TestChatEndpoint:
                 "keep_context": False,
             },
         )
-        assert (
-            resp.status_code != 422
-        ), "request must pass validation for this assertion to mean anything"
+        assert resp.status_code != 422, "request must pass validation for this assertion to mean anything"
         assert resp.status_code != 429

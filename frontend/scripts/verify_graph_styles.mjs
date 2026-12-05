@@ -1,6 +1,4 @@
-// 知识图谱状态的语义检查，G6 状态样式写错不会报错，这里直接执行 `graphLayout.js` 导出的回调并断言状态之间有可见差异
-// 把 active 的描边写成和底色一样会让悬停看起来什么都没发生，把 selected 的描边写成一样会让选中连线没有任何反馈
-// 用法：node scripts/verify_graph_styles.mjs
+// 校验图谱节点与边的状态样式存在可见差异
 
 import { createEdgeOptions, createNodeOptions } from '../src/utils/graphLayout.js'
 
@@ -14,6 +12,7 @@ const THEME = {
 
 let failed = 0
 
+/** 检查信息 */
 function check(label, condition, detail = '') {
   if (condition) {
     console.log(`  OK   ${label}`)
@@ -23,6 +22,7 @@ function check(label, condition, detail = '') {
   }
 }
 
+/** 解析信息 */
 function resolve(style, datum) {
   return typeof style === 'function' ? style(datum) : style
 }

@@ -24,7 +24,11 @@ from app.services.space.common import (
 
 
 def iter_seat_rows(path: Path) -> Iterator[dict]:
-    """解析座位预约数据"""
+    """解析座位预约数据
+
+    Args:
+        path: 路径参数
+    """
     with path.open("r", encoding="gbk", errors="replace", newline="") as f:
         reader = csv.DictReader(f)
         for row in reader:
@@ -42,7 +46,11 @@ def iter_seat_rows(path: Path) -> Iterator[dict]:
 
 
 def iter_room_rows(path: Path) -> Iterator[dict]:
-    """解析研讨室预约数据"""
+    """解析研讨室预约数据
+
+    Args:
+        path: 路径参数
+    """
     rows = _xlsx_rows(path, sheet="签到记录", header_row=2)
     header = [_clean(v) for v in next(rows, ())]
     index = {name: i for i, name in enumerate(header) if name}
@@ -63,7 +71,11 @@ def iter_room_rows(path: Path) -> Iterator[dict]:
 
 
 def iter_gate_rows(path: Path) -> Iterator[dict]:
-    """解析门禁刷卡数据"""
+    """解析门禁刷卡数据
+
+    Args:
+        path: 路径参数
+    """
     rows = _xlsx_rows(path, sheet="Sheet2", header_row=1)
     header = [_clean(v) for v in next(rows, ())]
     index = {name: i for i, name in enumerate(header) if name}
@@ -81,7 +93,11 @@ def iter_gate_rows(path: Path) -> Iterator[dict]:
 
 
 def iter_visit_rows(path: Path) -> Iterator[dict]:
-    """解析门禁入馆人次数据"""
+    """解析门禁入馆人次数据
+
+    Args:
+        path: 路径参数
+    """
     rows = _xlsx_rows(path, sheet="Sheet1", header_row=1)
     header = [_clean(v) for v in next(rows, ())]
     index = {name: i for i, name in enumerate(header) if name}
@@ -102,22 +118,52 @@ def iter_visit_rows(path: Path) -> Iterator[dict]:
 
 
 async def import_seat_reservations(session_factory, path: Path) -> int:
-    return await _replace_dataset(
-        session_factory, SeatReservation, iter_seat_rows(path)
-    )
+    """导入seatreservations信息
+
+    Args:
+        session_factory: 参数值
+        path: 路径参数
+
+    Returns:
+        整数结果
+    """
+    return await _replace_dataset(session_factory, SeatReservation, iter_seat_rows(path))
 
 
 async def import_study_rooms(session_factory, path: Path) -> int:
-    return await _replace_dataset(
-        session_factory, StudyRoomReservation, iter_room_rows(path)
-    )
+    """导入studyrooms信息
+
+    Args:
+        session_factory: 参数值
+        path: 路径参数
+
+    Returns:
+        整数结果
+    """
+    return await _replace_dataset(session_factory, StudyRoomReservation, iter_room_rows(path))
 
 
 async def import_gate_accesses(session_factory, path: Path) -> int:
+    """导入gateaccesses信息
+
+    Args:
+        session_factory: 参数值
+        path: 路径参数
+
+    Returns:
+        整数结果
+    """
     return await _replace_dataset(session_factory, GateAccess, iter_gate_rows(path))
 
 
 async def import_gate_visit_counts(session_factory, path: Path) -> int:
-    return await _replace_dataset(
-        session_factory, GateVisitCount, iter_visit_rows(path)
-    )
+    """导入gatevisit统计信息
+
+    Args:
+        session_factory: 参数值
+        path: 路径参数
+
+    Returns:
+        整数结果
+    """
+    return await _replace_dataset(session_factory, GateVisitCount, iter_visit_rows(path))

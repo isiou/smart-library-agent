@@ -78,6 +78,7 @@ from app.routers.chat import _tool_result_status, _tool_step_summary
     ],
 )
 def test_negative_shapes(content: str, expected: str):
+    """测试negativeshapes信息"""
     assert _tool_step_summary(content) == expected
 
 
@@ -99,6 +100,7 @@ def test_negative_shapes(content: str, expected: str):
     ],
 )
 def test_success_is_not_mislabeled(content: str):
+    """测试success判断mislabeled信息"""
     assert _tool_step_summary(content) != "本次未能完成"
     assert _tool_step_summary(content) != "没有找到匹配内容"
 
@@ -121,10 +123,12 @@ def test_catalog_hit_is_not_a_failure():
     ],
 )
 def test_catalog_summaries_map_to_failed_status(summary: str):
+    """测试catalogsummaries映射failed状态"""
     assert _tool_result_status(summary) == "failed"
 
 
 def test_result_count_from_leading_dashes():
+    """测试结果统计leadingdashes信息"""
     content = "检索结果：\n- 《A》\n- 《B》\n- 《C》\n说明文字 - 《不算》"
 
     assert _tool_step_summary(content) == "找到 3 条结果"
@@ -146,6 +150,8 @@ def test_result_count_from_numbered_book_items():
 
 def test_result_count_from_numbered_plain_items():
     """联网搜索的条目是「1. 标题」编号行，条目内缩进的来源行不能重复计数"""
-    content = "互联网搜索「图书馆」的结果：\n\n1. 第一条结果\n   来源：某站点\n\n2. 第二条结果\n   来源：另一站点"
+    content = (
+        "互联网搜索「图书馆」的结果：\n\n1. 第一条结果\n   来源：某站点\n\n2. 第二条结果\n   来源：另一站点"
+    )
 
     assert _tool_step_summary(content) == "找到 2 条结果"

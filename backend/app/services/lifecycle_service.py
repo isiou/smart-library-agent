@@ -41,7 +41,11 @@ class LifecycleStage:
     cautions: tuple[str, ...] = field(default=())
 
     def to_dict(self) -> dict:
-        """转换为可序列化字典"""
+        """转换为可序列化字典
+
+        Returns:
+            字典结果
+        """
         return {
             "stage": self.key,
             "label": self.label,
@@ -170,10 +174,17 @@ _LABEL_MAP = {
 }
 
 
-def infer_stage(
-    grade: str | None, role: str | None = None, *, now: datetime | None = None
-) -> LifecycleStage:
-    """将年级与角色映射到生命周期阶段"""
+def infer_stage(grade: str | None, role: str | None = None, *, now: datetime | None = None) -> LifecycleStage:
+    """将年级与角色映射到生命周期阶段
+
+    Args:
+        grade: 参数值
+        role: 参数值
+        now: 参数值
+
+    Returns:
+        处理结果
+    """
     year = (now or now_local_naive()).year
 
     if role == "teacher":
@@ -220,7 +231,16 @@ def infer_stage(
 def build_lifecycle_block(
     stage: LifecycleStage, *, department: str | None = None, major: str | None = None
 ) -> str:
-    """渲染当前阶段的服务指引"""
+    """渲染当前阶段的服务指引
+
+    Args:
+        stage: 参数值
+        department: 参数值
+        major: 参数值
+
+    Returns:
+        文本结果
+    """
     who = "、".join(p for p in (department, major) if p)
     lines = [LIFECYCLE_HEADER.format(label=stage.label)]
     if who:
@@ -235,7 +255,14 @@ def build_lifecycle_block(
 
 
 def stage_for_user(user) -> LifecycleStage:
-    """包装用户对象为生命周期读者"""
+    """包装用户对象为生命周期读者
+
+    Args:
+        user: 用户参数
+
+    Returns:
+        处理结果
+    """
     if user is None:
         return STAGES[UNKNOWN]
     return infer_stage(getattr(user, "grade", None), getattr(user, "role", None))

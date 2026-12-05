@@ -66,9 +66,7 @@ IMAGE_MIME_BY_SUFFIX = {
     ".gif": "image/gif",
     ".webp": "image/webp",
 }
-ALLOWED_SUFFIXES = (
-    TEXT_SUFFIXES | PDF_SUFFIXES | DOCX_SUFFIXES | set(IMAGE_MIME_BY_SUFFIX)
-)
+ALLOWED_SUFFIXES = TEXT_SUFFIXES | PDF_SUFFIXES | DOCX_SUFFIXES | set(IMAGE_MIME_BY_SUFFIX)
 
 _TEXT_MIME_BY_SUFFIX = {
     ".txt": "text/plain",
@@ -90,14 +88,17 @@ _last_orphan_cleanup = 0.0
 
 
 def _suffix(filename: str) -> str:
+    """suffix信息"""
     return Path(filename or "").suffix.lower()
 
 
 def _safe_name(filename: str) -> str:
+    """safe名称信息"""
     return Path(filename or "附件").name[:120]
 
 
 def _decode_text(data: bytes) -> str:
+    """decode文本信息"""
     for encoding in _TEXT_ENCODINGS:
         try:
             return data.decode(encoding)
@@ -129,6 +130,7 @@ def _extract_docx(data: bytes) -> str:
 
 def _extract_pdf(data: bytes) -> str:
     # 解析前写入临时文件
+    """提取pdf信息"""
     with NamedTemporaryFile(suffix=".pdf", delete=False) as handle:
         handle.write(data)
         temp_path = handle.name
@@ -139,7 +141,14 @@ def _extract_pdf(data: bytes) -> str:
 
 
 def sniff_image_mime(data: bytes) -> str | None:
-    """按文件头识别图片类型"""
+    """按文件头识别图片类型
+
+    Args:
+        data: 数据参数
+
+    Returns:
+        处理结果
+    """
     if data.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -152,13 +161,22 @@ def sniff_image_mime(data: bytes) -> str | None:
 
 
 def extract_text(filename: str, data: bytes) -> str:
-    """按后缀抽取纯文本"""
+    """按后缀抽取纯文本
+
+    Args:
+        filename: 文本结果
+        data: 数据参数
+
+    Returns:
+        文本结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     suffix = _suffix(filename)
     if suffix not in ALLOWED_SUFFIXES:
         allowed = "、".join(sorted(ALLOWED_SUFFIXES))
-        raise ValueError(
-            f"不支持的文件类型 {suffix or '（无扩展名）'}；支持：{allowed}"
-        )
+        raise ValueError(f"不支持的文件类型 {suffix or '（无扩展名）'}；支持：{allowed}")
     if suffix in IMAGE_MIME_BY_SUFFIX:
         raise ValueError("图片文件不进行文本抽取")
 
@@ -179,14 +197,23 @@ def extract_text(filename: str, data: bytes) -> str:
 
 
 def prepare(filename: str, data: bytes) -> dict:
-    """完成格式判定与文本抽取"""
+    """完成格式判定与文本抽取
+
+    Args:
+        filename: 文本结果
+        data: 数据参数
+
+    Returns:
+        字典结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     suffix = _suffix(filename)
     name = _safe_name(filename)
     if suffix not in ALLOWED_SUFFIXES:
         allowed = "、".join(sorted(ALLOWED_SUFFIXES))
-        raise ValueError(
-            f"不支持的文件类型 {suffix or '（无扩展名）'}；支持：{allowed}"
-        )
+        raise ValueError(f"不支持的文件类型 {suffix or '（无扩展名）'}；支持：{allowed}")
 
     if suffix in IMAGE_MIME_BY_SUFFIX:
         mime = sniff_image_mime(data)
@@ -220,26 +247,16 @@ def prepare(filename: str, data: bytes) -> dict:
 
 
 def _guest_bytes() -> int:
+    """游客bytes信息"""
     return sum(len(entry.get("data") or b"") for entry in _GUEST_STORE.values())
 
 
 def _sweep_guests(now: float, *, incoming: int = 0) -> None:
     """淘汰过期与超量游客附件"""
-    for key in [
-        k
-        for k, v in _GUEST_STORE.items()
-        if now - v["created_at"] > ATTACHMENT_TTL_SECONDS
-    ]:
+    for key in [k for k, v in _GUEST_STORE.items() if now - v["created_at"] > ATTACHMENT_TTL_SECONDS]:
         _GUEST_STORE.pop(key, None)
-    while (
-        len(_GUEST_STORE) >= MAX_ATTACHMENTS
-        or _guest_bytes() + incoming > MAX_GUEST_BYTES
-    ):
-        evictable = [
-            k
-            for k, v in _GUEST_STORE.items()
-            if now - v["created_at"] >= _NEW_ENTRY_GRACE_SECONDS
-        ]
+    while len(_GUEST_STORE) >= MAX_ATTACHMENTS or _guest_bytes() + incoming > MAX_GUEST_BYTES:
+        evictable = [k for k, v in _GUEST_STORE.items() if now - v["created_at"] >= _NEW_ENTRY_GRACE_SECONDS]
         victim_pool = evictable or list(_GUEST_STORE)
         if not victim_pool:
             break
@@ -251,14 +268,19 @@ def _evict_owner_beyond_quota(owner: str, *, incoming: int = 1) -> None:
     """淘汰 owner 超出配额的旧附件"""
     own = [k for k, v in _GUEST_STORE.items() if v["owner"] == owner]
     excess = len(own) + incoming - MAX_ATTACHMENTS_PER_OWNER
-    for key in sorted(own, key=lambda k: _GUEST_STORE[k]["created_at"])[
-        : max(excess, 0)
-    ]:
+    for key in sorted(own, key=lambda k: _GUEST_STORE[k]["created_at"])[: max(excess, 0)]:
         _GUEST_STORE.pop(key, None)
 
 
 def summarize(record: dict) -> dict:
-    """生成附件摘要"""
+    """生成附件摘要
+
+    Args:
+        record: 字典结果
+
+    Returns:
+        字典结果
+    """
     return {
         "id": record["id"],
         "name": record["name"],
@@ -279,7 +301,19 @@ async def save_upload(
     user_id: int | None,
     session_id: str | None = None,
 ) -> dict:
-    """保存原件与元数据"""
+    """保存原件与元数据
+
+    Args:
+        db: 参数值
+        prepared: 字典结果
+        data: 数据参数
+        owner: 文本结果
+        user_id: 参数值
+        session_id: 参数值
+
+    Returns:
+        字典结果
+    """
     attachment_id = uuid.uuid4().hex
     storage_key = f"{attachment_id}{_suffix(prepared['name'])}"
     await asyncio.to_thread(get_storage().save, storage_key, data)
@@ -350,7 +384,20 @@ async def load_for_send(
     owner: str,
     user_id: int | None,
 ) -> list[dict]:
-    """读取归属匹配的待发附件"""
+    """读取归属匹配的待发附件
+
+    Args:
+        db: 参数值
+        ids: 参数值
+        owner: 文本结果
+        user_id: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     ordered = list(dict.fromkeys(ids))
     if not ordered:
         return []
@@ -385,9 +432,7 @@ async def load_for_send(
         }
         if row.kind == "image":
             try:
-                record["data"] = await asyncio.to_thread(
-                    get_storage().load, row.storage_key
-                )
+                record["data"] = await asyncio.to_thread(get_storage().load, row.storage_key)
             except OSError as exc:
                 logger.warning("图片附件原件缺失: %s", row.storage_key)
                 raise ValueError("图片附件原件已丢失，请重新上传") from exc
@@ -414,9 +459,7 @@ async def ensure_deepseek_files(db: AsyncSession, records: list[dict]) -> None:
                 continue
         try:
             data = await asyncio.to_thread(get_storage().load, record["storage_key"])
-            uploaded = await files_api.upload_file(
-                data, record["name"], DEEPSEEK_FILE_PURPOSE
-            )
+            uploaded = await files_api.upload_file(data, record["name"], DEEPSEEK_FILE_PURPOSE)
         except (OSError, files_api.FileApiError) as e:
             logger.warning("附件 Files API 上传失败，回退本地文本: %s", e)
             continue
@@ -435,9 +478,7 @@ async def ensure_deepseek_files(db: AsyncSession, records: list[dict]) -> None:
         await db.execute(
             update(ChatAttachment)
             .where(ChatAttachment.id == record["id"])
-            .values(
-                file_id=record["file_id"], file_expires_at=record["file_expires_at"]
-            )
+            .values(file_id=record["file_id"], file_expires_at=record["file_expires_at"])
         )
         await db.commit()
 
@@ -449,7 +490,14 @@ async def bind_to_message(
     message_id: int,
     session_id: str,
 ) -> None:
-    """将附件绑定到消息并消费游客记录"""
+    """将附件绑定到消息并消费游客记录
+
+    Args:
+        db: 参数值
+        records: 参数值
+        message_id: 整数结果
+        session_id: 文本结果
+    """
     persistent_ids = [r["id"] for r in records if r.get("persistent")]
     if persistent_ids:
         await db.execute(
@@ -463,10 +511,17 @@ async def bind_to_message(
             _GUEST_STORE.pop(record["id"], None)
 
 
-async def get_for_download(
-    db: AsyncSession, attachment_id: str, *, user_id: int
-) -> dict | None:
-    """按归属读取原始文件"""
+async def get_for_download(db: AsyncSession, attachment_id: str, *, user_id: int) -> dict | None:
+    """按归属读取原始文件
+
+    Args:
+        db: 参数值
+        attachment_id: 文本结果
+        user_id: 整数结果
+
+    Returns:
+        处理结果
+    """
     result = await db.execute(
         select(ChatAttachment).where(
             ChatAttachment.id == attachment_id,
@@ -484,22 +539,30 @@ async def get_for_download(
     return {"name": row.filename, "mime": row.mime, "data": data}
 
 
-async def storage_keys_for_sessions(
-    db: AsyncSession, session_ids: list[str]
-) -> list[str]:
-    """删除前取出附件存储键"""
+async def storage_keys_for_sessions(db: AsyncSession, session_ids: list[str]) -> list[str]:
+    """删除前取出附件存储键
+
+    Args:
+        db: 参数值
+        session_ids: 参数值
+
+    Returns:
+        处理结果
+    """
     if not session_ids:
         return []
     result = await db.execute(
-        select(ChatAttachment.storage_key).where(
-            ChatAttachment.session_id.in_(session_ids)
-        )
+        select(ChatAttachment.storage_key).where(ChatAttachment.session_id.in_(session_ids))
     )
     return list(result.scalars().all())
 
 
 def delete_files(keys: list[str]) -> None:
-    """删除附件原始文件"""
+    """删除附件原始文件
+
+    Args:
+        keys: 参数值
+    """
     storage = get_storage()
     for key in keys:
         try:
@@ -509,7 +572,15 @@ def delete_files(keys: list[str]) -> None:
 
 
 async def file_ids_for_sessions(db: AsyncSession, session_ids: list[str]) -> list[str]:
-    """删除前取出远端文件 id"""
+    """删除前取出远端文件 id
+
+    Args:
+        db: 参数值
+        session_ids: 参数值
+
+    Returns:
+        处理结果
+    """
     if not session_ids:
         return []
     result = await db.execute(
@@ -522,7 +593,11 @@ async def file_ids_for_sessions(db: AsyncSession, session_ids: list[str]) -> lis
 
 
 async def delete_remote_files(file_ids: list[str]) -> None:
-    """尽力删除 Files API 文件"""
+    """尽力删除 Files API 文件
+
+    Args:
+        file_ids: 参数值
+    """
     for file_id in file_ids:
         try:
             await files_api.delete_file(file_id)
@@ -531,7 +606,14 @@ async def delete_remote_files(file_ids: list[str]) -> None:
 
 
 async def cleanup_orphans(db: AsyncSession) -> int:
-    """清理未发送的过期附件"""
+    """清理未发送的过期附件
+
+    Args:
+        db: 参数值
+
+    Returns:
+        整数结果
+    """
     global _last_orphan_cleanup
     now = time.time()
     if now - _last_orphan_cleanup < _ORPHAN_CLEANUP_INTERVAL:
@@ -548,9 +630,7 @@ async def cleanup_orphans(db: AsyncSession) -> int:
         keys = list(result.scalars().all())
         if not keys:
             return 0
-        await db.execute(
-            delete(ChatAttachment).where(ChatAttachment.storage_key.in_(keys))
-        )
+        await db.execute(delete(ChatAttachment).where(ChatAttachment.storage_key.in_(keys)))
         await db.commit()
         await asyncio.to_thread(delete_files, keys)
         logger.info("已清理 %d 个未发送的过期附件", len(keys))

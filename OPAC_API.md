@@ -1,8 +1,6 @@
 # 厦门大学嘉庚学院图书馆 OPAC 接口文档
 
-本文记录 `http://catalog.xujc.com/opac/` 的真实请求格式与返回结构，面向需要把 OPAC 接入本项目
-`BOOK_DATA_SOURCE=online`、独立脚本或管理工具的开发者。它是根据前端脚本和真实请求整理的
-**非官方文档**，不是汇文软件或图书馆发布的接口契约。
+本文记录 `http://catalog.xujc.com/opac/` 的真实请求格式与返回结构，面向需要把 OPAC 接入本项目 `BOOK_DATA_SOURCE=online`、独立脚本或管理工具的开发者。它是根据前端脚本和真实请求整理的**非官方文档**，不是汇文软件或图书馆发布的接口契约。
 
 > 测试日期：2026-10-25（北京时间）
 > 测试对象：汇文 OPAC v5.7.0.240828，页面入口
@@ -31,12 +29,9 @@
    - 双字段的 `fieldConj` 要放在**第二个字段**（或两个字段都放）；只放第一个字段会被忽略。
      三个及以上字段的 AND/OR 组合结果不稳定，建议拆成多次查询后在应用层合并。
 7. **不要依赖以下接口获取有效数据**：
-   `ajax_search_spec.php` 与 `ajax_search_ebook.php` 本次测试均为 0 条；
-   `ajax_douban.php` 只返回空简介与占位图；`ajax_adv_lend_avl.php`、`ajax_douban_image.php`、
-   `ajax_hist.php` 直接 404。
+   `ajax_search_spec.php` 与 `ajax_search_ebook.php` 本次测试均为 0 条；`ajax_douban.php` 只返回空简介与占位图；`ajax_adv_lend_avl.php`、`ajax_douban_image.php`、`ajax_hist.php` 直接 404。
 8. 本项目 `backend/app/services/catalog_service.py` 已经在用正确的两个核心接口。
-   历史审查中提到的硬编码年份、索书号未转大写、把文献类型当同类书关键词等问题已修复或
-   不再适用于当前实现；在线适配层的当前边界与端点见第 8 节。
+   历史审查中提到的硬编码年份、索书号未转大写、把文献类型当同类书关键词等问题已修复或不再适用于当前实现；在线适配层的当前边界与端点见第 8 节。
 
 ## 2. 快速开始
 
@@ -310,8 +305,7 @@ set-cookie: PHPSESSID=...
 使用注意：
 
 - `locationList` 只有 3 个馆藏地，但实际检索结果的分面里出现过 `00004`（嘉庚光盘库）
-  和 `00007`（嘉庚教师资料库）。做筛选 UI 时应以 `facetsList[].facetList` 为准，
-  不要只依赖这个配置列表。
+  和 `00007`（嘉庚教师资料库）。做筛选 UI 时应以 `facetsList[].facetList` 为准，不要只依赖这个配置列表。
 - `limitersList[0].end` 是 `2026`，会随年份过时；需要开放上限时应取当前年份。
 - `spec_lib`、`ebook_lib` 只表示页面是否显示对应模块，不代表一定有数据。
 - 该接口的 `Content-Type` 同样是 `text/html`，需要按 JSON 解析。
@@ -348,7 +342,9 @@ Content-Type: application/json
 
 ```json
 {
-  "fieldList": [{ "fieldCode": "02", "fieldValue": "人工智能", "fieldConj": "AND" }]
+  "fieldList": [
+    { "fieldCode": "02", "fieldValue": "人工智能", "fieldConj": "AND" }
+  ]
 }
 ```
 
@@ -399,12 +395,9 @@ Content-Type: application/json
 1. `fieldConj` 只写第一个字段会被忽略。
 2. 对两个字段，应把运算符写在第二个字段上，或两个字段都写。
 3. 三个及以上字段的混合 AND/OR 结果无法用简单的左到右布尔组合解释。实测例如
-   `[题名 数学, 责任者 焦李成 OR, 题名 人工智能]` 为 45 条，
-   `[题名 数学, 题名 人工智能, 题名 计算机 OR]` 为 7387 条。
-   生产代码不要依赖三条以上字段的组合语义，建议拆成多次单字段查询后在应用层合并、去重。
+   `[题名 数学, 责任者 焦李成 OR, 题名 人工智能]` 为 45 条，`[题名 数学, 题名 人工智能, 题名 计算机 OR]` 为 7387 条。生产代码不要依赖三条以上字段的组合语义，建议拆成多次单字段查询后在应用层合并、去重。
 
-网页高级检索的行为：每行（除第一行）有一个 AND/OR 开关；前端在构造请求时会把后一行的
-运算符复制到第一行。因此网页双字段 OR 能生效，但 API 调用方不要模仿“只写第一行”的写法。
+网页高级检索的行为：每行（除第一行）有一个 AND/OR 开关；前端在构造请求时会把后一行的运算符复制到第一行。因此网页双字段 OR 能生效，但 API 调用方不要模仿“只写第一行”的写法。
 
 ### 5.4 分面筛选 `filters`
 
@@ -630,8 +623,7 @@ Content-Type: application/json
 | 书目附注     | 有书目                                 |
 | 提要文摘附注 | 本书涵盖人工智能的基础理论与核心技术…… |
 
-字段并不固定，缺失的标签不会出现。值中的中文常以 `&#x...;` 数字字符引用形式出现，
-解析前要执行 HTML 反转义。
+字段并不固定，缺失的标签不会出现。值中的中文常以 `&#x...;` 数字字符引用形式出现，解析前要执行 HTML 反转义。
 
 馆藏表在 `#item`，有 6 列：
 
@@ -639,16 +631,11 @@ Content-Type: application/json
 
 其中“馆藏地”同时包含馆名与架位（例如“嘉庚中文书库 四楼嘉庚新书50架”）。
 
-页面还提供 MARC 格式、预约申请、委托申请、参考书架、评论、相关借阅、相关收藏、CADAL
-电子书、借阅趋势、同作者图书、相似图书等入口；这些入口大多会再请求第 6.5 节的 HTML 片段。
+页面还提供 MARC 格式、预约申请、委托申请、参考书架、评论、相关借阅、相关收藏、CADAL 电子书、借阅趋势、同作者图书、相似图书等入口；这些入口大多会再请求第 6.5 节的 HTML 片段。
 
-**不存在的记录不会返回 404**。`item.php?marc_no=0000000000` 与不带参数都返回 HTTP 200，
-页面里虽然有空的 `dl.booklist` 容器，但没有有效的 `dt` / `dd` 数据，
-且 `document.title` 为空。因此不能用 HTTP 状态判断书目是否存在，
-必须检查有效字段（题名）是否为空。
+**不存在的记录不会返回 404**。`item.php?marc_no=0000000000` 与不带参数都返回 HTTP 200，页面里虽然有空的 `dl.booklist` 容器，但没有有效的 `dt` / `dd` 数据，且 `document.title` 为空。因此不能用 HTTP 状态判断书目是否存在，必须检查有效字段（题名）是否为空。
 
-注意：“请访问厦门大学图书馆书目检索系统查询”**不是**未找到标记 ——
-无复本的有效记录在馆藏表里同样会输出这句话。用它做哨兵会把整类无馆藏书目误判为不存在。
+注意：“请访问厦门大学图书馆书目检索系统查询”**不是**未找到标记 ——无复本的有效记录在馆藏表里同样会输出这句话。用它做哨兵会把整类无馆藏书目误判为不存在。
 
 ### 6.2 `GET /opac/ajax_item.php?marc_no={marcRecNo}`
 
@@ -693,11 +680,12 @@ Content-Type: application/json
 
 ### 6.4 `GET /opac/show_format_marc.php?marc_no={marcNo}`
 
-返回 MARC 机读格式的 HTML 片段。参数不是搜索结果里的 `marcRecNo`，而是 `item.php`
-页面“机读格式(MARC)”链接中的一长串 opaque id。例如：
+返回 MARC 机读格式的 HTML 片段。参数不是搜索结果里的 `marcRecNo`，而是 `item.php` 页面“机读格式(MARC)”链接中的一长串 opaque id。例如：
 
 ```html
-<a href="show_format_marc.php?marc_no=5534043507665467056653610065056854635339"></a>
+<a
+  href="show_format_marc.php?marc_no=5534043507665467056653610065056854635339"
+></a>
 ```
 
 - 用 opaque id 请求：200，返回 000/001/005/010/100… 等 MARC 字段；
@@ -755,8 +743,7 @@ authorValue=焦李成&pageSize=10&page=1
 { "resultList": [], "total": "0" }
 ```
 
-本次用 `焦李成`、`张`、`王`、`Jiao` 等值测试，均返回 0。接口可达，但没有观察到可用的
-责任者规范记录；字段结构无法从非空样本确认。不要把它作为检索主路径。
+本次用 `焦李成`、`张`、`王`、`Jiao` 等值测试，均返回 0。接口可达，但没有观察到可用的责任者规范记录；字段结构无法从非空样本确认。不要把它作为检索主路径。
 
 ### 7.2 `POST /opac/ajax_search_ebook.php`
 
@@ -772,10 +759,7 @@ q=人工智能&sType=02&pageSize=10&page=1
 { "resultList": null, "total": "0" }
 ```
 
-本次用 `Python`、`人工智能` 等值测试，均返回 0。前端模板期望的电子书字段包括
-`NUM`、`TITLE`、`AUTHOR`、`PUBLISHER`、`PUB_YEAR`、`FULL_LINK`、`E_LINK`、`SOURCE_NAME`，
-但这些字段在本次测试中没有得到非空样本。该模块可能与电子书库授权或配置有关，
-不要把“接口返回 200”当成“电子书可用”。
+本次用 `Python`、`人工智能` 等值测试，均返回 0。前端模板期望的电子书字段包括 `NUM`、`TITLE`、`AUTHOR`、`PUBLISHER`、`PUB_YEAR`、`FULL_LINK`、`E_LINK`、`SOURCE_NAME`，但这些字段在本次测试中没有得到非空样本。该模块可能与电子书库授权或配置有关，不要把“接口返回 200”当成“电子书可用”。
 
 ### 7.3 深链与页面跳转
 
@@ -808,9 +792,7 @@ q=人工智能&sType=02&pageSize=10&page=1
 | `/top/top_book.php`                        | 浏览次数          | 排名、题名、责任者、出版信息、索书号、浏览次数                 |
 | `/opac/top100_adv.php`                     | 近 1 个月检索次数 | 热门检索词与次数（单元格文本形如 `人工智能 (48)`）             |
 
-这些页面可以按中图法一级类目筛选（`?cls_no=A`、`?cls_no=T` 等）；评分页还可通过
-`sort=score/person/best/worst` 切换口径。星级不是文本，需从 `star5.gif` 之类的图片名解析。
-标题链接指向 `opac/item.php?marc_no=...`，可直接复用详情接口。
+这些页面可以按中图法一级类目筛选（`?cls_no=A`、`?cls_no=T` 等）；评分页还可通过 `sort=score/person/best/worst` 切换口径。星级不是文本，需从 `star5.gif` 之类的图片名解析。标题链接指向 `opac/item.php?marc_no=...`，可直接复用详情接口。
 
 ### 7.5 图书馆官网书单
 
@@ -835,9 +817,7 @@ q=人工智能&sType=02&pageSize=10&page=1
   `gdread.sslibrary.com` 的电子书；
 - `img`：封面，需相对 `https://library.xujc.com/` 补全。
 
-判断图书与文章：有 `marc_no`、索书号或出版社的是图书；只有推文标题和日期的
-`item_type` 应为 `article`，前端只做外链。列表页 `ul.NUDT-list05 li` 可解析标题、
-日期和文章 URL；“嘉”有新书目前只有文章级信息，没有稳定书目元数据。
+判断图书与文章：有 `marc_no`、索书号或出版社的是图书；只有推文标题和日期的 `item_type` 应为 `article`，前端只做外链。列表页 `ul.NUDT-list05 li` 可解析标题、日期和文章 URL；“嘉”有新书目前只有文章级信息，没有稳定书目元数据。
 
 ### 7.6 简单检索与多字段检索页面
 
@@ -875,8 +855,7 @@ q=人工智能&sType=02&pageSize=10&page=1
 | GET  | `/api/v1/catalog/books/{marc_no}/holdings` | 复本馆藏地、架位与状态                            |
 | GET  | `/api/v1/catalog/highlights`               | OPAC 热门榜与官网书单快照（每组 `limit` 上限 20） |
 
-`db` 模式下检索/详情/馆藏返回 409，`config` 仍返回本地模式信息；本地面向管理端的
-`/api/v1/books` 端点不变。
+`db` 模式下检索/详情/馆藏返回 409，`config` 仍返回本地模式信息；本地面向管理端的 `/api/v1/books` 端点不变。
 
 `search` 的应用层限制：
 
@@ -900,11 +879,9 @@ q=人工智能&sType=02&pageSize=10&page=1
 | `recommend_books`     | 按偏好并发检索 OPAC，去重后最多 8 本；空偏好时按入藏日期取候选                                      |
 | `get_book_highlights` | 读取热门榜与官网书单快照；`kind` 支持 borrow/score/favorite/view/search/curated                     |
 
-工具描述会明确说明在线模式不含本地借阅状态、不能执行预约/委托/借阅操作；
-游客模式不保存推荐记录，登录用户的推荐记录仍会写入 `RecommendationRecord`。
+工具描述会明确说明在线模式不含本地借阅状态、不能执行预约/委托/借阅操作；游客模式不保存推荐记录，登录用户的推荐记录仍会写入 `RecommendationRecord`。
 
-搜索页在 online 模式下隐藏本地分类、馆藏总数与“浏览全部馆藏”，详情抽屉展示
-OPAC 的复本列表与“在 OPAC 查看原始记录”链接。本地管理端的图书增删改仍走本地库。
+搜索页在 online 模式下隐藏本地分类、馆藏总数与“浏览全部馆藏”，详情抽屉展示 OPAC 的复本列表与“在 OPAC 查看原始记录”链接。本地管理端的图书增删改仍走本地库。
 
 ### 8.3 仍需注意
 
@@ -942,8 +919,7 @@ OPAC 的复本列表与“在 OPAC 查看原始记录”链接。本地管理端
 | `docTypeName`                 | 无直接对应列                    | 它是文献类型，不是分类；不要写进 `Book.category`                   |
 | `clsNoFacet` / `中图法分类号` | 可用于 `Book.category`          | 只有分类号，需映射为完整类别名后再复用                             |
 
-OPAC 的一条书目可以对应多个复本、多个馆藏地，而本地 `Book.location_id` 是单一位置；
-需要保留多馆藏时应在本地拆成馆藏表或只选一个主馆藏地，不要把多个馆藏地拼成一个字符串。
+OPAC 的一条书目可以对应多个复本、多个馆藏地，而本地 `Book.location_id` 是单一位置；需要保留多馆藏时应在本地拆成馆藏表或只选一个主馆藏地，不要把多个馆藏地拼成一个字符串。
 
 ### 9.3 并发、缓存与错误处理
 

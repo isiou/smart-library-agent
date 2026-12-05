@@ -18,6 +18,7 @@ from app.utils.context import current_user_id, current_user_role
 
 @contextmanager
 def _as_user(user_id: int | None, role: str | None = None):
+    """用户信息"""
     token_user = current_user_id.set(user_id)
     token_role = current_user_role.set(role)
     try:
@@ -28,11 +29,17 @@ def _as_user(user_id: int | None, role: str | None = None):
 
 
 async def _pick_books(count: int = 2):
+    """抽取图书信息
+
+    Args:
+        count: 整数结果
+
+    Returns:
+        处理结果
+    """
     async with async_session() as session:
         rows = (
-            await session.execute(
-                select(Book.id, Book.title, Book.category).order_by(Book.id).limit(50)
-            )
+            await session.execute(select(Book.id, Book.title, Book.category).order_by(Book.id).limit(50))
         ).all()
     if not rows:
         pytest.skip("测试库没有书目，无法验证借阅工具")
@@ -48,6 +55,7 @@ async def _pick_books(count: int = 2):
 
 
 async def _make_probe_user(username: str) -> int:
+    """构造probe用户信息"""
     async with async_session() as session:
         user = User(username=username, password_hash="probe", role="student")
         session.add(user)
@@ -58,18 +66,22 @@ async def _make_probe_user(username: str) -> int:
 
 
 async def _cleanup_user(user_id: int, username: str):
+    """cleanup用户信息"""
     async with async_session() as session:
-        await session.execute(
-            delete(BorrowingRecord).where(BorrowingRecord.user_id == user_id)
-        )
-        await session.execute(
-            delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id)
-        )
+        await session.execute(delete(BorrowingRecord).where(BorrowingRecord.user_id == user_id))
+        await session.execute(delete(UserPreferenceTag).where(UserPreferenceTag.user_id == user_id))
         await session.execute(delete(User).where(User.username == username))
         await session.commit()
 
 
 async def _seed_borrowings(user_id: int, other_id: int, books):
+    """播种borrowings信息
+
+    Args:
+        user_id: 整数结果
+        other_id: 整数结果
+        books: 图书参数
+    """
     async with async_session() as session:
         session.add(
             BorrowingRecord(
@@ -93,6 +105,12 @@ async def _seed_borrowings(user_id: int, other_id: int, books):
 
 
 async def _seed_reading_profile(user_id: int, books):
+    """播种阅读资料信息
+
+    Args:
+        user_id: 整数结果
+        books: 图书参数
+    """
     async with async_session() as session:
         for index in range(5):
             session.add(
@@ -104,15 +122,12 @@ async def _seed_reading_profile(user_id: int, books):
                     status="returned",
                 )
             )
-        session.add(
-            UserPreferenceTag(
-                user_id=user_id, tag="探针偏好", weight=3.0, source="chat"
-            )
-        )
+        session.add(UserPreferenceTag(user_id=user_id, tag="探针偏好", weight=3.0, source="chat"))
         await session.commit()
 
 
 def test_get_my_borrowing_is_scoped_to_the_logged_in_user():
+    """测试获取my借阅判断scopedlogged用户信息"""
     from app.tools.reader import get_my_borrowing
 
     books = asyncio.run(_pick_books(2))
@@ -135,6 +150,7 @@ def test_get_my_borrowing_is_scoped_to_the_logged_in_user():
 
 
 def test_get_my_borrowing_requires_login():
+    """测试获取my借阅requires登录信息"""
     from app.tools.reader import get_my_borrowing
 
     with _as_user(None):
@@ -143,6 +159,7 @@ def test_get_my_borrowing_requires_login():
 
 
 def test_get_my_reading_profile_reports_own_facts():
+    """测试获取my阅读资料报告ownfacts信息"""
     from app.tools.reader import get_my_reading_profile
 
     books = asyncio.run(_pick_books(2))
@@ -162,6 +179,14 @@ def test_get_my_reading_profile_reports_own_facts():
 
 
 def test_find_reading_peers_hides_private_and_private_affiliation(monkeypatch):
+    """测试find阅读peershidesprivateprivateaffiliation信息
+
+    Args:
+        monkeypatch: 参数值
+
+    Returns:
+        处理结果
+    """
     from app.tools.reader import find_reading_peers
 
     me = igs.InterestProfile(
@@ -199,6 +224,7 @@ def test_find_reading_peers_hides_private_and_private_affiliation(monkeypatch):
     )
 
     async def fake_snapshot(_session):
+        """fake快照信息"""
         return [me, public, private], []
 
     monkeypatch.setattr(igs, "load_snapshot", fake_snapshot)
@@ -211,6 +237,14 @@ def test_find_reading_peers_hides_private_and_private_affiliation(monkeypatch):
 
 
 def test_list_reading_communities_respects_member_visibility(monkeypatch):
+    """测试列出阅读communitiesrespectsmembervisibility信息
+
+    Args:
+        monkeypatch: 参数值
+
+    Returns:
+        处理结果
+    """
     from app.tools.reader import list_reading_communities
 
     me = igs.InterestProfile(
@@ -250,6 +284,7 @@ def test_list_reading_communities_respects_member_visibility(monkeypatch):
     other = igs.Community("历史社", "历史", ["历史"], [(3, 0.9)])
 
     async def fake_snapshot(_session):
+        """fake快照信息"""
         return [me, public, private], [joined, other]
 
     monkeypatch.setattr(igs, "load_snapshot", fake_snapshot)

@@ -25,7 +25,11 @@ _stats_cache: tuple[float, LayoutStatsOut] | None = None
 
 @router.get("/floors", response_model=LayoutOut)
 async def get_floors() -> LayoutOut:
-    """返回四层平面、分区、书架图元与版本说明"""
+    """返回四层平面、分区、书架图元与版本说明
+
+    Returns:
+        处理结果
+    """
     return LayoutOut(**svc.floors_payload())
 
 
@@ -47,18 +51,25 @@ async def locate_book(
         call_no: 索书号
         shelf_text: 架位文本
         shelf_number: 架号
+
+    Returns:
+        处理结果
     """
     return LocateOut(**svc.locate(call_no, shelf_text, shelf_number))
 
 
 @router.get("/stats", response_model=LayoutStatsOut)
 async def get_stats(session: AsyncSession = Depends(get_session)) -> LayoutStatsOut:
-    """统计各学科区的在馆册数，按索书号前两位归类"""
+    """统计各学科区的在馆册数，按索书号前两位归类
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     global _stats_cache
-    if (
-        _stats_cache is not None
-        and time.monotonic() - _stats_cache[0] < _STATS_TTL_SECONDS
-    ):
+    if _stats_cache is not None and time.monotonic() - _stats_cache[0] < _STATS_TTL_SECONDS:
         return _stats_cache[1]
 
     totals: dict[str, int] = {}
@@ -80,9 +91,7 @@ async def get_stats(session: AsyncSession = Depends(get_session)) -> LayoutStats
             totals[zone_id] = totals.get(zone_id, 0) + int(count)
 
     zones = [
-        ZoneCountOut(
-            key=item["key"], count=totals.get(item["key"], 0), floor=item["floor"]
-        )
+        ZoneCountOut(key=item["key"], count=totals.get(item["key"], 0), floor=item["floor"])
         for item in svc.floors_payload()["legend"]
     ]
     _stats_cache = (

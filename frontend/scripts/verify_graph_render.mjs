@@ -1,7 +1,4 @@
-// 图谱布局质量的回归检查，用 G6 使用的同一份布局配置跑无头布局，测量重叠、包围盒与按 fit 上限换算后的标签与节点像素
-// 布局参数错了没有任何东西会报错，页面照常渲染只是节点叠成一团、标签一个都看不见
-// 参数从 `src/utils/graphLayout.js` 与 `graphModel.js` 导入而不在此复制，复制后改了组件忘了改检查会继续通过，那是在测副本
-// 用法：node scripts/verify_graph_render.mjs
+// 校验图谱布局的无头渲染质量：重叠、包围盒与标签像素
 
 import { CircularLayout, ConcentricLayout, D3ForceLayout, RadialLayout } from '@antv/layout'
 
@@ -33,16 +30,26 @@ const ACCEPT = {
 
 let failed = 0
 
+/** fail信息 */
 function fail(message) {
   failed += 1
   console.log(`  FAIL ${message}`)
 }
 
+/** ok信息 */
 function ok(message) {
   console.log(`  OK   ${message}`)
 }
 
 // 形态模仿真实数据的幂律分布，少数枢纽加大量长尾
+/**
+ * synthetic图谱信息
+ *
+ * @param tails 参数值
+ * @param hubs 参数值
+ *
+ * @returns 处理结果
+ */
 function syntheticGraph(tails = 25, hubs = 5) {
   const nodes = []
   const edges = []
@@ -60,6 +67,16 @@ function syntheticGraph(tails = 25, hubs = 5) {
 }
 
 // 跑一次真实布局并测量显示质量
+/**
+ * 运行信息
+ *
+ * @param label 参数值
+ * @param graph 参数值
+ * @param budget 参数值
+ * @param focusedId 参数值
+ *
+ * @returns 处理结果
+ */
 async function run(label, graph, budget = 30, focusedId = '') {
   const sub = selectSubgraph(graph.nodes, graph.edges, { budget, focusedId })
   const nodes = sub.nodes.map((node) => ({
@@ -99,8 +116,7 @@ async function run(label, graph, budget = 30, focusedId = '') {
     }
   }
 
-  // 标签碰撞检查覆盖标签压节点与标签压标签，只查圆环与同心圆，这两种排布标签密集且重叠正是读者看到的问题
-  // d3-force 大图的标签按额度收敛，改由 verify_graph_styles 的标签数量约束把关
+  // 校验圆环与同心圆排布的标签碰撞
   let labelCollisions = null
   if (options.type === 'circular' || options.type === 'concentric') {
     const labelled = pickLabelled(sub.nodes, sub.edges, {
@@ -175,6 +191,11 @@ async function run(label, graph, budget = 30, focusedId = '') {
   }
 }
 
+/**
+ * report信息
+ *
+ * @param result 参数值
+ */
 function report(result) {
   const collisionText = result.labelCollisions === null ? '—' : `${result.labelCollisions} 处`
   console.log(
@@ -209,6 +230,9 @@ function report(result) {
   }
 }
 
+/**
+ * main信息
+ */
 async function main() {
   console.log('图谱渲染质量（用 graphLayout.js 里的真实参数跑无头布局）')
   console.log('='.repeat(74))

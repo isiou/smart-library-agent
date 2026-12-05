@@ -1,4 +1,4 @@
-"""DeepSeek 接口对齐：端点、认证、请求参数与流式事件必须与官方文档一致。 对齐基准：https://api-docs.deepseek.com/zh-cn/guides/build_a_chatbot 与 https://api-docs.deepseek.com/zh-cn/guides/responses_api"""
+"""校验 DeepSeek 接口端点、认证、请求参数与流式事件与官方文档一致；基准为 https://api-docs.deepseek.com/zh-cn/guides/build_a_chatbot 与 https://api-docs.deepseek.com/zh-cn/guides/responses_api"""
 
 from __future__ import annotations
 
@@ -46,6 +46,7 @@ def _capture(seen: dict) -> httpx2.Client:
     """记录出站请求并返回固定响应"""
 
     def handler(request: httpx2.Request) -> httpx2.Response:
+        """处理器信息"""
         seen["url"] = str(request.url)
         seen["headers"] = dict(request.headers)
         seen["body"] = json.loads(request.content)
@@ -70,10 +71,7 @@ def _model(seen: dict, **kwargs) -> DeepSeekChatOpenAI:
 class TestEndpointContract:
     def test_responses_endpoint_has_no_v1_prefix(self):
         """文档的 base_url 不带 /v1，响应端点就是 /responses"""
-        assert (
-            api_url("https://api.deepseek.com", "/responses")
-            == "https://api.deepseek.com/responses"
-        )
+        assert api_url("https://api.deepseek.com", "/responses") == "https://api.deepseek.com/responses"
 
     def test_tools_endpoint_keeps_single_v1(self):
         """Search / Fetch 在 /v1/tools 下；基址误带 /v1 时不能拼成 /v1/v1"""
@@ -166,6 +164,7 @@ class TestResponsesPayload:
         seen: dict = {}
 
         def handler(request: httpx2.Request) -> httpx2.Response:
+            """处理器信息"""
             seen["body"] = json.loads(request.content)
             return httpx2.Response(200, json=_completion())
 
@@ -175,9 +174,7 @@ class TestResponsesPayload:
                 {"type": "input_file", "file_id": "file-api-1"},
             ]
         )
-        async with httpx2.AsyncClient(
-            transport=httpx2.MockTransport(handler)
-        ) as client:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
             model = DeepSeekChatOpenAI(
                 model="deepseek-flash",
                 api_key="sk-test",
@@ -194,6 +191,7 @@ class TestResponsesPayload:
 
 class TestFactoryWiring:
     def test_plain_request_disables_thinking(self, monkeypatch):
+        """测试plain请求disablesthinking信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         model = factory.build_chat_model()
@@ -210,6 +208,7 @@ class TestFactoryWiring:
         assert model.reasoning_effort == "high"
 
     def test_server_web_tools_follow_the_per_turn_switch(self, monkeypatch):
+        """测试服务端webtoolsfollowperturnswitch信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         monkeypatch.setattr(factory, "server_web_tools_available", lambda: True)
@@ -221,18 +220,18 @@ class TestFactoryWiring:
         assert factory.build_chat_model(web_search=False).server_tools == ()
 
     def test_safety_check_is_omitted_when_off(self, monkeypatch):
+        """测试safety检查判断omittedoff信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         monkeypatch.setattr(factory, "DEEPSEEK_SAFETY_CHECK", "off")
         assert factory.build_chat_model().extra_body is None
 
     def test_safety_check_is_forwarded_when_enabled(self, monkeypatch):
+        """测试safety检查判断forwardedenabled信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         monkeypatch.setattr(factory, "DEEPSEEK_SAFETY_CHECK", "high")
-        assert factory.build_chat_model().extra_body == {
-            "safety_check": {"level": "high"}
-        }
+        assert factory.build_chat_model().extra_body == {"safety_check": {"level": "high"}}
 
 
 class TestReasoningStream:
@@ -265,10 +264,23 @@ class TestReasoningStream:
         assert block["content"] == [{"type": "reasoning_text", "text": "先检索"}]
 
     def test_reasoning_blocks_aggregate_without_losing_text(self):
+        """测试推理blocksaggregatelosing文本信息
+
+        Returns:
+            处理结果
+        """
         install_reasoning_text_stream()
         import langchain_openai.chat_models.base as base
 
         def convert(delta: str):
+            """convert信息
+
+            Args:
+                delta: 文本结果
+
+            Returns:
+                处理结果
+            """
             chunk = SimpleNamespace(
                 type="response.reasoning_text.delta",
                 delta=delta,
@@ -301,6 +313,7 @@ class TestReasoningStream:
 
 class TestCitationsAndRefusal:
     def test_url_citations_become_web_sources(self):
+        """测试链接citationsbecomeweb来源信息"""
         message = AIMessage(
             content=[
                 {
@@ -334,6 +347,7 @@ class TestCitationsAndRefusal:
         ]
 
     def test_refusal_block_is_detected(self):
+        """测试refusal块判断detected信息"""
         message = AIMessage(content=[{"type": "refusal", "refusal": "blocked"}])
         assert extract_refusal(message) == "blocked"
         assert extract_refusal(AIMessage(content="正常回答")) is None
@@ -341,11 +355,9 @@ class TestCitationsAndRefusal:
 
 class TestToolFiltering:
     def test_local_web_tools_can_be_excluded(self):
+        """测试本地webtools判断beexcluded信息"""
         ToolRegistry.initialize_defaults()
-        names = {
-            tool.name
-            for tool in ToolRegistry.get_all(exclude=("search_web", "fetch_web_page"))
-        }
+        names = {tool.name for tool in ToolRegistry.get_all(exclude=("search_web", "fetch_web_page"))}
         assert "search_web" not in names
         assert "fetch_web_page" not in names
         assert "search_books" in names
@@ -355,10 +367,9 @@ class _FakeChunk:
     """最小流式分片：只暴露回答文本与思考内容"""
 
     def __init__(self, content: str = "", reasoning: str | None = None):
+        """初始化信息"""
         self.content = content
-        self.additional_kwargs = (
-            {"reasoning_content": reasoning} if reasoning is not None else {}
-        )
+        self.additional_kwargs = {"reasoning_content": reasoning} if reasoning is not None else {}
         self.tool_call_chunks: list = []
 
 
@@ -366,9 +377,11 @@ class _FakeAgent:
     """按预设延迟回放事件的 Agent 替身"""
 
     def __init__(self, events: list[tuple[float, dict]]):
+        """初始化信息"""
         self.events = events
 
     async def astream_events(self, *args, **kwargs):
+        """astreamevents信息"""
         for delay, event in self.events:
             if delay:
                 await asyncio.sleep(delay)
@@ -376,19 +389,20 @@ class _FakeAgent:
 
 
 def _install_fake_agent(monkeypatch, events: list[tuple[float, dict]]) -> None:
+    """installfakeagent信息"""
+
     async def fake_get_agent(cls, persona_key=None, thinking=False, server_web=False):
+        """fake获取agent信息"""
         return _FakeAgent(events)
 
     monkeypatch.setattr(AgentService, "_get_agent", classmethod(fake_get_agent))
 
 
 async def _run(monkeypatch, events: list[tuple[float, dict]], **kwargs) -> list[dict]:
+    """运行信息"""
     _install_fake_agent(monkeypatch, events)
     return [
-        event
-        async for event in AgentService.run_stream(
-            [{"role": "user", "content": "测试问题"}], **kwargs
-        )
+        event async for event in AgentService.run_stream([{"role": "user", "content": "测试问题"}], **kwargs)
     ]
 
 
@@ -452,9 +466,7 @@ class TestRefusalHandling:
 class TestServerWebCitations:
     async def test_url_citations_become_sources(self, monkeypatch):
         """服务端联网模式下，引用注解要进来源收集器，由 SSE 下发"""
-        monkeypatch.setattr(
-            "app.services.agent_service.server_web_tools_available", lambda: True
-        )
+        monkeypatch.setattr("app.services.agent_service.server_web_tools_available", lambda: True)
         collector = SourcesCollector()
         token = current_sources.set(collector)
 
@@ -504,9 +516,11 @@ class _FakeCompletions:
     """记录 Chat Completions 的请求参数"""
 
     def __init__(self, seen: dict):
+        """初始化信息"""
         self.seen = seen
 
     def create(self, **kwargs):
+        """创建信息"""
         self.seen.update(kwargs)
         message = SimpleNamespace(content="整理结果")
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
@@ -516,6 +530,7 @@ class _FakeOpenAI:
     """只暴露 `chat.completions.create` 的最小客户端"""
 
     def __init__(self, seen: dict):
+        """初始化信息"""
         self.chat = SimpleNamespace(completions=_FakeCompletions(seen))
 
 
@@ -523,16 +538,17 @@ class TestForcedThinking:
     """服务端约束：客户端工具 + 服务端联网 / 高等级审核必须处于思考模式"""
 
     def test_server_web_forces_thinking(self):
+        """测试服务端webforcesthinking信息"""
         assert effective_thinking(False, True) is True
 
     def test_user_choice_is_preserved(self):
+        """测试用户choice判断preserved信息"""
         assert effective_thinking(True, False) is True
         assert effective_thinking(False, False) is False
 
     def test_safety_high_forces_thinking(self, monkeypatch):
-        monkeypatch.setattr(
-            "app.services.agent_service.safety_check_requires_thinking", lambda: True
-        )
+        """测试safetyhighforcesthinking信息"""
+        monkeypatch.setattr("app.services.agent_service.safety_check_requires_thinking", lambda: True)
         assert effective_thinking(False, False) is True
 
     async def test_reasoning_is_hidden_when_user_did_not_ask(self, monkeypatch):
@@ -573,9 +589,7 @@ class TestDocumentRefine:
         monkeypatch.setattr(document_service, "_deepseek_client", None)
 
         with document_service._get_deepseek_client() as client:
-            assert (
-                client.timeout.connect == document_service.LLM_CONNECT_TIMEOUT_SECONDS
-            )
+            assert client.timeout.connect == document_service.LLM_CONNECT_TIMEOUT_SECONDS
             assert client.timeout.pool == document_service.LLM_CONNECT_TIMEOUT_SECONDS
             assert client.timeout.read == document_service.LLM_READ_TIMEOUT_SECONDS
             assert client.timeout.write == document_service.LLM_READ_TIMEOUT_SECONDS
@@ -586,9 +600,7 @@ class TestDocumentRefine:
         from app.services import document_service
 
         seen: dict = {}
-        monkeypatch.setattr(
-            document_service, "_get_deepseek_client", lambda: _FakeOpenAI(seen)
-        )
+        monkeypatch.setattr(document_service, "_get_deepseek_client", lambda: _FakeOpenAI(seen))
 
         assert document_service._invoke_deepseek("系统提示", "正文") == "整理结果"
         assert seen["extra_body"] == {"thinking": {"type": "disabled"}}

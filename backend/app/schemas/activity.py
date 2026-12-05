@@ -42,19 +42,43 @@ class ActivityBase(BaseModel):
     @field_validator("start_at", "end_at", mode="after")
     @classmethod
     def to_local_wall_clock(cls, v: datetime | None) -> datetime | None:
-        """归一化为北京时间 naive"""
+        """归一化为北京时间 naive
+
+        Args:
+            v: 参数值
+
+        Returns:
+            处理结果
+        """
         return normalize_local_naive(v)
 
     @field_validator("registration_url", "cover_image_url")
     @classmethod
     def valid_optional_url(cls, v: str | None) -> str | None:
-        """校验可选 HTTP URL"""
+        """校验可选 HTTP URL
+
+        Args:
+            v: 参数值
+
+        Returns:
+            处理结果
+        """
         return _validate_optional_http_url(v)
 
     @field_validator("kind")
     @classmethod
     def valid_kind(cls, v: str) -> str:
-        """校验活动类型取值"""
+        """校验活动类型取值
+
+        Args:
+            v: 文本结果
+
+        Returns:
+            文本结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         if v not in KINDS:
             raise ValueError(f"活动类型必须是以下之一：{'、'.join(KINDS)}")
         return v
@@ -62,7 +86,17 @@ class ActivityBase(BaseModel):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str) -> str:
-        """校验活动状态取值"""
+        """校验活动状态取值
+
+        Args:
+            v: 文本结果
+
+        Returns:
+            文本结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         if v not in STATUSES:
             raise ValueError(f"活动状态必须是以下之一：{'、'.join(STATUSES)}")
         return v
@@ -70,7 +104,18 @@ class ActivityBase(BaseModel):
     @field_validator("end_at")
     @classmethod
     def end_after_start(cls, v: datetime | None, info) -> datetime | None:
-        """结束时间早于开始时间是录入错误，不是合法数据"""
+        """结束时间早于开始时间是录入错误，不是合法数据
+
+        Args:
+            v: 参数值
+            info: 参数值
+
+        Returns:
+            处理结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         start = info.data.get("start_at")
         if v is not None and start is not None and v < start:
             raise ValueError("end_at 不能早于 start_at")
@@ -102,19 +147,43 @@ class ActivityUpdate(BaseModel):
     @field_validator("start_at", "end_at", mode="after")
     @classmethod
     def to_local_wall_clock(cls, v: datetime | None) -> datetime | None:
-        """归一化为北京时间 naive"""
+        """归一化为北京时间 naive
+
+        Args:
+            v: 参数值
+
+        Returns:
+            处理结果
+        """
         return normalize_local_naive(v)
 
     @field_validator("registration_url", "cover_image_url")
     @classmethod
     def valid_optional_url(cls, v: str | None) -> str | None:
-        """校验可选 HTTP URL"""
+        """校验可选 HTTP URL
+
+        Args:
+            v: 参数值
+
+        Returns:
+            处理结果
+        """
         return _validate_optional_http_url(v)
 
     @field_validator("kind")
     @classmethod
     def valid_kind(cls, v: str | None) -> str | None:
-        """校验活动类型取值，允许为空"""
+        """校验活动类型取值，允许为空
+
+        Args:
+            v: 参数值
+
+        Returns:
+            处理结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         if v is not None and v not in KINDS:
             raise ValueError(f"活动类型必须是以下之一：{'、'.join(KINDS)}")
         return v
@@ -122,7 +191,17 @@ class ActivityUpdate(BaseModel):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str | None) -> str | None:
-        """校验活动状态取值，允许为空"""
+        """校验活动状态取值，允许为空
+
+        Args:
+            v: 参数值
+
+        Returns:
+            处理结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         if v is not None and v not in STATUSES:
             raise ValueError(f"活动状态必须是以下之一：{'、'.join(STATUSES)}")
         return v
@@ -130,7 +209,18 @@ class ActivityUpdate(BaseModel):
     @field_validator("end_at")
     @classmethod
     def end_after_start(cls, v: datetime | None, info) -> datetime | None:
-        """结束时间早于开始时间是录入错误，不是合法数据"""
+        """结束时间早于开始时间是录入错误，不是合法数据
+
+        Args:
+            v: 参数值
+            info: 参数值
+
+        Returns:
+            处理结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         start = info.data.get("start_at")
         if v is not None and start is not None and v < start:
             raise ValueError("end_at 不能早于 start_at")

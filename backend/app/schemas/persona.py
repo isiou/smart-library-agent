@@ -35,9 +35,7 @@ class LifecycleMeOut(BaseModel):
     grade: str | None = None
     department: str | None = None
     major: str | None = None
-    inferred_from: str = Field(
-        description="服务阶段的推导来源：grade_year / grade_label / role / none"
-    )
+    inferred_from: str = Field(description="服务阶段的推导来源：grade_year / grade_label / role / none")
 
 
 class PersonaListOut(BaseModel):

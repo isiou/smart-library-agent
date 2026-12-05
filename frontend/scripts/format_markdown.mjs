@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-/**
- * 格式化仓库内所有第一方 Markdown。
- *
- * Prettier CLI 的 glob 从 frontend/ 出发会扫到 ../backend/.venv 与 node_modules，
- * 这里改用显式目录遍历，跳过依赖、运行期数据与工具缓存。
- */
+/** 格式化仓库内所有第一方 Markdown */
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,9 +22,10 @@ const SKIP_DIRS = new Set([
   'node_modules',
 ])
 
-// pytest 的 basetemp 目录（.gitignore 的 pytest-of-*）只放测试产物，不参与格式检查。
+// pytest 的 basetemp 目录（.gitignore 的 pytest-of-*）只放测试产物，不参与格式检查
 const isIgnoredDir = (name) => SKIP_DIRS.has(name) || name.startsWith('pytest-of-')
 
+/** collect信息 */
 async function collect(dir, files) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue

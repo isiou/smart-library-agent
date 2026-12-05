@@ -13,6 +13,9 @@ def build_review_prompt(payload_json: str) -> str:
 
     Args:
         payload_json: 调用方以 ensure_ascii=False 生成的待审数据 JSON
+
+    Returns:
+        文本结果
     """
     return (
         f"{REVIEW_INSTRUCTIONS}\n\n"

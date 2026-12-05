@@ -49,5 +49,9 @@ class WechatProvider(ABC):
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """返回未配置时的管理员提示"""
+        """返回未配置时的管理员提示
+
+        Returns:
+            文本结果
+        """
         return f"公众号同步服务 {cls.name} 未配置"

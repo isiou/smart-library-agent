@@ -94,9 +94,7 @@ class TestGetBookLocationByIdentifier:
 
     async def test_identifier_beats_title(self, sample_book):
         """书名错误但索书号正确时按索书号命中"""
-        result = await get_book_location.ainvoke(
-            {"call_no": TEST_CALL, "title": "完全不存在的书名XYZ"}
-        )
+        result = await get_book_location.ainvoke({"call_no": TEST_CALL, "title": "完全不存在的书名XYZ"})
         assert TEST_TITLE in result
 
     async def test_falls_back_to_title_and_says_so(self, sample_book):
@@ -147,9 +145,7 @@ class TestSearchBooksByIdentifier:
 class TestMultiKeywordSearch:
     """标题多关键词按空格拆词并跨字段 AND"""
 
-    async def test_search_books_matches_terms_across_title_and_author(
-        self, sample_book
-    ):
+    async def test_search_books_matches_terms_across_title_and_author(self, sample_book):
         """检索工具跨书名与作者命中多关键词"""
         result = await search_books.ainvoke({"query": "测试用书 测试作者"})
         assert TEST_TITLE in result
@@ -159,9 +155,7 @@ class TestMultiKeywordSearch:
         result = await get_book_detail.ainvoke({"title": "测试用书 标识符检索"})
         assert TEST_TITLE in result
 
-    async def test_location_title_fallback_matches_space_separated_title(
-        self, sample_book
-    ):
+    async def test_location_title_fallback_matches_space_separated_title(self, sample_book):
         """架位工具的书名回退按空格分词命中"""
         result = await get_book_location.ainvoke({"title": "测试用书 标识符检索"})
         assert TEST_TITLE in result
@@ -247,9 +241,7 @@ class TestHttpBookRoutes:
         response = client.get("/api/v1/books/search", params={"q": "测试用书"})
         assert TEST_TITLE in [b["title"] for b in response.json()["items"]]
 
-    def test_location_route_does_not_404_without_location_row(
-        self, client, sample_book
-    ):
+    def test_location_route_does_not_404_without_location_row(self, client, sample_book):
         """无 Location 行时架位端点仍返回 200"""
         response = client.get(f"/api/v1/books/{sample_book}/location")
         assert response.status_code == 200

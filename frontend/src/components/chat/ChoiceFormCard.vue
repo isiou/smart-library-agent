@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 对话中的选择表单卡片。
- *
- * 只负责展示 schema、校验必填并组织一条普通用户消息；发送仍由父组件走现有
- * `sendMessage()`。表单只对最新一条助手消息开放，历史消息只读。
- */
+/** 对话中的选择表单卡片 */
 import { computed, ref, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 
@@ -30,12 +25,14 @@ watch(
 
 const questions = computed(() => (Array.isArray(props.card?.questions) ? props.card.questions : []))
 
+/** selectedValues信息 */
 function selectedValues(question) {
   const value = answers.value[question.id]
   if (question.type === 'multi') return Array.isArray(value) ? value : []
   return value ? [value] : []
 }
 
+/** selectedLabels信息 */
 function selectedLabels(question) {
   const values = selectedValues(question)
   return (question.options || [])
@@ -43,6 +40,7 @@ function selectedLabels(question) {
     .map((option) => option.label)
 }
 
+/** 判断QuestionAnswered信息 */
 function isQuestionAnswered(question) {
   return selectedValues(question).length > 0
 }
@@ -54,11 +52,13 @@ const canSubmit = computed(
     questions.value.every((question) => !question.required || isQuestionAnswered(question)),
 )
 
+/** 选择信息 */
 function select(question, value) {
   if (!props.active) return
   answers.value = { ...answers.value, [question.id]: value }
 }
 
+/** 切换信息 */
 function toggle(question, value, checked) {
   if (!props.active) return
   const current = selectedValues(question)
@@ -66,6 +66,9 @@ function toggle(question, value, checked) {
   answers.value = { ...answers.value, [question.id]: next }
 }
 
+/**
+ * 提交信息
+ */
 function submit() {
   showRequired.value = true
   if (!canSubmit.value) return

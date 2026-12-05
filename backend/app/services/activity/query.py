@@ -20,9 +20,7 @@ logger = logging.getLogger(__name__)
 def _apply_when(stmt, when: str, now: datetime):
     """按时间状态过滤活动"""
     # 缺省结束时间取开始日次日零点
-    effective_end = func.coalesce(
-        Activity.end_at, func.datetime(func.date(Activity.start_at), "+1 day")
-    )
+    effective_end = func.coalesce(Activity.end_at, func.datetime(func.date(Activity.start_at), "+1 day"))
 
     if when == "upcoming":
         return stmt.where(Activity.start_at.is_not(None), Activity.start_at >= now)
@@ -56,6 +54,14 @@ async def list_activities(
     Args:
         include_unpublished: 是否包含未发布活动
         when: 时间状态筛选条件
+        session: 会话参数
+        kind: 文本结果
+        q: 文本结果
+        page: 整数结果
+        size: 整数结果
+
+    Returns:
+        处理结果
     """
     # 按北京时间墙钟进行时间筛选
     now = now_local_naive()
@@ -87,36 +93,41 @@ async def list_activities(
 
     # 按时间状态决定排序方向
     if when == "past":
-        list_stmt = list_stmt.order_by(
-            Activity.start_at.desc().nullslast(), Activity.id.desc()
-        )
+        list_stmt = list_stmt.order_by(Activity.start_at.desc().nullslast(), Activity.id.desc())
     else:
-        list_stmt = list_stmt.order_by(
-            Activity.start_at.asc().nullslast(), Activity.id.desc()
-        )
+        list_stmt = list_stmt.order_by(Activity.start_at.asc().nullslast(), Activity.id.desc())
 
-    rows = (
-        (await session.execute(list_stmt.offset(max(page - 1, 0) * size).limit(size)))
-        .scalars()
-        .all()
-    )
+    rows = (await session.execute(list_stmt.offset(max(page - 1, 0) * size).limit(size))).scalars().all()
     return list(rows), total
 
 
 async def get_activity(session: AsyncSession, activity_id: int) -> Activity | None:
-    """按编号查询单条活动"""
-    return (
-        await session.execute(select(Activity).where(Activity.id == activity_id))
-    ).scalar_one_or_none()
+    """按编号查询单条活动
+
+    Args:
+        session: 会话参数
+        activity_id: 整数结果
+
+    Returns:
+        处理结果
+    """
+    return (await session.execute(select(Activity).where(Activity.id == activity_id))).scalar_one_or_none()
 
 
 # 写入操作
 
 
-async def create_activity(
-    session: AsyncSession, data: dict, *, user: User | None = None
-) -> Activity:
-    """创建活动"""
+async def create_activity(session: AsyncSession, data: dict, *, user: User | None = None) -> Activity:
+    """创建活动
+
+    Args:
+        session: 会话参数
+        data: 字典结果
+        user: 用户参数
+
+    Returns:
+        处理结果
+    """
     payload = {k: v for k, v in data.items() if hasattr(Activity, k)}
     payload.setdefault("source", SOURCE_MANUAL)
     payload.setdefault("status", "published")
@@ -129,10 +140,20 @@ async def create_activity(
     return activity
 
 
-async def update_activity(
-    session: AsyncSession, activity: Activity, data: dict
-) -> Activity:
-    """按给定数据更新活动"""
+async def update_activity(session: AsyncSession, activity: Activity, data: dict) -> Activity:
+    """按给定数据更新活动
+
+    Args:
+        session: 会话参数
+        activity: 活动参数
+        data: 字典结果
+
+    Returns:
+        处理结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     for key, value in data.items():
         if hasattr(Activity, key):
             setattr(activity, key, value)
@@ -144,19 +165,29 @@ async def update_activity(
 
 
 async def delete_activity(session: AsyncSession, activity: Activity) -> None:
-    """删除活动"""
+    """删除活动
+
+    Args:
+        session: 会话参数
+        activity: 活动参数
+    """
     await session.delete(activity)
     await session.commit()
 
 
 async def activity_stats(session: AsyncSession) -> dict:
-    """统计活动页头计数"""
+    """统计活动页头计数
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        字典结果
+    """
     now = now_local_naive()
     total = (await session.execute(select(func.count(Activity.id)))).scalar() or 0
     published = (
-        await session.execute(
-            select(func.count(Activity.id)).where(Activity.status == "published")
-        )
+        await session.execute(select(func.count(Activity.id)).where(Activity.status == "published"))
     ).scalar() or 0
     upcoming = (
         await session.execute(
@@ -168,14 +199,10 @@ async def activity_stats(session: AsyncSession) -> dict:
         )
     ).scalar() or 0
     drafts = (
-        await session.execute(
-            select(func.count(Activity.id)).where(Activity.status == "draft")
-        )
+        await session.execute(select(func.count(Activity.id)).where(Activity.status == "draft"))
     ).scalar() or 0
     by_source = (
-        await session.execute(
-            select(Activity.source, func.count(Activity.id)).group_by(Activity.source)
-        )
+        await session.execute(select(Activity.source, func.count(Activity.id)).group_by(Activity.source))
     ).all()
     return {
         "total": total,

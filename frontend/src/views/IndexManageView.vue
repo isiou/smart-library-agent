@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 索引管理独立页：三类向量集合的状态、重建任务、覆盖率与异常处理。
- *
- * 从管理仪表盘拆出，作为侧栏固定入口：索引操作会长时间占用 Chroma 与嵌入服务，
- * 与图书/用户/借阅的日常管理不是同一类动作。
- */
+/** 索引管理独立页：三类向量集合的状态、重建任务、覆盖率与异常处理 */
 import { computed, onMounted, ref } from 'vue'
 import * as api from '../api/admin'
 import { extractErrorMessage } from '../api/client'
@@ -22,9 +17,7 @@ const indexError = ref('')
 const indexNotice = ref('')
 const indexStarting = ref(false)
 
-// 索引任务的状态端点不在管理员任务表上，用 pollFn 自带读取器；快照字段由
-// composable 归一化成 BackgroundTaskOut 形状。提交不走 start()：POST 的 409
-// 要原样抛回确认弹窗，由弹窗内的错误行承接。
+// 索引任务的状态端点不在管理员任务表上，用 pollFn 自带读取器；快照字段由 composable 归一化成 BackgroundTaskOut 形状
 const indexTask = useBackgroundTask()
 const indexJobDismissed = ref(false)
 const indexJob = computed(() => (indexJobDismissed.value ? null : indexTask.task.value))
@@ -36,8 +29,7 @@ const indexPercent = computed(() => {
   return Math.min(100, Math.round((job.done / job.total) * 100))
 })
 
-// 已耗时按任务自带的 started_at 就地换算：轮询每 1.5s 更新一次 indexJob，
-// 计算属性随之刷新，不需要额外的秒级定时器；started_at 缺失时按 0 显示。
+// 已耗时按任务自带的 started_at 就地换算：轮询每 1.5s 更新一次 indexJob， 计算属性随之刷新，不需要额外的秒级定时器；started_at 缺失时按 0 显示
 const indexJobElapsed = computed(() => {
   const started = indexJob.value?.started_at ? new Date(indexJob.value.started_at).getTime() : NaN
   return Number.isFinite(started) ? Math.max(0, Math.round((Date.now() - started) / 1000)) : 0
@@ -51,12 +43,7 @@ const indexHealthBadge = computed(() => ({
   empty: 'badge-info',
 }))
 
-/**
- * 公开索引与归档保留分开统计。
- *
- * 特藏有 1 万多条归档资料，它们保留向量但不参与公开检索。把归档并入总数、
- * 图表或饼图会让 229 条公开索引完全看不见 —— 那不是规模问题，是口径用错。
- */
+/** 公开索引与归档保留分开统计 */
 const indexOverview = computed(() => {
   const collections = indexStatus.value?.collections || []
   const special = collections.find((item) => item.key === 'special_collections')
@@ -174,17 +161,15 @@ const indexDistributionOption = computed(() => {
   }
 })
 
-/**
- * 索引任务的轮询接线：done/failed 终态都换成结果摘要并静默刷新状态；
- * 轮询读取失败（含进程重启后的 404）写错误横幅，composable 已同时清空快照，
- * indexBusy 不会把刷新、清理与重建按钮永久锁死。
- */
+/** 索引任务的轮询接线：done/failed 终态都换成结果摘要并静默刷新状态 */
 const indexJobWatch = {
   pollFn: (jobId) => api.getIndexJob(jobId),
+  /** Done信息 */
   async onDone(_result, job) {
     indexNotice.value = jobSummary(job)
     await fetchIndexStatus({ quiet: true })
   },
+  /** 错误信息 */
   async onError(e, job) {
     if (job) {
       indexNotice.value = jobSummary(job)
@@ -195,6 +180,7 @@ const indexJobWatch = {
   },
 }
 
+/** jobSummary信息 */
 function jobSummary(job) {
   const errors = (job?.results || []).reduce((sum, item) => sum + (item.errors || 0), 0)
   if (job?.status === 'failed') return `索引任务失败：${job.error || '未知错误'}`
@@ -204,6 +190,9 @@ function jobSummary(job) {
   return ''
 }
 
+/**
+ * 抓取索引状态
+ */
 async function fetchIndexStatus({ quiet = false } = {}) {
   if (!quiet) indexLoading.value = true
   indexError.value = ''
@@ -211,8 +200,7 @@ async function fetchIndexStatus({ quiet = false } = {}) {
     const data = await api.getIndexStatus()
     indexStatus.value = data
     if (data.active_job?.status === 'running') {
-      // 进程里已有任务在跑（页面刚打开或换页回来）：直接接管轮询；同一任务
-      // 的重复发现由 composable 去重，不会起第二条循环。
+      // 进程里已有任务在跑（页面刚打开或换页回来）：直接接管轮询；同一任务 的重复发现由 composable 去重，不会起第二条循环
       indexJobDismissed.value = false
       indexTask.poll(data.active_job.id, indexJobWatch)
     }
@@ -223,6 +211,13 @@ async function fetchIndexStatus({ quiet = false } = {}) {
   }
 }
 
+/**
+ * 启动索引Job信息
+ *
+ * @param promise 参数值
+ *
+ * @returns 处理结果
+ */
 async function startIndexJob(promise) {
   indexStarting.value = true
   indexError.value = ''
@@ -231,24 +226,30 @@ async function startIndexJob(promise) {
     const job = await promise
     indexNotice.value = '索引任务已启动，完成后会自动刷新状态。'
     indexJobDismissed.value = false
-    // POST 成功即接管轮询；终态摘要与状态刷新由 indexJobWatch 接线，
-    // 进度、耗时（indexJobElapsed）仍读同一份任务快照。
+    // POST 成功即接管轮询；终态摘要与状态刷新由 indexJobWatch 接线， 进度、耗时（indexJobElapsed）仍读同一份任务快照
     indexTask.poll(job.id, indexJobWatch)
-    // 统一确认约定：任务成功启动才算确认通过，确认弹窗由 runConfirm 关闭。
+    // 统一确认约定：任务成功启动才算确认通过，确认弹窗由 runConfirm 关闭
     return true
   } finally {
     indexStarting.value = false
   }
 }
 
+/** 启动Rebuild信息 */
 function startRebuild(collection) {
   return startIndexJob(api.rebuildIndex(collection))
 }
 
+/** 启动Rebuild信息 */
 function startRebuildAll(includeSpecial) {
   return startIndexJob(api.rebuildAllIndexes(includeSpecial))
 }
 
+/**
+ * 启动清理Orphans信息
+ *
+ * @returns 处理结果
+ */
 async function startCleanOrphans() {
   indexStarting.value = true
   indexError.value = ''
@@ -270,6 +271,7 @@ const confirmDialog = ref(null)
 const confirmBusy = ref(false)
 const confirmError = ref('')
 
+/** ask确认信息 */
 function askConfirm(
   message,
   action,
@@ -280,6 +282,9 @@ function askConfirm(
   confirmDialog.value = { title, message, action, errorText, tone, confirmLabel }
 }
 
+/**
+ * 运行确认信息
+ */
 async function runConfirm() {
   if (!confirmDialog.value) return
   confirmBusy.value = true
@@ -293,6 +298,11 @@ async function runConfirm() {
   }
 }
 
+/**
+ * 确认Rebuild信息
+ *
+ * @param collection 参数值
+ */
 function confirmRebuild(collection) {
   const item = indexStatus.value?.collections?.find((row) => row.key === collection)
   if (!item) return
@@ -307,6 +317,11 @@ function confirmRebuild(collection) {
   })
 }
 
+/**
+ * 确认Rebuild信息
+ *
+ * @param includeSpecial 参数值
+ */
 function confirmRebuildAll(includeSpecial) {
   const labels = includeSpecial ? '知识库、规章制度与特藏' : '知识库与规章制度'
   const special = indexStatus.value?.collections?.find((row) => row.key === 'special_collections')
@@ -325,6 +340,7 @@ function confirmRebuildAll(includeSpecial) {
   )
 }
 
+/** 确认清理Orphans信息 */
 function confirmCleanOrphans() {
   const count = indexStatus.value?.summary?.orphan_vectors || 0
   askConfirm(
@@ -336,6 +352,7 @@ function confirmCleanOrphans() {
   )
 }
 
+/** dismiss索引Job信息 */
 function dismissIndexJob() {
   indexJobDismissed.value = true
   indexNotice.value = ''
@@ -701,7 +718,7 @@ onMounted(fetchIndexStatus)
   gap: var(--space-4);
 }
 
-/* 特藏体量最大、还带公开/归档拆分，独占一行；否则会把知识库与规章拉出大块空白。 */
+/** 特藏体量最大、还带公开/归档拆分，独占一行；否则会把知识库与规章拉出大块空白 */
 .index-card.index-card--special {
   grid-column: 1 / -1;
   display: grid;
@@ -745,7 +762,7 @@ onMounted(fetchIndexStatus)
   background: var(--color-surface);
 }
 
-/* 三张卡内容长度不同；按钮固定在底部，扫读时动作位始终对齐。 */
+/** 三张卡内容长度不同；按钮固定在底部，扫读时动作位始终对齐 */
 .index-card > .btn {
   margin-top: auto;
 }
@@ -763,7 +780,7 @@ onMounted(fetchIndexStatus)
   font-weight: var(--weight-medium);
 }
 
-/* 描述很长时徽章曾被压成竖排「正\n常」；状态标签必须保持一行。 */
+/** 状态标签必须保持一行，否则长描述会把徽章压成竖排 */
 .index-card-head .badge {
   flex-shrink: 0;
   white-space: nowrap;

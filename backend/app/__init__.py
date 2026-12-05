@@ -8,10 +8,11 @@ def normalize_no_proxy(raw: str) -> str:
 
     Args:
         raw: 逗号分隔的原始 NO_PROXY 值
+
+    Returns:
+        文本结果
     """
-    return ",".join(
-        item.strip() for item in raw.split(",") if item.strip() and ":" not in item
-    )
+    return ",".join(item.strip() for item in raw.split(",") if item.strip() and ":" not in item)
 
 
 def apply_no_proxy_normalization() -> None:

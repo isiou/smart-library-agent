@@ -14,17 +14,21 @@ from app.utils.json_extract import try_extract_json_object
 
 class TestFingerprint:
     def test_stable_for_equal_payloads(self):
+        """测试stableequalpayloads信息"""
         facts = {"a": 1, "b": {"c": [1, 2, 3]}}
         assert svc.fingerprint(facts) == svc.fingerprint(dict(facts))
 
     def test_key_order_does_not_matter(self):
+        """测试键orderdoesmatter信息"""
         assert svc.fingerprint({"a": 1, "b": 2}) == svc.fingerprint({"b": 2, "a": 1})
 
     def test_changes_when_data_changes(self):
+        """测试changes数据changes信息"""
         base = {"total": 100}
         assert svc.fingerprint(base) != svc.fingerprint({**base, "total": 101})
 
     def test_changes_when_nested_data_changes(self):
+        """测试changesnested数据changes信息"""
         base = {"hours": [{"hour": "18", "count": 100}]}
         changed = {"hours": [{"hour": "18", "count": 101}]}
         assert svc.fingerprint(base) != svc.fingerprint(changed)
@@ -36,6 +40,7 @@ class TestReaderFactsCacheKey:
     # 回归绊线：事实里曾包含 `datetime.now()`，导致指纹每次都变，每次打开画像都在真实计费地调用 LLM（一次 12–25 秒）
 
     async def test_fingerprint_is_stable_across_calls(self):
+        """测试fingerprint判断stableacrosscalls信息"""
         from sqlalchemy import select
 
         from app.database.models import User
@@ -47,13 +52,11 @@ class TestReaderFactsCacheKey:
             ).scalar_one_or_none()
             if user is None:
                 pytest.skip("student1 不存在")
-            prints = {
-                svc.fingerprint(await rps.build_reader_facts(session, user))
-                for _ in range(3)
-            }
+            prints = {svc.fingerprint(await rps.build_reader_facts(session, user)) for _ in range(3)}
         assert len(prints) == 1, "事实载荷里混入了易变字段，缓存会永远失效"
 
     async def test_no_timestamp_leaks_into_the_facts(self):
+        """测试timestampleaksfacts信息"""
         import json
 
         from sqlalchemy import select
@@ -85,6 +88,7 @@ class TestCitationTripwire:
     }
 
     def test_accepts_numbers_present_in_the_facts(self):
+        """测试接受numberspresentfacts信息"""
         assert svc.verify_citations("全天 19,380 次，共 120 条。", self.FACTS) == []
 
     def test_accepts_percentage_rendering_of_a_rate(self):
@@ -92,9 +96,11 @@ class TestCitationTripwire:
         assert svc.verify_citations("按时归还率 95.92%。", self.FACTS) == []
 
     def test_accepts_rounded_percentage(self):
+        """测试接受roundedpercentage信息"""
         assert svc.verify_citations("前三类占 65%，按时率约 96%。", self.FACTS) == []
 
     def test_catches_fabricated_numbers(self):
+        """测试catchesfabricatednumbers信息"""
         hits = svc.verify_citations("逾期率达到 42.7%，共有 88,000 册。", self.FACTS)
         assert "42.7" in hits
         assert "88,000" in hits
@@ -109,6 +115,7 @@ class TestCitationTripwire:
         assert "5.2" in hits
 
     def test_returns_empty_for_text_without_numbers(self):
+        """测试返回空值文本numbers信息"""
         assert svc.verify_citations("数据不足，无法判断。", self.FACTS) == []
 
 
@@ -126,18 +133,23 @@ class TestResultParsing:
         ],
     )
     def test_tolerates_common_wrappers(self, raw):
+        """测试toleratescommonwrappers信息"""
         parsed = try_extract_json_object(raw)
         assert isinstance(parsed, dict)
         assert parsed.get("title") == "t"
 
     @pytest.mark.parametrize("raw", ["", "不是 JSON", "[]", "{坏掉的"])
     def test_rejects_non_objects(self, raw):
+        """测试拒绝nonobjects信息"""
         assert try_extract_json_object(raw) is None
 
 
 class TestGenerationFailure:
     def test_provider_error_is_not_exposed_in_summary(self, monkeypatch):
+        """测试提供方错误判断exposed摘要信息"""
+
         def boom(*args, **kwargs):
+            """boom信息"""
             raise RuntimeError("upstream https://secret.example/v1 failed")
 
         monkeypatch.setattr(svc, "generate_text", boom)
@@ -153,9 +165,18 @@ class TestGenerationFailure:
 
 class TestAnalysisCaching:
     async def test_second_call_hits_the_cache(self, monkeypatch):
+        """测试secondcallhits缓存信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
         calls = {"n": 0}
 
         def fake_build(scope, subject_key, facts, *, instruction, provider=""):
+            """fake构建信息"""
             calls["n"] += 1
             result = svc.AnalysisResult(
                 scope=scope, subject_key=subject_key, fingerprint=svc.fingerprint(facts)
@@ -171,9 +192,7 @@ class TestAnalysisCaching:
 
         facts = {"kind": "unit-test-cache", "value": 42}
         async with async_session() as session:
-            first = await svc.analyze(
-                session, "unit_test", facts, instruction="x", subject_key="cache-probe"
-            )
+            first = await svc.analyze(session, "unit_test", facts, instruction="x", subject_key="cache-probe")
             second = await svc.analyze(
                 session, "unit_test", facts, instruction="x", subject_key="cache-probe"
             )
@@ -195,9 +214,18 @@ class TestAnalysisCaching:
         assert calls["n"] == 1, "事实未变时不应再次调用 LLM"
 
     async def test_force_bypasses_the_cache(self, monkeypatch):
+        """测试forcebypasses缓存信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
         calls = {"n": 0}
 
         def fake_build(scope, subject_key, facts, *, instruction, provider=""):
+            """fake构建信息"""
             calls["n"] += 1
             result = svc.AnalysisResult(
                 scope=scope, subject_key=subject_key, fingerprint=svc.fingerprint(facts)
@@ -214,9 +242,7 @@ class TestAnalysisCaching:
 
         facts = {"kind": "unit-test-force", "value": 7}
         async with async_session() as session:
-            await svc.analyze(
-                session, "unit_test", facts, instruction="x", subject_key="force-probe"
-            )
+            await svc.analyze(session, "unit_test", facts, instruction="x", subject_key="force-probe")
             await svc.analyze(
                 session,
                 "unit_test",
@@ -258,6 +284,7 @@ class TestReaderFacts:
         keys: list[str] = []
 
         def collect(node) -> None:
+            """collect信息"""
             if isinstance(node, dict):
                 for k, v in node.items():
                     keys.append(str(k))
@@ -275,6 +302,7 @@ class TestReaderFacts:
         assert "不包含任何到馆、座位或研讨室数据" in facts["scope_note"]
 
     async def test_marks_insufficient_samples(self):
+        """测试marksinsufficientsamples信息"""
         from sqlalchemy import select
 
         from app.database.models import User
@@ -318,19 +346,23 @@ class TestBorrowingTags:
     """根据借阅数据重新生成偏好标签的纯函数推导规则"""
 
     def test_ranks_by_borrow_count(self):
+        """测试ranksborrow统计信息"""
         tags = rps.tags_from_category_counts({"I 文学": 12, "T 工业技术": 30})
         assert [t["tag"] for t in tags] == ["T 工业技术", "I 文学"]
 
     def test_weight_grows_with_count(self):
+        """测试weightgrows统计信息"""
         tags = rps.tags_from_category_counts({"A": 3, "B": 9})
         weights = {t["tag"]: t["weight"] for t in tags}
         assert weights["B"] > weights["A"]
         assert weights["A"] == rps.BORROWING_TAG_BASE + 3
 
     def test_weight_is_capped(self):
+        """测试weight判断capped信息"""
         assert rps.tags_from_category_counts({"A": 9999})[0]["weight"] == 100
 
     def test_keeps_only_top_n(self):
+        """测试保持topn信息"""
         counts = {f"c{i}": i for i in range(20)}
         assert len(rps.tags_from_category_counts(counts)) == rps.BORROWING_TAG_LIMIT
 
@@ -338,14 +370,11 @@ class TestBorrowingTags:
         """同一份借阅记录每次重建必须得到同一结果"""
         first = rps.tags_from_category_counts({"B": 2, "A": 2, "C": 1})
         second = rps.tags_from_category_counts({"C": 1, "B": 2, "A": 2})
-        assert (
-            [t["tag"] for t in first] == [t["tag"] for t in second] == ["A", "B", "C"]
-        )
+        assert [t["tag"] for t in first] == [t["tag"] for t in second] == ["A", "B", "C"]
 
     def test_source_is_borrowing(self):
-        assert {t["source"] for t in rps.tags_from_category_counts({"A": 1})} == {
-            rps.BORROWING_TAG_SOURCE
-        }
+        """测试来源判断借阅信息"""
+        assert {t["source"] for t in rps.tags_from_category_counts({"A": 1})} == {rps.BORROWING_TAG_SOURCE}
 
     @pytest.mark.parametrize("counts", [{}, {"": 5}, {"": 5, "A": 0}])
     def test_no_usable_categories(self, counts):
@@ -355,12 +384,12 @@ class TestBorrowingTags:
 
 class TestAnalysisApi:
     def _headers(self, client, user="admin"):
-        resp = client.post(
-            "/api/v1/auth/login", data={"username": user, "password": "123456"}
-        )
+        """请求头信息"""
+        resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
     def test_guest_is_rejected(self, client):
+        """测试游客判断rejected信息"""
         assert client.get("/api/v1/analysis/space").status_code == 401
         assert client.get("/api/v1/analysis/reader").status_code == 401
         assert client.post("/api/v1/analysis/space").status_code == 401
@@ -368,10 +397,7 @@ class TestAnalysisApi:
     def test_student_cannot_read_space_analysis(self, client):
         """空间解读面向管理员（空间改造决策）"""
         assert (
-            client.get(
-                "/api/v1/analysis/space", headers=self._headers(client, "student1")
-            ).status_code
-            == 403
+            client.get("/api/v1/analysis/space", headers=self._headers(client, "student1")).status_code == 403
         )
 
     def test_reader_endpoint_only_serves_self(self, client):
@@ -398,11 +424,10 @@ def test_build_analysis_records_resolved_provider(monkeypatch):
     import json
 
     def fake_generate(*args, **kwargs):
+        """fakegenerate信息"""
         return json.dumps({"title": "t", "summary": "s", "findings": [], "actions": []})
 
     monkeypatch.setattr(svc, "generate_text", fake_generate)
-    result = svc.build_analysis(
-        "unit_provider", "", {"value": 1}, instruction="x", provider="ollama"
-    )
+    result = svc.build_analysis("unit_provider", "", {"value": 1}, instruction="x", provider="ollama")
     assert result.provider == "ollama"
     assert result.failed is False

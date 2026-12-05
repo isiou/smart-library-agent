@@ -1,8 +1,5 @@
 <script setup>
-/**
- * 全局轻提示的唯一渲染点，挂在 App.vue 里。
- * 只做一次性反馈，不承接交互；层级用 --z-toast（高于模态，低于无）。
- */
+/** 全局轻提示的唯一渲染点，挂在 App.vue 里 */
 import { dismiss, useNotice } from '../../composables/useNotice'
 import AppIcon from './AppIcon.vue'
 

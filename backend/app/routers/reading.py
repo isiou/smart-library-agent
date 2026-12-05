@@ -35,15 +35,16 @@ async def list_reading_activities(
         q: 检索词
         page: 页码，从 1 开始
         size: 每页条数
+        request: 请求参数
+        session: 会话参数
+
+    Returns:
+        处理结果
     """
     if not ONLINE_DATA_ENABLED:
-        return ReadingListOut(
-            enabled=False, items=[], total=0, page=page, size=size, projects=[]
-        )
+        return ReadingListOut(enabled=False, items=[], total=0, page=page, size=size, projects=[])
 
-    rate_limit.check(
-        request, None, limit=rate_limit.READ_LIMIT, scope="reading_activities"
-    )
+    rate_limit.check(request, None, limit=rate_limit.READ_LIMIT, scope="reading_activities")
     offset, limit = page_window(page, size)
 
     stmt = select(ReadingArticle)
@@ -78,9 +79,9 @@ async def list_reading_activities(
     counts = dict(
         (
             await session.execute(
-                select(
-                    ReadingArticle.project_key, func.count(ReadingArticle.id)
-                ).group_by(ReadingArticle.project_key)
+                select(ReadingArticle.project_key, func.count(ReadingArticle.id)).group_by(
+                    ReadingArticle.project_key
+                )
             )
         ).all()
     )

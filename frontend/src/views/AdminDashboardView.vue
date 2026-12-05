@@ -18,8 +18,9 @@ const errorAction = ref(null)
 
 const activeTab = ref('stats')
 
-// 用户表在窄屏只保留用户名与操作，避免固定操作列把用户名挤成逐字换行。
+// 用户表在窄屏只保留用户名与操作，避免固定操作列把用户名挤成逐字换行
 const isMobile = ref(false)
+/** 同步Viewport信息 */
 function syncViewport() {
   if (typeof window === 'undefined') return
   isMobile.value = window.innerWidth <= 767
@@ -42,6 +43,9 @@ const tabs = [
 const stats = ref(null)
 const statsLoading = ref(false)
 
+/**
+ * 抓取Stats信息
+ */
 async function fetchStats() {
   statsLoading.value = true
   error.value = null
@@ -65,12 +69,12 @@ const statCards = [
   { key: 'total_users', label: '用户数', icon: 'bar-chart' },
 ]
 
-// 统一确认弹窗：全页共用一个实例与一套状态；动作返回 true 才关闭弹窗，
-// 失败时错误留在弹窗内可直接重试。errorText 保留各链路原有的报错兜底文案。
+// 统一确认弹窗：全页共用一个实例与一套状态；动作返回 true 才关闭弹窗， 失败时错误留在弹窗内可直接重试
 const confirmDialog = ref(null)
 const confirmBusy = ref(false)
 const confirmError = ref('')
 
+/** ask确认信息 */
 function askConfirm(
   message,
   action,
@@ -81,6 +85,9 @@ function askConfirm(
   confirmDialog.value = { title, message, action, errorText, tone, confirmLabel }
 }
 
+/**
+ * 运行确认信息
+ */
 async function runConfirm() {
   if (!confirmDialog.value) return
   confirmBusy.value = true
@@ -102,8 +109,7 @@ const booksTotal = ref(0)
 const bookQuery = ref('')
 const showBookDialog = ref(false)
 const editingBook = ref(null)
-// 弹窗内的错误与提交态：错误写在页面横幅上会被弹窗遮罩挡住（z-1000），
-// 用户在弹窗里看不到任何反馈，还会双击重复创建。
+// 弹窗内的错误与提交态：错误写在页面横幅上会被弹窗遮罩挡住（z-1000）， 弹窗内看不到反馈会导致重复提交
 const bookError = ref('')
 const bookSaving = ref(false)
 const bookForm = ref({
@@ -122,6 +128,9 @@ const locations = ref([])
 const locationsLoading = ref(false)
 const locationsError = ref('')
 
+/**
+ * 抓取Locations信息
+ */
 async function fetchLocations() {
   if (locationsLoading.value) return
   locationsLoading.value = true
@@ -135,17 +144,20 @@ async function fetchLocations() {
   }
 }
 
+/** dismiss错误信息 */
 function dismissError() {
   error.value = null
   errorAction.value = null
 }
 
+/** retry错误信息 */
 function retryError() {
   const action = errorAction.value
   dismissError()
   action?.()
 }
 
+/** locationLabel信息 */
 function locationLabel(location) {
   const parts = [`${location.floor} 层`, `${location.section} 区`, location.shelf]
   if (location.description) parts.push(location.description)
@@ -159,6 +171,11 @@ const bookDirty = computed(
 
 let booksSeq = 0
 
+/**
+ * 抓取图书信息
+ *
+ * @param page 参数值
+ */
 async function fetchBooks(page = booksPage.value) {
   const ticket = ++booksSeq
   booksLoading.value = true
@@ -179,20 +196,28 @@ async function fetchBooks(page = booksPage.value) {
   }
 }
 
+/** 检索图书信息 */
 function searchBooks() {
   booksPage.value = 1
   fetchBooks(1)
 }
 
+/** 图书检索Enter信息 */
 function onBookSearchEnter(event) {
   if (isImeEnter(event)) return
   searchBooks()
 }
 
+/** change图书页码信息 */
 function changeBooksPage(page) {
   fetchBooks(page)
 }
 
+/**
+ * 打开图书Dialog信息
+ *
+ * @param book 参数值
+ */
 function openBookDialog(book) {
   editingBook.value = book || null
   if (book) {
@@ -215,6 +240,9 @@ function openBookDialog(book) {
   showBookDialog.value = true
 }
 
+/**
+ * request关闭图书信息
+ */
 function requestCloseBook() {
   if (bookSaving.value) return
   if (!bookDirty.value) {
@@ -231,20 +259,23 @@ function requestCloseBook() {
   )
 }
 
+/**
+ * 保存图书信息
+ */
 async function saveBook() {
   bookSaving.value = true
   bookError.value = ''
   try {
     const payload = { ...bookForm.value }
     if (editingBook.value) {
-      // 编辑时显式传 null 表示清空位置；后端会区分“未提交”和“显式清空”。
+      // 编辑时显式传 null 表示清空位置；后端会区分“未提交”和“显式清空”
       payload.location_id = payload.location_id || null
       await api.updateBook(editingBook.value.id, payload)
     } else {
       if (!payload.location_id) delete payload.location_id
       await api.createBook(payload)
       booksPage.value = 1
-      // 新建后回到完整列表，否则当前搜索词会把新书过滤掉，看起来像没保存成功。
+      // 新建后回到完整列表，否则当前搜索词会把新书过滤掉，看起来像没保存成功
       bookQuery.value = ''
     }
     showBookDialog.value = false
@@ -256,6 +287,11 @@ async function saveBook() {
   }
 }
 
+/**
+ * 删除图书信息
+ *
+ * @param book 参数值
+ */
 async function deleteBook(book) {
   askConfirm(
     `确定删除《${book.title}》？`,
@@ -300,6 +336,11 @@ const pwdSaving = ref(false)
 
 let usersSeq = 0
 
+/**
+ * 抓取用户信息
+ *
+ * @param page 参数值
+ */
 async function fetchUsers(page = usersPage.value) {
   const ticket = ++usersSeq
   usersLoading.value = true
@@ -320,10 +361,16 @@ async function fetchUsers(page = usersPage.value) {
   }
 }
 
+/** change用户页码信息 */
 function changeUsersPage(page) {
   fetchUsers(page)
 }
 
+/**
+ * 打开用户Dialog信息
+ *
+ * @param user 参数值
+ */
 function openUserDialog(user) {
   editingUser.value = user || null
   if (user) {
@@ -352,6 +399,9 @@ function openUserDialog(user) {
   showUserDialog.value = true
 }
 
+/**
+ * request关闭用户信息
+ */
 function requestCloseUser() {
   if (userSaving.value) return
   if (!userDirty.value) {
@@ -368,6 +418,9 @@ function requestCloseUser() {
   )
 }
 
+/**
+ * 保存用户信息
+ */
 async function saveUser() {
   userSaving.value = true
   userError.value = ''
@@ -393,6 +446,7 @@ async function saveUser() {
   }
 }
 
+/** 打开PwdDialog信息 */
 function openPwdDialog(user) {
   resetPwdUserId.value = user.id
   resetPwdUsername.value = user.username || ''
@@ -401,6 +455,9 @@ function openPwdDialog(user) {
   showPwdDialog.value = true
 }
 
+/**
+ * 重置Password信息
+ */
 async function resetPassword() {
   pwdSaving.value = true
   pwdError.value = ''
@@ -423,6 +480,11 @@ const recordsTotal = ref(0)
 
 let recordsSeq = 0
 
+/**
+ * 抓取Records信息
+ *
+ * @param page 参数值
+ */
 async function fetchRecords(page = recordsPage.value) {
   const ticket = ++recordsSeq
   recordsLoading.value = true
@@ -443,10 +505,12 @@ async function fetchRecords(page = recordsPage.value) {
   }
 }
 
+/** changeRecords页码信息 */
 function changeRecordsPage(page) {
   fetchRecords(page)
 }
 
+/** return图书信息 */
 async function returnBook(id) {
   askConfirm(
     '确认归还？',
@@ -460,10 +524,11 @@ async function returnBook(id) {
 }
 
 // tab 切换
+/** switch标签页信息 */
 function switchTab(key, event) {
   activeTab.value = key
   dismissError()
-  // 窄屏页签可能横向滚动；切到被折叠的页签时把它带回可视区。
+  // 窄屏页签可能横向滚动；切到被折叠的页签时把它带回可视区
   event?.currentTarget?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   if (key === 'stats' && !stats.value) fetchStats()
   if (key === 'books' && books.value.length === 0) fetchBooks()
@@ -472,12 +537,9 @@ function switchTab(key, event) {
   if (key === 'borrowing' && records.value.length === 0) fetchRecords()
 }
 
-// NDataTable 适配
-// 表格数据来自服务端分页：给 pagination 传 itemCount 即进入远程模式，
-// 翻页/跳页由 Naive 的分页条接管（PagerBar 在本页退役）。
-// 动作按钮沿用全局 .btn 类，与管理端其余按钮同一副面孔。
+// NDataTable 适配 表格数据来自服务端分页：给 pagination 传 itemCount 即进入远程模式， 翻页/跳页由 Naive 的分页条接管（PagerBar 在本页退役）
 
-/** 远程分页对象：page / itemCount 跟着各表的 ref 走。 */
+/** 远程分页对象：page / itemCount 跟着各表的 ref 走 */
 function tablePagination(pageRef, totalRef, onChange) {
   return computed(() => ({
     page: pageRef.value,
@@ -493,17 +555,19 @@ const booksPagination = tablePagination(booksPage, booksTotal, changeBooksPage)
 const usersPagination = tablePagination(usersPage, usersTotal, changeUsersPage)
 const recordsPagination = tablePagination(recordsPage, recordsTotal, changeRecordsPage)
 
+/** 渲染Badge信息 */
 function renderBadge(label, badgeClass) {
   return h('span', { class: ['badge', badgeClass] }, label)
 }
 
+/** 用户角色Badge信息 */
 function userRoleBadge(role) {
   if (role === 'admin') return renderBadge('管理员', 'badge-warning')
   if (role === 'teacher') return renderBadge('教师', 'badge-success')
   return renderBadge('学生', 'badge-info')
 }
 
-/** 表格里的动作按钮：图标 + 文案，沿用全局 .btn（自带 inline-flex 对齐）。 */
+/** 表格里的动作按钮：图标 + 文案，沿用全局 .btn（自带 inline-flex 对齐） */
 function actionBtn(label, iconName, btnClass, onClick) {
   return h('button', { class: ['btn', 'btn-sm', btnClass], onClick }, [
     h(AppIcon, { name: iconName, size: 13 }),
@@ -543,7 +607,7 @@ const userColumns = computed(() => [
     title: '用户名',
     key: 'username',
     width: isMobile.value ? 170 : undefined,
-    // 窄屏隐藏了角色列，把徽章并入用户名单元格，管理员仍能一眼区分账号角色。
+    // 窄屏隐藏了角色列，把徽章并入用户名单元格，管理员仍能一眼区分账号角色
     render: (row) =>
       isMobile.value
         ? h('div', { style: 'display: flex; flex-direction: column; gap: 2px; min-width: 0' }, [
@@ -583,9 +647,7 @@ const recordColumns = [
     title: '状态',
     key: 'status',
     render: (row) => {
-      // 后端只存 borrowed/returned，逾期是「到期日早于今天」的派生状态。
-      // 直接用原始 status 会让同一条记录在读者页显示「已逾期」、在这里显示
-      // 「借阅中」—— 两个页面各有一副面孔。
+      // 后端只存 borrowed/returned，逾期是「到期日早于今天」的派生状态
       const meta = borrowStatusMeta(displayBorrowStatus(row))
       return renderBadge(meta.label, meta.badge)
     },
@@ -625,11 +687,7 @@ onMounted(fetchLocations)
       <button v-if="errorAction" class="btn btn-secondary btn-sm" @click="retryError">重试</button>
       <button v-else class="btn btn-ghost btn-sm" @click="dismissError">关闭</button>
     </div>
-    <!--
-      分区切换做成「分段控件」而不是 ARIA tabs：tabs 模式要求 tabpanel + 方向键 + roving tabindex，
-      三者缺一就会被读屏宣布为 tab 却按不了左右键。这里只需「可切换的按钮组」，用 group + aria-pressed
-      表达选中态，与 InsightsView / LatestNewsView 已有的分段控件同一范式。
-    -->
+    <!-- 分区切换做成「分段控件」而不是 ARIA tabs：tabs 模式要求 tabpanel + 方向键 + roving tabindex， -->
     <div class="segmented admin-tabs" role="group" aria-label="管理仪表盘分区">
       <button
         v-for="tab in tabs"
@@ -755,11 +813,7 @@ onMounted(fetchLocations)
           <input id="admin-book-category" v-model="bookForm.category" class="form-input" maxlength="50" />
         </div>
       </div>
-      <!--
-        索书号与书目记录号：导入的 45 万册馆藏唯一的精确检索入口就是这两个字段。
-        表单里缺了它们，管理端新增的书就永远搜不到 —— 演示「新增书 → 按编号查」
-        这条链路时会断在这里。
-      -->
+      <!-- 索书号与书目记录号：导入的 45 万册馆藏唯一的精确检索入口就是这两个字段 -->
       <div class="form-row">
         <div class="form-group">
           <label for="admin-book-call-no">索书号</label>
@@ -981,7 +1035,7 @@ onMounted(fetchLocations)
   gap: var(--space-4);
 }
 
-/* tab 栏 */
+/** tab 栏 */
 .admin-tabs {
   width: fit-content;
   max-width: 100%;
@@ -994,7 +1048,7 @@ onMounted(fetchLocations)
   display: none;
 }
 
-/* 概览 */
+/** 概览 */
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1042,7 +1096,7 @@ onMounted(fetchLocations)
   margin-top: var(--space-1);
 }
 
-/* 共用 */
+/** 共用 */
 .tab-header {
   display: flex;
   flex-wrap: wrap;

@@ -10,6 +10,9 @@ def content_blocks(message: Any) -> list[dict]:
 
     Args:
         message: 模型消息或含 content 的字典
+
+    Returns:
+        处理结果
     """
     content = getattr(message, "content", None)
     if isinstance(content, dict):  # 兼容直接传响应体字典

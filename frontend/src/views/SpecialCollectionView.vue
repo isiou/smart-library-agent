@@ -1,15 +1,5 @@
 <script setup>
-/**
- * 特藏数字人文（Tier 2.5）
- *
- * 赛题方向「（三）2 数字人文与特藏活化」。三个能力：
- *   1) 特藏整理与检索（结构化 + 语义）
- *   2) 知识图谱可视化（力导向图，可点边查看原文摘录）
- *   3) 虚拟策展（生成展线，可沿动线浏览）
- *
- * 图谱由 GraphCanvas / AntV G6 渲染；本页面负责资源检索、管理与功能间联动。
- * 数据与操作按展区拆在 `composables/special/`：展厅、图谱、策展与展区深链。
- */
+/** 特藏数字人文（Tier 2.5） */
 import { computed, defineAsyncComponent, defineComponent, h, onMounted, reactive, ref } from 'vue'
 import * as api from '../api/specialCollection'
 import { extractErrorMessage } from '../api/client'
@@ -26,8 +16,7 @@ import ConfirmDialog from '../components/common/ConfirmDialog.vue'
 import ModalShell from '../components/common/ModalShell.vue'
 import PagerBar from '../components/common/PagerBar.vue'
 import TaskStatus from '../components/common/TaskStatus.vue'
-// G6 与布局引擎体积较大。首屏只需要资源卡片；图谱/详情抽屉改成按需加载，
-// 否则打开特藏首页就要先下载整个图渲染引擎。
+// G6 与布局引擎体积较大
 const AsyncLoading = defineComponent({
   name: 'SpecialAsyncLoading',
   render: () => h('p', { class: 'muted', style: 'padding: var(--space-4)' }, '加载中…'),
@@ -37,6 +26,7 @@ const AsyncError = defineComponent({
   render: () =>
     h('p', { class: 'muted', style: 'padding: var(--space-4)' }, '组件加载失败，请刷新页面重试。'),
 })
+/** lazySpecial信息 */
 function lazySpecial(loader) {
   return defineAsyncComponent({
     loader,
@@ -53,19 +43,19 @@ import { formatDate } from '../utils/format'
 import { scrollBehavior } from '../utils/motion'
 
 const auth = useAuthStore()
-// SSR 守卫脚本会在没有 router 的独立上下文里直接挂载本组件；
-// 这里允许 route/router 为空，深链只是增强体验，不能成为渲染的前提。
+// SSR 守卫脚本会在没有 router 的独立上下文里直接挂载本组件； 这里允许 route/router 为空，深链只是增强体验，不能成为渲染的前提
 const route = useRoute() || null
 const router = useRouter() || null
 
-// 删除 / 重建前的确认统一走 `ConfirmDialog`：`window.confirm` 不可样式化，
-// 与其余页面的确认框体验也不一致。
+// 删除 / 重建前的确认统一走 `ConfirmDialog`：`window.confirm` 不可样式化， 与其余页面的确认框体验也不一致
 const pendingConfirm = ref(null)
 
+/** ask确认信息 */
 function askConfirm(title, message, action) {
   pendingConfirm.value = { title, message, action }
 }
 
+/** 处理Pending确认信息 */
 function handlePendingConfirm() {
   const pending = pendingConfirm.value
   pendingConfirm.value = null
@@ -218,18 +208,17 @@ const {
   removeExhibition,
 } = useSpecialCuration({ auth, router, run, error, notice, askConfirm })
 
-/** 写操作后回填页头统计；列表写入后同样需要刷新展柜。 */
+/** 写操作后回填页头统计；列表写入后同样需要刷新展柜 */
 function refreshStats() {
   return loadGraphStats()
 }
 
+/** 刷新条目信息 */
 function refreshItems() {
   return loadItems()
 }
 
-// 实体别名管理（CT-06）
-// 「别名 → 规范名」的人工映射：图谱聚焦与检索按它解析读者手写的简繁/别称。
-// graph_alignment 能按规则推导的差异（NFKC、简繁、敬称）不需要登记，这里只收人工别名。
+// 实体别名管理（CT-06） 「别名 → 规范名」的人工映射：图谱聚焦与检索按它解析读者手写的简繁/别称
 const aliasDialogOpen = ref(false)
 const aliases = ref([])
 const aliasesLoading = ref(false)
@@ -238,6 +227,7 @@ const aliasSaving = ref(false)
 const aliasError = ref('')
 const aliasNotice = ref('')
 
+/** 打开AliasDialog信息 */
 function openAliasDialog() {
   aliasDialogOpen.value = true
   aliasError.value = ''
@@ -245,24 +235,29 @@ function openAliasDialog() {
   loadAliases()
 }
 
+/** 关闭AliasDialog信息 */
 function closeAliasDialog() {
   aliasDialogOpen.value = false
   aliasForm.alias = ''
   aliasForm.canonical = ''
 }
 
+/** 加载Aliases信息 */
 async function loadAliases() {
   aliasesLoading.value = true
   try {
     aliases.value = await api.listEntityAliases()
   } catch (e) {
-    // 页面级 alert 会被本弹窗的遮罩挡住，错误留在弹窗内部显示。
+    // 页面级 alert 会被本弹窗的遮罩挡住，错误留在弹窗内部显示
     aliasError.value = extractErrorMessage(e, '别名清单读取失败')
   } finally {
     aliasesLoading.value = false
   }
 }
 
+/**
+ * 保存Alias信息
+ */
 async function saveAlias() {
   const alias = aliasForm.alias.trim()
   const canonical = aliasForm.canonical.trim()
@@ -283,6 +278,7 @@ async function saveAlias() {
   }
 }
 
+/** 确认删除Alias信息 */
 function confirmDeleteAlias(row) {
   askConfirm(
     '删除别名',
@@ -291,6 +287,7 @@ function confirmDeleteAlias(row) {
   )
 }
 
+/** 移除Alias信息 */
 async function removeAlias(row) {
   aliasError.value = ''
   aliasNotice.value = ''
@@ -303,7 +300,7 @@ async function removeAlias(row) {
   }
 }
 
-/** 切到某个展区后加载它的数据；管理端的归档筛选不能泄漏到公开展柜。 */
+/** 切到某个展区后加载它的数据；管理端的归档筛选不能泄漏到公开展柜 */
 function enterTab(name) {
   if (name === 'items') {
     itemsStatusFilter.value = 'active'
@@ -314,36 +311,33 @@ function enterTab(name) {
   else if (name === 'curation') loadExhibitions()
 }
 
-/** 地址栏里的抽展 id 回灌到详情状态。 */
+/** 地址栏里的抽展 id 回灌到详情状态 */
 function applyItemQuery(next) {
   if (next === detailItemId.value) return
   detailItemId.value = next
 }
 
-// 列表失败必须独立留存：图谱统计、展线等请求随后也会调用 `run`，共用一份
-// error 时后发请求会把列表错误清空，页面显示成「暂无特藏资料」。
+// 列表失败必须独立留存：图谱统计、展线等请求随后也会调用 `run`，共用一份 error 时后发请求会把列表错误清空，页面显示成「暂无特藏资料」
 const pageError = computed(() => error.value || itemsError.value)
 
-/** 独立展厅没有应用侧栏，必须提供明确的返回入口。 */
+/** 独立展厅没有应用侧栏，必须提供明确的返回入口 */
 function backToLibrary() {
   if (router) router.push({ name: 'chat' })
 }
 
-/** 游客的登录入口：沿用 `/chat?login=1` 拉起登录框的既有路径。 */
+/** 游客的登录入口：沿用 `/chat?login=1` 拉起登录框的既有路径 */
 function goLogin() {
   if (router) {
     router.push({ name: 'chat', query: { login: '1', redirect: route.fullPath } })
   }
 }
 
-/**
- * 切展区是页面级动作，回到页首；图谱聚焦只改查询串，必须保持视口
- * （见 `router/index.js` 的 `scrollBehavior`）。
- */
+/** 切展区是页面级动作，回到页首；图谱聚焦只改查询串，必须保持视口 */
 function scrollToPageTop() {
   if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
+/** switch标签页信息 */
 function switchTab(name) {
   openTab(name)
   scrollToPageTop()
@@ -351,13 +345,7 @@ function switchTab(name) {
 
 // 详情与图谱联动
 
-/**
- * 从详情跳到图谱并聚焦该实体。
- *
- * 不能只在当前已加载的边里找节点：「厦门大学嘉庚学院」这样的实体完全可能不在
- * 这一批边里，用户点的是「在图谱中聚焦」，得到的却是一句「没有找到」。因此把名字
- * 交给后端重新查询自我网络，跨资料关系由后端保证。
- */
+/** 从详情跳到图谱并聚焦该实体 */
 async function focusInGraph(nameOrId) {
   detailItemId.value = null
   const changedTab = tab.value !== 'graph'
@@ -367,7 +355,7 @@ async function focusInGraph(nameOrId) {
   await focusSubject(nodeName(nameOrId))
 }
 
-/** 从条目详情的关键词跳到图谱；必须先关抽展，它盖住了整个页面。 */
+/** 从条目详情的关键词跳到图谱；必须先关抽展，它盖住了整个页面 */
 async function focusKeywordFromDetail(keyword) {
   detailItemId.value = null
   const changedTab = tab.value !== 'graph'
@@ -377,19 +365,19 @@ async function focusKeywordFromDetail(keyword) {
   await focusKeyword(keyword)
 }
 
-/** 画布内点击实体：重新查询它的全部跨资料关系，而不是在当前子图里做 1 跳。 */
+/** 画布内点击实体：重新查询它的全部跨资料关系，而不是在当前子图里做 1 跳 */
 async function focusEntityFromGraph(name) {
   clearGraphScopeFilters()
   await focusSubject(name)
 }
 
-/** 画布内点击关键词节点：重新查询关键词星形。 */
+/** 画布内点击关键词节点：重新查询关键词星形 */
 async function focusKeywordFromGraph(keyword) {
   clearGraphScopeFilters()
   await focusKeyword(keyword)
 }
 
-/** 手输实体/关键词后回车：走与 chip 相同的聚焦路径，保证 URL 可分享、可回退。 */
+/** 手输实体/关键词后回车：走与 chip 相同的聚焦路径，保证 URL 可分享、可回退 */
 async function focusFromGraphInputs() {
   const subject = subjectFilter.value.trim()
   if (subject) {
@@ -404,13 +392,14 @@ async function focusFromGraphInputs() {
   await loadGraph()
 }
 
-/** 图谱里点「查看完整档案」：学人进独立档案页，其他条目回到详情抽展。 */
+/** 图谱里点「查看完整档案」：学人进独立档案页，其他条目回到详情抽展
+ * @param nodeId 参数值
+ */
 async function openDetailByName(nodeId) {
   const name = nodeName(nodeId)
   if (!name) return
   try {
-    // 不限定 collection_type：人物节点可能来自任何特藏类别，先按名称取回再筛。
-    // 高频人名（如陈嘉庚）的精确档案可能排在 20 条之后，取满一页再匹配。
+    // 不限定 collection_type：人物节点可能来自任何特藏类别，先按名称取回再筛
     const data = await api.searchItems({ q: name, page: 1, size: 100 })
     const matches = (data.items || []).filter((it) => it.creator === name || it.title === name)
     const hit = matches.find((it) => it.is_scholar)
@@ -429,8 +418,7 @@ async function openDetailByName(nodeId) {
 }
 
 onMounted(async () => {
-  // 首屏只要分类字典与第一页资源卡片；图谱统计（约 300 ms）晚一步回填页头，
-  // 不阻塞列表出现。串行 await 会把它变成首屏最后一环。
+  // 首屏只要分类字典与第一页资源卡片；图谱统计（约 300 ms）晚一步回填页头， 不阻塞列表出现
   await Promise.all([loadTypes(), loadItems()])
   loadGraphStats()
   const itemId = Number(route?.query?.item)
@@ -462,11 +450,10 @@ onMounted(async () => {
         <h1>特藏数字人文</h1>
         <p class="hero-subtitle">文化特藏室 · 数字人文数据库</p>
         <p class="sub">收录闽南地方文献、红树学人档案与语言文化资料</p>
-        <!-- 展区切换由下方常驻页签承担，页头不再重复一组「浏览特藏 / 图谱 / 策展」入口。 -->
+        <!-- 展区切换由下方常驻页签承担，页头不再重复一组「浏览特藏 / 图谱 / 策展」入口 -->
         <div class="hero-actions">
           <button class="hero-btn" type="button" @click="backToLibrary">返回图书馆</button>
-          <!-- 独立展厅不套应用侧栏，游客看完特藏没有登录入口；登录框在 /chat 上由
-               `?login=1` 拉起，这里沿用同一条路径而不是再造一个登录界面。 -->
+          <!-- 独立展厅不套应用侧栏，游客看完特藏没有登录入口；登录框在 /chat 上由 -->
           <button v-if="!auth.isAuthenticated" class="hero-btn" type="button" @click="goLogin">登录</button>
         </div>
       </div>
@@ -489,12 +476,7 @@ onMounted(async () => {
           <div class="hero-stat"><strong>—</strong><span>条特藏</span></div>
           <div class="hero-stat"><strong>—</strong><span>条知识关系</span></div>
         </div>
-        <!--
-          建立索引是整个特藏页的管理操作，所以放在页头而不是某个 tab 的筛选栏里。
-          入口不能放在「知识图谱」tab：「未索引」标签在「特藏资源」tab 的卡片上，
-          问题出现在一个地方、按钮在另一个地方，用户找不到。
-          入口必须和它要解决的问题放在一起。
-        -->
+        <!-- 建立索引是整个特藏页的管理操作，所以放在页头而不是某个 tab 的筛选栏里 -->
         <div v-if="auth.isAdmin" class="admin-actions">
           <span v-if="!graphStats" class="muted small">正在读取索引状态…</span>
           <span v-else-if="unindexedCount" class="unindexed">{{ unindexedCount }} 条未建立语义索引</span>
@@ -512,9 +494,7 @@ onMounted(async () => {
             }}
           </button>
         </div>
-        <!-- 重建索引可能跑很久（全量约 25 分钟）：沿用 ActivityCenterView 的接法，
-             把 useBackgroundTask 已轮询到的状态接给 TaskStatus；失败仍由页头 alert
-             承担，这里只在执行中显示状态与已耗时，不重复报错。 -->
+        <!-- 重建索引可能跑很久（全量约 25 分钟）：沿用 ActivityCenterView 的接法， -->
         <TaskStatus
           v-if="auth.isAdmin"
           class="reindex-task"
@@ -634,7 +614,7 @@ onMounted(async () => {
         </button>
       </div>
 
-      <!-- 页内骨架统一走 AppSkeleton 的 dh 变体，避免各页副本的宽高与节奏漂移（UX-03）。 -->
+      <!-- 页内骨架统一走 AppSkeleton 的 dh 变体，避免各页副本的宽高与节奏漂移（UX-03） -->
       <AppSkeleton
         v-if="itemsLoading && !items.length"
         theme="dh"
@@ -745,7 +725,7 @@ onMounted(async () => {
       </div>
     </section>
 
-    <!-- 管理能力复用现有管理员 CRUD API；普通读者仍只看到公开资源。 -->
+    <!-- 管理能力复用现有管理员 CRUD API；普通读者仍只看到公开资源 -->
     <section v-if="tab === 'manage' && auth.isAdmin" class="panel dh-panel">
       <div class="dh-section-head">
         <div>
@@ -895,8 +875,7 @@ onMounted(async () => {
           {{ itemsStatusFilter === 'archived' ? '没有已归档的资料' : '没有匹配的资料' }}
         </p>
       </div>
-      <!-- 管理列表与展柜共用同一份分页状态；10,417 条只靠「下一页」是走不完的，
-           这里同样提供每页大小与跳页（与展柜区一致的控件）。 -->
+      <!-- 管理列表与展柜共用同一份分页状态；10,417 条只靠「下一页」是走不完的， -->
       <div class="special-pager">
         <select
           :value="size"
@@ -912,8 +891,7 @@ onMounted(async () => {
         <PagerBar :page="page" :page-size="size" :total="total" @change="jumpToPage" />
       </div>
 
-      <!-- 实体别名（CT-06）：登记「别名 → 规范名」的人工映射；管理卡收进弹窗，
-           列表较长时不撑高档案管理页。 -->
+      <!-- 实体别名（CT-06）：登记「别名 → 规范名」的人工映射；管理卡收进弹窗， -->
       <div class="alias-entry">
         <div class="alias-entry-copy">
           <h3>实体别名</h3>
@@ -978,11 +956,7 @@ onMounted(async () => {
         <button v-if="auth.isAdmin" class="btn ghost" @click="rebuildAll">重建关系</button>
       </div>
 
-      <!--
-        聚焦摘要：关键词与实体共用同一块区域。它回答的是「这个实体/关键词
-        在哪些资料里出现、关联了哪些关键词与类别」—— 这是跨资料关联的落点，
-        不是画布上的装饰。
-      -->
+      <!-- 聚焦摘要：关键词与实体共用同一块区域 -->
       <div v-if="graphFocus" :key="graphFocus.node_id || graphFocus.resolved" class="graph-focus">
         <div class="focus-head">
           <span class="focus-kind">{{ graphFocus.type === 'keyword' ? '关键词' : '实体' }}</span>
@@ -1046,18 +1020,9 @@ onMounted(async () => {
         </template>
       </div>
 
-      <!--
-        有数据时的整个分支放在 <template v-else> 里。
-
-        `entry` 与 `GraphCanvas` 不能各用一条 `v-if` / `v-else`：中间插入元素会
-        偷走 `v-else` 的配对，导致有数据时画布被隐藏、没数据时反而画布渲染，
-        条件整个反了，而构建与 SSR 都发现不了。整段必须用显式的 `<template v-else>` 包住。
-      -->
+      <!-- 有数据时的整个分支放在 <template v-else> 里 -->
       <template v-else>
-        <!--
-          先给一个起点：默认子图是关联度最高的若干实体，列出来点一个就展开；
-          不要直接甩一张图给读者，否则不知道从哪下手。
-        -->
+        <!-- 先给一个起点：默认子图是关联度最高的若干实体，列出来点一个就展开 -->
         <div v-if="graphStats" class="entry">
           <span class="entry-label">高频实体：</span>
           <button
@@ -1089,10 +1054,7 @@ onMounted(async () => {
           </button>
         </div>
 
-        <!--
-          重新查询时旧画布会原地滞留：这里把加载态做成半透明 + 角标，
-          否则点击实体/换筛选后没有任何反馈，读者不知道点了有没有生效。
-        -->
+        <!-- 重新查询时旧画布会原地滞留：这里把加载态做成半透明 + 角标， -->
         <div class="graph-wrap" :class="{ refreshing: graphLoading }">
           <GraphCanvas
             :nodes="graph.nodes"
@@ -1174,7 +1136,7 @@ onMounted(async () => {
       </template>
     </ModalShell>
 
-    <!-- 实体别名管理（CT-06）：后端三端点（列表 / 登记 / 删除）的最小前端入口。 -->
+    <!-- 实体别名管理（CT-06）：后端三端点（列表 / 登记 / 删除）的最小前端入口 -->
     <ModalShell
       v-if="aliasDialogOpen"
       :show="true"
@@ -1244,7 +1206,7 @@ onMounted(async () => {
           {{ auth.isAdmin ? '根据策展主题与说明组织章节与参观动线' : '浏览已发布的线上展览' }}
         </p>
       </div>
-      <!-- 公开读者只浏览已发布展线；生成入口是管理员能力，未登录时不要给一组无动作的输入框。 -->
+      <!-- 公开读者只浏览已发布展线；生成入口是管理员能力，未登录时不要给一组无动作的输入框 -->
       <div v-if="auth.isAdmin" class="curation-form">
         <label>
           策展主题
@@ -1311,8 +1273,7 @@ onMounted(async () => {
           <div class="exhibition-card-body">
             <p class="exhibition-theme">{{ ex.theme || '特藏策展' }}</p>
             <h3>{{ ex.title }}</h3>
-            <!-- 副题恒渲染并定高两行：没有副题的卡片同样占位，
-                 展项统计行在同排卡片间对齐，而不是随副题有无上下浮动 -->
+            <!-- 副题恒渲染并定高两行：没有副题的卡片同样占位， -->
             <p class="exhibition-subtitle">{{ ex.subtitle || '' }}</p>
             <p class="exhibition-meta">
               {{ (ex.stops || []).length }} 个展项 · {{ (ex.sections || []).length }} 章 ·
@@ -1395,7 +1356,7 @@ onMounted(async () => {
   font-size: var(--text-sm);
 }
 
-/* 页签的容器与按钮都走共享的 `.tabs`（style.css），本页无需覆盖任何一项。 */
+/** 页签的容器与按钮都走共享的 `.tabs`（style.css），本页无需覆盖任何一项 */
 .filters,
 .semantic {
   display: flex;
@@ -1505,7 +1466,7 @@ select {
 }
 
 .manage-row {
-  /* 与批量栏的 13px 内边距 + 7px 勾选间距对齐，复选框和文字才在同一条竖线上。 */
+  /** 与批量栏的 13px 内边距 + 7px 勾选间距对齐，复选框和文字才在同一条竖线上 */
   padding: var(--space-3) 13px;
   border-bottom: 1px solid var(--dh-line);
   align-items: flex-start;
@@ -1525,7 +1486,7 @@ select {
   opacity: 0.82;
 }
 
-/* 选中状态只由复选框表达；整行铺底会像一层阴影，压住行内容。 */
+/** 选中状态只由复选框表达；整行铺底会像一层阴影，压住行内容 */
 
 .manage-status {
   display: inline-flex;
@@ -1550,8 +1511,7 @@ select {
   max-width: 760px;
 }
 
-/* 实体别名（CT-06）
-   「别名 → 规范名」人工映射的最小管理卡；列表与登记收进 dh-modal 弹窗。 */
+/** 实体别名（CT-06） */
 .alias-entry {
   display: flex;
   align-items: center;
@@ -1707,7 +1667,7 @@ select {
   }
 }
 
-/* 图谱入口：给读者一个明确的起点 */
+/** 图谱入口：给读者一个明确的起点 */
 .entry {
   display: flex;
   align-items: center;
@@ -1726,8 +1686,7 @@ select {
   margin-right: 2px;
 }
 
-/* 重新查询时旧画布滞留的降透明 + 角标反馈；pointer-events 防止点到过期节点。
-   透明度过渡让聚焦切换是淡入淡出，而不是旧图突然消失、新图突然出现。 */
+/** 重新查询时旧画布滞留的降透明 + 角标反馈；pointer-events 防止点到过期节点 */
 .graph-wrap {
   position: relative;
   transition: opacity var(--transition-fast);
@@ -1738,7 +1697,7 @@ select {
   pointer-events: none;
 }
 
-/* 聚焦摘要在原地淡入；页面视口不动，反馈来自内容本身。 */
+/** 聚焦摘要在原地淡入；页面视口不动，反馈来自内容本身 */
 .graph-focus {
   animation: dh-focus-in var(--duration-fast) ease-out;
 }
@@ -1799,7 +1758,7 @@ select {
   opacity: 0.72;
 }
 
-/* 分页：每页条数与页码导航并排，导航本体走共享的 PagerBar。 */
+/** 分页：每页条数与页码导航并排，导航本体走共享的 PagerBar */
 .special-pager {
   display: flex;
   align-items: center;
@@ -1818,7 +1777,7 @@ select {
   font-size: var(--text-xs);
 }
 
-/* 学人卡片：把论文数与单位提出来 */
+/** 学人卡片：把论文数与单位提出来 */
 .highlights {
   display: flex;
   gap: var(--space-2);
@@ -1928,8 +1887,7 @@ select {
   margin-top: var(--space-3);
 }
 
-/* 特藏标签的默认底色。形状走共享的 `.badge badge-solid`（style.css），
-   有色的那几处由内联 style 覆盖本条。 */
+/** 特藏标签的默认底色 */
 .scv-badge {
   background: var(--dh-badge-default);
 }
@@ -1962,7 +1920,7 @@ select {
   color: var(--color-text-secondary);
 }
 
-/* 浏览器默认的 2px 内边距会让 placeholder 贴边、看着被裁掉一半 */
+/** 浏览器默认的 2px 内边距会让 placeholder 贴边、看着被裁掉一半 */
 .curation-form input,
 .curation-form textarea,
 .curation-form select {
@@ -2079,7 +2037,7 @@ select {
 .exhibition-status {
   padding: 2px 8px;
   border: 1px solid var(--dh-text-warm-28);
-  /* 封面深底上的压暗层：纯黑覆盖，与 .dh-motif 的装饰值同理，有意不随主题。 */
+  /** 封面深底上的压暗层：纯黑覆盖，与 .dh-motif 的装饰值同理，有意不随主题 */
   background: rgb(0 0 0 / 12%);
   font-size: var(--text-2xs);
 }
@@ -2115,7 +2073,7 @@ select {
 .exhibition-card h3 {
   display: -webkit-box;
   overflow: hidden;
-  /* 定高两行：一行题名也占两行，展项统计行在同排卡片间对齐 */
+  /** 定高两行：一行题名也占两行，展项统计行在同排卡片间对齐 */
   min-height: 2.9em;
   margin: 0;
   font-family: var(--font-serif);
@@ -2128,7 +2086,7 @@ select {
 .exhibition-subtitle {
   display: -webkit-box;
   overflow: hidden;
-  /* 定高两行：无副题的卡片由空元素占位，下方的统计行不随副题有无浮动 */
+  /** 定高两行：无副题的卡片由空元素占位，下方的统计行不随副题有无浮动 */
   min-height: 3.3em;
   margin: 0;
   color: var(--dh-ink-soft);
@@ -2180,7 +2138,7 @@ select {
   }
 }
 
-/* 图谱聚焦摘要：关键词与实体共用 */
+/** 图谱聚焦摘要：关键词与实体共用 */
 .graph-focus {
   padding: var(--space-3);
   margin-bottom: var(--space-3);
@@ -2326,13 +2284,10 @@ select {
   }
 }
 
-/* 数字人文展厅皮肤
-   页面骨架与交互不变，只把「资源列表 + 工具页」重述为
-   「展厅 / 检索 / 图谱 / 策展」四段式的数字人文平台。
- */
+/** 数字人文展厅皮肤 */
 
 .special-view {
-  /* dh 色板正典在 style.css（亮暗两套）；本页与学人/展览页共用同一族。 */
+  /** dh 色板正典在 style.css（亮暗两套）；本页与学人/展览页共用同一族 */
   max-width: 1360px;
   padding: var(--space-7) var(--space-9) var(--space-8);
   margin: 0 auto;
@@ -2340,11 +2295,10 @@ select {
   background: radial-gradient(circle at 10% 0%, var(--dh-gold-veil), transparent 34%), var(--dh-paper);
   border-radius: var(--radius-sm);
 
-  /* 全局 `--color-*` 在本作用域重映射到暖纸色板：唯一来源是
-     style.css 的 `.dh-scope` 共享规则，与 `.dh-modal` 共用一份，避免重复副本漂移。 */
+  /** 全局 `--color-*` 在本作用域重映射到暖纸色板：唯一来源是 */
 }
 
-/* 展厅门厅 */
+/** 展厅门厅 */
 .page-head {
   position: relative;
   display: flex;
@@ -2360,7 +2314,7 @@ select {
     linear-gradient(120deg, var(--dh-hero), var(--dh-hero-2));
   border: 1px solid var(--dh-text-warm-10);
   border-radius: var(--radius-xs);
-  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
+  /** 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分 */
   box-shadow: 0 20px 46px -34px rgba(0, 0, 0, 0.7);
 }
 
@@ -2498,12 +2452,12 @@ select {
   color: var(--dh-text-warm-soft);
 }
 
-/* 重建索引进行中的状态行（TaskStatus）：占满页头右栏一行，贴在重建按钮下方。 */
+/** 重建索引进行中的状态行（TaskStatus）：占满页头右栏一行，贴在重建按钮下方 */
 .reindex-task {
   width: 100%;
 }
 
-/* hero 是深棕底：基础类的语义色是亮底取值，这里换亮色变体保证小字可读 */
+/** hero 是深棕底：基础类的语义色是亮底取值，这里换亮色变体保证小字可读 */
 .page-head .indexed-ok {
   color: var(--dh-accent-green);
 }
@@ -2512,7 +2466,7 @@ select {
   color: var(--dh-accent-gold);
 }
 
-/* 展厅导览 */
+/** 展厅导览 */
 .dh-tabs {
   gap: 0;
   margin: 0 0 var(--space-4);
@@ -2567,13 +2521,13 @@ select {
   color: var(--dh-accent);
 }
 
-/* 展柜与检索台 */
+/** 展柜与检索台 */
 .dh-panel {
   padding: 24px 26px;
   background: var(--dh-surface);
   border: 1px solid var(--dh-line);
   border-radius: var(--radius-xs);
-  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
+  /** 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分 */
   box-shadow: 0 18px 40px -36px rgba(36, 31, 25, 0.5);
 }
 
@@ -2587,7 +2541,7 @@ select {
   border-bottom: 1px solid var(--dh-line);
 }
 
-/* 窄屏下说明不再挤在标题右侧换行成窄条，改为标题下方整行 */
+/** 窄屏下说明排在标题下方整行，不挤在标题右侧换行成窄条 */
 @media (max-width: 640px) {
   .dh-section-head {
     flex-direction: column;
@@ -2650,7 +2604,7 @@ select {
   border-radius: var(--dh-radius);
 }
 
-/* 页面里的辅助文字也跟随暖纸主题，而不是通用冷灰。 */
+/** 页面里的辅助文字也跟随暖纸主题，而不是通用冷灰 */
 .special-view .muted,
 .special-view .small {
   color: var(--dh-ink-soft);
@@ -2666,7 +2620,7 @@ select {
   border-color: var(--dh-accent-soft);
 }
 
-/* Teleport 到 body 的弹窗不在 `.special-view` 内，按钮需要显式接回暖色主题。 */
+/** Teleport 到 body 的弹窗不在 `.special-view` 内，按钮需要显式接回暖色主题 */
 .btn-dh-primary {
   border: 1px solid var(--dh-accent);
   background: var(--dh-accent);
@@ -2694,15 +2648,14 @@ select {
   background: var(--dh-surface-2);
 }
 
-/* 展签卡片 */
+/** 展签卡片 */
 .item-grid {
   gap: 18px;
 }
 
 .special-view .dh-card {
   position: relative;
-  /* 纵向弹性布局：footer（分隔线 + 关系数 + 查看档案）钉在卡片底部，
-     同行卡片内容高矮不一时底部仍对齐 */
+  /** 纵向弹性布局：footer（分隔线 + 关系数 + 查看档案）钉在卡片底部， */
   display: flex;
   flex-direction: column;
   padding: 18px 18px 14px;
@@ -2720,7 +2673,7 @@ select {
 .special-view .dh-card:hover {
   transform: translateY(-3px);
   border-color: var(--dh-gold);
-  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
+  /** 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分 */
   box-shadow: 0 18px 34px -28px rgba(36, 31, 25, 0.55);
 }
 
@@ -2740,8 +2693,7 @@ select {
 .special-view .dh-card h3 {
   display: -webkit-box;
   overflow: hidden;
-  /* 题名区固定两行高：一行题名的卡片也占两行，下方各行（责任者/简介/标签）
-     在同排卡片间对齐，而不是被两行题名的卡片整体压低 */
+  /** 题名区固定两行高：一行题名的卡片也占两行，下方各行（责任者/简介/标签） */
   min-height: 3.1em;
   margin: 6px 0 8px;
   font-family: var(--font-serif);
@@ -2759,15 +2711,14 @@ select {
   color: var(--dh-ink-soft);
 }
 
-/* 题名下的责任者/年代/载体一行放不下时省略，而不是把卡片撑高 */
+/** 题名下的责任者/年代/载体一行放不下时省略，而不是把卡片撑高 */
 .special-view .dh-card .meta {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-/* 简介固定三行高、最多三行：line-clamp 自带省略号，定高让不足三行的简介
-   也与标签行对齐 */
+/** 简介固定三行高、最多三行：line-clamp 自带省略号，定高让不足三行的简介 */
 .special-view .dh-card .desc {
   display: -webkit-box;
   overflow: hidden;
@@ -2776,7 +2727,7 @@ select {
   -webkit-line-clamp: 3;
 }
 
-/* 机构/关键词行与底部分隔线保底间距：内容顶满卡片高度时 chip 不再贴着横线 */
+/** 机构/关键词行与底部分隔线保底间距：内容顶满卡片高度时 chip 不再贴着横线 */
 .special-view .dh-card .orgs {
   margin: 0 0 6px;
 }
@@ -2807,7 +2758,7 @@ select {
   border-top: 1px solid var(--dh-line);
 }
 
-/* 钉底（特异性压过上面的通用 footer 规则）：分隔线与操作行在同行卡片间对齐 */
+/** 钉底（特异性压过上面的通用 footer 规则）：分隔线与操作行在同行卡片间对齐 */
 .special-view .dh-card footer {
   margin-top: auto;
 }
@@ -2837,7 +2788,7 @@ select {
   outline-offset: 3px;
 }
 
-/* 加载占位走共享的 AppSkeleton theme="dh"：本页的 shimmer 副本已删除（UX-03）。 */
+/** 加载占位走共享的 AppSkeleton theme="dh"：本页的 shimmer 副本已删除（UX-03） */
 
 .dh-card .tag {
   border-color: var(--dh-line);
@@ -2850,7 +2801,7 @@ select {
   border-color: var(--dh-border-warm-dark);
 }
 
-/* 语义检索结果 */
+/** 语义检索结果 */
 .special-view .semantic-hits {
   background: var(--dh-surface-2);
   border-color: var(--dh-line);
@@ -2861,7 +2812,7 @@ select {
   border-bottom-color: var(--dh-line);
 }
 
-/* 图谱与策展面板 */
+/** 图谱与策展面板 */
 .special-view .entry,
 .special-view .graph-focus {
   background: var(--dh-surface-2);
@@ -2915,9 +2866,7 @@ select {
   border-radius: var(--dh-radius-sm);
 }
 
-/* 统一圆角与控件尺度
-   展厅沿用暖纸与朱砂色，但面板、卡片与表单控件使用同一档圆角；
-   混用 2/3/4px 会让相邻区块看起来不属于同一套界面。 */
+/** 统一圆角与控件尺度 */
 .page-head,
 .dh-panel,
 .dh-search,
@@ -2936,9 +2885,7 @@ select {
   border-radius: var(--dh-radius);
 }
 
-/* 展厅动效
-   原则：入场短、位移小、只做一次；悬停只抬 3px。展览的节奏感来自错峰，
-   不是来自大幅运动。所有动画在 prefers-reduced-motion 下关闭。 */
+/** 展厅动效 */
 @keyframes dh-rise {
   from {
     opacity: 0;
@@ -3043,7 +2990,7 @@ select {
 }
 
 @media (max-width: 640px) {
-  /* 390px 管理端有四个页签，20px 的左右内边距会让最后一个被裁掉。 */
+  /** 390px 管理端有四个页签，20px 的左右内边距会让最后一个被裁掉 */
   .dh-tabs button {
     padding: 11px 12px;
   }

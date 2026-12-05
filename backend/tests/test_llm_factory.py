@@ -14,6 +14,7 @@ def _reset_singleton(monkeypatch):
 
 class TestProviderSelection:
     def test_deepseek_provider_builds_responses_chat_model(self, monkeypatch):
+        """测试DeepSeek提供方buildsresponseschat模型信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         model = factory.build_chat_model()
@@ -21,6 +22,7 @@ class TestProviderSelection:
         assert model.use_responses_api is True
 
     def test_ollama_provider_builds_chat_ollama(self, monkeypatch):
+        """测试Ollama提供方buildschatOllama信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "ollama")
         model = factory.build_chat_model()
         assert type(model).__name__ == "ChatOllama"
@@ -28,6 +30,7 @@ class TestProviderSelection:
 
 class TestDeepSeekConfig:
     def test_missing_api_key_raises_with_actionable_message(self, monkeypatch):
+        """测试缺失API键抛出actionable消息信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "")
         with pytest.raises(RuntimeError) as exc:
@@ -38,12 +41,14 @@ class TestDeepSeekConfig:
         assert "LLM_PROVIDER=ollama" in message
 
     def test_normal_model_disables_reasoning(self, monkeypatch):
+        """测试normal模型disables推理信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         monkeypatch.setattr(factory, "DEEPSEEK_THINKING", "enabled")
         assert factory.build_chat_model().reasoning_effort == "none"
 
     def test_thinking_model_uses_configured_effort(self, monkeypatch):
+        """测试thinking模型使用configuredeffort信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         monkeypatch.setattr(factory, "DEEPSEEK_THINKING", "enabled")
@@ -52,6 +57,7 @@ class TestDeepSeekConfig:
         assert model.reasoning_effort == "max"
 
     def test_thinking_model_rejected_when_feature_disabled(self, monkeypatch):
+        """测试thinking模型rejectedfeaturedisabled信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         monkeypatch.setattr(factory, "DEEPSEEK_THINKING", "disabled")
@@ -59,6 +65,11 @@ class TestDeepSeekConfig:
             factory.build_chat_model(thinking=True)
 
     def test_capabilities_follow_config(self, monkeypatch):
+        """测试capabilitiesfollow配置信息
+
+        Args:
+            monkeypatch: 参数值
+        """
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_THINKING", "enabled")
         monkeypatch.setattr(factory, "DEEPSEEK_MODEL", "deepseek-flash")
@@ -72,6 +83,7 @@ class TestDeepSeekConfig:
         assert factory.thinking_available() is False
 
     def test_model_id_and_base_url_are_forwarded(self, monkeypatch):
+        """测试模型标识base链接判断forwarded信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         monkeypatch.setattr(factory, "DEEPSEEK_MODEL", "deepseek-flash")
@@ -81,6 +93,7 @@ class TestDeepSeekConfig:
         assert model.openai_api_base == "https://api.deepseek.com"
 
     def test_max_retries_is_wired(self, monkeypatch):
+        """测试maxretries判断wired信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_API_KEY", "sk-test")
         monkeypatch.setattr(factory, "LLM_RETRY_COUNT", 4)
@@ -89,6 +102,7 @@ class TestDeepSeekConfig:
 
 class TestOllamaConfig:
     def test_uses_configured_model_and_base_url(self, monkeypatch):
+        """测试使用configured模型base链接信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "ollama")
         monkeypatch.setattr(factory, "OLLAMA_CHAT_MODEL", "qwen3.5:4b")
         monkeypatch.setattr(factory, "OLLAMA_BASE_URL", "http://localhost:11434")
@@ -98,6 +112,7 @@ class TestOllamaConfig:
 
 class TestRegistryAndLabels:
     def test_provider_label_reflects_selection(self, monkeypatch):
+        """测试提供方标签reflectsselection信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "deepseek")
         monkeypatch.setattr(factory, "DEEPSEEK_MODEL", "deepseek-flash")
         monkeypatch.setattr(factory, "DEEPSEEK_THINKING", "enabled")
@@ -105,5 +120,6 @@ class TestRegistryAndLabels:
         assert "Responses API" in factory.provider_label()
 
     def test_singleton_returns_same_instance(self, monkeypatch):
+        """测试singleton返回sameinstance信息"""
         monkeypatch.setattr(factory, "LLM_PROVIDER", "ollama")
         assert factory.LLMService.get_instance() is factory.LLMService.get_instance()

@@ -27,7 +27,14 @@ _YEAR_RE = re.compile(r"(?:19|20)\d{2}")
 
 
 def parse_papers(content: str | None) -> list[dict[str, str]]:
-    """将学人档案正文解析为论文列表，缺字段行仍保留题名"""
+    """将学人档案正文解析为论文列表，缺字段行仍保留题名
+
+    Args:
+        content: 内容参数
+
+    Returns:
+        处理结果
+    """
     papers: list[dict[str, str]] = []
     for line in (content or "").splitlines():
         text = line.strip()
@@ -62,10 +69,17 @@ def _top_counts(values: list[str], limit: int) -> list[dict]:
     return [{"name": name, "count": count} for name, count in ordered[:limit]]
 
 
-async def scholar_profile(
-    session: AsyncSession, item_id: int, *, peer_limit: int = 12
-) -> dict | None:
-    """返回学者完整档案，含论文、期刊、年份、机构与同机构学人，找不到返回 None"""
+async def scholar_profile(session: AsyncSession, item_id: int, *, peer_limit: int = 12) -> dict | None:
+    """返回学者完整档案，含论文、期刊、年份、机构与同机构学人，找不到返回 None
+
+    Args:
+        session: 会话参数
+        item_id: 整数结果
+        peer_limit: 整数结果
+
+    Returns:
+        处理结果
+    """
     item = await session.get(SpecialCollectionItem, item_id)
     if item is None or not is_scholar_source(item.source_url):
         return None
@@ -127,10 +141,7 @@ async def scholar_profile(
                 .limit(peer_limit)
             )
         ).all()
-        peers = [
-            {"item_id": row[0], "name": row[1], "shared_orgs": row[2]}
-            for row in peer_rows
-        ]
+        peers = [{"item_id": row[0], "name": row[1], "shared_orgs": row[2]} for row in peer_rows]
 
     return {
         "item_id": item.id,

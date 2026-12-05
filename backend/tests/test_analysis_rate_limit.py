@@ -25,6 +25,7 @@ class _Req:
     """限流测试用的 Request 替身，只暴露 `client` 与 `headers`"""
 
     def __init__(self):
+        """初始化信息"""
         self.client = types.SimpleNamespace(host="203.0.113.9")
         self.headers: dict[str, str] = {}
 
@@ -93,9 +94,7 @@ def test_analysis_endpoint_is_rate_limited(client, student, monkeypatch):
     url = "/api/v1/analysis/reader"
     for index in range(rate_limit.ANALYSIS_LIMIT[1]):
         resp = client.post(url, headers=student)
-        assert (
-            resp.status_code == 200
-        ), f"第 {index + 1} 次就失败了：{resp.status_code} {resp.text}"
+        assert resp.status_code == 200, f"第 {index + 1} 次就失败了：{resp.status_code} {resp.text}"
 
     resp = client.post(url, headers=student)
     assert resp.status_code == 429
@@ -107,9 +106,7 @@ def test_admin_ai_bucket_is_independent_and_enforced():
     req = _Req()
 
     for _ in range(rate_limit.ADMIN_AI_LIMIT[1]):
-        rate_limit.check(
-            req, _User(), limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
-        )
+        rate_limit.check(req, _User(), limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
 
     # 管理端额度用尽后，分析与对话额度仍然可用
     rate_limit.check(req, _User(), limit=rate_limit.ANALYSIS_LIMIT, scope="analysis")
@@ -118,7 +115,5 @@ def test_admin_ai_bucket_is_independent_and_enforced():
     from fastapi import HTTPException
 
     with pytest.raises(HTTPException) as excinfo:
-        rate_limit.check(
-            req, _User(), limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
-        )
+        rate_limit.check(req, _User(), limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     assert excinfo.value.status_code == 429

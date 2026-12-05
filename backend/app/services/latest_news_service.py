@@ -115,18 +115,18 @@ _DROP_HTML_TAGS = frozenset(
 )
 _LAZY_IMG_ATTRS = ("data-src", "data-original", "data-lazy-src", "data-url")
 _TABLE_ATTRS = frozenset({"align", "border", "cellpadding", "cellspacing", "width"})
-_CELL_ATTRS = frozenset(
-    {"align", "colspan", "height", "rowspan", "scope", "valign", "width"}
-)
+_CELL_ATTRS = frozenset({"align", "colspan", "height", "rowspan", "scope", "valign", "width"})
 
 
 def _clean_text(node) -> str:
+    """清理文本信息"""
     for el in node.select("script, style, iframe, noscript, .share, .print, .ewm"):
         el.decompose()
     return re.sub(r"\n{3,}", "\n\n", node.get_text("\n", strip=True)).strip()
 
 
 def _attr_text(value) -> str:
+    """attr文本信息"""
     if isinstance(value, (list, tuple)):
         return " ".join(str(item) for item in value)
     return str(value or "")
@@ -145,6 +145,7 @@ def _absolute_url(value, base_url: str) -> str:
 
 
 def _first_srcset_url(value) -> str:
+    """firstsrcset链接信息"""
     for part in _attr_text(value).split(","):
         candidate = part.strip().split(" ")[0]
         if candidate:
@@ -174,11 +175,7 @@ def _sanitize_article_html(raw_html: str, base_url: str) -> str:
             candidates.append(tag.get("src"))
             candidates.append(_first_srcset_url(tag.get("srcset")))
             src = next(
-                (
-                    candidate
-                    for value in candidates
-                    if (candidate := _absolute_url(value, base_url))
-                ),
+                (candidate for value in candidates if (candidate := _absolute_url(value, base_url))),
                 "",
             )
             if not src:
@@ -203,9 +200,7 @@ def _sanitize_article_html(raw_html: str, base_url: str) -> str:
             href = _absolute_url(tag.get("href"), base_url)
             attrs = {}
             if href:
-                attrs.update(
-                    {"href": href, "target": "_blank", "rel": "noopener noreferrer"}
-                )
+                attrs.update({"href": href, "target": "_blank", "rel": "noopener noreferrer"})
             title = _attr_text(tag.get("title")).strip()
             if title:
                 attrs["title"] = title
@@ -230,6 +225,7 @@ def _sanitize_article_html(raw_html: str, base_url: str) -> str:
 
 
 def _official_url(href: str, base: str) -> str | None:
+    """official链接信息"""
     candidate = urljoin(base, href).split("#", 1)[0]
     parsed = urlparse(candidate)
     if parsed.scheme != "https" or parsed.hostname != "library.xujc.com":
@@ -240,6 +236,7 @@ def _official_url(href: str, base: str) -> str | None:
 
 
 def _parse_date(text: str) -> datetime | None:
+    """解析日期信息"""
     match = _DATE_RE.search(text or "")
     if not match:
         return None
@@ -250,9 +247,7 @@ def _parse_date(text: str) -> datetime | None:
         return None
 
 
-async def _fetch_category(
-    client: httpx.AsyncClient, category: str, list_url: str
-) -> list[dict]:
+async def _fetch_category(client: httpx.AsyncClient, category: str, list_url: str) -> list[dict]:
     """抓取栏目列表页的文章链接与日期"""
     response = await client.get(list_url)
     response.raise_for_status()
@@ -285,11 +280,7 @@ async def _fetch_article(client: httpx.AsyncClient, item: dict) -> dict:
     if title_node and title_node.get_text(strip=True):
         item["title"] = " ".join(title_node.get_text(" ", strip=True).split())[:500]
     article = next(
-        (
-            soup.select_one(selector)
-            for selector in _CONTENT_SELECTORS
-            if soup.select_one(selector)
-        ),
+        (soup.select_one(selector) for selector in _CONTENT_SELECTORS if soup.select_one(selector)),
         None,
     )
     if article is None:
@@ -333,7 +324,15 @@ def _review_batch(items: list[dict]) -> dict[str, tuple[bool, str]]:
 
 
 async def review_pending(session: AsyncSession, limit: int = 10) -> tuple[int, int]:
-    """审核待审消息并返回发布与驳回数量"""
+    """审核待审消息并返回发布与驳回数量
+
+    Args:
+        session: 会话参数
+        limit: 整数结果
+
+    Returns:
+        处理结果
+    """
     rows = (
         await session.scalars(
             select(LatestNews)
@@ -400,13 +399,22 @@ def _dedupe_by_url(items: list[dict]) -> list[dict]:
 
 
 async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncRun:
-    """抓取官网栏目入库并触发审核"""
+    """抓取官网栏目入库并触发审核
+
+    Args:
+        session_factory: 参数值
+        trigger: 文本结果
+
+    Returns:
+        处理结果
+
+    Raises:
+        RuntimeError: 异常情形
+    """
     if _sync_lock.locked():
         raise RuntimeError("最新消息同步正在进行，请稍后再试")
     async with _sync_lock, session_factory() as session:
-        run = LatestNewsSyncRun(
-            trigger=trigger, status="running", started_at=now_local_naive()
-        )
+        run = LatestNewsSyncRun(trigger=trigger, status="running", started_at=now_local_naive())
         session.add(run)
         await session.commit()
         await session.refresh(run)
@@ -431,9 +439,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                         )
                         source_errors.append(f"{category}: {exc}")
                 if source_errors and not listed:
-                    raise RuntimeError(
-                        "全部官网栏目均同步失败：" + "；".join(source_errors)
-                    )
+                    raise RuntimeError("全部官网栏目均同步失败：" + "；".join(source_errors))
 
                 # 跨栏目去重以避免唯一约束冲突
                 listed = _dedupe_by_url(listed)
@@ -444,9 +450,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                         (
                             await session.scalars(
                                 select(LatestNews).where(
-                                    LatestNews.source_url.in_(
-                                        [i["source_url"] for i in listed]
-                                    )
+                                    LatestNews.source_url.in_([i["source_url"] for i in listed])
                                 )
                             )
                         ).all()
@@ -458,9 +462,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                 fresh = [i for i in listed if i["source_url"] not in existing]
 
                 # 有界补抓缺失正文的旧记录
-                for row in [r for r in existing_rows if not r.content_html][
-                    :_BACKFILL_LIMIT
-                ]:
+                for row in [r for r in existing_rows if not r.content_html][:_BACKFILL_LIMIT]:
                     article = {
                         "category": row.category,
                         "title": row.title,
@@ -494,9 +496,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
                         item["content"] = item.get("content", "")
                         item["summary"] = None
                     if len((item.get("content") or "").strip()) < 30:
-                        item["review_reason"] = (
-                            "官网正文暂时无法完整获取，等待管理员核验"
-                        )
+                        item["review_reason"] = "官网正文暂时无法完整获取，等待管理员核验"
                 now = now_local_naive()
                 for item in fresh:
                     session.add(LatestNews(**item, last_seen_at=now, status="pending"))
@@ -513,9 +513,7 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
             run.pending = int(
                 (
                     await session.scalar(
-                        select(func.count())
-                        .select_from(LatestNews)
-                        .where(LatestNews.status == "pending")
+                        select(func.count()).select_from(LatestNews).where(LatestNews.status == "pending")
                     )
                 )
                 or 0
@@ -538,15 +536,18 @@ async def sync_news(session_factory, trigger: str = "manual") -> LatestNewsSyncR
 
 
 async def hourly_sync_loop(session_factory) -> None:
-    """周期同步官网消息并在关闭时等待启用"""
+    """周期同步官网消息并在关闭时等待启用
+
+    Args:
+        session_factory: 参数值
+    """
     from app.services.sync_admin_service import configurable_sync_loop
 
     async def _work(_setting: dict) -> None:
+        """work信息"""
         await sync_news(session_factory, trigger="scheduled")
 
-    await configurable_sync_loop(
-        session_factory, "latest_news", _work, record=False, log=logger
-    )
+    await configurable_sync_loop(session_factory, "latest_news", _work, record=False, log=logger)
 
 
 async def list_news(
@@ -558,7 +559,19 @@ async def list_news(
     page: int = 1,
     size: int = 20,
 ):
-    """分页查询消息并返回总数"""
+    """分页查询消息并返回总数
+
+    Args:
+        session: 会话参数
+        category: 文本结果
+        q: 文本结果
+        status: 文本结果
+        page: 整数结果
+        size: 整数结果
+
+    Returns:
+        处理结果
+    """
     stmt = select(LatestNews)
     count_stmt = select(func.count()).select_from(LatestNews)
     if status:
@@ -579,9 +592,7 @@ async def list_news(
     total = int((await session.scalar(count_stmt)) or 0)
     rows = (
         await session.scalars(
-            stmt.order_by(
-                LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()
-            )
+            stmt.order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc())
             .offset((page - 1) * size)
             .limit(size)
         )

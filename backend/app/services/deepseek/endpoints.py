@@ -17,6 +17,9 @@ def api_base(base: str) -> str:
 
     Args:
         base: 配置的基址
+
+    Returns:
+        文本结果
     """
     value = (base or "").strip().rstrip("/")
     return value or DEFAULT_BASE_URL
@@ -28,6 +31,9 @@ def api_url(base: str, path: str) -> str:
     Args:
         base: 配置的基址
         path: 以斜杠开头的端点路径
+
+    Returns:
+        文本结果
     """
     return f"{api_base(base)}{path}"
 
@@ -38,6 +44,9 @@ def tools_endpoint(base: str, name: str) -> str:
     Args:
         base: 配置的基址
         name: 工具名称
+
+    Returns:
+        文本结果
     """
     root = api_base(base)
     if root.endswith("/v1"):
@@ -50,6 +59,9 @@ def auth_headers(api_key: str) -> dict[str, str]:
 
     Args:
         api_key: 接口认证密钥
+
+    Returns:
+        处理结果
     """
     return {
         "Authorization": f"Bearer {api_key}",
@@ -66,6 +78,9 @@ def tts_ws_url(base: str, voice_id: str) -> str:
     Args:
         base: 配置的基址
         voice_id: 音色标识
+
+    Returns:
+        文本结果
     """
     root = api_base(base)
     if root.endswith("/v1"):

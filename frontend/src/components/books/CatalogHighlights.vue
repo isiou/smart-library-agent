@@ -13,7 +13,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['select', 'search'])
 
-// 推荐区固定展示两行；列数按容器实际宽度计算，卡片数量取列数的两倍，避免末行留空。
+// 推荐区固定展示两行；列数按容器实际宽度计算，卡片数量取列数的两倍，避免末行留空
 const MAX_COLUMNS = 5
 const ROWS = 2
 const rootRef = ref(null)
@@ -24,10 +24,12 @@ let resizeObserver = null
 const activeKind = ref('')
 const brokenCovers = ref(new Set())
 
+/** cover键信息 */
 function coverKey(item) {
   return item.marc_no || item.title
 }
 
+/** markCoverBroken信息 */
 function markCoverBroken(item) {
   brokenCovers.value = new Set([...brokenCovers.value, coverKey(item)])
 }
@@ -35,7 +37,7 @@ const activeGroup = computed(
   () => props.groups.find((group) => group.kind === activeKind.value) || props.groups[0] || null,
 )
 const isSearchGroup = computed(() => activeGroup.value?.kind === 'search')
-// 后端快照里的链接也要过白名单：数据源的字段不能直接成为 href。
+// 后端快照里的链接也要过白名单：数据源的字段不能直接成为 href
 const moreUrl = computed(() => safeExternalUrl(activeGroup.value?.more_url))
 
 const targetColumns = computed(() => {
@@ -56,6 +58,7 @@ const gridStyle = computed(() => {
   return { gridTemplateColumns: `repeat(${targetColumns.value}, minmax(0, 1fr))` }
 })
 
+/** measureColumns信息 */
 function measureColumns() {
   const root = rootRef.value
   const grid = gridRef.value
@@ -67,6 +70,7 @@ function measureColumns() {
   columnCount.value = Math.max(1, Math.min(MAX_COLUMNS, count))
 }
 
+/** observeRoot信息 */
 function observeRoot() {
   const root = rootRef.value
   if (!root) return
@@ -92,10 +96,12 @@ watch(activeKind, () => nextTick(measureColumns))
 onMounted(observeRoot)
 onBeforeUnmount(() => resizeObserver?.disconnect())
 
+/** chooseGroup信息 */
 function chooseGroup(group) {
   activeKind.value = group.kind
 }
 
+/** moveGroup信息 */
 function moveGroup(delta) {
   if (!props.groups.length) return
   const index = props.groups.findIndex((group) => group.kind === activeGroup.value?.kind)
@@ -105,6 +111,7 @@ function moveGroup(delta) {
   nextTick(() => document.getElementById(`highlight-tab-${next.kind}`)?.focus())
 }
 
+/** choose条目信息 */
 function chooseItem(item) {
   if (!activeGroup.value) return
   if (isSearchGroup.value) {
@@ -114,11 +121,13 @@ function chooseItem(item) {
   emit('select', { group: activeGroup.value, item })
 }
 
+/** 条目Cta信息 */
 function itemCta(item) {
   if (isSearchGroup.value) return '去检索'
   return item.item_type === 'article' ? '打开文章' : '查看详情'
 }
 
+/** 条目CtaIcon信息 */
 function itemCtaIcon(item) {
   return item.item_type === 'article' ? 'external-link' : 'arrow-right'
 }
@@ -364,8 +373,7 @@ function itemCtaIcon(item) {
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   cursor: pointer;
-  /* 有意保留字面时长：0.36s 与就近档位 --duration-slow(280ms) 相差 80ms，
-     超出获批的 ≤50ms 换档范围，属卡片入场编排节奏。 */
+  /** 有意保留字面时长：0.36s 与就近档位 --duration-slow(280ms) 相差 80ms， */
   animation: card-in 0.36s ease both;
   animation-delay: var(--highlight-delay, 0ms);
   transition:

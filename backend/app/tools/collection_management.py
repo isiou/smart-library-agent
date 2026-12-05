@@ -14,9 +14,7 @@ from app.utils.context import current_user_id, current_user_role
 
 logger = logging.getLogger(__name__)
 
-_KIND_LABELS = {
-    kind.key: kind.label for kind in cis.KIND_DEFINITIONS if kind.source == "owned"
-}
+_KIND_LABELS = {kind.key: kind.label for kind in cis.KIND_DEFINITIONS if kind.source == "owned"}
 
 
 @tool
@@ -45,13 +43,9 @@ async def get_collection_insights(kind: str = "") -> str:
     try:
         async with async_session() as session:
             # 优先使用快照，缺类别时才只读重算
-            insights = [
-                i for i in await cis.load_persisted(session) if i.kind in _KIND_LABELS
-            ]
+            insights = [i for i in await cis.load_persisted(session) if i.kind in _KIND_LABELS]
             if not insights or (want and not any(i.kind == want for i in insights)):
-                insights = await cis.run_analysis(
-                    session, persist=False, kinds=(want,) if want else None
-                )
+                insights = await cis.run_analysis(session, persist=False, kinds=(want,) if want else None)
     except Exception:
         logger.exception("collection analysis failed")
         return "馆藏分析暂时不可用，请稍后重试。"

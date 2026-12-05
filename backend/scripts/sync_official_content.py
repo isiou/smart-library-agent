@@ -33,10 +33,12 @@ async def _run(months: int) -> None:
 
 
 def main() -> int:
-    """解析参数并执行同步，off 模式拒绝运行"""
-    parser = argparse.ArgumentParser(
-        description="Sync official library website content."
-    )
+    """解析参数并执行同步，off 模式拒绝运行
+
+    Returns:
+        整数结果
+    """
+    parser = argparse.ArgumentParser(description="Sync official library website content.")
     parser.add_argument("--months", type=int, default=OFFICIAL_CONTENT_MONTHS)
     args = parser.parse_args()
     if not ONLINE_DATA_ENABLED:

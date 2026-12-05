@@ -22,6 +22,7 @@ class TestValidateWechatUrl:
         ],
     )
     def test_accepts_public_http_urls(self, url):
+        """测试接受publicHTTP链接信息"""
         assert DocumentService.validate_wechat_url(url) == url
 
     @pytest.mark.parametrize(
@@ -41,6 +42,7 @@ class TestValidateWechatUrl:
         ],
     )
     def test_rejects_internal_and_loopback_targets(self, url):
+        """测试拒绝internalloopbacktargets信息"""
         with pytest.raises(ValueError, match="不允许访问内网或本机地址"):
             DocumentService.validate_wechat_url(url)
 
@@ -55,11 +57,13 @@ class TestValidateWechatUrl:
         ],
     )
     def test_rejects_non_http_schemes(self, url):
+        """测试拒绝nonHTTPschemes信息"""
         with pytest.raises(ValueError):
             DocumentService.validate_wechat_url(url)
 
     @pytest.mark.parametrize("url", ["", "   ", "not a url", "https://"])
     def test_rejects_empty_or_hostless(self, url):
+        """测试拒绝空值orhostless信息"""
         with pytest.raises(ValueError):
             DocumentService.validate_wechat_url(url)
 
@@ -96,12 +100,20 @@ def mock_wechat(monkeypatch):
     """给任何外发的 `httpx.Client` 请求返回一份预先准备好的 HTML 正文"""
 
     def install(html: str, status: int = 200):
+        """install信息
+
+        Args:
+            html: 文本结果
+            status: 整数结果
+
+        Returns:
+            处理结果
+        """
         real_client = httpx.Client
 
         def factory(*args, **kwargs):
-            kwargs["transport"] = httpx.MockTransport(
-                lambda request: httpx.Response(status, text=html)
-            )
+            """factory信息"""
+            kwargs["transport"] = httpx.MockTransport(lambda request: httpx.Response(status, text=html))
             return real_client(*args, **kwargs)
 
         monkeypatch.setattr(httpx, "Client", factory)
@@ -124,6 +136,7 @@ class TestScrapeWechatUrl:
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/whatever")
 
     def test_wall_error_names_the_marker_and_suggests_a_fallback(self, mock_wechat):
+        """测试wall错误namesmarkersuggests兜底信息"""
         mock_wechat(_CAPTCHA_WALL)
         with pytest.raises(ValueError) as exc:
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/whatever")
@@ -132,6 +145,7 @@ class TestScrapeWechatUrl:
         assert "手动粘贴正文" in message, "错误信息应给出可执行的替代方案"
 
     def test_accepts_a_real_article(self, mock_wechat):
+        """测试接受real文章信息"""
         mock_wechat(_REAL_ARTICLE)
         text = DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/real")
         assert "设计2030年的嘉庚学院图书馆" in text
@@ -143,6 +157,7 @@ class TestScrapeWechatUrl:
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/missing")
 
     def test_rejects_private_dns_answer_before_request(self, monkeypatch):
+        """测试拒绝privatednsanswerbefore请求信息"""
         import app.services.document_service as ds
 
         monkeypatch.setattr(
@@ -154,6 +169,7 @@ class TestScrapeWechatUrl:
             DocumentService.scrape_wechat_url("https://example.com/article")
 
     def test_redirects_are_not_followed(self, mock_wechat):
+        """测试redirects判断followed信息"""
         mock_wechat("", status=302)
         with pytest.raises(ValueError, match="不允许重定向"):
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/redirect")
@@ -166,11 +182,10 @@ class TestScrapeWechatUrl:
         seen: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
+            """处理器信息"""
             seen.append(str(request.url))
             if str(request.url) == "https://mp.weixin.qq.com/s/redirect":
-                return httpx.Response(
-                    302, headers={"Location": "http://169.254.169.254/latest/"}
-                )
+                return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest/"})
             return httpx.Response(
                 200,
                 text="<html><body><div id='js_content'>内网内容</div></body></html>",
@@ -179,6 +194,7 @@ class TestScrapeWechatUrl:
         real_client = httpx.Client
 
         def factory(*args, **kwargs):
+            """factory信息"""
             kwargs["transport"] = httpx.MockTransport(handler)
             return real_client(*args, **kwargs)
 
@@ -195,15 +211,14 @@ class TestScrapeWechatUrl:
             DocumentService.scrape_wechat_url("https://mp.weixin.qq.com/s/redirect")
 
         # 最有力的断言：内网地址一次都没有被请求过，只看是否抛异常会漏掉先跟随、再因为别的原因报错这种情形
-        assert not any(
-            "169.254.169.254" in url for url in seen
-        ), f"重定向目标被真实请求了：{seen}"
+        assert not any("169.254.169.254" in url for url in seen), f"重定向目标被真实请求了：{seen}"
 
     def test_validation_runs_before_any_request(self, mock_wechat):
         """SSRF 目标必须在发起请求之前就被拒绝"""
         called = {"n": 0}
 
         def factory(*args, **kwargs):
+            """factory信息"""
             called["n"] += 1
             raise AssertionError("internal address must not be fetched")
 
@@ -213,9 +228,7 @@ class TestScrapeWechatUrl:
         ds.httpx.Client = factory
         try:
             with pytest.raises(ValueError, match="不允许访问内网或本机地址"):
-                DocumentService.scrape_wechat_url(
-                    "http://169.254.169.254/latest/meta-data/"
-                )
+                DocumentService.scrape_wechat_url("http://169.254.169.254/latest/meta-data/")
         finally:
             ds.httpx.Client = original
         assert called["n"] == 0, "对 SSRF 目标不应发起任何请求"
@@ -251,6 +264,7 @@ class TestImportWechatEndpoint:
         assert response.status_code == 401
 
     def test_rejects_ssrf_target_with_400(self, admin_client):
+        """测试拒绝ssrf目标400信息"""
         response = admin_client.post(
             "/api/v1/knowledge/import-wechat",
             json={"url": "http://127.0.0.1:8000/nope"},
@@ -269,6 +283,7 @@ class TestImportWechatEndpoint:
         assert "不是文章正文" in response.json()["detail"]
 
     def test_requires_url_or_content(self, admin_client):
+        """测试requires链接or内容"""
         response = admin_client.post("/api/v1/knowledge/import-wechat", json={})
         assert response.status_code == 400
         assert "请提供链接或正文" in response.json()["detail"]
@@ -278,6 +293,7 @@ class TestSpecialCollectionImportEndpoint:
     """特藏导入复用同一条抓取链路，因此同样需要防护"""
 
     def test_requires_admin(self, client):
+        """测试requires管理员信息"""
         response = client.post(
             "/api/v1/special-collections/import",
             json={"url": "https://mp.weixin.qq.com/s/x"},
@@ -285,6 +301,7 @@ class TestSpecialCollectionImportEndpoint:
         assert response.status_code == 401
 
     def test_rejects_ssrf_target(self, admin_client):
+        """测试拒绝ssrf目标信息"""
         response = admin_client.post(
             "/api/v1/special-collections/import",
             json={"url": "http://169.254.169.254/latest/meta-data/"},
@@ -292,6 +309,7 @@ class TestSpecialCollectionImportEndpoint:
         assert response.status_code == 400
 
     def test_rejects_unknown_collection_type(self, admin_client):
+        """测试拒绝未知馆藏type信息"""
         response = admin_client.post(
             "/api/v1/special-collections/import",
             json={"content": "正文", "collection_type": "not-a-type"},

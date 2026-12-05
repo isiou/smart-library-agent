@@ -31,9 +31,7 @@ router = APIRouter(prefix="/api/v1/regulations", tags=["regulations"])
 _INDEX_WARNING = "语义索引暂未建立：内容已保存，请稍后在管理页重建索引。"
 
 
-def _regulation_response(
-    regulation: Regulation, *, index_warning: str | None = None
-) -> RegulationResponse:
+def _regulation_response(regulation: Regulation, *, index_warning: str | None = None) -> RegulationResponse:
     """构造规章响应并附加索引提示"""
     payload = RegulationResponse.model_validate(regulation)
     payload.index_warning = index_warning
@@ -51,9 +49,7 @@ async def _search_regulations_response(
     current_user,
 ) -> RegulationSearchResult:
     """执行规章检索的共用实现"""
-    rate_limit.check(
-        request, current_user, limit=rate_limit.READ_LIMIT, scope="regulations_read"
-    )
+    rate_limit.check(request, current_user, limit=rate_limit.READ_LIMIT, scope="regulations_read")
     offset, limit = page_window(page, size)
     query = select(Regulation)
     count_query = select(func.count(Regulation.id))
@@ -101,6 +97,12 @@ async def browse_regulations(
         category: 分类名
         page: 页码，从 1 开始
         size: 每页条数
+        request: 请求参数
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
     """
     return await _search_regulations_response(
         request=request,
@@ -130,6 +132,12 @@ async def search_regulations(
         category: 分类名
         page: 页码，从 1 开始
         size: 每页条数
+        request: 请求参数
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
     """
     return await _search_regulations_response(
         request=request,
@@ -148,10 +156,20 @@ async def get_regulation(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_optional_user),
 ):
-    """获取规章详情"""
-    result = await session.execute(
-        select(Regulation).where(Regulation.id == regulation_id)
-    )
+    """获取规章详情
+
+    Args:
+        regulation_id: 整数结果
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
     regulation = result.scalar_one_or_none()
     if not regulation:
         raise HTTPException(status_code=404, detail="规章不存在")
@@ -165,7 +183,17 @@ async def create_regulation(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """创建新规章制度"""
+    """创建新规章制度
+
+    Args:
+        body: 参数值
+        request: 请求参数
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+    """
     regulation = Regulation(
         title=body.title,
         content=body.content,
@@ -175,9 +203,7 @@ async def create_regulation(
     session.add(regulation)
     await session.commit()
     await session.refresh(regulation)
-    audit(
-        "regulation_create", actor_id=_admin.id, target=regulation.id, request=request
-    )
+    audit("regulation_create", actor_id=_admin.id, target=regulation.id, request=request)
 
     # 嵌入为网络调用，先结束读事务避免钉住 WAL 快照
     await session.commit()
@@ -215,10 +241,22 @@ async def update_regulation(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """更新规章制度"""
-    result = await session.execute(
-        select(Regulation).where(Regulation.id == regulation_id)
-    )
+    """更新规章制度
+
+    Args:
+        regulation_id: 整数结果
+        body: 参数值
+        request: 请求参数
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
     regulation = result.scalar_one_or_none()
     if not regulation:
         raise HTTPException(status_code=404, detail="规章不存在")
@@ -234,9 +272,7 @@ async def update_regulation(
 
     await session.commit()
     await session.refresh(regulation)
-    audit(
-        "regulation_update", actor_id=_admin.id, target=regulation.id, request=request
-    )
+    audit("regulation_update", actor_id=_admin.id, target=regulation.id, request=request)
 
     if not (body.model_fields_set & {"title", "content", "category"}):
         return RegulationResponse.model_validate(regulation)
@@ -275,10 +311,21 @@ async def delete_regulation(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """删除规章制度"""
-    result = await session.execute(
-        select(Regulation).where(Regulation.id == regulation_id)
-    )
+    """删除规章制度
+
+    Args:
+        regulation_id: 整数结果
+        request: 请求参数
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
     regulation = result.scalar_one_or_none()
     if not regulation:
         raise HTTPException(status_code=404, detail="规章不存在")
@@ -292,18 +339,12 @@ async def delete_regulation(
         )
     except Exception as e:
         # 向量删除失败时保留行并标记未索引以便重试
-        logger.exception(
-            "Failed to delete regulation %s vectors from ChromaDB", regulation_id
-        )
-        raise HTTPException(
-            status_code=500, detail="删除语义索引失败，请稍后重试。"
-        ) from e
+        logger.exception("Failed to delete regulation %s vectors from ChromaDB", regulation_id)
+        raise HTTPException(status_code=500, detail="删除语义索引失败，请稍后重试。") from e
 
     await session.delete(regulation)
     await session.commit()
-    audit(
-        "regulation_delete", actor_id=_admin.id, target=regulation_id, request=request
-    )
+    audit("regulation_delete", actor_id=_admin.id, target=regulation_id, request=request)
 
     return {"deleted": True, "deleted_vectors": deleted_vectors}
 
@@ -314,10 +355,20 @@ async def reindex_regulation(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """重建单条规章的向量索引"""
-    result = await session.execute(
-        select(Regulation).where(Regulation.id == regulation_id)
-    )
+    """重建单条规章的向量索引
+
+    Args:
+        regulation_id: 整数结果
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    result = await session.execute(select(Regulation).where(Regulation.id == regulation_id))
     reg = result.scalar_one_or_none()
     if not reg:
         raise HTTPException(status_code=404, detail="规章不存在")
@@ -357,7 +408,15 @@ async def reindex_regulations(
     session: AsyncSession = Depends(get_session),
     _admin=Depends(require_admin),
 ):
-    """重建所有规章制度的向量索引"""
+    """重建所有规章制度的向量索引
+
+    Args:
+        session: 会话参数
+        _admin: 参数值
+
+    Returns:
+        处理结果
+    """
     result = await session.execute(select(Regulation))
     regulations = result.scalars().all()
     # 先结束读事务避免整个循环共用同一 WAL 快照

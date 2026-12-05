@@ -1,6 +1,4 @@
-// 验证图谱的数据整形逻辑，只测本项目的业务规则，即默认展示多少节点、聚焦时取谁的邻域、哪些节点配得上标签，与用哪个渲染库无关
-// 回归绊线：脚本曾测手写的力导向布局，换库后旧布局代码必须一起删掉，否则它会继续全绿却测的是没人调用的死代码，布局代码不得回到这里或 `graphModel.js`
-// 用法：node scripts/verify_graph_model.mjs
+// 校验 graphModel.js 的子图选取、聚焦邻域、标签额度与关系整形
 
 import {
   buildDegrees,
@@ -15,6 +13,7 @@ import {
 let failed = 0
 const problems = []
 
+/** 检查信息 */
 function check(label, condition, detail = '') {
   if (condition) {
     console.log(`  OK   ${label}`)
@@ -26,6 +25,14 @@ function check(label, condition, detail = '') {
 }
 
 // 造一份形态接近真实的图，少数枢纽加大量长尾
+/**
+ * 构造图谱信息
+ *
+ * @param hubCount 参数值
+ * @param tailCount 参数值
+ *
+ * @returns 处理结果
+ */
 function makeGraph(hubCount = 5, tailCount = 120) {
   const nodes = []
   const edges = []
@@ -119,7 +126,7 @@ console.log('='.repeat(66))
     ),
   )
 
-  // 回归绊线：聚焦到数据里没有的实体曾渲染成空白，必须给出 focusMissing
+  // 校验聚焦目标缺失时返回 focusMissing
   const missing = selectSubgraph(nodes, edges, { budget: 30, focusedId: 'person:不存在的人' })
   check('聚焦一个数据里没有的实体：可见节点为空', missing.nodes.length === 0)
   check('聚焦一个数据里没有的实体：focusMissing 为真', missing.focusMissing === true)
@@ -137,7 +144,7 @@ console.log('='.repeat(66))
     .slice(0, 5)
     .map((n) => n.id)
   const covered = top5.filter((id) => labelled.has(id)).length
-  // 最重要的节点读不到名字，图就等于没画
+  // 校验高度数节点取得常驻标签
   check('度数最高的 5 个节点全部有标签', covered === 5, `实际 ${covered}/5`)
 
   const withFocus = pickLabelled(sub.nodes, sub.edges, {
@@ -156,7 +163,7 @@ console.log('='.repeat(66))
   check('大图仍按关联度收敛标签', labelBudget(60) < 60 && labelBudget(60) >= 8)
 }
 
-// 6) 点击节点必须回到后端重新查询，而不是本地 1 跳过滤
+// 校验点击节点返回后端重查的动作
 {
   const entity = focusActionForNode('person:陈嘉庚')
   check('点击人物节点：请求实体完整关系', entity.type === 'entity' && entity.name === '陈嘉庚')

@@ -14,7 +14,14 @@ from app.config import (
 
 
 def pull_ollama(model: str) -> bool:
-    """拉取单个 Ollama 模型并返回就绪状态"""
+    """拉取单个 Ollama 模型并返回就绪状态
+
+    Args:
+        model: 文本结果
+
+    Returns:
+        布尔结果
+    """
     print(f"  拉取 {model} ...", end=" ", flush=True)
     try:
         result = subprocess.run(
@@ -46,7 +53,11 @@ def pull_ollama(model: str) -> bool:
 
 
 def ensure_reranker() -> bool:
-    """加载重排模型并返回就绪状态"""
+    """加载重排模型并返回就绪状态
+
+    Returns:
+        布尔结果
+    """
     where = HF_ENDPOINT or "huggingface.co (default)"
     print(f"  从 {where} 下载 {RERANKER_MODEL} ...", end=" ", flush=True)
     from app.services.reranker_service import RerankerService

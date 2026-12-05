@@ -18,8 +18,7 @@
 
 ## 输出契约
 
-只输出严格 JSON 数组，不要 Markdown 围栏，不要解释。每个输入 url 恰好对应一个元素：
-[{"url":"https://library.xujc.com/...","publish":true,"reason":"正常馆务通知"}]
+只输出严格 JSON 数组，不要 Markdown 围栏，不要解释。每个输入 url 恰好对应一个元素：[{"url":"https://library.xujc.com/...","publish":true,"reason":"正常馆务通知"}]
 
 ## 失败行为
 

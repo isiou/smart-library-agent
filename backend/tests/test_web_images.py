@@ -15,6 +15,7 @@ from app.services.web_image_service import (
 
 
 def test_extract_image_urls_resolves_relative_and_limits():
+    """测试提取图片链接resolvesrelativelimits信息"""
     markdown = "\n".join(
         [
             "![封面](images/cover.png)",
@@ -31,9 +32,11 @@ def test_extract_image_urls_resolves_relative_and_limits():
 
 
 def test_cache_image_writes_hashed_file(tmp_path, monkeypatch):
+    """测试缓存图片writeshashed文件信息"""
     monkeypatch.setattr(service, "WEB_IMAGE_CACHE_DIR", str(tmp_path))
 
     async def fake_download(url):
+        """fakedownload信息"""
         return b"\x89PNG\r\n\x1a\n" + b"image", "image/png"
 
     monkeypatch.setattr(service, "_download", fake_download)
@@ -44,7 +47,10 @@ def test_cache_image_writes_hashed_file(tmp_path, monkeypatch):
 
 
 def test_localhost_image_is_rejected():
+    """测试localhost图片判断rejected信息"""
+
     async def run():
+        """运行信息"""
         await service._assert_public_host("http://127.0.0.1/a.png")
 
     with pytest.raises(WebImageError):
@@ -52,6 +58,7 @@ def test_localhost_image_is_rejected():
 
 
 def test_cached_image_endpoint_serves_file(client, tmp_path, monkeypatch):
+    """测试cached图片端点serves文件信息"""
     monkeypatch.setattr(service, "WEB_IMAGE_CACHE_DIR", str(tmp_path))
     image_id = "b" * 64
     path = tmp_path / f"{image_id}.png"
@@ -64,6 +71,7 @@ def test_cached_image_endpoint_serves_file(client, tmp_path, monkeypatch):
 
 
 def test_tool_output_summary_drops_image_payload():
+    """测试工具输出摘要drops图片载荷信息"""
     from app.services.agent_service import _tool_output_text
 
     content = [
@@ -74,6 +82,15 @@ def test_tool_output_summary_drops_image_payload():
 
 
 def test_fetch_tool_publishes_images_and_returns_image_block(tmp_path, monkeypatch):
+    """测试抓取工具publishesimages返回图片块信息
+
+    Args:
+        tmp_path: 参数值
+        monkeypatch: 参数值
+
+    Returns:
+        处理结果
+    """
     from app.services.search.deepseek_search import FetchedPage
     from app.tools import web_fetch as tool_mod
     from app.utils.context import (
@@ -86,6 +103,7 @@ def test_fetch_tool_publishes_images_and_returns_image_block(tmp_path, monkeypat
     monkeypatch.setattr(service, "WEB_IMAGE_CACHE_DIR", str(tmp_path))
 
     async def fake_download(url):
+        """fakedownload信息"""
         return b"\x89PNG\r\n\x1a\n" + b"image", "image/png"
 
     monkeypatch.setattr(service, "_download", fake_download)
@@ -94,6 +112,7 @@ def test_fetch_tool_publishes_images_and_returns_image_block(tmp_path, monkeypat
     monkeypatch.setattr(tool_mod, "ONLINE_DATA_ENABLED", True)
 
     async def fake_fetch(url):
+        """fake抓取信息"""
         return FetchedPage(
             title="带图页面",
             content="正文\n\n![建筑外观](https://example.com/photo.png)",
@@ -105,9 +124,7 @@ def test_fetch_tool_publishes_images_and_returns_image_block(tmp_path, monkeypat
     token_cards = current_cards.set(cards)
     token_sources = current_sources.set(sources)
     try:
-        out = asyncio.run(
-            tool_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"})
-        )
+        out = asyncio.run(tool_mod.fetch_web_page.ainvoke({"url": "https://example.com/a"}))
     finally:
         current_cards.reset(token_cards)
         current_sources.reset(token_sources)

@@ -1,7 +1,5 @@
 <script setup>
-/**
- * 可增删的标签输入：用于偏好作者、体裁与语言。
- */
+/** 可增删的标签输入：用于偏好作者、体裁与语言 */
 import { ref } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 
@@ -15,6 +13,7 @@ const emit = defineEmits(['update:modelValue'])
 
 const draft = ref('')
 
+/** add信息 */
 function add(value = draft.value) {
   const item = String(value || '').trim()
   if (!item) return
@@ -22,6 +21,7 @@ function add(value = draft.value) {
   draft.value = ''
 }
 
+/** 移除信息 */
 function remove(index) {
   emit(
     'update:modelValue',
@@ -106,7 +106,7 @@ function remove(index) {
   cursor: pointer;
 }
 
-/* 视觉 16px，命中区扩到 24px。 */
+/** 视觉 16px，命中区扩到 24px */
 .tag-remove::before {
   content: '';
   position: absolute;
@@ -116,8 +116,7 @@ function remove(index) {
 
 .tag-remove:hover {
   background: var(--color-error-bg);
-  /* 与 .attach-del:hover 同款：错误底色上的前景用 --color-error-text，
-     亮色下 --color-error 只有 4.4:1，达不到 4.5:1。 */
+  /** 与 .attach-del:hover 同款：错误底色上的前景用 --color-error-text， */
   color: var(--color-error-text);
 }
 

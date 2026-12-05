@@ -83,15 +83,20 @@ SKIP_RULE_TITLES = {
     "捐赠图书条例",
 }
 
-_TITLE_NOISE = re.compile(
-    r"[\s\u3000“”\"'‘’·・，。！？：:；;（）()《》<>【】\[\]/\\—\-_]+"
-)
+_TITLE_NOISE = re.compile(r"[\s\u3000“”\"'‘’·・，。！？：:；;（）()《》<>【】\[\]/\\—\-_]+")
 _PREFIXES = re.compile(r"^(活动报名|活动预告|活动通知|报名|预告|通知)[丨｜|:：\s]*")
 _DATE_RE = re.compile(r"20\d{2}-\d{2}-\d{2}")
 
 
 def normalize_title(value: str) -> str:
-    """生成用于去重的标题键"""
+    """生成用于去重的标题键
+
+    Args:
+        value: 文本结果
+
+    Returns:
+        文本结果
+    """
     text = _PREFIXES.sub("", (value or "").strip())
     return _TITLE_NOISE.sub("", text).lower()
 
@@ -100,14 +105,17 @@ SKIP_RULE_TITLES_NORMALIZED = {normalize_title(title) for title in SKIP_RULE_TIT
 
 
 def _clean(text: str | None) -> str:
+    """清理信息"""
     return re.sub(r"[ \t]+", " ", (text or "").strip())
 
 
 def _absolute(base: str, href: str) -> str:
+    """absolute信息"""
     return urljoin(base, href or "").split("#", 1)[0]
 
 
 def _parse_date(value: str) -> date | None:
+    """解析日期信息"""
     match = _DATE_RE.search(value or "")
     if not match:
         return None
@@ -118,7 +126,15 @@ def _parse_date(value: str) -> date | None:
 
 
 def parse_list_items(html: str, base_url: str) -> list[dict]:
-    """解析列表页条目"""
+    """解析列表页条目
+
+    Args:
+        html: 文本结果
+        base_url: 文本结果
+
+    Returns:
+        处理结果
+    """
     soup = BeautifulSoup(html or "", "html.parser")
     items: list[dict] = []
     for li in soup.select("ul.NUDT-list05 li"):
@@ -132,11 +148,7 @@ def parse_list_items(html: str, base_url: str) -> list[dict]:
         items.append(
             {
                 "title": title,
-                "published_at": (
-                    _parse_date(date_node.get_text(" ", strip=True))
-                    if date_node
-                    else None
-                ),
+                "published_at": (_parse_date(date_node.get_text(" ", strip=True)) if date_node else None),
                 "source_url": _absolute(base_url, link["href"]),
             }
         )
@@ -144,7 +156,14 @@ def parse_list_items(html: str, base_url: str) -> list[dict]:
 
 
 def parse_page_count(html: str) -> int:
-    """从页码文本解析总页数"""
+    """从页码文本解析总页数
+
+    Args:
+        html: 文本结果
+
+    Returns:
+        整数结果
+    """
     match = re.search(
         r"页码\s*\d+\s*/\s*(\d+)",
         BeautifulSoup(html or "", "html.parser").get_text(" "),
@@ -153,7 +172,14 @@ def parse_page_count(html: str) -> int:
 
 
 def parse_article_text(html: str) -> str:
-    """按块级元素抽取正文"""
+    """按块级元素抽取正文
+
+    Args:
+        html: 文本结果
+
+    Returns:
+        文本结果
+    """
     soup = BeautifulSoup(html or "", "html.parser")
     for node in soup(["script", "style", "noscript", "iframe", "form", "button"]):
         node.decompose()
@@ -209,10 +235,7 @@ def _render_text(node) -> str:
     if node.name == "table":
         rows: list[str] = []
         for row in node.find_all("tr"):
-            cells = [
-                _clean(cell.get_text(" ", strip=True))
-                for cell in row.find_all(["th", "td"])
-            ]
+            cells = [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"])]
             if any(cells):
                 rows.append(" | ".join(cells))
         return "\n" + "\n".join(rows) + "\n"
@@ -223,7 +246,14 @@ def _render_text(node) -> str:
 
 
 def summarize(text: str) -> str:
-    """压缩空白并截断为摘要"""
+    """压缩空白并截断为摘要
+
+    Args:
+        text: 文本结果
+
+    Returns:
+        文本结果
+    """
     compact = re.sub(r"\s+", " ", text or "").strip()
     return compact[:SUMMARY_CHARS]
 
@@ -272,6 +302,7 @@ async def _fetch_article(client: httpx.AsyncClient, url: str) -> str:
 
 
 def _existing_title_set(titles: list[str]) -> set[str]:
+    """existing标题设置信息"""
     return {normalize_title(title) for title in titles if title}
 
 
@@ -310,7 +341,15 @@ async def _index_regulation(regulation: Regulation, session: AsyncSession) -> No
 
 
 async def sync_service_guides(session: AsyncSession, client: httpx.AsyncClient) -> dict:
-    """将官网服务说明写入知识库"""
+    """将官网服务说明写入知识库
+
+    Args:
+        session: 会话参数
+        client: 客户端参数
+
+    Returns:
+        字典结果
+    """
     existing_titles = _existing_title_set(
         list((await session.execute(select(KnowledgeEntry.title))).scalars().all())
         + list((await session.execute(select(Regulation.title))).scalars().all())
@@ -325,18 +364,12 @@ async def sync_service_guides(session: AsyncSession, client: httpx.AsyncClient) 
         if len(content) < 50:
             stats["skipped"] += 1
             continue
-        existing = await session.scalar(
-            select(KnowledgeEntry).where(KnowledgeEntry.source_url == url)
-        )
+        existing = await session.scalar(select(KnowledgeEntry).where(KnowledgeEntry.source_url == url))
         if existing:
             if existing.source != "图书馆官网":
                 stats["skipped"] += 1
                 continue
-            if (
-                existing.content != content
-                or existing.title != title
-                or existing.category != category
-            ):
+            if existing.content != content or existing.title != title or existing.category != category:
                 existing.title = title
                 existing.content = content
                 existing.category = category
@@ -368,10 +401,16 @@ async def sync_service_guides(session: AsyncSession, client: httpx.AsyncClient) 
 
 
 async def sync_regulations(session: AsyncSession, client: httpx.AsyncClient) -> dict:
-    """导入官网读者规章"""
-    existing_urls = set(
-        (await session.execute(select(Regulation.source_url))).scalars().all()
-    )
+    """导入官网读者规章
+
+    Args:
+        session: 会话参数
+        client: 客户端参数
+
+    Returns:
+        字典结果
+    """
+    existing_urls = set((await session.execute(select(Regulation.source_url))).scalars().all())
     existing_titles = _existing_title_set(
         list((await session.execute(select(Regulation.title))).scalars().all())
     )
@@ -379,12 +418,18 @@ async def sync_regulations(session: AsyncSession, client: httpx.AsyncClient) -> 
     stats = {"created": 0, "updated": 0, "skipped": 0, "failed": 0}
 
     async def upsert(title: str, content: str, url: str, category: str) -> None:
+        """upsert信息
+
+        Args:
+            title: 文本结果
+            content: 文本结果
+            url: 文本结果
+            category: 文本结果
+        """
         if len(content) < 50 or normalize_title(title) in SKIP_RULE_TITLES_NORMALIZED:
             stats["skipped"] += 1
             return
-        existing = await session.scalar(
-            select(Regulation).where(Regulation.source_url == url)
-        )
+        existing = await session.scalar(select(Regulation).where(Regulation.source_url == url))
         if existing:
             if existing.content != content or existing.category != category:
                 existing.title = title
@@ -440,11 +485,7 @@ async def sync_regulations(session: AsyncSession, client: httpx.AsyncClient) -> 
         for item in parse_list_items(html, list_url):
             if item["title"] not in {title for title, _ in RULE_OTHER_TITLES}:
                 continue
-            category = next(
-                category
-                for title, category in RULE_OTHER_TITLES
-                if title == item["title"]
-            )
+            category = next(category for title, category in RULE_OTHER_TITLES if title == item["title"])
             content = await _fetch_article(client, item["source_url"])
             await upsert(item["title"], content, item["source_url"], category)
     return stats
@@ -456,7 +497,16 @@ async def sync_reading_articles(
     *,
     months: int = OFFICIAL_CONTENT_MONTHS,
 ) -> dict:
-    """将近期阅读活动写入档案表"""
+    """将近期阅读活动写入档案表
+
+    Args:
+        session: 会话参数
+        client: 客户端参数
+        months: 整数结果
+
+    Returns:
+        字典结果
+    """
     # 统一使用北京时间计算窗口
     cutoff = now_local_naive().date() - timedelta(days=months * 31)
     stats = {"created": 0, "updated": 0, "skipped": 0, "failed": 0}
@@ -472,9 +522,7 @@ async def sync_reading_articles(
         collected: list[dict] = []
         for page in range(1, pages + 1):
             page_html = (
-                html
-                if page == 1
-                else await _fetch(client, f"{BASE_URL}/{project_key}/list{page}.htm")
+                html if page == 1 else await _fetch(client, f"{BASE_URL}/{project_key}/list{page}.htm")
             )
             if not page_html:
                 stats["failed"] += 1
@@ -488,9 +536,7 @@ async def sync_reading_articles(
                 if published is None or published < cutoff:
                     reached_old = True
                     continue
-                collect_key = (
-                    f"{published.isoformat()}:{normalize_title(item['title'])}"
-                )
+                collect_key = f"{published.isoformat()}:{normalize_title(item['title'])}"
                 if collect_key in seen:
                     stats["skipped"] += 1
                     continue
@@ -507,17 +553,20 @@ async def sync_reading_articles(
         known: dict[str, ReadingArticle] = {}
         if known_urls:
             rows = (
-                await session.execute(
-                    select(ReadingArticle).where(
-                        ReadingArticle.source_url.in_(known_urls)
-                    )
-                )
+                await session.execute(select(ReadingArticle).where(ReadingArticle.source_url.in_(known_urls)))
             ).scalars()
             known = {row.source_url: row for row in rows}
         # 请求正文前结束读事务
         await session.commit()
 
         async def enrich(item: dict, semaphore: asyncio.Semaphore, known=known) -> None:
+            """enrich信息
+
+            Args:
+                item: 字典结果
+                semaphore: 参数值
+                known: 参数值
+            """
             if item["is_external"]:
                 return
             existing = known.get(item["source_url"])
@@ -568,17 +617,21 @@ async def sync_reading_articles(
     return stats
 
 
-async def sync_all(
-    session: AsyncSession, *, months: int = OFFICIAL_CONTENT_MONTHS
-) -> dict:
-    """同步三类官网内容"""
+async def sync_all(session: AsyncSession, *, months: int = OFFICIAL_CONTENT_MONTHS) -> dict:
+    """同步三类官网内容
+
+    Args:
+        session: 会话参数
+        months: 整数结果
+
+    Returns:
+        字典结果
+    """
     async with _sync_lock:
         headers = {"User-Agent": USER_AGENT, "Accept": "text/html"}
         result = {}
         # 禁止跟随重定向以防绕过主机校验
-        async with httpx.AsyncClient(
-            timeout=25, follow_redirects=False, headers=headers
-        ) as client:
+        async with httpx.AsyncClient(timeout=25, follow_redirects=False, headers=headers) as client:
             sections = (
                 ("guides", lambda: sync_service_guides(session, client)),
                 ("regulations", lambda: sync_regulations(session, client)),
@@ -605,17 +658,24 @@ async def sync_all(
 
 
 async def sync_loop(session_factory) -> None:
-    """周期同步官网内容"""
+    """周期同步官网内容
+
+    Args:
+        session_factory: 参数值
+
+    Returns:
+        无返回结果
+    """
     from app.services.sync_admin_service import configurable_sync_loop
 
     async def _work(setting: dict) -> tuple[str, dict]:
         # 每轮读取最新配置值
+        """work信息"""
         months = setting["months"] or OFFICIAL_CONTENT_MONTHS
         async with session_factory() as session:
             result = await sync_all(session, months=months)
         failed = sum(
-            int((result.get(key) or {}).get("failed", 0))
-            for key in ("guides", "regulations", "reading")
+            int((result.get(key) or {}).get("failed", 0)) for key in ("guides", "regulations", "reading")
         )
         return ("success" if failed == 0 else "partial"), result
 

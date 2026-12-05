@@ -15,9 +15,7 @@ from app.database.session import get_session
 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
-oauth2_scheme_optional = OAuth2PasswordBearer(
-    tokenUrl="/api/v1/auth/login", auto_error=False
-)
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
 # bcrypt 密码最大字节上限
 MAX_PASSWORD_BYTES = 72
@@ -29,11 +27,12 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     Args:
         plain_password: 明文密码
         hashed_password: 存储的 bcrypt 哈希
+
+    Returns:
+        布尔结果
     """
     try:
-        return bcrypt.checkpw(
-            plain_password.encode("utf-8"), hashed_password.encode("utf-8")
-        )
+        return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
     except ValueError:
         return False
 
@@ -46,6 +45,9 @@ def get_password_hash(password: str) -> str:
 
     Raises:
         ValueError: 密码字节长度超过 `MAX_PASSWORD_BYTES`
+
+    Returns:
+        文本结果
     """
     raw = password.encode("utf-8")
     if len(raw) > MAX_PASSWORD_BYTES:
@@ -61,6 +63,9 @@ def create_access_token(data: dict):
 
     Args:
         data: 令牌载荷字典
+
+    Returns:
+        处理结果
     """
     to_encode = data.copy()
     expire = datetime.now(UTC) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -106,14 +111,15 @@ async def _load_user_from_token(token: str, session: AsyncSession) -> User:
     return user
 
 
-async def get_current_user(
-    token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_session)
-):
+async def get_current_user(token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_session)):
     """强制鉴权用户依赖
 
     Args:
         token: Bearer 访问令牌
         session: 异步数据库会话
+
+    Returns:
+        处理结果
     """
     return await _load_user_from_token(token, session)
 
@@ -132,6 +138,9 @@ async def get_optional_user(
 
     Raises:
         HTTPException: 凭据存在但无效或过期时抛出 401
+
+    Returns:
+        处理结果
     """
     if token is None:
         # 拒绝携带非 Bearer 格式 Authorization 头的请求
@@ -149,6 +158,9 @@ async def require_admin(current_user: User = Depends(get_current_user)):
 
     Raises:
         HTTPException: 非管理员角色抛出 403
+
+    Returns:
+        处理结果
     """
     if current_user.role != "admin":
         raise HTTPException(
@@ -163,5 +175,8 @@ def is_admin(user) -> bool:
 
     Args:
         user: 用户对象或 None
+
+    Returns:
+        布尔结果
     """
     return getattr(user, "role", "") == "admin"

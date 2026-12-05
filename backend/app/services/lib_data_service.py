@@ -32,7 +32,14 @@ _AUTHOR_SPLIT_RE = re.compile(r"[;；]")
 
 
 def parse_authors(raw: str) -> list[str]:
-    """按分号切分作者列表"""
+    """按分号切分作者列表
+
+    Args:
+        raw: 文本结果
+
+    Returns:
+        处理结果
+    """
     if not raw:
         return []
     out: list[str] = []
@@ -46,7 +53,14 @@ def parse_authors(raw: str) -> list[str]:
 
 
 def parse_affiliations(raw: str) -> list[str]:
-    """从作者单位字符串提取机构名"""
+    """从作者单位字符串提取机构名
+
+    Args:
+        raw: 文本结果
+
+    Returns:
+        处理结果
+    """
     if not raw:
         return []
 
@@ -66,17 +80,38 @@ def parse_affiliations(raw: str) -> list[str]:
 
 
 def normalize_author(name: str) -> str:
-    """生成幂等用的规范化学者名"""
+    """生成幂等用的规范化学者名
+
+    Args:
+        name: 文本结果
+
+    Returns:
+        文本结果
+    """
     return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", (name or "").lower())
 
 
 def external_key_for(author: str) -> str:
-    """生成学者的稳定外部键"""
+    """生成学者的稳定外部键
+
+    Args:
+        author: 文本结果
+
+    Returns:
+        文本结果
+    """
     return f"{EXTERNAL_KEY_PREFIX}{normalize_author(author)}"
 
 
 def parse_year(raw: str) -> str:
-    """取类日期字符串的前四位年份"""
+    """取类日期字符串的前四位年份
+
+    Args:
+        raw: 文本结果
+
+    Returns:
+        文本结果
+    """
     match = re.match(r"\s*(\d{4})", raw or "")
     return match.group(1) if match else ""
 
@@ -105,7 +140,11 @@ class Scholar:
 
     @property
     def institutions(self) -> list[str]:
-        """按论文数排序的前八机构"""
+        """按论文数排序的前八机构
+
+        Returns:
+            处理结果
+        """
         counter: Counter = Counter()
         for paper in self.papers:
             for inst in paper.institutions:
@@ -114,7 +153,11 @@ class Scholar:
 
     @property
     def journals(self) -> list[str]:
-        """按论文数排序的前八期刊"""
+        """按论文数排序的前八期刊
+
+        Returns:
+            处理结果
+        """
         counter: Counter = Counter()
         for paper in self.papers:
             if paper.journal:
@@ -123,17 +166,33 @@ class Scholar:
 
     @property
     def years(self) -> list[str]:
-        """去重排序的发表年份"""
+        """去重排序的发表年份
+
+        Returns:
+            处理结果
+        """
         return sorted({p.year for p in self.papers if p.year})
 
     @property
     def doc_types(self) -> list[str]:
-        """去重排序的文献类型"""
+        """去重排序的文献类型
+
+        Returns:
+            处理结果
+        """
         return sorted({p.doc_type for p in self.papers if p.doc_type})
 
 
 def build_content(scholar: Scholar, *, limit: int = 200) -> str:
-    """将论文列表渲染为条目正文"""
+    """将论文列表渲染为条目正文
+
+    Args:
+        scholar: 学人参数
+        limit: 整数结果
+
+    Returns:
+        文本结果
+    """
     lines = []
     for paper in scholar.papers[:limit]:
         bits = [paper.title or "(无题名)"]
@@ -148,7 +207,14 @@ def build_content(scholar: Scholar, *, limit: int = 200) -> str:
 
 
 def build_description(scholar: Scholar) -> str:
-    """生成学人档案简介"""
+    """生成学人档案简介
+
+    Args:
+        scholar: 学人参数
+
+    Returns:
+        文本结果
+    """
     years = scholar.years
     span = f"{years[0]}–{years[-1]}" if len(years) > 1 else (years[0] if years else "")
     parts = [f"共 {len(scholar.papers)} 篇论文"]
@@ -164,7 +230,14 @@ def build_description(scholar: Scholar) -> str:
 
 
 def build_triples(scholar: Scholar) -> list[dict[str, Any]]:
-    """从结构化列确定性生成图谱三元组"""
+    """从结构化列确定性生成图谱三元组
+
+    Args:
+        scholar: 学人参数
+
+    Returns:
+        处理结果
+    """
     triples: list[dict[str, Any]] = []
     me = scholar.display_name
 
@@ -245,7 +318,15 @@ def _cell(row: tuple, index: dict[str, int], key: str) -> str:
 
 
 def iter_scholar_rows(path, *, limit: int | None = None) -> Iterator[Paper]:
-    """流式产出论文记录"""
+    """流式产出论文记录
+
+    Args:
+        path: 路径参数
+        limit: 上限参数
+
+    Raises:
+        ValueError: 异常情形
+    """
     from openpyxl import load_workbook
 
     workbook = load_workbook(path, read_only=True, data_only=True)
@@ -283,7 +364,15 @@ def iter_scholar_rows(path, *, limit: int | None = None) -> Iterator[Paper]:
 
 
 def group_by_scholar(papers: Iterable[Paper], *, min_papers: int) -> list[Scholar]:
-    """按作者聚合论文并过滤低产作者"""
+    """按作者聚合论文并过滤低产作者
+
+    Args:
+        papers: 参数值
+        min_papers: 整数结果
+
+    Returns:
+        处理结果
+    """
     index: dict[str, Scholar] = {}
     for paper in papers:
         for author in paper.authors:
@@ -314,7 +403,11 @@ class ImportStats:
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        """转换为可序列化字典"""
+        """转换为可序列化字典
+
+        Returns:
+            字典结果
+        """
         return {
             "scholars": self.scholars,
             "created": self.created,
@@ -342,6 +435,9 @@ async def import_scholars(
         batch_size: 每批条数
         embed: 是否建立语义索引
         progress: 进度回调
+
+    Returns:
+        处理结果
     """
     stats = ImportStats(scholars=len(scholars))
     if not scholars:
@@ -358,9 +454,7 @@ async def import_scholars(
             existing_rows = (
                 (
                     await session.execute(
-                        select(SpecialCollectionItem).where(
-                            SpecialCollectionItem.source_url.in_(keys)
-                        )
+                        select(SpecialCollectionItem).where(SpecialCollectionItem.source_url.in_(keys))
                     )
                 )
                 .scalars()
@@ -385,9 +479,7 @@ async def import_scholars(
                             "collection_type": COLLECTION_TYPE,
                             "creator": scholar.display_name[:120],
                             "era": (
-                                f"{years[0]}–{years[-1]}"
-                                if len(years) > 1
-                                else (years[0] if years else None)
+                                f"{years[0]}–{years[-1]}" if len(years) > 1 else (years[0] if years else None)
                             ),
                             "language": "en",
                             "carrier": "论文",
@@ -403,9 +495,7 @@ async def import_scholars(
                         }
 
                         if item is None:
-                            item = SpecialCollectionItem(
-                                source_url=key, is_vectorized=False, **payload
-                            )
+                            item = SpecialCollectionItem(source_url=key, is_vectorized=False, **payload)
                             session.add(item)
                             await session.flush()
                             created = True
@@ -423,9 +513,7 @@ async def import_scholars(
 
                         # 整体替换条目的图谱边
                         await session.execute(
-                            delete(KnowledgeTriple).where(
-                                KnowledgeTriple.item_id == item.id
-                            )
+                            delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id)
                         )
                         triples = build_triples(scholar)
                         for triple in triples:
@@ -441,9 +529,7 @@ async def import_scholars(
                     if embed and item_id is not None:
                         pending_embed.append(item_id)
                 except Exception as exc:
-                    logger.exception(
-                        "Failed to import scholar %s", scholar.display_name
-                    )
+                    logger.exception("Failed to import scholar %s", scholar.display_name)
                     stats.errors.append(f"{scholar.display_name}: {exc}")
 
             await session.commit()
@@ -462,9 +548,7 @@ async def import_scholars(
                         session.expunge(item)
                         await session.commit()
                         # 使用非分块写入以避免段失同步
-                        written = await asyncio.to_thread(
-                            index_item, item, chunked=False
-                        )
+                        written = await asyncio.to_thread(index_item, item, chunked=False)
                         row = await session.get(SpecialCollectionItem, item_id)
                         if row is not None:
                             row.is_vectorized = written > 0

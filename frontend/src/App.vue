@@ -1,15 +1,5 @@
 <script setup>
-/**
- * 应用根组件。
- *
- * Naive UI 的主题适配层挂在这里：`useNaiveTheme` 把 style.css 的设计令牌
- * 翻译成 `NConfigProvider` 的主题覆盖，管理端面板里按需使用的 Naive 组件
- * （如 `NDataTable`）与页面其余部分共用同一套颜色与圆角。
- * 刻意不挂 `NGlobalStyle` —— body 底色与字号仍由 style.css 负责，
- * 两处都管必然漂移。全局轻提示走自写的 `useNotice` + NoticeHost；
- * `NMessageProvider` / `NDialogProvider` 已移除 —— 全仓没有 useMessage /
- * useDialog 的消费者，挂载只会留下两条死 Provider。
- */
+/** 应用根组件 */
 import { NConfigProvider, dateZhCN, zhCN } from 'naive-ui'
 import { onMounted } from 'vue'
 import { useNaiveTheme } from './composables/useNaiveTheme'
@@ -20,10 +10,10 @@ import { fatalError } from './utils/appError'
 
 const { theme, overrides } = useNaiveTheme()
 
-// 首帧的主题已由 index.html 的内联脚本写进 <html data-theme>；
-// 这里接管后续：系统主题变化、跨标签页同步、以及手动切换。
+// 首帧的主题已由 index.html 的内联脚本写进 <html data-theme>； 这里接管后续：系统主题变化、跨标签页同步、以及手动切换
 onMounted(startThemeSync)
 
+/** reload信息 */
 function reload() {
   window.location.reload()
 }

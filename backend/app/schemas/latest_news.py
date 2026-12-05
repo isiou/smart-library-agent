@@ -67,15 +67,20 @@ class LatestNewsUpdate(BaseModel):
     summary: str | None = Field(default=None, max_length=2000)
     content: str | None = Field(default=None, max_length=30000)
     published_at: datetime | None = None
-    status: str | None = Field(
-        default=None, pattern="^(published|withdrawn|rejected|pending)$"
-    )
+    status: str | None = Field(default=None, pattern="^(published|withdrawn|rejected|pending)$")
     source_url: HttpUrl | None = None
 
     @field_validator("published_at")
     @classmethod
     def to_local_wall_clock(cls, value: datetime | None) -> datetime | None:
-        """归一化为北京时间 naive"""
+        """归一化为北京时间 naive
+
+        Args:
+            value: 参数值
+
+        Returns:
+            处理结果
+        """
         return normalize_local_naive(value)
 
 
@@ -97,9 +102,9 @@ class LatestNewsSyncOut(BaseModel):
     pending: int = 0
     error: str | None = None
 
-    _coerce_counts = field_validator(
-        "fetched", "added", "published", "rejected", "pending", mode="before"
-    )(_zero_if_none)
+    _coerce_counts = field_validator("fetched", "added", "published", "rejected", "pending", mode="before")(
+        _zero_if_none
+    )
 
 
 class LatestNewsStatsOut(BaseModel):

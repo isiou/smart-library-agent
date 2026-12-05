@@ -91,26 +91,16 @@ SEED_DIR = os.path.join(DATA_DIR, "seed")
 
 SQLITE_DB_PATH = os.path.join(_DB_DIR, "library.db")
 # 对话附件存储目录
-ATTACHMENT_STORAGE_DIR = os.getenv(
-    "ATTACHMENT_STORAGE_DIR", os.path.join(DATA_DIR, "attachments")
-)
+ATTACHMENT_STORAGE_DIR = os.getenv("ATTACHMENT_STORAGE_DIR", os.path.join(DATA_DIR, "attachments"))
 # 网页图片缓存目录
-WEB_IMAGE_CACHE_DIR = os.getenv(
-    "WEB_IMAGE_CACHE_DIR", os.path.join(DATA_DIR, "web_images")
-)
+WEB_IMAGE_CACHE_DIR = os.getenv("WEB_IMAGE_CACHE_DIR", os.path.join(DATA_DIR, "web_images"))
 # ChromaDB 持久化目录
-CHROMA_PERSIST_DIR = os.getenv(
-    "CHROMA_PERSIST_DIR", os.path.join(DATA_DIR, "chroma_db")
-)
+CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", os.path.join(DATA_DIR, "chroma_db"))
 # 会话检查点库与上传临时目录
-CHECKPOINT_DB_PATH = os.getenv(
-    "CHECKPOINT_DB_PATH", os.path.join(_CHECKPOINT_DIR, "checkpoints.db")
-)
+CHECKPOINT_DB_PATH = os.getenv("CHECKPOINT_DB_PATH", os.path.join(_CHECKPOINT_DIR, "checkpoints.db"))
 UPLOAD_DIR = os.getenv("UPLOAD_DIR", os.path.join(_PROJECT_DIR, "uploads"))
 # 后台任务快照文件路径
-TASK_SNAPSHOT_PATH = os.getenv(
-    "TASK_SNAPSHOT_PATH", os.path.join(_RUNTIME_DIR, "background_tasks.json")
-)
+TASK_SNAPSHOT_PATH = os.getenv("TASK_SNAPSHOT_PATH", os.path.join(_RUNTIME_DIR, "background_tasks.json"))
 _SECRET_KEY_FILE = os.path.join(_RUNTIME_DIR, ".secret_key")
 
 # 服务端网络与部署配置
@@ -130,9 +120,7 @@ try:
         if value.strip()
     )
 except ValueError as exc:
-    raise ValueError(
-        "TRUSTED_PROXY_IPS must contain valid IP addresses or CIDRs"
-    ) from exc
+    raise ValueError("TRUSTED_PROXY_IPS must contain valid IP addresses or CIDRs") from exc
 
 # SQLite 数据库配置
 
@@ -140,7 +128,11 @@ DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{SQLITE_DB_PATH}"
 
 
 def sqlite_file_path() -> str:
-    """解析 `DATABASE_URL` 对应的 SQLite 文件路径"""
+    """解析 `DATABASE_URL` 对应的 SQLite 文件路径
+
+    Returns:
+        文本结果
+    """
     if DATABASE_URL.startswith("sqlite"):
         _, _, tail = DATABASE_URL.partition(":///")
         if tail:
@@ -157,9 +149,7 @@ LLM_PROVIDER = _env_str("LLM_PROVIDER", "deepseek", allowed=("deepseek", "ollama
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3")
 # 嵌入请求超时上限（秒）
-EMBEDDING_TIMEOUT_SECONDS = _env_num(
-    "EMBEDDING_TIMEOUT_SECONDS", int, "120", minimum=1, maximum=600
-)
+EMBEDDING_TIMEOUT_SECONDS = _env_num("EMBEDDING_TIMEOUT_SECONDS", int, "120", minimum=1, maximum=600)
 # 嵌入模型驻留时间（秒，-1 表示常驻）
 EMBEDDING_KEEP_ALIVE_SECONDS = _env_num(
     "EMBEDDING_KEEP_ALIVE_SECONDS", int, "1800", minimum=-1, maximum=86400
@@ -176,17 +166,11 @@ DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
 
 # 深度思考模式与推理强度
-DEEPSEEK_THINKING = _env_str(
-    "DEEPSEEK_THINKING", "enabled", allowed=("enabled", "disabled")
-)
-DEEPSEEK_REASONING_EFFORT = _env_str(
-    "DEEPSEEK_REASONING_EFFORT", "high", allowed=("low", "high", "max")
-)
+DEEPSEEK_THINKING = _env_str("DEEPSEEK_THINKING", "enabled", allowed=("enabled", "disabled"))
+DEEPSEEK_REASONING_EFFORT = _env_str("DEEPSEEK_REASONING_EFFORT", "high", allowed=("low", "high", "max"))
 
 # 联网工具模式（api 为客户端直连，server 为 DeepSeek 服务端执行）
-_configured_web_mode = _env_str(
-    "DEEPSEEK_WEB_SEARCH_MODE", "api", allowed=("api", "server")
-)
+_configured_web_mode = _env_str("DEEPSEEK_WEB_SEARCH_MODE", "api", allowed=("api", "server"))
 if _configured_web_mode == "server" and LLM_PROVIDER != "deepseek":
     logger.warning(
         "DEEPSEEK_WEB_SEARCH_MODE=server 需要 LLM_PROVIDER=deepseek，已回退 api（当前 %s）",
@@ -196,39 +180,25 @@ if _configured_web_mode == "server" and LLM_PROVIDER != "deepseek":
 DEEPSEEK_WEB_SEARCH_MODE = _configured_web_mode
 DEEPSEEK_SERVER_WEB_TOOLS = ONLINE_DATA_ENABLED and _configured_web_mode == "server"
 if _configured_web_mode == "server" and not DEEPSEEK_SERVER_WEB_TOOLS:
-    logger.warning(
-        "ONLINE_DATA_MODE=off：DEEPSEEK_WEB_SEARCH_MODE=server 不生效，联网工具保持关闭"
-    )
+    logger.warning("ONLINE_DATA_MODE=off：DEEPSEEK_WEB_SEARCH_MODE=server 不生效，联网工具保持关闭")
 
 # 内容安全审核级别
-DEEPSEEK_SAFETY_CHECK = _env_str(
-    "DEEPSEEK_SAFETY_CHECK", "off", allowed=("off", "low", "high")
-)
+DEEPSEEK_SAFETY_CHECK = _env_str("DEEPSEEK_SAFETY_CHECK", "off", allowed=("off", "low", "high"))
 
 # 单轮最大输出 token 数（0 表示使用服务端默认值）
-DEEPSEEK_MAX_OUTPUT_TOKENS = _env_num(
-    "DEEPSEEK_MAX_OUTPUT_TOKENS", int, "0", minimum=0, maximum=384000
-)
+DEEPSEEK_MAX_OUTPUT_TOKENS = _env_num("DEEPSEEK_MAX_OUTPUT_TOKENS", int, "0", minimum=0, maximum=384000)
 
-DEEPSEEK_MAX_INPUT_CHARS = _env_num(
-    "DEEPSEEK_MAX_INPUT_CHARS", int, "100000", minimum=1000
-)
+DEEPSEEK_MAX_INPUT_CHARS = _env_num("DEEPSEEK_MAX_INPUT_CHARS", int, "100000", minimum=1000)
 
 # 语音合成与识别引擎配置
-SPEECH_PROVIDER = _env_str(
-    "SPEECH_PROVIDER", "auto", allowed=("auto", "deepseek", "browser")
-)
-DEEPSEEK_TTS_VOICE = _env_str(
-    "DEEPSEEK_TTS_VOICE", "stella", allowed=("stella", "tide")
-)
+SPEECH_PROVIDER = _env_str("SPEECH_PROVIDER", "auto", allowed=("auto", "deepseek", "browser"))
+DEEPSEEK_TTS_VOICE = _env_str("DEEPSEEK_TTS_VOICE", "stella", allowed=("stella", "tide"))
 SPEECH_LIMIT = _env_num("SPEECH_LIMIT", int, "30", minimum=1, maximum=1000)
 if SPEECH_PROVIDER == "deepseek" and not DEEPSEEK_API_KEY:
     logger.warning("SPEECH_PROVIDER=deepseek 但缺少 DEEPSEEK_API_KEY，语音功能不可用")
 
 # 附件解析模式（仅 deepseek 对话模式支持 input_file）
-ATTACHMENT_PARSER = _env_str(
-    "ATTACHMENT_PARSER", "local", allowed=("local", "deepseek")
-)
+ATTACHMENT_PARSER = _env_str("ATTACHMENT_PARSER", "local", allowed=("local", "deepseek"))
 if ATTACHMENT_PARSER == "deepseek" and LLM_PROVIDER != "deepseek":
     logger.warning(
         "ATTACHMENT_PARSER=deepseek 需要 LLM_PROVIDER=deepseek，已回退 local（当前 %s）",
@@ -241,17 +211,11 @@ DEEPSEEK_FILE_PURPOSE = _env_str(
     allowed=("text_recognition", "rich_layout_recognition"),
 )
 # 知识库 PDF 识别提供方
-KNOWLEDGE_OCR_PROVIDER = _env_str(
-    "KNOWLEDGE_OCR_PROVIDER", "local", allowed=("local", "deepseek")
-)
+KNOWLEDGE_OCR_PROVIDER = _env_str("KNOWLEDGE_OCR_PROVIDER", "local", allowed=("local", "deepseek"))
 if ATTACHMENT_PARSER == "deepseek" and not DEEPSEEK_API_KEY:
-    logger.warning(
-        "ATTACHMENT_PARSER=deepseek 但缺少 DEEPSEEK_API_KEY，附件按本地解析运行"
-    )
+    logger.warning("ATTACHMENT_PARSER=deepseek 但缺少 DEEPSEEK_API_KEY，附件按本地解析运行")
 if KNOWLEDGE_OCR_PROVIDER == "deepseek" and not DEEPSEEK_API_KEY:
-    logger.warning(
-        "KNOWLEDGE_OCR_PROVIDER=deepseek 但缺少 DEEPSEEK_API_KEY，PDF 导入按本地识别运行"
-    )
+    logger.warning("KNOWLEDGE_OCR_PROVIDER=deepseek 但缺少 DEEPSEEK_API_KEY，PDF 导入按本地识别运行")
 
 OLLAMA_MAX_INPUT_CHARS = _env_num("OLLAMA_MAX_INPUT_CHARS", int, "6000", minimum=500)
 # 历史对话消息字符预算
@@ -272,21 +236,15 @@ MAX_ATTACHMENT_TOTAL_BYTES = _env_num(
     minimum=1024,
     maximum=64 * 1024 * 1024,
 )
-MAX_ATTACHMENTS_PER_MESSAGE = _env_num(
-    "MAX_ATTACHMENTS_PER_MESSAGE", int, "4", minimum=1, maximum=8
-)
+MAX_ATTACHMENTS_PER_MESSAGE = _env_num("MAX_ATTACHMENTS_PER_MESSAGE", int, "4", minimum=1, maximum=8)
 
 # 文档解析与向量化配置
 
 # 文档整理模型提供方
-REFINE_PROVIDER = _env_str(
-    "REFINE_PROVIDER", "deepseek", allowed=("deepseek", "ollama")
-)
+REFINE_PROVIDER = _env_str("REFINE_PROVIDER", "deepseek", allowed=("deepseek", "ollama"))
 
 # 本地模型文档字符上限
-DOC_LARGE_THRESHOLD_CHARS = _env_num(
-    "DOC_LARGE_THRESHOLD_CHARS", int, "60000", minimum=1000, maximum=1000000
-)
+DOC_LARGE_THRESHOLD_CHARS = _env_num("DOC_LARGE_THRESHOLD_CHARS", int, "60000", minimum=1000, maximum=1000000)
 
 # 知识库向量化方案版本（0 为分块向量，1 为单向量）
 VECTORIZATION_VERSION_CURRENT = 1
@@ -307,6 +265,9 @@ def resolve_hf_endpoint(raw: str | None) -> str:
 
     Args:
         raw: 环境变量原始值
+
+    Returns:
+        文本结果
     """
     value = (raw or "").strip()
     if not value:
@@ -331,18 +292,12 @@ else:
 
 # 重排模型加载等待时间与失败冷却间隔（秒）
 RERANKER_WAIT_SECONDS = _env_num("RERANKER_WAIT_SECONDS", float, "10.0", minimum=0.0)
-RERANKER_RETRY_COOLDOWN_SECONDS = _env_num(
-    "RERANKER_RETRY_COOLDOWN_SECONDS", float, "300.0", minimum=0.0
-)
+RERANKER_RETRY_COOLDOWN_SECONDS = _env_num("RERANKER_RETRY_COOLDOWN_SECONDS", float, "300.0", minimum=0.0)
 
 # RAG 分块与检索配置
 
-DEFAULT_CHUNK_SIZE = _env_num(
-    "DEFAULT_CHUNK_SIZE", int, "500", minimum=100, maximum=4000
-)
-DEFAULT_CHUNK_OVERLAP = _env_num(
-    "DEFAULT_CHUNK_OVERLAP", int, "100", minimum=0, maximum=1000
-)
+DEFAULT_CHUNK_SIZE = _env_num("DEFAULT_CHUNK_SIZE", int, "500", minimum=100, maximum=4000)
+DEFAULT_CHUNK_OVERLAP = _env_num("DEFAULT_CHUNK_OVERLAP", int, "100", minimum=0, maximum=1000)
 # 启动阶段校验分块参数关系
 if DEFAULT_CHUNK_OVERLAP >= DEFAULT_CHUNK_SIZE:
     raise ValueError(
@@ -353,9 +308,7 @@ RAG_RERANK_TOP_K = _env_num("RAG_RERANK_TOP_K", int, "5", minimum=1, maximum=100
 
 # 交叉编码器重排开关与候选数上限
 RAG_RERANK_ENABLED = _env_bool("RAG_RERANK_ENABLED", True)
-RAG_RERANK_MAX_CANDIDATES = _env_num(
-    "RAG_RERANK_MAX_CANDIDATES", int, "8", minimum=1, maximum=200
-)
+RAG_RERANK_MAX_CANDIDATES = _env_num("RAG_RERANK_MAX_CANDIDATES", int, "8", minimum=1, maximum=200)
 
 # 馆藏书目数据源配置
 
@@ -377,9 +330,7 @@ OPAC_TIMEOUT_SECONDS = _env_num("OPAC_TIMEOUT_SECONDS", float, "15.0", minimum=1
 BOOK_SEARCH_FTS_ENABLED = _env_bool("BOOK_SEARCH_FTS_ENABLED", True)
 
 # 官网热门书单同步配置
-CATALOG_HIGHLIGHTS_SYNC_ENABLED = ONLINE_DATA_ENABLED and _env_bool(
-    "CATALOG_HIGHLIGHTS_SYNC_ENABLED", True
-)
+CATALOG_HIGHLIGHTS_SYNC_ENABLED = ONLINE_DATA_ENABLED and _env_bool("CATALOG_HIGHLIGHTS_SYNC_ENABLED", True)
 CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS = _env_num(
     "CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS", float, "6.0", minimum=0.5
 )
@@ -407,19 +358,13 @@ BOCHA_BASE_URL = os.getenv("BOCHA_BASE_URL", "https://api.bochaai.com")
 
 # 百度千帆搜索认证密钥与接口地址
 BAIDU_API_KEY = os.getenv("BAIDU_API_KEY", "").strip()
-BAIDU_SEARCH_URL = os.getenv(
-    "BAIDU_SEARCH_URL", "https://qianfan.baidubce.com/v2/ai_search/web_search"
-)
+BAIDU_SEARCH_URL = os.getenv("BAIDU_SEARCH_URL", "https://qianfan.baidubce.com/v2/ai_search/web_search")
 
 SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL", "http://localhost:8080")
 
 # DeepSeek 联网搜索与网页抓取配置
-DEEPSEEK_SEARCH_API_KEY = (
-    os.getenv("DEEPSEEK_SEARCH_API_KEY", "").strip() or DEEPSEEK_API_KEY
-)
-DEEPSEEK_SEARCH_BASE_URL = (
-    os.getenv("DEEPSEEK_SEARCH_BASE_URL", "").strip() or DEEPSEEK_BASE_URL
-)
+DEEPSEEK_SEARCH_API_KEY = os.getenv("DEEPSEEK_SEARCH_API_KEY", "").strip() or DEEPSEEK_API_KEY
+DEEPSEEK_SEARCH_BASE_URL = os.getenv("DEEPSEEK_SEARCH_BASE_URL", "").strip() or DEEPSEEK_BASE_URL
 DEEPSEEK_SEARCH_BASE_URL = DEEPSEEK_SEARCH_BASE_URL.rstrip("/")
 # 搜索结果正文摘要开关
 DEEPSEEK_SEARCH_NEED_CONTENT = _env_bool("DEEPSEEK_SEARCH_NEED_CONTENT", False)
@@ -429,15 +374,9 @@ DEEPSEEK_SEARCH_CONTENT_MAX_CHARS = _env_num(
 )
 
 # DeepSeek Fetch 网页抓取配置
-DEEPSEEK_FETCH_ENABLED = ONLINE_DATA_ENABLED and _env_bool(
-    "DEEPSEEK_FETCH_ENABLED", True
-)
-DEEPSEEK_FETCH_TIMEOUT_SECONDS = _env_num(
-    "DEEPSEEK_FETCH_TIMEOUT_SECONDS", float, "20.0", minimum=1.0
-)
-DEEPSEEK_FETCH_MAX_CHARS = _env_num(
-    "DEEPSEEK_FETCH_MAX_CHARS", int, "6000", minimum=500, maximum=50000
-)
+DEEPSEEK_FETCH_ENABLED = ONLINE_DATA_ENABLED and _env_bool("DEEPSEEK_FETCH_ENABLED", True)
+DEEPSEEK_FETCH_TIMEOUT_SECONDS = _env_num("DEEPSEEK_FETCH_TIMEOUT_SECONDS", float, "20.0", minimum=1.0)
+DEEPSEEK_FETCH_MAX_CHARS = _env_num("DEEPSEEK_FETCH_MAX_CHARS", int, "6000", minimum=500, maximum=50000)
 
 # 微信公众号同步配置
 _configured_wechat_provider = _env_str(
@@ -545,23 +484,15 @@ MAX_UPLOAD_SIZE_MB = _env_num("MAX_UPLOAD_SIZE_MB", int, "50", minimum=1, maximu
 
 # 官网最新消息同步配置
 
-LATEST_NEWS_SYNC_ENABLED = ONLINE_DATA_ENABLED and _env_bool(
-    "LATEST_NEWS_SYNC_ENABLED", True
-)
-LATEST_NEWS_SYNC_INTERVAL_HOURS = _env_num(
-    "LATEST_NEWS_SYNC_INTERVAL_HOURS", float, "1.0", minimum=1.0
-)
+LATEST_NEWS_SYNC_ENABLED = ONLINE_DATA_ENABLED and _env_bool("LATEST_NEWS_SYNC_ENABLED", True)
+LATEST_NEWS_SYNC_INTERVAL_HOURS = _env_num("LATEST_NEWS_SYNC_INTERVAL_HOURS", float, "1.0", minimum=1.0)
 
 # 官网服务指南、规章与阅读活动同步配置
-OFFICIAL_CONTENT_SYNC_ENABLED = ONLINE_DATA_ENABLED and _env_bool(
-    "OFFICIAL_CONTENT_SYNC_ENABLED", True
-)
+OFFICIAL_CONTENT_SYNC_ENABLED = ONLINE_DATA_ENABLED and _env_bool("OFFICIAL_CONTENT_SYNC_ENABLED", True)
 OFFICIAL_CONTENT_SYNC_INTERVAL_HOURS = _env_num(
     "OFFICIAL_CONTENT_SYNC_INTERVAL_HOURS", float, "24.0", minimum=1.0
 )
-OFFICIAL_CONTENT_MONTHS = _env_num(
-    "OFFICIAL_CONTENT_MONTHS", int, "24", minimum=1, maximum=120
-)
+OFFICIAL_CONTENT_MONTHS = _env_num("OFFICIAL_CONTENT_MONTHS", int, "24", minimum=1, maximum=120)
 
 # LLM 调用重试与超时配置
 LLM_RETRY_COUNT = _env_num("LLM_RETRY_COUNT", int, "2", minimum=0, maximum=10)
@@ -569,13 +500,9 @@ LLM_RETRY_COUNT = _env_num("LLM_RETRY_COUNT", int, "2", minimum=0, maximum=10)
 LLM_CONNECT_TIMEOUT_SECONDS = _env_num(
     "LLM_CONNECT_TIMEOUT_SECONDS", float, "10.0", minimum=1.0, maximum=120.0
 )
-LLM_READ_TIMEOUT_SECONDS = _env_num(
-    "LLM_READ_TIMEOUT_SECONDS", float, "180.0", minimum=1.0, maximum=1800.0
-)
+LLM_READ_TIMEOUT_SECONDS = _env_num("LLM_READ_TIMEOUT_SECONDS", float, "180.0", minimum=1.0, maximum=1800.0)
 # 单次 LLM 调用总超时预算（秒）
-LLM_TOTAL_TIMEOUT_SECONDS = _env_num(
-    "LLM_TOTAL_TIMEOUT_SECONDS", float, "240.0", minimum=0.0, maximum=7200.0
-)
+LLM_TOTAL_TIMEOUT_SECONDS = _env_num("LLM_TOTAL_TIMEOUT_SECONDS", float, "240.0", minimum=0.0, maximum=7200.0)
 # LLM 专用线程池大小
 LLM_EXECUTOR_THREADS = _env_num("LLM_EXECUTOR_THREADS", int, "4", minimum=1, maximum=16)
 

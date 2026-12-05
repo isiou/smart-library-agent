@@ -1,14 +1,5 @@
 <script setup>
-/**
- * 活动中心。
- *
- * 学生只读，管理员可增删改与同步。三种来源（手动 / 公众号批量导入 / 公众号同步）
- * 写的是同一张表，所以这里只按「状态」和「时间」区分，不按来源区分展示。
- *
- * 一个刻意的设计：管理员默认能看到草稿。抓取导入的活动一律先入草稿，
- * 因为正文里的时间地点是正则抽的、会抽错；如果草稿在列表里不可见，
- * 管理员就没有入口去核对它们，草稿会永远堆积。
- */
+/** 活动中心 */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -40,7 +31,7 @@ const TABS = [
   { key: 'activities', label: '排期活动' },
   { key: 'reading', label: '阅读活动档案' },
 ]
-// 阅读档案原本是公开页；合并后仍对游客可见，排期活动继续要求登录。
+// 阅读档案对游客可见，排期活动要求登录
 const initialTab =
   route.query.tab === 'activities'
     ? 'activities'
@@ -52,14 +43,20 @@ const initialTab =
 const activeTab = ref(initialTab)
 const readingPanelRef = ref(null)
 const officialSyncing = ref(false)
-// 页面横幅里的「重试」要回到失败的那个动作，而不是一律重拉列表。
+// 页面横幅里的「重试」要回到失败的那个动作，而不是一律重拉列表
 const errorAction = ref(null)
 
+/** 清空错误信息 */
 function clearError() {
   error.value = ''
   errorAction.value = null
 }
 
+/**
+ * switch标签页信息
+ *
+ * @param tab 参数值
+ */
 function switchTab(tab) {
   if (!TABS.some((item) => item.key === tab) || activeTab.value === tab) return
   activeTab.value = tab
@@ -70,7 +67,7 @@ function switchTab(tab) {
   if (tab === 'reading') query.tab = 'reading'
   else delete query.tab
   router.replace({ name: 'activities', query })
-  // 切视图是页面级动作，回到页首；查询串本身的变化不触发滚动。
+  // 切视图是页面级动作，回到页首；查询串本身的变化不触发滚动
   window.scrollTo({ top: 0, behavior: scrollBehavior() })
   if (tab === 'activities') load()
 }
@@ -174,7 +171,7 @@ const removeError = ref('')
 // 编辑器有未保存修改时的放弃确认
 const confirmDiscard = ref(false)
 
-/** 哪些字段的原文依据没通过校验 —— 这些要重点核对。 */
+/** 哪些字段的原文依据没通过校验 —— 这些要重点核对 */
 function unverifiedFields(item) {
   const verified = item.field_verified
   if (!verified) return []
@@ -190,29 +187,35 @@ const FIELD_LABEL = {
   organizer: '主办方',
 }
 
+/** evidence信息 */
 function evidenceOf(item, field) {
   return (item.field_evidence || {})[field] || ''
 }
 
+/** confidence信息 */
 function confidenceOf(item, field) {
   return (item.field_confidence || {})[field] || ''
 }
 
+/** confidenceLabel信息 */
 function confidenceLabel(level) {
   return { high: '明确', medium: '一般', low: '不足' }[level] || level
 }
 
+/**
+ * refineOne信息
+ *
+ * @param item 参数值
+ */
 async function refineOne(item) {
-  // 与详情正文加载用各自的序号：共用 `detailSeq` 时，整理流程一推进序号，
-  // `openDetail` 的 finally 就永远等不到复位，正文区会卡在「正在载入正文…」。
+  // 与详情正文加载用各自的序号：共用 `detailSeq` 时，整理流程一推进序号， `openDetail` 的 finally 就永远等不到复位，正文区会卡在「正在载入正文…」
   const ticket = ++refineSeq
   refining.value = true
   detailError.value = ''
   try {
     const res = await api.refineActivity(item.id)
     notify(res.status === 'done' ? '自动整理完成' : `自动整理未完成：${res.reason || res.status}`)
-    // 重新拉取，让详情里显示整理后的字段与原文摘录。
-    // 用户可能在整理期间关闭详情或打开了另一条，只在原详情仍打开时回写。
+    // 重新拉取，让详情里显示整理后的字段与原文摘录
     const fresh = await api.getActivity(item.id)
     if (ticket === refineSeq && detail.value?.id === item.id) detail.value = fresh
     await load()
@@ -223,6 +226,9 @@ async function refineOne(item) {
   }
 }
 
+/**
+ * refinePending信息
+ */
 async function refinePending() {
   refining.value = true
   clearError()
@@ -244,22 +250,24 @@ async function refinePending() {
   }
 }
 
-/** 详情与列表的空值时间：截到分钟；缺失时沿用活动页的「时间待定」。 */
+/** 详情与列表的空值时间：截到分钟；缺失时沿用活动页的「时间待定」 */
 function fmt(dt) {
   return dt ? formatDateTime(dt) : '时间待定'
 }
 
-/** 卡片日块：返回 YYYY-MM-DD，模板再取后两位显示日。 */
+/** 卡片日块：返回 YYYY-MM-DD，模板再取后两位显示日 */
 function dayOf(dt) {
   return formatDate(dt)
 }
 
+/** month信息 */
 function monthOf(dt) {
   if (!dt) return '—'
   const m = String(dt).slice(5, 7)
   return `${Number(m)}月`
 }
 
+/** whenLabel信息 */
 function whenLabel(item) {
   if (!item.start_at) return '时间待定'
   const now = Date.now()
@@ -272,6 +280,9 @@ function whenLabel(item) {
 
 let loadSeq = 0
 
+/**
+ * 加载信息
+ */
 async function load() {
   if (!auth.isAuthenticated) return
   const ticket = ++loadSeq
@@ -300,17 +311,19 @@ async function load() {
   }
 }
 
+/** change页码信息 */
 function changePage(next) {
   page.value = next
   load()
 }
 
-/** 筛选条件变化一律回到第 1 页，否则会停在旧条件下的页码上。 */
+/** 筛选条件变化一律回到第 1 页，否则会停在旧条件下的页码上 */
 function resetAndLoad() {
   page.value = 1
   load()
 }
 
+/** 清空Filters信息 */
 function clearFilters() {
   filters.when = 'upcoming'
   filters.kind = ''
@@ -319,9 +332,8 @@ function clearFilters() {
   load()
 }
 
-/**
- * 打开详情。列表条目不带正文（接口按 SummaryOut 瘦身），先渲染概要避免白屏，
- * 再取完整条目补正文与整理详情。
+/** 打开详情
+ * @param item 参数值
  */
 async function openDetail(item) {
   const ticket = ++detailSeq
@@ -330,7 +342,7 @@ async function openDetail(item) {
   detailError.value = ''
   try {
     const fresh = await api.getActivity(item.id)
-    // 用户可能在请求返回前关掉了详情或打开了另一条：不要把它重新弹出来。
+    // 用户可能在请求返回前关掉了详情或打开了另一条：不要把它重新弹出来
     if (ticket === detailSeq && detail.value?.id === item.id) detail.value = fresh
   } catch (err) {
     if (ticket === detailSeq && detail.value?.id === item.id) {
@@ -341,29 +353,35 @@ async function openDetail(item) {
   }
 }
 
+/** 关闭Detail信息 */
 function closeDetail() {
   detail.value = null
   detailError.value = ''
 }
 
-/** 输入法选字时的 Enter 只上屏，不触发搜索。 */
+/** 输入法选字时的 Enter 只上屏，不触发搜索 */
 function onSearchEnter(event) {
   if (isImeEnter(event)) return
   resetAndLoad()
 }
 
-/** 切换时间筛选。写成方法而不是内联多语句 —— 见 AGENTS.md §7.3 的 Prettier 陷阱。 */
+/** 切换时间筛选 */
 function switchWhen(value) {
   filters.when = value
   resetAndLoad()
 }
 
-/** 从详情切到编辑：先关详情再开编辑。同样不能写成内联多语句。 */
+/** 从详情切到编辑：先关详情再开编辑 */
 function editFromDetail(item) {
   detail.value = null
   openEditor(item)
 }
 
+/**
+ * 打开Editor信息
+ *
+ * @param item 参数值
+ */
 function openEditor(item) {
   editing.value = item || null
   editorError.value = ''
@@ -388,6 +406,9 @@ function openEditor(item) {
   showEditor.value = true
 }
 
+/**
+ * 保存信息
+ */
 async function save() {
   if (!form.title.trim()) {
     editorError.value = '标题不能为空'
@@ -405,7 +426,7 @@ async function save() {
   editorError.value = ''
   try {
     const payload = { ...form }
-    // 空字符串会被后端当作有效值；时间字段留空要显式传 null。
+    // 空字符串会被后端当作有效值；时间字段留空要显式传 null
     for (const key of ['start_at', 'end_at']) {
       payload[key] = payload[key] ? payload[key] : null
     }
@@ -425,11 +446,15 @@ async function save() {
   }
 }
 
+/** 移除信息 */
 async function remove(item) {
   pendingRemove.value = item
   removeError.value = ''
 }
 
+/**
+ * do移除信息
+ */
 async function doRemove() {
   const item = pendingRemove.value
   if (!item) return
@@ -440,19 +465,24 @@ async function doRemove() {
     detail.value = null
     pendingRemove.value = null
     await load()
-    // 删掉当前页最后一条时页码会越界，退回上一页而不是停在空列表。
+    // 删掉当前页最后一条时页码会越界，退回上一页而不是停在空列表
     if (!items.value.length && page.value > 1) {
       page.value -= 1
       await load()
     }
   } catch (err) {
-    // 报在确认框内部：页面横幅会被弹窗遮罩挡住，确认框留着可直接重试。
+    // 报在确认框内部：页面横幅会被弹窗遮罩挡住，确认框留着可直接重试
     removeError.value = extractErrorMessage(err, '删除失败')
   } finally {
     removing.value = false
   }
 }
 
+/**
+ * publish信息
+ *
+ * @param item 参数值
+ */
 async function publish(item) {
   detailError.value = ''
   try {
@@ -461,11 +491,14 @@ async function publish(item) {
     detail.value = null
     await load()
   } catch (err) {
-    // 详情弹窗还开着，错误必须留在弹窗里；页面横幅会被遮罩挡住。
+    // 详情弹窗还开着，错误必须留在弹窗里；页面横幅会被遮罩挡住
     detailError.value = extractErrorMessage(err, '发布失败')
   }
 }
 
+/**
+ * 打开同步信息
+ */
 async function openSync() {
   showSync.value = true
   syncResult.value = null
@@ -479,6 +512,9 @@ async function openSync() {
   }
 }
 
+/**
+ * 运行Import信息
+ */
 async function runImport() {
   const urls = urlText.value
     .split(/[\n\s,，]+/)
@@ -506,6 +542,9 @@ async function runImport() {
   }
 }
 
+/**
+ * 运行Wechat同步信息
+ */
 async function runWechatSync() {
   syncing.value = true
   syncError.value = ''
@@ -520,6 +559,9 @@ async function runWechatSync() {
   }
 }
 
+/**
+ * 同步OfficialContent信息
+ */
 async function syncOfficialContent() {
   if (!isAdmin.value || officialSyncing.value) return
   officialSyncing.value = true
@@ -535,10 +577,12 @@ async function syncOfficialContent() {
   }
 }
 
+/** reload阅读Panel信息 */
 function reloadReadingPanel() {
   readingPanelRef.value?.reload?.()
 }
 
+/** retryCurrent信息 */
 function retryCurrent() {
   const action = errorAction.value
   clearError()
@@ -550,15 +594,12 @@ function retryCurrent() {
   else reloadReadingPanel()
 }
 
+/** go登录信息 */
 function goLogin() {
   router.push({ name: 'chat', query: { login: '1', redirect: route.fullPath } })
 }
 
-/**
- * 关闭编辑器的唯一入口（Esc / X 都经由 `ModalShell` 的 `close` 事件走到这里）。
- * 有未保存修改时先弹确认 —— 误按一次 Esc 丢掉整页表单是最糟的结果；
- * 页脚的「取消」按钮保持直接关闭，那是用户主动放弃。
- */
+/** 关闭编辑器的唯一入口（Esc / X 都经由 `ModalShell` 的 `close` 事件走到这里） */
 function tryCloseEditor() {
   if (JSON.stringify(form) !== editorSnapshot.value) {
     confirmDiscard.value = true
@@ -567,13 +608,13 @@ function tryCloseEditor() {
   showEditor.value = false
 }
 
+/** discardEditor信息 */
 function discardEditor() {
   confirmDiscard.value = false
   showEditor.value = false
 }
 
-// 换号 / 角色变化后，上一位管理员打开的草稿与详情必须立即消失；学生视角也不能
-// 继续看到旧账号的未发布内容。
+// 换号 / 角色变化后，上一位管理员打开的草稿与详情必须立即消失；学生视角也不能 继续看到旧账号的未发布内容
 watch(
   () => `${auth.user?.id || auth.user?.username || ''}:${isAdmin.value}`,
   () => {
@@ -586,7 +627,7 @@ watch(
     stats.value = {}
     clearError()
     if (!auth.isAuthenticated) {
-      // 游客没有排期活动可看，自动落到公开的阅读档案。
+      // 游客没有排期活动可看，自动落到公开的阅读档案
       activeTab.value = 'reading'
       return
     }
@@ -651,9 +692,7 @@ onMounted(() => {
       :elapsed="refineTaskElapsed"
     />
 
-    <!-- 视图切换：保留 <nav> 的导航地标语义（用 role="tablist" 覆盖它反而丢掉地标），
-         按钮用 aria-pressed 表达当前视图。tabs 模式需 tabpanel + 方向键，这里不满足，
-         所以不声明 tab 角色。 -->
+    <!-- 视图切换：保留 <nav> 的导航地标语义（用 role="tablist" 覆盖它反而丢掉地标）， -->
     <nav class="activity-tabs segmented" aria-label="活动中心视图">
       <button
         v-for="tab in TABS"
@@ -1118,7 +1157,7 @@ onMounted(() => {
   margin: calc(var(--space-2) * -1) 0 0;
 }
 
-/* 页头 */
+/** 页头 */
 .activity-head {
   display: flex;
   align-items: flex-end;
@@ -1145,7 +1184,7 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
-/* 概览与来源 */
+/** 概览与来源 */
 .overview {
   display: flex;
   flex-direction: column;
@@ -1200,7 +1239,7 @@ onMounted(() => {
   font-size: var(--text-xs);
 }
 
-/* 活动列表 */
+/** 活动列表 */
 .list {
   list-style: none;
   margin: 0;
@@ -1276,8 +1315,7 @@ onMounted(() => {
   line-height: 1.4;
 }
 
-/* 活动状态与 AI 整理状态的小胶囊。与共享 `.badge` 的实心圆角色块不同，
-   这里是软底小片，用于一行内并排多个状态。 */
+/** 活动状态与 AI 整理状态的小胶囊 */
 .ac-badge {
   display: inline-flex;
   align-items: center;
@@ -1370,7 +1408,7 @@ onMounted(() => {
   opacity: 1;
 }
 
-/* 表单控件：本页弹窗里的输入比共享表单小一号 */
+/** 表单控件：本页弹窗里的输入比共享表单小一号 */
 .ac-input {
   padding: 6px 10px;
   border: 1px solid var(--color-border);
@@ -1384,7 +1422,7 @@ onMounted(() => {
   font-family: var(--font-mono);
 }
 
-/* AI 整理详情 */
+/** AI 整理详情 */
 .ai-block {
   margin-bottom: var(--space-3);
   padding: var(--space-3);
@@ -1464,7 +1502,7 @@ onMounted(() => {
   font-size: var(--text-xs);
 }
 
-/* 弹窗内的分段控件 */
+/** 弹窗内的分段控件 */
 .dialog-segmented {
   align-self: flex-start;
   background: var(--color-bg-subtle);

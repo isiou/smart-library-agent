@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 兴趣图谱分析：主题热度、院系 × 主题热力图与可筛选的读者与主题关系图。
- *
- * ECharts 在组件挂载时才动态导入：它只出现在管理员点开「加载兴趣分析」之后，
- * 首屏与普通读者都不会为图表引擎付费。
- */
+/** 兴趣图谱分析：主题热度、院系 × 主题热力图与可筛选的读者与主题关系图 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { CHART_COLORS, COMMUNITY_GRAPH_COLORS, readChartPalette } from '../../utils/chartTheme'
 import { motionDuration, prefersReducedMotion } from '../../utils/motion'
@@ -17,8 +12,7 @@ const THEME_LIMIT = 12
 const HEAT_THEME_LIMIT = 10
 const HEAT_DEPT_LIMIT = 8
 
-// 社群配色取自共享色板（见 utils/chartTheme.js）：同一套暖色，
-// 不在本组件里另立一份蓝紫 slate。
+// 社群配色取自共享色板（见 utils/chartTheme.js）：同一套暖色， 不在本组件里另立一份蓝紫 slate
 const COMMUNITY_COLORS = CHART_COLORS
 
 const showPeers = ref(false)
@@ -99,6 +93,7 @@ const departmentCount = computed(
   () => new Set(readers.value.map((reader) => reader.department || '未填写院系')).size,
 )
 
+/** 主题Size信息 */
 function byThemeSize(a, b) {
   return (b.size || 0) - (a.size || 0) || a.label.localeCompare(b.label, 'zh-Hans-CN')
 }
@@ -165,7 +160,7 @@ const filteredNetwork = computed(() => {
   }
 })
 
-// 画布对键盘与读屏只是一张图；这里把当前筛选下的节点与关系摊平成可折叠清单。
+// 画布对键盘与读屏只是一张图；这里把当前筛选下的节点与关系摊平成可折叠清单
 const graphDirectory = computed(() => {
   const labelById = new Map(
     [...readers.value, ...themes.value].map((node) => [node.id, node.label || node.name || node.id]),
@@ -191,6 +186,7 @@ const graphDirectory = computed(() => {
   }
 })
 
+/** escapeHtml信息 */
 function escapeHtml(value) {
   return String(value ?? '').replace(
     /[&<>"']/g,
@@ -198,10 +194,12 @@ function escapeHtml(value) {
   )
 }
 
+/** 读取Palette信息 */
 function readPalette() {
   return readChartPalette()
 }
 
+/** tooltipBase信息 */
 function tooltipBase(palette) {
   return {
     backgroundColor: palette.surface,
@@ -211,11 +209,15 @@ function tooltipBase(palette) {
   }
 }
 
+/** truncate信息 */
 function truncate(text, max = 12) {
   const value = String(text || '')
   return value.length > max ? `${value.slice(0, max)}…` : value
 }
 
+/**
+ * 渲染主题Chart信息
+ */
 function renderThemeChart() {
   if (!themeChart) return
   const palette = readPalette()
@@ -264,6 +266,9 @@ function renderThemeChart() {
   )
 }
 
+/**
+ * 渲染HeatChart信息
+ */
 function renderHeatChart() {
   if (!heatChart) return
   const palette = readPalette()
@@ -332,6 +337,13 @@ function renderHeatChart() {
   )
 }
 
+/**
+ * networkTooltip信息
+ *
+ * @param params 参数值
+ *
+ * @returns 处理结果
+ */
 function networkTooltip(params) {
   const data = params.data || {}
   if (params.dataType === 'edge') {
@@ -348,6 +360,9 @@ function networkTooltip(params) {
   return `<strong>${escapeHtml(data._label)}</strong><br/>` + `${parts.join(' · ')}<br/>兴趣 ${data.value} 个`
 }
 
+/**
+ * 渲染NetworkChart信息
+ */
 function renderNetworkChart() {
   if (!networkChart) return
   const palette = readPalette()
@@ -362,8 +377,7 @@ function renderNetworkChart() {
       symbol: 'diamond',
       symbolSize: Math.min(30, 13 + (theme.size || 0) * 1.4),
       category: 0,
-      // 24 个主题标签在窄屏必然互相压住或伸出画布；只常驻前 12 个，
-      // 其余靠悬停显示，与上方主题热度榜保持一致。
+      // 24 个主题标签在窄屏必然互相压住或伸出画布；只常驻前 12 个， 其余靠悬停显示，与上方主题热度榜保持一致
       label: { show: labelledThemeIds.value.has(theme.id) },
     })),
     ...visibleReaders.map((reader) => ({
@@ -463,12 +477,14 @@ function renderNetworkChart() {
   )
 }
 
+/** 渲染信息 */
 function renderAll() {
   renderThemeChart()
   renderHeatChart()
   renderNetworkChart()
 }
 
+/** 重置View信息 */
 function resetView() {
   renderNetworkChart()
 }
@@ -505,9 +521,7 @@ onMounted(async () => {
   } catch {
     chartError.value = '图表加载失败，请刷新页面重试。'
   }
-  // 配色每次渲染都会重读 CSS 变量，但切换主题不会触发重渲染：
-  // 监听 `themechange` 补一次 `renderAll()`，否则暗色页面上会留着亮色图表。
-  // 不用 `prefers-color-scheme`：手动选浅/深色时它不会变。
+  // 配色每次渲染都会重读 CSS 变量，但切换主题不会触发重渲染： 监听 `themechange` 补一次 `renderAll()`，否则暗色页面上会留着亮色图表
   if (typeof window !== 'undefined') {
     onThemeChange = () => renderAll()
     window.addEventListener('themechange', onThemeChange)

@@ -10,9 +10,7 @@ class SpecialCollectionCreate(BaseModel):
     """创建特藏条目请求体"""
 
     title: str = Field(..., min_length=1, max_length=200)
-    collection_type: str = Field(
-        default="other", description="minnan / hongshu / language / other"
-    )
+    collection_type: str = Field(default="other", description="minnan / hongshu / language / other")
     creator: str | None = Field(None, max_length=120)
     era: str | None = Field(None, max_length=60)
     language: str = Field(default="zh", max_length=40)

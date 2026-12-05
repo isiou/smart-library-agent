@@ -1,14 +1,5 @@
 <script setup>
-/**
- * 馆藏分析（Tier 2.7）。
- *
- * 对应赛题方向「（三）1 馆藏分析：智能采购建议与自动盘点」。
- * 本页做数据侧盘点：采购缺口、长期闲置、编目重复，以及开放数据导入提供的
- * 结构性缺口与热门借阅。页面只读快照，重新分析必须由按钮显式触发。
- *
- * 归属边界：purchase / idle / duplicate 归本系统的馆藏分析；
- * category_gap / borrowed_hot 归开放数据导入。页面只读后两者，重算按钮对它们禁用。
- */
+/** 馆藏分析（Tier 2.7） */
 import { computed, onMounted, ref } from 'vue'
 import * as api from '../api/insights'
 import { useAsyncGuard } from '../composables/useAsyncGuard'
@@ -49,13 +40,18 @@ const recomputeHint = computed(
   () => activeMeta.value?.recompute_hint || `重新计算${ownedLabels.value.join('、')}`,
 )
 
+/** kind文本信息 */
 function kindText(key, field) {
   return kindMeta.value[key]?.[field] || ''
 }
 
+/**
+ * 抓取Core信息
+ *
+ * @returns 处理结果
+ */
 async function fetchCore() {
-  // 阈值只是解释报告的辅助数据；它挂了不能让主报告一起失败，
-  // 否则管理员会看到“分析失败”并误触发一次昂贵的全量重算。
+  // 阈值只是解释报告的辅助数据；它挂了不能让主报告一起失败， 否则管理员会看到「分析失败」并误触发一次昂贵的全量重算
   const [reportResult, thresholdResult] = await Promise.allSettled([
     api.getCollectionReport(),
     api.getThresholds(),
@@ -69,23 +65,26 @@ async function fetchCore() {
   try {
     overviewData = await api.getCollectionOverview()
   } catch {
-    // 概览只补充总量与流通规模；端点不可用时其余分析仍应可读，页面会标明缺少哪部分。
+    // 概览只补充总量与流通规模；端点不可用时其余分析仍应可读，页面会标明缺少哪部分
     overviewUnavailable.value = true
   }
   return { reportData, thresholdData, overviewData }
 }
 
+/** 应用数据 */
 function applyData(data) {
   report.value = data.reportData
   thresholds.value = data.thresholdData
   overview.value = data.overviewData
 }
 
+/** 加载信息 */
 async function load() {
   const data = await run(fetchCore, { latest: true })
   if (data) applyData(data)
 }
 
+/** recompute信息 */
 async function recompute() {
   if (!canRecompute.value) return
   const data = await run(
@@ -161,39 +160,48 @@ const summaryStats = computed(() => {
   ]
 })
 
+/** plain文本信息 */
 function plainText(value) {
   return String(value || '').replace(/。\s*$/, '')
 }
 
+/** percent信息 */
 function percent(value) {
   const n = Number(value)
   return Number.isFinite(n) ? `${(n * 100).toFixed(1)}%` : '—'
 }
 
+/** categoryName信息 */
 function categoryName(value) {
   return categoryLabel(value) || '未分类'
 }
 
+/** 卡片Visible信息 */
 function cardVisible(kind) {
   return !activeKind.value || activeKind.value === kind
 }
 
+/** shareWidth信息 */
 function shareWidth(value) {
   return barPercent(value, gapScale.value)
 }
 
+/** purchaseWidth信息 */
 function purchaseWidth(value) {
   return barPercent(value, purchaseMax.value)
 }
 
+/** duplicateWidth信息 */
 function duplicateWidth(value) {
   return barPercent(value, duplicateMax.value)
 }
 
+/** hotWidth信息 */
 function hotWidth(value) {
   return barPercent(value, hotMax.value)
 }
 
+/** idleWidth信息 */
 function idleWidth(value) {
   const total = Math.max(idleTotal.value, 1)
   return `${Math.min(100, Math.max(0, ((Number(value) || 0) / total) * 100))}%`
@@ -535,7 +543,7 @@ onMounted(load)
   gap: var(--space-4);
 }
 
-/* 页头 */
+/** 页头 */
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -577,7 +585,7 @@ onMounted(load)
   display: none;
 }
 
-/* 分析卡片布局 */
+/** 分析卡片布局 */
 .insight-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
@@ -676,7 +684,7 @@ onMounted(load)
   line-height: var(--leading-body);
 }
 
-/* 供需缺口 */
+/** 供需缺口 */
 .gap-list {
   display: flex;
   flex-direction: column;
@@ -723,7 +731,7 @@ onMounted(load)
   background: var(--color-surface);
 }
 
-/* 通用条形 */
+/** 通用条形 */
 .bar-line {
   display: flex;
   align-items: center;
@@ -767,7 +775,7 @@ onMounted(load)
   font-variant-numeric: tabular-nums;
 }
 
-/* 闲置构成 */
+/** 闲置构成 */
 .idle-bar {
   display: flex;
   height: 12px;
@@ -857,7 +865,7 @@ onMounted(load)
   color: var(--color-text-muted);
 }
 
-/* 排名列表 */
+/** 排名列表 */
 .rank-list {
   list-style: none;
   display: flex;
@@ -943,7 +951,7 @@ onMounted(load)
   text-decoration: underline;
 }
 
-/* 阈值与口径 */
+/** 阈值与口径 */
 .threshold-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -991,7 +999,7 @@ onMounted(load)
   text-align: center;
 }
 
-/* 加载占位块：横排（图标 + 文案同行）。外壳属性见 style.css 的 .state-card。 */
+/** 加载占位块：横排（图标 + 文案同行） */
 .state-card {
   display: flex;
   align-items: center;

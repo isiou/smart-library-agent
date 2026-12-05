@@ -22,10 +22,10 @@ USER_AGENT = (
 WD_API = "https://www.wikidata.org/w/api.php"
 WD_SPARQL = "https://query.wikidata.org/sparql"
 
-# 这些是「种子实体」：先按名字查到 QID，再用它们做 SPARQL 的锚点
+# 按名称解析的种子实体 QID
 SEED_ENTITIES: dict[str, list[str]] = {
     "cities": ["厦门", "泉州", "漳州", "闽南"],
-    # 学院线：学院本体 + 厦大体系 + 校主创办的集美学校
+    # 学院线实体集合
     "institutions": [
         "厦门大学嘉庚学院",
         "厦门大学",
@@ -45,7 +45,7 @@ SEED_ENTITIES: dict[str, list[str]] = {
         "闽南红砖建筑",
         "福建土楼",
     ],
-    # 同一实体不得出现在两组，重复 qid 写库时会互相覆盖
+    # 校验种子实体不跨组重复
     "places": ["鼓浪屿", "开元寺", "清源山", "东山岛", "云水谣"],
     "people": ["郑成功", "陈嘉庚", "林语堂", "李光前", "黄奕住", "辜鸿铭", "林巧稚"],
 }
@@ -55,15 +55,21 @@ def _get(url: str, params: dict | None = None, timeout: int = 30) -> bytes:
     """带 `USER_AGENT` 发一次 GET 并返回原始响应体"""
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
-    request = urllib.request.Request(
-        url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}
-    )
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.read()
 
 
 def search_entity(name: str, lang: str = "zh") -> dict | None:
-    """按名称查一个 Wikidata 实体；查不到返回 None，不猜 QID"""
+    """按名称查一个 Wikidata 实体；查不到返回 None，不猜 QID
+
+    Args:
+        name: 文本结果
+        lang: 文本结果
+
+    Returns:
+        处理结果
+    """
     try:
         raw = _get(
             WD_API,
@@ -94,7 +100,14 @@ def search_entity(name: str, lang: str = "zh") -> dict | None:
 
 
 def sparql(query: str) -> list[dict]:
-    """跑一条 SPARQL，返回绑定列表。失败时抛异常而不是静默返回空"""
+    """跑一条 SPARQL，返回绑定列表。失败时抛异常而不是静默返回空
+
+    Args:
+        query: 文本结果
+
+    Returns:
+        处理结果
+    """
     url = f"{WD_SPARQL}?{urllib.parse.urlencode({'query': query, 'format': 'json'})}"
     request = urllib.request.Request(
         url,
@@ -106,20 +119,28 @@ def sparql(query: str) -> list[dict]:
 
 
 def fetch_related(qids: list[str], limit: int = 40) -> list[dict]:
-    """按 `P131` 向下展开一层，取所辖地点与建筑"""
+    """按 `P131` 向下展开一层，取所辖地点与建筑
+
+    Args:
+        qids: 参数值
+        limit: 整数结果
+
+    Returns:
+        处理结果
+    """
     if not qids:
         return []
     values = " ".join(f"wd:{qid}" for qid in qids)
     query = f"""
-SELECT DISTINCT ?item ?itemLabel ?itemDescription ?typeLabel WHERE {{
-  VALUES ?root {{ {values} }}
-  {{ ?item wdt:P131 ?root . }} UNION {{ ?item wdt:P131 ?mid . ?mid wdt:P131 ?root . }}
-  ?item wdt:P31 ?type .
-  FILTER NOT EXISTS {{ ?item wdt:P31 wd:Q4167410 }}
-  SERVICE wikibase:label {{ bd:serviceParam wikibase:language "zh,en". }}
-}}
-LIMIT {limit}
-"""
+    SELECT DISTINCT ?item ?itemLabel ?itemDescription ?typeLabel WHERE {{
+      VALUES ?root {{ {values} }}
+      {{ ?item wdt:P131 ?root . }} UNION {{ ?item wdt:P131 ?mid . ?mid wdt:P131 ?root . }}
+      ?item wdt:P31 ?type .
+      FILTER NOT EXISTS {{ ?item wdt:P31 wd:Q4167410 }}
+      SERVICE wikibase:label {{ bd:serviceParam wikibase:language "zh,en". }}
+    }}
+    LIMIT {limit}
+    """
     rows = sparql(query)
     out = []
     seen = set()
@@ -140,7 +161,14 @@ LIMIT {limit}
 
 
 def fetch_relations(qids: list[str]) -> dict[str, dict]:
-    """取每个实体的 `P131`（位于）与 `P31`（性质）关系"""
+    """取每个实体的 `P131`（位于）与 `P31`（性质）关系
+
+    Args:
+        qids: 参数值
+
+    Returns:
+        处理结果
+    """
     if not qids:
         return {}
     values = " ".join(f"wd:{qid}" for qid in qids)
@@ -168,7 +196,14 @@ SELECT ?item ?parentLabel ?typeLabel WHERE {{
 
 
 def build(out_path: pathlib.Path) -> int:
-    """抓取实体、地点与关系并写入 fixture 文件"""
+    """抓取实体、地点与关系并写入 fixture 文件
+
+    Args:
+        out_path: 参数值
+
+    Returns:
+        整数结果
+    """
     fixture: dict = {
         "source": "Wikidata",
         "license": "CC0-1.0",
@@ -193,16 +228,14 @@ def build(out_path: pathlib.Path) -> int:
         total += len(resolved)
 
     if total == 0:
-        print(
-            "** 一个实体都没查到 —— 不写文件，避免留下一份空 fixture", file=sys.stderr
-        )
+        print("** 一个实体都没查到 —— 不写文件，避免留下一份空 fixture", file=sys.stderr)
         return 1
 
-    # 以闽南三市为根，展开一层下级地点/建筑
+    # 闽南三市的下级地点与建筑
     roots = [e["qid"] for e in fixture["groups"].get("cities", []) if e.get("qid")]
     if roots:
         print(f"[related] 以 {len(roots)} 个闽南城市为根展开下级地点…")
-        # 排除显式列出的实体，避免跨组重复 qid
+        # 排除跨组重复的实体
         listed = {
             e["qid"]
             for group, items in fixture["groups"].items()
@@ -211,34 +244,21 @@ def build(out_path: pathlib.Path) -> int:
             if e.get("qid")
         }
         try:
-            related = [
-                e for e in fetch_related(roots, limit=60) if e["qid"] not in listed
-            ]
+            related = [e for e in fetch_related(roots, limit=60) if e["qid"] not in listed]
             fixture["groups"]["related_places"] = related
-            print(
-                f"    得到 {len(related)} 条（已排除显式列出的 {len(listed)} 个实体）"
-            )
+            print(f"    得到 {len(related)} 条（已排除显式列出的 {len(listed)} 个实体）")
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             print(f"    ** 展开失败：{exc}")
             fixture["groups"]["related_places"] = []
 
-    # 取每个实体的真实关系（P131 位于 / P31 性质），供 seed_demo 生成三元组
-    all_qids = sorted(
-        {
-            e["qid"]
-            for items in fixture["groups"].values()
-            for e in items
-            if e.get("qid")
-        }
-    )
+    # 实体关系查询：P131 与 P31
+    all_qids = sorted({e["qid"] for items in fixture["groups"].values() for e in items if e.get("qid")})
     if all_qids:
         print(f"[relations] 取 {len(all_qids)} 个实体的 P131/P31…")
         try:
             fixture["relations"] = fetch_relations(all_qids)
             have_parent = sum(1 for v in fixture["relations"].values() if v["parents"])
-            print(
-                f"    得到 {len(fixture['relations'])} 个实体，其中 {have_parent} 个有『位于』关系"
-            )
+            print(f"    得到 {len(fixture['relations'])} 个实体，其中 {have_parent} 个有『位于』关系")
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             print(f"    ** 关系抓取失败：{exc}")
             fixture["relations"] = {}
@@ -256,19 +276,16 @@ def build(out_path: pathlib.Path) -> int:
 
 
 def main() -> int:
-    """解析参数并执行抓取"""
+    """解析参数并执行抓取
+
+    Returns:
+        整数结果
+    """
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
-    parser = argparse.ArgumentParser(
-        description="从 Wikidata 抓取闽南演示语料并缓存到本地"
-    )
+    parser = argparse.ArgumentParser(description="从 Wikidata 抓取闽南演示语料并缓存到本地")
     parser.add_argument(
         "--out",
-        default=str(
-            pathlib.Path(__file__).resolve().parent.parent
-            / "data"
-            / "seed"
-            / "demo_sources.json"
-        ),
+        default=str(pathlib.Path(__file__).resolve().parent.parent / "data" / "seed" / "demo_sources.json"),
         help="输出路径（默认 backend/data/seed/demo_sources.json）",
     )
     args = parser.parse_args()

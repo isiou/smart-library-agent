@@ -37,21 +37,29 @@ async def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     session: AsyncSession = Depends(get_session),
 ):
-    """校验用户名密码并签发访问令牌"""
+    """校验用户名密码并签发访问令牌
+
+    Args:
+        request: 请求参数
+        form_data: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     # 单 IP 统计全部尝试，账号桶仅记失败以避免共享出口误伤
     rate_limit.check(request, None, limit=rate_limit.LOGIN_IP_LIMIT, scope="login_ip")
     username_key = form_data.username.strip().lower()[:64]
     account_key = f"{rate_limit.identity_for(request, None)}:username:{username_key}"
 
-    result = await session.execute(
-        select(User).where(User.username == form_data.username)
-    )
+    result = await session.execute(select(User).where(User.username == form_data.username))
     user = result.scalar_one_or_none()
 
     stored_hash = user.password_hash if user is not None else _DUMMY_PASSWORD_HASH
-    password_ok = await asyncio.to_thread(
-        verify_password, form_data.password, stored_hash
-    )
+    password_ok = await asyncio.to_thread(verify_password, form_data.password, stored_hash)
     if user is None or not password_ok:
         # 仅失败时记账以防止扫号与换 IP 爆破
         rate_limit.check(
@@ -79,9 +87,7 @@ async def login(
             detail="用户名或密码错误",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    access_token = create_access_token(
-        data={"sub": user.username, "ver": user.token_version or 0}
-    )
+    access_token = create_access_token(data={"sub": user.username, "ver": user.token_version or 0})
     audit(
         "login",
         actor_id=user.id,
@@ -98,7 +104,14 @@ async def login(
 
 @router.get("/me", response_model=UserProfileOut)
 async def get_me(current_user: User = Depends(get_current_user)):
-    """读取当前登录用户资料"""
+    """读取当前登录用户资料
+
+    Args:
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
     return UserProfileOut.model_validate(current_user)
 
 
@@ -109,7 +122,17 @@ async def update_me(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """更新当前用户资料，审计仅记录字段名"""
+    """更新当前用户资料，审计仅记录字段名
+
+    Args:
+        request: 请求参数
+        body: 参数值
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     updates = body.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(current_user, field, value)
@@ -133,16 +156,27 @@ async def change_password(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """校验旧密码后自助改密并自增 token_version 使旧令牌失效"""
+    """校验旧密码后自助改密并自增 token_version 使旧令牌失效
+
+    Args:
+        request: 请求参数
+        body: 参数值
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     rate_limit.check(
         request,
         current_user,
         limit=rate_limit.LOGIN_ACCOUNT_LIMIT,
         scope="password_change",
     )
-    if not await asyncio.to_thread(
-        verify_password, body.old_password, current_user.password_hash
-    ):
+    if not await asyncio.to_thread(verify_password, body.old_password, current_user.password_hash):
         audit(
             "user_password_change",
             actor_id=current_user.id,
@@ -154,9 +188,7 @@ async def change_password(
     if body.new_password == body.old_password:
         raise HTTPException(status_code=400, detail="新密码不能与旧密码相同")
 
-    current_user.password_hash = await asyncio.to_thread(
-        get_password_hash, body.new_password
-    )
+    current_user.password_hash = await asyncio.to_thread(get_password_hash, body.new_password)
     current_user.token_version = int(current_user.token_version or 0) + 1
     await session.commit()
     audit(

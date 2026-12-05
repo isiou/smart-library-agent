@@ -1,9 +1,5 @@
 <script setup>
-/**
- * 选择对话：勾选多条会话后批量置顶、取消置顶或删除。
- *
- * 选择态与操作都收在弹窗里；删除需要二次确认，避免一次误点清掉多条历史。
- */
+/** 选择对话：勾选多条会话后批量置顶、取消置顶或删除 */
 import { computed, nextTick, ref, watch } from 'vue'
 import { extractErrorMessage } from '../../api/client'
 import { notify } from '../../composables/useNotice'
@@ -46,6 +42,7 @@ watch(confirmingDelete, (value) => {
   if (value) nextTick(() => confirmDeleteButton.value?.focus())
 })
 
+/** 切换信息 */
 function toggle(id) {
   selected.value = selected.value.includes(id)
     ? selected.value.filter((item) => item !== id)
@@ -53,11 +50,17 @@ function toggle(id) {
   confirmingDelete.value = false
 }
 
+/** 切换信息 */
 function toggleAll() {
   selected.value = allSelected.value ? [] : [...allIds.value]
   confirmingDelete.value = false
 }
 
+/**
+ * 应用Pin信息
+ *
+ * @param pinned 参数值
+ */
 async function applyPin(pinned) {
   if (!selected.value.length || busy.value) return
   busy.value = true
@@ -74,6 +77,9 @@ async function applyPin(pinned) {
   }
 }
 
+/**
+ * 移除Selected信息
+ */
 async function removeSelected() {
   if (!selected.value.length || busy.value) return
   if (!confirmingDelete.value) {

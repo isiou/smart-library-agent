@@ -36,9 +36,7 @@ async def test_process_steps_preserve_interleaving(client, student, monkeypatch)
         """返回固定标题的桩"""
         return "过程顺序验证"
 
-    monkeypatch.setattr(
-        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-    )
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
     monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
     created = client.post("/api/v1/chat/sessions", json={}, headers=student)
@@ -52,13 +50,9 @@ async def test_process_steps_preserve_interleaving(client, student, monkeypatch)
         )
         assert response.status_code == 200, response.text
 
-        history = client.get(
-            f"/api/v1/chat/sessions/{session_id}/messages", headers=student
-        )
+        history = client.get(f"/api/v1/chat/sessions/{session_id}/messages", headers=student)
         assert history.status_code == 200, history.text
-        assistant = [
-            message for message in history.json() if message["role"] == "assistant"
-        ]
+        assistant = [message for message in history.json() if message["role"] == "assistant"]
         assert len(assistant) == 1
         message = assistant[0]
 

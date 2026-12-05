@@ -28,9 +28,7 @@ _ONLINE_RETRY_DELAY_SECONDS = 0.2
 
 logger = logging.getLogger(__name__)
 
-_SEARCH_CARD_NOTE = (
-    "\n\n（以上检索结果已由界面以卡片呈现，回答中概括结论即可，不要逐条复述书目字段。）"
-)
+_SEARCH_CARD_NOTE = "\n\n（以上检索结果已由界面以卡片呈现，回答中概括结论即可，不要逐条复述书目字段。）"
 
 # 工具参数仅暴露本地库支持的检索字段
 _LOCAL_FIELD_COLUMNS = {
@@ -69,9 +67,7 @@ def _format_online_books_for_search(result) -> str:
             f"| marc_no: {item.marc_no}"
         )
     if result.total > len(result.items):
-        lines.append(
-            "当前只展示候选页，不代表全部馆藏；如需更多结果，请缩小关键词或改用其它书目工具。"
-        )
+        lines.append("当前只展示候选页，不代表全部馆藏；如需更多结果，请缩小关键词或改用其它书目工具。")
     return "\n".join(lines)
 
 
@@ -103,6 +99,11 @@ async def search_books(query: str, field: str = "any", limit: int = 10) -> str:
         )
 
         async def online_search():
+            """在线检索信息
+
+            Returns:
+                处理结果
+            """
             try:
                 return await CatalogService.search_books(
                     query,
@@ -137,35 +138,24 @@ async def search_books(query: str, field: str = "any", limit: int = 10) -> str:
             )
             return str(exc)
         text = _format_online_books_for_search(result)
-        if result.items and publish_books_card(
-            "search", online_card_items(result.items)
-        ):
+        if result.items and publish_books_card("search", online_card_items(result.items)):
             text += _SEARCH_CARD_NOTE
         return text
 
     if normalized_field == "marc_no":
         conditions = identifier_conditions(marc_no=query)
     else:
-        columns = _LOCAL_FIELD_COLUMNS.get(
-            normalized_field, _LOCAL_FIELD_COLUMNS["any"]
-        )
+        columns = _LOCAL_FIELD_COLUMNS.get(normalized_field, _LOCAL_FIELD_COLUMNS["any"])
         conditions = keyword_conditions(columns, query)
     if not conditions:
         return "参数错误：请提供检索词。"
 
     try:
         async with async_session() as session:
-            stmt = (
-                select(Book)
-                .options(joinedload(Book.location))
-                .where(*conditions)
-                .limit(limit)
-            )
+            stmt = select(Book).options(joinedload(Book.location)).where(*conditions).limit(limit)
             books = list((await session.execute(stmt)).unique().scalars().all())
     except Exception:
-        logger.exception(
-            "search_books local lookup failed: query_len=%d", len(query or "")
-        )
+        logger.exception("search_books local lookup failed: query_len=%d", len(query or ""))
         return "馆藏检索暂时不可用，请稍后重试。"
 
     if not books:

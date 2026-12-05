@@ -63,12 +63,7 @@ class TestEvidenceVerification:
 
     def test_empty_field_needs_no_evidence(self):
         """空字段视为无需验证"""
-        assert (
-            svc.verify_evidence({"end_at": "", "end_at_evidence": ""}, RAW_ARTICLE)[
-                "end_at"
-            ]
-            is True
-        )
+        assert svc.verify_evidence({"end_at": "", "end_at_evidence": ""}, RAW_ARTICLE)["end_at"] is True
 
     def test_wrong_organizer_is_caught(self):
         """主办方与原文不符时依据校验不通过"""
@@ -110,6 +105,11 @@ class _FakeActivity:
     """让 `apply_refinement` 脱离数据库可测的最小活动替身"""
 
     def __init__(self, **kw):
+        """初始化信息
+
+        Args:
+            kw: 参数值
+        """
         self.id = 1
         self.title = "测试活动"
         self.summary = None
@@ -234,41 +234,24 @@ class TestRefineApi:
 
     def _headers(self, client, user: str) -> dict:
         """登录指定账号并返回认证请求头"""
-        resp = client.post(
-            "/api/v1/auth/login", data={"username": user, "password": "123456"}
-        )
+        resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
     def test_guest_cannot_refine(self, client):
         """游客触发单条或批量整理返回 401"""
         assert client.post("/api/v1/activities/1/refine").status_code == 401
-        assert (
-            client.post("/api/v1/activities/refine-batch", json={}).status_code == 401
-        )
+        assert client.post("/api/v1/activities/refine-batch", json={}).status_code == 401
 
     def test_student_cannot_refine(self, client):
         """整理会计费，学生触发返回 403"""
         headers = self._headers(client, "student1")
-        assert (
-            client.post("/api/v1/activities/1/refine", headers=headers).status_code
-            == 403
-        )
-        assert (
-            client.post(
-                "/api/v1/activities/refine-batch", json={}, headers=headers
-            ).status_code
-            == 403
-        )
+        assert client.post("/api/v1/activities/1/refine", headers=headers).status_code == 403
+        assert client.post("/api/v1/activities/refine-batch", json={}, headers=headers).status_code == 403
 
     def test_refining_a_missing_activity_is_404(self, client):
         """整理不存在的活动返回 404"""
         headers = self._headers(client, "admin")
-        assert (
-            client.post(
-                "/api/v1/activities/99999999/refine", headers=headers
-            ).status_code
-            == 404
-        )
+        assert client.post("/api/v1/activities/99999999/refine", headers=headers).status_code == 404
 
     def test_refinement_is_a_post_not_a_get(self, client):
         """整理端点只接受显式 POST，不支持 GET"""
@@ -296,9 +279,7 @@ class TestRefinePipeline:
 
     def _headers(self, client, user: str) -> dict:
         """登录指定账号并返回认证请求头"""
-        resp = client.post(
-            "/api/v1/auth/login", data={"username": user, "password": "123456"}
-        )
+        resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
     def _make(self, client, headers, **kw) -> dict:
@@ -327,15 +308,11 @@ class TestRefinePipeline:
         headers = self._headers(client, "admin")
         created = self._make(client, headers)
         try:
-            resp = client.post(
-                f"/api/v1/activities/{created['id']}/refine", headers=headers
-            )
+            resp = client.post(f"/api/v1/activities/{created['id']}/refine", headers=headers)
             assert resp.status_code == 200, resp.text
             assert resp.json()["status"] == "done"
 
-            detail = client.get(
-                f"/api/v1/activities/{created['id']}", headers=headers
-            ).json()
+            detail = client.get(f"/api/v1/activities/{created['id']}", headers=headers).json()
             assert detail["refine_status"] == "done"
             assert detail["location"] == "图书馆三楼报告厅"
             assert detail["organizer"] == "计算机学院"
@@ -345,9 +322,7 @@ class TestRefinePipeline:
         finally:
             client.delete(f"/api/v1/activities/{created['id']}", headers=headers)
 
-    def test_fabricated_evidence_demotes_and_hides_from_students(
-        self, client, monkeypatch
-    ):
+    def test_fabricated_evidence_demotes_and_hides_from_students(self, client, monkeypatch):
         """编造依据触发降级草稿并对学生隐藏"""
         from app.services import document_service
 
@@ -366,22 +341,15 @@ class TestRefinePipeline:
         student = self._headers(client, "student1")
         created = self._make(client, admin, title="编造依据测试活动XYZ")
         try:
-            resp = client.post(
-                f"/api/v1/activities/{created['id']}/refine", headers=admin
-            )
+            resp = client.post(f"/api/v1/activities/{created['id']}/refine", headers=admin)
             assert "start_at" in resp.json()["unverified_fields"]
 
-            detail = client.get(
-                f"/api/v1/activities/{created['id']}", headers=admin
-            ).json()
+            detail = client.get(f"/api/v1/activities/{created['id']}", headers=admin).json()
             assert detail["status"] == "draft"
             assert detail["start_at"] is not None, "字段应保留，交管理员判断"
 
             visible = [
-                i["title"]
-                for i in client.get(
-                    "/api/v1/activities?size=100", headers=student
-                ).json()["items"]
+                i["title"] for i in client.get("/api/v1/activities?size=100", headers=student).json()["items"]
             ]
             assert created["title"] not in visible
         finally:
@@ -394,21 +362,15 @@ class TestRefinePipeline:
         monkeypatch.setattr(
             document_service.DocumentService,
             "refine_activity",
-            staticmethod(
-                lambda raw, provider="": {"content": raw, "parse_failed": True}
-            ),
+            staticmethod(lambda raw, provider="": {"content": raw, "parse_failed": True}),
         )
 
         headers = self._headers(client, "admin")
         created = self._make(client, headers, title="解析失败测试活动")
         try:
-            resp = client.post(
-                f"/api/v1/activities/{created['id']}/refine", headers=headers
-            )
+            resp = client.post(f"/api/v1/activities/{created['id']}/refine", headers=headers)
             assert resp.json()["status"] == "failed"
-            detail = client.get(
-                f"/api/v1/activities/{created['id']}", headers=headers
-            ).json()
+            detail = client.get(f"/api/v1/activities/{created['id']}", headers=headers).json()
             assert detail["refine_status"] == "failed"
             assert detail["content"], "正文不能因为整理失败而丢失"
         finally:
@@ -425,16 +387,12 @@ class TestRefinePipeline:
             called["n"] += 1
             return GOOD_REPLY
 
-        monkeypatch.setattr(
-            document_service.DocumentService, "refine_activity", staticmethod(_spy)
-        )
+        monkeypatch.setattr(document_service.DocumentService, "refine_activity", staticmethod(_spy))
 
         headers = self._headers(client, "admin")
         created = self._make(client, headers, title="空正文测试活动", content="")
         try:
-            resp = client.post(
-                f"/api/v1/activities/{created['id']}/refine", headers=headers
-            )
+            resp = client.post(f"/api/v1/activities/{created['id']}/refine", headers=headers)
             assert resp.json()["status"] == "skipped"
             assert called["n"] == 0, "空正文不该浪费一次 LLM 调用"
         finally:
@@ -453,9 +411,7 @@ async def test_scheduled_refinement_targets_only_imported_ids(monkeypatch):
         return {"done": len(activity_ids), "failed": 0, "unverified_fields": []}
 
     monkeypatch.setattr(activity_refine, "refine_many", fake_refine_many)
-    monkeypatch.setattr(
-        "app.services.task_tracker.track_background_task", scheduled.append
-    )
+    monkeypatch.setattr("app.services.task_tracker.track_background_task", scheduled.append)
 
     result = await svc.schedule_refinement([31, 47], provider="ollama")
     await scheduled[0]

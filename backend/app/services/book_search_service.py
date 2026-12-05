@@ -56,7 +56,14 @@ def _fts_match(query: str) -> str:
 
 
 def rebuild_fts_index(*, force: bool = False) -> bool:
-    """重建 FTS5 全文索引"""
+    """重建 FTS5 全文索引
+
+    Args:
+        force: 布尔结果
+
+    Returns:
+        布尔结果
+    """
     path = sqlite_file_path()
     try:
         connection = sqlite3.connect(path, timeout=15)
@@ -89,9 +96,7 @@ def rebuild_fts_index(*, force: bool = False) -> bool:
     except Exception:
         logger.exception("Books FTS rebuild failed; search will fall back to scan")
         try:
-            connection.execute(
-                "UPDATE search_index_state SET ready = 0 WHERE name = ?", (_FTS_STATE,)
-            )
+            connection.execute("UPDATE search_index_state SET ready = 0 WHERE name = ?", (_FTS_STATE,))
             connection.commit()
         except Exception:
             pass
@@ -101,7 +106,14 @@ def rebuild_fts_index(*, force: bool = False) -> bool:
 
 
 async def fts_ready(session: AsyncSession) -> bool:
-    """读取 FTS 索引就绪状态"""
+    """读取 FTS 索引就绪状态
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        布尔结果
+    """
     try:
         value = await session.scalar(
             text("SELECT ready FROM search_index_state WHERE name = :name"),
@@ -133,19 +145,10 @@ async def _search_fts(
         params["category"] = category
     where = " AND ".join(conditions)
     from_sql = "FROM books AS b JOIN books_fts ON books_fts.rowid = b.id"
-    total = int(
-        (
-            await session.scalar(
-                text(f"SELECT COUNT(*) {from_sql} WHERE {where}"), params
-            )
-        )
-        or 0
-    )
+    total = int((await session.scalar(text(f"SELECT COUNT(*) {from_sql} WHERE {where}"), params)) or 0)
     rows = (
         await session.execute(
-            text(
-                f"SELECT b.id {from_sql} WHERE {where} ORDER BY b.title, b.id LIMIT :limit OFFSET :offset"
-            ),
+            text(f"SELECT b.id {from_sql} WHERE {where} ORDER BY b.title, b.id LIMIT :limit OFFSET :offset"),
             {**params, "limit": limit, "offset": offset},
         )
     ).all()
@@ -164,9 +167,7 @@ async def _search_scan(
     """执行扫描回退查询"""
     terms = _query_terms(query)
     params: dict = {}
-    conditions = [
-        _scan_term_condition(term, params, index) for index, term in enumerate(terms)
-    ]
+    conditions = [_scan_term_condition(term, params, index) for index, term in enumerate(terms)]
     if author:
         conditions.append("b.author LIKE :author ESCAPE " + _LIKE_ESCAPE)
         params["author"] = like_pattern(author)
@@ -187,24 +188,23 @@ async def _search_scan(
     if rows:
         return [int(row[0]) for row in rows], int(rows[0][1])
     # 偏移越界时补充总数查询
-    total = int(
-        (
-            await session.scalar(
-                text(f"SELECT COUNT(*) {from_sql} WHERE {where}"), params
-            )
-        )
-        or 0
-    )
+    total = int((await session.scalar(text(f"SELECT COUNT(*) {from_sql} WHERE {where}"), params)) or 0)
     return [], total
 
 
 async def load_books(session: AsyncSession, ids: list[int]) -> list[Book]:
-    """按标识列表加载图书"""
+    """按标识列表加载图书
+
+    Args:
+        session: 会话参数
+        ids: 参数值
+
+    Returns:
+        处理结果
+    """
     if not ids:
         return []
-    result = await session.execute(
-        select(Book).options(joinedload(Book.location)).where(Book.id.in_(ids))
-    )
+    result = await session.execute(select(Book).options(joinedload(Book.location)).where(Book.id.in_(ids)))
     by_id = {book.id: book for book in result.unique().scalars().all()}
     return [by_id[book_id] for book_id in ids if book_id in by_id]
 
@@ -218,16 +218,26 @@ async def search_page(
     offset: int = 0,
     limit: int = 20,
 ) -> tuple[list[Book], int]:
-    """按关键词检索馆藏图书"""
+    """按关键词检索馆藏图书
+
+    Args:
+        session: 会话参数
+        query: 文本结果
+        author: 文本结果
+        category: 文本结果
+        offset: 整数结果
+        limit: 整数结果
+
+    Returns:
+        处理结果
+    """
     keyword = (query or "").strip()
     if not keyword:
         return [], 0
 
     terms = _query_terms(keyword)
     # 多关键词使用扫描路径
-    use_fts = (
-        BOOK_SEARCH_FTS_ENABLED and len(terms) == 1 and len(terms[0]) >= _FTS_MIN_CHARS
-    )
+    use_fts = BOOK_SEARCH_FTS_ENABLED and len(terms) == 1 and len(terms[0]) >= _FTS_MIN_CHARS
     if use_fts and await fts_ready(session):
         try:
             ids, total = await _search_fts(

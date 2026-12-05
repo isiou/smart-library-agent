@@ -12,5 +12,8 @@ def build_triple_system(entity_types: tuple[str, ...] | list[str]) -> str:
 
     Args:
         entity_types: 实体类型列表，用顿号连接
+
+    Returns:
+        文本结果
     """
     return render(TRIPLE_SYSTEM_TEMPLATE, ENTITY_TYPES="、".join(entity_types))

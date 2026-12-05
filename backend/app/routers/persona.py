@@ -14,7 +14,11 @@ router = APIRouter(prefix="/api/v1/persona", tags=["persona"])
 
 @router.get("", response_model=PersonaListOut)
 async def personas():
-    """列出可选的虚拟馆员人格"""
+    """列出可选的虚拟馆员人格
+
+    Returns:
+        处理结果
+    """
     return PersonaListOut(items=list_personas(), default=DEFAULT_PERSONA)
 
 
@@ -25,10 +29,7 @@ def _inferred_from(grade: str | None, role: str | None) -> str:
     raw = (grade or "").strip()
     if not raw:
         return "none"
-    if any(
-        label in raw
-        for label in ("大一", "大二", "大三", "大四", "研", "硕士", "博士", "校友")
-    ):
+    if any(label in raw for label in ("大一", "大二", "大三", "大四", "研", "硕士", "博士", "校友")):
         return "grade_label"
     return "grade_year"
 
@@ -37,7 +38,14 @@ def _inferred_from(grade: str | None, role: str | None) -> str:
 async def my_lifecycle(
     current_user: User | None = Depends(get_optional_user),
 ):
-    """获取当前读者的服务阶段与服务重点"""
+    """获取当前读者的服务阶段与服务重点
+
+    Args:
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
     stage = stage_for_user(current_user)
     grade = getattr(current_user, "grade", None)
     role = getattr(current_user, "role", None)

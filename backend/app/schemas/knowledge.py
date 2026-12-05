@@ -25,9 +25,7 @@ SOURCE_ALIASES = {
 }
 
 
-def _normalize_choice(
-    value: str, aliases: dict[str, str], valid: tuple[str, ...], label: str
-) -> str:
+def _normalize_choice(value: str, aliases: dict[str, str], valid: tuple[str, ...], label: str) -> str:
     """将枚举别名归一化并校验取值合法性"""
     key = (value or "").strip()
     key = aliases.get(key.lower(), key)
@@ -37,12 +35,26 @@ def _normalize_choice(
 
 
 def normalize_knowledge_category(value: str) -> str:
-    """归一化并校验知识库分类"""
+    """归一化并校验知识库分类
+
+    Args:
+        value: 文本结果
+
+    Returns:
+        文本结果
+    """
     return _normalize_choice(value, CATEGORY_ALIASES, KNOWLEDGE_CATEGORIES, "分类")
 
 
 def normalize_knowledge_source(value: str) -> str:
-    """归一化并校验知识库来源"""
+    """归一化并校验知识库来源
+
+    Args:
+        value: 文本结果
+
+    Returns:
+        文本结果
+    """
     return _normalize_choice(value, SOURCE_ALIASES, KNOWLEDGE_SOURCES, "来源")
 
 
@@ -57,6 +69,7 @@ class KnowledgeEntryCreate(BaseModel):
     @field_validator("title", mode="after")
     @classmethod
     def _strip_title(cls, value: str) -> str:
+        """去除标题信息"""
         text = value.strip()
         if not text:
             raise ValueError("标题不能为空")
@@ -65,11 +78,13 @@ class KnowledgeEntryCreate(BaseModel):
     @field_validator("category")
     @classmethod
     def _normalize_category(cls, value: str) -> str:
+        """归一化分类信息"""
         return normalize_knowledge_category(value)
 
     @field_validator("source")
     @classmethod
     def _normalize_source(cls, value: str) -> str:
+        """归一化来源信息"""
         return normalize_knowledge_source(value)
 
 
@@ -83,6 +98,7 @@ class KnowledgeEntryUpdate(BaseModel):
     @field_validator("title", mode="after")
     @classmethod
     def _strip_title(cls, value: str | None) -> str | None:
+        """去除标题信息"""
         if value is None:
             return None
         text = value.strip()
@@ -93,6 +109,7 @@ class KnowledgeEntryUpdate(BaseModel):
     @field_validator("category")
     @classmethod
     def _normalize_category(cls, value: str | None) -> str | None:
+        """归一化分类信息"""
         return None if value is None else normalize_knowledge_category(value)
 
 

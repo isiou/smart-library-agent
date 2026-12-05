@@ -34,22 +34,32 @@ class SearxngSearchProvider(SearchProvider):
 
     @classmethod
     def is_configured(cls) -> bool:
-        """判断 SearXNG 地址是否已配置"""
+        """判断 SearXNG 地址是否已配置
+
+        Returns:
+            布尔结果
+        """
         return bool(SEARXNG_BASE_URL)
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """返回未配置时的管理员提示"""
+        """返回未配置时的管理员提示
+
+        Returns:
+            文本结果
+        """
         return "在线搜索未配置：SearXNG 需要可访问的 SEARXNG_BASE_URL。"
 
-    async def search(
-        self, query: str, limit: int, *, ori_question: str = ""
-    ) -> list[SearchResult]:
+    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
         """执行 SearXNG 搜索
 
         Args:
             query: 检索词
             limit: 最大返回条数
+            ori_question: 文本结果
+
+        Returns:
+            处理结果
         """
         body = await request_json(
             f"{SEARXNG_BASE_URL}/search",

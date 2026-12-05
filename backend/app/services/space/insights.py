@@ -40,6 +40,7 @@ class SpaceInsightDraft:
 
 
 async def _seat_by_area(session: AsyncSession) -> list[dict]:
+    """seatarea信息"""
     rows = (
         await session.execute(
             select(SeatReservation.area, func.count(SeatReservation.id))
@@ -52,6 +53,7 @@ async def _seat_by_area(session: AsyncSession) -> list[dict]:
 
 
 async def _seat_by_floor(session: AsyncSession) -> list[dict]:
+    """seat楼层信息"""
     rows = (
         await session.execute(
             select(SeatReservation.floor, func.count(SeatReservation.id))
@@ -64,12 +66,11 @@ async def _seat_by_floor(session: AsyncSession) -> list[dict]:
 
 
 async def _seat_by_slot(session: AsyncSession) -> list[dict]:
+    """seatslot信息"""
     rows = (
         await session.execute(
             select(SeatReservation.time_slot, func.count(SeatReservation.id))
-            .where(
-                SeatReservation.time_slot.is_not(None), SeatReservation.time_slot != ""
-            )
+            .where(SeatReservation.time_slot.is_not(None), SeatReservation.time_slot != "")
             .group_by(SeatReservation.time_slot)
             .order_by(SeatReservation.time_slot)
         )
@@ -78,11 +79,10 @@ async def _seat_by_slot(session: AsyncSession) -> list[dict]:
 
 
 async def _seat_status_mix(session: AsyncSession) -> dict[str, int]:
+    """seat状态mix信息"""
     rows = (
         await session.execute(
-            select(SeatReservation.status, func.count(SeatReservation.id)).group_by(
-                SeatReservation.status
-            )
+            select(SeatReservation.status, func.count(SeatReservation.id)).group_by(SeatReservation.status)
         )
     ).all()
     return {status or "未知": count for status, count in rows}
@@ -103,6 +103,7 @@ async def _gate_by_hour(session: AsyncSession) -> list[dict]:
 
 
 async def _gate_by_gate(session: AsyncSession) -> list[dict]:
+    """gategate信息"""
     rows = (
         await session.execute(
             select(GateAccess.gate, func.count(GateAccess.id))
@@ -148,17 +149,12 @@ async def _room_usage(session: AsyncSession) -> list[dict]:
                 func.count(StudyRoomReservation.id),
                 func.avg(StudyRoomReservation.member_count),
             )
-            .where(
-                StudyRoomReservation.room.is_not(None), StudyRoomReservation.room != ""
-            )
+            .where(StudyRoomReservation.room.is_not(None), StudyRoomReservation.room != "")
             .group_by(StudyRoomReservation.room)
             .order_by(func.count(StudyRoomReservation.id).desc())
         )
     ).all()
-    return [
-        {"room": r, "bookings": c, "avg_members": round(float(avg or 0), 1)}
-        for r, c, avg in rows
-    ]
+    return [{"room": r, "bookings": c, "avg_members": round(float(avg or 0), 1)} for r, c, avg in rows]
 
 
 async def _visit_stats(session: AsyncSession) -> dict:
@@ -166,9 +162,7 @@ async def _visit_stats(session: AsyncSession) -> dict:
     total = (await session.execute(select(func.count(GateVisitCount.id)))).scalar() or 0
     if not total:
         return {"readers": 0}
-    total_visits = (
-        await session.execute(select(func.sum(GateVisitCount.visit_count)))
-    ).scalar() or 0
+    total_visits = (await session.execute(select(func.sum(GateVisitCount.visit_count)))).scalar() or 0
     median = (
         await session.execute(
             select(GateVisitCount.visit_count)
@@ -179,15 +173,11 @@ async def _visit_stats(session: AsyncSession) -> dict:
     ).scalar() or 0
     heavy = (
         await session.execute(
-            select(func.count(GateVisitCount.id)).where(
-                GateVisitCount.visit_count >= HEAVY_READER_VISITS
-            )
+            select(func.count(GateVisitCount.id)).where(GateVisitCount.visit_count >= HEAVY_READER_VISITS)
         )
     ).scalar() or 0
     zero = (
-        await session.execute(
-            select(func.count(GateVisitCount.id)).where(GateVisitCount.visit_count == 0)
-        )
+        await session.execute(select(func.count(GateVisitCount.id)).where(GateVisitCount.visit_count == 0))
     ).scalar() or 0
     return {
         "readers": total,
@@ -214,7 +204,22 @@ def build_space_insights(
     visit_stats: dict,
     exam_stats: dict | None = None,
 ) -> list[SpaceInsightDraft]:
-    """将聚合结果转换为洞察草稿"""
+    """将聚合结果转换为洞察草稿
+
+    Args:
+        seat_by_area: 参数值
+        seat_by_slot: 参数值
+        seat_status: 参数值
+        gate_by_hour: 参数值
+        gate_by_gate: 参数值
+        gate_by_department: 字典结果
+        room_usage: 参数值
+        visit_stats: 字典结果
+        exam_stats: 参数值
+
+    Returns:
+        处理结果
+    """
     drafts: list[SpaceInsightDraft] = []
 
     # 入馆高峰时段
@@ -223,16 +228,12 @@ def build_space_insights(
         busiest = max(gate_by_hour, key=lambda h: h["count"])
         # 高峰按最忙小时的相对占比判定
         # 固定比例会使整条洞察静默消失
-        peaks = [
-            h for h in gate_by_hour if h["count"] >= busiest["count"] * PEAK_HOUR_RATIO
-        ]
+        peaks = [h for h in gate_by_hour if h["count"] >= busiest["count"] * PEAK_HOUR_RATIO]
         # 证据按小时取最小与最大值而非按计数取首尾
         # 按计数取首尾会在多峰时产生错误区间
         peaks.sort(key=lambda h: h["count"], reverse=True)
         peak_hours = sorted(int(h["hour"]) for h in peaks)
-        quiet = [
-            h for h in gate_by_hour if h["count"] <= busiest["count"] * QUIET_HOUR_RATIO
-        ]
+        quiet = [h for h in gate_by_hour if h["count"] <= busiest["count"] * QUIET_HOUR_RATIO]
         if peaks:
             span = f"{peak_hours[0]:02d}:00–{peak_hours[-1] + 1:02d}:00"
             drafts.append(
@@ -245,18 +246,10 @@ def build_space_insights(
                     ),
                     detail=(
                         f"全天共 {total_access:,} 次刷卡。高峰小时："
-                        + "、".join(
-                            f"{h['hour']}:00（{h['count']:,}）" for h in peaks[:6]
-                        )
+                        + "、".join(f"{h['hour']}:00（{h['count']:,}）" for h in peaks[:6])
                         + "。建议在这些时段增开通道或加派引导，把需要排队的事务"
                         "（借还、办证、咨询）引导到低谷时段"
-                        + (
-                            "："
-                            + "、".join(f"{h['hour']}:00" for h in quiet[:4])
-                            + "。"
-                            if quiet
-                            else "。"
-                        )
+                        + ("：" + "、".join(f"{h['hour']}:00" for h in quiet[:4]) + "。" if quiet else "。")
                     ),
                     evidence={
                         "peak_hours": peaks[:8],
@@ -283,9 +276,7 @@ def build_space_insights(
                     title=f"{coldest['area']}区几乎没有座位预约（{coldest['count']:,} 次，占 {coldest_share:.2%}）",
                     detail=(
                         "各区域预约量："
-                        + "、".join(
-                            f"{a['area']}区 {a['count']:,}" for a in seat_by_area
-                        )
+                        + "、".join(f"{a['area']}区 {a['count']:,}" for a in seat_by_area)
                         + f"。{coldest['area']}区的量级说明它大概率不是自习座位区"
                         "（可能是服务台、展区或非预约区域），因此不应按「冷门区域」去改造。"
                         f"真正需要关注的是{hottest['area']}区与其他自习区的落差。"
@@ -341,9 +332,7 @@ def build_space_insights(
             drafts.append(
                 SpaceInsightDraft(
                     kind="timeout_rate",
-                    severity=(
-                        "medium" if max(timeout_rate, release_rate) < 0.1 else "high"
-                    ),
+                    severity=("medium" if max(timeout_rate, release_rate) < 0.1 else "high"),
                     title=f"座位使用纪律：超时签退 {timeout_rate:.1%}，预约未到 {release_rate:.1%}",
                     detail=(
                         f"共 {total_seat:,} 条预约：超时签退 {timeout:,} 条、释放（未到）{released:,} 条。"
@@ -362,9 +351,7 @@ def build_space_insights(
     if room_usage:
         bookings = [r["bookings"] for r in room_usage]
         avg = sum(bookings) / len(bookings)
-        underused = [
-            r for r in room_usage if r["bookings"] < avg * ROOM_UNDERUSED_SHARE
-        ]
+        underused = [r for r in room_usage if r["bookings"] < avg * ROOM_UNDERUSED_SHARE]
         busiest_room = room_usage[0]
         avg_members = sum(r["avg_members"] for r in room_usage) / len(room_usage)
         drafts.append(
@@ -428,18 +415,10 @@ def build_space_insights(
                 severity="medium",
                 title=(
                     f"备考联盟 {exam_stats['registrations']:,} 条登记 / {students:,} 名学生"
-                    + (
-                        f"，{top['type']} 占 {top['count'] / exam_stats['registrations']:.0%}"
-                        if top
-                        else ""
-                    )
+                    + (f"，{top['type']} 占 {top['count'] / exam_stats['registrations']:.0%}" if top else "")
                 ),
                 detail=(
-                    (
-                        "登记类型："
-                        + "、".join(f"{t['type']} {t['count']:,}" for t in by_type[:4])
-                        + "。"
-                    )
+                    ("登记类型：" + "、".join(f"{t['type']} {t['count']:,}" for t in by_type[:4]) + "。")
                     if by_type
                     else ""
                 )
@@ -461,10 +440,16 @@ def build_space_insights(
     return drafts[:MAX_INSIGHTS]
 
 
-async def analyze_space_usage(
-    session: AsyncSession, *, persist: bool = True
-) -> list[SpaceInsightDraft]:
-    """分析空间数据集的聚合结果"""
+async def analyze_space_usage(session: AsyncSession, *, persist: bool = True) -> list[SpaceInsightDraft]:
+    """分析空间数据集的聚合结果
+
+    Args:
+        session: 会话参数
+        persist: 布尔结果
+
+    Returns:
+        处理结果
+    """
     drafts = build_space_insights(
         seat_by_area=await _seat_by_area(session),
         seat_by_slot=await _seat_by_slot(session),
@@ -496,29 +481,34 @@ async def analyze_space_usage(
 
 async def load_persisted_insights(session: AsyncSession) -> list[SpaceInsight]:
     # 按严重级别映射排序而非字典序
+    """加载persistedinsights信息
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     result = await session.execute(
-        select(SpaceInsight).order_by(
-            severity_rank(SpaceInsight.severity), SpaceInsight.id
-        )
+        select(SpaceInsight).order_by(severity_rank(SpaceInsight.severity), SpaceInsight.id)
     )
     return list(result.scalars().all())
 
 
 async def overview_counts(session: AsyncSession) -> dict:
-    """统计各数据表行数"""
-    seats = (
-        await session.execute(select(func.count(SeatReservation.id)))
-    ).scalar() or 0
-    rooms = (
-        await session.execute(select(func.count(StudyRoomReservation.id)))
-    ).scalar() or 0
+    """统计各数据表行数
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        字典结果
+    """
+    seats = (await session.execute(select(func.count(SeatReservation.id)))).scalar() or 0
+    rooms = (await session.execute(select(func.count(StudyRoomReservation.id)))).scalar() or 0
     gate = (await session.execute(select(func.count(GateAccess.id)))).scalar() or 0
-    readers = (
-        await session.execute(select(func.count(GateVisitCount.id)))
-    ).scalar() or 0
-    exam = (
-        await session.execute(select(func.count(ExamPrepRegistration.id)))
-    ).scalar() or 0
+    readers = (await session.execute(select(func.count(GateVisitCount.id)))).scalar() or 0
+    exam = (await session.execute(select(func.count(ExamPrepRegistration.id)))).scalar() or 0
     return {
         "seats": seats,
         "rooms": rooms,
@@ -529,12 +519,17 @@ async def overview_counts(session: AsyncSession) -> dict:
 
 
 async def build_analysis_facts(session: AsyncSession) -> dict:
-    """组装供 AI 解读使用的确定性事实"""
+    """组装供 AI 解读使用的确定性事实
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        字典结果
+    """
     counts = await overview_counts(session)
     return {
-        "scope_note": (
-            "数据来源：座位预约、研讨室预约与门禁记录；均为聚合统计，不含个人信息。"
-        ),
+        "scope_note": ("数据来源：座位预约、研讨室预约与门禁记录；均为聚合统计，不含个人信息。"),
         "dataset": counts,
         "gate_by_hour": await _gate_by_hour(session),
         "gate_by_gate": await _gate_by_gate(session),

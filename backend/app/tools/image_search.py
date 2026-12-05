@@ -32,12 +32,7 @@ def _public_http_url(value: object) -> str:
         return ""
     value = value.strip()
     parsed = urlsplit(value)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-    ):
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
         return ""
     return value
 
@@ -48,9 +43,7 @@ def _image_fields(reference: dict) -> tuple[str, str, str]:
     image = image if isinstance(image, dict) else {}
     image_url = _public_http_url(image.get("url") or reference.get("image_url"))
     source_url = _public_http_url(reference.get("url") or reference.get("source_url"))
-    title = str(
-        reference.get("title") or reference.get("web_anchor") or "网页图片"
-    ).strip()[:160]
+    title = str(reference.get("title") or reference.get("web_anchor") or "网页图片").strip()[:160]
     return image_url, source_url, title
 
 
@@ -124,25 +117,15 @@ async def search_web_images(query: str) -> str | list[dict]:
             if source
         ]
         assigned = sources.add(source_items)
-        source_refs = {
-            item["source_url"]: index
-            for item, index in zip(source_items, assigned, strict=False)
-        }
+        source_refs = {item["source_url"]: index for item, index in zip(source_items, assigned, strict=False)}
 
     downloads = await asyncio.gather(
-        *(
-            cache_image(url, alt=title, source_url=source)
-            for url, source, title in candidates
-        ),
+        *(cache_image(url, alt=title, source_url=source) for url, source, title in candidates),
         return_exceptions=True,
     )
     cached = [item for item in downloads if not isinstance(item, Exception)]
     if not cached:
-        refs = "、".join(
-            f"[参考 {source_refs[url]}]"
-            for _, url, _ in candidates
-            if url in source_refs
-        )
+        refs = "、".join(f"[参考 {source_refs[url]}]" for _, url, _ in candidates if url in source_refs)
         return f"找到了图片结果，但图片站点拒绝了安全缓存请求。可打开搜索来源 {refs or '查看来源面板'}。"
 
     card_items = [
@@ -175,11 +158,7 @@ async def search_web_images(query: str) -> str | list[dict]:
     total = 0
     for item in cached[:3]:
         found = image_file(item.id)
-        if (
-            found is None
-            or item.size > 1024 * 1024
-            or total + item.size > 2.5 * 1024 * 1024
-        ):
+        if found is None or item.size > 1024 * 1024 or total + item.size > 2.5 * 1024 * 1024:
             continue
         try:
             data = await asyncio.to_thread(Path(found[0]).read_bytes)

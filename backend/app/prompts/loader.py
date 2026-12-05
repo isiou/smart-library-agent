@@ -15,6 +15,10 @@ def load_prompt(*parts: str) -> str:
 
     Args:
         *parts: 相对 app/prompts 的路径分段
+        parts: 文本结果
+
+    Returns:
+        文本结果
     """
     path = PROMPTS_ROOT.joinpath(*parts)
     return path.read_text(encoding="utf-8").strip("\n")
@@ -26,6 +30,10 @@ def render(template: str, **values: str) -> str:
     Args:
         template: 含占位符的提示词模板
         **values: 占位符名与替换值
+        values: 文本结果
+
+    Returns:
+        文本结果
     """
     text = template
     for key, value in values.items():

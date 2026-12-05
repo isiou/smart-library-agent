@@ -15,8 +15,7 @@ const url = ref('')
 const title = ref('')
 const content = ref('')
 
-// 每次打开都回到空白表单：上一次导入留下的 URL / 正文对下一次没有意义，
-// 反而会在误点「导入」时把旧文章再导一遍。
+// 每次打开都回到空白表单：上一次导入留下的 URL / 正文对下一次没有意义， 反而会在误点「导入」时把旧文章再导一遍
 watch(
   () => props.show,
   (val) => {
@@ -29,6 +28,7 @@ watch(
   },
 )
 
+/** 处理Import信息 */
 function handleImport() {
   if (mode.value === 'url') {
     emit('import', { url: url.value, title: title.value || undefined })
@@ -125,7 +125,7 @@ function handleImport() {
   color: var(--color-text-secondary);
   background: var(--color-inset);
   cursor: pointer;
-  /* active 态改底色、文字色与字重，font-weight 在现代浏览器可插值，一并保留。 */
+  /** active 态改底色、文字色与字重，font-weight 在现代浏览器可插值，一并保留 */
   transition:
     background var(--transition-fast),
     color var(--transition-fast),

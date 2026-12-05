@@ -14,9 +14,7 @@ from app.utils.collectors import (
 )
 
 
-current_user_id: contextvars.ContextVar[int | None] = contextvars.ContextVar(
-    "current_user_id", default=None
-)
+current_user_id: contextvars.ContextVar[int | None] = contextvars.ContextVar("current_user_id", default=None)
 
 # 当前请求主体角色
 current_user_role: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -24,13 +22,15 @@ current_user_role: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 )
 
 # 请求链路关联标识
-request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "request_id", default=None
-)
+request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
 
 
 def get_request_id() -> str | None:
-    """获取当前请求的关联标识"""
+    """获取当前请求的关联标识
+
+    Returns:
+        处理结果
+    """
     return request_id.get()
 
 
@@ -41,14 +41,16 @@ web_search_allowed: contextvars.ContextVar[bool | None] = contextvars.ContextVar
 
 
 def web_search_blocked() -> bool:
-    """判断本轮对话是否显式禁止联网检索"""
+    """判断本轮对话是否显式禁止联网检索
+
+    Returns:
+        布尔结果
+    """
     return web_search_allowed.get() is False
 
 
 # 本轮用户原始提问文本
-current_question: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "current_question", default=""
-)
+current_question: contextvars.ContextVar[str] = contextvars.ContextVar("current_question", default="")
 
 
 __all__ = [

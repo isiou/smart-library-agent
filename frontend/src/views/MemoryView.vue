@@ -1,11 +1,5 @@
 <script setup>
-/**
- * 长期记忆管理页。
- *
- * 按「我的记忆 / 阅读偏好 / 推荐与画像」三个页签组织，避免多类信息同屏堆叠。
- * 数据边界：画像只能来自当前登录用户自己的行为；开放数据里的匿名读者标识
- * 无法与账号关联。
- */
+/** 长期记忆管理页 */
 import { computed, onMounted, ref, watch } from 'vue'
 import { extractErrorMessage } from '../api/client'
 import * as memoryApi from '../api/memory'
@@ -104,6 +98,7 @@ const visibilityDirty = computed(
   () => JSON.stringify(visibility.value) !== JSON.stringify(visibilityOriginal.value),
 )
 
+/** 切换Expanded信息 */
 function toggleExpanded(itemId) {
   const next = new Set(expandedItems.value)
   if (next.has(itemId)) next.delete(itemId)
@@ -146,16 +141,21 @@ const preferenceCount = computed(() => {
   )
 })
 
+/** 标签页统计信息 */
 function tabCount(key) {
   if (key === 'items') return items.value.length
   if (key === 'preferences') return preferenceCount.value
   return recommendations.value.length
 }
 
+/** currentOwner信息 */
 function currentOwner() {
   return auth.user?.id || auth.user?.username || ''
 }
 
+/**
+ * 加载信息
+ */
 async function load() {
   const owner = currentOwner()
   const data = await run(
@@ -182,18 +182,25 @@ async function load() {
   visibilityOriginal.value = { ...visibility.value }
 }
 
+/** 打开创建信息 */
 function openCreate() {
   editingItem.value = null
   itemError.value = ''
   showItemDialog.value = true
 }
 
+/** 打开Edit信息 */
 function openEdit(item) {
   editingItem.value = item
   itemError.value = ''
   showItemDialog.value = true
 }
 
+/**
+ * 保存条目信息
+ *
+ * @param payload 参数值
+ */
 async function saveItem(payload) {
   if (itemSaving.value) return
   itemSaving.value = true
@@ -214,11 +221,15 @@ async function saveItem(payload) {
   }
 }
 
+/** ask删除信息 */
 function askDelete(item) {
   deletingItem.value = item
   showDeleteItemConfirm.value = true
 }
 
+/**
+ * 确认删除条目信息
+ */
 async function confirmDeleteItem() {
   if (!deletingItem.value) return
   const target = deletingItem.value
@@ -236,6 +247,7 @@ async function confirmDeleteItem() {
   }
 }
 
+/** 切换条目信息 */
 async function toggleItem(item, field) {
   itemBusyId.value = item.id
   try {
@@ -248,6 +260,11 @@ async function toggleItem(item, field) {
   }
 }
 
+/**
+ * 保存Preferences信息
+ *
+ * @param draft 参数值
+ */
 async function savePreferences(draft) {
   prefSaving.value = true
   prefError.value = ''
@@ -261,6 +278,9 @@ async function savePreferences(draft) {
   }
 }
 
+/**
+ * 保存Visibility信息
+ */
 async function saveVisibility() {
   if (!visibilityDirty.value) return
   visibilitySaving.value = true
@@ -277,6 +297,9 @@ async function saveVisibility() {
   }
 }
 
+/**
+ * rebuild信息
+ */
 async function rebuild() {
   rebuilding.value = true
   try {
@@ -299,6 +322,9 @@ async function rebuild() {
   }
 }
 
+/**
+ * 确认清空Recommendations信息
+ */
 async function confirmClearRecommendations() {
   showClearRecommendationsConfirm.value = false
   busy.value = true
@@ -317,6 +343,9 @@ async function confirmClearRecommendations() {
   }
 }
 
+/**
+ * 确认重置信息
+ */
 async function confirmReset() {
   showResetConfirm.value = false
   busy.value = true
@@ -898,8 +927,7 @@ onMounted(() => {
 
 .item-action.danger:hover {
   background: var(--color-error-bg);
-  /* 错误底色上的前景用 --color-error-text：亮色下 --color-error 只有 4.4:1，
-     达不到 4.5:1。与 .tag-remove:hover / .attach-del:hover 同款。 */
+  /** 错误底色上的前景用 --color-error-text：亮色下 --color-error 只有 4.4:1， */
   color: var(--color-error-text);
 }
 

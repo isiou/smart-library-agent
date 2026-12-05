@@ -27,11 +27,7 @@ async def _existing_source_urls(session: AsyncSession, urls: list[str]) -> set[s
     if not urls:
         return set()
     rows = (
-        (
-            await session.execute(
-                select(Activity.source_url).where(Activity.source_url.in_(urls))
-            )
-        )
+        (await session.execute(select(Activity.source_url).where(Activity.source_url.in_(urls))))
         .scalars()
         .all()
     )
@@ -45,7 +41,17 @@ async def import_from_urls(
     user: User | None = None,
     kind: str = "",
 ) -> dict:
-    """抓取公众号链接并导入草稿活动"""
+    """抓取公众号链接并导入草稿活动
+
+    Args:
+        session: 会话参数
+        urls: 链接参数
+        user: 用户参数
+        kind: 文本结果
+
+    Returns:
+        字典结果
+    """
 
     cleaned = list(dict.fromkeys(u.strip() for u in urls if u and u.strip()))
     if len(cleaned) > MAX_IMPORT_URLS:
@@ -59,6 +65,14 @@ async def import_from_urls(
     semaphore = asyncio.Semaphore(5)
 
     async def fetch_one(url: str) -> tuple[str, str | None, Exception | None]:
+        """抓取one信息
+
+        Args:
+            url: 文本结果
+
+        Returns:
+            处理结果
+        """
         async with semaphore:
             try:
                 return url, await _scrape(url), None
@@ -68,9 +82,7 @@ async def import_from_urls(
     to_fetch = [url for url in cleaned if url not in already]
     fetched = {
         url: (text, error)
-        for url, text, error in await asyncio.gather(
-            *(fetch_one(value) for value in to_fetch)
-        )
+        for url, text, error in await asyncio.gather(*(fetch_one(value) for value in to_fetch))
     }
 
     for url in cleaned:
@@ -153,7 +165,20 @@ async def sync_from_wechat(
     limit: int = 10,
     user: User | None = None,
 ) -> dict:
-    """通过提供方拉取公众号内容"""
+    """通过提供方拉取公众号内容
+
+    Args:
+        session: 会话参数
+        account: 文本结果
+        limit: 整数结果
+        user: 用户参数
+
+    Returns:
+        字典结果
+
+    Raises:
+        WechatProviderError: 异常情形
+    """
     provider = get_provider()
     if not provider.is_configured():
         raise WechatProviderError(provider.configuration_hint())

@@ -103,28 +103,63 @@ _SORT_TYPES = {"asc", "desc"}
 
 
 def normalize_search_field(field: str | None) -> str:
-    """将用户输入字段名归一化为内部字段"""
+    """将用户输入字段名归一化为内部字段
+
+    Args:
+        field: 字段参数
+
+    Returns:
+        文本结果
+    """
     return _FIELD_ALIASES.get((field or "").strip().lower(), "any")
 
 
 def opac_field_code(field: str | None) -> str:
-    """返回 OPAC 检索字段码"""
+    """返回 OPAC 检索字段码
+
+    Args:
+        field: 字段参数
+
+    Returns:
+        文本结果
+    """
     normalized = normalize_search_field(field)
     return _FIELD_TO_OPAC.get(normalized, "any")
 
 
 def normalize_sort_field(field: str | None) -> str:
-    """将排序字段归一化为 OPAC 排序字段"""
+    """将排序字段归一化为 OPAC 排序字段
+
+    Args:
+        field: 字段参数
+
+    Returns:
+        文本结果
+    """
     return _SORT_ALIASES.get((field or "").strip().lower(), "relevance")
 
 
 def normalize_sort_type(sort_type: str | None) -> str:
-    """归一化排序方向"""
+    """归一化排序方向
+
+    Args:
+        sort_type: 参数值
+
+    Returns:
+        文本结果
+    """
     value = (sort_type or "desc").strip().lower()
     return value if value in _SORT_TYPES else "desc"
 
 
 def is_marc_query(value: str) -> bool:
-    """判断查询值是否为书目记录号"""
+    """判断查询值是否为书目记录号
+
+    Args:
+        value: 文本结果
+
+    Returns:
+        布尔结果
+    """
     text = (value or "").strip()
     return len(text) == 10 and text.isdigit()

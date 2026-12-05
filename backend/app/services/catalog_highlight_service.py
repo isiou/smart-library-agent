@@ -176,14 +176,17 @@ class CatalogHighlightError(RuntimeError):
 
 
 def _clean(value: Any) -> str:
+    """清理信息"""
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
 def _absolute(base: str, href: str) -> str:
+    """absolute信息"""
     return urljoin(base, (href or "").strip())
 
 
 def _strip_prefix(value: str, prefixes: tuple[str, ...]) -> str:
+    """去除前缀信息"""
     text = _clean(value)
     for prefix in prefixes:
         if text.startswith(prefix):
@@ -192,6 +195,7 @@ def _strip_prefix(value: str, prefixes: tuple[str, ...]) -> str:
 
 
 def _title(value: str, *, is_book: bool) -> str:
+    """标题信息"""
     text = _clean(value)
     if is_book and not text.startswith("《"):
         # 为缺书名号的卡片补全展示标记
@@ -200,6 +204,7 @@ def _title(value: str, *, is_book: bool) -> str:
 
 
 def _publication(value: str) -> tuple[str, str]:
+    """publication信息"""
     text = _clean(value)
     if not text:
         return "", ""
@@ -210,6 +215,7 @@ def _publication(value: str) -> tuple[str, str]:
 
 
 def _marc_no(href: str) -> str:
+    """marc信息"""
     match = _MARC_RE.search(href or "")
     return match.group(1) if match else ""
 
@@ -232,6 +238,28 @@ def _item(
     published_at: str = "",
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """条目信息
+
+    Args:
+        spec: 参数值
+        rank: 整数结果
+        title: 文本结果
+        marc_no: 文本结果
+        author: 文本结果
+        publisher: 文本结果
+        call_no: 文本结果
+        cover_url: 文本结果
+        source_url: 文本结果
+        metric_name: 文本结果
+        metric_value: 文本结果
+        summary: 文本结果
+        item_type: 文本结果
+        published_at: 文本结果
+        extra: 参数值
+
+    Returns:
+        处理结果
+    """
     return {
         "source": spec.source,
         "kind": spec.kind,
@@ -272,11 +300,7 @@ def _parse_opac_table(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any
         rank = int(rank_text)
         title_cell = cells[1]
         link = title_cell.find("a", href=True)
-        title = _clean(
-            link.get_text(" ", strip=True)
-            if link
-            else title_cell.get_text(" ", strip=True)
-        )
+        title = _clean(link.get_text(" ", strip=True) if link else title_cell.get_text(" ", strip=True))
         if not title:
             continue
         href = _absolute(spec.url, link["href"] if link else "")
@@ -390,9 +414,7 @@ def _parse_library_home(html: str) -> dict[str, list[dict[str, Any]]]:
             image = card.select_one("img")
             cover = ""
             if image:
-                cover = _absolute(
-                    _LIBRARY_BASE, image.get("data-src") or image.get("src") or ""
-                )
+                cover = _absolute(_LIBRARY_BASE, image.get("data-src") or image.get("src") or "")
             marc_no = _marc_no(href)
             is_book = bool(marc_no or call_no or publisher)
             rows.append(
@@ -446,9 +468,7 @@ def _parse_new_books(html: str, spec: HighlightGroupSpec) -> list[dict[str, Any]
 async def _fetch(url: str) -> str:
     """抓取榜单页面 HTML"""
     try:
-        async with httpx.AsyncClient(
-            timeout=OPAC_TIMEOUT_SECONDS, follow_redirects=True
-        ) as client:
+        async with httpx.AsyncClient(timeout=OPAC_TIMEOUT_SECONDS, follow_redirects=True) as client:
             response = await client.get(url, headers=_HEADERS)
             response.raise_for_status()
             return response.text
@@ -457,6 +477,7 @@ async def _fetch(url: str) -> str:
 
 
 def _sync_time() -> datetime:
+    """同步时间信息"""
     return now_local_naive()
 
 
@@ -514,7 +535,14 @@ async def _replace_group(
 
 
 async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
-    """同步全部热门推荐组"""
+    """同步全部热门推荐组
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     async with _sync_lock:
         official_html = ""
         official_error = ""
@@ -536,10 +564,7 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
             *(_fetch(spec.url) for spec in OPAC_SPECS),
             return_exceptions=True,
         )
-        opac_pages = {
-            spec.kind: result
-            for spec, result in zip(OPAC_SPECS, opac_results, strict=False)
-        }
+        opac_pages = {spec.kind: result for spec, result in zip(OPAC_SPECS, opac_results, strict=False)}
 
         library_groups = _parse_library_home(official_html) if official_html else {}
         results: list[CatalogHighlightSyncResult] = []
@@ -565,9 +590,7 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
             if not rows and not error:
                 error = "页面没有解析到条目"
             if error and not rows:
-                await _record_sync(
-                    session, spec, status="error", item_count=0, error=error
-                )
+                await _record_sync(session, spec, status="error", item_count=0, error=error)
                 results.append(
                     CatalogHighlightSyncResult(
                         source=spec.source,
@@ -581,9 +604,7 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
 
             try:
                 await _replace_group(session, spec, rows)
-                await _record_sync(
-                    session, spec, status="success", item_count=len(rows), error=""
-                )
+                await _record_sync(session, spec, status="success", item_count=len(rows), error="")
                 results.append(
                     CatalogHighlightSyncResult(
                         source=spec.source,
@@ -593,13 +614,9 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
                     )
                 )
             except Exception as exc:
-                logger.exception(
-                    "Replace highlights failed for %s/%s", spec.source, spec.kind
-                )
+                logger.exception("Replace highlights failed for %s/%s", spec.source, spec.kind)
                 await session.rollback()
-                await _record_sync(
-                    session, spec, status="error", item_count=0, error=str(exc)
-                )
+                await _record_sync(session, spec, status="error", item_count=0, error=str(exc))
                 results.append(
                     CatalogHighlightSyncResult(
                         source=spec.source,
@@ -616,6 +633,14 @@ async def sync_all(session: AsyncSession) -> list[CatalogHighlightSyncResult]:
 
 
 def _item_schema(row: CatalogHighlight) -> CatalogHighlightItem:
+    """条目模型信息
+
+    Args:
+        row: 行参数
+
+    Returns:
+        处理结果
+    """
     return CatalogHighlightItem(
         source=row.source,
         kind=row.kind,
@@ -642,24 +667,30 @@ async def load_highlights(
     kind: str = "",
     source: str = "",
 ) -> CatalogHighlightsResponse:
-    """按组读取当前快照并限制条目数"""
+    """按组读取当前快照并限制条目数
+
+    Args:
+        session: 会话参数
+        limit: 整数结果
+        kind: 文本结果
+        source: 文本结果
+
+    Returns:
+        处理结果
+    """
     stmt = select(CatalogHighlight)
     if kind:
         stmt = stmt.where(CatalogHighlight.kind == kind)
     if source:
         stmt = stmt.where(CatalogHighlight.source == source)
-    stmt = stmt.order_by(
-        CatalogHighlight.source, CatalogHighlight.kind, CatalogHighlight.rank
-    )
+    stmt = stmt.order_by(CatalogHighlight.source, CatalogHighlight.kind, CatalogHighlight.rank)
     rows = list((await session.execute(stmt)).scalars().all())
 
     by_group: dict[tuple[str, str], list[CatalogHighlight]] = {}
     for row in rows:
         by_group.setdefault((row.source, row.kind), []).append(row)
 
-    sync_rows = list(
-        (await session.execute(select(CatalogHighlightSync))).scalars().all()
-    )
+    sync_rows = list((await session.execute(select(CatalogHighlightSync))).scalars().all())
     sync_times = {(row.source, row.kind): row.synced_at for row in sync_rows}
 
     groups: list[CatalogHighlightGroup] = []
@@ -681,24 +712,16 @@ async def load_highlights(
         )
 
     latest = max(
-        (
-            row.synced_at
-            for row in sync_rows
-            if row.status == "success" and row.synced_at
-        ),
+        (row.synced_at for row in sync_rows if row.status == "success" and row.synced_at),
         default=None,
     )
     try:
         from app.services.sync_admin_service import get_task_setting
 
-        interval_hours = (await get_task_setting(session, "catalog_highlights"))[
-            "interval_hours"
-        ]
+        interval_hours = (await get_task_setting(session, "catalog_highlights"))["interval_hours"]
     except Exception:
         interval_hours = CATALOG_HIGHLIGHTS_SYNC_INTERVAL_HOURS
-    stale = latest is None or (
-        now_local_naive() - latest > timedelta(hours=interval_hours * 2)
-    )
+    stale = latest is None or (now_local_naive() - latest > timedelta(hours=interval_hours * 2))
     return CatalogHighlightsResponse(
         groups=groups,
         latest_synced_at=_iso_local(latest),
@@ -712,7 +735,16 @@ async def load_group_items(
     kind: str,
     limit: int = 5,
 ) -> tuple[HighlightGroupSpec, list[CatalogHighlightItem], str | None]:
-    """读取对话工具使用的单组快照"""
+    """读取对话工具使用的单组快照
+
+    Args:
+        session: 会话参数
+        kind: 文本结果
+        limit: 整数结果
+
+    Returns:
+        处理结果
+    """
     spec = next((item for item in GROUP_SPECS if item.kind == kind), None)
     if spec is None:
         return (
@@ -745,10 +777,18 @@ async def load_group_items(
 
 
 async def sync_loop(session_factory) -> None:
-    """按配置间隔周期同步热门推荐快照"""
+    """按配置间隔周期同步热门推荐快照
+
+    Args:
+        session_factory: 参数值
+
+    Returns:
+        无返回结果
+    """
     from app.services.sync_admin_service import configurable_sync_loop
 
     async def _work(_setting: dict) -> tuple[str, dict]:
+        """work信息"""
         async with session_factory() as session:
             results = await sync_all(session)
         summary = {
@@ -759,6 +799,4 @@ async def sync_loop(session_factory) -> None:
         }
         return ("success" if summary["failed"] == 0 else "partial"), summary
 
-    await configurable_sync_loop(
-        session_factory, "catalog_highlights", _work, log=logger
-    )
+    await configurable_sync_loop(session_factory, "catalog_highlights", _work, log=logger)

@@ -70,7 +70,11 @@ router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
 @router.get("/capabilities", response_model=ChatCapabilities)
 async def chat_capabilities():
-    """查询对话页支持的输入能力"""
+    """查询对话页支持的输入能力
+
+    Returns:
+        处理结果
+    """
     thinking = thinking_available()
     return ChatCapabilities(
         thinking_enabled=thinking,
@@ -82,7 +86,17 @@ async def chat_capabilities():
 
 @router.get("/web-images/{image_id}")
 async def get_web_image(image_id: str):
-    """按内容哈希读取网页图片缓存"""
+    """按内容哈希读取网页图片缓存
+
+    Args:
+        image_id: 文本结果
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     found = web_image_file(image_id)
     if found is None:
         raise HTTPException(status_code=404, detail="图片不存在")
@@ -170,6 +184,14 @@ def _prioritize_cited_books(cards: list[dict], answer: str) -> list[dict]:
             continue
 
         def rank(item: dict) -> int:
+            """rank信息
+
+            Args:
+                item: 字典结果
+
+            Returns:
+                整数结果
+            """
             title = item.get("title") or ""
             for index, cited_title in enumerate(cited):
                 if _title_matches_order(cited_title, title):
@@ -177,9 +199,7 @@ def _prioritize_cited_books(cards: list[dict], answer: str) -> list[dict]:
             return len(cited)
 
         card["items"] = sorted(card.get("items", []), key=rank)
-        card["featured_count"] = sum(
-            1 for item in card["items"] if rank(item) < len(cited)
-        )
+        card["featured_count"] = sum(1 for item in card["items"] if rank(item) < len(cited))
     return cards
 
 
@@ -233,9 +253,7 @@ async def _settle_title(
 ) -> str:
     """等待标题任务完成并落库"""
     try:
-        title = await asyncio.wait_for(
-            task, timeout=chat_title_service.TITLE_WAIT_SECONDS
-        )
+        title = await asyncio.wait_for(task, timeout=chat_title_service.TITLE_WAIT_SECONDS)
     except Exception:
         # 超时任务取消后回退首句截断
         logger.warning("会话标题未就绪，改用首句截断")
@@ -268,10 +286,17 @@ async def create_session(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """新建会话"""
-    chat_session = ChatSession(
-        title=(body.title if body else None), user_id=current_user.id
-    )
+    """新建会话
+
+    Args:
+        body: 参数值
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
+    chat_session = ChatSession(title=(body.title if body else None), user_id=current_user.id)
     session.add(chat_session)
     await session.commit()
     await session.refresh(chat_session)
@@ -283,7 +308,15 @@ async def list_sessions(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """列出当前用户的会话"""
+    """列出当前用户的会话
+
+    Args:
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
     result = await session.execute(
         select(ChatSession)
         .where(ChatSession.user_id == current_user.id)
@@ -299,7 +332,20 @@ async def update_session(
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """重命名或置顶会话"""
+    """重命名或置顶会话
+
+    Args:
+        session_id: 文本结果
+        body: 参数值
+        db: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     values: dict = {}
     if body.title is not None:
         values["title"] = body.title
@@ -318,9 +364,7 @@ async def update_session(
     await db.commit()
     row = (
         await db.execute(
-            select(ChatSession).where(
-                ChatSession.id == session_id, ChatSession.user_id == current_user.id
-            )
+            select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
         )
     ).scalar_one()
     return _session_response(row)
@@ -332,12 +376,19 @@ async def batch_pin_sessions(
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """批量修改会话置顶状态"""
+    """批量修改会话置顶状态
+
+    Args:
+        body: 参数值
+        db: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
     result = await db.execute(
         update(ChatSession)
-        .where(
-            ChatSession.user_id == current_user.id, ChatSession.id.in_(body.session_ids)
-        )
+        .where(ChatSession.user_id == current_user.id, ChatSession.id.in_(body.session_ids))
         .values(pinned=body.pinned, updated_at=ChatSession.updated_at)
     )
     await db.commit()
@@ -350,10 +401,17 @@ async def batch_delete_sessions(
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """批量删除当前用户的会话"""
-    count, checkpoints_failed = await _delete_owned_sessions(
-        db, current_user, body.session_ids
-    )
+    """批量删除当前用户的会话
+
+    Args:
+        body: 参数值
+        db: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
+    count, checkpoints_failed = await _delete_owned_sessions(db, current_user, body.session_ids)
     return {"deleted": True, "count": count, "checkpoints_failed": checkpoints_failed}
 
 
@@ -388,9 +446,7 @@ async def _delete_owned_sessions(
     failed = 0
     for session_id in owned:
         try:
-            await AgentService.clear_session_state(
-                _checkpoint_thread_id(session_id, current_user)
-            )
+            await AgentService.clear_session_state(_checkpoint_thread_id(session_id, current_user))
         except Exception:
             failed += 1
     if failed:
@@ -404,11 +460,21 @@ async def delete_session(
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """删除单个会话及其关联数据"""
+    """删除单个会话及其关联数据
+
+    Args:
+        session_id: 文本结果
+        db: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     result = await db.execute(
-        select(ChatSession).where(
-            ChatSession.id == session_id, ChatSession.user_id == current_user.id
-        )
+        select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
     )
     chat_session = result.scalar_one_or_none()
     if not chat_session:
@@ -422,14 +488,18 @@ async def delete_all_sessions(
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """删除当前用户的全部会话"""
-    result = await db.execute(
-        select(ChatSession.id).where(ChatSession.user_id == current_user.id)
-    )
+    """删除当前用户的全部会话
+
+    Args:
+        db: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
+    result = await db.execute(select(ChatSession.id).where(ChatSession.user_id == current_user.id))
     session_ids = list(result.scalars().all())
-    count, checkpoints_failed = await _delete_owned_sessions(
-        db, current_user, session_ids
-    )
+    count, checkpoints_failed = await _delete_owned_sessions(db, current_user, session_ids)
     return {"deleted": True, "count": count, "checkpoints_failed": checkpoints_failed}
 
 
@@ -441,12 +511,24 @@ async def upload_attachment(
     db: AsyncSession = Depends(get_session),
     current_user: User | None = Depends(get_optional_user),
 ):
-    """上传对话附件"""
+    """上传对话附件
+
+    Args:
+        request: 请求参数
+        file: 文件参数
+        session_id: 参数值
+        db: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     rate_limit.check(request, current_user)
 
-    if current_user is None and (
-        not session_id or not _GUEST_SESSION_ID.match(session_id)
-    ):
+    if current_user is None and (not session_id or not _GUEST_SESSION_ID.match(session_id)):
         raise HTTPException(status_code=422, detail="游客上传附件需要有效的会话 ID")
 
     data = await file.read(MAX_ATTACHMENT_BYTES + 1)
@@ -457,9 +539,7 @@ async def upload_attachment(
         raise HTTPException(status_code=413, detail=f"文件过大，上限 {limit_mb} MB")
 
     try:
-        prepared = await asyncio.to_thread(
-            attachment_service.prepare, file.filename or "", data
-        )
+        prepared = await asyncio.to_thread(attachment_service.prepare, file.filename or "", data)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception:
@@ -484,9 +564,7 @@ async def upload_attachment(
         )
     except Exception:
         logger.exception("附件保存失败: %s", file.filename)
-        raise HTTPException(
-            status_code=500, detail="附件保存失败，请稍后重试"
-        ) from None
+        raise HTTPException(status_code=500, detail="附件保存失败，请稍后重试") from None
 
     await attachment_service.cleanup_orphans(db)
     return saved
@@ -498,10 +576,20 @@ async def download_attachment(
     db: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """下载本人上传的附件原件"""
-    record = await attachment_service.get_for_download(
-        db, attachment_id, user_id=current_user.id
-    )
+    """下载本人上传的附件原件
+
+    Args:
+        attachment_id: 文本结果
+        db: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    record = await attachment_service.get_for_download(db, attachment_id, user_id=current_user.id)
     if record is None:
         raise HTTPException(status_code=404, detail="附件不存在")
     filename = quote(record["name"] or "附件")
@@ -523,7 +611,20 @@ async def send_message(
     db: AsyncSession = Depends(get_session),
     current_user: User | None = Depends(get_optional_user),
 ):
-    """发送消息并以流式返回回答"""
+    """发送消息并以流式返回回答
+
+    Args:
+        request: 请求参数
+        body: 参数值
+        db: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     is_guest = current_user is None
 
     rate_limit.check(request, current_user)
@@ -557,9 +658,7 @@ async def send_message(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if len(attachments) != len(requested_ids):
-        raise HTTPException(
-            status_code=422, detail="附件已过期或不属于当前用户，请重新上传"
-        )
+        raise HTTPException(status_code=422, detail="附件已过期或不属于当前用户，请重新上传")
     total_bytes = sum(item.get("size") or 0 for item in attachments)
     if total_bytes > MAX_ATTACHMENT_TOTAL_BYTES:
         limit_mb = MAX_ATTACHMENT_TOTAL_BYTES // 1024 // 1024
@@ -579,19 +678,13 @@ async def send_message(
         # 会话校验后再惰性上传远端文件
         await attachment_service.ensure_deepseek_files(db, attachments)
 
-        attachment_summaries = [
-            attachment_service.summarize(item) for item in attachments
-        ]
+        attachment_summaries = [attachment_service.summarize(item) for item in attachments]
 
         user_msg = ChatMessage(
             session_id=body.session_id,
             role="user",
             content=body.content,
-            attachment_name=(
-                attachment_summaries[0]["name"]
-                if len(attachment_summaries) == 1
-                else None
-            ),
+            attachment_name=(attachment_summaries[0]["name"] if len(attachment_summaries) == 1 else None),
             attachments=attachment_summaries or None,
         )
         db.add(user_msg)
@@ -615,11 +708,7 @@ async def send_message(
             {
                 "role": m.role,
                 "content": m.content,
-                **(
-                    {"server_tool_items": m.server_tool_items}
-                    if m.server_tool_items
-                    else {}
-                ),
+                **({"server_tool_items": m.server_tool_items} if m.server_tool_items else {}),
             }
             for m in history
         ]
@@ -635,11 +724,10 @@ async def send_message(
 
     title_task: asyncio.Task | None = None
     if not is_guest and not chat_session.title:
-        title_task = asyncio.create_task(
-            chat_title_service.generate_session_title(body.content)
-        )
+        title_task = asyncio.create_task(chat_title_service.generate_session_title(body.content))
 
     async def generate():
+        """generate信息"""
         full_response = ""
         full_reasoning = ""
         reasoning_seconds: int | None = None
@@ -681,14 +769,8 @@ async def send_message(
                 return
             if not full_response and not tool_steps and not cards:
                 return
-            if (
-                reasoning_seconds is None
-                and full_reasoning
-                and reasoning_started_at is not None
-            ):
-                reasoning_seconds = max(
-                    1, round(time.monotonic() - reasoning_started_at)
-                )
+            if reasoning_seconds is None and full_reasoning and reasoning_started_at is not None:
+                reasoning_seconds = max(1, round(time.monotonic() - reasoning_started_at))
 
             content = full_response + ("\n\n[响应中断]" if partial else "")
             try:
@@ -719,9 +801,7 @@ async def send_message(
 
         uid = current_user.id if current_user else None
         token_user = current_user_id.set(uid)
-        token_role = current_user_role.set(
-            current_user.role if current_user else "guest"
-        )
+        token_role = current_user_role.set(current_user.role if current_user else "guest")
         token_sources = current_sources.set(sources_collector)
         token_cards = current_cards.set(cards_collector)
         token_web_search = web_search_allowed.set(bool(body.web_search))
@@ -769,10 +849,7 @@ async def send_message(
                     full_reasoning += text
                     if text:
                         # 连续思考分片合并为一段
-                        if (
-                            process_steps
-                            and process_steps[-1].get("type") == "reasoning"
-                        ):
+                        if process_steps and process_steps[-1].get("type") == "reasoning":
                             process_steps[-1]["text"] += text
                         else:
                             process_steps.append({"type": "reasoning", "text": text})
@@ -805,11 +882,7 @@ async def send_message(
                     status = _tool_result_status(summary)
                     for step in reversed(process_steps):
                         call = step.get("call") if step.get("type") == "tool" else None
-                        if (
-                            call
-                            and call.get("tool") == data.get("tool")
-                            and call.get("status") == "running"
-                        ):
+                        if call and call.get("tool") == data.get("tool") and call.get("status") == "running":
                             call["status"] = status
                             call["summary"] = summary
                             break
@@ -860,9 +933,7 @@ async def send_message(
             stream_error = {"detail": detail, "ref": ref}
         finally:
             try:
-                cleanup_task = asyncio.create_task(
-                    AgentService.clear_session_state(thread_id)
-                )
+                cleanup_task = asyncio.create_task(AgentService.clear_session_state(thread_id))
                 try:
                     with anyio.CancelScope(shield=True):
                         await cleanup_task
@@ -884,9 +955,7 @@ async def send_message(
                         with anyio.CancelScope(shield=True):
                             await settle_task
                     except Exception:
-                        logger.exception(
-                            "Aborted turn finalization failed for %s", thread_id
-                        )
+                        logger.exception("Aborted turn finalization failed for %s", thread_id)
 
         with anyio.CancelScope(shield=True):
             await _settle_turn(partial=stream_error is not None)
@@ -942,11 +1011,18 @@ async def get_messages(
 
     Args:
         limit: 只取最近若干条
+        session_id: 文本结果
+        db: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
     """
     result = await db.execute(
-        select(ChatSession).where(
-            ChatSession.id == session_id, ChatSession.user_id == current_user.id
-        )
+        select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == current_user.id)
     )
     chat_session = result.scalar_one_or_none()
     if not chat_session:
@@ -956,9 +1032,7 @@ async def get_messages(
     if limit is None:
         query = query.order_by(ChatMessage.created_at, ChatMessage.id)
     else:
-        query = query.order_by(
-            ChatMessage.created_at.desc(), ChatMessage.id.desc()
-        ).limit(limit)
+        query = query.order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(limit)
     result = await db.execute(query)
     messages = list(result.scalars().all())
     if limit is not None:

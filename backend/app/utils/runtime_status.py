@@ -24,6 +24,10 @@ def set_embedding_status(ready: bool, error: Exception | None = None) -> None:
 
 
 def embedding_status() -> tuple[bool, str | None]:
-    """返回嵌入模型状态与最近错误摘要"""
+    """返回嵌入模型状态与最近错误摘要
+
+    Returns:
+        处理结果
+    """
     with _lock:
         return _embedding_ready, _embedding_error

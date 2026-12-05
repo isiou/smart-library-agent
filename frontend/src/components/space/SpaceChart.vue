@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 空间分析图表容器。
- *
- * ECharts 在组件挂载时才动态导入；空间页首屏只加载统计数字，图表按需进入。
- * 主题色与文字色从 style.css 的 CSS 变量读取，避免暗色主题下坐标轴不可读。
- */
+/** 空间分析图表容器 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { readChartPalette } from '../../utils/chartTheme'
 import { prefersReducedMotion } from '../../utils/motion'
@@ -15,15 +10,13 @@ const props = defineProps({
   label: { type: String, default: '' },
 })
 
+/** 格式化值信息 */
 function formatValue(value) {
   const number = Number(value)
   return Number.isFinite(number) ? number.toLocaleString() : String(value ?? '')
 }
 
-/**
- * 图表的读屏替代：把 ECharts option 里的分类与数值摊平成表格。
- * 画布本身对读屏只是一张图，没有这张表就只能听到标题。
- */
+/** 图表的读屏替代：把 ECharts option 里的分类与数值摊平成表格 */
 const chartTable = computed(() => {
   const option = props.option || {}
   const series = Array.isArray(option.series) ? option.series : []
@@ -58,6 +51,11 @@ let echartsModule = null
 let onThemeChange = null
 let disposed = false
 
+/**
+ * 读取主题信息
+ *
+ * @returns 处理结果
+ */
 function readTheme() {
   const palette = readChartPalette()
   return {
@@ -77,10 +75,10 @@ function readTheme() {
   }
 }
 
+/** 渲染信息 */
 function render() {
   if (!chart) return
-  // reduced 时关掉 ECharts 的插值动画（装饰性），数据与坐标轴照常渲染；
-  // 非 reduced 时原样传 option，不覆盖视图自己设置的动画配置。
+  // reduced 时关掉 ECharts 的插值动画（装饰性），数据与坐标轴照常渲染； 非 reduced 时原样传 option，不覆盖视图自己设置的动画配置
   const option = prefersReducedMotion() ? { ...props.option, animation: false } : props.option
   chart.setOption(option, true)
 }
@@ -99,10 +97,7 @@ onMounted(async () => {
   } catch {
     error.value = '图表加载失败，请刷新页面重试'
   }
-  // 主题只在 init 时读取一次：切换深浅色后图表不会自己跟随，
-  // 这里监听主题变化并按新主题重建实例，否则暗色页面上会留着一套亮色坐标轴。
-  // 监听的是 `themechange` 而不是 `prefers-color-scheme` —— 手动选浅/深色时
-  // 系统媒体查询不会变化，图表会停在旧配色上（见 composables/useThemeMode.js）。
+  // 主题只在 init 时读取一次：切换深浅色后图表不会自己跟随， 这里监听主题变化并按新主题重建实例，否则暗色页面上会留着一套亮色坐标轴
   if (typeof window !== 'undefined' && echartsModule) {
     onThemeChange = () => {
       if (!el.value) return

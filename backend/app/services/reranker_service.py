@@ -20,7 +20,15 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_reranker_device(configured: str, cuda_available: bool) -> str:
-    """将配置解析为模型运行设备"""
+    """将配置解析为模型运行设备
+
+    Args:
+        configured: 文本结果
+        cuda_available: 布尔结果
+
+    Returns:
+        文本结果
+    """
     if configured == "cpu":
         return "cpu"
     return "cuda" if cuda_available else "cpu"
@@ -111,17 +119,13 @@ class RerankerService:
         with cls._lock:
             if cls._model is not None:
                 return True
-            due = (
-                time.monotonic() - cls._last_attempt >= RERANKER_RETRY_COOLDOWN_SECONDS
-            )
+            due = time.monotonic() - cls._last_attempt >= RERANKER_RETRY_COOLDOWN_SECONDS
             if not cls._loading and due:
                 cls._loading = True
                 cls._last_attempt = time.monotonic()
                 cls._ready.clear()
                 event = cls._ready
-                threading.Thread(
-                    target=cls._load_worker, name="reranker-load", daemon=True
-                ).start()
+                threading.Thread(target=cls._load_worker, name="reranker-load", daemon=True).start()
 
         if wait_seconds > 0 and not event.is_set():
             # 有界等待以避免请求长期挂起
@@ -136,7 +140,14 @@ class RerankerService:
 
     @classmethod
     def load_blocking(cls, timeout: float | None = None) -> bool:
-        """同步加载模型供安装脚本使用"""
+        """同步加载模型供安装脚本使用
+
+        Args:
+            timeout: 参数值
+
+        Returns:
+            布尔结果
+        """
         if cls._start_load(wait_seconds=0.0):
             return True
         cls._ready.wait(timeout=timeout)
@@ -144,7 +155,11 @@ class RerankerService:
 
     @classmethod
     def is_ready(cls) -> bool:
-        """判断模型是否已加载"""
+        """判断模型是否已加载
+
+        Returns:
+            布尔结果
+        """
         return cls._model is not None
 
     # 推理
@@ -171,9 +186,7 @@ class RerankerService:
         try:
             scores = cls._model.predict([[query, doc] for doc in documents])
         except Exception:
-            logger.exception(
-                "Reranker prediction failed; falling back to score ordering"
-            )
+            logger.exception("Reranker prediction failed; falling back to score ordering")
             return degrade_by_original_order(documents, top_k)
 
         values = scores.tolist() if hasattr(scores, "tolist") else list(scores)
@@ -182,12 +195,14 @@ class RerankerService:
         return scored[:top_k]
 
 
-def degrade_by_original_order(
-    documents: list[str], top_k: int
-) -> list[tuple[str, float, int]]:
+def degrade_by_original_order(documents: list[str], top_k: int) -> list[tuple[str, float, int]]:
     """模型不可用时的降级排序
 
     Returns:
         文档、分数与原索引元组列表
+
+    Args:
+        documents: 参数值
+        top_k: 整数结果
     """
     return [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(documents[:top_k])]

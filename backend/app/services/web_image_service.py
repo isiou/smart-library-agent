@@ -32,9 +32,7 @@ _IMAGE_TYPES = {
     "image/webp": ".webp",
     "image/gif": ".gif",
 }
-_MARKDOWN_IMAGE_RE = re.compile(
-    r"!\[([^\]]*)\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+[\"'].*?[\"'])?\s*\)"
-)
+_MARKDOWN_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+[\"'].*?[\"'])?\s*\)")
 _HTML_IMAGE_RE = re.compile(r"<img\b[^>]*\bsrc=[\"']([^\"']+)[\"']", re.IGNORECASE)
 _last_cleanup = 0.0
 
@@ -56,7 +54,15 @@ class CachedImage:
 
 
 def extract_image_urls(markdown: str, page_url: str) -> list[tuple[str, str]]:
-    """提取文本中的图片地址与说明"""
+    """提取文本中的图片地址与说明
+
+    Args:
+        markdown: 文本结果
+        page_url: 文本结果
+
+    Returns:
+        处理结果
+    """
     candidates: list[tuple[str, str]] = []
     for match in _MARKDOWN_IMAGE_RE.finditer(markdown or ""):
         alt = (match.group(1) or "").strip()
@@ -87,11 +93,17 @@ class _ImageHtmlParser(HTMLParser):
     """收集页面语义图片"""
 
     def __init__(self) -> None:
+        """初始化信息"""
         super().__init__()
         self.images: list[tuple[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """从页面标签收集图片地址"""
+        """从页面标签收集图片地址
+
+        Args:
+            tag: 文本结果
+            attrs: 参数值
+        """
         values = {key.lower(): value or "" for key, value in attrs}
         if tag.lower() == "meta":
             name = (values.get("property") or values.get("name") or "").lower()
@@ -119,14 +131,19 @@ class _ImageHtmlParser(HTMLParser):
 
 
 async def fetch_html_image_urls(page_url: str) -> list[tuple[str, str]]:
-    """受控抓取页面以补充正文图片"""
+    """受控抓取页面以补充正文图片
+
+    Args:
+        page_url: 文本结果
+
+    Returns:
+        处理结果
+    """
     await _assert_public_host(page_url)
     timeout = httpx.Timeout(8.0, connect=5.0)
     try:
         async with (
-            httpx.AsyncClient(
-                timeout=timeout, follow_redirects=False, trust_env=False
-            ) as client,
+            httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client,
             client.stream("GET", page_url) as response,
         ):
             if response.status_code >= 300:
@@ -173,9 +190,7 @@ async def _assert_public_host(url: str) -> None:
         raise WebImageError("图片地址不可访问")
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
-        infos = await asyncio.to_thread(
-            socket.getaddrinfo, host, port, type=socket.SOCK_STREAM
-        )
+        infos = await asyncio.to_thread(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
     except OSError as exc:
         raise WebImageError("图片地址无法解析") from exc
     for info in infos:
@@ -208,9 +223,7 @@ async def _download(url: str) -> tuple[bytes, str]:
     timeout = httpx.Timeout(10.0, connect=5.0)
     try:
         async with (
-            httpx.AsyncClient(
-                timeout=timeout, follow_redirects=False, trust_env=False
-            ) as client,
+            httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client,
             client.stream("GET", url) as response,
         ):
             if response.status_code >= 300:
@@ -262,21 +275,13 @@ def _referenced_image_ids() -> set[str] | None:
     if not os.path.isfile(db_path):
         return set()
     try:
-        connection = sqlite3.connect(
-            f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True, timeout=0.2
-        )
+        connection = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True, timeout=0.2)
         try:
-            rows = connection.execute(
-                "SELECT cards FROM chat_messages WHERE cards IS NOT NULL"
-            )
+            rows = connection.execute("SELECT cards FROM chat_messages WHERE cards IS NOT NULL")
             referenced: set[str] = set()
             for (raw_cards,) in rows:
                 try:
-                    cards = (
-                        json.loads(raw_cards)
-                        if isinstance(raw_cards, str)
-                        else raw_cards
-                    )
+                    cards = json.loads(raw_cards) if isinstance(raw_cards, str) else raw_cards
                 except (TypeError, ValueError):
                     continue
                 if not isinstance(cards, list):
@@ -289,9 +294,7 @@ def _referenced_image_ids() -> set[str] | None:
                         continue
                     for item in items:
                         image_id = item.get("id") if isinstance(item, dict) else None
-                        if isinstance(image_id, str) and _IMAGE_ID_RE.fullmatch(
-                            image_id
-                        ):
+                        if isinstance(image_id, str) and _IMAGE_ID_RE.fullmatch(image_id):
                             referenced.add(image_id)
             return referenced
         finally:
@@ -301,7 +304,16 @@ def _referenced_image_ids() -> set[str] | None:
 
 
 async def cache_image(url: str, *, alt: str = "", source_url: str = "") -> CachedImage:
-    """下载并缓存单张图片"""
+    """下载并缓存单张图片
+
+    Args:
+        url: 文本结果
+        alt: 文本结果
+        source_url: 文本结果
+
+    Returns:
+        处理结果
+    """
     data, mime = await _download(url)
     digest = hashlib.sha256(data).hexdigest()
     directory = WEB_IMAGE_CACHE_DIR
@@ -324,7 +336,14 @@ async def cache_image(url: str, *, alt: str = "", source_url: str = "") -> Cache
 
 
 def image_file(image_id: str) -> tuple[str, str] | None:
-    """按标识查找缓存图片文件"""
+    """按标识查找缓存图片文件
+
+    Args:
+        image_id: 文本结果
+
+    Returns:
+        处理结果
+    """
     if not _IMAGE_ID_RE.fullmatch(image_id or ""):
         return None
     directory = WEB_IMAGE_CACHE_DIR

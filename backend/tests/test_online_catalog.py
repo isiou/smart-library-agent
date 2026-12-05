@@ -155,9 +155,7 @@ class TestCatalogParsing:
     def test_parse_search_response_raises_on_app_error(self):
         """校验带 err 的应用层错误抛出 CatalogError"""
         with pytest.raises(CatalogError, match="在线目录检索失败"):
-            _parse_search_response(
-                {"err": True, "errMsg": "检索失败，参数错误"}, page=1, page_size=20
-            )
+            _parse_search_response({"err": True, "errMsg": "检索失败，参数错误"}, page=1, page_size=20)
 
     def test_parse_search_response_includes_facets(self):
         """解析检索响应的条目与分面统计并补齐记录号前导零"""
@@ -240,9 +238,19 @@ class TestOnlineBookTools:
             monkeypatch.setattr(module, "is_online_mode", lambda: True)
 
         async def fake_search(*args, **kwargs):
+            """fake检索信息"""
             return _fake_result()
 
         async def fake_detail(*args, **kwargs):
+            """fake详情信息
+
+            Args:
+                args: 参数参数
+                kwargs: 参数参数
+
+            Returns:
+                处理结果
+            """
             return _fake_book(
                 [
                     CatalogHolding(
@@ -257,17 +265,13 @@ class TestOnlineBookTools:
 
         monkeypatch.setattr(CatalogService, "search_books", fake_search)
         monkeypatch.setattr(CatalogService, "get_detail", fake_detail)
-        monkeypatch.setattr(
-            CatalogService, "get_holdings", lambda *args, **kwargs: _async_value([])
-        )
+        monkeypatch.setattr(CatalogService, "get_holdings", lambda *args, **kwargs: _async_value([]))
         return book_search, book_detail, book_location, book_recommend
 
     async def test_search_output_includes_marc_no(self, online_tools):
         """在线检索输出包含书目记录号 `marc_no`"""
         book_search, *_ = online_tools
-        result = await book_search.search_books.ainvoke(
-            {"query": "人工智能", "field": "title"}
-        )
+        result = await book_search.search_books.ainvoke({"query": "人工智能", "field": "title"})
         assert "在线目录命中" in result
         assert "marc_no: 0004661997" in result
 
@@ -284,9 +288,7 @@ class TestOnlineBookTools:
     async def test_location_output_includes_status(self, online_tools):
         """在线位置输出同时给出索书号与借阅状态"""
         _, _, book_location, _ = online_tools
-        result = await book_location.get_book_location.ainvoke(
-            {"marc_no": "0004661997"}
-        )
+        result = await book_location.get_book_location.ainvoke({"marc_no": "0004661997"})
         assert "在线馆藏" in result
         assert "可借" in result
         assert "TP18/1574" in result
@@ -294,9 +296,7 @@ class TestOnlineBookTools:
     async def test_recommend_output_includes_marc_no(self, online_tools):
         """在线推荐输出包含书目记录号 `marc_no`"""
         *_, book_recommend = online_tools
-        result = await book_recommend.recommend_books.ainvoke(
-            {"preferences": "人工智能"}
-        )
+        result = await book_recommend.recommend_books.ainvoke({"preferences": "人工智能"})
         assert "人工智能应用基础" in result
         assert "marc_no: 0004661997" in result
 
@@ -345,13 +345,12 @@ class TestCatalogRouter:
         from app.services.catalog_service import CatalogService
 
         async def fake_search(*args, **kwargs):
+            """fake检索信息"""
             return _fake_result()
 
         monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
         monkeypatch.setattr(CatalogService, "search_books", fake_search)
-        response = client.get(
-            "/api/v1/catalog/search", params={"q": "人工智能", "field": "title"}
-        )
+        response = client.get("/api/v1/catalog/search", params={"q": "人工智能", "field": "title"})
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["total"] == 1
@@ -362,6 +361,7 @@ class TestCatalogRouter:
         from app.services.catalog_service import CatalogService
 
         async def fake_detail(*args, **kwargs):
+            """fake详情信息"""
             return _fake_book(
                 [
                     CatalogHolding(
@@ -391,6 +391,7 @@ class TestCatalogRouter:
         from app.services.catalog_service import CatalogService
 
         async def failing_search(*args, **kwargs):
+            """failing检索信息"""
             raise CatalogUnavailableError("在线目录暂时不可用")
 
         monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
@@ -412,19 +413,19 @@ def test_catalog_rate_limit_uses_authenticated_identity(client, admin, monkeypat
     captured: dict = {}
 
     def fake_check(request, user, **kwargs):
+        """fake检查信息"""
         captured["user"] = user
         return None
 
     async def fake_search(*args, **kwargs):
+        """fake检索信息"""
         return _fake_result()
 
     monkeypatch.setattr(catalog.rate_limit, "check", fake_check)
     monkeypatch.setattr("app.routers.catalog.is_online_mode", lambda: True)
     monkeypatch.setattr(CatalogService, "search_books", fake_search)
 
-    response = client.get(
-        "/api/v1/catalog/search", params={"q": "人工智能"}, headers=admin
-    )
+    response = client.get("/api/v1/catalog/search", params={"q": "人工智能"}, headers=admin)
     assert response.status_code == 200, response.text
     assert captured["user"] is not None
 
@@ -447,6 +448,7 @@ class TestHoldingsCache:
         calls: list[str] = []
 
         async def fake_holdings(marc_no, *args, **kwargs):
+            """fakeholdings信息"""
             calls.append(marc_no)
             return [
                 CatalogHolding(
@@ -490,6 +492,7 @@ class TestHoldingsCache:
         state = {"fail": True}
 
         async def flaky(marc_no, *args, **kwargs):
+            """flaky信息"""
             if state["fail"]:
                 raise CatalogUnavailableError("在线目录暂时不可用")
             return []

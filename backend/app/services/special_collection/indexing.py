@@ -25,14 +25,15 @@ from app.utils.executors import run_rag
 logger = logging.getLogger(__name__)
 
 
-def build_item_text(
-    item: SpecialCollectionItem, *, max_content_chars: int | None = None
-) -> str:
+def build_item_text(item: SpecialCollectionItem, *, max_content_chars: int | None = None) -> str:
     """构造特藏条目的嵌入文本，元数据前置以主导向量
 
     Args:
         item: 特藏条目
         max_content_chars: 正文截断长度，None 表示不截断
+
+    Returns:
+        文本结果
     """
     parts = [f"题名：{item.title}"]
     if item.creator:
@@ -67,9 +68,7 @@ def index_item(item: SpecialCollectionItem, *, chunked: bool | None = None) -> i
         chunked = item.collection_type != TYPE_HONGSHU
     return RAGService.replace_entry_vectors(
         entry_id=item.id,
-        content=build_item_text(
-            item, max_content_chars=None if chunked else BULK_EMBED_MAX_CONTENT
-        ),
+        content=build_item_text(item, max_content_chars=None if chunked else BULK_EMBED_MAX_CONTENT),
         title=item.title,
         category=item.collection_type or TYPE_OTHER,
         source="special_collection",
@@ -128,9 +127,7 @@ async def reindex_items(
         batch_items = (
             (
                 await session.execute(
-                    _select(SpecialCollectionItem).where(
-                        SpecialCollectionItem.id.in_(batch_ids)
-                    )
+                    _select(SpecialCollectionItem).where(SpecialCollectionItem.id.in_(batch_ids))
                 )
             )
             .scalars()
@@ -171,12 +168,19 @@ def retrieve_special(
     top_k: int = 5,
     collection_type: str | None = None,
 ) -> list[dict]:
-    """仅在特藏范围内语义检索，调用方须再用 `filter_active_hits()` 过滤"""
+    """仅在特藏范围内语义检索，调用方须再用 `filter_active_hits()` 过滤
+
+    Args:
+        query: 文本结果
+        top_k: 整数结果
+        collection_type: 参数值
+
+    Returns:
+        处理结果
+    """
     from app.services.rag_service import RAGService
 
-    where = (
-        {"category": collection_type} if collection_type in COLLECTION_TYPES else None
-    )
+    where = {"category": collection_type} if collection_type in COLLECTION_TYPES else None
     # 分块条目可能重复出现，先多取再按 item 去重
     raw_hits = RAGService.query_collection(
         SPECIAL_COLLECTION_CHROMA,
@@ -202,9 +206,7 @@ def retrieve_special(
         previous = best.get(dedupe_key)
         if previous is None or (score or 0) > (previous.get("score") or 0):
             best[dedupe_key] = hit
-    return sorted(best.values(), key=lambda hit: hit.get("score") or 0, reverse=True)[
-        :top_k
-    ]
+    return sorted(best.values(), key=lambda hit: hit.get("score") or 0, reverse=True)[:top_k]
 
 
 def _coerce_item_id(value) -> int | None:
@@ -216,7 +218,15 @@ def _coerce_item_id(value) -> int | None:
 
 
 async def filter_active_hits(session: AsyncSession, hits: list[dict]) -> list[dict]:
-    """过滤归档、SQLite 中缺失及尚未重建索引的向量命中"""
+    """过滤归档、SQLite 中缺失及尚未重建索引的向量命中
+
+    Args:
+        session: 会话参数
+        hits: 参数值
+
+    Returns:
+        处理结果
+    """
     ids = {item_id for hit in hits if (item_id := _coerce_item_id(hit.get("item_id")))}
     if not ids:
         return []
@@ -239,6 +249,5 @@ async def filter_active_hits(session: AsyncSession, hits: list[dict]) -> list[di
     return [
         hit
         for hit in hits
-        if (item_id := _coerce_item_id(hit.get("item_id"))) is not None
-        and item_id in active
+        if (item_id := _coerce_item_id(hit.get("item_id"))) is not None and item_id in active
     ]

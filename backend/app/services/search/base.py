@@ -33,6 +33,7 @@ class SearchProviderError(RuntimeError):
     """传输层或 Provider 层失败"""
 
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        """初始化信息"""
         super().__init__(message)
         self.status_code = status_code
 
@@ -103,9 +104,7 @@ async def request_json(
             message = f"在线搜索出错 (HTTP {status})：{detail}"
         raise SearchProviderError(message, status_code=status) from e
     except httpx.HTTPError as e:
-        raise SearchProviderError(
-            "在线搜索服务暂不可用，请使用馆内图书检索和推荐工具"
-        ) from e
+        raise SearchProviderError("在线搜索服务暂不可用，请使用馆内图书检索和推荐工具") from e
     except ValueError as e:  # 响应体不是合法 JSON
         raise SearchProviderError("在线搜索返回了无法解析的内容") from e
 
@@ -121,6 +120,9 @@ def build_results(
         items: 原始条目列表
         mapper: 单条映射函数
         limit: 最大返回条数
+
+    Returns:
+        处理结果
     """
     results: list[SearchResult] = []
     for item in items:
@@ -143,9 +145,7 @@ class SearchProvider(ABC):
         """判断 Provider 凭据是否齐备"""
 
     @abstractmethod
-    async def search(
-        self, query: str, limit: int, *, ori_question: str = ""
-    ) -> list[SearchResult]:
+    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
         """执行搜索
 
         Args:
@@ -156,5 +156,9 @@ class SearchProvider(ABC):
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """返回未配置时的管理员提示"""
+        """返回未配置时的管理员提示
+
+        Returns:
+            文本结果
+        """
         return f"搜索服务 {cls.name} 未配置"

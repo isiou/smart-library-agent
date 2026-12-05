@@ -83,9 +83,7 @@ def _ogg_page_seconds(data: bytes, pos: int) -> float | None:
     # 段表各项之和为页体长度，页不完整时其 granule 不可信
     if body_start + sum(data[pos + _OGG_HEADER_BYTES : body_start]) > len(data):
         return None
-    granule = struct.unpack(
-        "<q", data[pos + _OGG_GRANULE_OFFSET : pos + _OGG_GRANULE_OFFSET + 8]
-    )[0]
+    granule = struct.unpack("<q", data[pos + _OGG_GRANULE_OFFSET : pos + _OGG_GRANULE_OFFSET + 8])[0]
     # -1 表示该页无完整包，需退到前一个有效页取时长
     if granule < 0:
         return None
@@ -114,6 +112,9 @@ def validate_audio(data: bytes) -> str:
 
     Raises:
         AsrError: 空音频、超 8MiB、WAV 或 Ogg 超 120 秒、格式不支持
+
+    Returns:
+        文本结果
     """
     if not data:
         raise AsrError("音频为空，请重新录音")
@@ -140,6 +141,9 @@ async def transcribe(data: bytes, filename: str) -> dict:
 
     Raises:
         AsrUnavailable: 未配置、上游失败或响应畸形
+
+    Returns:
+        字典结果
     """
     if not DEEPSEEK_API_KEY:
         raise AsrUnavailable("语音识别服务未配置")

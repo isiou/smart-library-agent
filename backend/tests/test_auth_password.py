@@ -22,9 +22,7 @@ def _create_user(client, admin: dict, *, role: str = "student") -> tuple[str, st
 
 def _login(client, username: str, password: str):
     """发送登录请求并返回响应"""
-    return client.post(
-        "/api/v1/auth/login", data={"username": username, "password": password}
-    )
+    return client.post("/api/v1/auth/login", data={"username": username, "password": password})
 
 
 def _headers(token: str) -> dict:
@@ -61,9 +59,7 @@ def test_change_password_revokes_old_sessions(client, admin):
     assert _login(client, username, old_password).status_code == 401
     relogin = _login(client, username, new_password)
     assert relogin.status_code == 200, relogin.text
-    fresh = client.get(
-        "/api/v1/borrowing/my", headers=_headers(relogin.json()["access_token"])
-    )
+    fresh = client.get("/api/v1/borrowing/my", headers=_headers(relogin.json()["access_token"]))
     assert fresh.status_code == 200, fresh.text
 
 
@@ -160,11 +156,7 @@ def test_success_and_failure_are_audited(client, admin, caplog):
     )
 
     messages = [record.getMessage() for record in caplog.records]
-    assert any(
-        "action=user_password_change" in m and "result=failure" in m for m in messages
-    ), messages
-    assert any(
-        "action=user_password_change" in m and "result=ok" in m for m in messages
-    ), messages
+    assert any("action=user_password_change" in m and "result=failure" in m for m in messages), messages
+    assert any("action=user_password_change" in m and "result=ok" in m for m in messages), messages
     # 口令明文不得进入审计日志
     assert all("newpass456" not in m for m in messages), messages

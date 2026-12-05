@@ -24,6 +24,7 @@ _TITLE_DECORATION = str.maketrans("", "", "《》〈〉「」『』()（）[]【
 
 
 def _normalize_title(title: str) -> str:
+    """归一化标题信息"""
     return (title or "").strip().translate(_TITLE_DECORATION).strip()
 
 
@@ -33,6 +34,9 @@ def title_matches_feedback(book_title: str, stored_title: str) -> bool:
     Args:
         book_title: 用户反馈的书名
         stored_title: 推荐记录的题名
+
+    Returns:
+        布尔结果
     """
     bt = _normalize_title(book_title)
     st = _normalize_title(stored_title)
@@ -71,6 +75,10 @@ async def apply_recommendation_feedback(
         user_id: 用户标识
         book_title: 书名
         interested: 是否感兴趣
+        session: 会话参数
+
+    Returns:
+        布尔结果
     """
     bt = (book_title or "").strip()
     if not bt:
@@ -112,6 +120,10 @@ async def record_recommendation_feedback(
         user_id: 用户标识
         book_title: 书名
         interested: 是否感兴趣
+        session: 会话参数
+
+    Returns:
+        布尔结果
     """
     matched = await apply_recommendation_feedback(
         session,

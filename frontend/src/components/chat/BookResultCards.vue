@@ -1,11 +1,5 @@
 <script setup>
-/**
- * 对话里的结构化书目卡片。
- *
- * 字段全部来自后端工具发布的 `cards` 数据，不由模型填写；推荐条目内嵌反馈按钮，
- * 反馈仍走 `POST /memory/recommendation/feedback`（按书名匹配最近的推荐记录）。
- * 后端会按正文引用顺序把推荐候选前置，卡片只负责展示，不从正文解析书目字段。
- */
+/** 对话里的结构化书目卡片 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import * as memoryApi from '../../api/memory'
@@ -20,8 +14,7 @@ const props = defineProps({
   cards: { type: Array, default: () => [] },
 })
 
-// 三种来源共用同一张书目卡：推荐、普通检索、馆藏位置。检索结果不是推荐，
-// 因此不渲染反馈按钮。
+// 三种来源共用同一张书目卡：推荐、普通检索、馆藏位置
 const MODE_META = {
   recommend: { label: '候选书目', icon: 'book-open', unit: '本' },
   search: { label: '检索结果', icon: 'search', unit: '条' },
@@ -31,8 +24,7 @@ const MODE_META = {
 const feedbackGiven = ref({})
 const feedbackPending = ref({})
 const feedbackError = ref('')
-// 推荐与检索改成横向书架：一屏 2 本、左右拖动/滑动浏览，避免多行卡片把对话
-// 拉得很长。馆藏位置需要看复本，仍保留单列与展开。
+// 推荐与检索改成横向书架：一屏 2 本、左右拖动/滑动浏览，避免多行卡片把对话 拉得很长
 const LOCATION_VISIBLE_LIMIT = 6
 const CAROUSEL_PREFETCH = 2
 const expandedGroups = ref({})
@@ -41,38 +33,43 @@ const groups = computed(() =>
   (props.cards || []).filter((card) => card?.kind === 'books' && card.items?.length > 0),
 )
 
+/** modeMeta信息 */
 function modeMeta(mode) {
   return MODE_META[mode] || { label: '书目结果', icon: 'book-open', unit: '条' }
 }
 
+/** visible条目信息 */
 function visibleItems(card) {
   if (card.mode !== 'location') return card.items
   return expandedGroups.value[card.mode] ? card.items : card.items.slice(0, LOCATION_VISIBLE_LIMIT)
 }
 
+/** hidden统计信息 */
 function hiddenCount(card) {
   if (card.mode !== 'location') return 0
   return Math.max(0, card.items.length - LOCATION_VISIBLE_LIMIT)
 }
 
+/** 条目键信息 */
 function itemKey(card, item) {
   return `${card.mode}:${item.source || ''}:${item.book_id ?? item.marc_no ?? item.title}`
 }
 
+/** meta文本信息 */
 function metaText(item) {
   return [item.author, item.publisher, item.year, item.category ? categoryLabel(item.category) : '']
     .filter(Boolean)
     .join(' · ')
 }
 
-/** 推荐/检索卡片的作者行；出版社单独占一行，避免被长作者名挤掉。 */
+/** 推荐/检索卡片的作者行；出版社单独占一行，避免被长作者名挤掉 */
 function bylineText(item) {
   return [item.author, item.year, item.category ? categoryLabel(item.category) : '']
     .filter(Boolean)
     .join(' · ')
 }
 
-/** “按索书号 X 排架”只是架位回退说明，不再与索书号并排重复。 */
+/** 「按索书号 X 排架」是架位回退说明，不与索书号并排重复 */
 function displayLocation(item) {
   const location = (item.location || '').trim()
   if (!location) return ''
@@ -81,10 +78,16 @@ function displayLocation(item) {
   return location
 }
 
-// 在线书目检索接口只返回书目字段，不返回复本；卡片按需查询馆藏，
-// 让“是否有馆藏”在列表里可见，同时不把 N 次 OPAC 请求塞进对话工具。
+// 在线书目检索接口只返回书目字段，不返回复本；卡片按需查询馆藏， 让“是否有馆藏”在列表里可见，同时不把 N 次 OPAC 请求塞进对话工具
 const onlineHoldings = ref({})
 
+/**
+ * holdingBadge信息
+ *
+ * @param item 参数值
+ *
+ * @returns 处理结果
+ */
 function holdingBadge(item) {
   if (item?.source !== 'opac' || !item.marc_no) return null
   const state = onlineHoldings.value[item.marc_no]
@@ -104,6 +107,11 @@ function holdingBadge(item) {
   return { label: '无馆藏', tone: 'badge-error', title: '在线目录暂无复本记录' }
 }
 
+/**
+ * 加载OnlineHolding信息
+ *
+ * @param item 参数值
+ */
 function loadOnlineHolding(item) {
   if (item?.source !== 'opac' || !item.marc_no) return
   const key = item.marc_no
@@ -125,7 +133,7 @@ function loadOnlineHolding(item) {
     })
 }
 
-/** 就地重试：先丢掉失败结果，再走一遍现有查询，不跳详情页也不新增 API。 */
+/** 就地重试：先丢掉失败结果，再走一遍现有查询，不跳详情页也不新增 API */
 function retryOnlineHolding(item) {
   const key = item?.marc_no
   if (!key) return
@@ -133,21 +141,23 @@ function retryOnlineHolding(item) {
   loadOnlineHolding(item)
 }
 
+/** 加载Holdings卡片信息 */
 function loadHoldingsForCard(card) {
   if (card.mode === 'location') return
-  // 横向书架只先查首屏两张；其余在滚动到附近时再查。
+  // 横向书架只先查首屏两张；其余在滚动到附近时再查
   for (const item of card.items.slice(0, CAROUSEL_PREFETCH)) loadOnlineHolding(item)
 }
 
+/** 加载VisibleOnlineHoldings信息 */
 function loadVisibleOnlineHoldings() {
   for (const card of groups.value) loadHoldingsForCard(card)
 }
 
-// 历史回放里每条消息都是独立组件；只看当前可见的卡片组，避免打开长会话
-// 时为每条消息各发 2 条 OPAC 请求。
+// 历史回放里每条消息都是独立组件；只看当前可见的卡片组，避免打开长会话 时为每条消息各发 2 条 OPAC 请求
 const rootRef = ref(null)
 let groupObserver = null
 
+/** observeGroups信息 */
 function observeGroups() {
   if (!groupObserver || !rootRef.value) return
   for (const element of rootRef.value.querySelectorAll('.book-group')) {
@@ -155,6 +165,9 @@ function observeGroups() {
   }
 }
 
+/**
+ * setupGroupObserver信息
+ */
 function setupGroupObserver() {
   if (typeof IntersectionObserver === 'undefined') {
     loadVisibleOnlineHoldings()
@@ -174,6 +187,7 @@ function setupGroupObserver() {
   observeGroups()
 }
 
+/** 加载OnlineHoldingsAround信息 */
 function loadOnlineHoldingsAround(event, card) {
   if (card.mode === 'location') return
   const list = event.currentTarget
@@ -186,7 +200,7 @@ function loadOnlineHoldingsAround(event, card) {
   for (const item of items.slice(start, end)) loadOnlineHolding(item)
 }
 
-// 桌面用鼠标拖动横向书架；触屏保留浏览器原生的横向滑动。
+// 桌面用鼠标拖动横向书架；触屏保留浏览器原生的横向滑动
 const DRAG_THRESHOLD = 4
 const dragState = ref({
   active: false,
@@ -199,6 +213,12 @@ const dragState = ref({
   captured: false,
 })
 
+/**
+ * CarouselPointerDown信息
+ *
+ * @param event 参数值
+ * @param card 参数值
+ */
 function onCarouselPointerDown(event, card) {
   dragState.value.suppressClick = false
   if (card.mode === 'location' || event.pointerType !== 'mouse' || event.button !== 0) return
@@ -216,6 +236,12 @@ function onCarouselPointerDown(event, card) {
   }
 }
 
+/**
+ * CarouselPointerMove信息
+ *
+ * @param event 参数值
+ * @param card 参数值
+ */
 function onCarouselPointerMove(event, card) {
   const state = dragState.value
   if (!state.active || state.mode !== card.mode) return
@@ -223,19 +249,24 @@ function onCarouselPointerMove(event, card) {
   if (!state.moved && Math.abs(delta) < DRAG_THRESHOLD) return
   if (!state.moved) {
     state.moved = true
-    // 只有确认是拖动后才捕获指针。按下即捕获会把普通点击的 click 目标
-    // 重定向到滚动容器，书目链接就再也收不到点击了。
+    // 只有确认是拖动后才捕获指针
     try {
       event.currentTarget.setPointerCapture?.(state.pointerId)
       state.captured = true
     } catch {
-      /* 指针已释放时忽略 */
+      /** 指针已释放时忽略 */
     }
   }
   event.preventDefault()
   event.currentTarget.scrollLeft = state.startScroll - delta
 }
 
+/**
+ * finishCarouselDrag信息
+ *
+ * @param event 参数值
+ * @param card 参数值
+ */
 function finishCarouselDrag(event, card) {
   const state = dragState.value
   if (!state.active || state.mode !== card.mode) return
@@ -243,7 +274,7 @@ function finishCarouselDrag(event, card) {
     try {
       event.currentTarget.releasePointerCapture?.(state.pointerId)
     } catch {
-      /* 指针已释放时忽略 */
+      /** 指针已释放时忽略 */
     }
   }
   state.active = false
@@ -252,20 +283,23 @@ function finishCarouselDrag(event, card) {
   state.suppressClick = state.moved
 }
 
+/** leaveCarousel信息 */
 function leaveCarousel(event, card) {
-  // 捕获指针后离开边界仍要继续拖动；只有尚未开始拖动时清理按下状态。
+  // 捕获指针后离开边界仍要继续拖动；只有尚未开始拖动时清理按下状态
   if (dragState.value.captured) return
   finishCarouselDrag(event, card)
 }
 
+/** CarouselClick信息 */
 function onCarouselClick(event) {
   if (!dragState.value.suppressClick) return
   dragState.value.suppressClick = false
-  // 拖动结束时浏览器仍会补发一次 click；不能让它打开书目详情。
+  // 拖动结束时浏览器仍会补发一次 click；不能让它打开书目详情
   event.preventDefault()
   event.stopPropagation()
 }
 
+/** 滚动图书信息 */
 function scrollBooks(event, direction) {
   const list = event.currentTarget.closest('.book-group')?.querySelector('.book-track--carousel')
   if (!list) return
@@ -294,10 +328,12 @@ watch(visibleOnlineSignature, () => {
 })
 onBeforeUnmount(() => groupObserver?.disconnect())
 
+/** holdingPlace信息 */
 function holdingPlace(holding) {
   return [holding.location, holding.shelf].filter(Boolean).join(' ')
 }
 
+/** 状态Badge */
 function statusBadge(status) {
   if (!status) return 'badge-info'
   if (/(不可|不外借|已借|借出|闭架)/.test(status)) return 'badge-error'
@@ -305,7 +341,7 @@ function statusBadge(status) {
   return 'badge-info'
 }
 
-/** 卡片条目进入系统内书目详情；`from=chat` 供详情页的返回兜底。 */
+/** 卡片条目进入系统内书目详情；`from=chat` 供详情页的返回兜底 */
 function detailHref(item) {
   if (item.source === 'opac' && item.marc_no) {
     return `/books/detail/${encodeURIComponent(item.marc_no)}?source=opac&from=chat`
@@ -316,15 +352,14 @@ function detailHref(item) {
   return ''
 }
 
+/** detailLabel信息 */
 function detailLabel(item) {
   return detailHref(item) ? `查看《${item.title}》的书目详情` : undefined
 }
 
-/**
- * 馆藏位置卡片点「查看平面图」跳到布局页。
- *
- * 这个卡片整块是一个 `<a>`（外层指向书目详情），所以这里必须
- * preventDefault + stopPropagation：否则会同时触发外层的跳转。
+/** 馆藏位置卡片点「查看平面图」跳到布局页
+ * @param event 参数值
+ * @param item 参数值
  */
 function onMapClick(event, item) {
   const callNo = (item.call_no || '').trim()
@@ -332,23 +367,30 @@ function onMapClick(event, item) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
   event.preventDefault()
   event.stopPropagation()
-  // 有馆藏地时一并带上，布局页才能用目录架号而不是只做分类号兜底。
+  // 有馆藏地时一并带上，布局页才能用目录架号而不是只做分类号兜底
   const holding = (item.holdings || []).find((row) => row.shelf || row.location)
   const query = { call_no: callNo }
   if (holding) query.shelf = [holding.location, holding.shelf].filter(Boolean).join(' ')
   router.push({ name: 'layout', query })
 }
 
+/** 图书Click信息 */
 function onBookClick(event, item) {
   const href = detailHref(item)
   if (!href) return
-  // 保留 Ctrl/Cmd/Shift/中键的原生行为（新标签页打开）；普通左键走 SPA 路由，
-  // 这样浏览器返回能还原到当前对话，而不是整页重载。
+  // 保留 Ctrl/Cmd/Shift/中键的原生行为（新标签页打开）；普通左键走 SPA 路由， 这样浏览器返回能还原到当前对话，而不是整页重载
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
   event.preventDefault()
   router.push(href)
 }
 
+/**
+ * 提交Feedback信息
+ *
+ * @param card 参数值
+ * @param item 参数值
+ * @param interested 参数值
+ */
 async function submitFeedback(card, item, interested) {
   const key = itemKey(card, item)
   if (feedbackGiven.value[key] !== undefined || feedbackPending.value[key]) return
@@ -357,7 +399,7 @@ async function submitFeedback(card, item, interested) {
   try {
     await memoryApi.sendFeedback(item.title, interested)
     feedbackGiven.value[key] = interested
-    // 按钮被「已记录」状态替换后，把焦点交给状态 pill，避免键盘位置落回 body。
+    // 按钮被「已记录」状态替换后，把焦点交给状态 pill，避免键盘位置落回 body
     await nextTick()
     feedbackRefs.get(key)?.focus()
   } catch {
@@ -369,6 +411,7 @@ async function submitFeedback(card, item, interested) {
 
 const feedbackRefs = new Map()
 
+/** 设置FeedbackRef信息 */
 function setFeedbackRef(key, el) {
   if (el) feedbackRefs.set(key, el)
   else feedbackRefs.delete(key)
@@ -598,7 +641,7 @@ function setFeedbackRef(key, el) {
   flex-direction: column;
   gap: 10px;
   margin-top: 2px;
-  /* 按卡片自身宽度切换列数：侧栏展开或窄窗口下，视口宽度并不等于对话列宽。 */
+  /** 按卡片自身宽度切换列数：侧栏展开或窄窗口下，视口宽度并不等于对话列宽 */
   container-type: inline-size;
 }
 
@@ -629,8 +672,7 @@ function setFeedbackRef(key, el) {
   opacity: 0.8;
 }
 
-/* 馆藏位置默认单列，完整展示复本；推荐/检索由 .book-list--carousel
-   覆盖成一行横向书架。 */
+/** 馆藏位置默认单列，完整展示复本；推荐/检索由 .book-list--carousel */
 .book-list {
   position: relative;
   display: grid;
@@ -646,8 +688,7 @@ function setFeedbackRef(key, el) {
   gap: 0;
 }
 
-/* 推荐与检索是一行横向书架：一屏两张，触屏原生滑动、桌面鼠标拖动。
-   滚动容器放在外层，内层 ul 只负责 flex 轨道。 */
+/** 推荐与检索是一行横向书架：一屏两张，触屏原生滑动、桌面鼠标拖动 */
 .book-track {
   min-width: 0;
 }
@@ -714,8 +755,7 @@ function setFeedbackRef(key, el) {
     color var(--transition-fast);
 }
 
-/* 视觉保持 22px，命中区扩到 38px（与附件删除按钮同一做法）；
-   按钮位于 .book-group-head 内，祖先链没有 overflow:hidden，不会被裁剪。 */
+/** 视觉保持 22px，命中区扩到 38px（与附件删除按钮同一做法） */
 .book-scroll-btn::before {
   content: '';
   position: absolute;
@@ -758,7 +798,7 @@ function setFeedbackRef(key, el) {
   color: inherit;
 }
 
-/* 只有这段是「整块可点」的导航区；底部的反馈、重试与平面图是独立动作。 */
+/** 只有这段是「整块可点」的导航区；底部的反馈、重试与平面图是独立动作 */
 .book-link-area {
   display: flex;
   flex-direction: column;
@@ -802,8 +842,7 @@ function setFeedbackRef(key, el) {
   -webkit-line-clamp: 2;
 }
 
-/* 推荐与检索的卡片内部固定成同一套行高：书名两行、作者一行、出版社一行、
-   横线、索书号一行。这样横向卡片的横线与字段起点能对齐。 */
+/** 推荐与检索的卡片内部固定成同一套行高：书名两行、作者一行、出版社一行、 */
 .book-group--recommend .book-head,
 .book-group--search .book-head {
   min-height: 3em;
@@ -826,7 +865,7 @@ function setFeedbackRef(key, el) {
   margin-top: 1px;
 }
 
-/* 在线馆藏查询失败时在卡片内就地重试，不必跳详情页。 */
+/** 在线馆藏查询失败时在卡片内就地重试，不必跳详情页 */
 .holding-retry {
   flex: 0 0 auto;
   height: 24px;
@@ -937,7 +976,7 @@ function setFeedbackRef(key, el) {
   font-size: var(--text-2xs);
 }
 
-/* 索书号与反馈共用卡片底部一行，空间不足时才让反馈换到下一行。 */
+/** 索书号与反馈共用卡片底部一行，空间不足时才让反馈换到下一行 */
 .book-bottom {
   display: flex;
   align-items: center;
@@ -989,7 +1028,7 @@ function setFeedbackRef(key, el) {
   text-overflow: ellipsis;
 }
 
-/* 反馈固定在卡片底部操作行；与索书号同一行时靠右，宽度不足时自动换行。 */
+/** 反馈固定在卡片底部操作行；与索书号同一行时靠右，宽度不足时自动换行 */
 .book-feedback {
   display: flex;
   flex: 0 0 auto;
@@ -1083,9 +1122,9 @@ function setFeedbackRef(key, el) {
   font-size: var(--text-xs);
 }
 
-/* 展开/收起时让新增书目淡入并让位移动画收尾，而不是整块列表突然变长。 */
+/** 展开/收起时让新增书目淡入并让位移动画收尾，而不是整块列表突然变长 */
 .book-item-move {
-  /* 180ms 字面量归一到最近的 --duration-normal（200ms，差 20ms）。 */
+  /** 180ms 字面量归一到最近的 --duration-normal（200ms，差 20ms） */
   transition: transform var(--duration-normal) ease;
 }
 
@@ -1102,7 +1141,7 @@ function setFeedbackRef(key, el) {
   transform: translateY(4px);
 }
 
-/* leave 期间脱离文档流，否则收起时列表会先撑住再一次性跳动。 */
+/** leave 期间脱离文档流，否则收起时列表会先撑住再一次性跳动 */
 .book-item-leave-active {
   position: absolute;
   pointer-events: none;

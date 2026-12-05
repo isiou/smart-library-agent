@@ -1,5 +1,5 @@
 <script setup>
-/** Mermaid 图表块：懒加载、明暗主题重绘、失败时保留源码。 */
+/** Mermaid 图表块：懒加载、明暗主题重绘、失败时保留源码 */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { renderMermaidSvg } from '../../utils/mermaid'
 
@@ -12,6 +12,9 @@ const error = ref('')
 let request = 0
 let onThemeChange = null
 
+/**
+ * draw信息
+ */
 async function draw() {
   const current = ++request
   error.value = ''
@@ -76,7 +79,7 @@ onBeforeUnmount(() => {
   height: auto;
 }
 
-/* Mermaid 会写内联色；这里把容器内的通用节点、线和标签统一到设计令牌。 */
+/** Mermaid 会写内联色；这里把容器内的通用节点、线和标签统一到设计令牌 */
 .mermaid-canvas :deep(.node rect),
 .mermaid-canvas :deep(.node polygon),
 .mermaid-canvas :deep(.node circle) {

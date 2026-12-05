@@ -111,9 +111,7 @@ class TestLifecycleInference:
     def test_block_contains_marker_and_focus(self):
         """生命周期块含字面标记、院系与服务重点"""
         stage = infer_stage("大一", "student", now=self.NOW)
-        block = build_lifecycle_block(
-            stage, department="信息科学与技术学院", major="计算机"
-        )
+        block = build_lifecycle_block(stage, department="信息科学与技术学院", major="计算机")
         assert "[读者生命周期" in block
         assert "信息科学与技术学院" in block
         assert "入馆教育" in block
@@ -165,9 +163,7 @@ class TestPersona:
 # T1.2 兴趣图谱与社群
 
 
-def _profile(
-    uid: int, *, vector=None, tags=(), cats=(), dept=None
-) -> igs.InterestProfile:
+def _profile(uid: int, *, vector=None, tags=(), cats=(), dept=None) -> igs.InterestProfile:
     """构造兴趣图谱测试用的读者画像"""
     return igs.InterestProfile(
         user_id=uid,
@@ -330,9 +326,7 @@ class TestGraph:
 
     def test_peer_edges_respect_degree_cap(self):
         """同好边度数受 PEER_TOP_K 限制"""
-        profiles = [
-            _profile(i, tags=["共同兴趣"], vector=[1.0, 0.0]) for i in range(1, 9)
-        ]
+        profiles = [_profile(i, tags=["共同兴趣"], vector=[1.0, 0.0]) for i in range(1, 9)]
         graph = igs.build_graph(profiles, [])
         peer = [e for e in graph["edges"] if e["kind"] == "peer"]
         assert peer, "完全相同的画像至少应保留一条同好边"
@@ -480,9 +474,7 @@ class TestPromotionPrompts:
         from app.services.promotion_service import _book_context
 
         async with async_session() as session:
-            book = Book(
-                title="推广上下文测试书名", author="测试作者", status="available"
-            )
+            book = Book(title="推广上下文测试书名", author="测试作者", status="available")
             session.add(book)
             await session.commit()
             book_id = book.id
@@ -544,9 +536,7 @@ class TestNonArticleDetection:
         """识别已删除内容"""
         from app.services.document_service import DocumentService
 
-        assert (
-            DocumentService.looks_like_non_article("该内容已被发布者删除") is not None
-        )
+        assert DocumentService.looks_like_non_article("该内容已被发布者删除") is not None
 
     def test_detects_too_short(self):
         """识别过短内容"""

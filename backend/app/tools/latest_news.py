@@ -56,9 +56,7 @@ async def search_latest_news(query: str, category: str = "", limit: int = 6) -> 
             stmt = stmt.where(or_(*terms))
         rows = (
             await session.scalars(
-                stmt.order_by(
-                    LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()
-                ).limit(limit)
+                stmt.order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()).limit(limit)
             )
         ).all()
         if not rows and words:
@@ -69,9 +67,9 @@ async def search_latest_news(query: str, category: str = "", limit: int = 6) -> 
                 fallback = fallback.where(LatestNews.category == category)
             rows = (
                 await session.scalars(
-                    fallback.order_by(
-                        LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()
-                    ).limit(limit)
+                    fallback.order_by(LatestNews.published_at.desc().nullslast(), LatestNews.id.desc()).limit(
+                        limit
+                    )
                 )
             ).all()
     if not rows:
@@ -95,16 +93,12 @@ async def search_latest_news(query: str, category: str = "", limit: int = 6) -> 
     today = now_local_naive().strftime("%Y-%m-%d")
     if used_fallback:
         # 不将兜底消息伪装成关键词命中
-        lines = [
-            f"当前日期：{today}。没有匹配关键词的已发布消息；以下为最近消息，未按关键词匹配："
-        ]
+        lines = [f"当前日期：{today}。没有匹配关键词的已发布消息；以下为最近消息，未按关键词匹配："]
     else:
         lines = [f"当前日期：{today}。共找到 {len(rows)} 条已发布的图书馆消息："]
     for position, row in enumerate(rows):
         date = (
-            row.published_at.strftime("%Y-%m-%d")
-            if isinstance(row.published_at, datetime)
-            else "日期未注明"
+            row.published_at.strftime("%Y-%m-%d") if isinstance(row.published_at, datetime) else "日期未注明"
         )
         # 编号用于正文标注参考序号
         ref = f" [参考 {refs[position]}]" if position < len(refs) else ""

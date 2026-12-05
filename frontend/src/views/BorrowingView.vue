@@ -11,12 +11,12 @@ import { formatDate } from '../utils/format'
 const store = useBorrowingStore()
 const auth = useAuthStore()
 
-/** 展示用状态：后端不翻转 `overdue`，按本地日历日判断，规则见 `utils/borrowing.js`。 */
+/** 展示用状态：后端不翻转 `overdue`，按本地日历日判断，规则见 `utils/borrowing.js` */
 function displayStatus(rec) {
   return displayBorrowStatus(rec)
 }
 
-// 另一标签页换号后 auth store 会同步，这里必须丢弃上一位用户的记录再重取。
+// 另一标签页换号后 auth store 会同步，这里必须丢弃上一位用户的记录再重取
 watch(
   () => auth.user?.id || auth.user?.username || '',
   () => {
@@ -40,7 +40,7 @@ onMounted(() => {
       </div>
     </header>
 
-    <!-- 阅读画像放在列表之前：先给解读，再看明细。没有借阅记录时不邀请生成。 -->
+    <!-- 阅读画像放在列表之前：先给解读，再看明细 -->
     <AiInsightPanel
       v-if="store.records.length"
       scope="reader"
@@ -168,8 +168,7 @@ onMounted(() => {
     padding: var(--space-2) var(--space-3);
   }
 
-  /* 窄屏只保留书名 / 到期日期 / 状态三列。隐藏的单元格数必须与列数一致：
-     少隐藏一个，多出的单元格就会换到第二行，表头与数据行整体错位。 */
+  /** 窄屏只保留书名 / 到期日期 / 状态三列 */
   .col-author,
   .col-borrowed,
   .col-returned {

@@ -1,15 +1,4 @@
-/**
- * 工具调用的展示元数据（唯一来源）。
- *
- * key 必须与 `backend/app/tools/registry.py` 里的工具名一致。
- * `LEGACY_TOOL_ALIASES` 仅用于历史消息，不参与当前工具集合校验。
- * `SERVER_TOOL_META` 是上游执行的联网工具，不在注册表里，单独一张表；
- * 放进 `TOOL_META` 会破坏“键与注册表一致”的守卫。
- * 文案描述任务本身，不暴露实现与函数名。
- *
- * 为什么单独一个模块：`ChatProcess.vue`（过程时间线里的工具步骤）要用这套图标与说法。
- * 各存一份的话，新增工具时只有一处会更新，另一处静默显示原始函数名。
- */
+/** 工具调用的展示元数据（唯一来源） */
 
 export const TOOL_META = {
   get_current_datetime: { icon: 'clock', label: '查询当前时间', progress: '正在确认北京时间' },
@@ -66,7 +55,7 @@ export const TOOL_META = {
   },
 }
 
-// 上游执行的联网工具（DEEPSEEK_WEB_SEARCH_MODE=server）：不在注册表里，单独一张表。
+// 上游执行的联网工具（DEEPSEEK_WEB_SEARCH_MODE=server）：不在注册表里，单独一张表
 const SERVER_TOOL_META = new Map([
   ['deepseek_web_search', { icon: 'external-link', label: '联网搜索', progress: '正在搜索网络信息' }],
   ['deepseek_read_url', { icon: 'file-text', label: '阅读链接', progress: '正在阅读网页内容' }],
@@ -81,7 +70,7 @@ const LEGACY_TOOL_ALIASES = new Map([
   ['show_library_workflow', 'get_library_workflow'],
 ])
 
-/** 取某个工具的展示元数据；历史消息里的旧工具名也映射到当前元数据。 */
+/** 取某个工具的展示元数据；历史消息里的旧工具名也映射到当前元数据 */
 export function toolMeta(toolName) {
   const current = LEGACY_TOOL_ALIASES.get(toolName) || toolName
   return (

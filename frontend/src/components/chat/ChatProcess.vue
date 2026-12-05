@@ -1,24 +1,5 @@
 <script setup>
-/**
- * 统一的「过程」条：把模型的思考与工具调用收敛成一条可折叠的时间线。
- *
- * 设计目标（对齐主流对话产品）：
- * - 默认收起成一行摘要（`已完成思考 · 用时 15 秒 · 检索 2 次 · 参考 5 条`），
- *   答案才是主角，过程不该占屏；
- * - 展开是一条竖向时间线：思考段落弱化处理，工具步骤只给「图标 + 动作 + 结果计数」；
- * - 绝不渲染工具的原始返回：那是给模型的检索上下文（带 `[参考 N] (相关度)` 之类
- *   内部标记），端给用户既难懂又泄露实现。检索到的东西由答案正文下方的「参考来源」承载。
- *
- * 流式与历史回放共用本组件：`steps` 由调用方归一化成
- * `[{type:'reasoning', text}]` / `[{type:'tool', call}]`，另有本地的
- * `[{type:'recalled', text}]`（工具轮撤回的正文，见 store 的 onTokenReset）。
- *
- * 展开 / 收起分两层：自动层 —— 流式期间展开、回答结束（done）后收起，
- * 由 `autoOpen`（未传时退回 `active` 口径）表达；手动层 —— 用户点页眉时把
- * true / false 写回 `manualOpen`（流式中存 store 流状态，done 后随消息对象落位），
- * 手动操作优先于自动层：手动展开后 done 不再强制收起，手动收起后流式期间
- * 也不再自动展开。`manualOpen` 为 null 表示从未手动干预，跟随自动层。
- */
+/** 统一的「过程」条：把模型的思考与工具调用收敛成一条可折叠的时间线 */
 import { computed, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 import { useAutoScroll } from '../../composables/useAutoScroll'
@@ -26,15 +7,15 @@ import { toolMeta } from '../../utils/toolMeta'
 
 const props = defineProps({
   steps: { type: Array, default: () => [] },
-  /** 思考/检索是否仍在进行（回答还没开始）。 */
+  /** 思考/检索是否仍在进行（回答还没开始） */
   active: { type: Boolean, default: false },
-  /** 自动层展开态：流式中为 true，结束后为 false；未传时退回 `active`（旧口径）。 */
+  /** 自动层展开态：流式中为 true，结束后为 false；未传时退回 `active` */
   autoOpen: { type: Boolean, default: null },
-  /** 手动展开态：true / false 优先于自动层，null 表示跟随自动层。 */
+  /** 手动展开态：true / false 优先于自动层，null 表示跟随自动层 */
   manualOpen: { type: Boolean, default: null },
-  /** 用时（秒）；进行中为 null。 */
+  /** 用时（秒）；进行中为 null */
   seconds: { type: Number, default: null },
-  /** 本轮结构化引用条数，用于摘要里的「参考 N 条」。 */
+  /** 本轮结构化引用条数，用于摘要里的「参考 N 条」 */
   citationCount: { type: Number, default: 0 },
 })
 
@@ -45,17 +26,17 @@ const open = computed(() => {
   return props.autoOpen === null ? props.active : props.autoOpen
 })
 
+/** 切换信息 */
 function toggle() {
   emit('update:manualOpen', !open.value)
 }
 
-// 步骤追加/文字增长时跟随到底部；用户向上翻看时不打断。展开时强制回到底部。
+// 步骤追加/文字增长时跟随到底部；用户向上翻看时不打断
 const { scrollRef, onScroll, scrollToBottom } = useAutoScroll(() => props.steps, { deep: true })
 watch(
   open,
   (value) => {
-    // 只有流式进行中展开才跳到底部跟随；回看已完成的过程应从顶部读起，
-    // 否则一展开就被滚到底、开头的思考被切在视野上方。
+    // 只有流式进行中展开才跳到底部跟随；回看已完成的过程应从顶部读起， 否则展开时视口直接跳到底部，开头的思考会移出可视区
     if (value && props.active) scrollToBottom(true)
   },
   { flush: 'post' },
@@ -66,7 +47,7 @@ const toolCount = computed(() => props.steps.filter((s) => s.type === 'tool').le
 
 const label = computed(() => {
   if (props.active) return toolCount.value > 0 ? '正在检索资料…' : '正在思考…'
-  // 没开深度思考时只有工具步骤，别说「已完成思考」—— 那时它只是查了资料。
+  // 未开启深度思考时只有工具步骤，摘要不应显示「已完成思考」
   const parts = [hasReasoning.value ? '已完成思考' : toolCount.value ? '已查阅资料' : '已完成']
   if (hasReasoning.value && props.seconds) parts.push(`用时 ${props.seconds} 秒`)
   if (toolCount.value) parts.push(`检索 ${toolCount.value} 次`)
@@ -74,21 +55,20 @@ const label = computed(() => {
   return parts.join(' · ')
 })
 
-/**
- * 工具步骤的一句话结果。摘要由后端随 `tool_result` 帧下发并落库，
- * 前端不保留工具原始返回（那是含内部标记的模型上下文）。
- */
+/** 工具步骤的一句话结果 */
 function toolSummary(call) {
   if (call.status === 'running') return toolMeta(call.tool).progress
   if (typeof call.summary === 'string' && call.summary) return call.summary
   return '已完成'
 }
 
+/** measuredHeight信息 */
 function measuredHeight(el) {
   return `${el.getBoundingClientRect().height || el.scrollHeight}px`
 }
 
-// 用高度过渡代替 v-if 的瞬间增删：展开时从 0 长到内容高度，收起时反向收回。
+// 用高度过渡代替 v-if 的瞬间增删：展开时从 0 长到内容高度，收起时反向收回
+/** BodyEnter信息 */
 function onBodyEnter(el) {
   const height = measuredHeight(el)
   el.style.height = '0px'
@@ -100,12 +80,14 @@ function onBodyEnter(el) {
   })
 }
 
+/** BodyAfterEnter信息 */
 function onBodyAfterEnter(el) {
   el.style.height = ''
   el.style.opacity = ''
   el.style.overflow = ''
 }
 
+/** BodyLeave信息 */
 function onBodyLeave(el) {
   el.style.height = measuredHeight(el)
   el.style.opacity = '1'
@@ -116,6 +98,7 @@ function onBodyLeave(el) {
   })
 }
 
+/** BodyAfterLeave信息 */
 function onBodyAfterLeave(el) {
   el.style.height = ''
   el.style.opacity = ''
@@ -180,7 +163,7 @@ function onBodyAfterLeave(el) {
   width: 100%;
 }
 
-/* 页眉：一行低调的 ghost 文案，不铺满、不加底色 —— 铺满会变成一条几乎没内容的横条。 */
+/** 页眉：一行低调的 ghost 文案，不铺满、不加底色 —— 铺满会变成一条几乎没内容的横条 */
 .process-head {
   display: inline-flex;
   align-items: center;
@@ -241,7 +224,7 @@ function onBodyAfterLeave(el) {
   transform: rotate(-90deg);
 }
 
-/* 展开体：每个步骤自带一段轨道，圆点压在轨道顶端。 */
+/** 展开体：每个步骤自带一段轨道，圆点压在轨道顶端 */
 .process-drop-enter-active,
 .process-drop-leave-active {
   transition:
@@ -274,7 +257,7 @@ function onBodyAfterLeave(el) {
   padding-bottom: 0;
 }
 
-/* 轨道从圆点下方接出，最后一项不再向下延伸。 */
+/** 轨道从圆点下方接出，最后一项不再向下延伸 */
 .process-step::before {
   content: '';
   position: absolute;
@@ -289,7 +272,7 @@ function onBodyAfterLeave(el) {
   display: none;
 }
 
-/* 统一的 18px 图标槽：思考与工具共用，轨道从正中穿过。 */
+/** 统一的 18px 图标槽：思考与工具共用，轨道从正中穿过 */
 .process-dot {
   position: absolute;
   left: 0;
@@ -302,7 +285,7 @@ function onBodyAfterLeave(el) {
   border-radius: 50%;
 }
 
-/* 思考与工具统一使用主题蓝色；只有失败才切换到错误色。 */
+/** 思考与工具统一使用主题蓝色；只有失败才切换到错误色 */
 .process-dot.thinking {
   background: var(--color-primary-light);
   border: 1px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
@@ -346,13 +329,12 @@ function onBodyAfterLeave(el) {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   line-height: var(--leading-loose);
-  /* 思考是模型的原始推理，保留它自己的换行；弱化到次要层级 */
+  /** 思考是模型的原始推理，保留它自己的换行；弱化到次要层级 */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-/* 撤回条目：工具轮接管前已流出的正文。字号与颜色都比思考段再弱一档，
-   圆点改成空心虚线，一眼可辨「这段被收回了」。 */
+/** 撤回条目：工具轮接管前已流出的正文 */
 .process-step.recalled .process-dot {
   background: transparent;
   border: 1px dashed var(--color-border);
@@ -399,14 +381,14 @@ function onBodyAfterLeave(el) {
   white-space: nowrap;
 }
 
-/* 动作与结果之间用弱分隔点，不再依赖两个灰阶硬拼。 */
+/** 动作与结果之间用弱分隔点，不再依赖两个灰阶硬拼 */
 .process-tool-summary::before {
   content: '·';
   margin-right: 6px;
   color: var(--color-text-faint);
 }
 
-/* 没有被补足的失败步骤仍然要显示；只把动作名与图标染成错误色，摘要保持弱化。 */
+/** 没有被补足的失败步骤仍然要显示；只把动作名与图标染成错误色，摘要保持弱化 */
 .process-step.failed .process-tool-label {
   color: var(--color-error-text);
 }

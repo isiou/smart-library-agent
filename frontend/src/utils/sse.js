@@ -1,8 +1,5 @@
-/**
- * SSE 帧解析（纯函数，供 api/chat.js 与守卫脚本共用）。
- *
- * 帧以空行分隔；`event:` 只在自身帧内有效。行尾同时兼容 LF 与 CRLF——
- * 反向代理改成 CRLF 时，仍按同一套规则切帧。
+/** SSE 帧解析（纯函数，供 api/chat.js 与守卫脚本共用）
+ * @param rawFrame 参数值
  */
 export function parseFrame(rawFrame) {
   let event = 'message'
@@ -26,10 +23,7 @@ export function parseFrame(rawFrame) {
   }
 }
 
-/**
- * 从缓冲区中切出所有完整帧并派发，返回剩余的不完整尾部。
- * `dispatch` 收到的是原始帧文本；解析交给 `parseFrame`。
- */
+/** 从缓冲区中切出所有完整帧并派发，返回剩余的不完整尾部 */
 export function drainFrames(buffer, dispatch) {
   let rest = buffer.replace(/\r\n/g, '\n')
   let boundary = rest.indexOf('\n\n')

@@ -17,20 +17,21 @@ from app.schemas.knowledge import (
 
 
 def test_legacy_feq_normalizes_to_faq():
+    """测试legacyfeqnormalizesfaq信息"""
     assert normalize_knowledge_category("feq") == "常见问题"
     assert normalize_knowledge_category(" FAQ ") == "常见问题"
     assert normalize_knowledge_category("faq") == "常见问题"
 
 
 def test_unknown_category_is_rejected():
+    """测试未知分类判断rejected信息"""
     with pytest.raises(ValueError):
         normalize_knowledge_category("bogus")
 
 
 def test_create_and_update_normalize_category_and_source():
-    created = KnowledgeEntryCreate(
-        title="t", content="c", category="feq", source="manual"
-    )
+    """测试创建更新归一化分类来源信息"""
+    created = KnowledgeEntryCreate(title="t", content="c", category="feq", source="manual")
     assert created.category == "常见问题"
     assert created.source == "手动录入"
     updated = KnowledgeEntryUpdate(category="FEQ")
@@ -40,15 +41,30 @@ def test_create_and_update_normalize_category_and_source():
 
 
 def test_blank_title_is_rejected():
+    """测试空白标题判断rejected信息"""
     with pytest.raises(ValidationError):
         KnowledgeEntryCreate(title="   ", content="c")
 
 
 def _insert_legacy_entry(category: str, title: str) -> int:
+    """插入legacy条目信息
+
+    Args:
+        category: 文本结果
+        title: 文本结果
+
+    Returns:
+        整数结果
+    """
     from app.database.models import KnowledgeEntry
     from app.database.session import async_session
 
     async def run() -> int:
+        """运行信息
+
+        Returns:
+            整数结果
+        """
         async with async_session() as session:
             entry = KnowledgeEntry(
                 title=title,
@@ -62,32 +78,38 @@ def _insert_legacy_entry(category: str, title: str) -> int:
             await session.refresh(entry)
             return entry.id
 
-    kwargs = (
-        {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
-    )
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     return asyncio.run(run(), **kwargs)
 
 
 def _delete_entry(entry_id: int) -> None:
+    """删除条目信息
+
+    Args:
+        entry_id: 整数结果
+    """
     from sqlalchemy import delete
 
     from app.database.models import KnowledgeEntry
     from app.database.session import async_session
 
     async def run() -> None:
+        """运行信息"""
         async with async_session() as session:
-            await session.execute(
-                delete(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-            )
+            await session.execute(delete(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
             await session.commit()
 
-    kwargs = (
-        {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
-    )
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     asyncio.run(run(), **kwargs)
 
 
 def test_filter_by_faq_includes_legacy_feq(client, admin):
+    """测试过滤faq包含legacyfeq信息
+
+    Args:
+        client: 客户端参数
+        admin: 管理员参数
+    """
     marker = f"历史分类测试{uuid.uuid4().hex[:8]}"
     entry_id = _insert_legacy_entry("feq", marker)
     try:
@@ -105,11 +127,13 @@ def test_filter_by_faq_includes_legacy_feq(client, admin):
 
 
 def test_stats_requires_admin(client, student):
+    """测试统计requires管理员信息"""
     response = client.get("/api/v1/knowledge/stats", headers=student)
     assert response.status_code == 403
 
 
 def test_stats_returns_consistent_totals(client, admin):
+    """测试统计返回consistenttotals信息"""
     response = client.get("/api/v1/knowledge/stats", headers=admin)
     assert response.status_code == 200, response.text
     data = response.json()
@@ -147,9 +171,7 @@ async def test_recover_stale_processing_pdf_entries():
             assert row.content
     finally:
         async with async_session() as session:
-            await session.execute(
-                delete(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-            )
+            await session.execute(delete(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
             await session.commit()
 
 
@@ -182,14 +204,26 @@ def test_pdf_page_limit_is_rejected_before_processing(client, admin, monkeypatch
 
 
 def _fail_vectorize(entry, *, upgrade: bool = False):
+    """failvectorize信息"""
     raise ConnectionError("模拟嵌入服务不可用")
 
 
 def _ok_vectorize(entry, *, upgrade: bool = False):
+    """okvectorize信息"""
     return 1, 1
 
 
 def _create_entry_via_api(client, admin: dict, marker: str) -> dict:
+    """创建条目viaAPI信息
+
+    Args:
+        client: 客户端参数
+        admin: 字典结果
+        marker: 文本结果
+
+    Returns:
+        字典结果
+    """
     response = client.post(
         "/api/v1/knowledge",
         json={
@@ -208,21 +242,25 @@ class TestVectorizationContract:
     """向量化失败的 HTTP 契约：内容写入成功 = 2xx + is_vectorized=false + index_warning"""
 
     def test_list_returns_pagination_envelope_with_size(self, client, admin):
+        """测试列出返回paginationenvelopesize信息"""
         response = client.get("/api/v1/knowledge", params={"size": 5}, headers=admin)
         assert response.status_code == 200, response.text
         body = response.json()
         assert {"items", "total", "page", "size"} <= body.keys()
         assert body["size"] == 5
 
-    def test_create_index_failure_returns_201_with_warning(
-        self, client, admin, monkeypatch
-    ):
+    def test_create_index_failure_returns_201_with_warning(self, client, admin, monkeypatch):
+        """测试创建索引失败返回201warning信息
+
+        Args:
+            client: 客户端参数
+            admin: 管理员参数
+            monkeypatch: 参数值
+        """
         from app.routers import knowledge as knowledge_router
 
         monkeypatch.setattr(knowledge_router, "_vectorize_entry", _fail_vectorize)
-        created = _create_entry_via_api(
-            client, admin, f"索引失败契约{uuid.uuid4().hex[:8]}"
-        )
+        created = _create_entry_via_api(client, admin, f"索引失败契约{uuid.uuid4().hex[:8]}")
         try:
             assert created["is_vectorized"] is False
             assert created["index_warning"]
@@ -232,27 +270,29 @@ class TestVectorizationContract:
             _delete_entry(created["id"])
 
     def test_create_index_success_has_no_warning(self, client, admin, monkeypatch):
+        """测试创建索引success判断warning信息"""
         from app.routers import knowledge as knowledge_router
 
         monkeypatch.setattr(knowledge_router, "_vectorize_entry", _ok_vectorize)
-        created = _create_entry_via_api(
-            client, admin, f"索引成功契约{uuid.uuid4().hex[:8]}"
-        )
+        created = _create_entry_via_api(client, admin, f"索引成功契约{uuid.uuid4().hex[:8]}")
         try:
             assert created["is_vectorized"] is True
             assert created["index_warning"] is None
         finally:
             _delete_entry(created["id"])
 
-    def test_update_index_failure_returns_200_with_warning(
-        self, client, admin, monkeypatch
-    ):
+    def test_update_index_failure_returns_200_with_warning(self, client, admin, monkeypatch):
+        """测试更新索引失败返回200warning信息
+
+        Args:
+            client: 客户端参数
+            admin: 管理员参数
+            monkeypatch: 参数值
+        """
         from app.routers import knowledge as knowledge_router
 
         monkeypatch.setattr(knowledge_router, "_vectorize_entry", _ok_vectorize)
-        created = _create_entry_via_api(
-            client, admin, f"更新索引失败{uuid.uuid4().hex[:8]}"
-        )
+        created = _create_entry_via_api(client, admin, f"更新索引失败{uuid.uuid4().hex[:8]}")
         entry_id = created["id"]
         try:
             monkeypatch.setattr(knowledge_router, "_vectorize_entry", _fail_vectorize)
@@ -269,9 +309,14 @@ class TestVectorizationContract:
         finally:
             _delete_entry(entry_id)
 
-    def test_wechat_import_index_failure_returns_200_with_warning(
-        self, client, admin, monkeypatch
-    ):
+    def test_wechat_import_index_failure_returns_200_with_warning(self, client, admin, monkeypatch):
+        """测试wechat导入索引失败返回200warning信息
+
+        Args:
+            client: 客户端参数
+            admin: 管理员参数
+            monkeypatch: 参数值
+        """
         from app.routers import knowledge as knowledge_router
 
         monkeypatch.setattr(knowledge_router, "_vectorize_entry", _fail_vectorize)
@@ -290,18 +335,21 @@ class TestVectorizationContract:
         _delete_entry(body["id"])
 
     def test_reindex_embedding_failure_returns_503(self, client, admin, monkeypatch):
+        """测试reindex嵌入失败返回503信息
+
+        Args:
+            client: 客户端参数
+            admin: 管理员参数
+            monkeypatch: 参数值
+        """
         from app.routers import knowledge as knowledge_router
 
         monkeypatch.setattr(knowledge_router, "_vectorize_entry", _ok_vectorize)
-        created = _create_entry_via_api(
-            client, admin, f"重建失败契约{uuid.uuid4().hex[:8]}"
-        )
+        created = _create_entry_via_api(client, admin, f"重建失败契约{uuid.uuid4().hex[:8]}")
         entry_id = created["id"]
         try:
             monkeypatch.setattr(knowledge_router, "_vectorize_entry", _fail_vectorize)
-            response = client.post(
-                f"/api/v1/knowledge/{entry_id}/reindex", headers=admin
-            )
+            response = client.post(f"/api/v1/knowledge/{entry_id}/reindex", headers=admin)
             assert response.status_code == 503, response.text
             assert response.json()["detail"] == "重建语义索引失败，请稍后重试。"
         finally:
@@ -310,15 +358,21 @@ class TestVectorizationContract:
 
 class TestKnowledgeAudit:
     def test_write_operations_are_audited(self, client, admin, monkeypatch, caplog):
+        """测试写入operations判断audited信息
+
+        Args:
+            client: 客户端参数
+            admin: 管理员参数
+            monkeypatch: 参数值
+            caplog: 参数值
+        """
         import logging
 
         from app.routers import knowledge as knowledge_router
 
         caplog.set_level(logging.INFO, logger="app.audit")
         monkeypatch.setattr(knowledge_router, "_vectorize_entry", _ok_vectorize)
-        created = _create_entry_via_api(
-            client, admin, f"审计契约{uuid.uuid4().hex[:8]}"
-        )
+        created = _create_entry_via_api(client, admin, f"审计契约{uuid.uuid4().hex[:8]}")
         entry_id = created["id"]
         try:
             updated = client.put(
@@ -334,8 +388,7 @@ class TestKnowledgeAudit:
         messages = [record.getMessage() for record in caplog.records]
         for action in ("knowledge_create", "knowledge_update", "knowledge_delete"):
             assert any(
-                f"action={action}" in message and f"target={entry_id}" in message
-                for message in messages
+                f"action={action}" in message and f"target={entry_id}" in message for message in messages
             ), messages
 
 
@@ -343,19 +396,19 @@ class TestKnowledgeVisibilityContract:
     """知识库可见性：仅管理员可直接查看，游客与普通用户经助手检索获取"""
 
     def test_detail_and_list_admin_only(self, client, admin, student):
-        created = _create_entry_via_api(
-            client, admin, f"可见性契约{uuid.uuid4().hex[:8]}"
-        )
+        """测试详情列出管理员信息
+
+        Args:
+            client: 客户端参数
+            admin: 管理员参数
+            student: 学生参数
+        """
+        created = _create_entry_via_api(client, admin, f"可见性契约{uuid.uuid4().hex[:8]}")
         # 匿名 → 401（未登录）
         assert client.get(f"/api/v1/knowledge/{created['id']}").status_code == 401
         assert client.get("/api/v1/knowledge").status_code == 401
         # 普通登录用户 → 403（禁止，而不是被误当成"登录过期"踢下线）
-        assert (
-            client.get(
-                f"/api/v1/knowledge/{created['id']}", headers=student
-            ).status_code
-            == 403
-        )
+        assert client.get(f"/api/v1/knowledge/{created['id']}", headers=student).status_code == 403
         assert client.get("/api/v1/knowledge", headers=student).status_code == 403
         # 管理员 → 200
         detail = client.get(f"/api/v1/knowledge/{created['id']}", headers=admin)

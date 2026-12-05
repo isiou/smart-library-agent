@@ -50,7 +50,14 @@ class _BookIdentifierFields(BaseModel):
     @field_validator("marc_no", "call_no")
     @classmethod
     def blank_to_none(cls, v: str | None) -> str | None:
-        """将空白标识字符串归一化为 None"""
+        """将空白标识字符串归一化为 None
+
+        Args:
+            v: 参数值
+
+        Returns:
+            处理结果
+        """
         text = (v or "").strip()
         return text or None
 
@@ -70,7 +77,17 @@ class BookCreate(_BookIdentifierFields):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str) -> str:
-        """校验图书借阅状态枚举值"""
+        """校验图书借阅状态枚举值
+
+        Args:
+            v: 文本结果
+
+        Returns:
+            文本结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         if v not in BOOK_STATUSES:
             raise ValueError(f"图书状态必须是以下之一：{'、'.join(BOOK_STATUSES)}")
         return v
@@ -91,7 +108,17 @@ class BookUpdate(_BookIdentifierFields):
     @field_validator("status")
     @classmethod
     def valid_status(cls, v: str | None) -> str | None:
-        """校验可选图书借阅状态枚举值"""
+        """校验可选图书借阅状态枚举值
+
+        Args:
+            v: 参数值
+
+        Returns:
+            处理结果
+
+        Raises:
+            ValueError: 异常情形
+        """
         if v is not None and v not in BOOK_STATUSES:
             raise ValueError(f"图书状态必须是以下之一：{'、'.join(BOOK_STATUSES)}")
         return v

@@ -3,7 +3,7 @@ import { displayBorrowStatus, isOverdue } from '../src/utils/borrowing.js'
 
 const dueToday = '2026-10-24'
 const dueYesterday = '2026-10-23'
-// 构造为明确的北京时间，避免守卫随运行机器的时区得出不同日期
+// 以固定北京时间构造测试数据
 const morning = new Date('2026-10-24T09:00:00+08:00')
 const lateNight = new Date('2026-10-24T23:59:00+08:00')
 

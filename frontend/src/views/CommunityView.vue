@@ -1,12 +1,5 @@
 <script setup>
-/**
- * 兴趣图谱与学习社群（Tier 1.2）
- *
- * 赛题方向「（四）1 AI 驱动的学习社群构建」：兴趣图谱、社群智能匹配、学习伙伴撮合。
- *
- * 数据来源全部是库里已有的东西——偏好标签、借阅类目、历史检索词——用现成的
- * bge-m3 向量化后做余弦相似度。没有新增模型或向量库。
- */
+/** 兴趣图谱与学习社群（Tier 1.2） */
 import { onMounted, ref } from 'vue'
 import * as api from '../api/community'
 import { extractErrorMessage } from '../api/client'
@@ -35,14 +28,16 @@ const { loading, error, run } = useAsyncGuard('操作失败')
 const recomputeTask = useBackgroundTask()
 const { elapsed: recomputeElapsed, statusLabel: recomputeStatusLabel } = recomputeTask
 
+/**
+ * 加载Mine信息
+ */
 async function loadMine() {
   const data = await run(
     async () => {
       try {
         return await api.getMyMatches(8)
       } catch (e) {
-        // 404 是「尚未生成画像」的正常空态，不是错误；直接把英文 detail 摆出来
-        // 只会让读者以为系统坏了。
+        // 404 是「尚未生成画像」的正常空态，不是错误；直接展示英文 detail 会让读者误以为系统故障
         if (e?.response?.status === 404) {
           profileMissing.value = true
           return null
@@ -61,17 +56,19 @@ async function loadMine() {
   }
 }
 
+/** 加载信息 */
 async function loadAll() {
   const data = await run(() => api.listCommunities(), { latest: true, latestKey: 'all' })
   if (Array.isArray(data)) allCommunities.value = data
 }
 
+/** retry信息 */
 async function retryAll() {
   await loadMine()
   await loadAll()
 }
 
-/** 图谱是另一块独立数据，不参与重载的先后判定，因此不带 `latest`。 */
+/** 图谱是另一块独立数据，不参与重载的先后判定，因此不带 `latest` */
 async function loadGraph() {
   if (graphLoading.value) return
   graphLoading.value = true
@@ -83,7 +80,7 @@ async function loadGraph() {
   graphLoading.value = false
 }
 
-/** 重新计算社群是长任务：提交后轮询，完成后刷新社群、撮合与图谱。 */
+/** 重新计算社群是长任务：提交后轮询，完成后刷新社群、撮合与图谱 */
 async function recompute() {
   error.value = ''
   await recomputeTask.start(() => api.recomputeCommunities(), {
@@ -98,9 +95,10 @@ async function recompute() {
   })
 }
 
-// 重算是全量读者嵌入的昂贵操作（可能数十秒），先确认再触发，期间按钮禁用防连点。
+// 重算是全量读者嵌入的昂贵操作（可能数十秒），先确认再触发，期间按钮禁用防连点
 const showRecomputeConfirm = ref(false)
 
+/** 处理Recompute确认信息 */
 async function handleRecomputeConfirm() {
   showRecomputeConfirm.value = false
   if (recomputeTask.running.value) return
@@ -278,7 +276,7 @@ onMounted(async () => {
   font-size: var(--text-lg);
 }
 
-/* 兴趣圆片（`.chip` / `.chip.small`）只在 style.css 定义一处，本页不再重定义。 */
+/** 兴趣圆片（`.chip` / `.chip.small`）只在 style.css 定义一处，本页不再重定义 */
 .chips {
   display: flex;
   flex-wrap: wrap;

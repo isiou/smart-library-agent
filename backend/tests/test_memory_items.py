@@ -19,18 +19,25 @@ from app.database.session import async_session
 
 
 def _run_async(coro):
-    kwargs = (
-        {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
-    )
+    """运行async信息"""
+    kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
     return asyncio.run(coro, **kwargs)
 
 
 def _cleanup_items(client, headers, ids: list[int]) -> None:
+    """cleanup条目信息"""
     for item_id in ids:
         client.delete(f"/api/v1/memory/items/{item_id}", headers=headers)
 
 
 def test_memory_item_crud_and_ownership(client, student, admin):
+    """测试记忆条目crudownership信息
+
+    Args:
+        client: 客户端参数
+        student: 学生参数
+        admin: 管理员参数
+    """
     created = client.post(
         "/api/v1/memory/items",
         json={
@@ -63,22 +70,12 @@ def test_memory_item_crud_and_ownership(client, student, admin):
         admin_list = client.get("/api/v1/memory/items", headers=admin).json()
         assert all(row["id"] != item_id for row in admin_list)
         assert (
-            client.patch(
-                f"/api/v1/memory/items/{item_id}", json={"title": "x"}, headers=admin
-            ).status_code
+            client.patch(f"/api/v1/memory/items/{item_id}", json={"title": "x"}, headers=admin).status_code
             == 404
         )
-        assert (
-            client.delete(f"/api/v1/memory/items/{item_id}", headers=admin).status_code
-            == 404
-        )
+        assert client.delete(f"/api/v1/memory/items/{item_id}", headers=admin).status_code == 404
 
-        assert (
-            client.delete(
-                f"/api/v1/memory/items/{item_id}", headers=student
-            ).status_code
-            == 200
-        )
+        assert client.delete(f"/api/v1/memory/items/{item_id}", headers=student).status_code == 200
         item_id = 0
     finally:
         if item_id:
@@ -86,12 +83,13 @@ def test_memory_item_crud_and_ownership(client, student, admin):
 
 
 def test_memory_item_validation(client, student):
-    assert (
-        client.post(
-            "/api/v1/memory/items", json={"title": "   "}, headers=student
-        ).status_code
-        == 422
-    )
+    """测试记忆条目validation信息
+
+    Args:
+        client: 客户端参数
+        student: 学生参数
+    """
+    assert client.post("/api/v1/memory/items", json={"title": "   "}, headers=student).status_code == 422
     assert (
         client.post(
             "/api/v1/memory/items",
@@ -111,6 +109,12 @@ def test_memory_item_validation(client, student):
 
 
 def test_reading_preferences_roundtrip(client, student):
+    """测试阅读preferencesroundtrip信息
+
+    Args:
+        client: 客户端参数
+        student: 学生参数
+    """
     original = client.get("/api/v1/memory/preferences", headers=student).json()
     try:
         payload = {
@@ -144,9 +148,15 @@ def test_reading_preferences_roundtrip(client, student):
 
 
 def test_profile_text_and_reset_for_dedicated_user():
+    """测试资料文本重置dedicated用户信息
+
+    Returns:
+        处理结果
+    """
     from app.services.memory_store import get_user_profile_text, reset_user_memory
 
     async def create_user() -> int:
+        """创建用户信息"""
         async with async_session() as session:
             user = User(
                 username=f"memory_test_{uuid.uuid4().hex[:8]}",
@@ -159,6 +169,11 @@ def test_profile_text_and_reset_for_dedicated_user():
             return user.id
 
     async def assert_reset(user_id: int) -> None:
+        """assert重置信息
+
+        Args:
+            user_id: 整数结果
+        """
         async with async_session() as session:
             for model in (
                 UserMemoryItem,
@@ -167,13 +182,12 @@ def test_profile_text_and_reset_for_dedicated_user():
                 UserMemoryEntry,
             ):
                 count = await session.scalar(
-                    select(func.count())
-                    .select_from(model)
-                    .where(model.user_id == user_id)
+                    select(func.count()).select_from(model).where(model.user_id == user_id)
                 )
                 assert count == 0
 
     async def cleanup(user_id: int) -> None:
+        """cleanup信息"""
         async with async_session() as session:
             for model in (
                 UserMemoryItem,
@@ -189,6 +203,7 @@ def test_profile_text_and_reset_for_dedicated_user():
     try:
 
         async def seed() -> None:
+            """播种信息"""
             async with async_session() as session:
                 session.add_all(
                     [

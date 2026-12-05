@@ -11,6 +11,7 @@ from app.services.special_collection_service import parse_papers
 
 class TestParsePapers:
     def test_standard_pipe_format(self):
+        """测试standardpipe格式信息"""
         papers = parse_papers("题名一 | Plos One | 2011\n题名二 | Nature | 2019")
         assert papers == [
             {"title": "题名一", "venue": "Plos One", "year": "2011"},
@@ -24,6 +25,7 @@ class TestParsePapers:
         assert papers[0]["year"] == "2011"
 
     def test_tolerates_extra_spaces(self):
+        """测试toleratesextraspaces信息"""
         papers = parse_papers("  题名一   |   Plos  One   |   2011   ")
         assert papers[0]["title"] == "题名一"
         assert papers[0]["year"] == "2011"
@@ -36,6 +38,7 @@ class TestParsePapers:
         assert papers[0]["year"] == ""
 
     def test_year_found_anywhere_in_line(self):
+        """测试yearfoundanywhereline信息"""
         papers = parse_papers("题名一 | Plos One | 2011 | 其他元数据")
         assert papers[0]["year"] == "2011"
 
@@ -45,10 +48,12 @@ class TestParsePapers:
         assert papers[0]["year"] == "2015"
 
     def test_blank_lines_ignored(self):
+        """测试空白linesignored信息"""
         papers = parse_papers("\n\n题名一 | Plos One | 2011\n\n\n")
         assert len(papers) == 1
 
     def test_empty_input(self):
+        """测试空值输入信息"""
         assert parse_papers("") == []
         assert parse_papers(None) == []
 
@@ -96,6 +101,7 @@ class TestSchemaCoversServiceOutput:
     }
 
     def test_schema_declares_every_key(self):
+        """测试模型declaresevery键信息"""
         declared = set(ScholarProfileOut.model_fields)
         missing = self.EXPECTED_KEYS - declared
         assert not missing, f"schema 缺少字段，接口会静默丢弃它们：{sorted(missing)}"
@@ -108,6 +114,7 @@ class TestSchemaCoversServiceOutput:
 
 class TestProfileEndpoint:
     def test_unknown_item_returns_404(self, client):
+        """测试未知条目返回404信息"""
         resp = client.get("/api/v1/special-collections/99999999/profile")
         assert resp.status_code == 404
 
@@ -183,9 +190,7 @@ class TestProfileEndpoint:
             )
             await session.commit()
             try:
-                profile = await scs.scholar_profile(
-                    session, graph_corpus["item_ids"][1]
-                )
+                profile = await scs.scholar_profile(session, graph_corpus["item_ids"][1])
                 assert profile is not None
                 assert all(row["item_id"] != peer.id for row in profile["peers"])
             finally:

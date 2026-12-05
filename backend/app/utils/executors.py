@@ -20,9 +20,7 @@ _RAG_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="rag")
 # 重排模型专用单线程执行器
 _RERANK_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rerank")
 # LLM 同步调用专用有界线程池
-_LLM_EXECUTOR = ThreadPoolExecutor(
-    max_workers=LLM_EXECUTOR_THREADS, thread_name_prefix="llm"
-)
+_LLM_EXECUTOR = ThreadPoolExecutor(max_workers=LLM_EXECUTOR_THREADS, thread_name_prefix="llm")
 # 按事件循环隔离的 LLM 并发信号量映射
 _LLM_SLOTS_BY_LOOP: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
@@ -41,9 +39,7 @@ class LLMTimeoutError(RuntimeError):
     """LLM 调用超过总预算时抛出的用户友好异常"""
 
 
-async def _run_in_pool[T](
-    executor: ThreadPoolExecutor, fn: Callable[..., T], args: tuple, kwargs: dict
-) -> T:
+async def _run_in_pool[T](executor: ThreadPoolExecutor, fn: Callable[..., T], args: tuple, kwargs: dict) -> T:
     """将同步函数及其 ContextVar 上下文提交至指定线程池执行"""
     loop = asyncio.get_running_loop()
     ctx = contextvars.copy_context()
@@ -57,6 +53,11 @@ async def run_rag[T](fn: Callable[..., T], *args, **kwargs) -> T:
         fn: 同步目标函数
         *args: 位置参数
         **kwargs: 关键字参数
+        args: 参数参数
+        kwargs: 参数参数
+
+    Returns:
+        处理结果
     """
     return await _run_in_pool(_RAG_EXECUTOR, fn, args, kwargs)
 
@@ -68,6 +69,11 @@ async def run_rerank[T](fn: Callable[..., T], *args, **kwargs) -> T:
         fn: 同步目标函数
         *args: 位置参数
         **kwargs: 关键字参数
+        args: 参数参数
+        kwargs: 参数参数
+
+    Returns:
+        处理结果
     """
     return await _run_in_pool(_RERANK_EXECUTOR, fn, args, kwargs)
 
@@ -80,9 +86,7 @@ async def _run_in_llm_slot[T](fn: Callable[..., T], args: tuple, kwargs: dict) -
     # 复制 ContextVar 以向工作线程透传 request_id
     ctx = contextvars.copy_context()
     try:
-        future = loop.run_in_executor(
-            _LLM_EXECUTOR, lambda: ctx.run(fn, *args, **kwargs)
-        )
+        future = loop.run_in_executor(_LLM_EXECUTOR, lambda: ctx.run(fn, *args, **kwargs))
     except BaseException:
         slots.release()
         raise
@@ -97,9 +101,7 @@ async def _run_in_llm_slot[T](fn: Callable[..., T], args: tuple, kwargs: dict) -
     return await asyncio.shield(future)
 
 
-async def run_llm[T](
-    fn: Callable[..., T], *args, timeout: float | None = None, **kwargs
-) -> T:
+async def run_llm[T](fn: Callable[..., T], *args, timeout: float | None = None, **kwargs) -> T:
     """在 LLM 专用线程池中执行同步模型调用并应用总超时预算
 
     Args:
@@ -107,6 +109,9 @@ async def run_llm[T](
         *args: 位置参数
         timeout: 总超时秒数（小于等于 0 表示不限制）
         **kwargs: 关键字参数
+
+    Returns:
+        处理结果
 
     Raises:
         LLMTimeoutError: 调用超出指定总预算
@@ -122,9 +127,7 @@ async def run_llm[T](
         async with asyncio.timeout(budget):
             return await _run_in_llm_slot(fn, args, kwargs)
     except TimeoutError as exc:
-        logger.warning(
-            "模型调用 %s 超过 %.1fs 预算", getattr(fn, "__name__", fn), budget
-        )
+        logger.warning("模型调用 %s 超过 %.1fs 预算", getattr(fn, "__name__", fn), budget)
         raise LLMTimeoutError("AI 生成超时，请稍后重试。") from exc
 
 

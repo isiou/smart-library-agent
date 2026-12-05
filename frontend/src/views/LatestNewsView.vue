@@ -23,8 +23,7 @@ const tabs = [
   { key: 'notice', label: '通知公告' },
   { key: 'lecture', label: '讲座信息' },
 ]
-// 状态文案的映射本体在 `utils/displayLabels.js`：同一状态在列表徽章、
-// 筛选下拉与详情里必须同一副面孔。
+// 状态文案的映射本体在 `utils/displayLabels.js`：同一状态在列表徽章、 筛选下拉与详情里必须使用同一文案
 const statusLabels = NEWS_STATUS
 const statusFilters = ['published', 'pending', 'withdrawn', 'rejected'].map((key) => ({
   key,
@@ -46,12 +45,13 @@ const pageSize = 20
 const editForm = ref({})
 const errorAction = ref(null)
 
-// 列表与同步状态是两个数据集、两条防过期线（原实现共享一个 loadSeq）。
-// 状态请求用独立 guard 实例：它由列表收口后追加发出，旧实现里它不碰
-// loading 也不进错误横幅 —— 共用主 guard 会让 loading 在状态请求期间重新点亮。
+// 列表与同步状态是两个数据集、两条防过期线，状态请求必须用独立 guard 实例： 共用主 guard 会让 loading 在状态请求期间重新点亮
 const { loading, error, run: runList } = useAsyncGuard('消息加载失败，请稍后重试。')
 const { run: runStatus } = useAsyncGuard()
 
+/**
+ * 加载信息
+ */
 async function load() {
   errorAction.value = null
   const result = await runList(
@@ -70,14 +70,16 @@ async function load() {
   if (!result) return
   items.value = result.items
   total.value = result.total
-  // 同步状态是附加信息，不能阻塞列表收口；慢请求会让整页停在「正在加载」。
+  // 同步状态是附加信息，不能阻塞列表收口；慢请求会让整页停在「正在加载」
   if (isAdmin.value) loadStatus()
   else status.value = null
 }
 
+/**
+ * 加载状态
+ */
 async function loadStatus() {
-  // 状态拉取失败按「无状态」处理（返回 null），不进错误横幅；undefined 只剩
-  // 「过期丢弃」一种含义，不能覆盖新请求已写入的状态。
+  // 状态拉取失败按「无状态」处理（返回 null），不进错误横幅；undefined 只剩 「过期丢弃」一种含义，不能覆盖新请求已写入的状态
   const nextStatus = await runStatus(
     async () => {
       try {
@@ -92,7 +94,7 @@ async function loadStatus() {
   status.value = nextStatus
 }
 
-/** 撤下 / 改状态后当前页可能已经空了，回退一页再取。 */
+/** 撤下 / 改状态后当前页可能已经空了，回退一页再取 */
 async function reloadKeepingPage() {
   await load()
   if (!items.value.length && page.value > 1) {
@@ -108,7 +110,7 @@ watch([activeCategory, activeStatus, query], () => {
   searchTimer = setTimeout(load, query.value ? 250 : 0)
 })
 watch(isAdmin, (admin) => {
-  // 角色被撤下时，上一身份打开的待审核详情/编辑表单不能继续留在屏幕上。
+  // 角色被撤下时，上一身份打开的待审核详情/编辑表单不能继续留在屏幕上
   if (!admin) {
     viewing.value = null
     editingId.value = null
@@ -119,11 +121,13 @@ onMounted(load)
 // 卸载要清掉待触发的防抖：否则离开本页后它照样会发一次列表请求
 onUnmounted(() => clearTimeout(searchTimer))
 
-// 手动同步是后台任务：提交立即返回 202，整轮抓取 + AI 审核按 task_id 轮询。
-// start() 到终态才 resolve，`syncing` 因此覆盖整个后台执行期，按钮不会提前恢复。
+// 手动同步是后台任务：提交立即返回 202，整轮抓取 + AI 审核按 task_id 轮询
 const syncTask = useBackgroundTask()
 const { elapsed: syncTaskElapsed, statusLabel: syncTaskStatusLabel } = syncTask
 
+/**
+ * 同步信息
+ */
 async function sync() {
   if (syncing.value) return
   syncing.value = true
@@ -138,8 +142,7 @@ async function sync() {
       },
       onError: (err) => {
         if (err?.response?.status === 409) {
-          // 同步面板 / 定时任务正在跑（detail 无 task_id）：瞬时冲突，轻提示即可。
-          // 同 key 任务在跑的 409 带 task_id，useBackgroundTask 已转投轮询，不会到这里。
+          // 同步面板 / 定时任务正在跑（detail 无 task_id）：瞬时冲突，轻提示即可
           notify(extractErrorMessage(err, '同步失败，请检查网络或服务日志。'), 'error')
         } else {
           error.value = extractErrorMessage(err, '同步失败，请检查网络或服务日志。')
@@ -152,6 +155,7 @@ async function sync() {
   }
 }
 
+/** 打开Detail信息 */
 async function openDetail(item) {
   try {
     viewing.value = await newsApi.getLatestNews(item.id)
@@ -161,6 +165,11 @@ async function openDetail(item) {
   }
 }
 
+/**
+ * 启动Edit信息
+ *
+ * @param item 参数值
+ */
 async function startEdit(item) {
   try {
     const fullItem = await newsApi.getLatestNews(item.id)
@@ -179,6 +188,12 @@ async function startEdit(item) {
   }
 }
 
+/**
+ * 保存Edit信息
+ *
+ * @param item 参数值
+ * @param statusValue 参数值
+ */
 async function saveEdit(item, statusValue) {
   saving.value = true
   try {
@@ -200,6 +215,12 @@ async function saveEdit(item, statusValue) {
   }
 }
 
+/**
+ * 设置状态
+ *
+ * @param item 参数值
+ * @param nextStatus 参数值
+ */
 async function setStatus(item, nextStatus) {
   if (statusSavingIds.value.includes(item.id)) return
   statusSavingIds.value = [...statusSavingIds.value, item.id]
@@ -217,6 +238,7 @@ async function setStatus(item, nextStatus) {
   }
 }
 
+/** retry错误信息 */
 async function retryError() {
   const action = errorAction.value
   error.value = ''
@@ -225,6 +247,7 @@ async function retryError() {
   else await load()
 }
 
+/** 页码Change信息 */
 function pageChange(next) {
   page.value = next
   load()
@@ -320,8 +343,7 @@ function pageChange(next) {
       <span class="muted small">{{ isAdmin ? '可尝试更换栏目或关键词' : '新消息发布后会显示在这里' }}</span>
     </div>
 
-    <!-- 列表容器不加 aria-live：切换栏目/翻页会整列重渲染，读屏会把所有卡片正文念一遍。
-         只播报结果条数，作为筛选与翻页的唯一读屏反馈。 -->
+    <!-- 列表容器不加 aria-live：切换栏目/翻页会整列重渲染，读屏会把所有卡片正文念一遍 -->
     <section v-else class="news-list">
       <p class="sr-only" role="status" aria-live="polite">共 {{ total }} 条消息</p>
       <article v-for="item in items" :key="item.id" class="news-card">
@@ -551,7 +573,7 @@ function pageChange(next) {
   background: var(--color-warning-bg);
 }
 
-/* 讲座徽章用共享的紫色强调令牌：暗色主题有对应一组值，不需要本页再各写一份。 */
+/** 讲座徽章用共享的紫色强调令牌：暗色主题有对应一组值，不需要本页再各写一份 */
 .category-lecture {
   color: var(--color-accent);
   background: var(--color-accent-bg);
@@ -636,8 +658,7 @@ function pageChange(next) {
   text-decoration: none;
 }
 
-/* 外链悬停：与本页 .read-more 同款下划线。全局 a:hover 已统一用文字色，
-   链接本身没有下划线时必须自己给出可点反馈。 */
+/** 外链悬停：与本页 .read-more 同款下划线 */
 .original-link:hover {
   text-decoration: underline;
 }
@@ -805,7 +826,7 @@ function pageChange(next) {
   margin-top: var(--space-1);
 }
 
-/* 加载占位块：竖排（图标在上、文案在下）。外壳属性见 style.css 的 .state-card。 */
+/** 加载占位块：竖排（图标在上、文案在下） */
 .state-card {
   display: grid;
   place-items: center;

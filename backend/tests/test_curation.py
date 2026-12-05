@@ -82,9 +82,7 @@ class TestParseCuration:
 
     def test_fabricated_item_ids_are_dropped(self):
         """展项 id 不存在时整个解析结果被丢弃"""
-        parsed = scs._parse_curation(
-            json.dumps(_curation_payload(999)), {7}, stop_count=6
-        )
+        parsed = scs._parse_curation(json.dumps(_curation_payload(999)), {7}, stop_count=6)
         assert parsed is None
 
     def test_stop_count_caps_the_route(self):
@@ -128,9 +126,7 @@ def fake_curation(monkeypatch, graph_corpus):
 
 def _create_exhibition(client, headers, wait_for_task, **payload) -> dict:
     """经后台任务创建展览并返回任务结果"""
-    response = client.post(
-        "/api/v1/special-collections/exhibitions", json=payload, headers=headers
-    )
+    response = client.post("/api/v1/special-collections/exhibitions", json=payload, headers=headers)
     assert response.status_code == 202, response.text
     task = wait_for_task(client, headers, response.json()["task_id"])
     assert task["status"] == "done", task
@@ -140,9 +136,7 @@ def _create_exhibition(client, headers, wait_for_task, **payload) -> dict:
 class TestCurationCrud:
     """展览的创建、发布、更新、删除与权限"""
 
-    def test_admin_creates_a_draft(
-        self, client, login_headers, fake_curation, wait_for_task
-    ):
+    def test_admin_creates_a_draft(self, client, login_headers, fake_curation, wait_for_task):
         """管理员创建策展落为草稿并携带完整字段"""
         body = _create_exhibition(
             client,
@@ -173,12 +167,7 @@ class TestCurationCrud:
         )
         public_list = client.get("/api/v1/special-collections/exhibitions").json()
         assert all(row["id"] != created["id"] for row in public_list)
-        assert (
-            client.get(
-                f"/api/v1/special-collections/exhibitions/{created['id']}"
-            ).status_code
-            == 404
-        )
+        assert client.get(f"/api/v1/special-collections/exhibitions/{created['id']}").status_code == 404
 
         published = client.patch(
             f"/api/v1/special-collections/exhibitions/{created['id']}/status",
@@ -189,16 +178,9 @@ class TestCurationCrud:
         assert published.json()["status"] == "published"
         public_list = client.get("/api/v1/special-collections/exhibitions").json()
         assert any(row["id"] == created["id"] for row in public_list)
-        assert (
-            client.get(
-                f"/api/v1/special-collections/exhibitions/{created['id']}"
-            ).status_code
-            == 200
-        )
+        assert client.get(f"/api/v1/special-collections/exhibitions/{created['id']}").status_code == 200
 
-    def test_update_and_delete(
-        self, client, login_headers, fake_curation, wait_for_task
-    ):
+    def test_update_and_delete(self, client, login_headers, fake_curation, wait_for_task):
         """展览可更新与删除"""
         admin_headers = login_headers(client, "admin")
         created = _create_exhibition(
@@ -222,21 +204,14 @@ class TestCurationCrud:
             headers=admin_headers,
         )
         assert deleted.status_code == 200
-        assert (
-            client.get(
-                f"/api/v1/special-collections/exhibitions/{created['id']}"
-            ).status_code
-            == 404
-        )
+        assert client.get(f"/api/v1/special-collections/exhibitions/{created['id']}").status_code == 404
 
     def test_published_line_cannot_be_emptied_by_put(
         self, client, login_headers, fake_curation, wait_for_task
     ):
         """已发布展览不能通过更新清空展项"""
         admin_headers = login_headers(client, "admin")
-        created = _create_exhibition(
-            client, admin_headers, wait_for_task, theme="红树林修复"
-        )
+        created = _create_exhibition(client, admin_headers, wait_for_task, theme="红树林修复")
         published = client.patch(
             f"/api/v1/special-collections/exhibitions/{created['id']}/status",
             json={"status": "published"},
@@ -249,18 +224,14 @@ class TestCurationCrud:
             headers=admin_headers,
         )
         assert emptied.status_code == 422
-        still = client.get(
-            f"/api/v1/special-collections/exhibitions/{created['id']}"
-        ).json()
+        still = client.get(f"/api/v1/special-collections/exhibitions/{created['id']}").json()
         assert still["stops"]
         client.delete(
             f"/api/v1/special-collections/exhibitions/{created['id']}",
             headers=admin_headers,
         )
 
-    def test_guest_and_non_admin_are_rejected(
-        self, client, login_headers, fake_curation, wait_for_task
-    ):
+    def test_guest_and_non_admin_are_rejected(self, client, login_headers, fake_curation, wait_for_task):
         """游客与非管理员的策展及展览管理操作被拒绝"""
         assert (
             client.post(
@@ -279,9 +250,7 @@ class TestCurationCrud:
             == 403
         )
         # 已存在展线的管理操作也必须拒绝，不能只守 POST
-        created = _create_exhibition(
-            client, login_headers(client, "admin"), wait_for_task, theme="权限测试"
-        )
+        created = _create_exhibition(client, login_headers(client, "admin"), wait_for_task, theme="权限测试")
         assert (
             client.put(
                 f"/api/v1/special-collections/exhibitions/{created['id']}",
@@ -332,9 +301,7 @@ class TestCurationCrud:
 class TestCurationCandidateVisibility:
     """策展候选的可见性"""
 
-    async def test_semantic_hits_cannot_smuggle_archived_items(
-        self, graph_corpus, monkeypatch
-    ):
+    async def test_semantic_hits_cannot_smuggle_archived_items(self, graph_corpus, monkeypatch):
         """归档条目不能经语义命中进入策展候选"""
         async with async_session() as session:
             archived = SpecialCollectionItem(
@@ -364,9 +331,7 @@ class TestCurationCandidateVisibility:
                         "score": 0.8,
                     },
                 ]
-                monkeypatch.setattr(
-                    sc_curation, "retrieve_special", lambda *args, **kwargs: hits
-                )
+                monkeypatch.setattr(sc_curation, "retrieve_special", lambda *args, **kwargs: hits)
                 items = await scs._curation_candidates(
                     session,
                     theme="测试",
@@ -414,9 +379,7 @@ class TestCurationFailureLogging:
 class TestCurationAudit:
     """展览写操作的审计"""
 
-    def test_exhibition_writes_are_audited(
-        self, client, login_headers, fake_curation, wait_for_task, caplog
-    ):
+    def test_exhibition_writes_are_audited(self, client, login_headers, fake_curation, wait_for_task, caplog):
         """SE-01：展览创建 / 更新 / 发布 / 删除成功路径各记一条审计，只记主键不记叙事"""
         import logging
 

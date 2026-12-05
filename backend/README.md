@@ -10,7 +10,7 @@
 | LLM 编排 | LangChain + LangGraph（`langchain.agents.create_agent`）                                    |
 | 对话模型 | DeepSeek（`ChatOpenAI` Responses API，默认）或本地 Ollama `ChatOllama`，见 `llm_factory`    |
 | 嵌入     | 本地 Ollama `bge-m3`（`OllamaEmbeddings`）                                                  |
-| 重排序   | `sentence-transformers` `CrossEncoder`，`BAAI/bge-reranker-v2-m3`                           |
+| 重排     | `sentence-transformers` `CrossEncoder`，`BAAI/bge-reranker-v2-m3`                           |
 | 向量库   | ChromaDB（**3 个 collection**，本地持久化）                                                 |
 | 关系库   | SQLite + SQLAlchemy async（**38 张表**，**仅支持 SQLite**）                                 |
 | 认证     | JWT (**HS256**) + bcrypt                                                                    |
@@ -224,7 +224,7 @@ backend/
 | `exhibitions`              | id, title, subtitle, period, curator, theme, narrative, stops/sections(JSON), tags, graph_nodes, layout, sources, provider, created_by(FK)                          |
 | `exhibition_stops`         | id, exhibition_id(FK), item_id(FK), order_index, title, caption                                                                                                     |
 
-**阅读推广 / 官网内容 / 社群 / 馆藏洞察**
+**阅读推广 / 最新消息 / 社群 / 馆藏分析**
 
 | 表                    | 主要字段                                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -236,8 +236,7 @@ backend/
 
 - `DATABASE_URL` 必须是 `sqlite+aiosqlite://...`，其他取值在导入时直接抛错（设计如此，避免静默降级）。
 - 默认库文件：`backend/data/db/library.db`；连接池为 `NullPool`，connect 事件里逐个连接设置：
-  `foreign_keys=ON`、`temp_store=MEMORY`、`busy_timeout=15000`、`journal_mode=WAL`、`synchronous=NORMAL`。
-  详见下文「SQLite 注意事项」。
+  `foreign_keys=ON`、`temp_store=MEMORY`、`busy_timeout=15000`、`journal_mode=WAL`、`synchronous=NORMAL`。详见下文「SQLite 注意事项」。
 
 ### 数据目录（`backend/data/`）
 
@@ -261,8 +260,7 @@ backend/
 
 ### ChromaDB 集合（3 个）
 
-`knowledge_entries`、`regulations`、**`special_collections`**，
-持久化目录 `backend/data/chroma_db`。
+`knowledge_entries`、`regulations`、**`special_collections`**，持久化目录 `backend/data/chroma_db`。
 
 特藏单独一个集合是有意的：特藏检索不应被通用 FAQ 文本稀释。
 
@@ -271,16 +269,15 @@ backend/
 
 ## API 端点
 
-共 **158 个端点，分布在 22 个 router** 中。接口风格、分页与异步任务约定见根目录
-[`API_STYLE.md`](../API_STYLE.md)。
+共 **158 个端点，分布在 22 个路由模块** 中。接口风格、分页与异步任务约定见根目录[`API_STYLE.md`](../API_STYLE.md)。
 
 ### Health（3）
 
-| 方法 | 路径                   | 认证 | 说明                                                               |
-| ---- | ---------------------- | ---- | ------------------------------------------------------------------ |
-| GET  | `/api/v1/health`       | 否   | 轻量存活检查（兼容旧探活）                                         |
-| GET  | `/api/v1/health/live`  | 否   | 进程存活，不触依赖                                                 |
-| GET  | `/api/v1/health/ready` | 否   | 逐项检查 DB/Chroma/嵌入；外部依赖失败标 degraded，核心失败返回 503 |
+| 方法 | 路径                   | 认证 | 说明                                                                     |
+| ---- | ---------------------- | ---- | ------------------------------------------------------------------------ |
+| GET  | `/api/v1/health`       | 否   | 轻量存活检查（兼容旧探活）                                               |
+| GET  | `/api/v1/health/live`  | 否   | 进程存活，不触依赖                                                       |
+| GET  | `/api/v1/health/ready` | 否   | 逐项检查 SQLite/ChromaDB/嵌入；外部依赖失败标 degraded，核心失败返回 503 |
 
 ### Auth（4）
 
@@ -311,13 +308,7 @@ backend/
 
 `session_id` 必须匹配 `^[A-Za-z0-9_-]{8,64}$`；游客还必须带 `guest-` 前缀。
 
-`POST /chat/messages` 另有三个提问选项：`deep_think`（本轮启用思考模式，命中另一张
-编译好的图）、`web_search`（本轮允许联网搜索）、`attachment_ids`（本轮随消息发送的
-附件 id 列表，最多 `MAX_ATTACHMENTS_PER_MESSAGE` 个）。图片以 base64 原生内容块发送；
-文档默认把抽取出的正文注入上下文，`ATTACHMENT_PARSER=deepseek` 时改为先上传 Files API、
-用 `input_file` 块透传（失败回退正文）。附件抽取、原件存储与归属校验见
-`app/services/attachment_service.py`，标题生成见 `app/services/chat_title_service.py`。
-LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<id>:<sid>`）。
+`POST /chat/messages` 另有三个提问选项：`deep_think`（本轮启用思考模式，命中另一张编译好的图）、`web_search`（本轮允许联网搜索）、`attachment_ids`（本轮随消息发送的附件 id 列表，最多 `MAX_ATTACHMENTS_PER_MESSAGE` 个）。图片以 base64 原生内容块发送；文档默认把抽取出的正文注入上下文，`ATTACHMENT_PARSER=deepseek` 时改为先上传 Files API、用 `input_file` 块透传（失败回退正文）。附件抽取、原件存储与归属校验见 `app/services/attachment_service.py`，标题生成见 `app/services/chat_title_service.py`。LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<id>:<sid>`）。
 
 ### Books（6）
 
@@ -332,8 +323,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 
 ### Catalog（6）
 
-`BOOK_DATA_SOURCE=online` 时前端改用这组端点；`db` 模式下检索/详情/馆藏返回 409，
-`config` 仍可读取，用于前端判断当前模式。
+`BOOK_DATA_SOURCE=online` 时前端改用这组端点；`db` 模式下检索/详情/馆藏返回 409，`config` 仍可读取，用于前端判断当前模式。
 
 | 方法 | 路径                                       | 认证         | 说明                                             |
 | ---- | ------------------------------------------ | ------------ | ------------------------------------------------ |
@@ -388,11 +378,7 @@ LangGraph 的 thread id 会按主体命名空间隔离（`guest:<sid>` / `user:<
 > （`require_admin`）：知识库正文与板块仅管理员可直接查看，所有用户（含游客）
 > 只能通过智能助手检索获取内容。
 
-PDF 导入的文本提取有两条轨道，由 `KNOWLEDGE_OCR_PROVIDER` 选择：默认 `local` 用 pypdf；
-`deepseek` 在流水线步骤 1 调 `app/services/deepseek/ocr.py`（`POST {base}/v1/tools/ocr`，
-按页识别并剥离坐标标记），`OcrError` 只记 warning 并回退 pypdf，回合照常完成。OCR 与
-`refine` 无关地总会执行，所以付费轨无论是否勾选整理都计一次 `ADMIN_AI_LIMIT`；
-判定条件 `_ocr_track_enabled()` 由配额计数与步骤 1 共用。
+PDF 导入的文本提取有两条轨道，由 `KNOWLEDGE_OCR_PROVIDER` 选择：默认 `local` 用 pypdf；`deepseek` 在流水线步骤 1 调 `app/services/deepseek/ocr.py`（`POST {base}/v1/tools/ocr`，按页识别并剥离坐标标记），`OcrError` 只记 warning 并回退 pypdf，回合照常完成。OCR 与 `refine` 无关地总会执行，所以付费轨无论是否勾选整理都计一次 `ADMIN_AI_LIMIT`；判定条件 `_ocr_track_enabled()` 由配额计数与步骤 1 共用。
 
 ### Memory（12）
 
@@ -505,14 +491,7 @@ PDF 导入的文本提取有两条轨道，由 `KNOWLEDGE_OCR_PROVIDER` 选择�
 | GET  | `/api/v1/layout/locate` | 否   | —     | 索书号/馆藏地 → 楼层 / 分区 / 目录架号   |
 | GET  | `/api/v1/layout/stats`  | 否   | —     | 各学科区在馆册数（首次计算后缓存）       |
 
-> 布局数据来自 `resources/library_layout.json`（v5.1 直角化手动描点模型）。  
-> 所有轮廓、图元与中庭吸附到 1px 正交网格；中庭统一为 72×106 的居中矩形，  
-> `openAreas` 是叠加边界而非楼板孔洞。当前只含 v5 主色块与中庭，没有卫生间、  
-> 楼梯、房间号等设施点。接口不会返回书架级 XY；多书架段通过 `feature_ids` /  
-> `anchors` 返回，空分组保留在数据中但不进入图例。`/locate` 的 `shelf_number`  
-> 会按 `features[].shelfStart` / `shelfEnd` 选中具体书架段；例如 46–60 段只返回  
-> 该 feature。定位结果的 `status` / `instruction` 必须如实展示目录、分类兜底或  
-> “仅到楼层”的精度。三个端点均公开。
+> 布局数据来自 `resources/library_layout.json`（v5.1 直角化手动描点模型）。所有轮廓、图元与中庭吸附到 1px 正交网格；中庭统一为 72×106 的居中矩形，`openAreas` 是叠加边界而非楼板孔洞。当前只含 v5 主色块与中庭，没有卫生间、楼梯、房间号等设施点。接口不会返回书架级 XY；多书架段通过 `feature_ids` / `anchors` 返回，空分组保留在数据中但不进入图例。`/locate` 的 `shelf_number` 会按 `features[].shelfStart` / `shelfEnd` 选中具体书架段；例如 46–60 段只返回该 feature。定位结果的 `status` / `instruction` 必须如实展示目录、分类兜底或“仅到楼层”的精度。三个端点均公开。
 
 ### Activities（10）
 
@@ -614,19 +593,11 @@ Admin 路由的全部端点都需要 `require_admin`（`user.role == "admin"`）
 | POST | `/api/v1/speech/asr`          | 可选 | 整段转写：形状校验 → 代理 DeepSeek ASR；形状不合规 422，上游不可用 503      |
 | WS   | `/api/v1/speech/tts`          | 可选 | TTS 流式桥接；不在 OpenAPI 里，协议见 `app/services/speech/tts.py`          |
 
-引擎解析只在 `app/services/speech/engines.py::resolve_speech_engines()`：`SPEECH_PROVIDER=auto`
-时有 `DEEPSEEK_API_KEY` 用 `deepseek`、否则 `browser`；`deepseek` 缺 Key 时两端返回 `none`。
+引擎解析只在 `app/services/speech/engines.py::resolve_speech_engines()`：`SPEECH_PROVIDER=auto` 时有 `DEEPSEEK_API_KEY` 用 `deepseek`、否则 `browser`；`deepseek` 缺 Key 时两端返回 `none`。
 
-ASR 只接受 16 位 PCM WAV 或 Ogg Opus，上限 8 MiB、时长上限 120 秒（WAV 按头时长，Ogg 按末页
-granule 位置换算，解析不出有效 granule 时只按体积放行）；`duration_ms` 非整数时
-归一为 0。TTS 桥接的客户端帧依次为 `{"type":"start","token"?,"voice_id"?}`、
-若干 `{"event":"text","text"}` 与 `{"event":"finish_text"}`，服务端回二进制 24 kHz 16 位
-单声道 PCM，收尾发 `{"event":"finish"}` 或 `{"event":"error","message"}`。
+ASR 只接受 16 位 PCM WAV 或 Ogg Opus，上限 8 MiB、时长上限 120 秒（WAV 按头时长，Ogg 按末页 granule 位置换算，解析不出有效 granule 时只按体积放行）；`duration_ms` 非整数时归一为 0。TTS 桥接的客户端帧依次为 `{"type":"start","token"?,"voice_id"?}`、若干 `{"event":"text","text"}` 与 `{"event":"finish_text"}`，服务端回二进制 24 kHz 16 位单声道 PCM，收尾发 `{"event":"finish"}` 或 `{"event":"error","message"}`。
 
-TTS 限界：单连接累计 10000 计费字符（汉字算 2、其余算 1）与 64 KiB 文本、首帧等待 10 秒、
-文本帧空闲 60 秒、每主体并发 1 路（登录按账号、游客按 IP）。上游 `Authorization` 由后端添加，
-出站连接 `proxy=None`；音色白名单只有 `stella` / `tide`。ASR 与 TTS 共用 `SPEECH_LIMIT`
-限流桶（默认 10 分钟 30 次），与对话、AI 解读、管理端三组桶独立。
+TTS 限界：单连接累计 10000 计费字符（汉字算 2、其余算 1）与 64 KiB 文本、首帧等待 10 秒、文本帧空闲 60 秒、每主体并发 1 路（登录按账号、游客按 IP）。上游 `Authorization` 由后端添加，出站连接 `proxy=None`；音色白名单只有 `stella` / `tide`。ASR 与 TTS 共用 `SPEECH_LIMIT` 限流桶（默认 10 分钟 30 次），与对话、AI 解读、管理端三组桶独立。
 
 ## 服务层
 
@@ -642,32 +613,24 @@ chat model (llm_factory) + ToolRegistry.get_all()
 ```
 
 - **按人格编译多张图**（`_agents` 以人格 key 为索引），共享模型/工具/checkpointer/store。
-  人格影响身份与语气，因此属于 system prompt，而不是每轮向模型解释一遍。
-  人格块**前置**，使基础提示词的溯源与引用规则在冲突时仍然优先。
+  人格影响身份与语气，因此属于 system prompt，而不是每轮向模型解释一遍。人格块**前置**，使基础提示词的溯源与引用规则在冲突时仍然优先。
 - `_get_agent(persona)` 懒加载 + 双重检查加锁；`asyncio.Lock` 在类定义时直接构造
   （Python 3.10+ 的 asyncio 原语在首次使用时才绑定事件循环，无需懒创建）。
 - `run_stream()` 产出规范化事件：`metadata`、`token`、`tool_call`、`tool_result`、`error`、`done`，
-  整体包在 `asyncio.timeout(120)` 内，避免 Provider 挂起长期占用请求。
-  `metadata` 是保留帧：仅回执服务端 `session_id`，没有第二段载荷，前端
-  （`api/chat.js` 的 `HANDLERS`）不注册处理器。
+  整体包在 `asyncio.timeout(120)` 内，避免 Provider 挂起长期占用请求。`metadata` 是保留帧：仅回执服务端 `session_id`，没有第二段载荷，前端（`api/chat.js` 的 `HANDLERS`）不注册处理器。
 - `_build_user_context()` 仅在命中推荐/偏好类关键词时拼接读者画像
   （`[读者画像 — 用于个性化推荐]` + `[用户当前问题]`），普通检索类问题不注入，以保持提示精简。
 - **生命周期块每轮都注入**（不同于读者画像）：新生的服务重点对普通提问同样适用。
 
 ### RAG 引用溯源（`sources` 事件）
 
-工具通常向模型返回文本；`fetch_web_page` 还可以返回多模态图片内容块，但结构化引用
-没有别的通道交回 HTTP 处理器。因此：
+工具通常向模型返回文本；`fetch_web_page` 还可以返回多模态图片内容块，但结构化引用没有别的通道交回 HTTP 处理器。因此：
 
 1. 路由在 `POST /chat/messages` 中创建一个请求级 `SourcesCollector`，放入 `app/utils/context.py` 的 ContextVar；
 2. `search_knowledge_base` / `search_special_collections` / `search_latest_news` 检索后调用
-   `collector.add(...)`；`search_web` / `fetch_web_page` 也会把网络结果以
-   `collection="web"` 加入，`source_url` 用于前端直接打开外链；同一 URL 由收集器去重；
-   **`add()` 返回的全局编号必须写回工具返回给模型的文本**（`[参考 N]`），
-   否则模型在正文里无号可标，来源面板有内容而答案里没有角标；
+   `collector.add(...)`；`search_web` / `fetch_web_page` 也会把网络结果以 `collection="web"` 加入，`source_url` 用于前端直接打开外链；同一 URL 由收集器去重；**`add()` 返回的全局编号必须写回工具返回给模型的文本**（`[参考 N]`），否则模型在正文里无号可标，来源面板有内容而答案里没有角标；
 3. 路由在每次 `tool_result` 后、来源数量变化时提前发一次 SSE `sources` 帧，收尾再发最终一次；
-   这样最终回答流式期间 `citationCount` 已经有值，`[参考 N]` 能即时渲染成角标；
-   只等收尾发会让前端在整个流式期间把角标剥掉，回答结束后才突然出现；
+   这样最终回答流式期间 `citationCount` 已经有值，`[参考 N]` 能即时渲染成角标；只等收尾发会让前端在整个流式期间把角标剥掉，回答结束后才突然出现；
 4. 引用同时写入 `chat_messages.sources`（JSON 列），`MessageResponse.sources` 让历史消息无需重放 SSE 也能展示。
    前端把馆内资料与网络来源分组展示，网络项带虚线边框、「外链」徽章，并在新标签页打开。
 
@@ -677,9 +640,7 @@ chat model (llm_factory) + ToolRegistry.get_all()
 
 ### 结构化书目卡片（`cards` 事件）
 
-`recommend_books`、`search_books` 与 `get_book_location` 除了返回给模型的文本，还会通过
-`app/tools/common.py::publish_books_card()` 把书目与馆藏位置写入请求级
-`app/utils/context.py::CardCollector`。字段全部来自本地数据库或 OPAC，模型不参与填写。
+`recommend_books`、`search_books` 与 `get_book_location` 除了返回给模型的文本，还会通过 `app/tools/common.py::publish_books_card()` 把书目与馆藏位置写入请求级 `app/utils/context.py::CardCollector`。字段全部来自本地数据库或 OPAC，模型不参与填写。
 
 1. 同一 `(kind, mode)` 的多次工具调用合并成一张卡片，按书目编号或题名去重；
 2. 路由在流结束、`done` 之前发出 SSE `cards` 帧，失败路径同样发；
@@ -687,43 +648,23 @@ chat model (llm_factory) + ToolRegistry.get_all()
 4. 收口时按正文 `《…》` 引用顺序把推荐候选前置；只改顺序，字段仍来自工具。
    卡片带可选的 `featured_count`，表示命中了多少本正文引用，供前端决定提示文案；
 5. 前端 `BookResultCards.vue` 按 `mode` 渲染“候选书目 / 检索结果 / 馆藏位置”，
-   推荐与检索用横向书架、一屏 2 本，支持左右拖动/滑动，标题右侧箭头也可点击翻页；卡片内固定书名两行、
-   作者行、出版社行、横线、索书号行，保证字段对齐；馆藏位置保留单列。推荐反馈固定在
-   卡片底部操作行（桌面与触屏一致），检索结果与馆藏
-   位置不显示反馈；没有 `cards` 的旧消息退回正文书名解析。
+   推荐与检索用横向书架、一屏 2 本，支持左右拖动/滑动，标题右侧箭头也可点击翻页；卡片内固定书名两行、作者行、出版社行、横线、索书号行，保证字段对齐；馆藏位置保留单列。推荐反馈固定在卡片底部操作行（桌面与触屏一致），检索结果与馆藏位置不显示反馈；没有 `cards` 的旧消息退回正文书名解析。
 6. 在线检索列表不返回复本；对可见的 `source=opac` 条目，前端按 `marc_no`
-   请求 `/api/v1/catalog/books/{marc_no}/holdings`，显示“馆藏 N / 无馆藏 / 馆藏未知”。
-   横向书架只预取首屏两张，其余滚动到附近再查；不要为了卡片在检索/推荐工具里逐条
-   抓取馆藏，那会把一次检索变成 N 次外部请求。
+   请求 `/api/v1/catalog/books/{marc_no}/holdings`，显示“馆藏 N / 无馆藏 / 馆藏未知”。横向书架只预取首屏两张，其余滚动到附近再查；不要为了卡片在检索/推荐工具里逐条抓取馆藏，那会把一次检索变成 N 次外部请求。
 
-网页图片卡片是另一种 `cards` 分组：`fetch_web_page` 从公开页面提取图片，
-`search_web_images` 通过百度千帆图片模态按主题检索图片；两者经
-`web_image_service` 做 SSRF、类型与大小校验后落到 `WEB_IMAGE_CACHE_DIR`，再发布
-`{kind: "web_images", mode: "page|search", items: [...]}`。重复网页的图片会追加到同一卡片，
-工具完成时通过 SSE 提前发送，卡片只保存同源缓存路径与来源页，
-不保存远程 URL 或 base64；`GET /api/v1/chat/web-images/{image_id}` 按内容哈希读取。
-没有被持久化聊天卡片引用的缓存图片在 TTL 后回收；仍被会话历史引用的图片保留，避免刷新后出现失效图。
-同一轮内，符合条件的少量图片还会作为多模态内容块随工具输出交给模型；工具摘要只
-取文本块，不能把 base64 带进 `tool_steps` 或 SSE。
+网页图片卡片是另一种 `cards` 分组：`fetch_web_page` 从公开页面提取图片，`search_web_images` 通过百度千帆图片模态按主题检索图片；两者经 `web_image_service` 做 SSRF、类型与大小校验后落到 `WEB_IMAGE_CACHE_DIR`，再发布 `{kind: "web_images", mode: "page|search", items: [...]}`。重复网页的图片会追加到同一卡片，工具完成时通过 SSE 提前发送，卡片只保存同源缓存路径与来源页，不保存远程 URL 或 base64；`GET /api/v1/chat/web-images/{image_id}` 按内容哈希读取。没有被持久化聊天卡片引用的缓存图片在 TTL 后回收；仍被会话历史引用的图片保留，避免刷新后出现失效图。同一轮内，符合条件的少量图片还会作为多模态内容块随工具输出交给模型；工具摘要只取文本块，不能把 base64 带进 `tool_steps` 或 SSE。
 
-在线荐书使用 `sort_field="cata_date"` 并排除期刊/报纸。OPAC 的“相关度”对宽泛中文词
-排序很差（“计算机”首页是 2001 年的图书馆学报告与期刊），不能用于荐书；`search_books`
-仍按用户检索意图使用相关度。
+在线荐书使用 `sort_field="cata_date"` 并排除期刊/报纸。OPAC 的“相关度”对宽泛中文词排序很差（“计算机”首页是 2001 年的图书馆学报告与期刊），不能用于荐书；`search_books` 仍按用户检索意图使用相关度。
 
 书目卡片只覆盖书目类工具；FAQ、规章与纯文本回答保持 Markdown，不把全部工具结果卡片化。
 
 ### 交互表单卡片
 
-`ask_user` 用于需求存在真实歧义、必须由读者在有限选项中决定的场景。工具参数由
-Pydantic 校验：最多 3 个问题、每题 2–6 个选项，标题与选项都有长度上限；通过
-`CardCollector.publish("form", "ask", ...)` 发布，字段由工具生成，模型不能直接拼 HTML。
+`ask_user` 用于需求存在真实歧义、必须由读者在有限选项中决定的场景。工具参数由 Pydantic 校验：最多 3 个问题、每题 2–6 个选项，标题与选项都有长度上限；通过 `CardCollector.publish("form", "ask", ...)` 发布，字段由工具生成，模型不能直接拼 HTML。
 
-`ask_user` 使用 `return_direct=True`：工具执行后直接结束本轮图，不允许模型在读者未
-选择前继续猜测。路由仍按正常回合收口标题与卡片，表单轮允许没有正文；`form` 卡片随
-`chat_messages.cards` 落库，刷新后由前端回放。
+`ask_user` 使用 `return_direct=True`：工具执行后直接结束本轮图，不允许模型在读者未选择前继续猜测。路由仍按正常回合收口标题与卡片，表单轮允许没有正文；`form` 卡片随 `chat_messages.cards` 落库，刷新后由前端回放。
 
-前端提交时按 `submit_subject` 与固定字段模板把答案组织成“我的……需求”普通用户消息，再调用现有 `sendMessage()`；
-只有最新一条助手消息上的表单可操作，后续出现用户消息后自动禁用，不新增恢复端点。
+前端提交时按 `submit_subject` 与固定字段模板把答案组织成“我的……需求”普通用户消息，再调用现有 `sendMessage()`；只有最新一条助手消息上的表单可操作，后续出现用户消息后自动禁用，不新增恢复端点。
 
 ### 图书馆流程卡
 
@@ -731,17 +672,9 @@ Pydantic 校验：最多 3 个问题、每题 2–6 个选项，标题与选项�
 
 ### 最终回答流式与思考计时
 
-最终回答不再整段缓存到 `on_chat_model_end`。`AgentService.run_stream()` 为每个
-model run 维护独立状态：正文分片先经过约 150ms 门控，确认没有工具信号后立即下发；
-出现 `tool_call_chunks` / `invalid_tool_calls` 时把该 run 标记为工具轮并丢弃正文。
-若正文已经显示后才暴露工具调用，服务端发 `token_reset`，路由与前端按 `keep_chars`
-截断；最终 `full_response` 只由没有工具调用的 run 贡献。这样首字延迟是 provider
-首 token 时间，而不是整段生成时间；断连时已下发的 token 也能按半截回答保存。
+最终回答不再整段缓存到 `on_chat_model_end`。`AgentService.run_stream()` 为每个 model run 维护独立状态：正文分片先经过约 150ms 门控，确认没有工具信号后立即下发；出现 `tool_call_chunks` / `invalid_tool_calls` 时把该 run 标记为工具轮并丢弃正文。若正文已经显示后才暴露工具调用，服务端发 `token_reset`，路由与前端按 `keep_chars` 截断；最终 `full_response` 只由没有工具调用的 run 贡献。这样首字延迟是 provider 首 token 时间，而不是整段生成时间；断连时已下发的 token 也能按半截回答保存。
 
-思考时长在每个 run 内分别计时：从该 run 首个思考分片到首个回答 token（或工具信号），
-`reasoning_done` 事件回传累计秒数。注意它是 service→route 的内部事件，**不发给前端**；
-客户端的权威值是 `done.reasoning_seconds`。不能从本轮首个思考一直算到
-最终模型结束，否则工具执行与回答生成都会被误算进“已思考 N 秒”。
+思考时长在每个 run 内分别计时：从该 run 首个思考分片到首个回答 token（或工具信号），`reasoning_done` 事件回传累计秒数。注意它是 service→route 的内部事件，**不发给前端**；客户端的权威值是 `done.reasoning_seconds`。不能从本轮首个思考一直算到最终模型结束，否则工具执行与回答生成都会被误算进“已思考 N 秒”。
 
 ### 对话模型工厂（`app/services/llm_factory.py`）
 
@@ -752,48 +685,21 @@ model run 维护独立状态：正文分片先经过约 150ms 门控，确认没
 | `deepseek`（默认） | `DeepSeekChatOpenAI`（继承 `ChatOpenAI`，Responses API） | 需要 `DEEPSEEK_API_KEY`，缺失时报错退出 |
 | `ollama`           | `langchain_ollama.ChatOllama`                            | 本地离线开发，使用 `OLLAMA_CHAT_MODEL`  |
 
-DeepSeek 走 `use_responses_api=True`；图片、思考与工具调用都在 Responses 请求里编码。
-`app/services/deepseek/reasoning.py` 只补一条上游未映射的事件：`response.reasoning_text.delta`
-→ `reasoning` 块的 `reasoning_text` 子块（`summary` 恒空）。
-`LLMService` 是进程级单例，首次使用时构建。
+DeepSeek 走 `use_responses_api=True`；图片、思考与工具调用都在 Responses 请求里编码。`app/services/deepseek/reasoning.py` 只补一条上游未映射的事件：`response.reasoning_text.delta`→ `reasoning` 块的 `reasoning_text` 子块（`summary` 恒空）。`LLMService` 是进程级单例，首次使用时构建。
 
-`DEEPSEEK_THINKING` 默认 `enabled`，只决定前端是否显示开关；每轮默认仍传
-`reasoning_effort="none"`，用户手动开启时才使用 `DEEPSEEK_REASONING_EFFORT`
-（`low` / `high` / `max`，默认 `high`）。思考时**不传** `temperature`，延迟与成本上升。
-`agent_service._extract_reasoning()` 负责取思考内容，`_extract_text()` 只取回答，两条通道不能合并。
+`DEEPSEEK_THINKING` 默认 `enabled`，只决定前端是否显示开关；每轮默认仍传 `reasoning_effort="none"`，用户手动开启时才使用 `DEEPSEEK_REASONING_EFFORT`（`low` / `high` / `max`，默认 `high`）。思考时**不传** `temperature`，延迟与成本上升。`agent_service._extract_reasoning()` 负责取思考内容，`_extract_text()` 只取回答，两条通道不能合并。
 
-联网有两条实现，由 `DEEPSEEK_WEB_SEARCH_MODE` 切换：`api`（默认，`search/deepseek_search.py`
-直连 `/v1/tools/search`、`/v1/tools/fetch`）与 `server`（`deepseek_web_search` /
-`deepseek_read_url` 由服务端执行，引用以 `url_citation` 返回）。`server` 模式要求
-`LLM_PROVIDER=deepseek` 且 `ONLINE_DATA_MODE=on`，并自动摘掉本地 `search_web` / `fetch_web_page`。
-带客户端 function 工具时，服务端只允许在思考模式下使用这两个工具或 `safety_check=high`，
-因此 `AgentService.effective_thinking()` 会强制思考；用户未开深度思考时不展示思考过程。
-`DEEPSEEK_SAFETY_CHECK`（`off` / `low` / `high`）控制内容安全审核；开启后拒答会由
-`REFUSAL_ANSWER` 替换已下发的正文。
+联网有两条实现，由 `DEEPSEEK_WEB_SEARCH_MODE` 切换：`api`（默认，`search/deepseek_search.py` 直连 `/v1/tools/search`、`/v1/tools/fetch`）与 `server`（`deepseek_web_search` /`deepseek_read_url` 由服务端执行，引用以 `url_citation` 返回）。`server` 模式要求 `LLM_PROVIDER=deepseek` 且 `ONLINE_DATA_MODE=on`，并自动摘掉本地 `search_web` / `fetch_web_page`。带客户端 function 工具时，服务端只允许在思考模式下使用这两个工具或 `safety_check=high`，因此 `AgentService.effective_thinking()` 会强制思考；用户未开深度思考时不展示思考过程。`DEEPSEEK_SAFETY_CHECK`（`off` / `low` / `high`）控制内容安全审核；开启后拒答会由 `REFUSAL_ANSWER` 替换已下发的正文。
 
 ### 附件双轨与知识库 OCR
 
-`attachment_service.ensure_deepseek_files()` 在 `POST /chat/messages` 装载附件、完成会话
-存在性校验之后运行：
-`ATTACHMENT_PARSER=deepseek`（且 `LLM_PROVIDER=deepseek`，否则 config 告警并降级 `local`）
-时，登录用户的文档附件在首次发送时惰性上传 Files API（`deepseek/files.py`，`purpose` 与
-`expires_after` 必须先于 `file`，30 天有效期），`file_id` / `file_expires_at` 落
-`chat_attachments`。未过期即复用，距过期不足 1 小时或过期时间未知时重传；上传失败留空
-`file_id`，该轮按本地抽取文本回答，回合不失败。`agent_service._build_human_content()` 把
-有 `file_id` 的文档编成 `{"type":"input_file","file_id":…}` 块（LangChain 原生透传，无需
-补丁），此时不再注入本地文本块，避免同一份正文出现两遍。游客、图片与纯文本附件不上传。
-删除会话在数据库提交后 best-effort `DELETE {base}/files/{file_id}`。
+`attachment_service.ensure_deepseek_files()` 在 `POST /chat/messages` 装载附件、完成会话存在性校验之后运行：`ATTACHMENT_PARSER=deepseek`（且 `LLM_PROVIDER=deepseek`，否则 config 告警并降级 `local`）时，登录用户的文档附件在首次发送时惰性上传 Files API（`deepseek/files.py`，`purpose` 与 `expires_after` 必须先于 `file`，30 天有效期），`file_id` / `file_expires_at` 落 `chat_attachments`。未过期即复用，距过期不足 1 小时或过期时间未知时重传；上传失败留空 `file_id`，该轮按本地抽取文本回答，回合不失败。`agent_service._build_human_content()` 把有 `file_id` 的文档编成 `{"type":"input_file","file_id":…}` 块（LangChain 原生透传，无需补丁），此时不再注入本地文本块，避免同一份正文出现两遍。游客、图片与纯文本附件不上传。删除会话在数据库提交后 best-effort `DELETE {base}/files/{file_id}`。
 
-知识库 PDF 的 OCR 轨见 API 端点的「Knowledge」一节，实现是 `deepseek/ocr.py::recognize_document()`：
-按页拼接 `pages[].text`、剥离 `<｜box｜>` 与 `<｜ref｜>` 标记，`finish_reason=length` 的页只记
-warning 后照常拼接。两类调用（Files 与 OCR）的失败都折算成中文可读错误，不含异常类型、
-Key 或文件路径。
+知识库 PDF 的 OCR 轨见 API 端点的「Knowledge」一节，实现是 `deepseek/ocr.py::recognize_document()`：按页拼接 `pages[].text`、剥离 `<｜box｜>` 与 `<｜ref｜>` 标记，`finish_reason=length` 的页只记 warning 后照常拼接。两类调用（Files 与 OCR）的失败都折算成中文可读错误，不含异常类型、Key 或文件路径。
 
 ### 会话检查点（`checkpoint_service.py`）
 
-`AsyncSqliteSaver` 持久化到 `backend/data/checkpoints/checkpoints.db`，仅此一种实现。
-每轮对话结束（**包括失败与游客路径**）由 `AgentService.clear_session_state()` 清理 ——
-早期版本只在成功路径清理，失败后下一轮会把同一段历史重复追加。
+`AsyncSqliteSaver` 持久化到 `backend/data/checkpoints/checkpoints.db`，仅此一种实现。每轮对话结束（**包括失败与游客路径**）由 `AgentService.clear_session_state()` 清理 ——早期版本只在成功路径清理，失败后下一轮会把同一段历史重复追加。
 
 ### 长期记忆（`LibraryMemoryStore`）
 
@@ -807,14 +713,9 @@ Key 或文件路径。
 ("users", "{id}", "context")     → 用户持久化上下文
 ```
 
-`remember_user_preference` 与 `log_recommendation_feedback` 两个工具**在工具内部直接落库**。
-`DELETE /api/v1/memory/recommendations` 只删除当前用户的 `recommendation_records`，
-不删除偏好标签、记忆条目或对话历史；学生与管理员都只能清自己的记录。
+`remember_user_preference` 与 `log_recommendation_feedback` 两个工具**在工具内部直接落库**。`DELETE /api/v1/memory/recommendations` 只删除当前用户的 `recommendation_records`，不删除偏好标签、记忆条目或对话历史；学生与管理员都只能清自己的记录。
 
-`user_memory_items` 是读者自己维护的记忆条目，`user_reading_preferences` 是显式阅读偏好。
-`get_user_profile_text()` 只注入 `active=True` 的记忆（置顶优先，最多 8 条、每条截断）
-与阅读偏好；`DELETE /memory/reset` 会连同这两张表一起清空。自定义记忆的 CRUD 一律按
-`user_id` 过滤，非本人条目按 404 处理。
+`user_memory_items` 是读者自己维护的记忆条目，`user_reading_preferences` 是显式阅读偏好。`get_user_profile_text()` 只注入 `active=True` 的记忆（置顶优先，最多 8 条、每条截断）与阅读偏好；`DELETE /memory/reset` 会连同这两张表一起清空。自定义记忆的 CRUD 一律按 `user_id` 过滤，非本人条目按 404 处理。
 
 ### RAG 流程
 
@@ -823,46 +724,30 @@ Key 或文件路径。
 查询：query → bge-m3 嵌入（一次）→ ChromaDB 检索（top_k=10）→ CrossEncoder 重排（top 5）→ LLM 上下文
 ```
 
-`RAGService.retrieve_multi()` 先嵌入一次、再在所有目标 collection 上检索并统一重排。
-ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
+`RAGService.retrieve_multi()` 先嵌入一次、再在所有目标 collection 上检索并统一重排。ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
-**索引入口只有一个：`RAGService.replace_entry_vectors()`。** 它**先算嵌入、再删旧向量**，
-因此嵌入失败不会把已索引的条目从检索中抹掉。早期版本是「先删后嵌 + 吞掉异常」，
-结果是接口返回 200、`is_vectorized=True`，而向量实际为 0 —— 静默的索引丢失。
+**索引入口只有一个：`RAGService.replace_entry_vectors()`。** 它**先算嵌入、再删旧向量**，因此嵌入失败不会把已索引的条目从检索中抹掉。早期版本是「先删后嵌 + 吞掉异常」，结果是接口返回 200、`is_vectorized=True`，而向量实际为 0 —— 静默的索引丢失。
 
 ### 特藏数字人文（`special_collection_service.py`）
 
 - **索引**：写入独立 collection `special_collections`，元数据前缀题名/责任者/年代/载体，
   使「红树学人 手稿」这类查询即使正文不重复这些词也能命中。
 - **知识图谱**：`extract_triples_for_item()` 用 LLM 从**非结构化正文**抽取关系，
-  要求 `evidence` 必须是原文逐字片段（可溯源，也让幻觉关系暴露）；
-  重新抽取是**替换**该 item 的全部三元组，避免重复运行累积近似重复。
+  要求 `evidence` 必须是原文逐字片段（可溯源，也让幻觉关系暴露）；重新抽取是**替换**该 item 的全部三元组，避免重复运行累积近似重复。
 - **实体对齐**（`graph_alignment.py`）：名称先做 NFKC、空白折叠、去末尾敬称与常用简繁转换，
-  再按 `knowledge_entity_aliases` 表映射人工别名。只做**读时对齐**，不改写 40 万条已入库三元组。
-  节点 id 是 `{kind}:{规范名}`；同一实体只保留一个节点，类型按全库出现过的类型取最具体者。
+  再按 `knowledge_entity_aliases` 表映射人工别名。只做**读时对齐**，不改写 40 万条已入库三元组。节点 id 是 `{kind}:{规范名}`；同一实体只保留一个节点，类型按全库出现过的类型取最具体者。
 - **关系融合**：`load_graph(fuse=True)` 把同一 `(源, 谓词, 目标)` 的多条边合并为一条，
-  带回 `item_ids` / `evidences` / `count`。全球疾病负担类论文的
-  `论文—刊载于→LANCET` 会重复数百次，不融合时画布上是一叠完全重合的边。
-  自环（`subject == object`，如把论文题名误填成期刊名）不进入图谱，统计与实体候选
-  同样排除；`focus.edge_count` 才是画布上的关系数，`focus.triple_count` 是原始行数。
+  带回 `item_ids` / `evidences` / `count`。全球疾病负担类论文的 `论文—刊载于→LANCET` 会重复数百次，不融合时画布上是一叠完全重合的边。自环（`subject == object`，如把论文题名误填成期刊名）不进入图谱，统计与实体候选同样排除；`focus.edge_count` 才是画布上的关系数，`focus.triple_count` 是原始行数。
 - **跨资料聚焦**：`GET /graph?subject=陈嘉庚` 返回 `focus`，包含命中的所有资料、
-  关键词、类别与别名；`GET /graph?keyword=…` 对非实体关键词返回关键词节点及其命中的
-  资料主体，即使没有任何三元组也会返回关键词节点（不会显示「无关键词」）。
-  关键词与活跃实体同名时改按实体自我网络返回（`focus.type=entity`），前端把筛选与
-  URL 切到 `subject`，不再保留只含命中资料三元组的子图；否则同一个词点开会得到
-  规模完全不同的两张图。
+  关键词、类别与别名；`GET /graph?keyword=…` 对非实体关键词返回关键词节点及其命中的资料主体，即使没有任何三元组也会返回关键词节点（不会显示「无关键词」）。关键词与活跃实体同名时改按实体自我网络返回（`focus.type=entity`），前端把筛选与 URL 切到 `subject`，不再保留只含命中资料三元组的子图；否则同一个词点开会得到规模完全不同的两张图。
 - **虚拟策展**：`generate_exhibition()` 先按「显式 item_ids → 中文/英文主题词匹配 →
-  语义检索 → 补齐」挑选候选，再把策展主题与说明一起交给模型；输出包含章节、标签、
-  关联图谱节点与版式说明。只允许引用候选清单内的 `item_id`，虚构条目会被丢弃；
-  生成结果先入 `draft`，管理员发布后才对外可见。
+  语义检索 → 补齐」挑选候选，再把策展主题与说明一起交给模型；输出包含章节、标签、关联图谱节点与版式说明。只允许引用候选清单内的 `item_id`，虚构条目会被丢弃；生成结果先入 `draft`，管理员发布后才对外可见。
 - **学人档案清理**：`scripts/clean_scholar_archive.py` 默认 dry-run，按
-  `resources/scholar_cleanup_rules.json` 裁剪主题论文、归档低相关学人；写库前生成独立
-  SQLite 备份，`--rollback` 可逐列恢复。归档条目不参与检索、图谱与策展，但行与三元组保留。
+  `resources/scholar_cleanup_rules.json` 裁剪主题论文、归档低相关学人；写库前生成独立 SQLite 备份，`--rollback` 可逐列恢复。归档条目不参与检索、图谱与策展，但行与三元组保留。
 - **列表接口默认不返回全文**：`GET /search` 的 `include_content` 默认为 false，卡片只取
-  著录信息与提要；详情抽屉按 id 再取完整 `content`。学者正文最长约 2.6 万字，列表里
-  一次返回 12 条会把首屏变成一次论文库传输。需要导出/管理时显式传 `include_content=true`。
+  著录信息与提要；详情抽屉按 id 再取完整 `content`。学者正文最长约 2.6 万字，列表里一次返回 12 条会把首屏变成一次论文库传输。需要导出/管理时显式传 `include_content=true`。
 
-**空间维度**
+**空间使用分析**
 
 | 表                        | 主要字段                                                                                           |
 | ------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -877,27 +762,21 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ### AI 解读层（`analysis_service.py`）
 
-**事实由确定性计算产出，AI 只写解读。** 数字永远来自 SQL 聚合，大模型不生成数字，
-只把算准的数据讲成人话 —— 幻觉没有藏身之处。
+**事实由确定性计算产出，AI 只写解读。** 数字永远来自 SQL 聚合，大模型不生成数字，只把算准的数据讲成人话 —— 幻觉没有藏身之处。
 
 - `fingerprint(facts)` —— 输入事实的 sha256，作为缓存键的一部分。数据变了指纹就变，
-  旧解读自动失效。**事实载荷里绝不能放时间戳**：那会让指纹每次都变、缓存永不命中，
-  每次打开画像都在花钱调 LLM（这个 bug 真实发生过）。
+  旧解读自动失效。**事实载荷里绝不能放时间戳**：那会让指纹每次都变、缓存永不命中，每次打开画像都在花钱调 LLM（这个 bug 真实发生过）。
 - `verify_citations(text, facts)` —— 绊线，不是证明。它无法区分「模型正确推算的百分比」
-  与「编造」，所以 `reader_profile_service._derived` 与空间事实会**预先把常见百分比算好**，
-  让这个列表保持信号。`collect_numbers` 会把 0.9592 也登记为 95.92%，避免格式差异误报。
+  与「编造」，所以 `reader_profile_service._derived` 与空间事实会**预先把常见百分比算好**，让这个列表保持信号。`collect_numbers` 会把 0.9592 也登记为 95.92%，避免格式差异误报。
 - `analyze(...)` —— 命中缓存直接返回；未命中才 `asyncio.to_thread(build_analysis, ...)`。
 
-### 空间维度（`space_service.py`）
+### 空间使用分析（`space_service.py`）
 
 四份空间类数据集的解析与**分布级**分析。导入用 `--dataset space`（整表替换，幂等）。
 
-七类洞察：`peak_hours`（入馆高峰）、`area_imbalance`（区域失衡）、`slot_demand`（时段需求）、
-`timeout_rate`（超时与爽约）、`room_utilization`（研讨室利用）、`gate_flow`（到馆频次结构）、
-`exam_prep`（备考专区依据）。
+七类洞察：`peak_hours`（入馆高峰）、`area_imbalance`（区域失衡）、`slot_demand`（时段需求）、`timeout_rate`（超时与爽约）、`room_utilization`（研讨室利用）、`gate_flow`（到馆频次结构）、`exam_prep`（备考专区依据）。
 
-**全部用 SQL 聚合**，结果集恒定小（楼层 ≤5、时段 ≤3、院系 ≤30、小时 =24）。
-绝不要把 165,656 行门禁记录读进 Python —— 馆藏分析已经因此出过事故。
+**全部用 SQL 聚合**，结果集恒定小（楼层 ≤5、时段 ≤3、院系 ≤30、小时 =24）。绝不要把 165,656 行门禁记录读进 Python —— 馆藏分析已经因此出过事故。
 
 两个判定上的坑：
 
@@ -908,19 +787,11 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 ### 馆藏分析（`collection_insight_service.py`）
 
-四类洞察：`purchase`（高需求低供给）、`idle`（长期零借阅）、`duplicate`（同书名多记录）、
-`category_gap`（借阅占比 / 馆藏占比 达到倍率阈值）。
+四类洞察：`purchase`（高需求低供给）、`idle`（长期零借阅）、`duplicate`（同书名多记录）、`category_gap`（借阅占比 / 馆藏占比 达到倍率阈值）。
 
-**全部用 SQL 聚合实现**，每个查询的结果集都是常数级（分类数 ≤ 30、候选书 ≤ 20）。
-早期版本把整张 `books` 表读进 Python 再做分析 —— 在 22 行时没问题，导入 45 万册后
-变成实例化 45 万个 ORM 对象（约 3 GB 内存、十余分钟未结束），期间**长时间持有事务锁死数据库**，
-连登录（`SELECT users`）都返回 `database is locked`。这段历史是当前
-`temp_store=MEMORY` + WAL + 「GET 不隐式写库」三项设计的由来。
+**全部用 SQL 聚合实现**，每个查询的结果集都是常数级（分类数 ≤ 30、候选书 ≤ 20）。早期版本把整张 `books` 表读进 Python 再做分析 —— 在 22 行时没问题，导入 45 万册后变成实例化 45 万个 ORM 对象（约 3 GB 内存、十余分钟未结束），期间**长时间持有事务锁死数据库**，连登录（`SELECT users`）都返回 `database is locked`。这段历史是当前 `temp_store=MEMORY` + WAL + 「GET 不隐式写库」三项设计的由来。
 
-**归属划分**：本服务只拥有 `purchase` / `idle` / `duplicate`，
-`category_gap` / `borrowed_hot` 归开放数据导入（有 36,908 条真实借阅）。
-重算只替换自己拥有的类型，否则会把真实缺口覆盖成基于 7 条种子借阅的无意义结果
-（曾产生过 48512× 这种算术正确但毫无意义的倍率）。
+**归属划分**：本服务只拥有 `purchase` / `idle` / `duplicate`，`category_gap` / `borrowed_hot` 归开放数据导入（有 36,908 条真实借阅）。重算只替换自己拥有的类型，否则会把真实缺口覆盖成基于 7 条种子借阅的无意义结果（曾产生过 48512× 这种算术正确但毫无意义的倍率）。
 
 ## 工具列表（31 个）
 
@@ -941,7 +812,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | 13  | `get_collection_insights`       | 馆藏分析（采购建议 / 盘点结论）                                | async          |
 | 14  | `get_space_utilization`         | 空间使用（高峰/区域/时段/研讨室）                              | async          |
 | 15  | `list_activities`               | 查询已发布的图书馆活动                                         | async          |
-| 16  | `search_latest_news`            | 检索已审核发布的官网资讯、通知与讲座                           | async          |
+| 16  | `search_latest_news`            | 检索已审核发布的最新消息、通知与讲座                           | async          |
 | 17  | `get_book_highlights`           | 热门榜、馆员推荐与新书快报（读取同步快照）                     | async          |
 | 18  | `list_reading_activities`       | 按专题检索官网阅读活动档案                                     | async          |
 | 19  | `get_my_borrowing`              | 当前读者的借阅记录、应还日期与状态                             | async          |
@@ -959,22 +830,15 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 | 31  | `get_library_workflow`          | 展示可操作的找书流程卡                                         | async          |
 
 - `BOOK_DATA_SOURCE=online` 时，前四个图书工具改为实时查询 OPAC；工具名不变，
-  模型看到的描述由 `book_descriptions.py` 动态替换。在线模式不返回本地借阅状态，
-  `marc_no` 与 `call_no` 仍可作为精确检索入口。
+  模型看到的描述由 `book_descriptions.py` 动态替换。在线模式不返回本地借阅状态，`marc_no` 与 `call_no` 仍可作为精确检索入口。
 - `search_knowledge_base` 用 `scope="all"`（默认）只嵌入一次即可同时检索规章制度与知识库，避免两次 RAG 往返。
 - 工具在 `ToolRegistry.initialize_defaults()` 中注册。新增/删除工具需要同步三处：`registry.py`、
-  `app/prompts/chat_prompt.py` 的 `TOOL_GUIDANCE`（含「场景 → 工具速查」表）、前端
-  `src/utils/toolMeta.js` 的 `TOOL_META`。
-  `tests/test_feedback_and_registry.py` 会断言工具集合以防漂移，**并断言每个已注册工具都出现在 `TOOL_GUIDANCE`
-  的速查表中**（模型没被告知的工具永远不会被调用）。
+  `app/prompts/chat_prompt.py` 的 `TOOL_GUIDANCE`（含「场景 → 工具速查」表）、前端 `src/utils/toolMeta.js` 的 `TOOL_META`。`tests/test_feedback_and_registry.py` 会断言工具集合以防漂移，**并断言每个已注册工具都出现在 `TOOL_GUIDANCE` 的速查表中**（模型没被告知的工具永远不会被调用）。
 
 #### 提示词与工具描述规范
 
 - 成块的角色/任务提示词放 `app/prompts/` 下的 .md（chat / document / special / analysis /
-  news / promotion / personas），目录约定见 `app/prompts/README.md`；
-  Python 模块经 `prompts/loader.py` 读取注入，占位符用 `{{NAME}}` 字面替换；细碎的短模板
-  （解读、消息审核、标题、推广）内联在各自 .py 的三引号常量里，含 JSON 示例的正文
-  不用 f-string 承载（大括号会出问题）。
+  news / promotion / personas），目录约定见 `app/prompts/README.md`；Python 模块经 `prompts/loader.py` 读取注入，占位符用 `{{NAME}}` 字面替换；细碎的短模板（解读、消息审核、标题、推广）内联在各自 .py 的三引号常量里，含 JSON 示例的正文不用 f-string 承载（大括号会出问题）。
 - 长提示词统一按“角色、任务、输入与信任边界、规则、输出契约、失败行为”组织；任务提示可以增加示例，但不得省略失败行为。
 - `@tool` docstring 固定为五段：`工具作用`、`使用条件`、`参数与可选`、`返回值`、`失败与边界`。
   工具名一律动词开头，参数名与返回字段必须与实现一致。工具清单大纲见 `app/tools/README.md`。
@@ -987,11 +851,9 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 - `SEARCH_PROVIDER` 选择搜索后端。`deepseek` 走 DeepSeek 官方 Search API；
   `DEEPSEEK_SEARCH_NEED_CONTENT=1` 时搜索结果直接带正文，默认关闭，改用 `fetch_web_page` 按需抓取。
 - Search 请求带 `ori_question`：`search_web` 把本轮用户原始问题传给 Provider
-  （取自 chat 路由写入的 `current_question` ContextVar，取不到时退回检索词）；
-  Provider 在 `ori_question` 归一化为空时省略该键，其余 Provider 忽略该参数。
+  （取自 chat 路由写入的 `current_question` ContextVar，取不到时退回检索词）；Provider 在 `ori_question` 归一化为空时省略该键，其余 Provider 忽略该参数。
 - Search 响应映射 `site_name` / `site_icon` / `rerank_score` / `authority` 到 `SearchResult`；
-  `authority` 以 `-1` 表示未知，非字符串与非数值字段降级为默认值。排序维持 API 返回顺序，
-  不在客户端按 `rerank_score` 重排。`site_icon` 随 `sources` 帧下发，来源面板有图标时显示站点图标。
+  `authority` 以 `-1` 表示未知，非字符串与非数值字段降级为默认值。排序维持 API 返回顺序，不在客户端按 `rerank_score` 重排。`site_icon` 随 `sources` 帧下发，来源面板有图标时显示站点图标。
 - `fetch_web_page` 走 DeepSeek 官方 Fetch API；正文按 `DEEPSEEK_FETCH_MAX_CHARS` 截断，
   `DEEPSEEK_FETCH_ENABLED=0` 可关闭该工具。
 - 两者复用 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL`，可用 `DEEPSEEK_SEARCH_API_KEY` /
@@ -1011,8 +873,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 .venv/Scripts/python.exe scripts/import_lib_data.py --dataset all
 ```
 
-**已导入规模**：10,417 位学人 + 约 40 万条关系、453,255 册馆藏目录、18 条馆藏洞察（purchase 10 / idle 1 / duplicate 1 / category_gap 5 / borrowed_hot 1）；`library.db` ≈ 612.8 MiB（约 613 MB，642,592,768 字节）。
-关系条数会随重跑变化：导入对每个学者是**替换**三元组而非累加，所以重跑后总数可能小幅不同。
+**已导入规模**：10,417 位学人 + 约 40 万条关系、453,255 册馆藏目录、18 条馆藏分析（purchase 10 / idle 1 / duplicate 1 / category_gap 5 / borrowed_hot 1）；`library.db` ≈ 612.8 MiB（约 613 MB，642,592,768 字节）。关系条数会随重跑变化：导入对每个学者是**替换**三元组而非累加，所以重跑后总数可能小幅不同。
 
 ### 红树学人档案清理
 
@@ -1027,10 +888,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 .venv/Scripts/python.exe scripts/clean_scholar_archive.py --rollback data/backups/scholar-cleanup-YYYYmmdd-HHMMSS.db
 ```
 
-规则文件是 `resources/scholar_cleanup_rules.json`：`include_patterns` / `exclude_patterns` /
-`min_kept_papers` / `source_prefix`。默认只处理 `libdata:scholar:` 开头的开放数据学人行，
-人工整理的 `demo:` 条目不受主题过滤。裁剪过的条目 `is_vectorized=0`，需要重建索引；
-归档条目的行与三元组保留，但公开展示、检索与图谱都会隐藏。
+规则文件是 `resources/scholar_cleanup_rules.json`：`include_patterns` / `exclude_patterns` /`min_kept_papers` / `source_prefix`。默认只处理 `libdata:scholar:` 开头的开放数据学人行，人工整理的 `demo:` 条目不受主题过滤。裁剪过的条目 `is_vectorized=0`，需要重建索引；归档条目的行与三元组保留，但公开展示、检索与图谱都会隐藏。
 
 设计要点：
 
@@ -1052,8 +910,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 配置从 `os.getenv()` 读取，并自动加载 **`backend/.env`**（`python-dotenv`）。完整清单见 `.env.example`。
 
-`.env` 与 `.env.example` 的键、顺序和注释保持一致；`.env.example` 中所有密钥留空，
-真实密钥只写入已被 gitignore 的 `backend/.env`。
+`.env` 与 `.env.example` 的键、顺序和注释保持一致；`.env.example` 中所有密钥留空，真实密钥只写入已被 gitignore 的 `backend/.env`。
 
 | 环境变量                                 | 默认值                                                         | 说明                                                                                       |
 | ---------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -1123,8 +980,7 @@ ChromaDB 是同步 API，调用方需通过 `asyncio.to_thread()` 执行。
 
 同步任务的面板配置保存在 `sync_settings`，优先于环境变量。
 
-数值型环境变量会在启动时校验并**指名报错**（如 `PORT='abc' is not a valid int`），
-而不是抛出难以定位的 `ValueError`。
+数值型环境变量会在启动时校验并**指名报错**（如 `PORT='abc' is not a valid int`），而不是抛出难以定位的 `ValueError`。
 
 ## SQLite 注意事项
 
@@ -1150,20 +1006,15 @@ cd backend
 .venv/Scripts/python.exe -m ruff format --check        # 格式检查
 ```
 
-并行化：`pyproject.toml` 的 `addopts` 是 `-n 8 --dist loadfile`。每个 xdist worker 是
-独立进程、有独立 PID，`tests/conftest.py` 据此把库与向量库隔离到 `data/.pytest/p<PID>/`，
-worker 之间不共享状态。串行跑耗时明显高于并行，仅在排查并行相关问题时使用。
-新增用例不要依赖固定路径的文件或模块级全局状态，细节见 AGENTS.md §10.5。
+并行化：`pyproject.toml` 的 `addopts` 是 `-n 8 --dist loadfile`。每个 xdist worker 是独立进程、有独立 PID，`tests/conftest.py` 据此把库与向量库隔离到 `data/.pytest/p<PID>/`，worker 之间不共享状态。串行跑耗时明显高于并行，仅在排查并行相关问题时使用。新增用例不要依赖固定路径的文件或模块级全局状态，细节见 AGENTS.md §10.5。
 
-仓库没有 CI：提交前跑 `python start.py --check`，它按 AGENTS.md §12 的清单依次执行
-后端 lint / 格式 / pytest / 文档计数与前端格式 / 守卫 / 构建，任何一步失败即退出非零。
+仓库没有 CI：提交前跑 `python start.py --check`，它按 AGENTS.md §12 的清单依次执行后端 lint / 格式 / pytest / 文档计数与前端格式 / 守卫 / 构建，任何一步失败即退出非零。
 
 `requirements.txt` 统一固定运行依赖、关键间接依赖和开发工具的版本。其余间接依赖由 pip 解析。安装后用 `pip check` 检查声明的版本约束，用全量测试检查运行时兼容性。
 
 OpenAI 3.x 使用 `httpx2`。传给 SDK 的客户端、超时配置和测试传输层均使用 `httpx2` 类型。Ollama、Chroma 及应用自身的 HTTP 请求使用 `httpx`。
 
-端到端验收：数据侧跑 `scripts/verify_demo_seed.py`（填充 / 幂等 / 重置全循环），
-接口侧起服务后看 `/docs`（需先设 `ENABLE_API_DOCS=true` 并重启）。
+端到端验收：数据侧跑 `scripts/verify_demo_seed.py`（填充 / 幂等 / 重置全循环），接口侧起服务后看 `/docs`（需先设 `ENABLE_API_DOCS=true` 并重启）。
 
 ## 注意事项
 
@@ -1171,18 +1022,11 @@ OpenAI 3.x 使用 `httpx2`。传给 SDK 的客户端、超时配置和测试传�
 - ChromaDB 是同步 API —— 相关调用必须放进 `asyncio.to_thread()`，不要在 `async def` 工具中直接调用；
   客户端关闭由 `_client_lock` 保护。
 - **重排模型后台加载 + 有界等待**：`warm_up_async()` 在后台线程加载，调用方用有界的
-  `_ready.wait(timeout)`，失败进入冷却期。因此**一个卡住的 HuggingFace 下载不会永久阻塞所有检索**，
-  只是降级为按向量分数排序。
+  `_ready.wait(timeout)`，失败进入冷却期。因此**一个卡住的 HuggingFace 下载不会永久阻塞所有检索**，只是降级为按向量分数排序。
 - **重排设备由 `RERANKER_DEVICE` 决定，不在代码里硬编码 CUDA。** `auto` 在 CUDA
-  可用时使用 GPU；显式 `cuda` 但驱动/显存/加载失败时回退 CPU，并记录实际设备。
-  运行时推理异常仍按原有逻辑降级为向量顺序，不会让请求失败。
+  可用时使用 GPU；显式 `cuda` 但驱动/显存/加载失败时回退 CPU，并记录实际设备。运行时推理异常仍按原有逻辑降级为向量顺序，不会让请求失败。
 - **`HF_HOME` 必须由 `app/config.py` 设置，不能放在 `reranker_service`。**
-  `huggingface_hub` 在**自己 import 时**读取 `HF_HOME` 并固化为 `constants.HF_HUB_CACHE`，
-  之后再设环境变量**完全无效**。`import app.main` 的模块级导入链会先把 `huggingface_hub` 拉进来，
-  而 `reranker_service` 是 lifespan 里才导入的 —— 曾经因此把缓存冻结到不可写的
-  `~/.cache/huggingface`，重排报 `WinError 5` 并静默降级。
-  回归检查：在**干净进程**中 `import app.main`，断言 `constants.HF_HUB_CACHE == os.path.join(HF_HOME, "hub")`。
-  另外 Windows 上 `os.access(dir, os.W_OK)` 对坏目录会返回 True，而实际写入抛 `PermissionError` —— 不要信它。
+  `huggingface_hub` 在**自己 import 时**读取 `HF_HOME` 并固化为 `constants.HF_HUB_CACHE`，之后再设环境变量**完全无效**。`import app.main` 的模块级导入链会先把 `huggingface_hub` 拉进来，而 `reranker_service` 是 lifespan 里才导入的 —— 曾经因此把缓存冻结到不可写的 `~/.cache/huggingface`，重排报 `WinError 5` 并静默降级。回归检查：在**干净进程**中 `import app.main`，断言 `constants.HF_HUB_CACHE == os.path.join(HF_HOME, "hub")`。另外 Windows 上 `os.access(dir, os.W_OK)` 对坏目录会返回 True，而实际写入抛 `PermissionError` —— 不要信它。
 - `AsyncSqliteSaver` 持久化到 `data/checkpoints/checkpoints.db`，每轮对话结束即清理，不做跨会话上下文累积。
 - 登录端点使用 `OAuth2PasswordRequestForm`（`multipart/form-data`），**不是 JSON**。
 - `MessageRequest.keep_context` 默认为 `true`（前端上下文开关默认开启），设为 `false` 时只发送最后一轮。

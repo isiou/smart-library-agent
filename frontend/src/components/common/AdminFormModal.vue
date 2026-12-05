@@ -1,8 +1,5 @@
 <script setup>
-/**
- * 管理端表单弹窗。外壳走 BaseModal（`role="dialog"` / `aria-modal` / Esc /
- * Tab 焦点陷阱与归还都由它负责），这里只做字段渲染与草稿回填。
- */
+/** 管理端表单弹窗 */
 import { computed, ref, watch } from 'vue'
 
 import AppIcon from './AppIcon.vue'
@@ -25,7 +22,7 @@ const canSave = computed(() =>
   props.fields.every((f) => !f.required || String(form.value[f.key] ?? '').trim()),
 )
 
-// 保存按钮禁用时要说清缺什么：只把按钮变灰，用户不知道是哪一项没填。
+// 保存按钮禁用时要说清缺什么：只把按钮变灰，用户不知道是哪一项没填
 const missingRequired = computed(() =>
   props.fields.filter((f) => f.required && !String(form.value[f.key] ?? '').trim()).map((f) => f.label),
 )
@@ -44,6 +41,7 @@ watch(
   },
 )
 
+/** 处理保存信息 */
 function handleSave() {
   emit('save', { ...form.value })
 }
@@ -129,8 +127,7 @@ function handleSave() {
   gap: var(--space-3);
 }
 
-/* `.actions` 那条右对齐 + space-3 的定义已在 style.css；这里多一条分隔线与大一号的上间距，
-   是表单弹窗特有的，所以用组件自己的类名，不再重定义共享选择器。 */
+/** `.actions` 那条右对齐 + space-3 的定义已在 style.css；这里多一条分隔线与大一号的上间距， */
 .modal-actions {
   display: flex;
   justify-content: flex-end;

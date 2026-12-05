@@ -18,6 +18,7 @@ class SessionUpdate(BaseModel):
     @field_validator("title")
     @classmethod
     def _strip_title(cls, value):
+        """去除标题信息"""
         if value is None:
             return None
         value = value.strip()
@@ -34,6 +35,7 @@ class SessionIdsRequest(BaseModel):
     @field_validator("session_ids")
     @classmethod
     def _clean_ids(cls, values: list[str]) -> list[str]:
+        """清理ids信息"""
         cleaned: list[str] = []
         for raw in values:
             value = (raw or "").strip()

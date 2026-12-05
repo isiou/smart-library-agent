@@ -15,8 +15,7 @@
 
 ## 输出契约
 
-只输出一个 JSON 对象，不要解释文字，不要 Markdown 代码块围栏：
-{"title":"展览标题","subtitle":"一句副标题","period":"时间范围，如 宋元至当代","theme":"一句话主题","narrative":"400-700 字策展叙述","sections":[{"title":"章节标题","description":"章节导语","stop_orders":[1,2]}],"stops":[{"item_id":123,"title":"展项标题","caption":"80-150 字展项说明","section":"章节标题"}],"tags":["标签1","标签2"],"graph_nodes":[{"name":"陈嘉庚","kind":"person","relation":"校主"}],"layout":{"style":"时间线 / 主题并列 / 空间动线","columns":2,"notes":"版式与观展节奏建议"}}
+只输出一个 JSON 对象，不要解释文字，不要 Markdown 代码块围栏：{"title":"展览标题","subtitle":"一句副标题","period":"时间范围，如 宋元至当代","theme":"一句话主题","narrative":"400-700 字策展叙述","sections":[{"title":"章节标题","description":"章节导语","stop_orders":[1,2]}],"stops":[{"item_id":123,"title":"展项标题","caption":"80-150 字展项说明","section":"章节标题"}],"tags":["标签1","标签2"],"graph_nodes":[{"name":"陈嘉庚","kind":"person","relation":"校主"}],"layout":{"style":"时间线 / 主题并列 / 空间动线","columns":2,"notes":"版式与观展节奏建议"}}
 
 ## 规则
 

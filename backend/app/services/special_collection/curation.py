@@ -122,16 +122,18 @@ async def _curation_candidates(
 ) -> list[SpecialCollectionItem]:
     """按显式指定、结构化匹配、语义检索、补齐顺序挑选候选藏品"""
     active = _active_items()
-    active_ids = set(
-        (await session.execute(select(SpecialCollectionItem.id).where(active)))
-        .scalars()
-        .all()
-    )
+    active_ids = set((await session.execute(select(SpecialCollectionItem.id).where(active))).scalars().all())
     ordered_ids: list[int] = []
     scores: dict[int, int] = {}
 
     def remember(value, score: int = 1) -> None:
         # Chroma 的 item_id 为字符串，需转 int 并先过 SQLite 活跃集
+        """remember信息
+
+        Args:
+            value: 参数值
+            score: 整数结果
+        """
         try:
             item_value = int(value)
         except (TypeError, ValueError):
@@ -154,16 +156,10 @@ async def _curation_candidates(
         for value in rows:
             remember(value, score=1000)
 
-    query_text = "；".join(
-        part.strip() for part in (theme, description) if part and part.strip()
-    )
+    query_text = "；".join(part.strip() for part in (theme, description) if part and part.strip())
     if query_text:
         # 结构化匹配优先于语义检索，主题词更可靠
-        terms = [
-            term
-            for term in re.split(r"[\s，,。；;、与和及]+", query_text)
-            if len(term) >= 2
-        ][:8]
+        terms = [term for term in re.split(r"[\s，,。；;、与和及]+", query_text) if len(term) >= 2][:8]
         for chinese, english in CURATION_TERM_ALIASES.items():
             if chinese in query_text:
                 terms.append(english)
@@ -188,14 +184,10 @@ async def _curation_candidates(
                         active,
                         or_(
                             SpecialCollectionItem.title.ilike(pattern, escape="\\"),
-                            SpecialCollectionItem.description.ilike(
-                                pattern, escape="\\"
-                            ),
+                            SpecialCollectionItem.description.ilike(pattern, escape="\\"),
                             SpecialCollectionItem.creator.ilike(pattern, escape="\\"),
                             SpecialCollectionItem.content.ilike(pattern, escape="\\"),
-                            cast(SpecialCollectionItem.keywords, Text).ilike(
-                                pattern, escape="\\"
-                            ),
+                            cast(SpecialCollectionItem.keywords, Text).ilike(pattern, escape="\\"),
                         ),
                     )
                     .order_by(occurrences.desc(), SpecialCollectionItem.id)
@@ -206,12 +198,7 @@ async def _curation_candidates(
             weight = (
                 5
                 if needle in {"mangrove", "红树", "红树林"}
-                else (
-                    2
-                    if needle
-                    in {"coastal", "wetland", "marine", "estuar", "intertidal"}
-                    else 1
-                )
+                else (2 if needle in {"coastal", "wetland", "marine", "estuar", "intertidal"} else 1)
             )
             for row in term_rows:
                 content = str(row[4] or "").lower()
@@ -239,12 +226,8 @@ async def _curation_candidates(
     if len(ordered_ids) < 3:
         query = select(SpecialCollectionItem.id).where(active)
         if collection_type:
-            query = query.where(
-                SpecialCollectionItem.collection_type == collection_type
-            )
-        rows = (
-            await session.execute(query.order_by(SpecialCollectionItem.id).limit(limit))
-        ).scalars()
+            query = query.where(SpecialCollectionItem.collection_type == collection_type)
+        rows = (await session.execute(query.order_by(SpecialCollectionItem.id).limit(limit))).scalars()
         for value in rows:
             remember(value)
 
@@ -299,9 +282,7 @@ def _parse_curation(
         return None
 
     # 章节标题映射到下标，允许在 stop 中用章节名代替数字
-    raw_sections = [
-        section for section in (data.get("sections") or []) if isinstance(section, dict)
-    ]
+    raw_sections = [section for section in (data.get("sections") or []) if isinstance(section, dict)]
     section_titles: dict[str, int] = {}
     for index, section in enumerate(raw_sections):
         title = str(section.get("title") or "").strip()
@@ -321,9 +302,7 @@ def _parse_curation(
             continue
         section_index = raw_stop.get("section_index")
         if section_index is None:
-            section_index = section_titles.get(
-                str(raw_stop.get("section") or "").strip(), 0
-            )
+            section_index = section_titles.get(str(raw_stop.get("section") or "").strip(), 0)
         try:
             section_index = int(section_index)
         except (TypeError, ValueError):
@@ -351,14 +330,10 @@ def _parse_curation(
             raw_section = raw_sections[index] if index < len(raw_sections) else {}
             sections.append(
                 {
-                    "title": str(
-                        raw_section.get("title") or f"第 {index + 1} 章"
-                    ).strip()[:80],
+                    "title": str(raw_section.get("title") or f"第 {index + 1} 章").strip()[:80],
                     "description": str(raw_section.get("description") or "").strip(),
                     "stop_orders": [
-                        order
-                        for order, stop in enumerate(stops, 1)
-                        if stop["section_index"] == index
+                        order for order, stop in enumerate(stops, 1) if stop["section_index"] == index
                     ],
                 }
             )
@@ -366,9 +341,7 @@ def _parse_curation(
         sections = _sections_from_stops(stops)
 
     tags = [
-        str(tag).strip()[:30]
-        for tag in (data.get("tags") or [])
-        if isinstance(tag, str) and str(tag).strip()
+        str(tag).strip()[:30] for tag in (data.get("tags") or []) if isinstance(tag, str) and str(tag).strip()
     ][:10]
 
     graph_nodes: list[dict] = []
@@ -416,9 +389,7 @@ def _parse_curation(
     )
 
 
-async def _allowed_curation_entities(
-    session: AsyncSession, item_ids: list[int]
-) -> set[str]:
+async def _allowed_curation_entities(session: AsyncSession, item_ids: list[int]) -> set[str]:
     """收集候选资料中出现过的实体规范名"""
     if not item_ids:
         return set()
@@ -443,7 +414,21 @@ async def generate_exhibition(
     provider: str = "",
     user_id: int | None = None,
 ) -> Exhibition | None:
-    """按主题挑选藏品并组织展线，生成待审核的策展草稿"""
+    """按主题挑选藏品并组织展线，生成待审核的策展草稿
+
+    Args:
+        session: 会话参数
+        theme: 文本结果
+        description: 文本结果
+        collection_type: 参数值
+        item_ids: 参数值
+        stop_count: 整数结果
+        provider: 文本结果
+        user_id: 参数值
+
+    Returns:
+        处理结果
+    """
     items = await _curation_candidates(
         session,
         theme=theme,
@@ -456,9 +441,7 @@ async def generate_exhibition(
 
     relations = await _curation_relations(session, [item.id for item in items])
     catalogue = _render_catalogue(items, relations)
-    allowed_entities = await _allowed_curation_entities(
-        session, [item.id for item in items]
-    )
+    allowed_entities = await _allowed_curation_entities(session, [item.id for item in items])
     # 先收口读事务再等待 LLM，避免长读事务占用连接
     await session.commit()
     brief = (
@@ -541,7 +524,20 @@ async def update_exhibition(
     updates: dict,
     stops: list[dict] | None = None,
 ) -> Exhibition:
-    """更新策展元数据，传入 `stops` 时整体替换展项"""
+    """更新策展元数据，传入 `stops` 时整体替换展项
+
+    Args:
+        session: 会话参数
+        exhibition: 展览参数
+        updates: 字典结果
+        stops: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     allowed_scalar = {
         "title",
         "subtitle",
@@ -565,9 +561,7 @@ async def update_exhibition(
             (
                 await session.execute(
                     select(SpecialCollectionItem.id).where(
-                        SpecialCollectionItem.id.in_(
-                            [stop["item_id"] for stop in stops]
-                        ),
+                        SpecialCollectionItem.id.in_([stop["item_id"] for stop in stops]),
                         _active_items(),
                     )
                 )
@@ -575,9 +569,7 @@ async def update_exhibition(
             .scalars()
             .all()
         )
-        missing = [
-            stop["item_id"] for stop in stops if stop["item_id"] not in valid_ids
-        ]
+        missing = [stop["item_id"] for stop in stops if stop["item_id"] not in valid_ids]
         if missing:
             raise ValueError(f"展项引用了不存在或已归档的藏品：{missing}")
         if not stops and (exhibition.status or "") == "published":
@@ -585,15 +577,11 @@ async def update_exhibition(
 
         section_count = len(exhibition.sections or [])
         max_section = max(section_count - 1, 0)
-        await session.execute(
-            delete(ExhibitionStop).where(ExhibitionStop.exhibition_id == exhibition.id)
-        )
+        await session.execute(delete(ExhibitionStop).where(ExhibitionStop.exhibition_id == exhibition.id))
         normalized: list[dict] = []
         for order, stop in enumerate(stops):
             # section_index 超出章节数时夹到最后一章，避免展项无处可挂
-            section_index = min(
-                max(int(stop.get("section_index") or 0), 0), max_section
-            )
+            section_index = min(max(int(stop.get("section_index") or 0), 0), max_section)
             session.add(
                 ExhibitionStop(
                     exhibition_id=exhibition.id,
@@ -632,7 +620,15 @@ async def update_exhibition(
 
 
 def set_exhibition_status(exhibition: Exhibition, status: str) -> None:
-    """校验并执行 draft / published / archived 状态流转，空展线不能发布"""
+    """校验并执行 draft / published / archived 状态流转，空展线不能发布
+
+    Args:
+        exhibition: 展览参数
+        status: 文本结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     if status not in {"draft", "published", "archived"}:
         raise ValueError("status 只能是 draft / published / archived")
     # 仅读取 JSON 快照，不触发 stop_rows 关系惰性加载

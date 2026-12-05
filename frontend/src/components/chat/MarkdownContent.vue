@@ -6,9 +6,9 @@ import { renderMarkdown, renderStreaming, splitMermaidBlocks } from '../../utils
 const props = defineProps({
   text: { type: String, default: '' },
   isStreaming: { type: Boolean, default: false },
-  // 助手回答开启后，把正文里的 `[参考 N]` 渲染成上标角标，链到下方「参考来源」。
+  // 助手回答开启后，把正文里的 `[参考 N]` 渲染成上标角标，链到下方「参考来源」
   citations: { type: Boolean, default: false },
-  // 本轮 sources 条数；null 表示不校验（独立渲染），0 表示无来源、必须剥离角标。
+  // 本轮 sources 条数；null 表示不校验（独立渲染），0 表示无来源、必须剥离角标
   citationCount: { type: Number, default: null },
 })
 
@@ -18,8 +18,7 @@ const rendered = computed(() =>
     ? renderStreaming(props.text, options.value)
     : { html: renderMarkdown(props.text, options.value), buffer: '' },
 )
-// 非流式时把每个 block 的渲染结果缓存进 computed：组件重渲染不再对每个
-// block 重新跑一遍 markdown-it 与高亮，长回答多代码块时开销才不会放大。
+// 非流式时把每个 block 的渲染结果缓存进 computed：组件重渲染不再对每个 block 重新跑一遍 markdown-it 与高亮，长回答多代码块时开销才不会放大
 const blocks = computed(() =>
   props.isStreaming
     ? []
@@ -44,10 +43,7 @@ const blocks = computed(() =>
 </template>
 
 <style>
-/* 这一条必须是全局的：正文由 `v-html` 注入，那些元素拿不到 scoped 用的 data-v 属性，
-   改成 scoped 后 `.markdown-body p` 之类会一条都不命中（要救回来得给每个后代选择器套 :deep()）。
-   消费方（ChatBubble / SourceDetailView）都没有从自己的 scoped 样式里指向这些元素，
-   所以不会串味，作用域靠 `.markdown-body` 前缀自己兜住。 */
+/** 这一条必须是全局的：正文由 `v-html` 注入，元素没有 scoped 的 data-v 属性 */
 .markdown-body {
   line-height: 1.75;
   word-break: break-word;
@@ -96,8 +92,7 @@ const blocks = computed(() =>
   border: 1px solid var(--color-border);
 }
 
-/* 代码块走"白卡片 + 发丝线 + 等宽字"：规范里所有代码面都用同一套表面，
-   不用深色块 —— 深色块会在 slate 灰底上砸出一个洞，也和全站白卡片分层冲突。 */
+/** 代码块用「白卡片 + 发丝线 + 等宽字」：所有代码面共用同一套表面 */
 .markdown-body pre {
   margin: 0.75em 0;
   border: 1px solid var(--color-border);
@@ -116,9 +111,7 @@ const blocks = computed(() =>
   line-height: 1.65;
 }
 
-/* highlight.js 的语义类。库里没有引入官方主题（它们都是蓝紫冷色），
-   这里用本项目的语义色令牌重新上色：`--color-accent`=关键字、
-   `--color-success`=字符串、`--color-warning`=数字。 */
+/** highlight.js 的语义类 */
 .markdown-body .hljs-comment,
 .markdown-body .hljs-quote {
   color: var(--color-text-muted);
@@ -171,7 +164,7 @@ const blocks = computed(() =>
   text-decoration: underline;
 }
 
-/* 内联引用角标：`[参考 N]` → 上标小圆点，链到下方来源列表 */
+/** 内联引用角标：`[参考 N]` → 上标小圆点，链到下方来源列表 */
 .markdown-body .md-cite {
   margin: 0 1px;
   font-size: 0.7em;
@@ -227,7 +220,7 @@ const blocks = computed(() =>
   margin: 0.8em 0;
 }
 
-/* 流式缓冲块：与正式代码块同一套表面，只是还没有高亮 */
+/** 流式缓冲块：与正式代码块同一套表面，只是还没有高亮 */
 .stream-buffer {
   margin: 0.75em 0;
   padding: 16px 20px;

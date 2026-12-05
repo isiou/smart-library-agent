@@ -1,11 +1,5 @@
 <script setup>
-/**
- * 学人档案页。
- *
- * 特藏展厅的延伸页面，不套应用侧栏：与 `/special`、线上展览共用同一套
- * 暖纸底色、深色门厅与衬线标题。档案里的论文、关系与同机构学人都来自
- * 开放数据导入，`content` 每行就是一篇论文，由后端确定性解析。
- */
+/** 学人档案页 */
 import { computed, onMounted, ref, watch } from 'vue'
 import { extractErrorMessage } from '../api/client'
 import { useRoute, useRouter } from 'vue-router'
@@ -19,10 +13,7 @@ import { safeExternalUrl } from '../utils/url'
 const route = useRoute()
 const router = useRouter()
 
-// 游客登录入口只读「有没有会话」。本页的 SSR 渲染守卫用例（verify_components_render）
-// 只装路由、不装 Pinia，这里取 auth store 会让整页渲染失败；utils/session.js 是
-// 会话存储的唯一入口，判定与 auth store 的 isAuthenticated 同源（!!token）。
-// 登录走 /chat?login=1 并按 redirect 回跳，回本页时组件重新挂载、重新读取。
+// 游客登录入口按会话令牌判定
 const hasSession = Boolean(getToken())
 
 const profile = ref(null)
@@ -36,6 +27,11 @@ const showAllRelations = ref(false)
 
 let loadSeq = 0
 
+/**
+ * 加载信息
+ *
+ * @param id 参数值
+ */
 async function load(id) {
   if (!id) return
   const ticket = ++loadSeq
@@ -49,7 +45,7 @@ async function load(id) {
     paperQuery.value = ''
     yearFilter.value = ''
     showAllRelations.value = false
-    // 同机构学人可能在页面底部点击；换人后必须回到档案开头。
+    // 同机构学人可能在页面底部点击；换人后必须回到档案开头
     if (typeof window !== 'undefined') window.scrollTo({ top: 0 })
   } catch (e) {
     if (ticket === loadSeq) {
@@ -66,7 +62,7 @@ watch(() => route.params.id, load)
 
 const sourceUrl = computed(() => safeExternalUrl(profile.value?.source_url))
 
-/** 论文很多，本地筛选即可 —— 一位学者最多几百篇，不值得再打一次端点。 */
+/** 论文在本地筛选即可，一位学者最多几百篇，无需再请求端点 */
 const filteredPapers = computed(() => {
   const papers = profile.value?.papers || []
   const q = paperQuery.value.trim().toLowerCase()
@@ -80,7 +76,7 @@ const filteredPapers = computed(() => {
 
 const shownPapers = computed(() => filteredPapers.value.slice(0, visiblePapers.value))
 
-/** 年份分布画成小柱状图 —— 一眼看出这位学者的活跃期。 */
+/** 年份分布画成小柱状图 —— 一眼看出这位学者的活跃期 */
 const yearBars = computed(() => {
   const dist = profile.value?.year_distribution || []
   const sorted = [...dist].sort((a, b) => String(a.name).localeCompare(String(b.name)))
@@ -90,7 +86,7 @@ const yearBars = computed(() => {
 
 const VISIBLE_RELATIONS = 10
 
-/** 同一谓词合并成一组：一份档案里往往有十几条「发表」，平铺后很难扫。 */
+/** 同一谓词合并成一组：一份档案里往往有十几条「发表」，平铺后很难扫 */
 const visibleRelations = computed(() => {
   const rows = profile.value?.relations || []
   return rows.slice(0, showAllRelations.value ? rows.length : VISIBLE_RELATIONS)
@@ -106,19 +102,18 @@ const groupedRelations = computed(() => {
   return Array.from(groups, ([predicate, rows]) => ({ predicate, rows }))
 })
 
+/** 抽取Year信息 */
 function pickYear(year) {
   yearFilter.value = yearFilter.value === year ? '' : year
   visiblePapers.value = 30
 }
 
+/** 打开Scholar信息 */
 function openScholar(itemId) {
   router.push({ name: 'scholar-profile', params: { id: itemId } })
 }
 
-/**
- * 返回上一页：从展览、展厅抽屉或上一位学人进入时回到来源语境，
- * 而不是固定落到特藏首页；直链/刷新进入（无历史）才退回特藏展厅。
- */
+/** 返回上一页：从展览、展厅抽屉或上一位学人进入时回到来源语境， */
 function goBack() {
   if (typeof window !== 'undefined' && window.history.state?.back) {
     router.back()
@@ -127,21 +122,23 @@ function goBack() {
   router.push({ name: 'special', query: { tab: 'items' } })
 }
 
+/** backLibrary信息 */
 function backToLibrary() {
   router.push({ name: 'chat' })
 }
 
-/** 游客的登录入口：沿用 `/chat?login=1` 拉起登录框的既有路径，登录成功按 redirect 回本页。 */
+/** 游客的登录入口：沿用 `/chat?login=1` 拉起登录框的既有路径，登录成功按 redirect 回本页 */
 function goLogin() {
   router.push({ name: 'chat', query: { login: '1', redirect: route.fullPath } })
 }
 
-/** 回到展厅里看这条档案的著录信息与关系依据。 */
+/** 回到展厅里看这条档案的著录信息与关系依据 */
 function openItem() {
   const id = profile.value?.item_id || Number(route.params.id)
   if (id) router.push({ name: 'special', query: { tab: 'items', item: String(id) } })
 }
 
+/** 打开图谱信息 */
 function openGraph(name, mode = 'subject') {
   const value = String(name || '').trim()
   if (value) router.push({ name: 'special', query: { tab: 'graph', [mode]: value } })
@@ -157,7 +154,7 @@ function openGraph(name, mode = 'subject') {
       <div class="sch-top-actions">
         <button class="sch-top-link" type="button" @click="openItem">在展厅中查看</button>
         <button class="sch-top-link" type="button" @click="backToLibrary">返回图书馆</button>
-        <!-- 独立展厅没有应用顶栏，游客的登录入口放在页头行；沿用本页页头链接样式，不用蓝色 CTA。 -->
+        <!-- 独立展厅没有应用顶栏，游客的登录入口放在页头行；沿用本页页头链接样式，不用蓝色 CTA -->
         <button v-if="!hasSession" class="sch-top-link" type="button" @click="goLogin">登录</button>
       </div>
     </header>
@@ -365,7 +362,7 @@ function openGraph(name, mode = 'subject') {
 
 <style scoped>
 .scholar-page {
-  /* dh 色板正典在 style.css（亮暗两套），本页直接使用。 */
+  /** dh 色板正典在 style.css（亮暗两套），本页直接使用 */
   min-height: 100vh;
   padding: var(--space-6) var(--space-9) var(--space-12);
   color: var(--dh-ink);
@@ -408,13 +405,12 @@ function openGraph(name, mode = 'subject') {
   overflow: hidden;
   color: var(--dh-text-warm);
   background:
-    /* 有意保留，不随主题：门厅朱砂辉光是冻结装饰色，与 --dh-accent-glow 同基色，
-       但档位是 30%（令牌为 32%）；从随主题变化的 --dh-accent-soft 派生会改变暗色渲染。 */
+    /** 有意保留，不随主题：门厅朱砂辉光是冻结装饰色，与 --dh-accent-glow 同基色， */
     radial-gradient(circle at 88% 10%, rgb(181 72 58 / 30%), transparent 44%),
     linear-gradient(120deg, var(--dh-hero), var(--dh-hero-2));
   border: 1px solid var(--dh-text-warm-10);
   border-radius: var(--dh-radius);
-  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
+  /** 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分 */
   box-shadow: 0 20px 46px -34px rgb(0 0 0 / 70%);
 }
 
@@ -482,7 +478,7 @@ function openGraph(name, mode = 'subject') {
   background: var(--dh-surface);
   border: 1px solid var(--dh-line);
   border-radius: var(--dh-radius);
-  /* 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分。 */
+  /** 有意保留，不随主题：DH 深底与暖纸上的层次阴影是装饰的一部分 */
   box-shadow: 0 18px 40px -36px rgb(36 31 25 / 50%);
 }
 
@@ -897,8 +893,7 @@ function openGraph(name, mode = 'subject') {
   cursor: pointer;
 }
 
-/* 文字按钮的悬停反馈：与本页 .sch-error-link 同款下划线，
-   让「清除」这类纯文字按钮看起来可点。 */
+/** 文字按钮的悬停反馈：与本页 .sch-error-link 同款下划线， */
 .link-btn:hover {
   text-decoration: underline;
 }

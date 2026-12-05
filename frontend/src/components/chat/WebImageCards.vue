@@ -1,5 +1,5 @@
 <script setup>
-/** 网页图片卡片：同源缓存地址、来源标注、失败占位与灯箱。 */
+/** 网页图片卡片：同源缓存地址、来源标注、失败占位与灯箱 */
 import { computed, ref } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 import BaseModal from '../common/BaseModal.vue'
@@ -16,21 +16,25 @@ const groups = computed(() =>
   (props.cards || []).filter((card) => card?.kind === 'web_images' && card.items?.length),
 )
 
+/** markBroken信息 */
 function markBroken(item) {
   const next = new Set(broken.value)
   next.add(item.id)
   broken.value = next
 }
 
+/** 打开信息 */
 function open(item) {
   if (!item?.path || broken.value.has(item.id)) return
   active.value = item
 }
 
+/** 关闭信息 */
 function close() {
   active.value = null
 }
 
+/** sourceHref信息 */
 function sourceHref(item) {
   return safeExternalUrl(item?.source_url)
 }
@@ -145,9 +149,7 @@ function sourceHref(item) {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
-  /* 图标带 role="img" 与 aria-label，是「加载失败」这一事实的可视载体，
-     不能用 --color-text-faint（该令牌只承载禁用态与非信息性装饰，
-     在浅底上只有 2.4:1）。 */
+  /** 图标带 role="img" 与 aria-label，是「加载失败」这一事实的可视载体， */
   color: var(--color-text-muted);
 }
 
@@ -195,7 +197,7 @@ function sourceHref(item) {
   color: var(--color-primary-text);
 }
 
-/* 外链悬停下划线：全局 a:hover 统一用文字色后，这条链接需要自己的可点反馈。 */
+/** 外链悬停下划线：全局 a:hover 统一用文字色后，这条链接需要自己的可点反馈 */
 .web-image-large-meta a:hover {
   text-decoration: underline;
 }

@@ -22,7 +22,11 @@ class CheckpointService:
 
     @classmethod
     async def get_saver(cls):
-        """获取共享异步检查点"""
+        """获取共享异步检查点
+
+        Returns:
+            处理结果
+        """
         if cls._saver is not None:
             return cls._saver
 
@@ -52,7 +56,11 @@ class CheckpointService:
 
     @classmethod
     async def delete_thread(cls, thread_id: str) -> None:
-        """删除会话线程的全部检查点记录"""
+        """删除会话线程的全部检查点记录
+
+        Args:
+            thread_id: 文本结果
+        """
         saver = await cls.get_saver()
         await saver.adelete_thread(thread_id)
         logger.debug("已清理线程 %s 的检查点", thread_id)

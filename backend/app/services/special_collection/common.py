@@ -33,12 +33,26 @@ SCHOLAR_SOURCE_PREFIX = "libdata:scholar:"
 
 
 def is_scholar_source(source_url: str | None) -> bool:
-    """判断来源是否为开放数据导入的学人档案"""
+    """判断来源是否为开放数据导入的学人档案
+
+    Args:
+        source_url: 参数值
+
+    Returns:
+        布尔结果
+    """
     return (source_url or "").startswith(SCHOLAR_SOURCE_PREFIX)
 
 
 def public_source_url(value: str | None) -> str | None:
-    """将内部来源标记还原为可公开访问的链接"""
+    """将内部来源标记还原为可公开访问的链接
+
+    Args:
+        value: 参数值
+
+    Returns:
+        处理结果
+    """
     text = str(value or "").strip()
     if text.startswith("demo:wikidata:"):
         qid = text.rsplit(":", 1)[-1]
@@ -147,10 +161,22 @@ CURATION_TERM_ALIASES = {
 
 
 def flatten_keywords(value) -> list[str]:
-    """将条目关键词摊平为字符串列表并剔除元数据字段"""
+    """将条目关键词摊平为字符串列表并剔除元数据字段
+
+    Args:
+        value: 参数值
+
+    Returns:
+        处理结果
+    """
     out: list[str] = []
 
     def walk(node) -> None:
+        """walk信息
+
+        Args:
+            node: 节点参数
+        """
         if isinstance(node, str):
             word = node.strip()
             # 原生 SQL 取出的 JSON 列为字符串，需先解析再摊平

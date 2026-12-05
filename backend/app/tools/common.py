@@ -22,6 +22,9 @@ def status_label(status: str | None) -> str:
 
     Args:
         status: 借阅状态取值
+
+    Returns:
+        文本结果
     """
     if not status:
         return "未知"
@@ -29,7 +32,11 @@ def status_label(status: str | None) -> str:
 
 
 def is_online_mode() -> bool:
-    """判断书目数据是否来自在线目录"""
+    """判断书目数据是否来自在线目录
+
+    Returns:
+        布尔结果
+    """
     return BOOK_DATA_SOURCE == "online"
 
 
@@ -56,6 +63,9 @@ def format_location(location, call_no: str | None = None) -> str:
     Args:
         location: 架位行
         call_no: 索书号
+
+    Returns:
+        文本结果
     """
     if location is None:
         if call_no:
@@ -79,12 +89,12 @@ def keyword_conditions(columns, query: str) -> list:
     Args:
         columns: 检索列
         query: 关键词串
+
+    Returns:
+        列表结果
     """
     terms = [term for term in (query or "").split() if term]
-    return [
-        or_(*(column.like(like_pattern(term), escape="\\") for column in columns))
-        for term in terms
-    ]
+    return [or_(*(column.like(like_pattern(term), escape="\\") for column in columns)) for term in terms]
 
 
 def identifier_conditions(marc_no: str = "", call_no: str = "") -> list:
@@ -93,6 +103,9 @@ def identifier_conditions(marc_no: str = "", call_no: str = "") -> list:
     Args:
         marc_no: 书目记录号
         call_no: 索书号
+
+    Returns:
+        列表结果
     """
     from app.database.models import Book
 
@@ -109,6 +122,9 @@ def local_card_items(books: list) -> list[dict]:
 
     Args:
         books: 本地书目行列表
+
+    Returns:
+        处理结果
     """
     return [
         {
@@ -135,6 +151,9 @@ def online_card_items(books: list) -> list[dict]:
 
     Args:
         books: 在线书目结果列表
+
+    Returns:
+        处理结果
     """
     return [
         {

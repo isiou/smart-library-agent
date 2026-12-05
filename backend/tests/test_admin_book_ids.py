@@ -13,9 +13,7 @@ from sqlalchemy import delete
 @pytest.fixture
 def admin_headers(client):
     """管理员登录请求头"""
-    resp = client.post(
-        "/api/v1/auth/login", data={"username": "admin", "password": "123456"}
-    )
+    resp = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
@@ -48,9 +46,7 @@ class TestAdminBookIdentifiers:
             "marc_no": "TESTMARC9002",
             "call_no": "TP311.5/TEST9002",
         }
-        created = client.post(
-            "/api/v1/admin/books", json=body, headers=admin_headers
-        ).json()
+        created = client.post("/api/v1/admin/books", json=body, headers=admin_headers).json()
         try:
             by_call = client.get(
                 "/api/v1/books/search",
@@ -189,6 +185,7 @@ class TestSeedBookIdentifiers:
             """只含编号字段的最小图书替身"""
 
             def __init__(self, title):
+                """初始化信息"""
                 self.title = title
                 self.call_no = None
                 self.marc_no = None
@@ -197,9 +194,7 @@ class TestSeedBookIdentifiers:
         assign_book_identifiers(books)
 
         assert books[0].call_no == "I247.55/1"
-        assert (
-            books[1].call_no == "I242.4/2"
-        ), "红楼梦应是章回小说 I242.4，不是散文 I267"
+        assert books[1].call_no == "I242.4/2", "红楼梦应是章回小说 I242.4，不是散文 I267"
         assert books[2].call_no.startswith("Z429"), "未知书名退回综合类而不是崩溃"
         assert len({b.marc_no for b in books}) == 3, "marc_no 必须唯一"
 
@@ -241,9 +236,7 @@ def test_unknown_location_returns_422(client, admin_headers):
         client.delete(f"/api/v1/admin/books/{created_id}", headers=admin_headers)
 
 
-def test_return_keeps_book_borrowed_while_an_overdue_record_exists(
-    client, admin_headers
-):
+def test_return_keeps_book_borrowed_while_an_overdue_record_exists(client, admin_headers):
     """还书时 still_out 必须同时统计 borrowed 与 overdue"""
     import asyncio
     import sys
@@ -264,21 +257,13 @@ def test_return_keeps_book_borrowed_while_an_overdue_record_exists(
 
     def _run(coro):
         """按平台选择事件循环运行协程"""
-        kwargs = (
-            {"loop_factory": asyncio.SelectorEventLoop}
-            if sys.platform == "win32"
-            else {}
-        )
+        kwargs = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
         return asyncio.run(coro, **kwargs)
 
     async def _insert() -> tuple[int, int]:
         """插入 borrowed 与 overdue 两条借阅记录"""
         async with async_session() as session:
-            user_id = (
-                await session.execute(
-                    select(User.id).where(User.username == "student1")
-                )
-            ).scalar_one()
+            user_id = (await session.execute(select(User.id).where(User.username == "student1"))).scalar_one()
             borrowed = BorrowingRecord(
                 user_id=user_id,
                 book_id=book_id,
@@ -298,17 +283,13 @@ def test_return_keeps_book_borrowed_while_an_overdue_record_exists(
     async def _cleanup() -> None:
         """清理测试借阅记录与图书"""
         async with async_session() as session:
-            await session.execute(
-                delete(BorrowingRecord).where(BorrowingRecord.book_id == book_id)
-            )
+            await session.execute(delete(BorrowingRecord).where(BorrowingRecord.book_id == book_id))
             await session.execute(delete(Book).where(Book.id == book_id))
             await session.commit()
 
     borrowed_id, _overdue_id = _run(_insert())
     try:
-        response = client.post(
-            f"/api/v1/admin/borrowing/{borrowed_id}/return", headers=admin_headers
-        )
+        response = client.post(f"/api/v1/admin/borrowing/{borrowed_id}/return", headers=admin_headers)
         assert response.status_code == 200, response.text
         assert response.json()["book_status"] == "borrowed"
     finally:

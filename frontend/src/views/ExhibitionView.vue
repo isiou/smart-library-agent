@@ -1,12 +1,5 @@
 <script setup>
-/**
- * 线上展览独立页。
- *
- * 一档展览需要可分享、可回看的固定地址，而不是挤在策展 tab 的侧栏预览里。
- * 页面只读取已发布展览；草稿仍由管理员在策展页管理。
- * 展项条目在本页抽屉中就地展开（与特藏展厅共用 `ItemDetailDrawer`），
- * 不把读者带离展览语境。
- */
+/** 线上展览独立页 */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -18,7 +11,7 @@ import { scrollBehavior } from '../utils/motion'
 import { safeExternalUrl } from '../utils/url'
 import { useAuthStore } from '../stores/auth'
 
-// 详情抽屉与特藏展厅共用；异步加载保持展览页首屏轻量。
+// 详情抽屉与特藏展厅共用；异步加载保持展览页首屏轻量
 const ItemDetailDrawer = defineAsyncComponent(() => import('../components/special/ItemDetailDrawer.vue'))
 
 const route = useRoute()
@@ -29,9 +22,9 @@ const exhibition = ref(null)
 const siblings = ref([])
 const loading = ref(true)
 const error = ref('')
-/** 就地展开的展项条目 id（抽屉），为空即关闭。 */
+/** 就地展开的展项条目 id（抽屉），为空即关闭 */
 const detailItemId = ref(null)
-/** 当前浏览到的章节序号，供吸顶导航高亮；滚动监听在 onMounted 挂载。 */
+/** 当前浏览到的章节序号，供吸顶导航高亮；滚动监听在 onMounted 挂载 */
 const activeSection = ref(0)
 let loadSeq = 0
 let scrollFrame = 0
@@ -49,7 +42,7 @@ const motif = computed(() => {
   return MOTIFS.has(value) ? value : 'heritage'
 })
 
-/** 展览标题多在冒号处分为主标题与副题，按语义断行比让浏览器随机断字更稳。 */
+/** 展览标题多在冒号处分为主标题与副题，按语义断行比浏览器随机断字更稳定 */
 const titleLines = computed(() => {
   const text = String(exhibition.value?.title || '')
   const index = text.indexOf('：')
@@ -96,14 +89,17 @@ const position = computed(() => {
   }
 })
 
-/** 已知状态（draft/published/archived，白名单见 displayLabels.EXHIBITION_STATUS）
- * 返回对应文案；空值或未知非空取值返回空串，由模板不渲染徽章 ——
- * 未知状态不能冒充任何具体状态（也不回显原始枚举值）冒充馆方口径。 */
+/** 已知状态（draft/published/archived，白名单见 displayLabels.EXHIBITION_STATUS） */
 function statusLabel(status) {
   const key = String(status || '').trim()
   return EXHIBITION_STATUS[key] || ''
 }
 
+/**
+ * 加载信息
+ *
+ * @param id 参数值
+ */
 async function load(id) {
   if (!id) return
   const ticket = ++loadSeq
@@ -114,7 +110,7 @@ async function load(id) {
     if (ticket !== loadSeq) return
     exhibition.value = detail
     siblings.value = Array.isArray(list) ? list : []
-    // 上一档/下一档展览复用同一组件实例；不重置滚动位置会落在新展览的页脚。
+    // 上一档/下一档展览复用同一组件实例；不重置滚动位置会落在新展览的页脚
     activeSection.value = 0
     detailItemId.value = null
     if (typeof window !== 'undefined') window.scrollTo({ top: 0 })
@@ -128,25 +124,28 @@ async function load(id) {
   }
 }
 
+/** backCuration信息 */
 function backToCuration() {
   router.push({ name: 'special', query: { tab: 'curation' } })
 }
 
-/** 游客的登录入口：沿用 `/chat?login=1` 拉起登录框的既有路径，登录成功按 redirect 回本页。 */
+/** 游客的登录入口：沿用 `/chat?login=1` 拉起登录框的既有路径，登录成功按 redirect 回本页 */
 function goLogin() {
   router.push({ name: 'chat', query: { login: '1', redirect: route.fullPath } })
 }
 
+/** backSpecial信息 */
 function backToSpecial() {
   router.push({ name: 'special', query: { tab: 'items' } })
 }
 
+/** 滚动Section信息 */
 function scrollToSection(index) {
   const target = document.getElementById(`exhibition-section-${index}`)
   target?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
 }
 
-/** 滚动时更新吸顶导航的高亮章：取视口里第一个还没滚过的章节。 */
+/** 滚动时更新吸顶导航的高亮章：取视口里第一个还没滚过的章节 */
 function onScroll() {
   if (scrollFrame) return
   scrollFrame = requestAnimationFrame(() => {
@@ -176,38 +175,42 @@ watch(
   (id) => load(id),
 )
 
+/** 打开Scholar信息 */
 function openScholar(stop) {
   if (stop?.is_scholar && stop.item_id) {
     router.push({ name: 'scholar-profile', params: { id: stop.item_id } })
   }
 }
 
-/** 抽屉里的学人入口：条目本身就是学人档案，直接进档案页。 */
+/** 抽屉里的学人入口：条目本身就是学人档案，直接进档案页 */
 function openScholarItem(item) {
   if (!item?.id) return
   detailItemId.value = null
   router.push({ name: 'scholar-profile', params: { id: item.id } })
 }
 
-/** 展项条目在本页抽屉中就地展开，不跳去特藏展厅。 */
+/** 展项条目在本页抽屉中就地展开，不跳去特藏展厅 */
 function openItem(stop) {
   if (stop?.item_id) detailItemId.value = Number(stop.item_id)
 }
 
+/** 打开图谱信息 */
 function openGraph(name, mode = 'subject') {
   const value = String(name || '').trim()
   if (value) router.push({ name: 'special', query: { tab: 'graph', [mode]: value } })
 }
 
-/** 抽屉事件转到图谱：实体按名称聚焦，关键词走关键词聚焦。 */
+/** 抽屉事件转到图谱：实体按名称聚焦，关键词走关键词聚焦 */
 function openInGraph(name) {
   openGraph(name, 'subject')
 }
 
+/** 打开Keyword图谱信息 */
 function openKeywordInGraph(keyword) {
   openGraph(keyword, 'keyword')
 }
 
+/** 打开Exhibition信息 */
 function openExhibition(row) {
   if (row?.id) router.push({ name: 'exhibition', params: { id: row.id } })
 }
@@ -223,7 +226,7 @@ function openExhibition(row) {
         <span v-if="exhibition && statusLabel(exhibition.status)" class="exh-status">
           {{ statusLabel(exhibition.status) }}
         </span>
-        <!-- 独立展厅没有应用顶栏，游客的登录入口放在页头行；主题化样式，不用蓝色 CTA。 -->
+        <!-- 独立展厅没有应用顶栏，游客的登录入口放在页头行；主题化样式，不用蓝色 CTA -->
         <button v-if="!auth.isAuthenticated" class="exh-login" type="button" @click="goLogin">登录</button>
       </div>
     </header>
@@ -416,7 +419,7 @@ function openExhibition(row) {
 
 <style scoped>
 .exhibition-page {
-  /* dh 色板正典在 style.css（亮暗两套），本页直接使用。 */
+  /** dh 色板正典在 style.css（亮暗两套），本页直接使用 */
   min-height: 100vh;
   padding: var(--space-6) var(--space-9) var(--space-12);
   color: var(--dh-ink);
@@ -445,8 +448,7 @@ function openExhibition(row) {
   font-size: var(--text-xs);
 }
 
-/* 登录入口与本页其它可点小件（章节按钮 / 标签 chip）同一副面孔：细边框 + 暖纸底，
-   悬停取赭红强调色；不使用全局 btn-cta —— 蓝色与 DH 主题冲突。 */
+/** 登录入口与本页其它可点小件（章节按钮 / 标签 chip）同一副面孔：细边框 + 暖纸底， */
 .exh-login {
   padding: 3px 12px;
   border: 1px solid var(--dh-line);
@@ -550,7 +552,7 @@ function openExhibition(row) {
 }
 
 .exh-nav {
-  /* 吸顶：长展览滚动中章节跳转始终可用；暖纸底压住下方内容 */
+  /** 吸顶：长展览滚动中章节跳转始终可用；暖纸底压住下方内容 */
   position: sticky;
   top: 0;
   z-index: var(--z-menu);
@@ -593,7 +595,7 @@ function openExhibition(row) {
 .exh-section {
   padding-top: 10px;
   border-top: 1px solid var(--dh-line);
-  /* 吸顶导航约 56px：锚点跳转时章标题不被导航盖住 */
+  /** 吸顶导航约 56px：锚点跳转时章标题不被导航盖住 */
   scroll-margin-top: 76px;
 }
 
@@ -663,7 +665,7 @@ function openExhibition(row) {
 .exh-stop h3 {
   display: -webkit-box;
   overflow: hidden;
-  /* 定高两行：与展厅藏品卡同一规则，题名行数不齐时下方各行仍对齐 */
+  /** 定高两行：与展厅藏品卡同一规则，题名行数不齐时下方各行仍对齐 */
   min-height: 3.36em;
   margin: 0 0 6px;
   font-family: var(--font-serif);
@@ -685,7 +687,7 @@ function openExhibition(row) {
 .exh-caption {
   display: -webkit-box;
   overflow: hidden;
-  /* 定高四行：展项说明长短不一时，同排卡片的分隔线与按钮行对齐 */
+  /** 定高四行：展项说明长短不一时，同排卡片的分隔线与按钮行对齐 */
   min-height: 93px;
   margin: 0 0 10px;
   color: var(--dh-ink-soft);
@@ -700,7 +702,7 @@ function openExhibition(row) {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  /* 钉底：说明行数不同时按钮行仍贴卡片底部 */
+  /** 钉底：说明行数不同时按钮行仍贴卡片底部 */
   margin-top: auto;
   padding-top: var(--space-3);
   border-top: 1px solid var(--dh-line);

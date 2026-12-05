@@ -19,22 +19,21 @@ class TestFeatureTable:
     """`init_script.FEATURES` 里每一项都要能对上真实的表"""
 
     def test_every_table_exists_in_the_metadata(self):
+        """测试everytableexistsmetadata信息"""
         from app.database.models import Base
 
         known = set(Base.metadata.tables)
         declared = {row[1] for row in init_script.FEATURES}
         unknown = sorted(declared - known)
-        assert (
-            not unknown
-        ), f"自检表里写了不存在的表：{unknown}。拼错表名的那一项会永远报「缺表」，而真正的问题被淹掉。"
+        assert not unknown, (
+            f"自检表里写了不存在的表：{unknown}。拼错表名的那一项会永远报「缺表」，而真正的问题被淹掉。"
+        )
 
     def test_thresholds_are_sane(self):
         """轻量档的门槛不能高于完整档 —— 那说明两栏写反了"""
         for label, _table, light, full, _note, full_only in init_script.FEATURES:
             assert light >= 1, f"{label} 的门槛是 {light}，那等于没检查"
-            assert (
-                light <= full or full_only
-            ), f"{label}：轻量档 {light} 高于完整档 {full}"
+            assert light <= full or full_only, f"{label}：轻量档 {light} 高于完整档 {full}"
 
     def test_full_only_rows_are_marked(self):
         """只来自开放数据导入的功能必须标成仅完整档，否则红字会淹没真正的问题"""
@@ -83,6 +82,7 @@ class TestThemeInterests:
     # 回归绊线：轻量档派生的是英文类目，六个主题一个都匹配不上而播种脚本仍正常退出 0，空库跑一遍才发现
 
     def test_every_theme_has_keywords(self):
+        """测试everytheme判断keywords信息"""
         from scripts.seed_demo import COMMUNITY_THEMES
 
         for name, theme, keywords in COMMUNITY_THEMES:
@@ -96,9 +96,7 @@ class TestThemeInterests:
         seen: dict[str, str] = {}
         for name, _theme, keywords in COMMUNITY_THEMES:
             for keyword in keywords:
-                assert (
-                    keyword not in seen
-                ), f"「{keyword}」同时属于 {seen[keyword]} 和 {name}"
+                assert keyword not in seen, f"「{keyword}」同时属于 {seen[keyword]} 和 {name}"
                 seen[keyword] = name
 
     def test_seed_theme_interests_is_wired_before_communities(self):
@@ -106,9 +104,9 @@ class TestThemeInterests:
         source = (BACKEND / "scripts" / "seed_demo.py").read_text(encoding="utf-8")
         theme_at = source.index("await seed_theme_interests(")
         community_at = source.index("await seed_communities(")
-        assert (
-            theme_at < community_at
-        ), "seed_theme_interests 必须在 seed_communities 之前调用，否则标签还没写、社群已经匹配完了"
+        assert theme_at < community_at, (
+            "seed_theme_interests 必须在 seed_communities 之前调用，否则标签还没写、社群已经匹配完了"
+        )
 
 
 class TestStartScript:
@@ -158,12 +156,14 @@ class TestNoProxyNormalization:
     """`NO_PROXY` 里的 IPv6 字面量会让 `ollama` 客户端在 import 阶段抛 `httpx.InvalidURL`"""
 
     def test_strips_ipv6_literals_and_keeps_the_rest_in_order(self):
+        """测试stripsipv6literals保持restorder信息"""
         from app import normalize_no_proxy
 
         raw = "localhost,127.0.0.1,[::1],::1, .example.com "
         assert normalize_no_proxy(raw) == "localhost,127.0.0.1,.example.com"
 
     def test_leaves_ordinary_values_untouched(self):
+        """测试leavesordinaryvaluesuntouched信息"""
         from app import normalize_no_proxy
 
         assert normalize_no_proxy("localhost,127.0.0.1") == "localhost,127.0.0.1"
@@ -171,6 +171,11 @@ class TestNoProxyNormalization:
         assert normalize_no_proxy("") == ""
 
     def test_applied_is_idempotent(self, monkeypatch):
+        """测试applied判断idempotent信息
+
+        Args:
+            monkeypatch: 参数值
+        """
         import os
 
         import app
@@ -189,6 +194,11 @@ class TestRunServerExit:
     """uvicorn serve 提前返回时进程必须退出，不能永远等 Ctrl+C"""
 
     async def test_serve_returning_without_listening_is_nonzero(self):
+        """测试servereturninglistening判断nonzero信息
+
+        Returns:
+            处理结果
+        """
         import asyncio
 
         from run import _run_server
@@ -197,11 +207,17 @@ class TestRunServerExit:
             started = False
 
             async def serve(self):
+                """serve信息"""
                 return None
 
         assert await _run_server(FakeServer(), asyncio.Event()) == 1
 
     async def test_serve_exception_is_re_raised(self):
+        """测试serveexception判断reraised信息
+
+        Raises:
+            RuntimeError: 异常情形
+        """
         import asyncio
 
         import pytest
@@ -211,12 +227,14 @@ class TestRunServerExit:
             started = False
 
             async def serve(self):
+                """serve信息"""
                 raise RuntimeError("port already in use")
 
         with pytest.raises(RuntimeError, match="port already in use"):
             await _run_server(FakeServer(), asyncio.Event())
 
     async def test_stop_event_exits_zero_and_cancels_serve(self):
+        """测试停止eventexitszerocancelsserve信息"""
         import asyncio
         import contextlib
 
@@ -228,12 +246,14 @@ class TestRunServerExit:
             started = True
 
             async def serve(self):
+                """serve信息"""
                 started.set()
                 await asyncio.sleep(60)
 
         stop_event = asyncio.Event()
 
         async def set_stop():
+            """设置停止信息"""
             await started.wait()
             stop_event.set()
 

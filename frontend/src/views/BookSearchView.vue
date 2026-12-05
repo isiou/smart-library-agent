@@ -34,14 +34,11 @@ const shellRef = ref(null)
 const highlights = ref(null)
 let shellObserver = null
 const highlightsLoading = ref(false)
-// 全馆总数由后端计数；分类求和会漏掉未分类的馆藏，两个页面因此显示不同数字。
+// 全馆总数由后端计数；分类求和会漏掉未分类的馆藏，两个页面因此显示不同数字
 const totalBooks = ref(null)
 
 const isOnline = computed(() => store.isOnline)
-// 能力协商（CT-07）：分类入口 / 浏览全部 / 馆藏统计是否可用，以后端
-// `/catalog/config` 的 `supports_*` 字段为准（db 模式同样返回该字段）。
-// 后端恒有 `supports_* = not online`，与旧的 `!isOnline` 推导逐处等价；
-// config 未取回或字段缺失（旧后端）时回退原推导，不改变两种模式的显隐。
+// 能力协商（CT-07）：分类入口 / 浏览全部 / 馆藏统计是否可用，以后端 `/catalog/config` 的 `supports_*` 字段为准（db 模式同样返回该字段）
 const supportsCategories = computed(() =>
   store.config ? (store.config.supports_categories ?? !isOnline.value) : !isOnline.value,
 )
@@ -64,8 +61,7 @@ const searchPlaceholder = computed(() =>
   isOnline.value ? '输入书名、作者、ISBN 或索书号' : '搜索书名、作者或 ISBN',
 )
 
-// 详情抽屉：检索动线不能止步于结果卡片 —— 详情里有索书号、记录号与完整架位。
-// 先展示卡片上已有的数据再取详情，抽屉打开即有内容，不白屏等待。
+// 详情抽屉：检索动线不能止步于结果卡片 —— 详情里有索书号、记录号与完整架位
 const detailBook = ref(null)
 const detailLoading = ref(false)
 const detailError = ref('')
@@ -77,6 +73,11 @@ const detailAvailability = computed(() => {
   return '馆藏状态以 OPAC 为准'
 })
 
+/**
+ * 打开图书Detail信息
+ *
+ * @param book 参数值
+ */
 async function openBookDetail(book) {
   const ticket = ++detailSeq
   detailBook.value = book
@@ -96,6 +97,7 @@ async function openBookDetail(book) {
   }
 }
 
+/** 关闭图书Detail信息 */
 function closeBookDetail() {
   detailSeq += 1
   detailBook.value = null
@@ -103,23 +105,17 @@ function closeBookDetail() {
   detailError.value = ''
 }
 
+/** holdingLocate查询信息 */
 function holdingLocateQuery(holding) {
   return buildHoldingLocateQuery(holding, detailBook.value?.call_no)
 }
 
-/**
- * 「搜过了没有」由 URL 查询参数决定，不用本地布尔值。
- *
- * 用本地布尔值的话：刷新页面回到搜索首页（丢结果）、分享链接对方看到的是空页、
- * 浏览器「后退」退不出结果页。挂在 URL 上这三件事全都自然成立 ——
- * 而且「返回」就是真正的退回上一层，不需要自己伪造一个返回按钮。
- * 判断规则本身在 `utils/bookSearchQuery.js`（纯函数，可单测）。
- */
+/** 「搜过了没有」由 URL 查询参数决定，不用本地布尔值 */
 const searched = computed(() => hasSearchQuery(route.query))
 
 const totalPages = computed(() => Math.max(1, Math.ceil(store.total / pageSize.value)))
 
-/** 馆藏规模只能来自 `/books/stats`；分类接口只统计非空分类，求和会漏掉未分类馆藏。 */
+/** 馆藏规模只能来自 `/books/stats`；分类接口只统计非空分类，求和会漏掉未分类馆藏 */
 const collectionSize = computed(() => totalBooks.value)
 
 const resultContext = computed(() => {
@@ -130,10 +126,11 @@ const resultContext = computed(() => {
   return '全部馆藏'
 })
 
-/** 搜索首页的分类快捷入口：只取前若干个，避免摆成一堵墙。 */
+/** 搜索首页的分类快捷入口：只取前若干个，避免摆成一堵墙 */
 const LANDING_CATEGORY_LIMIT = 10
 const landingCategories = computed(() => store.categories.slice(0, LANDING_CATEGORY_LIMIT))
 
+/** 应用查询信息 */
 function applyQuery() {
   const next = readSearchQuery(route.query)
   query.value = next.q
@@ -142,14 +139,15 @@ function applyQuery() {
   page.value = next.page
 }
 
+/**
+ * 运行检索信息
+ */
 function runSearch() {
-  // 结果层的一切请求都必须用 URL 里已经生效的条件；输入框里的草稿只在
-  // 用户点击“检索”后才通过 pushQuery 生效。直接读 query.value 会让翻页/重试
-  // 把未提交的新词带进第 2 页，或静默丢掉已生效的分类。
+  // 结果层的一切请求都必须用 URL 里已经生效的条件；输入框里的草稿只在 用户点击“检索”后才通过 pushQuery 生效
   const active = readSearchQuery(route.query)
   const q = active.q.trim()
   if (isOnline.value && !q) {
-    // OPAC 没有“浏览全部”接口；空检索词不能发请求，也不能把上一次结果留在页面上。
+    // OPAC 没有“浏览全部”接口；空检索词不能发请求，也不能把上一次结果留在页面上
     store.$patch({ results: [], total: 0, error: null })
     searchNotice.value = '请先输入关键词'
     return
@@ -164,18 +162,20 @@ function runSearch() {
   })
 }
 
+/** 加载Highlights信息 */
 async function loadHighlights() {
   highlightsLoading.value = true
   try {
     highlights.value = await catalogApi.getHighlights({ limit: 10 })
   } catch {
-    // 热门区是补充内容，失败时不遮挡检索主流程。
+    // 热门区是补充内容，失败时不遮挡检索主流程
     highlights.value = null
   } finally {
     highlightsLoading.value = false
   }
 }
 
+/** 去除图书标题信息 */
 function stripBookTitle(title) {
   return String(title || '')
     .trim()
@@ -184,6 +184,9 @@ function stripBookTitle(title) {
     .trim()
 }
 
+/**
+ * 选择Highlight信息
+ */
 function selectHighlight({ item }) {
   if (!item) return
   if (item.marc_no && isOnline.value) {
@@ -191,7 +194,7 @@ function selectHighlight({ item }) {
     return
   }
   if (item.marc_no) {
-    // 本地模式没有在线记录号；用题名回到本地检索结果层。
+    // 本地模式没有在线记录号；用题名回到本地检索结果层
     pushQuery({ q: stripBookTitle(item.title), field: 'any', browse: true })
     return
   }
@@ -201,6 +204,7 @@ function selectHighlight({ item }) {
   }
 }
 
+/** 检索Highlight信息 */
 function searchHighlight(item) {
   const term = stripBookTitle(item?.title)
   if (!term) return
@@ -209,10 +213,7 @@ function searchHighlight(item) {
   pushQuery({ q: term, field: 'any', browse: true })
 }
 
-/**
- * 每页条数取当前列数的整数倍，否则最后一页一定有空位。
- * 列宽与间距读自 `.book-shell` 上的自定义属性，和 `.book-grid` 共用一份定义。
- */
+/** 每页条数取当前列数的整数倍，否则最后一页一定有空位 */
 function updatePageSize() {
   const shell = shellRef.value
   if (!shell) return
@@ -241,8 +242,7 @@ onMounted(async () => {
   loadHighlights()
   await configPromise
   if (supportsCategories.value) {
-    // 分类取值来自后端：真实馆藏的 category 是中图法类目（`I 文学` 等），
-    // 前端硬编码的英文分类只命中 22 册种子书，会让「关键词 + 分类」恒为 0 条。
+    // 分类取值来自后端：真实馆藏的 category 是中图法类目（`I 文学` 等）， 前端硬编码的英文分类只命中 22 册种子书，会让「关键词 + 分类」恒为 0 条
     store.loadCategories()
   }
   if (supportsStats.value) {
@@ -252,12 +252,12 @@ onMounted(async () => {
         totalBooks.value = data.total_books
       })
       .catch(() => {
-        // 统计失败不影响检索，只是隐藏馆藏总数。
+        // 统计失败不影响检索，只是隐藏馆藏总数
       })
   }
   applyQuery()
   ready.value = true
-  // 搜索首页不查数据。 一进页面就糊上一屏默认结果，用户会把它当成全部馆藏
+  // 搜索首页不查数据
   if (searched.value) runSearch()
 })
 
@@ -273,24 +273,27 @@ watch(
   () => {
     if (!ready.value) return
     applyQuery()
-    // 退回搜索首页时详情抽屉必须一起关闭，否则它会盖住首页。
+    // 退回搜索首页时详情抽屉必须一起关闭，否则它会盖住首页
     if (!searched.value) closeBookDetail()
     if (searched.value) runSearch()
   },
 )
 
-// 列数变化时页容量也会变，重新取当前页，避免页面沿用旧条数留下空位。
+// 列数变化时页容量也会变，重新取当前页，避免页面沿用旧条数留下空位
 watch(pageSize, () => {
   if (ready.value && searched.value) runSearch()
 })
 
-/** 统一在查询串里表达搜索条件；空条件退化成「浏览全部」。 */
+/** 统一在查询串里表达搜索条件；空条件退化成「浏览全部」 */
 function pushQuery(next) {
   router.push({ query: buildSearchQuery(next) })
-  // 检索条件变化是页面级动作，回到结果顶部；浏览器前进后退仍按保存位置恢复。
+  // 检索条件变化是页面级动作，回到结果顶部；浏览器前进后退仍按保存位置恢复
   window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
+/**
+ * 处理检索信息
+ */
 function handleSearch() {
   const q = query.value.trim()
   if (isOnline.value && !q) {
@@ -306,19 +309,20 @@ function handleSearch() {
   })
 }
 
-/** 输入法选字时的 Enter 只上屏，不触发检索。 */
+/** 输入法选字时的 Enter 只上屏，不触发检索 */
 function onSearchEnter(event) {
   if (isImeEnter(event)) return
   handleSearch()
 }
 
+/** 清空查询信息 */
 function clearQuery() {
   query.value = ''
   searchNotice.value = ''
   searchInput.value?.focus()
 }
 
-/** `/` 聚焦首页搜索框；在输入控件和弹窗内不抢快捷键。 */
+/** `/` 聚焦首页搜索框；在输入控件和弹窗内不抢快捷键 */
 function onGlobalKeydown(event) {
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
   if (event.key !== '/') return
@@ -330,14 +334,21 @@ function onGlobalKeydown(event) {
   searchInput.value?.focus()
 }
 
+/** 抽取Category信息 */
 function pickCategory(c) {
   pushQuery({ category: c, browse: true })
 }
 
+/** browse信息 */
 function browseAll() {
   pushQuery({ browse: true })
 }
 
+/**
+ * go页码信息
+ *
+ * @param p 参数值
+ */
 function goPage(p) {
   if (p < 1 || p > totalPages.value || p === page.value) return
   const active = readSearchQuery(route.query)
@@ -345,8 +356,7 @@ function goPage(p) {
     searchNotice.value = '请先输入关键词'
     return
   }
-  // 输入框可能已有未提交的草稿；此时先按草稿重新检索到第 1 页，
-  // 不要把它和新页码拼成一个“新词第 2 页”的 URL。
+  // 输入框可能已有未提交的草稿；此时先按草稿重新检索到第 1 页， 不要把它和新页码拼成一个“新词第 2 页”的 URL
   const draft = {
     q: query.value.trim(),
     field: field.value,
@@ -356,7 +366,7 @@ function goPage(p) {
     handleSearch()
     return
   }
-  // 浏览全部时第 1 页没有 q/category；不传 browse 会让 URL 变空、退回搜索首页。
+  // 浏览全部时第 1 页没有 q/category；不传 browse 会让 URL 变空、退回搜索首页
   pushQuery({
     q: active.q,
     field: active.field,
@@ -366,11 +376,13 @@ function goPage(p) {
   })
 }
 
+/** backLanding信息 */
 function backToLanding() {
   router.push({ query: {} })
   window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }
 
+/** categoryLabel信息 */
 function categoryLabel(c) {
   return c ? `${c}（${countOf(c)}）` : '全部分类'
 }
@@ -379,8 +391,7 @@ watch(query, () => {
   searchNotice.value = ''
 })
 
-// 分享/书签里的页码可能已经超出结果范围；按 API 返回的总数收敛到最后一页，
-// 否则页面会停在空白结果且分页按钮全部无效。
+// 分享/书签里的页码可能已经超出结果范围；按 API 返回的总数收敛到最后一页， 否则页面会停在空白结果且分页按钮全部无效
 watch([() => store.loading, () => store.total], ([loading, total]) => {
   if (loading || !searched.value || store.error) return
   const maxPage = Math.max(1, Math.ceil(total / pageSize.value))
@@ -398,6 +409,7 @@ watch([() => store.loading, () => store.total], ([loading, total]) => {
   })
 })
 
+/** 统计信息 */
 function countOf(c) {
   return store.categories.find((item) => item.category === c)?.count ?? 0
 }
@@ -405,7 +417,7 @@ function countOf(c) {
 
 <template>
   <div ref="shellRef" class="book-shell">
-    <!-- 第一层：搜索首页。不显示任何书目数据 —— 这里只负责把检索意图问清楚。 -->
+    <!-- 第一层：搜索首页 -->
     <div v-if="!searched" class="book-page landing">
       <section class="landing-hero">
         <div class="landing-head">
@@ -587,11 +599,7 @@ function countOf(c) {
             <p v-if="book.description" class="book-desc">
               {{ book.description.slice(0, 150) }}{{ book.description.length > 150 ? '…' : '' }}
             </p>
-            <!-- `shelf_address` 是后端 `format_location()` 的唯一输出，始终可用：
-               有 Location 行的 22 册种子书显示「3F B区 B-12号书架」，其余 45 万册
-               导入馆藏回退成「按索书号 I247.5/628.99 排架」。
-               必须读 `shelf_address` 而不是只读 `book.location`：导入馆藏该字段为 null，整个真实馆藏
-               都显示不出位置 —— 后端那条修复在 HTTP 层生效、在页面上等于没做（所以不能只读 `location`）。 -->
+            <!-- `shelf_address` 是后端 `format_location()` 的唯一输出，始终可用： -->
             <div v-if="!isOnline && (book.shelf_address || book.location)" class="book-location">
               <AppIcon name="map-pin" :size="14" />
               <span v-if="book.shelf_address">{{ book.shelf_address }}</span>
@@ -646,7 +654,7 @@ function countOf(c) {
       </p>
 
       <div class="detail-head">
-        <!-- 抽屉头部已经渲染题名，正文不再重复一遍。 -->
+        <!-- 抽屉头部已经渲染题名，正文不再重复一遍 -->
         <span v-if="isOnline" class="badge badge-info">{{ detailAvailability }}</span>
         <span v-else class="badge" :class="bookStatusMeta(detailBook.status).badge">
           {{ bookStatusMeta(detailBook.status).label }}
@@ -760,8 +768,7 @@ function countOf(c) {
   width: 100%;
   min-height: calc(100vh - var(--navbar-height));
   padding: var(--space-5) var(--space-5) var(--space-8);
-  /* 顶部一层极淡的主色晕染，往下落回画布底色。中间不要经过纯白 —— 会在页面上留出
-     一条白色的横带，看起来像两页拼在一起。 */
+  /** 顶部一层极淡的主色晕染，往下落回画布底色 */
   background: linear-gradient(180deg, var(--color-primary-light) 0, var(--color-bg) 420px);
 }
 
@@ -774,7 +781,7 @@ function countOf(c) {
   gap: var(--space-4);
 }
 
-/* 搜索首页 */
+/** 搜索首页 */
 .landing {
   max-width: none;
   padding-top: var(--space-4);
@@ -836,8 +843,7 @@ function countOf(c) {
   color: var(--color-text-muted);
 }
 
-/* 整条搜索框是一个圆角容器，输入框自己去掉边框 ——
-   三个带边框的控件并排会显得零碎 */
+/** 整条搜索框是一个圆角容器，输入框自己去掉边框 —— */
 .landing-search {
   display: flex;
   align-items: center;
@@ -980,8 +986,7 @@ function countOf(c) {
   gap: var(--space-2);
 }
 
-/* 分类快捷入口是「可点击的筛选片」（button + hover 变色 + 计数），
-   与共享的静态圆片 `.chip`（style.css）形状不同，用本页自己的名字。 */
+/** 分类快捷入口是「可点击的筛选片」（button + hover 变色 + 计数）， */
 .bs-chip {
   display: inline-flex;
   align-items: center;
@@ -1014,7 +1019,7 @@ function countOf(c) {
   color: var(--color-primary-text);
 }
 
-/* 结果层 */
+/** 结果层 */
 .result-bar {
   display: flex;
   align-items: center;
@@ -1089,7 +1094,7 @@ function countOf(c) {
   font-size: var(--text-sm);
 }
 
-/* 下拉宽度随选项内容自适应（UX-20：替代内联 style="width: auto"）。 */
+/** 下拉宽度随选项内容自适应（UX-20：替代内联 style="width: auto"） */
 .form-select--inline {
   width: auto;
 }
@@ -1204,7 +1209,7 @@ function countOf(c) {
   transform: scaleX(-1);
 }
 
-/* 详情抽屉 */
+/** 详情抽屉 */
 .detail-drawer-head {
   display: flex;
   align-items: flex-start;

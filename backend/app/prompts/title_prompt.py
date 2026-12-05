@@ -6,6 +6,9 @@ def build_title_system_prompt(max_chars: int) -> str:
 
     Args:
         max_chars: 标题字数上限
+
+    Returns:
+        文本结果
     """
     return f"""
 ## 角色

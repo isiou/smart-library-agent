@@ -1,11 +1,5 @@
 <script setup>
-/**
- * 虚拟馆员人格选择器与服务阶段说明（Tier 1.3 / 1.4）
- *
- * 赛题方向「（二）2 智能参考咨询与智慧馆员」要求方案包含虚拟馆员形象与人格设定、
- * 服务场景规划；「（二）3 全生命周期读者服务」要求按阶段提供服务。
- * 这个组件把两者呈现为可操作的界面，而不是埋在提示词里。
- */
+/** 虚拟馆员人格选择器与服务阶段说明（Tier 1.3 / 1.4） */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { extractErrorMessage } from '../../api/client'
 import * as api from '../../api/insights'
@@ -28,10 +22,11 @@ const rootRef = ref(null)
 const chipRef = ref(null)
 const menuRef = ref(null)
 
-// 触发器与菜单的 id 同源生成，供 aria-controls 关联；固定 id 在多实例下会冲突。
+// 触发器与菜单的 id 同源生成，供 aria-controls 关联；固定 id 在多实例下会冲突
 const triggerId = useId()
 const menuId = useId()
 
+/** 聚焦Chip信息 */
 function focusChip() {
   nextTick(() => chipRef.value?.focus({ preventScroll: true }))
 }
@@ -40,17 +35,18 @@ const current = computed(
   () => personas.value.find((p) => p.key === props.modelValue) || personas.value[0] || null,
 )
 
-/** 菜单里的人格项（真实按钮，读屏按 menuitemradio 播报选中态）。 */
+/** 菜单里的人格项（真实按钮，读屏按 menuitemradio 播报选中态） */
 function menuItems() {
   return menuRef.value ? Array.from(menuRef.value.querySelectorAll('[role="menuitemradio"]')) : []
 }
 
+/** 聚焦菜单条目信息 */
 function focusMenuItem(items, index) {
   const target = items[index]
   if (target) target.focus()
 }
 
-/** 打开菜单并把焦点移入当前（或第一个）人格项。 */
+/** 打开菜单并把焦点移入当前（或第一个）人格项 */
 function openMenu() {
   open.value = true
   nextTick(() => {
@@ -61,6 +57,7 @@ function openMenu() {
   })
 }
 
+/** 切换菜单信息 */
 function toggleMenu() {
   if (open.value) {
     open.value = false
@@ -70,12 +67,8 @@ function toggleMenu() {
   }
 }
 
-/**
- * 菜单内方向键导航：↑↓ 循环、Home/End 跳转首尾。
- *
- * Esc 不在这里处理：文档级 `onDocumentKeydown` 已在菜单打开期间监听并归还焦点
- * 到触发器，再挂一份会双重关闭。Tab 表示离开菜单 —— 默认 Tab 落点会随 v-if
- * 的菜单一起被移除而丢焦点，因此 preventDefault 后关闭并归还到触发器。
+/** 菜单内方向键导航：↑↓ 循环、Home/End 跳转首尾
+ * @param event 参数值
  */
 function onMenuKeydown(event) {
   const items = menuItems()
@@ -99,6 +92,7 @@ function onMenuKeydown(event) {
   }
 }
 
+/** choose信息 */
 function choose(key) {
   emit('update:modelValue', key)
   emit('update:persona-info', personas.value.find((p) => p.key === key) || null)
@@ -106,19 +100,14 @@ function choose(key) {
   focusChip()
 }
 
-/**
- * Esc 关闭人格菜单；点在组件外也关闭。
- *
- * 必须挂在 `document` 上：菜单触发器是 `<button>`，而 Esc 只在有焦点时才派发到
- * 组件内部；挂在根 `div` 上（`@keydown.esc`）时，焦点一旦离开这个组件就失效。
- * 只在菜单打开期间监听，关闭即摘掉。
- */
+/** Esc 关闭人格菜单；点在组件外也关闭 */
 function onDocumentKeydown(event) {
   if (event.key !== 'Escape') return
   open.value = false
   focusChip()
 }
 
+/** DocumentPointerdown信息 */
 function onDocumentPointerdown(event) {
   if (rootRef.value && !rootRef.value.contains(event.target)) open.value = false
 }
@@ -138,7 +127,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerdown)
 })
 
-/** 阶段的推导依据 —— 写清楚，便于读者与评审核对。 */
+/** 阶段的推导依据 —— 写清楚，便于读者与评审核对 */
 const INFERRED_LABEL = {
   grade_year: '按入学年份推导',
   grade_label: '按年级标签推导',
@@ -146,22 +135,18 @@ const INFERRED_LABEL = {
   none: '无数据，使用通用服务',
 }
 
+/** inferredLabel信息 */
 function inferredLabel(from) {
   return INFERRED_LABEL[from] || '未知来源'
 }
 
-/** 阶段短名：`教师（教学科研期）` -> `教师`。
- *
- * 页头里那颗小胶囊只放得下短名，括号里的阶段特征放 tooltip。
- * 直接显示全名会让人看不懂这到底是什么（是身份？是筛选？还是服务模式？）。
- * 转换本身是纯函数，放在 `utils/displayLabels.js` 里以便单独验证。
- */
+/** 阶段短名：`教师（教学科研期）` -> `教师` */
 const stageShort = computed(() => lifecycleStageShort(lifecycle.value?.stage?.label))
 
-/** 胶囊的说明文字：说清它从哪来、有什么用。 */
+/** 胶囊的说明文字：说清它从哪来、有什么用 */
 const stageHint = computed(() => lifecycleStageHint(lifecycle.value?.stage))
 
-/** 拉取当前登录用户的服务阶段。失败不阻塞对话。 */
+/** 拉取当前登录用户的服务阶段 */
 async function loadLifecycle() {
   try {
     lifecycle.value = await api.getMyLifecycle()
@@ -171,7 +156,7 @@ async function loadLifecycle() {
   }
 }
 
-// 阶段跟着登录身份走：换号（尤其登出）后不刷新，胶囊会一直显示上一个账号的服务阶段。
+// 阶段跟着登录身份走：换号（尤其登出）后不刷新，胶囊会一直显示上一个账号的服务阶段
 watch(
   () => authStore.user?.id || authStore.user?.username || '',
   () => {
@@ -216,15 +201,14 @@ onMounted(async () => {
       <span class="caret">▾</span>
     </button>
 
-    <!-- 纯展示胶囊：完整阶段文案以 sr-only 文本节点放进胶囊内容里 —— 无角色的
-         div 上挂 aria-label 读屏不播报；sr-only 文本键盘/读屏均可获得。title 只服务鼠标悬停。 -->
+    <!-- 纯展示胶囊：完整阶段文案以 sr-only 文本节点放进胶囊内容里 —— 无角色的 -->
     <div v-if="lifecycle && stageShort" class="stage-chip" :title="stageHint">
       <AppIcon name="user" :size="14" />
       <span>服务阶段 · {{ stageShort }}</span>
       <span class="sr-only">服务阶段：{{ stageShort }}。{{ stageHint }}</span>
     </div>
 
-    <!-- 加载失败不能只藏在折叠菜单里：上提为页头可见、可关闭的提示。 -->
+    <!-- 加载失败不能只藏在折叠菜单里：上提为页头可见、可关闭的提示 -->
     <div v-if="error" class="notice-banner error persona-error" role="alert">
       <span class="banner-text">{{ error }}</span>
       <button type="button" class="notice-close" aria-label="关闭提示" @click="error = ''">
@@ -232,8 +216,7 @@ onMounted(async () => {
       </button>
     </div>
 
-    <!-- 菜单语义：role="menu" 只包人格项；标题与阶段说明留在 menu 外，
-         避免非菜单内容混进 menu 的读屏遍历。 -->
+    <!-- 菜单语义：role="menu" 只包人格项；标题与阶段说明留在 menu 外， -->
     <div v-if="open" :id="menuId" ref="menuRef" class="persona-menu" @keydown="onMenuKeydown">
       <p class="menu-title">选择馆员</p>
       <div role="menu" aria-label="馆员人格">
@@ -279,7 +262,7 @@ onMounted(async () => {
   gap: var(--space-2);
 }
 
-/* 加载失败上提为页头一行可见提示，不再藏在折叠菜单里。 */
+/** 加载失败上提为页头一行可见提示，不再藏在折叠菜单里 */
 .persona-error {
   flex: 1 0 100%;
   margin-top: var(--space-1);

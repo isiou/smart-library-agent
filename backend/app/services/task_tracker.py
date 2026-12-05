@@ -16,6 +16,9 @@ def track_background_task(coro) -> asyncio.Task:
 
     Args:
         coro: 待登记的协程
+
+    Returns:
+        处理结果
     """
     task = asyncio.create_task(coro)
 

@@ -54,7 +54,15 @@ _ALLOWED_KINDS = ("person", "place", "org", "work", "event", "time", "concept")
 
 
 def canonical_kind(value: str | None, default: str = "concept") -> str:
-    """将实体类型收窄到图谱支持的类型"""
+    """将实体类型收窄到图谱支持的类型
+
+    Args:
+        value: 参数值
+        default: 文本结果
+
+    Returns:
+        文本结果
+    """
     key = str(value or "").strip().lower()
     kind = _KIND_ALIASES.get(key, key)
     return kind if kind in _ALLOWED_KINDS else default
@@ -68,17 +76,38 @@ _SPACE_RE = re.compile(r"\s+")
 
 
 def to_simplified(text: str) -> str:
-    """按内置字表转换简体"""
+    """按内置字表转换简体
+
+    Args:
+        text: 文本结果
+
+    Returns:
+        文本结果
+    """
     return (text or "").translate(TRAD_TO_SIMP_TABLE)
 
 
 def to_traditional(text: str) -> str:
-    """按内置字表转换繁体"""
+    """按内置字表转换繁体
+
+    Args:
+        text: 文本结果
+
+    Returns:
+        文本结果
+    """
     return (text or "").translate(SIMP_TO_TRAD_TABLE)
 
 
 def normalize_entity_name(name: str) -> str:
-    """机械归一化实体名"""
+    """机械归一化实体名
+
+    Args:
+        name: 文本结果
+
+    Returns:
+        文本结果
+    """
     text = unicodedata.normalize("NFKC", str(name or "")).strip()
     text = _SPACE_RE.sub(" ", text)
     text = _HONORIFIC_RE.sub("", text).strip()
@@ -86,7 +115,14 @@ def normalize_entity_name(name: str) -> str:
 
 
 def name_variants(name: str) -> set[str]:
-    """返回 SQL 精确匹配的表层写法集合"""
+    """返回 SQL 精确匹配的表层写法集合
+
+    Args:
+        name: 文本结果
+
+    Returns:
+        处理结果
+    """
     raw = str(name or "").strip()
     base = normalize_entity_name(raw)
     if not base:
@@ -102,6 +138,7 @@ class EntityResolver:
     """按别名表解析规范名"""
 
     def __init__(self, alias_map: dict[str, str] | None = None):
+        """初始化信息"""
         self._alias: dict[str, str] = {}
         # 规范化别名到规范化规范名的映射
         self._display: dict[str, str] = {}
@@ -114,7 +151,14 @@ class EntityResolver:
             self._display[canonical_base] = str(canonical).strip()
 
     def canonical(self, name: str) -> str:
-        """沿别名链解析规范名"""
+        """沿别名链解析规范名
+
+        Args:
+            name: 文本结果
+
+        Returns:
+            文本结果
+        """
         base = normalize_entity_name(name)
         if not base:
             return str(name or "").strip()
@@ -125,12 +169,26 @@ class EntityResolver:
         return base
 
     def display(self, name: str) -> str:
-        """取节点展示名"""
+        """取节点展示名
+
+        Args:
+            name: 文本结果
+
+        Returns:
+            文本结果
+        """
         canonical = self.canonical(name)
         return self._display.get(canonical, canonical)
 
     def variants(self, name: str) -> set[str]:
-        """返回实体在 SQL 中的全部可能写法"""
+        """返回实体在 SQL 中的全部可能写法
+
+        Args:
+            name: 文本结果
+
+        Returns:
+            处理结果
+        """
         canonical = self.canonical(name)
         surfaces = set(name_variants(name)) | set(name_variants(canonical))
         for alias_base in self._alias:
@@ -140,7 +198,14 @@ class EntityResolver:
         return surfaces
 
     def aliases_of(self, name: str) -> list[str]:
-        """返回以该名字为规范名的全部别名"""
+        """返回以该名字为规范名的全部别名
+
+        Args:
+            name: 文本结果
+
+        Returns:
+            处理结果
+        """
         canonical = self.canonical(name)
         out = [alias for alias in self._alias if self.canonical(alias) == canonical]
         out.sort()

@@ -49,13 +49,9 @@ class User(Base):
     # 令牌版本号（改密或重置密码后自增以使旧令牌失效）
     token_version = Column(Integer, nullable=False, default=0, server_default="0")
     # 资料可见范围（public / peers / private）
-    profile_visibility = Column(
-        String(20), nullable=False, default="peers", server_default="peers"
-    )
+    profile_visibility = Column(String(20), nullable=False, default="peers", server_default="peers")
     # 撮合结果中是否公开院系专业信息
-    show_affiliation = Column(
-        Boolean, nullable=False, default=False, server_default="0"
-    )
+    show_affiliation = Column(Boolean, nullable=False, default=False, server_default="0")
     created_at = Column(DateTime, default=now_local_naive)
 
     sessions = relationship("ChatSession", back_populates="user")
@@ -64,9 +60,7 @@ class User(Base):
     recommendation_records = relationship("RecommendationRecord", back_populates="user")
     memory_entries = relationship("UserMemoryEntry", back_populates="user")
     memory_items = relationship("UserMemoryItem", back_populates="user")
-    reading_preference = relationship(
-        "UserReadingPreference", back_populates="user", uselist=False
-    )
+    reading_preference = relationship("UserReadingPreference", back_populates="user", uselist=False)
     community_memberships = relationship("CommunityMember", back_populates="user")
 
 
@@ -157,15 +151,11 @@ class KnowledgeEntry(Base):
     source = Column(String(20), nullable=False)
     source_url = Column(String(500))
     is_vectorized = Column(Boolean, default=False)
-    status = Column(
-        String(20), default="completed"
-    )  # 处理状态（processing / completed / failed）
+    status = Column(String(20), default="completed")  # 处理状态（processing / completed / failed）
     vectorization_version = Column(Integer, default=0)  # 向量化版本（0 分块，1 单向量）
     created_at = Column(DateTime, default=now_local_naive)
     # 更新时间索引（支持列表倒序分页）
-    updated_at = Column(
-        DateTime, default=now_local_naive, onupdate=now_local_naive, index=True
-    )
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive, index=True)
 
 
 # 对话会话
@@ -181,9 +171,7 @@ class ChatSession(Base):
     title = Column(String(200))
     created_at = Column(DateTime, default=now_local_naive)
     # 更新时间索引（支持会话列表倒序分页）
-    updated_at = Column(
-        DateTime, default=now_local_naive, onupdate=now_local_naive, index=True
-    )
+    updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive, index=True)
     # 会话置顶标记
     pinned = Column(Boolean, nullable=False, default=False, server_default="0")
 
@@ -228,9 +216,7 @@ class ChatMessage(Base):
     created_at = Column(DateTime, default=now_local_naive)
 
     session = relationship("ChatSession", back_populates="messages")
-    attachment_rows = relationship(
-        "ChatAttachment", back_populates="message", cascade="all, delete-orphan"
-    )
+    attachment_rows = relationship("ChatAttachment", back_populates="message", cascade="all, delete-orphan")
 
 
 class ChatAttachment(Base):
@@ -241,12 +227,8 @@ class ChatAttachment(Base):
     id = Column(String(64), primary_key=True)
     # 归属主体标识（格式 user:<id>）
     owner = Column(String(128), nullable=False, index=True)
-    session_id = Column(
-        String(36), ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True
-    )
-    message_id = Column(
-        Integer, ForeignKey("chat_messages.id", ondelete="CASCADE"), index=True
-    )
+    session_id = Column(String(36), ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True)
+    message_id = Column(Integer, ForeignKey("chat_messages.id", ondelete="CASCADE"), index=True)
     filename = Column(String(255), nullable=False)
     mime = Column(String(128), nullable=False)
     size = Column(Integer, nullable=False)
@@ -333,16 +315,12 @@ class CatalogHighlight(Base):
     metric_name = Column(String(50))
     metric_value = Column(String(80))
     summary = Column(Text)
-    item_type = Column(
-        String(20), nullable=False, default="book"
-    )  # book / article / search
+    item_type = Column(String(20), nullable=False, default="book")  # book / article / search
     published_at = Column(String(20))
     extra = Column(JSON, default=dict)
     synced_at = Column(DateTime, default=now_local_naive, nullable=False)
 
-    __table_args__ = (
-        Index("ix_catalog_highlights_group", "source", "kind", "scope", "rank"),
-    )
+    __table_args__ = (Index("ix_catalog_highlights_group", "source", "kind", "scope", "rank"),)
 
 
 class CatalogHighlightSync(Base):
@@ -358,9 +336,7 @@ class CatalogHighlightSync(Base):
     error = Column(Text)
     synced_at = Column(DateTime, default=now_local_naive, nullable=False)
 
-    __table_args__ = (
-        UniqueConstraint("source", "kind", name="uq_catalog_highlight_sync"),
-    )
+    __table_args__ = (UniqueConstraint("source", "kind", name="uq_catalog_highlight_sync"),)
 
 
 # 推荐记录
@@ -398,9 +374,7 @@ class UserMemoryEntry(Base):
     created_at = Column(DateTime, default=now_local_naive)
     updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
-    __table_args__ = (
-        UniqueConstraint("user_id", "namespace", "key", name="uq_user_memory_ns_key"),
-    )
+    __table_args__ = (UniqueConstraint("user_id", "namespace", "key", name="uq_user_memory_ns_key"),)
 
     user = relationship("User", back_populates="memory_entries")
 
@@ -433,9 +407,7 @@ class UserReadingPreference(Base):
     __tablename__ = "user_reading_preferences"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(
-        Integer, ForeignKey("users.id"), nullable=False, unique=True, index=True
-    )
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True, index=True)
     favorite_categories = Column(JSON, nullable=False, default=list)
     favorite_authors = Column(JSON, nullable=False, default=list)
     formats = Column(JSON, nullable=False, default=list)
@@ -483,15 +455,11 @@ class SpecialCollectionItem(Base):
             "ix_special_collection_items_source_url",
             "source_url",
             unique=True,
-            sqlite_where=text(
-                "source_url LIKE 'libdata:scholar:%' OR source_url LIKE 'demo:%'"
-            ),
+            sqlite_where=text("source_url LIKE 'libdata:scholar:%' OR source_url LIKE 'demo:%'"),
         ),
     )
 
-    triples = relationship(
-        "KnowledgeTriple", back_populates="item", cascade="all, delete-orphan"
-    )
+    triples = relationship("KnowledgeTriple", back_populates="item", cascade="all, delete-orphan")
     exhibition_stops = relationship("ExhibitionStop", back_populates="item")
 
 
@@ -565,9 +533,7 @@ class Exhibition(Base):
     created_at = Column(DateTime, default=now_local_naive)
     updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
-    stop_rows = relationship(
-        "ExhibitionStop", back_populates="exhibition", cascade="all, delete-orphan"
-    )
+    stop_rows = relationship("ExhibitionStop", back_populates="exhibition", cascade="all, delete-orphan")
 
 
 class ExhibitionStop(Base):
@@ -582,9 +548,7 @@ class ExhibitionStop(Base):
         nullable=False,
         index=True,
     )
-    item_id = Column(
-        Integer, ForeignKey("special_collection_items.id", ondelete="SET NULL")
-    )
+    item_id = Column(Integer, ForeignKey("special_collection_items.id", ondelete="SET NULL"))
     order_index = Column(Integer, default=0)
     # 所属章节下标（对应 Exhibition.sections 索引）
     section_index = Column(Integer, default=0)
@@ -627,9 +591,7 @@ class CommunityGroup(Base):
     created_at = Column(DateTime, default=now_local_naive)
     updated_at = Column(DateTime, default=now_local_naive, onupdate=now_local_naive)
 
-    members = relationship(
-        "CommunityMember", back_populates="group", cascade="all, delete-orphan"
-    )
+    members = relationship("CommunityMember", back_populates="group", cascade="all, delete-orphan")
 
 
 class CommunityMember(Base):
@@ -644,16 +606,12 @@ class CommunityMember(Base):
         nullable=False,
         index=True,
     )
-    user_id = Column(
-        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     # 用户兴趣向量与社群质心余弦相似度
     affinity = Column(String(10))
     created_at = Column(DateTime, default=now_local_naive)
 
-    __table_args__ = (
-        UniqueConstraint("group_id", "user_id", name="uq_community_member"),
-    )
+    __table_args__ = (UniqueConstraint("group_id", "user_id", name="uq_community_member"),)
 
     group = relationship("CommunityGroup", back_populates="members")
     user = relationship("User", back_populates="community_memberships")
@@ -827,9 +785,7 @@ class LatestNews(Base):
     __tablename__ = "latest_news"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    category = Column(
-        String(20), nullable=False, index=True
-    )  # 栏目分类（latest / notice / lecture）
+    category = Column(String(20), nullable=False, index=True)  # 栏目分类（latest / notice / lecture）
     title = Column(String(500), nullable=False)
     summary = Column(Text)
     content = Column(Text)
@@ -884,9 +840,7 @@ class SyncRun(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     task = Column(String(40), nullable=False, index=True)
-    trigger = Column(
-        String(20), nullable=False, default="manual"
-    )  # 触发方式（scheduled / manual）
+    trigger = Column(String(20), nullable=False, default="manual")  # 触发方式（scheduled / manual）
     status = Column(String(20), nullable=False, default="running", index=True)
     started_at = Column(DateTime, nullable=False, default=now_local_naive, index=True)
     finished_at = Column(DateTime)
@@ -935,6 +889,4 @@ class AiAnalysis(Base):
     cited_numbers = Column(JSON)
     created_at = Column(DateTime, default=now_local_naive)
 
-    __table_args__ = (
-        UniqueConstraint("scope", "subject_key", name="uq_ai_analysis_scope_subject"),
-    )
+    __table_args__ = (UniqueConstraint("scope", "subject_key", name="uq_ai_analysis_scope_subject"),)

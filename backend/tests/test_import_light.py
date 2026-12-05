@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 def test_app_import_keeps_heavy_modules_lazy():
+    """测试app导入保持heavymoduleslazy信息"""
     backend = Path(__file__).resolve().parents[1]
     env = os.environ.copy()
     env.update(

@@ -102,9 +102,7 @@ def test_return_direct_stops_the_agent_after_tool():
     collector = CardCollector()
     token = current_cards.set(collector)
     try:
-        result = asyncio.run(
-            agent.ainvoke({"messages": [HumanMessage("请先确认方向")]})
-        )
+        result = asyncio.run(agent.ainvoke({"messages": [HumanMessage("请先确认方向")]}))
     finally:
         current_cards.reset(token)
 

@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 同步管理：任务配置、运行记录与内容规模。
- *
- * 配置保存在数据库，后台循环每轮重新读取；页面每 8 秒静默刷新一次状态，
- * 静默刷新不会覆盖尚未保存的表单值。
- */
+/** 同步管理：任务配置、运行记录与内容规模 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as api from '../api/sync'
 import { extractErrorMessage } from '../api/client'
@@ -38,9 +33,7 @@ const RUN_PAGE_SIZE = 10
 
 const data = ref(null)
 const form = ref({})
-// loading 保留页面自己的 ref：静默轮询（quiet）不碰 loading，而 guard 的
-// loading 只看 pending —— 交给它会让刷新按钮与图标每 8 秒闪一次。
-// 防过期（仪表盘 GET 与保存之间的竞争）交给 useAsyncGuard，error 也由它统一收口。
+// 页面独立维护 loading 状态
 const loading = ref(false)
 const { error, run } = useAsyncGuard('无法读取同步状态')
 const saving = ref(false)
@@ -91,6 +84,11 @@ const syncedTotal = computed(() => {
 const initialSignature = ref(JSON.stringify([]))
 const dirty = computed(() => formSignature() !== initialSignature.value)
 
+/**
+ * formSignature信息
+ *
+ * @returns 处理结果
+ */
 function formSignature() {
   return JSON.stringify(
     editableTasks.value.map((item) => {
@@ -105,7 +103,7 @@ function formSignature() {
   )
 }
 
-/** 间隔 1–168 小时、月数 1–120（与后端 schema 一致）；空值不能静默当成默认值。 */
+/** 间隔 1–168 小时、月数 1–120（与后端 schema 一致）；空值不能静默当成默认值 */
 const formError = computed(() => {
   for (const item of editableTasks.value) {
     const value = form.value[item.key]
@@ -124,6 +122,9 @@ const formError = computed(() => {
   return ''
 })
 
+/**
+ * 重置Form信息
+ */
 function resetForm() {
   const next = {}
   for (const item of editableTasks.value) {
@@ -137,6 +138,7 @@ function resetForm() {
   initialSignature.value = formSignature()
 }
 
+/** 加载信息 */
 async function load({ quiet = false } = {}) {
   if (!quiet) loading.value = true
   const fresh = await run(() => api.getSyncDashboard(), { latest: true, latestKey: 'sync-dashboard' })
@@ -144,11 +146,13 @@ async function load({ quiet = false } = {}) {
   // undefined = 过期丢弃或失败（失败文案已进 guard 的 error ref）
   if (!fresh) return
   data.value = fresh
-  // 首次加载失败后，轮询也可能先拿到数据；此时表单仍为空，必须补建。
-  // 已有未保存修改时，刷新只更新状态，不覆盖用户输入。
+  // 首次加载失败后，轮询也可能先拿到数据；此时表单仍为空，必须补建
   if (Object.keys(form.value).length === 0 || (!quiet && !dirty.value)) resetForm()
 }
 
+/**
+ * 保存Settings信息
+ */
 async function saveSettings() {
   if (saving.value) return
   if (formError.value) {
@@ -159,8 +163,7 @@ async function saveSettings() {
     error.value = '配置尚未加载完成，请稍后重试'
     return
   }
-  // 保存开始后，任何更早发出的 GET 都不能再回写表单：占位 run 顶掉
-  // sync-dashboard 的最新序号，在途 GET 的结果会被判过期丢弃。
+  // 保存开始后，任何更早发出的 GET 都不能再回写表单：占位 run 顶掉 sync-dashboard 的最新序号，在途 GET 的结果会被判过期丢弃
   await run(() => Promise.resolve(null), { latest: true, latestKey: 'sync-dashboard' })
   loading.value = false
   saving.value = true
@@ -186,11 +189,15 @@ async function saveSettings() {
   }
 }
 
+/** requestTrigger信息 */
 function requestTrigger(task) {
   triggerError.value = ''
   pendingTrigger.value = task
 }
 
+/**
+ * 确认Trigger信息
+ */
 async function confirmTrigger() {
   const task = pendingTrigger.value
   if (!task) return
@@ -200,11 +207,11 @@ async function confirmTrigger() {
   try {
     await api.triggerSync(task)
     notify('已提交同步任务，运行状态会自动刷新')
-    // 确认动作成功后才关闭弹窗；失败时错误留在确认框内，可直接重试。
+    // 确认动作成功后才关闭弹窗；失败时错误留在确认框内，可直接重试
     pendingTrigger.value = null
     await load({ quiet: true })
   } catch (e) {
-    // 409 说明任务仍在跑：先刷新状态，否则按钮会保持可用、用户可以反复撞 409。
+    // 409 说明任务仍在跑：先刷新状态，否则按钮会保持可用、用户可以反复撞 409
     if (e?.response?.status === 409) await load({ quiet: true })
     triggerError.value = extractErrorMessage(e, '触发同步失败')
   } finally {
@@ -212,16 +219,25 @@ async function confirmTrigger() {
   }
 }
 
+/** 显示MoreRuns信息 */
 function showMoreRuns() {
   runLimit.value = filteredRuns.value.length
 }
 
+/** 重置运行Limit信息 */
 function resetRunLimit() {
   runLimit.value = RUN_PAGE_SIZE
 }
 
 watch(runFilter, resetRunLimit)
 
+/**
+ * summaryChips信息
+ *
+ * @param run 参数值
+ *
+ * @returns 处理结果
+ */
 function summaryChips(run) {
   if (!run) return []
   const summary = run.summary || {}
@@ -267,15 +283,18 @@ function summaryChips(run) {
   return []
 }
 
+/** taskLabel信息 */
 function taskLabel(key) {
   if (key === 'wechat') return '公众号活动同步'
   return (data.value?.tasks || []).find((item) => item.key === key)?.label || key
 }
 
+/** taskIcon信息 */
 function taskIcon(key) {
   return TASK_ICONS[key] || 'message-circle'
 }
 
+/** task状态 */
 function taskStatus(task) {
   if (!data.value?.online_data_enabled) return { label: '在线数据已关闭', badge: 'badge' }
   if (task.running) return { label: '运行中', badge: 'badge badge-info' }
@@ -288,6 +307,11 @@ function taskStatus(task) {
   }
 }
 
+/**
+ * wechat状态
+ *
+ * @returns 处理结果
+ */
 function wechatStatus() {
   const item = wechat.value
   if (!item || item.provider === 'none' || !item.configured) {
@@ -301,7 +325,7 @@ function wechatStatus() {
   }
 }
 
-/** 接入渠道卡片只给可执行结论，不把 .env 变量名暴露给管理员界面。 */
+/** 接入渠道卡片只给可执行结论，不把 .env 变量名暴露给管理员界面 */
 function wechatHint() {
   const item = wechat.value
   if (!item) return ''
@@ -314,19 +338,23 @@ function wechatHint() {
   return item.hint || ''
 }
 
+/** triggerBusy信息 */
 function triggerBusy(task) {
   return triggering.value === task
 }
 
+/** 判断Trigger信息 */
 function canTrigger(task) {
   return Boolean(data.value?.online_data_enabled) && !triggering.value
 }
 
+/** duration文本信息 */
 function durationText(run) {
   if (!run?.duration_seconds && run?.duration_seconds !== 0) return '—'
   return `${run.duration_seconds} 秒`
 }
 
+/** localDay键信息 */
 function localDayKey(value) {
   return beijingDateKey(value)
 }
@@ -421,6 +449,7 @@ const contentOption = computed(() => {
   }
 })
 
+/** warnBeforeUnload信息 */
 function warnBeforeUnload(event) {
   if (!dirty.value) return
   event.preventDefault()

@@ -1,4 +1,4 @@
-/** 对话正文的 Markdown 渲染：markdown-it 配置与流式未闭合块判定。 */
+/** 对话正文的 Markdown 渲染：markdown-it 配置与流式未闭合块判定 */
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
@@ -17,7 +17,7 @@ import typescript from 'highlight.js/lib/languages/typescript'
 import xml from 'highlight.js/lib/languages/xml'
 import yaml from 'highlight.js/lib/languages/yaml'
 
-// 只注册常用语言：完整包会把 2 MB 左右的全语言打进对话首屏 chunk。
+// 只注册常用语言：完整包会把 2 MB 左右的全语言打进对话首屏 chunk
 const LANGUAGES = {
   bash,
   c,
@@ -54,27 +54,27 @@ for (const [alias, name] of Object.entries(ALIASES)) {
 
 const md = new MarkdownIt({
   html: false,
-  // 交给 markdown-it 自己的链接识别：它会跳过代码块、行内代码与链接目标，
-  // 不会把 `**https://…**` 的强调符号吃进 href。
+  // 交给 markdown-it 自己的链接识别：它会跳过代码块、行内代码与链接目标， 不会把 `**https://…**` 的强调符号吃进 href
   linkify: true,
   breaks: true,
   typographer: true,
+  /** highlight信息 */
   highlight(code, lang) {
     if (lang && hljs.getLanguage(lang)) {
       try {
         return hljs.highlight(code, { language: lang }).value
       } catch {
-        /* 高亮失败，退回下面的转义输出 */
+        /** 高亮失败，退回下面的转义输出 */
       }
     }
     return md.utils.escapeHtml(code)
   },
 })
 
-// 模型回答里的外部链接不应把整个 SPA 导航走。
+// 模型回答里的外部链接不应把整个 SPA 导航走
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const href = tokens[idx].attrGet('href') || ''
-  // 协议相对链接（//example.com）同样是站外地址，不能把 SPA 整页导航走。
+  // 协议相对链接（//example.com）同样是站外地址，不能把 SPA 整页导航走
   if (/^(?:https?:)?\/\//i.test(href)) {
     tokens[idx].attrSet('target', '_blank')
     tokens[idx].attrSet('rel', 'noopener noreferrer')
@@ -88,8 +88,7 @@ const defaultImage = md.renderer.rules.image
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
   const token = tokens[idx]
   const src = token.attrGet('src') || ''
-  // 外部图片不直接进入正文：避免热链、跨站追踪与模型幻觉地址。
-  // 网页图片只允许工具缓存后的同源地址；其余图片退化为 alt 文本。
+  // 外部图片不直接进入正文：避免热链、跨站追踪与模型幻觉地址
   if (!WEB_IMAGE_RE.test(src)) {
     return md.utils.escapeHtml(token.content || token.attrGet('alt') || '')
   }
@@ -98,20 +97,12 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   return defaultImage ? defaultImage(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
 }
 
-/**
- * 引用角标：`[参考 N]` / `［参考 N］` / `【参考 N】` 渲染成 `#src-N` 上标。
- *
- * 在 token 层处理，不碰已渲染的 HTML：对 HTML 做正则会把链接 `title` 属性里的
- * 方括号也换掉，提前闭合属性并破坏 v-html 结构。链接形态 `[参考 3](URL)` 先由
- * markdown-it 解析成 link 节点，这里再整体替换，URL 里的括号也不会截断。
- * 代码块与行内代码没有 text token，因此保持不变。
- */
+/** 引用角标：`[参考 N]` / `［参考 N］` / `【参考 N】` 渲染成 `#src-N` 上标 */
 const CITATION_RE = /(?:\[|［|【)\s*参考\s*(\d+)\s*(?:\]|］|】)/g
 
 md.core.ruler.push('citations', (state) => {
   if (!state.env?.citations) return
-  // null 表示不限制（独立渲染/测试）；数字表示本轮 sources 的条数。
-  // 没有来源（0）或编号越界时必须剥离标记，不能留下指向不存在来源的角标。
+  // null 表示不限制（独立渲染/测试）；数字表示本轮 sources 的条数
   const limit = state.env?.citationCount
   const withinLimit = (number) => {
     if (limit === null || limit === undefined) return true
@@ -175,17 +166,14 @@ md.renderer.rules.citation = (tokens, idx) => {
   return `<sup class="md-cite"><a href="#src-${number}">${number}</a></sup>`
 }
 
-/** 渲染完整 markdown 文本。 */
+/** 渲染完整 markdown 文本 */
 export function renderMarkdown(text, { citations = false, citationCount = null } = {}) {
   if (!text) return ''
   return md.render(text, { citations, citationCount })
 }
 
-/**
- * 把完整的 Markdown 拆成普通段落与 mermaid 图表块。
- *
- * 只识别已闭合的 ```mermaid 围栏；流式未闭合的围栏仍由 `renderStreaming`
- * 缓冲，不在这里渲染半张图。其他语言的代码块留在普通段落里。
+/** 把完整的 Markdown 拆成普通段落与 mermaid 图表块
+ * @param text 参数值
  */
 export function splitMermaidBlocks(text) {
   if (!text) return []
@@ -202,9 +190,8 @@ export function splitMermaidBlocks(text) {
   return blocks
 }
 
-/**
- * 渲染流式文本，并识别尚未闭合的块。
- * 未闭合的代码围栏（三个反引号）整块缓冲，不提前渲染。
+/** 渲染流式文本，并识别尚未闭合的块
+ * @param text 参数值
  */
 export function renderStreaming(text, { citations = false, citationCount = null } = {}) {
   if (!text) return { html: '', buffer: '' }

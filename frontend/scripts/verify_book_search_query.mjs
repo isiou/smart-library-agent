@@ -1,5 +1,4 @@
-// 馆藏检索 URL 映射的纯函数守卫
-// 这些函数决定进页面要不要查数据，错了不报错，只是首页静默查一屏数据
+// 校验馆藏检索 URL 与页面状态的映射
 import assert from 'node:assert/strict'
 
 import { buildSearchQuery, hasSearchQuery, readSearchQuery } from '../src/utils/bookSearchQuery.js'

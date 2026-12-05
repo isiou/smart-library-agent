@@ -73,6 +73,11 @@ async def list_activities(
         include_unpublished: 是否包含未发布条目
         page: 页码，从 1 开始
         size: 每页条数
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
     """
     admin = is_admin(current_user)
     items, total = await svc.list_activities(
@@ -97,7 +102,14 @@ async def list_activities(
 
 @router.get("/wechat-status", response_model=WechatStatusOut)
 async def wechat_status(_admin=Depends(require_admin)):
-    """返回公众号同步配置状态"""
+    """返回公众号同步配置状态
+
+    Args:
+        _admin: 参数值
+
+    Returns:
+        处理结果
+    """
     return WechatStatusOut(**wechat.provider_status())
 
 
@@ -107,7 +119,19 @@ async def get_activity(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(get_current_user),
 ):
-    """获取活动详情，未发布活动对非管理员返回 404"""
+    """获取活动详情，未发布活动对非管理员返回 404
+
+    Args:
+        activity_id: 整数结果
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     activity = await svc.get_activity(session, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")
@@ -123,11 +147,19 @@ async def create_activity(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
-    """手动录入活动并默认直接发布"""
+    """手动录入活动并默认直接发布
+
+    Args:
+        body: 参数值
+        request: 请求参数
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
     activity = await svc.create_activity(session, body.model_dump(), user=current_user)
-    audit(
-        "activity_create", actor_id=current_user.id, target=activity.id, request=request
-    )
+    audit("activity_create", actor_id=current_user.id, target=activity.id, request=request)
     return _activity_out(activity, include_admin=True)
 
 
@@ -139,7 +171,21 @@ async def update_activity(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
-    """更新活动字段，显式 null 表示清空"""
+    """更新活动字段，显式 null 表示清空
+
+    Args:
+        activity_id: 整数结果
+        body: 参数值
+        request: 请求参数
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     activity = await svc.get_activity(session, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")
@@ -152,9 +198,7 @@ async def update_activity(
     except ValueError as exc:
         # 时间顺序校验仅在服务层可见，此处统一转为 422
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit(
-        "activity_update", actor_id=current_user.id, target=activity.id, request=request
-    )
+    audit("activity_update", actor_id=current_user.id, target=activity.id, request=request)
     return _activity_out(activity, include_admin=True)
 
 
@@ -165,14 +209,25 @@ async def delete_activity(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
-    """删除指定活动"""
+    """删除指定活动
+
+    Args:
+        activity_id: 整数结果
+        request: 请求参数
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     activity = await svc.get_activity(session, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")
     await svc.delete_activity(session, activity)
-    audit(
-        "activity_delete", actor_id=current_user.id, target=activity_id, request=request
-    )
+    audit("activity_delete", actor_id=current_user.id, target=activity_id, request=request)
     return {"deleted": activity_id}
 
 
@@ -207,13 +262,23 @@ async def import_urls(
     body: ImportUrlsRequest,
     current_user=Depends(require_admin),
 ):
-    """后台批量导入公众号链接并立即返回 202"""
+    """后台批量导入公众号链接并立即返回 202
+
+    Args:
+        request: 请求参数
+        body: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     if not body.urls:
         raise HTTPException(status_code=422, detail="请至少提供一个链接")
     if body.refine:
-        rate_limit.check(
-            request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
-        )
+        rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     # 后台任务不可访问请求 session 中的 ORM 对象，先取出主键
     user_id = current_user.id
     try:
@@ -241,22 +306,29 @@ async def sync_wechat(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
-    """通过微信公众号 API 批量同步活动"""
+    """通过微信公众号 API 批量同步活动
+
+    Args:
+        request: 请求参数
+        body: 参数值
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
     if body.refine:
-        rate_limit.check(
-            request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
-        )
+        rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
-        result = await svc.sync_from_wechat(
-            session, body.account, limit=body.limit, user=current_user
-        )
+        result = await svc.sync_from_wechat(session, body.account, limit=body.limit, user=current_user)
     except wechat.WechatProviderError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("wechat sync failed")
-        raise HTTPException(
-            status_code=502, detail="公众号同步失败，请检查服务配置或稍后重试"
-        ) from exc
+        raise HTTPException(status_code=502, detail="公众号同步失败，请检查服务配置或稍后重试") from exc
     ids = [item["id"] for item in result["imported"]]
     audit(
         "activity_sync_wechat",
@@ -269,21 +341,22 @@ async def sync_wechat(
     return ImportUrlsOut(**result)
 
 
-async def _run_activity_refine_task(
-    task_id: str, ids: list[int], limit: int, provider: str
-) -> dict:
+async def _run_activity_refine_task(task_id: str, ids: list[int], limit: int, provider: str) -> dict:
     """批量 AI 整理活动，单条失败不影响其余"""
 
     def progress(done: int, total: int, _activity_id: int) -> None:
+        """progress信息
+
+        Args:
+            done: 整数结果
+            total: 整数结果
+            _activity_id: 整数结果
+        """
         task_service.update_progress(task_id, int(done * 100 / total) if total else 100)
 
     if ids:
-        return await svc.refine_many(
-            async_session, ids, provider=provider, progress=progress
-        )
-    return await svc.refine_pending(
-        async_session, limit=limit, provider=provider, progress=progress
-    )
+        return await svc.refine_many(async_session, ids, provider=provider, progress=progress)
+    return await svc.refine_pending(async_session, limit=limit, provider=provider, progress=progress)
 
 
 @router.post(
@@ -297,17 +370,22 @@ async def refine_batch(
     body: RefineRequest,
     current_user=Depends(require_admin),
 ):
-    """批量 AI 整理活动，未指定 ids 时整理全部待整理项"""
-    rate_limit.check(
-        request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
-    )
+    """批量 AI 整理活动，未指定 ids 时整理全部待整理项
+
+    Args:
+        request: 请求参数
+        body: 参数值
+        current_user: 参数值
+
+    Returns:
+        处理结果
+    """
+    rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     try:
         record = task_service.start_task(
             "批量整理活动",
             task_service.KEY_ACTIVITY_REFINE,
-            lambda task_id: _run_activity_refine_task(
-                task_id, list(body.ids), body.limit, body.provider
-            ),
+            lambda task_id: _run_activity_refine_task(task_id, list(body.ids), body.limit, body.provider),
         )
     except task_service.TaskBusyError as exc:
         return JSONResponse(status_code=409, content=exc.payload())
@@ -322,10 +400,22 @@ async def refine_one(
     session: AsyncSession = Depends(get_session),
     current_user=Depends(require_admin),
 ):
-    """AI 整理单条活动，字段无出处时降级为草稿"""
-    rate_limit.check(
-        request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
-    )
+    """AI 整理单条活动，字段无出处时降级为草稿
+
+    Args:
+        request: 请求参数
+        activity_id: 整数结果
+        provider: 文本结果
+        session: 会话参数
+        current_user: 参数值
+
+    Returns:
+        处理结果
+
+    Raises:
+        HTTPException: 异常情形
+    """
+    rate_limit.check(request, current_user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
     activity = await svc.get_activity(session, activity_id)
     if activity is None:
         raise HTTPException(status_code=404, detail="活动不存在")

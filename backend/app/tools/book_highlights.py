@@ -76,9 +76,7 @@ def _format_time(value: str | None) -> str:
     return value.replace("T", " ")[:16]
 
 
-def _format_item(
-    index: int, item, *, with_group: bool = False, group_label: str = ""
-) -> str:
+def _format_item(index: int, item, *, with_group: bool = False, group_label: str = "") -> str:
     """按条目类型格式化展示行"""
     prefix = f"{index}. "
     if with_group and group_label:
@@ -127,11 +125,7 @@ async def get_book_highlights(kind: str = "borrow", limit: int = 5) -> str:
                     if index >= limit:
                         break
                     index += 1
-                    lines.append(
-                        _format_item(
-                            index, item, with_group=True, group_label=spec.label
-                        )
-                    )
+                    lines.append(_format_item(index, item, with_group=True, group_label=spec.label))
                 if index >= limit:
                     break
             if index == 0:
@@ -139,9 +133,7 @@ async def get_book_highlights(kind: str = "borrow", limit: int = 5) -> str:
             lines.append(f"快照时间：{_format_time(latest)}")
             return "\n".join(lines)
 
-        spec, items, synced_at = await load_group_items(
-            session, kind=normalized, limit=limit
-        )
+        spec, items, synced_at = await load_group_items(session, kind=normalized, limit=limit)
 
     if not items:
         return f"{spec.label}数据尚未同步。可以稍后重试，或改用 `recommend_books`。"

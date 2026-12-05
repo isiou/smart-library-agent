@@ -49,7 +49,11 @@ class AnalysisResult:
     failed: bool = False
 
     def to_dict(self) -> dict:
-        """转换为可序列化字典"""
+        """转换为可序列化字典
+
+        Returns:
+            字典结果
+        """
         return {
             "scope": self.scope,
             "subject_key": self.subject_key,
@@ -68,7 +72,14 @@ class AnalysisResult:
 
 
 def fingerprint(facts: Any) -> str:
-    """计算输入事实的稳定哈希"""
+    """计算输入事实的稳定哈希
+
+    Args:
+        facts: 参数值
+
+    Returns:
+        文本结果
+    """
     payload = json.dumps(facts, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -77,11 +88,19 @@ _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
 def _normalise(token: str) -> str:
+    """normalise信息"""
     return token.replace(",", "").rstrip(".")
 
 
 def collect_numbers(facts: Any) -> set[str]:
-    """收集事实数字及其百分比写法"""
+    """收集事实数字及其百分比写法
+
+    Args:
+        facts: 参数值
+
+    Returns:
+        处理结果
+    """
     text = json.dumps(facts, ensure_ascii=False, default=str)
     tokens = {_normalise(m) for m in _NUMBER.findall(text)}
     for token in list(tokens):
@@ -97,7 +116,15 @@ def collect_numbers(facts: Any) -> set[str]:
 
 
 def verify_citations(result_text: str, facts: Any) -> list[str]:
-    """找出事实中未逐字出现的数字"""
+    """找出事实中未逐字出现的数字
+
+    Args:
+        result_text: 文本结果
+        facts: 参数值
+
+    Returns:
+        处理结果
+    """
     allowed = collect_numbers(facts)
     suspicious: list[str] = []
     for match in _NUMBER.findall(result_text):
@@ -132,19 +159,20 @@ def build_analysis(
         scope: 解读范围
         subject_key: 主体键
         facts: 已核准事实数据
+        instruction: 文本结果
+        provider: 文本结果
+
+    Returns:
+        处理结果
     """
     fp = fingerprint(facts)
     payload = json.dumps(facts, ensure_ascii=False, indent=2, default=str)
     prompt = f"{SYSTEM_PROMPT}\n\n任务：{instruction}"
     resolved_provider = normalize_refine_provider(provider or None)
 
-    result = AnalysisResult(
-        scope=scope, subject_key=subject_key, fingerprint=fp, provider=resolved_provider
-    )
+    result = AnalysisResult(scope=scope, subject_key=subject_key, fingerprint=fp, provider=resolved_provider)
     try:
-        raw = generate_text(
-            prompt, payload, provider=resolved_provider, temperature=0.3
-        )
+        raw = generate_text(prompt, payload, provider=resolved_provider, temperature=0.3)
     except Exception:
         # 异常原文含内部信息不进入响应或缓存
         logger.exception("AI analysis failed for scope=%s", scope)
@@ -160,12 +188,8 @@ def build_analysis(
 
     result.title = str(parsed.get("title") or "")[:300]
     result.summary = str(parsed.get("summary") or "")
-    result.findings = [
-        f for f in (parsed.get("findings") or []) if isinstance(f, dict)
-    ][:6]
-    result.actions = [a for a in (parsed.get("actions") or []) if isinstance(a, dict)][
-        :5
-    ]
+    result.findings = [f for f in (parsed.get("findings") or []) if isinstance(f, dict)][:6]
+    result.actions = [a for a in (parsed.get("actions") or []) if isinstance(a, dict)][:5]
 
     blob = json.dumps(
         {
@@ -190,15 +214,20 @@ def build_analysis(
 # 缓存
 
 
-async def load_cached(
-    session: AsyncSession, scope: str, subject_key: str
-) -> AiAnalysis | None:
-    """按范围与主语键读取缓存解读"""
+async def load_cached(session: AsyncSession, scope: str, subject_key: str) -> AiAnalysis | None:
+    """按范围与主语键读取缓存解读
+
+    Args:
+        session: 会话参数
+        scope: 文本结果
+        subject_key: 文本结果
+
+    Returns:
+        处理结果
+    """
     return (
         await session.execute(
-            select(AiAnalysis).where(
-                AiAnalysis.scope == scope, AiAnalysis.subject_key == subject_key
-            )
+            select(AiAnalysis).where(AiAnalysis.scope == scope, AiAnalysis.subject_key == subject_key)
         )
     ).scalar_one_or_none()
 
@@ -213,7 +242,20 @@ async def analyze(
     provider: str = "",
     force: bool = False,
 ) -> AnalysisResult:
-    """按事实指纹读取或生成解读"""
+    """按事实指纹读取或生成解读
+
+    Args:
+        session: 会话参数
+        scope: 文本结果
+        facts: 字典结果
+        instruction: 文本结果
+        subject_key: 文本结果
+        provider: 文本结果
+        force: 布尔结果
+
+    Returns:
+        处理结果
+    """
     fp = fingerprint(facts)
     cached = await load_cached(session, scope, subject_key)
 
@@ -265,6 +307,7 @@ async def analyze(
         return result
 
     def _apply(row: AiAnalysis) -> None:
+        """应用信息"""
         row.fingerprint = fp
         row.title = result.title
         row.summary = result.summary

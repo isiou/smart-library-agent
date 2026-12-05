@@ -44,23 +44,27 @@ class CleanupRules:
 
     def compile(self) -> None:
         """预编译包含与排除正则"""
-        self._include = [
-            re.compile(pattern, re.IGNORECASE) for pattern in self.include_patterns
-        ]
-        self._exclude = [
-            re.compile(pattern, re.IGNORECASE) for pattern in self.exclude_patterns
-        ]
+        self._include = [re.compile(pattern, re.IGNORECASE) for pattern in self.include_patterns]
+        self._exclude = [re.compile(pattern, re.IGNORECASE) for pattern in self.exclude_patterns]
 
     @property
     def include(self) -> list[re.Pattern]:
-        """按需编译包含正则"""
+        """按需编译包含正则
+
+        Returns:
+            处理结果
+        """
         if self.include_patterns and not self._include:
             self.compile()
         return self._include
 
     @property
     def exclude(self) -> list[re.Pattern]:
-        """按需编译排除正则"""
+        """按需编译排除正则
+
+        Returns:
+            处理结果
+        """
         if self.exclude_patterns and not self._exclude:
             self.compile()
         return self._exclude
@@ -86,12 +90,26 @@ class ItemPlan:
 
     @property
     def removed_papers(self) -> int:
-        """被移除的论文数量"""
+        """被移除的论文数量
+
+        Returns:
+            整数结果
+        """
         return self.total_papers - self.kept_papers
 
 
 def load_rules(path: Path) -> CleanupRules:
-    """读取并校验规则文件"""
+    """读取并校验规则文件
+
+    Args:
+        path: 路径参数
+
+    Returns:
+        处理结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     rules = CleanupRules(
         collection_type=str(data.get("collection_type") or "hongshu"),
@@ -99,16 +117,12 @@ def load_rules(path: Path) -> CleanupRules:
         include_patterns=[str(value) for value in data.get("include_patterns") or []],
         exclude_patterns=[str(value) for value in data.get("exclude_patterns") or []],
         min_kept_papers=int(data.get("min_kept_papers") or 0),
-        archive_items_without_matches=bool(
-            data.get("archive_items_without_matches", True)
-        ),
+        archive_items_without_matches=bool(data.get("archive_items_without_matches", True)),
     )
     if rules.min_kept_papers < 0:
         raise ValueError("min_kept_papers 不能为负数")
     if not rules.include_patterns:
-        raise ValueError(
-            "include_patterns 不能为空；没有主题规则就无从判断「无关论文」"
-        )
+        raise ValueError("include_patterns 不能为空；没有主题规则就无从判断「无关论文」")
     rules.compile()
     return rules
 
@@ -126,7 +140,14 @@ def _line_reason(line: str, rules: CleanupRules) -> str | None:
 
 
 def describe_papers(lines: list[str]) -> str:
-    """按保留论文重新生成档案提要"""
+    """按保留论文重新生成档案提要
+
+    Args:
+        lines: 参数值
+
+    Returns:
+        文本结果
+    """
     papers = parse_papers("\n".join(lines))
     if not papers:
         return "已清理：没有保留主题相关论文"
@@ -143,7 +164,15 @@ def describe_papers(lines: list[str]) -> str:
 
 
 def plan_item(row: sqlite3.Row | dict, rules: CleanupRules) -> ItemPlan:
-    """对单条目生成清理分类"""
+    """对单条目生成清理分类
+
+    Args:
+        row: 行参数
+        rules: 参数值
+
+    Returns:
+        处理结果
+    """
     item_id = int(row["id"])
     title = str(row["title"] or "")
     creator = str(row["creator"] or "")
@@ -241,22 +270,32 @@ def build_plan(
         connection: 数据库连接
         rules: 规则集合
         limit: 返回条数上限
+        include_archived: 布尔结果
+
+    Returns:
+        处理结果
     """
     previous_factory = connection.row_factory
     connection.row_factory = sqlite3.Row
     try:
         return [
             plan_item(row, rules)
-            for row in _iter_items(
-                connection, rules, limit, include_archived=include_archived
-            )
+            for row in _iter_items(connection, rules, limit, include_archived=include_archived)
         ]
     finally:
         connection.row_factory = previous_factory
 
 
 def summarize(plans: list[ItemPlan], rules: CleanupRules) -> dict:
-    """汇总清理计划统计"""
+    """汇总清理计划统计
+
+    Args:
+        plans: 参数值
+        rules: 参数值
+
+    Returns:
+        字典结果
+    """
     actions = Counter(plan.action for plan in plans)
     reasons: Counter = Counter()
     for plan in plans:
@@ -292,7 +331,18 @@ def create_backup(
     backup_dir: Path,
     summary: dict,
 ) -> Path:
-    """备份受影响条目与三元组"""
+    """备份受影响条目与三元组
+
+    Args:
+        connection: 参数值
+        item_ids: 参数值
+        triple_item_ids: 参数值
+        backup_dir: 参数值
+        summary: 字典结果
+
+    Returns:
+        处理结果
+    """
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = now_local_naive().strftime("%Y%m%d-%H%M%S")
     path = backup_dir / f"{BACKUP_PREFIX}-{stamp}.db"
@@ -301,9 +351,7 @@ def create_backup(
 
     connection.execute("ATTACH DATABASE ? AS cleanup_backup", (str(path),))
     try:
-        connection.execute(
-            "CREATE TABLE cleanup_backup.cleanup_meta (key TEXT PRIMARY KEY, value TEXT)"
-        )
+        connection.execute("CREATE TABLE cleanup_backup.cleanup_meta (key TEXT PRIMARY KEY, value TEXT)")
         connection.executemany(
             "INSERT INTO cleanup_backup.cleanup_meta (key, value) VALUES (?, ?)",
             [
@@ -324,9 +372,7 @@ def create_backup(
         )
         triple_ids = triple_item_ids if triple_item_ids is not None else item_ids
         connection.execute("DROP TABLE IF EXISTS temp.cleanup_triple_ids")
-        connection.execute(
-            "CREATE TEMP TABLE cleanup_triple_ids (id INTEGER PRIMARY KEY)"
-        )
+        connection.execute("CREATE TEMP TABLE cleanup_triple_ids (id INTEGER PRIMARY KEY)")
         connection.executemany(
             "INSERT OR IGNORE INTO cleanup_triple_ids (id) VALUES (?)",
             [(item_id,) for item_id in triple_ids],
@@ -345,13 +391,17 @@ def create_backup(
 
 
 def _kept_titles(lines: list[str]) -> set[str]:
-    return {
-        paper["title"] for paper in parse_papers("\n".join(lines)) if paper["title"]
-    }
+    """kepttitles信息"""
+    return {paper["title"] for paper in parse_papers("\n".join(lines)) if paper["title"]}
 
 
 def rebuild_triples(connection: sqlite3.Connection, plan: ItemPlan) -> None:
-    """按保留论文重建三元组"""
+    """按保留论文重建三元组
+
+    Args:
+        connection: 参数值
+        plan: 参数值
+    """
     existing = connection.execute(
         "SELECT subject, predicate, object, subject_type, object_type, confidence, source_span "
         "FROM knowledge_triples WHERE item_id = ?",
@@ -460,9 +510,7 @@ def rebuild_triples(connection: sqlite3.Connection, plan: ItemPlan) -> None:
                 )
             )
 
-    connection.execute(
-        "DELETE FROM knowledge_triples WHERE item_id = ?", (plan.item_id,)
-    )
+    connection.execute("DELETE FROM knowledge_triples WHERE item_id = ?", (plan.item_id,))
     connection.executemany(
         "INSERT INTO knowledge_triples "
         "(item_id, subject, predicate, object, subject_type, object_type, confidence, source_span) "
@@ -479,7 +527,18 @@ def apply_plan(
     backup_dir: Path,
     batch_size: int = 200,
 ) -> tuple[Path | None, dict]:
-    """执行清理计划"""
+    """执行清理计划
+
+    Args:
+        connection: 参数值
+        plans: 参数值
+        rules: 参数值
+        backup_dir: 参数值
+        batch_size: 整数结果
+
+    Returns:
+        处理结果
+    """
     affected = [plan for plan in plans if plan.action != "keep"]
     summary = summarize(plans, rules)
     if not affected:
@@ -546,14 +605,30 @@ def apply_plan(
 
 
 def write_report(summary: dict, path: Path) -> Path:
-    """写出 JSON 统计报告"""
+    """写出 JSON 统计报告
+
+    Args:
+        summary: 字典结果
+        path: 路径参数
+
+    Returns:
+        处理结果
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 
 
 def write_markdown_report(summary: dict, path: Path) -> Path:
-    """写出可读清理报告"""
+    """写出可读清理报告
+
+    Args:
+        summary: 字典结果
+        path: 路径参数
+
+    Returns:
+        处理结果
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     rules = summary.get("rules") or {}
     lines = [
@@ -612,7 +687,19 @@ def write_markdown_report(summary: dict, path: Path) -> Path:
 
 
 def rollback(connection: sqlite3.Connection, backup_path: Path) -> dict:
-    """按备份逐列恢复条目与三元组"""
+    """按备份逐列恢复条目与三元组
+
+    Args:
+        connection: 参数值
+        backup_path: 参数值
+
+    Returns:
+        字典结果
+
+    Raises:
+        FileNotFoundError: 异常情形
+        ValueError: 异常情形
+    """
     backup_path = Path(backup_path)
     if not backup_path.exists():
         raise FileNotFoundError(f"备份不存在：{backup_path}")
@@ -620,16 +707,11 @@ def rollback(connection: sqlite3.Connection, backup_path: Path) -> dict:
     connection.execute("ATTACH DATABASE ? AS cleanup_backup", (str(backup_path),))
     try:
         backup_cols = [
-            row[1]
-            for row in connection.execute(
-                "PRAGMA cleanup_backup.table_info(items)"
-            ).fetchall()
+            row[1] for row in connection.execute("PRAGMA cleanup_backup.table_info(items)").fetchall()
         ]
         main_cols = {
             row[1]
-            for row in connection.execute(
-                "PRAGMA main.table_info(special_collection_items)"
-            ).fetchall()
+            for row in connection.execute("PRAGMA main.table_info(special_collection_items)").fetchall()
         }
         columns = [column for column in backup_cols if column in main_cols]
         if not columns:
@@ -649,22 +731,14 @@ def rollback(connection: sqlite3.Connection, backup_path: Path) -> dict:
             "WHERE item_id IN (SELECT DISTINCT item_id FROM cleanup_backup.triples)"
         )
         backup_triple_cols = [
-            row[1]
-            for row in connection.execute(
-                "PRAGMA cleanup_backup.table_info(triples)"
-            ).fetchall()
+            row[1] for row in connection.execute("PRAGMA cleanup_backup.table_info(triples)").fetchall()
         ]
         main_triple_cols = {
-            row[1]
-            for row in connection.execute(
-                "PRAGMA main.table_info(knowledge_triples)"
-            ).fetchall()
+            row[1] for row in connection.execute("PRAGMA main.table_info(knowledge_triples)").fetchall()
         }
         # 恢复时不带旧标识以避免主键冲突
         triple_columns = [
-            column
-            for column in backup_triple_cols
-            if column in main_triple_cols and column != "id"
+            column for column in backup_triple_cols if column in main_triple_cols and column != "id"
         ]
         if triple_columns:
             column_sql = ", ".join(triple_columns)
@@ -673,12 +747,8 @@ def rollback(connection: sqlite3.Connection, backup_path: Path) -> dict:
                 f"SELECT {column_sql} FROM cleanup_backup.triples "
                 "WHERE item_id IN (SELECT id FROM cleanup_backup.items)"
             )
-        restored_items = connection.execute(
-            "SELECT COUNT(*) FROM cleanup_backup.items"
-        ).fetchone()[0]
-        restored_triples = connection.execute(
-            "SELECT COUNT(*) FROM cleanup_backup.triples"
-        ).fetchone()[0]
+        restored_items = connection.execute("SELECT COUNT(*) FROM cleanup_backup.items").fetchone()[0]
+        restored_triples = connection.execute("SELECT COUNT(*) FROM cleanup_backup.triples").fetchone()[0]
         connection.commit()
     finally:
         connection.execute("DETACH DATABASE cleanup_backup")

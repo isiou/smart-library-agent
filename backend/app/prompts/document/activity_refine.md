@@ -33,8 +33,7 @@
 
 ## 输出
 
-只输出一个 JSON 对象，不要 Markdown 围栏，不要任何解释文字：
-{"content":"整理后的完整正文","summary":"一句话摘要","kind":"讲座","start_at":"2025-03-15 19:00","start_at_evidence":"3月15日（周六）19:00","end_at":"","end_at_evidence":"","location":"图书馆三楼报告厅","location_evidence":"地点：图书馆三楼报告厅","organizer":"历史学院","organizer_evidence":"主办单位：历史学院","confidence":{"start_at":"high","end_at":"low","location":"high","organizer":"high"},"notes":"未提及结束时间；年份依据文中“2025年春季学期”推断"}
+只输出一个 JSON 对象，不要 Markdown 围栏，不要任何解释文字：{"content":"整理后的完整正文","summary":"一句话摘要","kind":"讲座","start_at":"2025-03-15 19:00","start_at_evidence":"3月15日（周六）19:00","end_at":"","end_at_evidence":"","location":"图书馆三楼报告厅","location_evidence":"地点：图书馆三楼报告厅","organizer":"历史学院","organizer_evidence":"主办单位：历史学院","confidence":{"start_at":"high","end_at":"low","location":"high","organizer":"high"},"notes":"未提及结束时间；年份依据文中“2025年春季学期”推断"}
 
 ## 失败行为
 

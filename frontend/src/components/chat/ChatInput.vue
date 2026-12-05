@@ -1,14 +1,5 @@
 <script setup>
-/**
- * 消息输入框。
- *
- * 圆角大容器：上面是 textarea，下面左边是提问时的开关
- * （深度思考 / 联网搜索），右边是附件、语音与发送图标。
- *
- * 偏好设置不放这里。 「个性化 / 上下文」是设置项而不是提问选项，
- * 放输入框里会和「深度思考」这类每次都要权衡的开关混在一起，两者语义不同。
- * 它们收在页头的「设置」里。
- */
+/** 消息输入框 */
 import { computed, ref, watch, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import AppIcon from '../common/AppIcon.vue'
@@ -20,7 +11,7 @@ import { attachmentIconName, attachmentMetaLabel } from '../../utils/attachmentM
 
 const props = defineProps({
   disabled: { type: Boolean, default: false },
-  /** 当前会话是否就是正在生成的那一条；false 时只禁用发送，不显示停止键。 */
+  /** 当前会话是否就是正在生成的那一条；false 时只禁用发送，不显示停止键 */
   streamingHere: { type: Boolean, default: true },
 })
 
@@ -45,14 +36,13 @@ const input = ref('')
 const textareaRef = ref(null)
 const fileRef = ref(null)
 
-/** 历史加载期间整块输入区不可用；流式期间只锁发送，草稿仍可编辑。 */
+/** 历史加载期间整块输入区不可用；流式期间只锁发送，草稿仍可编辑 */
 const inputBlocked = computed(() => props.disabled)
 const sendBlocked = computed(
   () => props.disabled || isStreaming.value || sendLock.value || attachmentBusy.value,
 )
 
-// 流式中的发送键不可用，title 要说清是谁在生成：本会话与另一会话的口径不同，
-// 后者与 ChatView 的 other-stream-banner（「另一会话正在生成回答…」）保持一致。
+// 流式中的发送键不可用，title 要说清是谁在生成：本会话与另一会话的口径不同， 后者与 ChatView 的 other-stream-banner（「另一会话正在生成回答…」）保持一致
 const sendTitle = computed(() => {
   if (attachmentBusy.value) return '附件读取中'
   if (isStreaming.value) {
@@ -70,23 +60,18 @@ const attachmentAtLimit = computed(
 )
 const fileAccept = computed(() => {
   const base = '.pdf,.docx,.txt,.md,.csv,.json,.log,.yaml,.yml'
-  // 只有后端确认模型能读图时才把图片放进选择器；否则选了也只会收到 422。
+  // 只有后端确认模型能读图时才把图片放进选择器；否则选了也只会收到 422
   return capabilities.value.image_input ? `${base},.jpg,.jpeg,.png,.gif,.webp` : base
 })
 
-// 语音输入：引擎由 /speech/capabilities 决定 —— deepseek 时整段录音上传转写，
-// browser 时用浏览器原生 Web Speech API（零密钥、音频不出本机）。
-// 按能力检测隐藏入口 —— 不支持的浏览器（部分 Safari/Firefox）根本不显示麦克风按钮。
+// 语音输入：引擎由 /speech/capabilities 决定 —— deepseek 时整段录音上传转写， browser 时用浏览器原生 Web Speech API（零密钥、音频不出本机）
 const { asrSupported, listening, transcribing, error: asrError, startListening, stopListening } = useSpeech()
 
-// 浏览器路径是流式的：开始前记住已输入的文字，之后每一帧识别文本都替换语音片段，
-// 不会把上一段 interim 结果重复追加。DeepSeek 路径只在录音结束后回填一次整段文本。
-// 版本号按引擎收口：deepseek 的转写在停止后才交付，停止时不递增；
-// 浏览器停止即收口，照旧递增。
+// 浏览器路径是流式的：开始前记住已输入的文字，之后每一帧识别文本都替换语音片段， 不会把上一段 interim 结果重复追加
 let voiceBase = ''
 let voiceSession = 0
 
-/** 麦克风按钮的状态文案：转写中优先，其次录音中。 */
+/** 麦克风按钮的状态文案：转写中优先，其次录音中 */
 const voiceLabel = computed(() => {
   if (transcribing.value) return '转写中'
   return listening.value ? '停止语音输入' : '语音输入'
@@ -96,6 +81,9 @@ const voiceTitle = computed(() => {
   return listening.value ? '点击停止语音输入' : '用麦克风口述问题'
 })
 
+/**
+ * 切换Voice信息
+ */
 function toggleVoice() {
   if (listening.value) {
     const pending = stopListening()
@@ -114,6 +102,7 @@ function toggleVoice() {
 
 const MAX_HEIGHT = 150
 
+/** autoResize信息 */
 function autoResize() {
   const el = textareaRef.value
   if (!el) return
@@ -128,12 +117,11 @@ function autoResize() {
 
 watch(input, () => nextTick(autoResize))
 
-// maxlength=8000 由浏览器静默执行：粘贴超长文本会被无声截断。
-// 粘贴前用剪贴板内容精确判断是否会截断；键入类插入在已到上限时也一律视为被丢弃。
-// 提示走全局 useNotice，同一轮触发只在 1 秒内提示一次，避免连续粘贴刷屏。
+// maxlength=8000 由浏览器静默执行：粘贴超长文本会被无声截断
 const MAX_INPUT_LENGTH = 8000
 let truncateNoticeAt = 0
 
+/** noticeTruncated信息 */
 function noticeTruncated() {
   const now = Date.now()
   if (now - truncateNoticeAt < 1000) return
@@ -141,6 +129,7 @@ function noticeTruncated() {
   notify('输入最长 8000 字，超出部分已截断', 'warning')
 }
 
+/** Paste信息 */
 function onPaste(event) {
   const text = event.clipboardData?.getData('text') ?? ''
   if (!text) return
@@ -150,16 +139,17 @@ function onPaste(event) {
   if (input.value.length - selected + incoming > MAX_INPUT_LENGTH) noticeTruncated()
 }
 
+/** BeforeInput信息 */
 function onBeforeInput(event) {
   if (!event.inputType?.startsWith('insert')) return
   if (input.value.length >= MAX_INPUT_LENGTH && event.data) noticeTruncated()
 }
 
+/** 处理发送信息 */
 function handleSend() {
   const text = input.value.trim()
   if (!text || sendBlocked.value) return
-  // 发送时立即收口语音：浏览器识别器在 stop 之后仍可能补一帧 final，
-  // deepseek 的整段转写也可能在此时回来；两个窗口都要停止并递增版本号。
+  // 发送时立即收口语音：浏览器识别器在 stop 之后仍可能补一帧 final， deepseek 的整段转写也可能在此时回来；两个窗口都要停止并递增版本号
   if (listening.value || transcribing.value) {
     voiceSession += 1
     stopListening()
@@ -167,7 +157,7 @@ function handleSend() {
   emit('send', text)
 }
 
-/** 只在消息真正入列后清空；会话创建失败时保留草稿。 */
+/** 只在消息真正入列后清空；会话创建失败时保留草稿 */
 function clear() {
   input.value = ''
   nextTick(autoResize)
@@ -175,15 +165,16 @@ function clear() {
 
 defineExpose({ clear })
 
+/** Keydown信息 */
 function onKeydown(e) {
-  // 输入法组合期间的 Enter 是「确认候选」而不是「发送」。
+  // 输入法组合期间的 Enter 是「确认候选」而不是「发送」
   if (e.key === 'Enter' && !e.shiftKey && !isImeEnter(e)) {
     e.preventDefault()
     handleSend()
   }
 }
 
-/** 选文件后立刻上传 —— 文本抽取与图片校验都在服务端做。 */
+/** 选文件后立刻上传 —— 文本抽取与图片校验都在服务端做 */
 async function onFileChange(event) {
   const files = Array.from(event.target.files || [])
   // 先清空 value：同一个文件连选两次也要能触发 change
@@ -336,7 +327,7 @@ async function onFileChange(event) {
         </div>
       </div>
     </div>
-    <!-- 语音错误单独成行：输入提示在窄屏会隐藏，而手机正是语音输入的主要场景。 -->
+    <!-- 语音错误单独成行：输入提示在窄屏会隐藏，而手机正是语音输入的主要场景 -->
     <p v-if="asrError" class="voice-error" role="alert">{{ asrError }}</p>
   </div>
 </template>
@@ -344,13 +335,11 @@ async function onFileChange(event) {
 <style scoped>
 .composer-wrap {
   flex-shrink: 0;
-  /* 左右内边距跟随会话列宽：输入框与上方的消息列共用 --chat-column 对齐。
-     页头是例外（贴边），不跟这条列宽对齐。`max()` 保证窄屏时仍保留基础内边距。 */
+  /** 左右内边距跟随会话列宽：输入框与上方的消息列共用 --chat-column 对齐 */
   padding: var(--space-2) max(var(--space-4), calc((100% - var(--chat-column)) / 2)) var(--space-3);
 }
 
-/* 对话输入框在白色工作区里靠浅描边 + 柔影识别；深一档的 `--color-border-input`
-   留给知识库搜索这类小表单控件，避免一条深灰线把整块对话打散。 */
+/** 对话输入框在白色工作区里靠浅描边 + 柔影识别；深一档的 `--color-border-input` */
 .composer {
   display: flex;
   flex-direction: column;
@@ -386,8 +375,7 @@ async function onFileChange(event) {
   flex-wrap: wrap;
 }
 
-/* 附件 / 语音 / 发送收在右侧：提问开关留在左侧，输入区一眼能分清
-   「这次怎么问」与「把话发出去」。 */
+/** 附件 / 语音 / 发送收在右侧：提问开关留在左侧，输入区一眼能分清 */
 .composer-actions {
   display: flex;
   align-items: center;
@@ -431,7 +419,7 @@ async function onFileChange(event) {
   cursor: not-allowed;
 }
 
-/* 附件：本地文件选择框只作为触发点，界面用上面的胶囊呈现 */
+/** 附件：本地文件选择框只作为触发点，界面用上面的胶囊呈现 */
 .file-input {
   display: none;
 }
@@ -500,8 +488,7 @@ async function onFileChange(event) {
   flex-shrink: 0;
 }
 
-/* 视觉保持 18px，命中区扩到 34px（与书目卡片的删除按钮同一做法）；
-   祖先链上没有 overflow:hidden，不会被裁剪。 */
+/** 视觉保持 18px，命中区扩到 34px（与书目卡片的删除按钮同一做法） */
 .attach-del::before {
   content: '';
   position: absolute;
@@ -511,8 +498,7 @@ async function onFileChange(event) {
 
 .attach-del:hover {
   background: var(--color-error-bg);
-  /* 与 .feedback-btn-no.active 同款：错误底色上的前景用 --color-error-text，
-     亮色下 --color-error 只有 4.4:1，达不到 4.5:1。 */
+  /** 与 .feedback-btn-no.active 同款：错误底色上的前景用 --color-error-text， */
   color: var(--color-error-text);
 }
 
@@ -608,7 +594,7 @@ async function onFileChange(event) {
   transform: none;
 }
 
-/* 流式进行中把发送键换成停止键：颜色区别于主色，避免连点两下变成「又发了一条」。 */
+/** 流式进行中把发送键换成停止键：颜色区别于主色，避免连点两下变成「又发了一条」 */
 .stop-btn {
   background: var(--color-error);
 }

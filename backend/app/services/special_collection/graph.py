@@ -95,7 +95,14 @@ PREDICATE_ALIASES = {
 
 
 def normalize_predicate(predicate: str) -> str:
-    """将自由填写的谓词映射到规范词表，仅作用于 LLM 抽取路径"""
+    """将自由填写的谓词映射到规范词表，仅作用于 LLM 抽取路径
+
+    Args:
+        predicate: 文本结果
+
+    Returns:
+        文本结果
+    """
     text = (predicate or "").strip()
     if not text:
         return ""
@@ -134,9 +141,7 @@ def _parse_triples(raw: str) -> list[Triple] | None:
                 object=obj,
                 subject_type=st,
                 object_type=ot,
-                confidence=str(entry.get("confidence") or "medium")
-                .strip()
-                .lower()[:10],
+                confidence=str(entry.get("confidence") or "medium").strip().lower()[:10],
                 source_span=str(entry.get("evidence") or "").strip()[:1000],
             )
         )
@@ -168,16 +173,20 @@ def _verified_triples(triples: list[Triple], body: str) -> list[Triple]:
     return verified
 
 
-def extract_triples_for_item(
-    item: SpecialCollectionItem, *, provider: str = ""
-) -> list[Triple] | None:
-    """对单个条目同步抽取关系，解析失败返回 None"""
+def extract_triples_for_item(item: SpecialCollectionItem, *, provider: str = "") -> list[Triple] | None:
+    """对单个条目同步抽取关系，解析失败返回 None
+
+    Args:
+        item: 条目参数
+        provider: 文本结果
+
+    Returns:
+        处理结果
+    """
     body = build_item_text(item)
     if len(body.strip()) < 20:
         return []
-    raw = generate_text(
-        build_triple_system(ENTITY_TYPES), body, provider=provider, temperature=0.1
-    )
+    raw = generate_text(build_triple_system(ENTITY_TYPES), body, provider=provider, temperature=0.1)
     parsed = _parse_triples(raw)
     if parsed is None:
         return None
@@ -202,16 +211,31 @@ def _item_institutions(item: SpecialCollectionItem) -> list[str]:
 
 
 def build_scholar_triples_from_item(item: SpecialCollectionItem) -> list[Triple]:
-    """按学人档案结构化字段确定性重建关系，不调用模型"""
+    """按学人档案结构化字段确定性重建关系，不调用模型
+
+    Args:
+        item: 条目参数
+
+    Returns:
+        处理结果
+    """
     creator = (item.creator or item.title or "").strip()
     if not creator:
         return []
     triples: list[Triple] = []
     seen: set[tuple[str, str, str]] = set()
 
-    def add(
-        subject: str, predicate: str, obj: str, st: str, ot: str, evidence: str
-    ) -> None:
+    def add(subject: str, predicate: str, obj: str, st: str, ot: str, evidence: str) -> None:
+        """add信息
+
+        Args:
+            subject: 文本结果
+            predicate: 文本结果
+            obj: 文本结果
+            st: 文本结果
+            ot: 文本结果
+            evidence: 文本结果
+        """
         key = (subject, predicate, obj)
         if not subject or not obj or key in seen:
             return
@@ -269,20 +293,28 @@ async def rebuild_graph_for_item(
     *,
     provider: str = "",
 ) -> int:
-    """替换条目三元组并返回入库条数，学人档案走确定性规则"""
+    """替换条目三元组并返回入库条数，学人档案走确定性规则
+
+    Args:
+        session: 会话参数
+        item: 条目参数
+        provider: 文本结果
+
+    Returns:
+        整数结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     if is_scholar_source(item.source_url):
         triples = build_scholar_triples_from_item(item)
     else:
-        triples = await run_llm(
-            extract_triples_for_item, item, provider=provider, timeout=120
-        )
+        triples = await run_llm(extract_triples_for_item, item, provider=provider, timeout=120)
         if triples is None:
             raise ValueError("模型输出无法解析，已保留原有关系。")
 
     try:
-        await session.execute(
-            delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id)
-        )
+        await session.execute(delete(KnowledgeTriple).where(KnowledgeTriple.item_id == item.id))
         for triple in triples:
             session.add(
                 KnowledgeTriple(
@@ -307,18 +339,21 @@ async def rebuild_graph_for_item(
 
 async def _load_resolver(session: AsyncSession) -> EntityResolver:
     """加载实体别名解析器"""
-    rows = (
-        await session.execute(
-            select(KnowledgeEntityAlias.alias, KnowledgeEntityAlias.canonical)
-        )
-    ).all()
+    rows = (await session.execute(select(KnowledgeEntityAlias.alias, KnowledgeEntityAlias.canonical))).all()
     return EntityResolver(dict(rows))
 
 
-async def entity_suggestions(
-    session: AsyncSession, query: str, *, limit: int = 10
-) -> list[dict]:
-    """按关联度返回实体候选，LIKE 下推 SQL 并合并别名"""
+async def entity_suggestions(session: AsyncSession, query: str, *, limit: int = 10) -> list[dict]:
+    """按关联度返回实体候选，LIKE 下推 SQL 并合并别名
+
+    Args:
+        session: 会话参数
+        query: 文本结果
+        limit: 整数结果
+
+    Returns:
+        处理结果
+    """
     value = (query or "").strip()
     if not value:
         return []
@@ -355,9 +390,7 @@ async def entity_suggestions(
                 SpecialCollectionItem,
                 SpecialCollectionItem.id == KnowledgeTriple.item_id,
             )
-            .where(
-                KnowledgeTriple.object.ilike(pattern, escape="\\"), active, no_self_loop
-            )
+            .where(KnowledgeTriple.object.ilike(pattern, escape="\\"), active, no_self_loop)
             .group_by(KnowledgeTriple.object)
             .order_by(func.count(KnowledgeTriple.id).desc())
             .limit(limit * 3)
@@ -376,9 +409,7 @@ async def entity_suggestions(
     return [{"name": display[name], "count": count} for name, count in ordered[:limit]]
 
 
-async def _resolve_subject(
-    session: AsyncSession, resolver: EntityResolver, subject: str
-) -> tuple[str, bool]:
+async def _resolve_subject(session: AsyncSession, resolver: EntityResolver, subject: str) -> tuple[str, bool]:
     """将用户输入解析为库内实体名，未精确命中时退回最相关候选并标记 fuzzy"""
     variants = resolver.variants(subject)
     if not variants:
@@ -429,9 +460,7 @@ async def _active_entity_exists(
         return False
     conditions = [
         _active_items(),
-        or_(
-            KnowledgeTriple.subject.in_(variants), KnowledgeTriple.object.in_(variants)
-        ),
+        or_(KnowledgeTriple.subject.in_(variants), KnowledgeTriple.object.in_(variants)),
         KnowledgeTriple.subject != KnowledgeTriple.object,
     ]
     if collection_type:
@@ -484,11 +513,7 @@ async def _items_by_keyword(
     """
     exact = (
         await session.execute(
-            text(
-                base_sql.format(
-                    condition="lower(trim(jt.value)) = lower(:value)", scope=scope
-                )
-            ),
+            text(base_sql.format(condition="lower(trim(jt.value)) = lower(:value)", scope=scope)),
             {"value": value, "archived": ARCHIVED_STATUS, **scope_params},
         )
     ).all()
@@ -628,9 +653,7 @@ def _fuse_edges(
             best_kind[source] = s_kind
         if _KIND_RANK.get(o_kind, 0) > _KIND_RANK.get(best_kind.get(target, ""), -1):
             best_kind[target] = o_kind
-        resolved_rows.append(
-            (source, target, triple.predicate, triple.source_span or "")
-        )
+        resolved_rows.append((source, target, triple.predicate, triple.source_span or ""))
 
     edges_by_key: dict[tuple[str, str, str], dict] = {}
     for source, target, predicate, evidence in resolved_rows:
@@ -653,11 +676,7 @@ def _fuse_edges(
         if edge["target"].split(":", 1)[0] != best_kind.get(target, "concept"):
             edge["target"] = f"{best_kind.get(target, 'concept')}:{target}"
         edge["count"] += 1
-        if (
-            evidence
-            and evidence not in edge["evidences"]
-            and len(edge["evidences"]) < 5
-        ):
+        if evidence and evidence not in edge["evidences"] and len(edge["evidences"]) < 5:
             edge["evidences"].append(evidence)
 
     # 置信度按原始行单独累计，不从融合分支推断
@@ -688,9 +707,7 @@ def _fuse_edges(
         edge["item_ids"].sort()
         edge["item_id"] = edge["item_ids"][0] if edge["item_ids"] else None
         edge["evidence"] = "\n".join(edge["evidences"])
-        edge["confidence"] = {3: "high", 2: "medium", 1: "low"}.get(
-            confidence_by_key.get(key, 2), "medium"
-        )
+        edge["confidence"] = {3: "high", 2: "medium", 1: "low"}.get(confidence_by_key.get(key, 2), "medium")
 
     degrees: Counter = Counter()
     for edge in edges:
@@ -713,16 +730,10 @@ def _fuse_edges(
     )
 
 
-def _edge_between(
-    edges: list[dict], source_id: str, target_id: str, label: str
-) -> dict | None:
+def _edge_between(edges: list[dict], source_id: str, target_id: str, label: str) -> dict | None:
     """查找指定端点与标签的边"""
     for edge in edges:
-        if (
-            edge["source"] == source_id
-            and edge["target"] == target_id
-            and edge["label"] == label
-        ):
+        if edge["source"] == source_id and edge["target"] == target_id and edge["label"] == label:
             return edge
     return None
 
@@ -837,9 +848,7 @@ async def _focus_summary(
                 "label": COLLECTION_TYPES.get(key, key),
                 "count": count,
             }
-            for key, count in sorted(
-                category_counts.items(), key=lambda kv: (-kv[1], kv[0])
-            )
+            for key, count in sorted(category_counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ],
         "aliases": resolver.aliases_of(canonical),
         "items": [
@@ -869,7 +878,21 @@ async def load_graph(
     limit: int = 300,
     fuse: bool = True,
 ) -> dict:
-    """生成知识图谱可视化邻接数据，筛选下推 SQL 并做实体对齐与关系融合"""
+    """生成知识图谱可视化邻接数据，筛选下推 SQL 并做实体对齐与关系融合
+
+    Args:
+        session: 会话参数
+        collection_type: 参数值
+        item_id: 参数值
+        predicate: 参数值
+        subject: 参数值
+        keyword: 关键词参数
+        limit: 整数结果
+        fuse: 布尔结果
+
+    Returns:
+        字典结果
+    """
     resolver = await _load_resolver(session)
 
     focus_items: list[dict] = []
@@ -961,15 +984,11 @@ async def load_graph(
             )
             .where(*conditions)
         )
-        total = (
-            await session.execute(select(func.count()).select_from(base.subquery()))
-        ).scalar() or 0
+        total = (await session.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0
 
     query = (
         select(KnowledgeTriple)
-        .join(
-            SpecialCollectionItem, SpecialCollectionItem.id == KnowledgeTriple.item_id
-        )
+        .join(SpecialCollectionItem, SpecialCollectionItem.id == KnowledgeTriple.item_id)
         .where(*conditions)
         .order_by(KnowledgeTriple.id)
         .limit(limit)
@@ -982,9 +1001,7 @@ async def load_graph(
         if related_ids:
             item_conditions = [SpecialCollectionItem.id.in_(related_ids)]
             if collection_type:
-                item_conditions.append(
-                    SpecialCollectionItem.collection_type == collection_type
-                )
+                item_conditions.append(SpecialCollectionItem.collection_type == collection_type)
             if item_id is not None:
                 item_conditions.append(SpecialCollectionItem.id == item_id)
             rows = (
@@ -1026,9 +1043,7 @@ async def load_graph(
                 (source, (triple.subject_type or "concept").lower()),
                 (target, (triple.object_type or "concept").lower()),
             ):
-                if _KIND_RANK.get(kind, 0) > _KIND_RANK.get(
-                    best_kind.get(name, ""), -1
-                ):
+                if _KIND_RANK.get(kind, 0) > _KIND_RANK.get(best_kind.get(name, ""), -1):
                     best_kind[name] = kind
             resolved_rows.append((source, target, triple.predicate, triple))
         node_map = {
@@ -1065,9 +1080,7 @@ async def load_graph(
     # 此处关键词已确认非活跃实体，不会与实体节点重复
     if keyword:
         node_map = {node["id"]: node for node in nodes}
-        keyword_node_id = _keyword_edges(
-            keyword, keyword_items, node_map, edges, resolver, kind_overrides
-        )
+        keyword_node_id = _keyword_edges(keyword, keyword_items, node_map, edges, resolver, kind_overrides)
         nodes = sorted(node_map.values(), key=lambda n: n["degree"], reverse=True)
         focus = await _focus_summary(
             session,
@@ -1088,8 +1101,7 @@ async def load_graph(
             (
                 node["id"]
                 for node in nodes
-                if node["label"] == normalize_entity_name(canonical)
-                and node["kind"] != "keyword"
+                if node["label"] == normalize_entity_name(canonical) and node["kind"] != "keyword"
             ),
             f"concept:{normalize_entity_name(canonical)}",
         )
@@ -1132,12 +1144,17 @@ async def load_graph(
 
 
 async def graph_stats(session: AsyncSession) -> dict:
-    """统计图谱页头的总量、类别、热门学者、谓词与关键词云"""
+    """统计图谱页头的总量、类别、热门学者、谓词与关键词云
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        字典结果
+    """
     active = _active_items()
     total_items = (
-        await session.execute(
-            select(func.count(SpecialCollectionItem.id)).where(active)
-        )
+        await session.execute(select(func.count(SpecialCollectionItem.id)).where(active))
     ).scalar() or 0
     archived_items = (
         await session.execute(
@@ -1191,9 +1208,7 @@ async def graph_stats(session: AsyncSession) -> dict:
         subject_display.setdefault(canonical, resolver.display(name))
     top_subjects = [
         (subject_display[name], count)
-        for name, count in sorted(
-            subject_counts.items(), key=lambda kv: (-kv[1], kv[0])
-        )[:10]
+        for name, count in sorted(subject_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
     ]
 
     # 提供按关系类型收窄的筛选项，边量过大时无法直接绘制
@@ -1224,11 +1239,7 @@ async def graph_stats(session: AsyncSession) -> dict:
             {"archived": ARCHIVED_STATUS},
         )
     ).all()
-    titles = set(
-        (await session.execute(select(SpecialCollectionItem.title).where(active)))
-        .scalars()
-        .all()
-    )
+    titles = set((await session.execute(select(SpecialCollectionItem.title).where(active))).scalars().all())
     # 实体关联度用 SQL 分组统计，作为关键词排序信号
     entity_degree: Counter = Counter()
     for name, count in (
@@ -1249,9 +1260,7 @@ async def graph_stats(session: AsyncSession) -> dict:
         entity_degree[name] += count
 
     keyword_rows = [
-        (name, count)
-        for name, count in keyword_rows
-        if str(name).strip().lower() not in _GENERIC_KEYWORDS
+        (name, count) for name, count in keyword_rows if str(name).strip().lower() not in _GENERIC_KEYWORDS
     ]
     # 仅查可能进入关键词云前排的实体类型，避免全量 distinct 扫描
     candidate_names = [name for name, _count in keyword_rows[:200]]
@@ -1291,17 +1300,15 @@ async def graph_stats(session: AsyncSession) -> dict:
         (
             name,
             count,
-            count + (8 if name in titles else 0) + min(entity_degree.get(name, 0), 10)
+            count
+            + (8 if name in titles else 0)
+            + min(entity_degree.get(name, 0), 10)
             # 人物与机构加分，避免地点枢纽挤占人物
             + kind_bonus.get(entity_kind.get(name, ""), 0),
         )
         for name, count in keyword_rows
     ]
-    chinese_rows = [
-        row
-        for row in scored
-        if any("\u4e00" <= char <= "\u9fff" for char in str(row[0]))
-    ]
+    chinese_rows = [row for row in scored if any("\u4e00" <= char <= "\u9fff" for char in str(row[0]))]
     if len(chinese_rows) >= 5:
         scored = chinese_rows
     scored.sort(key=lambda row: (-row[2], -row[1], row[0]))
@@ -1319,13 +1326,8 @@ async def graph_stats(session: AsyncSession) -> dict:
                 .where(SpecialCollectionItem.is_vectorized.is_(True), active)
             )
         ).scalar_one(),
-        "by_type": [
-            {"type": t, "label": COLLECTION_TYPES.get(t, t), "count": n}
-            for t, n in by_type
-        ],
+        "by_type": [{"type": t, "label": COLLECTION_TYPES.get(t, t), "count": n} for t, n in by_type],
         "top_subjects": [{"name": s, "count": n} for s, n in top_subjects],
         "by_predicate": [{"predicate": p, "count": n} for p, n in by_predicate],
-        "top_keywords": [
-            {"name": name, "count": count} for name, count in keyword_rows
-        ],
+        "top_keywords": [{"name": name, "count": count} for name, count in keyword_rows],
     }

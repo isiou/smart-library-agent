@@ -1,8 +1,9 @@
-// 对话 Markdown 的 Mermaid 分块：只拆分已闭合的 mermaid 围栏，其他代码块保持原样。
+// 对话 Markdown 的 Mermaid 分块：只拆分已闭合的 mermaid 围栏，其他代码块保持原样
 import { renderMarkdown, splitMermaidBlocks } from '../src/utils/markdown.js'
 
 const failures = []
 
+/** 检查信息 */
 function check(name, actual, expected) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     failures.push(`${name}: 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`)

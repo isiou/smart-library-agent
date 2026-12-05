@@ -1,15 +1,11 @@
-// 用 SSR 真正执行组件，抓出构建能过而运行时才炸的错误
-// 回归绊线：模板引用不存在的标识符时构建照样通过，Vue 只在运行时警告并把那块渲染成空白，GraphCanvas 把 layoutStats 改名成 overlapsRemaining 时模板漏改一处即整块图谱空白
-// 回归绊线：子组件渲染抛错会中断父组件 patch，一个渲染错误能让图谱 tab 与详情抽展关闭按钮同时看起来坏掉
-// Teleport 内容不在主 HTML 里，弹窗外壳 BaseModal 会 Teleport 到 body，必须把 SSR 上下文的 teleports 拼回去，只传 app 是静默失效的写法
-// 用法：node scripts/verify_components_render.mjs
+// 用 SSR 渲染组件，校验模板绑定与 Teleport 内容
 
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import path from 'node:path'
 import { createServer } from 'vite'
 
-// 组件里的 auth store 会读 localStorage，Node 没有这个 API，给最小实现即可，这里验证模板能否渲染出画布而不是登录态
+// 在 Node 环境提供 localStorage 最小实现
 if (typeof globalThis.localStorage === 'undefined') {
   const store = new Map()
   globalThis.localStorage = {
@@ -30,23 +26,32 @@ const server = await createServer({
   logLevel: 'error',
   resolve: {
     alias: [
-      // 把真实的 API 模块换成打桩实现，这样页面能拿到有数据的分支，真实请求在 Node 里必然失败并走进空状态分支而掩盖要测的 bug
-      // 必须匹配整个说明符，只匹配尾部时 Vite 会保留相对前缀并解析出 `../../api/D:/...` 这种畸形路径
+      // 将真实 API 模块替换为 SSR 打桩实现
       { find: /^.*\/api\/specialCollection$/, replacement: STUB },
-      // 管理仪表盘同理：stub 导出面与 `src/api/admin.js` 一致，数据在 onMounted 里加载而 SSR 不执行
+      // 管理端 API 打桩：导出面与 `src/api/admin.js` 一致
       { find: /^.*\/api\/admin$/, replacement: ADMIN_STUB },
-      // 对话页同理：ChatView 经 stores/chat 依赖 `src/api/chat.js`，stub 导出面与之一致；
-      // SSR 不执行 onMounted，渲染期间一次请求都不会发起
+      // 对话 API 打桩：导出面与 `src/api/chat.js` 一致
       { find: /^.*\/api\/chat$/, replacement: CHAT_STUB },
     ],
   },
 })
 
-// Pinia 必须从 Vite 的 SSR 模块图加载，直接 import 拿到的是另一份实例，与组件里的 store 不是同一模块，setActivePinia() 因而不起作用
+// 从 Vite SSR 模块图加载 Pinia 安装器
 const { installPinia } = await server.ssrLoadModule('/scripts/stubs/piniaSetup.mjs')
 
 let failed = 0
 
+/**
+ * 渲染信息
+ *
+ * @param label 参数值
+ * @param modulePath 参数值
+ * @param props 参数值
+ * @param expect 参数值
+ * @param setup 参数值
+ * @param forbid 参数值
+ * @param counts 参数值
+ */
 async function render(label, modulePath, props, expect, setup, forbid = [], counts = []) {
   const errors = []
   const origError = console.error
@@ -59,10 +64,9 @@ async function render(label, modulePath, props, expect, setup, forbid = [], coun
   try {
     const mod = await server.ssrLoadModule(modulePath)
     const app = createSSRApp(mod.default, props)
-    // 依赖 vue-router 的页面需要真实路由实例，否则 useRoute() 取不到东西
+    // 为页面提供内存路由实例
     if (setup) await setup(app)
-    // Teleport 内容不在主 HTML 里，`renderToString()` 只剩一对锚点注释，打开态的头部与关闭按钮都看不到
-    // 第二参数是 SSR 上下文，Teleport 内容按目标选择器收在 `teleports` 里
+    // 从 SSR 上下文的 teleports 读取弹窗内容
     const ssrContext = {}
     const main = await renderToString(app, ssrContext)
     const teleported = Object.values(ssrContext.teleports || {}).filter((s) => typeof s === 'string')
@@ -108,6 +112,7 @@ async function render(label, modulePath, props, expect, setup, forbid = [], coun
   console.log(`  OK   ${label}（${name}，${html.length} 字符）`)
 }
 
+/** setup角色信息 */
 async function setupRole(role) {
   return async (app) => {
     installPinia(app)
@@ -117,6 +122,11 @@ async function setupRole(role) {
 }
 
 // 书目卡片用 useRouter 做 SPA 跳转，SSR 下也必须装一个内存路由
+/**
+ * setupRouter信息
+ *
+ * @param app 参数值
+ */
 async function setupRouter(app) {
   const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')
   const router = createRouter({
@@ -191,7 +201,7 @@ await render(
   ['md-cite', 'href="#src-1"', 'href="#src-2"'],
 )
 
-// 回归绊线：模型把角标写成 Markdown 链接文字 `[参考 3](URL)` 时 markdown-it 会渲染成普通锚文本，正文里就看不到角标
+// 校验链接形式的引用角标渲染为上标
 await render(
   '对话正文：链接化的角标',
   '/src/components/chat/MarkdownContent.vue',
@@ -201,7 +211,7 @@ await render(
   ['library.xujc.com'],
 )
 
-// 回归绊线：角标替换若发生在已渲染的 HTML 上，链接 title 里的 `[参考 2]` 也会被换成带引号的 `<sup>` 并提前闭合属性，角标必须只在 text token 上处理
+// 校验角标只替换 text token
 await render(
   '对话正文：链接属性里的引用文本保持原样',
   '/src/components/chat/MarkdownContent.vue',
@@ -211,7 +221,7 @@ await render(
   ['md-cite'],
 )
 
-// 回归绊线：没有 sources 的回合模型仍可能写 `[参考 1]`，没有可指向的来源时必须剥离，不能留下悬空角标
+// 校验无来源时剥离引用角标
 await render(
   '对话正文：没有来源时不渲染角标',
   '/src/components/chat/MarkdownContent.vue',
@@ -329,7 +339,7 @@ await render(
     'href="/books/detail/3?source=db',
   ],
   setupRouter,
-  // 反馈只属于推荐，检索结果与馆藏位置都不渲染反馈按钮，且不能按序号常显，否则前几本会与其余候选行为不一致
+  // 校验推荐反馈按钮仅出现在推荐卡片
   ['show-feedback'],
   [{ probe: '不感兴趣', count: 1 }],
 )
@@ -518,7 +528,7 @@ await render(
   setupRouter,
 )
 
-// 回归绊线：ModalShell 自己渲染固定头部时若仍让 BaseModal 渲染默认头部，标题与关闭按钮会各出现两次
+// 校验弹窗头部与关闭按钮各出现一次
 await render(
   '弹窗外壳：标题与关闭按钮只出现一次',
   '/src/components/common/ModalShell.vue',
@@ -533,7 +543,7 @@ await render(
   ],
 )
 
-// 兴趣分析面板的 SSR 不执行 onMounted 因而不导入 ECharts，这里验证图表容器、指标与关系图外壳都能渲染，避免模板绑定静默失效
+// 校验兴趣分析面板的图表容器与指标渲染
 const interestGraph = {
   nodes: [
     { id: 'u1', kind: 'reader', label: '读者甲', department: '信息学院', community: '科幻', size: 2 },
@@ -568,8 +578,7 @@ await render(
 
 await render('详情抽展：关闭态', '/src/components/special/ItemDetailDrawer.vue', { itemId: null }, [])
 
-// 打开态会请求端点但 Node 里取不到并走错误分支，头部与关闭按钮在所有分支之外所以必须渲染出来
-// 遮罩类名取自弹窗外壳 `BaseModal` 的 `modal-overlay`，抽展只剩 `#header` 插槽里的头部与关闭按钮
+// 打开态会请求端点但 Node 里取不到并走错误分支，头部与关闭按钮在所有分支之外所以必须渲染出来 遮罩类名取自弹窗外壳 `BaseModal` 的 `modal-overlay`，抽展只剩 `#header` 插槽里的头部与关闭按钮
 await render(
   '详情抽展：打开态（接口不可用也应有头部与关闭按钮）',
   '/src/components/special/ItemDetailDrawer.vue',
@@ -631,10 +640,7 @@ await render(
   },
 )
 
-// 特藏页只验证模板能渲染且不抛错，数据在 onMounted 里加载而 SSR 不执行它，所以必然走“暂无关系数据”分支
-// 不要在这里断言 `class="canvas"`，SSR 拿不到有数据分支，那只会让检查恒久失败而不是真的在验证什么
-// 有数据分支的 v-else 配对要用 `<template v-else>` 包住整块，被插入的元素如 `<GraphCanvas>` 才不会偷走配对
-// 相邻两条 v-if 链中 v-else 想闭哪一条在结构上无法区分，据此写的检查只会报一堆误报，误报的检查比没有更糟
+// 校验特藏页模板可渲染且 v-else 配对正确
 await render(
   '特藏页（模板可渲染）',
   '/src/views/SpecialCollectionView.vue',
@@ -661,7 +667,7 @@ await render(
   },
 )
 
-// 空间使用页的 AI 解读卡只属于管理员，学生端不应渲染 `ai-panel`，这里同时覆盖学生不显示与管理员显示，避免两组角色测成同一分支
+// 校验 AI 解读卡对学生隐藏、对管理员显示
 await render(
   '空间使用：学生不显示 AI 解读卡',
   '/src/views/SpaceView.vue',
@@ -679,10 +685,7 @@ await render(
   await setupRole('admin'),
 )
 
-// 管理仪表盘：默认渲染概览 tab，数据在 onMounted 里加载而 SSR 不执行它，所以只验证
-// 页面骨架与五个页签都能渲染且无未定义绑定抛错（1857 行的巨型 SFC 最怕这种运行时才炸）
-// 依赖 api/admin 的打桩（scripts/stubs/adminApi.mjs）把 axios 客户端挡在模块图外；
-// 不依赖 router 与 Pinia store，无需额外 setup
+// 校验管理仪表盘骨架与页签的 SSR 渲染
 await render('管理仪表盘（模板可渲染）', '/src/views/AdminDashboardView.vue', {}, [
   'admin-page',
   '管理仪表盘',
@@ -693,11 +696,7 @@ await render('管理仪表盘（模板可渲染）', '/src/views/AdminDashboardV
   '借阅管理',
 ])
 
-// 对话页：1172 行 SFC + 会话侧栏 + 输入区 + 人格条 + 两个确认框，store 依赖最重。
-// 数据全部在 onMounted 里加载而 SSR 不执行它，所以渲染的是「游客、空会话列表」
-// 分支：页头标题、侧栏分组骨架与输入区必须能渲染且无未定义绑定抛错。
-// api/chat 走 scripts/stubs/chatApi.mjs 打桩（导出面与真实模块一致），
-// router-link 需要 /memory 路由记录，装一个内存路由。
+// 对话页：1172 行 SFC + 会话侧栏 + 输入区 + 人格条 + 两个确认框，store 依赖最重
 await render(
   '对话页（模板可渲染）',
   '/src/views/ChatView.vue',

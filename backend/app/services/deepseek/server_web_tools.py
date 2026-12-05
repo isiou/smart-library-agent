@@ -20,7 +20,11 @@ LOCAL_WEB_TOOLS: tuple[str, ...] = ("search_web", "fetch_web_page")
 
 
 def server_web_tools_available() -> bool:
-    """判断当前配置是否由服务端执行联网工具"""
+    """判断当前配置是否由服务端执行联网工具
+
+    Returns:
+        布尔结果
+    """
     return DEEPSEEK_SERVER_WEB_TOOLS
 
 
@@ -48,10 +52,7 @@ def extract_citations(message: Any) -> list[dict]:
         if not isinstance(annotations, list):
             continue
         for annotation in annotations:
-            if (
-                not isinstance(annotation, dict)
-                or annotation.get("type") != "url_citation"
-            ):
+            if not isinstance(annotation, dict) or annotation.get("type") != "url_citation":
                 continue
             url = annotation.get("url")
             if not isinstance(url, str) or not url or url in seen:

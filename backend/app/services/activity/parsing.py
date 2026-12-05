@@ -19,17 +19,11 @@ _DATE_PATTERNS = [
 # 支持的时间书写格式样例
 _TIME_PATTERNS = [
     re.compile(r"(\d{1,2})\s*[:：]\s*(\d{2})"),
-    re.compile(
-        r"(上午|下午|晚上|中午|早上)?\s*(\d{1,2})\s*[点時时](?:(\d{1,2})分?|半)?"
-    ),
+    re.compile(r"(上午|下午|晚上|中午|早上)?\s*(\d{1,2})\s*[点時时](?:(\d{1,2})分?|半)?"),
 ]
 # 正则交替项按长度降序排列
-_LOCATION = re.compile(
-    r"(?:活动地点|举办地点|活动地址|地\s*点|地\s*址)\s*[:：]?\s*([^\n，,。；;]{2,40})"
-)
-_ORGANIZER = re.compile(
-    r"(?:主办单位|承办单位|组织单位|主办方|主\s*办)\s*[:：]?\s*([^\n，,。；;]{2,40})"
-)
+_LOCATION = re.compile(r"(?:活动地点|举办地点|活动地址|地\s*点|地\s*址)\s*[:：]?\s*([^\n，,。；;]{2,40})")
+_ORGANIZER = re.compile(r"(?:主办单位|承办单位|组织单位|主办方|主\s*办)\s*[:：]?\s*([^\n，,。；;]{2,40})")
 _RANGE = re.compile(
     r"(20\d{2})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})\s*日?\s*[-—~至到]\s*"
     r"(?:(20\d{2})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*)?(\d{1,2})\s*日?"
@@ -42,6 +36,9 @@ def parse_datetime_hint(text: str, *, today: datetime | None = None) -> datetime
     Args:
         text: 活动正文
         today: 补全年份的基准日期
+
+    Returns:
+        处理结果
     """
     if not text:
         return None
@@ -110,19 +107,41 @@ def _safe_dt(year: int, month: int, day: int, hour: int = 0, minute: int = 0):
 
 
 def parse_location(text: str) -> str:
-    """从正文抽取活动地点"""
+    """从正文抽取活动地点
+
+    Args:
+        text: 文本结果
+
+    Returns:
+        文本结果
+    """
     m = _LOCATION.search(text or "")
     return m.group(1).strip() if m else ""
 
 
 def parse_organizer(text: str) -> str:
-    """从正文抽取主办方"""
+    """从正文抽取主办方
+
+    Args:
+        text: 文本结果
+
+    Returns:
+        文本结果
+    """
     m = _ORGANIZER.search(text or "")
     return m.group(1).strip() if m else ""
 
 
 def guess_kind(title: str, text: str = "") -> str:
-    """按关键词判定活动类型"""
+    """按关键词判定活动类型
+
+    Args:
+        title: 文本结果
+        text: 文本结果
+
+    Returns:
+        文本结果
+    """
     blob = f"{title or ''} {text or ''}"
     for kind, words in (
         ("讲座", ("讲座", "讲坛", "报告会", "沙龙", "论坛", "分享会")),
@@ -137,7 +156,15 @@ def guess_kind(title: str, text: str = "") -> str:
 
 
 def extract_activity_fields(article: dict, *, today: datetime | None = None) -> dict:
-    """将抓取文章转换为活动字段与待核对清单"""
+    """将抓取文章转换为活动字段与待核对清单
+
+    Args:
+        article: 字典结果
+        today: 参数值
+
+    Returns:
+        字典结果
+    """
     title = (article.get("title") or "").strip() or "未命名活动"
     content = article.get("content") or ""
     blob = f"{title}\n{content}"
@@ -180,6 +207,10 @@ def verify_evidence(parsed: dict, raw_text: str) -> dict[str, bool]:
 
     Returns:
         字段名到依据命中结果的映射
+
+    Args:
+        parsed: 字典结果
+        raw_text: 文本结果
     """
     haystack = _normalise_for_match(raw_text)
     result: dict[str, bool] = {}

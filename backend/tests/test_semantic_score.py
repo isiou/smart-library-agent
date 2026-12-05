@@ -34,5 +34,6 @@ class TestScoreFormula:
         assert scs.retrieve_special("x", top_k=1)[0]["score"] == 0.0
 
     def test_empty_query_returns_nothing(self, patch_chroma):
+        """测试空值查询返回nothing信息"""
         patch_chroma([1.0])
         assert scs.retrieve_special("   ", top_k=3) == []

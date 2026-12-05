@@ -19,6 +19,7 @@ def clean_sync_rows():
     """配置与运行记录是会话级测试库里的持久状态，用例前后都要清掉"""
 
     def _clean() -> None:
+        """清理信息"""
         con = sqlite3.connect(sqlite_file_path())
         try:
             con.execute("DELETE FROM sync_settings")
@@ -33,6 +34,13 @@ def clean_sync_rows():
 
 
 def test_dashboard_shape_in_off_mode(client, admin, clean_sync_rows):
+    """测试dashboardshapeoff模式信息
+
+    Args:
+        client: 客户端参数
+        admin: 管理员参数
+        clean_sync_rows: 参数值
+    """
     response = client.get("/api/v1/admin/sync", headers=admin)
     assert response.status_code == 200
     body = response.json()
@@ -59,6 +67,13 @@ def test_dashboard_shape_in_off_mode(client, admin, clean_sync_rows):
 
 
 def test_settings_are_saved_to_database(client, admin, clean_sync_rows):
+    """测试settings判断saved数据库信息
+
+    Args:
+        client: 客户端参数
+        admin: 管理员参数
+        clean_sync_rows: 参数值
+    """
     payload = {
         "tasks": [
             {"task": "latest_news", "enabled": False, "interval_hours": 2.0},
@@ -90,6 +105,13 @@ def test_settings_are_saved_to_database(client, admin, clean_sync_rows):
 
 
 def test_settings_reject_invalid_payload(client, admin, clean_sync_rows):
+    """测试settingsrejectinvalid载荷信息
+
+    Args:
+        client: 客户端参数
+        admin: 管理员参数
+        clean_sync_rows: 参数值
+    """
     bad_month = {
         "tasks": [
             {
@@ -100,23 +122,14 @@ def test_settings_reject_invalid_payload(client, admin, clean_sync_rows):
             }
         ]
     }
-    assert (
-        client.put(
-            "/api/v1/admin/sync/settings", headers=admin, json=bad_month
-        ).status_code
-        == 422
-    )
+    assert client.put("/api/v1/admin/sync/settings", headers=admin, json=bad_month).status_code == 422
 
     bad_task = {"tasks": [{"task": "wechat", "enabled": True, "interval_hours": 1.0}]}
-    assert (
-        client.put(
-            "/api/v1/admin/sync/settings", headers=admin, json=bad_task
-        ).status_code
-        == 422
-    )
+    assert client.put("/api/v1/admin/sync/settings", headers=admin, json=bad_task).status_code == 422
 
 
 def test_trigger_is_blocked_when_online_data_is_off(client, admin, clean_sync_rows):
+    """测试trigger判断blocked在线数据判断off信息"""
     response = client.post("/api/v1/admin/sync/official_content/run", headers=admin)
     assert response.status_code == 409
     assert "在线数据模式" in response.json()["detail"]
@@ -126,14 +139,13 @@ def test_trigger_is_blocked_when_online_data_is_off(client, admin, clean_sync_ro
 
 
 def test_sync_dashboard_requires_admin(client, student):
+    """测试同步dashboardrequires管理员信息"""
     assert client.get("/api/v1/admin/sync", headers=student).status_code == 403
-    assert (
-        client.post("/api/v1/admin/sync/latest_news/run", headers=student).status_code
-        == 403
-    )
+    assert client.post("/api/v1/admin/sync/latest_news/run", headers=student).status_code == 403
 
 
 def _wipe_run_tables() -> None:
+    """wipe运行tables信息"""
     con = sqlite3.connect(sqlite_file_path())
     try:
         con.execute("DELETE FROM sync_runs")
@@ -148,11 +160,13 @@ class TestRunHistoryPruning:
 
     @pytest.fixture
     def clean_run_tables(self):
+        """清理运行tables信息"""
         _wipe_run_tables()
         yield
         _wipe_run_tables()
 
     async def _fill(self, model, count: int, **extra) -> list[int]:
+        """fill信息"""
         async with async_session() as session:
             ids = []
             for _ in range(count):
@@ -164,12 +178,17 @@ class TestRunHistoryPruning:
             return ids
 
     async def _all_ids(self, model) -> list[int]:
+        """allids信息"""
         async with async_session() as session:
-            return list(
-                (await session.execute(select(model.id).order_by(model.id))).scalars()
-            )
+            return list((await session.execute(select(model.id).order_by(model.id))).scalars())
 
     async def test_prune_keeps_only_latest_rows(self, monkeypatch, clean_run_tables):
+        """测试prune保持latest行信息
+
+        Args:
+            monkeypatch: 参数值
+            clean_run_tables: 参数值
+        """
         from app.services import sync_admin_service as sas
 
         # 阈值调小到 5 才能在测试里造出超额数据（生产值是 1000）
@@ -186,6 +205,7 @@ class TestRunHistoryPruning:
         assert await self._all_ids(LatestNewsSyncRun) == sorted(latest_ids)[-5:]
 
     async def test_prune_noop_below_threshold(self, monkeypatch, clean_run_tables):
+        """测试prunenoopbelowthreshold信息"""
         from app.services import sync_admin_service as sas
 
         monkeypatch.setattr(sas, "_MAX_SYNC_RUN_ROWS", 5)
@@ -195,9 +215,7 @@ class TestRunHistoryPruning:
             assert await sas.prune_run_history(session) == 0
         assert await self._all_ids(SyncRun) == generic_ids
 
-    async def test_mark_interrupted_runs_also_prunes(
-        self, monkeypatch, clean_run_tables
-    ):
+    async def test_mark_interrupted_runs_also_prunes(self, monkeypatch, clean_run_tables):
         """启动收口链上的裁剪：mark_interrupted_runs 必须顺带裁历史（单进程一次）"""
         from app.services import sync_admin_service as sas
 
@@ -205,11 +223,7 @@ class TestRunHistoryPruning:
         await self._fill(SyncRun, 8, task="test")
         # 一条上一进程遗留的 running 记录，启动时先标 failed 再被裁剪逻辑处理
         async with async_session() as session:
-            session.add(
-                SyncRun(
-                    task="catalog_highlights", trigger="scheduled", status="running"
-                )
-            )
+            session.add(SyncRun(task="catalog_highlights", trigger="scheduled", status="running"))
             await session.commit()
 
         async with async_session() as session:
@@ -225,13 +239,17 @@ class TestConfigurableSyncLoop:
     @pytest.fixture
     def fast_poll(self, monkeypatch):
         # 生产值 60 秒；测试里把轮询间隔和任务间隔都压到毫秒级
+        """fastpoll信息"""
         from app.services import sync_admin_service as sas
 
         monkeypatch.setattr(sas, "DISABLED_POLL_SECONDS", 0.01)
 
     @staticmethod
     def _settings_source(rounds: list[dict]):
+        """settings来源信息"""
+
         async def fake_get_loop_setting(session_factory, task):
+            """fake获取loopsetting信息"""
             if not rounds:
                 # 用 CancelledError 结束循环：与进程关闭时的取消路径一致
                 raise asyncio.CancelledError
@@ -239,9 +257,13 @@ class TestConfigurableSyncLoop:
 
         return fake_get_loop_setting
 
-    async def test_disabled_task_polls_without_running_work(
-        self, fast_poll, monkeypatch
-    ):
+    async def test_disabled_task_polls_without_running_work(self, fast_poll, monkeypatch):
+        """测试disabled任务pollsrunningwork信息
+
+        Args:
+            fast_poll: 参数值
+            monkeypatch: 参数值
+        """
         from app.services import sync_admin_service as sas
 
         rounds = [{"enabled": False, "interval_hours": 6.0} for _ in range(3)]
@@ -249,15 +271,24 @@ class TestConfigurableSyncLoop:
         calls: list[dict] = []
 
         async def work(setting):
+            """work信息"""
             calls.append(setting)
 
         with pytest.raises(asyncio.CancelledError):
             await sas.configurable_sync_loop(async_session, "catalog_highlights", work)
         assert calls == []
 
-    async def test_enabled_task_runs_work_and_records_sync_run(
-        self, fast_poll, monkeypatch, clean_sync_rows
-    ):
+    async def test_enabled_task_runs_work_and_records_sync_run(self, fast_poll, monkeypatch, clean_sync_rows):
+        """测试enabled任务runsworkrecords同步运行信息
+
+        Args:
+            fast_poll: 参数值
+            monkeypatch: 参数值
+            clean_sync_rows: 参数值
+
+        Returns:
+            处理结果
+        """
         from app.services import sync_admin_service as sas
 
         rounds = [{"enabled": True, "interval_hours": 0.00001, "months": 12}]
@@ -265,6 +296,7 @@ class TestConfigurableSyncLoop:
         seen: list[dict] = []
 
         async def work(setting):
+            """work信息"""
             seen.append(setting)
             return "success", {"items": 3}
 
@@ -281,9 +313,7 @@ class TestConfigurableSyncLoop:
         assert rows[0].status == "success"
         assert rows[0].summary == {"items": 3}
 
-    async def test_record_false_leaves_recording_to_work(
-        self, fast_poll, monkeypatch, clean_sync_rows
-    ):
+    async def test_record_false_leaves_recording_to_work(self, fast_poll, monkeypatch, clean_sync_rows):
         """latest_news 模式：work 被直接 await，运行记录由它自己写，sync_runs 不新增"""
         from app.services import sync_admin_service as sas
 
@@ -292,21 +322,32 @@ class TestConfigurableSyncLoop:
         calls: list[dict] = []
 
         async def work(setting):
+            """work信息"""
             calls.append(setting)
             return "completed", {"fetched": 1}  # 返回值被壳忽略
 
         with pytest.raises(asyncio.CancelledError):
-            await sas.configurable_sync_loop(
-                async_session, "latest_news", work, record=False
-            )
+            await sas.configurable_sync_loop(async_session, "latest_news", work, record=False)
 
         assert len(calls) == 1
         async with async_session() as session:
             assert list((await session.execute(select(SyncRun))).scalars()) == []
 
-    async def test_work_failure_does_not_stop_the_loop(
-        self, fast_poll, monkeypatch, clean_sync_rows, caplog
-    ):
+    async def test_work_failure_does_not_stop_the_loop(self, fast_poll, monkeypatch, clean_sync_rows, caplog):
+        """测试work失败does停止loop信息
+
+        Args:
+            fast_poll: 参数值
+            monkeypatch: 参数值
+            clean_sync_rows: 参数值
+            caplog: 参数值
+
+        Returns:
+            处理结果
+
+        Raises:
+            item: 异常情形
+        """
         from app.services import sync_admin_service as sas
 
         rounds = [{"enabled": True, "interval_hours": 0.00001} for _ in range(2)]
@@ -314,6 +355,7 @@ class TestConfigurableSyncLoop:
         outcomes = iter([RuntimeError("第一轮失败"), ("success", {"ok": 1})])
 
         async def work(setting):
+            """work信息"""
             item = next(outcomes)
             if isinstance(item, Exception):
                 raise item
@@ -325,15 +367,15 @@ class TestConfigurableSyncLoop:
 
         assert "Scheduled catalog_highlights sync failed" in caplog.text
         async with async_session() as session:
-            rows = list(
-                (await session.execute(select(SyncRun).order_by(SyncRun.id))).scalars()
-            )
+            rows = list((await session.execute(select(SyncRun).order_by(SyncRun.id))).scalars())
         assert [row.status for row in rows] == ["failed", "success"]
 
     async def test_unknown_task_is_rejected(self):
+        """测试未知任务判断rejected信息"""
         from app.services import sync_admin_service as sas
 
         async def work(setting):  # pragma: no cover - 不应被调用
+            """work信息"""
             raise AssertionError
 
         with pytest.raises(ValueError):

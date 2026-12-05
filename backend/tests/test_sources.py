@@ -58,12 +58,14 @@ class TestPropagation:
 
     @pytest.mark.asyncio
     async def test_child_task_can_append_and_parent_sees_it(self):
+        """测试child任务判断appendparentseesit信息"""
         collector = SourcesCollector()
         token = current_sources.set(collector)
         try:
 
             async def simulated_agent_task():
                 # 与 `search_knowledge_base` 的做法一致：在 agent 自己的任务里取到收集器，然后直接改它
+                """simulatedagent任务信息"""
                 found = get_sources_collector()
                 assert found is collector
                 found.add([{"entry_id": 7, "title": "馆藏规则", "score": 0.88}])
@@ -91,10 +93,9 @@ class TestPropagation:
             observed = {}
 
             def probe():
+                """probe信息"""
                 observed["collector"] = get_sources_collector()
-                observed["is_worker"] = (
-                    threading.current_thread() is not threading.main_thread()
-                )
+                observed["is_worker"] = threading.current_thread() is not threading.main_thread()
 
             await asyncio.to_thread(probe)
 
@@ -130,6 +131,7 @@ class TestToolPublishesSources:
 
         # retrieve_multi 已是 async（DB-09 拆池后内部自带 run_rag/run_rerank），桩同样要 async
         async def fake_retrieve_multi(*args, **kwargs):
+            """fakeretrievemulti信息"""
             return fake_result
 
         monkeypatch.setattr(
@@ -157,6 +159,7 @@ class TestToolPublishesSources:
         from app.tools import knowledge_search
 
         async def fake_retrieve_multi(*args, **kwargs):
+            """fakeretrievemulti信息"""
             return {"context": "ctx", "sources": [{"title": "t"}]}
 
         monkeypatch.setattr(
@@ -173,9 +176,7 @@ class TestToolPublishesSources:
         """`scope` 取值非法时明确报错，而不是静默返回空结果"""
         from app.tools import knowledge_search
 
-        output = await knowledge_search.search_knowledge_base.ainvoke(
-            {"query": "q", "scope": "bogus"}
-        )
+        output = await knowledge_search.search_knowledge_base.ainvoke({"query": "q", "scope": "bogus"})
         assert "参数错误" in output and "`scope` 可取" in output
 
     @pytest.mark.asyncio
@@ -185,6 +186,7 @@ class TestToolPublishesSources:
         from app.tools import knowledge_search
 
         async def fake_retrieve_multi(*args, **kwargs):
+            """fakeretrievemulti信息"""
             return {"context": "", "sources": []}
 
         monkeypatch.setattr(
@@ -195,9 +197,7 @@ class TestToolPublishesSources:
         collector = SourcesCollector()
         token = current_sources.set(collector)
         try:
-            output = await knowledge_search.search_knowledge_base.ainvoke(
-                {"query": "q"}
-            )
+            output = await knowledge_search.search_knowledge_base.ainvoke({"query": "q"})
         finally:
             current_sources.reset(token)
 
@@ -210,6 +210,12 @@ class TestSpecialCollectionCitationNumbering:
 
     @pytest.mark.asyncio
     async def test_tool_output_carries_global_index(self, monkeypatch, graph_corpus):
+        """测试工具输出carriesglobal索引信息
+
+        Args:
+            monkeypatch: 参数值
+            graph_corpus: 参数值
+        """
         from app.services import special_collection_service as scs
         from app.tools import special_collection
 
@@ -229,14 +235,10 @@ class TestSpecialCollectionCitationNumbering:
         )
 
         collector = SourcesCollector()
-        collector.add(
-            [{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}]
-        )
+        collector.add([{"collection": "knowledge_entries", "entry_id": 1, "title": "已有资料"}])
         token = current_sources.set(collector)
         try:
-            output = await special_collection.search_special_collections.ainvoke(
-                {"query": "闽南"}
-            )
+            output = await special_collection.search_special_collections.ainvoke({"query": "闽南"})
         finally:
             current_sources.reset(token)
 
@@ -255,10 +257,19 @@ class TestRagServiceSourceMapping:
         from app.services.embedding_service import EmbeddingService
 
         def make(name):
+            """构造信息
+
+            Args:
+                name: 名称参数
+
+            Returns:
+                处理结果
+            """
             docs, metas = per_collection.get(name, ([], []))
 
             class FakeCollection:
                 def query(self, query_embeddings, n_results, include):
+                    """查询信息"""
                     return {
                         "documents": [docs],
                         "metadatas": [metas],
@@ -272,19 +283,16 @@ class TestRagServiceSourceMapping:
 
         class FakeEmbedder:
             def embed(self, _):
+                """embed信息"""
                 return [0.0] * 4
 
-        monkeypatch.setattr(
-            EmbeddingService, "get_instance", staticmethod(FakeEmbedder)
-        )
+        monkeypatch.setattr(EmbeddingService, "get_instance", staticmethod(FakeEmbedder))
         monkeypatch.setattr(rag_service, "RAG_RERANK_ENABLED", rerank)
         monkeypatch.setattr(
             rag_service.RerankerService,
             "rerank_with_indices",
             staticmethod(
-                lambda query, docs, top_k: [
-                    (doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)
-                ][:top_k]
+                lambda query, docs, top_k: [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)][:top_k]
             ),
         )
 
@@ -362,15 +370,18 @@ class TestRagServiceSourceMapping:
 
         # 抬高上限，让完整的交错顺序可见
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_MAX_CANDIDATES", 99)
-        result = await RAGService.retrieve_multi(
-            "q", ["regulations", "knowledge_entries"]
-        )
+        result = await RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
         titles = [s["title"] for s in result["sources"]]
 
         assert titles[:4] == ["R1", "K1", "R2", "K2"], titles
 
     @pytest.mark.asyncio
     async def test_candidate_cap_is_applied_after_interleaving(self, monkeypatch):
+        """测试candidatecap判断appliedafterinterleaving信息
+
+        Args:
+            monkeypatch: 参数值
+        """
         from app.services.rag_service import RAGService
 
         self._patch(
@@ -389,9 +400,7 @@ class TestRagServiceSourceMapping:
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_MAX_CANDIDATES", 4)
         monkeypatch.setattr("app.services.rag_service.RAG_RERANK_TOP_K", 4)
 
-        result = await RAGService.retrieve_multi(
-            "q", ["regulations", "knowledge_entries"]
-        )
+        result = await RAGService.retrieve_multi("q", ["regulations", "knowledge_entries"])
         titles = [s["title"] for s in result["sources"]]
 
         # 只有 4 个候选进入重排，且两个 collection 都还在
@@ -440,6 +449,7 @@ class TestRagServiceSourceMapping:
 
         class Good:
             def query(self, query_embeddings, n_results, include):
+                """查询信息"""
                 return {
                     "documents": [["ok"]],
                     "metadatas": [[{"title": "OK"}]],
@@ -447,6 +457,7 @@ class TestRagServiceSourceMapping:
                 }
 
         def make(name):
+            """构造信息"""
             if name == "broken":
                 raise RuntimeError("collection unavailable")
             return Good()
@@ -456,17 +467,14 @@ class TestRagServiceSourceMapping:
 
         class FakeEmbedder:
             def embed(self, _):
+                """embed信息"""
                 return [0.0] * 4
 
-        monkeypatch.setattr(
-            EmbeddingService, "get_instance", staticmethod(FakeEmbedder)
-        )
+        monkeypatch.setattr(EmbeddingService, "get_instance", staticmethod(FakeEmbedder))
         monkeypatch.setattr(
             rag_service.RerankerService,
             "rerank_with_indices",
-            staticmethod(
-                lambda q, docs, top_k: [(d, 1.0, i) for i, d in enumerate(docs)]
-            ),
+            staticmethod(lambda q, docs, top_k: [(d, 1.0, i) for i, d in enumerate(docs)]),
         )
 
         result = await RAGService.retrieve_multi("q", ["broken", "knowledge_entries"])
@@ -492,8 +500,21 @@ class TestRouterIntegration:
     @staticmethod
     def _stub_agent(monkeypatch, published_sources):
         # 桩签名必须是 `**kwargs`，路由新增参数时才不会失效
+        """stubagent信息
+
+        Args:
+            monkeypatch: 参数值
+            published_sources: 参数值
+        """
+
         async def fake_run_stream(messages, **kwargs):
             # 与 `search_knowledge_base` 的做法一致：在 agent 执行期间取到收集器，把引用发布进去
+            """fake运行流信息
+
+            Args:
+                messages: 参数值
+                kwargs: 参数参数
+            """
             collector = get_sources_collector()
             assert collector is not None, "router must install a collector"
             collector.add(published_sources)
@@ -509,12 +530,18 @@ class TestRouterIntegration:
 
         from app.routers import chat as chat_router
 
-        monkeypatch.setattr(
-            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-        )
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
 
     @staticmethod
     def _frames(body: str) -> list[tuple[str, dict]]:
+        """frames信息
+
+        Args:
+            body: 文本结果
+
+        Returns:
+            处理结果
+        """
         import json
 
         frames: list[tuple[str, dict]] = []
@@ -530,6 +557,12 @@ class TestRouterIntegration:
         return frames
 
     def test_sources_frame_is_emitted_before_done(self, client, monkeypatch):
+        """测试来源frame判断emittedbeforedone信息
+
+        Args:
+            client: 客户端参数
+            monkeypatch: 参数值
+        """
         self._stub_agent(
             monkeypatch,
             [
@@ -572,6 +605,12 @@ class TestRouterIntegration:
         ]
 
     def test_no_sources_frame_when_nothing_retrieved(self, client, monkeypatch):
+        """测试来源framenothingretrieved信息
+
+        Args:
+            client: 客户端参数
+            monkeypatch: 参数值
+        """
         self._stub_agent(monkeypatch, [])
 
         response = client.post(
@@ -587,22 +626,17 @@ class TestRouterIntegration:
     def test_collector_does_not_leak_between_requests(self, client, monkeypatch):
         """收集器不能跨请求存活，否则上一个用户的引用会挂到下一个人的回答上"""
         sid = "guest-leak-check-0001"
-        self._stub_agent(
-            monkeypatch, [{"index": 1, "entry_id": 1, "title": "A", "score": 0.5}]
-        )
+        self._stub_agent(monkeypatch, [{"index": 1, "entry_id": 1, "title": "A", "score": 0.5}])
         client.post("/api/v1/chat/messages", json={"session_id": sid, "content": "q1"})
 
-        self._stub_agent(
-            monkeypatch, [{"index": 1, "entry_id": 2, "title": "B", "score": 0.6}]
-        )
-        response = client.post(
-            "/api/v1/chat/messages", json={"session_id": sid, "content": "q2"}
-        )
+        self._stub_agent(monkeypatch, [{"index": 1, "entry_id": 2, "title": "B", "score": 0.6}])
+        response = client.post("/api/v1/chat/messages", json={"session_id": sid, "content": "q2"})
         payload = dict(self._frames(response.text))["sources"]
 
         assert [item["title"] for item in payload["items"]] == ["B"]
 
     def test_openapi_exposes_sources_on_message_response(self, client):
+        """测试openapi暴露来源消息响应信息"""
         spec = client.get("/openapi.json").json()
         props = spec["components"]["schemas"]["MessageResponse"]["properties"]
         assert "sources" in props
@@ -623,9 +657,8 @@ class TestSessionIdHardening:
         ],
     )
     def test_malformed_session_id_rejected(self, client, sid):
-        response = client.post(
-            "/api/v1/chat/messages", json={"session_id": sid, "content": "hi"}
-        )
+        """测试malformed会话标识rejected信息"""
+        response = client.post("/api/v1/chat/messages", json={"session_id": sid, "content": "hi"})
         assert response.status_code in (400, 422), f"{sid!r} -> {response.status_code}"
 
     def test_guest_cannot_use_a_non_guest_session_id(self, client):
@@ -641,25 +674,23 @@ class TestSessionIdHardening:
         assert "guest-" in response.json()["detail"]
 
     def test_thread_id_is_namespaced_by_principal(self):
+        """测试线程标识判断namespacedprincipal信息"""
         from app.routers.chat import _checkpoint_thread_id
 
         class FakeUser:
             id = 7
 
         assert _checkpoint_thread_id("guest-abc12345", None) == "guest:guest-abc12345"
-        assert (
-            _checkpoint_thread_id("abc12345-xyz", FakeUser()) == "user:7:abc12345-xyz"
-        )
+        assert _checkpoint_thread_id("abc12345-xyz", FakeUser()) == "user:7:abc12345-xyz"
         # 两个命名空间在同一个裸 id 上也不可能相撞
-        assert _checkpoint_thread_id("x", None) != _checkpoint_thread_id(
-            "x", FakeUser()
-        )
+        assert _checkpoint_thread_id("x", None) != _checkpoint_thread_id("x", FakeUser())
 
 
 class TestGlobalCitationNumbering:
     """一轮里多次检索的编号必须连续，工具要把局部编号改写成全局编号"""
 
     def test_collector_returns_global_indices_and_reuses_deduped_entries(self):
+        """测试collector返回globalindicesreusesdeduped条目信息"""
         from app.utils.context import SourcesCollector
 
         collector = SourcesCollector()
@@ -684,15 +715,32 @@ class TestGlobalCitationNumbering:
         assert [item["index"] for item in collector.items] == [1, 2]
 
     def test_tool_rewrites_local_indices_to_global(self, monkeypatch):
+        """测试工具rewrites本地indicesglobal信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
         from app.services.rag_service import RAGService
         from app.tools.knowledge_search import search_knowledge_base
         from app.utils import context as ctx
 
         calls = {"n": 0}
 
-        async def fake_retrieve_multi(
-            query, collections, top_k=None, rerank_top_k=None
-        ):
+        async def fake_retrieve_multi(query, collections, top_k=None, rerank_top_k=None):
+            """fakeretrievemulti信息
+
+            Args:
+                query: 查询参数
+                collections: 参数值
+                top_k: 参数值
+                rerank_top_k: 参数值
+
+            Returns:
+                处理结果
+            """
             calls["n"] += 1
             return {
                 "context": f"[参考 1] (相关度: 0.90)\n第 {calls['n']} 次检索的内容",
@@ -709,9 +757,7 @@ class TestGlobalCitationNumbering:
                 ],
             }
 
-        monkeypatch.setattr(
-            RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi)
-        )
+        monkeypatch.setattr(RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi))
 
         collector = ctx.SourcesCollector()
         token = ctx.current_sources.set(collector)
@@ -753,9 +799,18 @@ class TestGlobalCitationNumbering:
             ]
         )
 
-        async def fake_retrieve_multi(
-            query, collections, top_k=None, rerank_top_k=None
-        ):
+        async def fake_retrieve_multi(query, collections, top_k=None, rerank_top_k=None):
+            """fakeretrievemulti信息
+
+            Args:
+                query: 查询参数
+                collections: 参数值
+                top_k: 参数值
+                rerank_top_k: 参数值
+
+            Returns:
+                处理结果
+            """
             return {
                 "context": "[参考 1] A\n[参考 2] B\n[参考 3] C",
                 "sources": [
@@ -772,9 +827,7 @@ class TestGlobalCitationNumbering:
                 ],
             }
 
-        monkeypatch.setattr(
-            RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi)
-        )
+        monkeypatch.setattr(RAGService, "retrieve_multi", staticmethod(fake_retrieve_multi))
         token = ctx.current_sources.set(collector)
         try:
             output = asyncio.run(search_knowledge_base.ainvoke({"query": "规则"}))
@@ -792,9 +845,7 @@ class TestRerankRunsOnDedicatedPool:
     """DB-09：重排与 Chroma 查询分池 —— Chroma 查询留在 rag 池，重排独占 rerank 池"""
 
     @staticmethod
-    def _patch_with_recording(
-        monkeypatch, *, record_rerank_thread=None, record_query_thread=None
-    ):
+    def _patch_with_recording(monkeypatch, *, record_rerank_thread=None, record_query_thread=None):
         """按集合返回固定结果，并按需记录 Chroma 查询与重排各自所在的工作线程"""
         import threading
 
@@ -804,6 +855,7 @@ class TestRerankRunsOnDedicatedPool:
 
         class RecordingCollection:
             def query(self, query_embeddings, n_results, include):
+                """查询信息"""
                 if record_query_thread is not None:
                     record_query_thread(threading.current_thread().name)
                 return {
@@ -812,23 +864,19 @@ class TestRerankRunsOnDedicatedPool:
                     "distances": [[0.0, 0.0]],
                 }
 
-        monkeypatch.setattr(
-            chroma, "get_or_create_collection", lambda name: RecordingCollection()
-        )
-        monkeypatch.setattr(
-            rag_service, "get_or_create_collection", lambda name: RecordingCollection()
-        )
+        monkeypatch.setattr(chroma, "get_or_create_collection", lambda name: RecordingCollection())
+        monkeypatch.setattr(rag_service, "get_or_create_collection", lambda name: RecordingCollection())
 
         class FakeEmbedder:
             def embed(self, _):
+                """embed信息"""
                 return [0.0] * 4
 
-        monkeypatch.setattr(
-            EmbeddingService, "get_instance", staticmethod(FakeEmbedder)
-        )
+        monkeypatch.setattr(EmbeddingService, "get_instance", staticmethod(FakeEmbedder))
         monkeypatch.setattr(rag_service, "RAG_RERANK_ENABLED", True)
 
         def fake_rerank(query, docs, top_k):
+            """fakererank信息"""
             if record_rerank_thread is not None:
                 record_rerank_thread(threading.current_thread().name)
             return [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)][:top_k]

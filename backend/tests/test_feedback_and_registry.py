@@ -123,13 +123,7 @@ class TestToolRegistry:
 
         ToolRegistry.initialize_defaults()
         names = {tool.name for tool in ToolRegistry.get_all()}
-        meta_path = (
-            Path(__file__).resolve().parents[2]
-            / "frontend"
-            / "src"
-            / "utils"
-            / "toolMeta.js"
-        )
+        meta_path = Path(__file__).resolve().parents[2] / "frontend" / "src" / "utils" / "toolMeta.js"
         source = meta_path.read_text(encoding="utf-8")
         keys = set(re.findall(r"^\s{2}([a-z_]+):\s*\{", source, re.MULTILINE))
         assert keys == names
@@ -140,14 +134,10 @@ class TestToolRegistry:
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()
-        undocumented = [
-            t.name for t in ToolRegistry.get_all() if t.name not in TOOL_GUIDANCE
-        ]
+        undocumented = [t.name for t in ToolRegistry.get_all() if t.name not in TOOL_GUIDANCE]
         assert not undocumented, f"tools missing from TOOL_GUIDANCE: {undocumented}"
 
-    def test_every_registered_tool_appears_in_the_quick_reference(
-        self, quick_reference_section
-    ):
+    def test_every_registered_tool_appears_in_the_quick_reference(self, quick_reference_section):
         """每个注册工具都出现在场景工具速查表"""
         from app.prompts.chat_prompt import TOOL_GUIDANCE
         from app.tools.registry import ToolRegistry
@@ -157,9 +147,7 @@ class TestToolRegistry:
         missing = [t.name for t in ToolRegistry.get_all() if t.name not in section]
         assert not missing, f"tools missing from the quick-reference table: {missing}"
 
-    def test_broad_activity_queries_use_all_sources_and_current_time(
-        self, quick_reference_section
-    ):
+    def test_broad_activity_queries_use_all_sources_and_current_time(self, quick_reference_section):
         """笼统活动查询覆盖三路检索并先取当前时间"""
         from app.prompts.chat_prompt import TOOL_GUIDANCE
 
@@ -193,7 +181,5 @@ class TestToolRegistry:
         from app.tools.registry import ToolRegistry
 
         ToolRegistry.initialize_defaults()
-        tool = next(
-            t for t in ToolRegistry.get_all() if t.name == "search_knowledge_base"
-        )
+        tool = next(t for t in ToolRegistry.get_all() if t.name == "search_knowledge_base")
         assert set(tool.args) == {"query", "scope", "limit"}

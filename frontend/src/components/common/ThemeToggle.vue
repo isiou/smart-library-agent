@@ -1,15 +1,5 @@
 <script setup>
-/**
- * 主题切换：跟随系统 / 浅色 / 深色。
- *
- * 为什么是三档而不是一个开关：站点原本跟随系统，直接做成两态开关会把"跟随系统"
- * 这一档永久丢掉 —— 用户点过一次之后再也回不到自动。三档里前两项是明确选择，
- * 第一项交还给系统。
- *
- * 图标只表达"当前生效的是深还是浅"，因为「跟随系统」的结果本身就是一个明确值；
- * 菜单里才显示三档的选择。交互与 ChatView 的人格菜单一致：Esc 关闭、
- * 点组件外关闭、选择后焦点回到触发器。
- */
+/** 主题切换：跟随系统 / 浅色 / 深色 */
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { useThemeMode } from '../../composables/useThemeMode'
@@ -20,27 +10,29 @@ const open = ref(false)
 const rootRef = ref(null)
 const triggerRef = ref(null)
 const menuRef = ref(null)
-// 触发器与菜单的 id 同源生成，供 aria-controls 关联（同 PersonaLifecycleBar 的做法）。
+// 触发器与菜单的 id 同源生成，供 aria-controls 关联（同 PersonaLifecycleBar 的做法）
 const triggerId = useId()
 const menuId = useId()
 
 const current = computed(() => options.find((item) => item.value === mode.value) || options[0])
 
-/** 菜单里的三档选项（真实按钮，读屏按 menuitemradio 播报选中态）。 */
+/** 菜单里的三档选项（真实按钮，读屏按 menuitemradio 播报选中态） */
 function menuItems() {
   return menuRef.value ? Array.from(menuRef.value.querySelectorAll('[role="menuitemradio"]')) : []
 }
 
+/** 聚焦菜单条目信息 */
 function focusMenuItem(items, index) {
   const target = items[index]
   if (target) target.focus()
 }
 
+/** 聚焦Trigger信息 */
 function focusTrigger() {
   triggerRef.value?.focus({ preventScroll: true })
 }
 
-/** 打开菜单并把焦点移入当前（或第一个）档位。 */
+/** 打开菜单并把焦点移入当前（或第一个）档位 */
 function openMenu() {
   open.value = true
   nextTick(() => {
@@ -51,6 +43,7 @@ function openMenu() {
   })
 }
 
+/** 切换菜单信息 */
 function toggleMenu() {
   if (open.value) {
     open.value = false
@@ -60,18 +53,15 @@ function toggleMenu() {
   }
 }
 
+/** choose信息 */
 function choose(value) {
   setMode(value)
   open.value = false
   focusTrigger()
 }
 
-/**
- * 菜单内方向键导航：↑↓ 循环、Home/End 跳转首尾。
- *
- * Esc 不在这里处理：文档级 `onDocumentKeydown` 已在菜单打开期间监听并归还焦点
- * 到触发器，再挂一份会双重关闭。Tab 表示离开菜单 —— 默认 Tab 落点会随 v-if
- * 的菜单一起被移除而丢焦点，因此 preventDefault 后关闭并归还到触发器。
+/** 菜单内方向键导航：↑↓ 循环、Home/End 跳转首尾
+ * @param event 参数值
  */
 function onMenuKeydown(event) {
   const items = menuItems()
@@ -95,18 +85,14 @@ function onMenuKeydown(event) {
   }
 }
 
-/**
- * Esc 关闭菜单、点组件外关闭。
- *
- * 必须挂在 `document` 上：触发器是 `<button>`，焦点一旦离开组件内部，
- * 挂在根元素上的 `@keydown.esc` 就收不到事件。只在打开期间监听，关闭即摘掉。
- */
+/** Esc 关闭菜单、点组件外关闭 */
 function onDocumentKeydown(event) {
   if (event.key !== 'Escape') return
   open.value = false
   triggerRef.value?.focus({ preventScroll: true })
 }
 
+/** DocumentPointerdown信息 */
 function onDocumentPointerdown(event) {
   if (rootRef.value && !rootRef.value.contains(event.target)) open.value = false
 }
@@ -146,9 +132,7 @@ onBeforeUnmount(() => {
       </Transition>
     </button>
 
-    <!-- 菜单语义（role="menu" 只包三档选项）：与 ChatView 人格菜单同一套交互 ——
-         ↑↓ 循环、Home/End 首尾、Esc 关闭还焦、Tab 关闭还焦。标题不进 menu，
-         避免非菜单内容混进读屏遍历。 -->
+    <!-- 菜单语义（role="menu" 只包三档选项）：与 ChatView 人格菜单同一套交互 —— -->
     <Transition name="theme-pop">
       <div
         v-if="open"
@@ -184,7 +168,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
 }
 
-/* 图标按钮与"退出"同一档高度（32px），不跟主行动点抢位置。 */
+/** 图标按钮与"退出"同一档高度（32px），不跟主行动点抢位置 */
 .theme-trigger {
   display: inline-flex;
   align-items: center;
@@ -211,7 +195,7 @@ onBeforeUnmount(() => {
   color: var(--color-text);
 }
 
-/* 日/月图标切换：小幅翻转淡化，不改变按钮尺寸。 */
+/** 日/月图标切换：小幅翻转淡化，不改变按钮尺寸 */
 .theme-icon-enter-active,
 .theme-icon-leave-active {
   transition:
@@ -229,7 +213,7 @@ onBeforeUnmount(() => {
   transform: rotate(35deg) scale(0.8);
 }
 
-/* 浮层：唯一允许用 --shadow-overlay 的场景之一（与模态、抽屉同档）。 */
+/** 浮层：唯一允许用 --shadow-overlay 的场景之一（与模态、抽屉同档） */
 .theme-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -270,7 +254,7 @@ onBeforeUnmount(() => {
   color: var(--color-text);
 }
 
-/* 选中态用浅底 + 墨字 + 勾；主色留给主行动点。 */
+/** 选中态用浅底 + 墨字 + 勾；主色留给主行动点 */
 .theme-option.active {
   background: var(--color-bg-subtle);
   color: var(--color-text);

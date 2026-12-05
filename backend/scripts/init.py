@@ -1,32 +1,4 @@
-"""一条命令把演示项目从空库初始化到可演示状态。
-
-解决的问题：
-
-演示这个项目要按顺序手工跑四五个脚本，而且顺序错了会静默出问题：
-
-- `seed_demo.py` 的虚拟用户要与真实馆藏、真实空间数据关联，所以开放数据必须先导；
-- 向量索引不会随导入自动建立，忘了就「语义检索一条都搜不到」；
-- `demo_sources.json` 是可再生的，抓取脚本不跑就只能用仓库里那份旧的。
-
-顺序、跳过条件、失败后怎么办，这里都写死了，并且最后会逐项核对每个功能
-是不是真的有数据 —— 「脚本说成功」和「页面上有东西」是两件事。
-
-两档规模（在 `backend/` 下运行）：
-
-轻量档（默认）：约 1-2 分钟。虚拟用户 + 示例馆藏 + 中文特藏 + 全部扩展功能。
-
-    python scripts/init_demo.py
-
-完整档：再加约 410 万行真实开放数据（约 3-5 分钟，library.db 到 ~395 MB）
-
-    python scripts/init_demo.py --full
-
-轻量档不需要 `LibData/`，任何机器上都能跑出可演示的状态；
-完整档需要仓库根目录下有 `LibData/`（已 gitignore，约 107 MB）。
-
-幂等性：重复运行是安全的，所有写入脚本自己就是 upsert + 同步语义。
-`--reset` 会先清掉演示数据再重建（真实数据一行不动）。
-"""
+"""按顺序初始化演示数据，并校验各功能具备可用数据"""
 
 from __future__ import annotations
 
@@ -41,11 +13,11 @@ BACKEND = Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-# 短别名，避免模块前缀淹没正文。
+# 模块短别名
 from app.cli import support as L  # noqa: E402,N812
 
 
-# 元组字段：功能、表名、轻量档最少应有、完整档最少应有、说明、是否只属于完整档。
+# 阶段元组字段定义
 FEATURES: list[tuple[str, str, int, int, str, bool]] = [
     ("馆藏目录", "books", 10, 100_000, "图书检索 / 架位查询", False),
     ("登录用户", "users", 1, 1, "登录 / 读者画像 / 借阅", False),
@@ -68,16 +40,33 @@ FEATURES: list[tuple[str, str, int, int, str, bool]] = [
     ("入馆人次", "gate_visit_counts", 1, 1, "空间分析", True),
     ("备考登记", "exam_prep_registrations", 1, 1, "备考专区依据", True),
     ("空间洞察", "space_insights", 1, 1, "空间分析结论", True),
-    ("馆藏洞察", "collection_insights", 1, 1, "馆藏盘点", True),
+    ("馆藏分析", "collection_insights", 1, 1, "馆藏分析结论", True),
 ]
 
 
+CLI_EPILOG = """执行顺序：
+- 导入开放数据与真实馆藏、空间数据，使演示用户可关联真实记录
+- 播种中文特藏与扩展功能数据，并按需建立向量索引
+- 逐项核对各功能是否具备可用数据，避免仅以脚本成功作为完成标准
+
+运行档位（在 backend/ 下执行）：
+- python scripts/init.py          轻量档；约 1–2 分钟，不需要 LibData/
+- python scripts/init.py --full   完整档；额外导入约 410 万行开放数据，需要 LibData/
+
+幂等性：重复运行更新已有记录；--reset 先清除演示数据再重建，不触碰真实数据
+"""
+
+
 def parse_args() -> argparse.Namespace:
-    """解析命令行参数。"""
+    """解析命令行参数。
+
+    Returns:
+        处理结果
+    """
     parser = argparse.ArgumentParser(
         description="从 0 到 1 初始化演示数据",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__,
+        epilog=CLI_EPILOG,
     )
     parser.add_argument(
         "--full",
@@ -85,21 +74,17 @@ def parse_args() -> argparse.Namespace:
         help="导入真实开放数据（约 410 万行，需 LibData/ 目录）",
     )
     parser.add_argument("--reset", action="store_true", help="先清空演示数据再重建")
-    parser.add_argument(
-        "--offline", action="store_true", help="不联网（跳过 Wikidata 抓取）"
-    )
+    parser.add_argument("--offline", action="store_true", help="不联网（跳过 Wikidata 抓取）")
     parser.add_argument("--skip-models", action="store_true", help="不拉取 Ollama 模型")
     parser.add_argument("--skip-vectors", action="store_true", help="不建立向量索引")
     parser.add_argument("--yes", action="store_true", help="不交互，全部按默认继续")
-    parser.add_argument(
-        "--students", type=int, default=None, help="虚拟学生数量（默认脚本自带规模）"
-    )
+    parser.add_argument("--students", type=int, default=None, help="虚拟学生数量（默认脚本自带规模）")
     return parser.parse_args()
 
 
 # 阶段
 
-#: 记录每个阶段的结果，最后汇总。(名称, 状态, 耗时)
+# 记录各阶段执行结果
 OUTCOMES: list[tuple[str, str, float]] = []
 
 
@@ -115,7 +100,14 @@ def record(name: str, status: str, seconds: float = 0.0) -> None:
 
 
 def preflight(args: argparse.Namespace) -> bool:
-    """环境自检。只报告，不阻断 —— 缺什么由后面的阶段明确说出来。"""
+    """环境自检。只报告，不阻断 —— 缺什么由后面的阶段明确说出来。
+
+    Args:
+        args: 参数参数
+
+    Returns:
+        布尔结果
+    """
     L.title("环境自检")
 
     py = L.python_version()
@@ -152,13 +144,20 @@ def preflight(args: argparse.Namespace) -> bool:
             return False
 
     L.info("")
-    # 用 `sqlite_path()`，避免 DATABASE_URL 覆盖时与实际写入的库不一致。
+    # 使用 `sqlite_path()` 定位数据库
     L.info("数据库：" + str(L.sqlite_path()))
     return True
 
 
 def stage_base_seed(args: argparse.Namespace) -> bool:
-    """基础种子：示例馆藏、管理员、知识条目、规章。幂等。"""
+    """基础种子：示例馆藏、管理员、知识条目、规章。幂等。
+
+    Args:
+        args: 参数参数
+
+    Returns:
+        布尔结果
+    """
     L.step("基础种子（示例馆藏 / 管理员 / 知识条目 / 规章）")
     result = L.run_python("seed_data.py")
     if not result.ok:
@@ -171,7 +170,14 @@ def stage_base_seed(args: argparse.Namespace) -> bool:
 
 
 def stage_wikidata(args: argparse.Namespace) -> bool:
-    """抓 Wikidata 语料。已有本地语料且离线时直接复用。"""
+    """抓 Wikidata 语料。已有本地语料且离线时直接复用。
+
+    Args:
+        args: 参数参数
+
+    Returns:
+        布尔结果
+    """
     L.step("中文特藏语料（Wikidata，CC0）")
     fixture = L.DATA_DIR / "seed" / "demo_sources.json"
 
@@ -187,7 +193,7 @@ def stage_wikidata(args: argparse.Namespace) -> bool:
 
     result = L.run_python("scripts/fetch_demo_sources.py")
     if not result.ok:
-        # 抓取失败不该让整个初始化崩掉：仓库里有语料就能继续
+        # 抓取失败时继续初始化
         if fixture.exists():
             L.warn(f"抓取失败，但本地已有语料（{fixture.stat().st_size:,} 字节），继续")
             record("Wikidata 语料", "复用", result.seconds)
@@ -202,7 +208,14 @@ def stage_wikidata(args: argparse.Namespace) -> bool:
 
 
 def stage_open_data(args: argparse.Namespace) -> bool:
-    """真实开放数据。只有 --full 才跑。"""
+    """真实开放数据。只有 --full 才跑。
+
+    Args:
+        args: 参数参数
+
+    Returns:
+        布尔结果
+    """
     if not args.full:
         L.step("真实开放数据")
         L.skipped("轻量档跳过（加 --full 导入约 410 万行真实数据）")
@@ -227,7 +240,14 @@ def stage_open_data(args: argparse.Namespace) -> bool:
 
 
 def stage_demo_data(args: argparse.Namespace) -> bool:
-    """演示数据：虚拟用户、特藏、社群、展线、推广、记忆、活动。"""
+    """演示数据：虚拟用户、特藏、社群、展线、推广、记忆、活动。
+
+    Args:
+        args: 参数参数
+
+    Returns:
+        布尔结果
+    """
     L.step("演示数据（虚拟用户 / 特藏 / 社群 / 展线 / 推广 / 记忆）")
     argv: list[str] = []
     if args.reset:
@@ -249,7 +269,14 @@ def stage_demo_data(args: argparse.Namespace) -> bool:
 
 
 def stage_models(args: argparse.Namespace) -> bool:
-    """拉取 Ollama 模型。"""
+    """拉取 Ollama 模型。
+
+    Args:
+        args: 参数参数
+
+    Returns:
+        布尔结果
+    """
     L.step("Ollama 模型（嵌入 bge-m3 / 重排 bge-reranker-v2-m3）")
     if args.skip_models:
         L.skipped("--skip-models")
@@ -264,7 +291,7 @@ def stage_models(args: argparse.Namespace) -> bool:
 
     result = L.run_python("pull_models.py")
     if not result.ok:
-        # 模型缺失只影响检索质量，不影响数据完整性 —— 不阻断
+        # 模型缺失不阻断初始化
         L.warn(f"pull_models.py 退出码 {result.code}，模型可能不完整")
         L.info("缺少嵌入模型时，语义检索与向量索引会不可用")
         record("Ollama 模型", "部分", result.seconds)
@@ -275,7 +302,14 @@ def stage_models(args: argparse.Namespace) -> bool:
 
 
 def stage_vectors(args: argparse.Namespace) -> bool:
-    """经 API 建立向量索引，与界面按钮走同一条路径。"""
+    """经 API 建立向量索引，与界面按钮走同一条路径。
+
+    Args:
+        args: 参数参数
+
+    Returns:
+        布尔结果
+    """
     L.step("向量索引（知识库 / 规章 / 特藏）")
     if args.skip_vectors:
         L.skipped("--skip-vectors")
@@ -316,11 +350,9 @@ def stage_vectors(args: argparse.Namespace) -> bool:
                 continue
             count = payload.get("indexed", payload.get("total", "?"))
             failed = payload.get("failed") or payload.get("errors") or 0
-            L.info(
-                f"{label}：已索引 {count} 条" + (f"，失败 {failed}" if failed else "")
-            )
+            L.info(f"{label}：已索引 {count} 条" + (f"，失败 {failed}" if failed else ""))
 
-        # 特藏索引是增量的（只处理 is_vectorized=False 的），再查一次总数确认
+        # 查询特藏索引覆盖情况
         stats = L.get_api("/api/v1/special-collections/graph/stats", token)
         if stats:
             pending = stats.get("items", 0) - stats.get("indexed", 0)
@@ -341,10 +373,17 @@ def stage_vectors(args: argparse.Namespace) -> bool:
 
 
 def verify(args: argparse.Namespace) -> bool:
-    """逐项核对每个功能是否真的有数据。"""
+    """逐项核对每个功能是否真的有数据。
+
+    Args:
+        args: 参数参数
+
+    Returns:
+        布尔结果
+    """
     L.title("完整性自检")
 
-    # 用 `sqlite_path()`，避免 DATABASE_URL 覆盖时核对到另一个文件。
+    # 使用 `sqlite_path()` 核对数据库
     db_path = L.sqlite_path()
     if not db_path.exists():
         L.fail(f"数据库不存在：{db_path}")
@@ -355,10 +394,7 @@ def verify(args: argparse.Namespace) -> bool:
     con.execute("PRAGMA temp_store=MEMORY")
     try:
         present = {
-            row[0]
-            for row in con.execute(
-                "select name from sqlite_master where type='table'"
-            ).fetchall()
+            row[0] for row in con.execute("select name from sqlite_master where type='table'").fetchall()
         }
         missing_tables = {t for _, t, _, _, _, _ in FEATURES if t not in present}
         if missing_tables:
@@ -374,7 +410,7 @@ def verify(args: argparse.Namespace) -> bool:
             count = con.execute(f'select count(*) from "{table}"').fetchone()[0]
 
             if full_only and not args.full:
-                # 只属于完整档的项在轻量档不计失败。
+                # 轻量档跳过完整档专属项
                 print(f"    -- {label:<10}{count:>12,}{'需 --full':>12}  {note}")
                 continue
 
@@ -382,9 +418,7 @@ def verify(args: argparse.Namespace) -> bool:
             mark = "OK " if count >= need else "!! "
             print(f"    {mark}{label:<10}{count:>12,}{need:>12,}  {note}")
             if count < need:
-                shortfalls.append(
-                    f"{label}（{table}）只有 {count:,} 条，需要至少 {need:,}"
-                )
+                shortfalls.append(f"{label}（{table}）只有 {count:,} 条，需要至少 {need:,}")
     finally:
         con.close()
 
@@ -407,7 +441,12 @@ def verify(args: argparse.Namespace) -> bool:
 
 
 def summary(args: argparse.Namespace, success: bool) -> None:
-    """打印各阶段结果与下一步指引。"""
+    """打印各阶段结果与下一步指引。
+
+    Args:
+        args: 参数参数
+        success: 布尔结果
+    """
     L.title("结果")
 
     print()
@@ -422,9 +461,7 @@ def summary(args: argparse.Namespace, success: bool) -> None:
         L.ok("初始化完成")
         print()
         L.info("下一步：")
-        L.info(
-            f"  启动演示：python {Path(__file__).resolve().parent.parent.parent / 'start.py'}"
-        )
+        L.info(f"  启动演示：python {Path(__file__).resolve().parent.parent.parent / 'start.py'}")
         L.info("  或分开起： cd backend && .venv/Scripts/python.exe run.py")
         L.info("             cd frontend && npm run dev")
         print()
@@ -435,7 +472,11 @@ def summary(args: argparse.Namespace, success: bool) -> None:
 
 
 def main() -> int:
-    """按阶段初始化演示数据并核对完整性。"""
+    """按阶段初始化演示数据并核对完整性。
+
+    Returns:
+        整数结果
+    """
     L.setup_console()
     args = parse_args()
 

@@ -34,6 +34,9 @@ def format_promotion_result(result, row_id: int) -> str:
     Args:
         result: 生成的推广内容
         row_id: 记录编号
+
+    Returns:
+        文本结果
     """
     label = _KIND_LABELS.get(result.kind, result.kind)
     return (

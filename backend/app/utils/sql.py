@@ -8,6 +8,9 @@ def escape_like(value: str) -> str:
 
     Args:
         value: 原始查询字符串
+
+    Returns:
+        文本结果
     """
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
@@ -17,6 +20,9 @@ def like_pattern(value: str) -> str:
 
     Args:
         value: 原始查询字符串
+
+    Returns:
+        文本结果
     """
     return f"%{escape_like(value)}%"
 
@@ -26,6 +32,9 @@ def severity_rank(column):
 
     Args:
         column: 告警级别列对象
+
+    Returns:
+        处理结果
     """
     return case(
         (column == "high", 0),

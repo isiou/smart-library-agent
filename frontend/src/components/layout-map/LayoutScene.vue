@@ -1,16 +1,5 @@
 <script setup>
-/**
- * 馆藏布局的三维示意场景（v5.1 直角化手动描点）。
- *
- * 每层有独立长宽比、正交楼层轮廓、书架色块与统一中庭矩形。
- * v5.1 只包含书架色块与中庭，没有卫生间、楼梯、房间号等设施点；
- * 中庭是叠加边界，不是楼板孔洞，因此楼板始终连续。
- * 一个分区可能由多个离散书架段组成，定位时必须逐个标出，不能求平均中心。
- *
- * 四层几何一次建好、切楼层只改 group.visible：重建整馆会把用户转过的相机
- * 姿态一起清掉。显隐切换要求标签投影、拾取目标、相机取景包围盒三处同步
- * 按可见层过滤。
- */
+/** 馆藏布局的三维示意场景（v5.1 直角化手动描点） */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -29,19 +18,19 @@ import { LAYOUT_SCENE_COLORS as SCENE } from '../../utils/chartTheme'
 import { prefersReducedMotion } from '../../utils/motion'
 
 const props = defineProps({
-  /** 四层 v5.1 平面（来自 /api/v1/layout/floors 的 floors）。 */
+  /** 四层 v5.1 平面（来自 /api/v1/layout/floors 的 floors） */
   floors: { type: Array, default: () => [] },
-  /** 当前楼层；整馆视角下用来强调其中一层。 */
+  /** 当前楼层；整馆视角下用来强调其中一层 */
   activeLevel: { type: Number, default: 2 },
-  /** `floor` 只看一层；`building` 四层竖向展开。 */
+  /** `floor` 只看一层；`building` 四层竖向展开 */
   mode: { type: String, default: 'floor' },
-  /** 定位/选中结果：书架段 ids、锚点与状态。 */
+  /** 定位/选中结果：书架段 ids、锚点与状态 */
   highlight: { type: Object, default: null },
-  /** 分区在馆册数：zone id → 册数，用于悬停提示。 */
+  /** 分区在馆册数：zone id → 册数，用于悬停提示 */
   zoneCounts: { type: Object, default: () => ({}) },
-  /** 'iso' 轴测 | 'top' 俯视。 */
+  /** 'iso' 轴测 | 'top' 俯视 */
   viewAngle: { type: String, default: 'iso' },
-  /** 递增即把相机拉回当前预设视角。 */
+  /** 递增即把相机拉回当前预设视角 */
   resetSignal: { type: Number, default: 0 },
 })
 
@@ -75,10 +64,10 @@ const BG = SCENE.bg
 const EDGE = SCENE.edge
 const reducedMotion = prefersReducedMotion()
 
-/** 整馆视角只保留楼层名与定位标签，避免四层书架段文字叠成一片。 */
+/** 整馆视角只保留楼层名与定位标签，避免四层书架段文字重叠 */
 const BUILDING_LABEL_KINDS = new Set(['floor', 'locator'])
 
-/** 标签遮挡时保留优先级更高的一类，先排定位与楼层，再排分区。 */
+/** 标签遮挡时保留优先级更高的一类，先排定位与楼层，再排分区 */
 const LABEL_PRIORITY = { locator: 0, floor: 1, compass: 2, open: 3, zone: 4 }
 
 const TYPE_LABEL = {
@@ -94,15 +83,18 @@ const TYPE_LABEL = {
   'service-point': '服务点',
 }
 
+/** 格式化统计信息 */
 function formatCount(value) {
   return value >= 10000 ? `${(value / 10000).toFixed(1)} 万册` : `${value} 册`
 }
 
+/** zone统计信息 */
 function zoneCount(key) {
   const value = props.zoneCounts?.[key]
   return typeof value === 'number' ? value : null
 }
 
+/** zoneOpacity信息 */
 function zoneOpacity(type) {
   if (type === 'new-arrivals-display') return 0.78
   if (type === 'study-zone') return 0.24
@@ -112,6 +104,7 @@ function zoneOpacity(type) {
   return 0.5
 }
 
+/** featureDepth信息 */
 function featureDepth(type) {
   if (type === 'new-arrivals-display') return 3.4
   if (type === 'study-zone') return 1.8
@@ -120,16 +113,19 @@ function featureDepth(type) {
   return 2.4
 }
 
+/** featureLabel信息 */
 function featureLabel(feature, zone) {
   if (zone) return zone.short_label || zone.label
   if (feature.type === 'service-point') return '签到点'
   return null
 }
 
+/** 判断SpecialFeature信息 */
 function isSpecialFeature(feature) {
   return feature.type === 'new-arrivals-display' || feature.type === 'study-zone'
 }
 
+/** shape信息 */
 function shapeFrom(points) {
   const shape = new THREE.Shape()
   points.forEach(([x, y], index) => {
@@ -140,23 +136,27 @@ function shapeFrom(points) {
   return shape
 }
 
+/** extrude信息 */
 function extrude(shape, depth, material) {
   const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false })
   geometry.rotateX(-Math.PI / 2)
   return new THREE.Mesh(geometry, material)
 }
 
+/** flatGeometry信息 */
 function flatGeometry(shape) {
   const geometry = new THREE.ShapeGeometry(shape)
   geometry.rotateX(-Math.PI / 2)
   return geometry
 }
 
+/** closedLine信息 */
 function closedLine(points, y) {
   const vertices = [...points, points[0]].map(([x, z]) => new THREE.Vector3(x, y, z))
   return new THREE.BufferGeometry().setFromPoints(vertices)
 }
 
+/** disposeObject信息 */
 function disposeObject(object) {
   object.traverse((node) => {
     node.geometry?.dispose()
@@ -165,6 +165,15 @@ function disposeObject(object) {
   })
 }
 
+/**
+ * addLabel信息
+ *
+ * @param text 参数值
+ * @param position 参数值
+ * @param kind 参数值
+ * @param parent 参数值
+ * @param options 参数值
+ */
 function addLabel(text, position, kind, parent, options = {}) {
   const el = document.createElement('span')
   el.className = `map-label map-label--${kind}`
@@ -192,6 +201,14 @@ function addLabel(text, position, kind, parent, options = {}) {
   })
 }
 
+/**
+ * addCompassLabel信息
+ *
+ * @param text 参数值
+ * @param position 参数值
+ * @param dir 参数值
+ * @param parent 参数值
+ */
 function addCompassLabel(text, position, dir, parent) {
   const el = document.createElement('span')
   el.className = `map-label map-label--compass compass--${dir}`
@@ -209,6 +226,7 @@ function addCompassLabel(text, position, dir, parent) {
   })
 }
 
+/** facilityGeometry信息 */
 function facilityGeometry(feature) {
   if (feature.type === 'toilet') return { radius: 7.5, height: 3, opacity: 0.78, color: feature.color }
   if (feature.type === 'room-label') return { radius: 4.5, height: 1.2, opacity: 0.42, color: feature.color }
@@ -218,6 +236,18 @@ function facilityGeometry(feature) {
   return { radius: 7, height: 2.6, opacity: 0.72, color: feature.color }
 }
 
+/**
+ * 构建Feature信息
+ *
+ * @param floor 参数值
+ * @param floorEntry 参数值
+ * @param feature 参数值
+ * @param zone 参数值
+ * @param group 参数值
+ * @param picks 参数值
+ *
+ * @returns 处理结果
+ */
 function buildFeature(floor, floorEntry, feature, zone, group, picks) {
   const anchor = uvToPlan(feature.anchor_uv, floor)
   const points = feature.polygon_uv ? polygonToPlan(feature.polygon_uv, floor) : []
@@ -305,6 +335,13 @@ function buildFeature(floor, floorEntry, feature, zone, group, picks) {
   return entry
 }
 
+/**
+ * 构建Floor信息
+ *
+ * @param floor 参数值
+ *
+ * @returns 处理结果
+ */
 function buildFloor(floor) {
   const group = new THREE.Group()
   const picks = []
@@ -395,6 +432,7 @@ function buildFloor(floor) {
   return entry
 }
 
+/** 清空HoverOverlay信息 */
 function clearHoverOverlay() {
   if (hoverGroup) {
     hoverGroup.parent?.remove(hoverGroup)
@@ -403,12 +441,16 @@ function clearHoverOverlay() {
   }
 }
 
+/** 清空Hover信息 */
 function clearHover() {
   clearHoverOverlay()
   hoverKey = ''
   tooltipRef.value?.classList.remove('is-visible')
 }
 
+/**
+ * 清空Locator信息
+ */
 function clearLocator() {
   if (locatorGroup) {
     locatorGroup.parent?.remove(locatorGroup)
@@ -423,6 +465,7 @@ function clearLocator() {
   }
 }
 
+/** 清空Scene信息 */
 function clearScene() {
   clearHover()
   clearLocator()
@@ -435,12 +478,14 @@ function clearScene() {
   labels = []
 }
 
+/** visibleEntries信息 */
 function visibleEntries() {
   return props.mode === 'building'
     ? floorGroups
     : floorGroups.filter((entry) => entry.level === props.activeLevel)
 }
 
+/** 构建信息 */
 function buildAll() {
   if (!scene || !props.floors.length) return
   clearScene()
@@ -453,6 +498,11 @@ function buildAll() {
   updateView(true)
 }
 
+/**
+ * 更新View信息
+ *
+ * @param initial 参数值
+ */
 function updateView(initial = false) {
   if (!floorGroups.length) return
   const levels = floorGroups.map((entry) => entry.level).sort((a, b) => a - b)
@@ -467,10 +517,13 @@ function updateView(initial = false) {
   updateLocator()
   if (initial) frameCamera(viewAngleState)
   else fitFrustum()
-  // 页面隐藏或 rAF 被节流时也要立刻收掉隐藏层标签；否则首帧会把四层标签叠在一起。
+  // 页面隐藏或 rAF 被节流时也要立刻收掉隐藏层标签；否则首帧会把四层标签叠在一起
   projectLabels()
 }
 
+/**
+ * fitFrustum信息
+ */
 function fitFrustum() {
   if (!camera || !floorGroups.length) return
   const entries = visibleEntries()
@@ -515,6 +568,11 @@ function fitFrustum() {
   camera.updateMatrixWorld(true)
 }
 
+/**
+ * frameCamera信息
+ *
+ * @param preset 参数值
+ */
 function frameCamera(preset = viewAngleState) {
   if (!camera || !floorGroups.length) return
   const entries = visibleEntries()
@@ -539,6 +597,9 @@ function frameCamera(preset = viewAngleState) {
   fitFrustum()
 }
 
+/**
+ * 应用Highlight信息
+ */
 function applyHighlight() {
   const target = props.highlight
   const wanted = new Set(target?.featureIds || [])
@@ -579,6 +640,15 @@ function applyHighlight() {
   projectLabels()
 }
 
+/**
+ * locator文本信息
+ *
+ * @param target 参数值
+ * @param count 参数值
+ * @param floorOnly 参数值
+ *
+ * @returns 处理结果
+ */
 function locatorText(target, count, floorOnly) {
   const shelfLike = ['collection-shelf', 'periodical-shelf', 'new-arrivals-display', 'study-zone'].includes(
     target.featureType,
@@ -606,6 +676,9 @@ function locatorText(target, count, floorOnly) {
   return `${prefix}${floorText ? ` · ${floorText}` : ''}${zoneText}${rackText}${countText}${suffix}`
 }
 
+/**
+ * 更新Locator信息
+ */
 function updateLocator() {
   clearLocator()
   const target = props.highlight
@@ -634,7 +707,7 @@ function updateLocator() {
     side: THREE.DoubleSide,
   })
   if (floorOnly) {
-    // 只到楼层时不能在地板中央放一个“假架位”圆点：改为整层轮廓描边。
+    // 只到楼层时用整层轮廓描边，不在地板中央放置假架位圆点
     const line = new THREE.Line(closedLine(floorOutline, SLAB_THICKNESS + 4.2), locatorMaterial)
     line.renderOrder = 9
     marker.add(line)
@@ -686,6 +759,9 @@ function updateLocator() {
   labels.push(locatorLabel)
 }
 
+/**
+ * projectLabels信息
+ */
 function projectLabels() {
   if (!camera || !labelHost.value) return
   const width = canvasHost.value?.clientWidth || 1
@@ -719,8 +795,7 @@ function projectLabels() {
     })
   }
 
-  // 同一区域内有多个书架段时标签会自然靠得很近。按优先级保留楼层/罗盘/开敞区，
-  // 再让书架段标签避开已占用的矩形；被挤掉的标签隐藏，靠色块与图例仍可辨认。
+  // 同一区域内有多个书架段时标签会自然靠得很近
   projected.sort((a, b) => (LABEL_PRIORITY[a.label.kind] ?? 5) - (LABEL_PRIORITY[b.label.kind] ?? 5))
   const zoneRects = projected
     .filter((item) => item.label.kind === 'zone')
@@ -745,7 +820,7 @@ function projectLabels() {
           rect.bottom > area.top,
       )
     } else if (label.kind === 'floor') {
-      // 楼层名让位于分区名：短标签更具体，楼层仍由页签标示。
+      // 楼层名让位于分区名：短标签更具体，楼层仍由页签标示
       blocked = zoneRects.some(
         (area) =>
           rect.left < area.right &&
@@ -760,6 +835,13 @@ function projectLabels() {
   }
 }
 
+/**
+ * tooltip信息
+ *
+ * @param data 参数值
+ *
+ * @returns 处理结果
+ */
 function tooltipFor(data) {
   const { feature, zone } = data
   const title = feature.label
@@ -773,6 +855,11 @@ function tooltipFor(data) {
   return { title, where, meta: count !== null && count > 0 ? `在馆约 ${formatCount(count)}` : '' }
 }
 
+/**
+ * 构建HoverOverlay信息
+ *
+ * @param data 参数值
+ */
 function buildHoverOverlay(data) {
   clearHoverOverlay()
   const floor = props.floors.find((item) => item.level === data.floor)
@@ -827,6 +914,13 @@ function buildHoverOverlay(data) {
   hoverGroup = group
 }
 
+/**
+ * 显示Hover信息
+ *
+ * @param data 参数值
+ * @param clientX 参数值
+ * @param clientY 参数值
+ */
 function showHover(data, clientX, clientY) {
   const key = `${data.floor}:${data.feature.id}`
   if (key !== hoverKey) {
@@ -860,6 +954,7 @@ function showHover(data, clientX, clientY) {
   tip.classList.add('is-visible')
 }
 
+/** 抽取信息 */
 function pickAt(clientX, clientY) {
   if (!canvasHost.value || !raycaster) return null
   const rect = canvasHost.value.getBoundingClientRect()
@@ -871,6 +966,7 @@ function pickAt(clientX, clientY) {
   return hits.length ? hits[0].object.userData : null
 }
 
+/** PointerMove信息 */
 function onPointerMove(event) {
   if (event.buttons !== 0) {
     clearHover()
@@ -881,10 +977,12 @@ function onPointerMove(event) {
   else showHover(data, event.clientX, event.clientY)
 }
 
+/** PointerLeave信息 */
 function onPointerLeave() {
   clearHover()
 }
 
+/** Resize信息 */
 function onResize() {
   if (!renderer || !camera || !canvasHost.value) return
   const width = canvasHost.value.clientWidth
@@ -894,10 +992,12 @@ function onResize() {
   fitFrustum()
 }
 
+/** PointerDown信息 */
 function onPointerDown(event) {
   downPoint = { x: event.clientX, y: event.clientY }
 }
 
+/** PointerUp信息 */
 function onPointerUp(event) {
   if (!downPoint) return
   const moved = Math.hypot(event.clientX - downPoint.x, event.clientY - downPoint.y)
@@ -908,6 +1008,7 @@ function onPointerUp(event) {
   emit('select-feature', { feature: data.feature, zone: data.zone, floor: data.floor })
 }
 
+/** animate信息 */
 function animate(time) {
   frame = requestAnimationFrame(animate)
   controls?.update()
@@ -972,11 +1073,7 @@ onBeforeUnmount(() => {
   scene = null
 })
 
-/**
- * 三维场景对读屏的替代文本：canvas 内容读屏不可见，必须由容器声明它"是什么"。
- * 只给定位结果与楼层/视角这类确定信息，不虚构分区明细（那需要 sr-only 清单，
- * 收益低于成本，本轮不做）。与 GraphCanvas 的 role="img" + aria-label 同一范式。
- */
+/** 三维场景对读屏的替代文本：canvas 内容读屏不可见，必须由容器声明它"是什么" */
 const sceneLabel = computed(() => {
   if (props.mode === 'building') {
     return `整馆三维布局，共 ${props.floors.length} 层`
@@ -1086,7 +1183,7 @@ watch(() => props.highlight, applyHighlight, { deep: true })
 </style>
 
 <style>
-/* 标签由运行时插入 DOM，拿不到 scoped 的 data-v 属性。 */
+/** 标签由运行时插入 DOM，拿不到 scoped 的 data-v 属性 */
 .map-label {
   position: absolute;
   top: 0;
@@ -1096,8 +1193,7 @@ watch(() => props.highlight, applyHighlight, { deep: true })
   white-space: nowrap;
   pointer-events: none;
   -webkit-font-smoothing: antialiased;
-  /* 首帧默认不可见；projectLabels() 会给可见标签写 inline opacity:1，
-     这样即使 rAF 被节流或截图发生在首帧之前，也不会把标签堆在画布左上角。 */
+  /** 首帧默认不可见；projectLabels() 会给可见标签写 inline opacity:1， */
   opacity: 0;
   transition: opacity var(--duration-fast) linear;
 }

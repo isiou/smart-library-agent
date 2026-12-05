@@ -4,11 +4,10 @@
 
 from __future__ import annotations
 
-import pathlib
-
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
+from tests.conftest import migration_columns
 
 
 # 无索引、无外键、无 CHECK 约束的列：SQLite 的 DROP COLUMN 对这几种都会拒绝，因此只对它们做删掉再补回来的真迁移验证
@@ -28,14 +27,13 @@ RESTORED_COLUMNS = [
 ]
 
 
-def _session_source() -> str:
-    from app.database import session as session_module
-
-    return pathlib.Path(session_module.__file__).read_text(encoding="utf-8")
-
-
 class TestLegacySchemaUpgrade:
     async def test_dropped_columns_come_back_from_migrations(self, tmp_path):
+        """测试droppedcolumnscomemigrations信息
+
+        Args:
+            tmp_path: 参数值
+        """
         from app.database.models import Base
         from app.database.session import _run_migrations
 
@@ -48,9 +46,7 @@ class TestLegacySchemaUpgrade:
                 await conn.run_sync(Base.metadata.create_all)
             async with engine.begin() as conn:
                 for table, column in RESTORED_COLUMNS:
-                    await conn.execute(
-                        text(f"ALTER TABLE {table} DROP COLUMN {column}")
-                    )
+                    await conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
             async with engine.begin() as conn:
                 await _run_migrations(conn)
 
@@ -60,9 +56,7 @@ class TestLegacySchemaUpgrade:
                         lambda sync_conn, t=table: inspect(sync_conn).get_columns(t)
                     )
                     names = {item["name"] for item in columns}
-                    assert (
-                        column in names
-                    ), f"{table}.{column} 没有被迁移补回，存量库会首次写入即失败"
+                    assert column in names, f"{table}.{column} 没有被迁移补回，存量库会首次写入即失败"
         finally:
             await engine.dispose()
 
@@ -119,14 +113,10 @@ class TestBeijingTimeMigration:
                 )
                 await _run_migrations(conn)
 
-                user_created = (
-                    await conn.execute(text("SELECT created_at FROM users"))
-                ).scalar_one()
+                user_created = (await conn.execute(text("SELECT created_at FROM users"))).scalar_one()
                 activity = (
                     await conn.execute(
-                        text(
-                            "SELECT start_at, end_at, created_at, refined_at FROM activities"
-                        )
+                        text("SELECT start_at, end_at, created_at, refined_at FROM activities")
                     )
                 ).one()
                 news = (
@@ -138,13 +128,9 @@ class TestBeijingTimeMigration:
                     )
                 ).all()
                 latest_run = (
-                    await conn.execute(
-                        text("SELECT started_at FROM latest_news_sync_runs")
-                    )
+                    await conn.execute(text("SELECT started_at FROM latest_news_sync_runs"))
                 ).scalar_one()
-                sync_run = (
-                    await conn.execute(text("SELECT started_at FROM sync_runs"))
-                ).scalar_one()
+                sync_run = (await conn.execute(text("SELECT started_at FROM sync_runs"))).scalar_one()
                 version = (await conn.execute(text("PRAGMA user_version"))).scalar_one()
 
             assert user_created == "2026-01-01 08:00:00"
@@ -180,9 +166,7 @@ class TestActivityRefineRunningReset:
                 await conn.run_sync(Base.metadata.create_all)
             async with engine.begin() as conn:
                 await conn.execute(text("DROP INDEX ix_activities_refine_status"))
-                await conn.execute(
-                    text("ALTER TABLE activities DROP COLUMN refine_status")
-                )
+                await conn.execute(text("ALTER TABLE activities DROP COLUMN refine_status"))
             async with engine.begin() as conn:
                 await _run_migrations(conn)
             async with engine.begin() as conn:
@@ -195,11 +179,7 @@ class TestActivityRefineRunningReset:
             async with engine.begin() as conn:
                 await _run_migrations(conn)
                 status = (
-                    await conn.execute(
-                        text(
-                            "SELECT refine_status FROM activities WHERE title = 'legacy'"
-                        )
-                    )
+                    await conn.execute(text("SELECT refine_status FROM activities WHERE title = 'legacy'"))
                 ).scalar_one()
             assert status == "failed"
         finally:
@@ -210,14 +190,20 @@ class TestSpecialCollectionSourceUrlIndex:
     """导入幂等键只在带标记的行上唯一，管理端来源链接允许重复"""
 
     async def test_marker_urls_conflict_but_admin_urls_do_not(self, tmp_path):
+        """测试marker链接conflictbut管理员链接do信息
+
+        Args:
+            tmp_path: 参数值
+
+        Raises:
+            AssertionError: 异常情形
+        """
         from sqlalchemy.exc import IntegrityError
 
         from app.database.models import Base
 
         db_path = tmp_path / "unique-index.db"
-        engine = create_async_engine(
-            f"sqlite+aiosqlite:///{db_path.as_posix()}", poolclass=NullPool
-        )
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}", poolclass=NullPool)
         insert = (
             "INSERT INTO special_collection_items (title, collection_type, source_url) "
             "VALUES (:title, 'hongshu', :url)"
@@ -237,15 +223,11 @@ class TestSpecialCollectionSourceUrlIndex:
                     )
 
             async with engine.begin() as conn:
-                await conn.execute(
-                    text(insert), {"title": "学者甲", "url": "libdata:scholar:张三"}
-                )
+                await conn.execute(text(insert), {"title": "学者甲", "url": "libdata:scholar:张三"})
 
             async with engine.begin() as conn:
                 try:
-                    await conn.execute(
-                        text(insert), {"title": "学者乙", "url": "libdata:scholar:张三"}
-                    )
+                    await conn.execute(text(insert), {"title": "学者乙", "url": "libdata:scholar:张三"})
                 except IntegrityError:
                     pass
                 else:
@@ -258,17 +240,20 @@ class TestChatSessionUserIdMigration:
     """`chat_sessions.user_id` 由建表之后的提交加入模型，存量库必须能补上这一列"""
 
     def test_model_declares_the_column(self):
+        """测试模型declarescolumn信息"""
         from app.database.models import ChatSession
 
         assert "user_id" in ChatSession.__table__.columns
 
     def test_migration_covers_the_column(self):
         """列加了但没进 `_run_migrations`，早于该提交的库会在首次写入会话时报缺列"""
-        assert "chat_sessions ADD COLUMN user_id" in _session_source()
+        assert "user_id" in migration_columns()["chat_sessions"]
 
     def test_migration_covers_the_index(self):
         """模型上这一列是索引列，`create_all` 同样不会给已有表补索引"""
-        assert "ix_chat_sessions_user_id" in _session_source()
+        from app.database.models import ChatSession
+
+        assert ChatSession.__table__.columns["user_id"].index is True
 
 
 class TestListSortColumnIndexes:
@@ -320,19 +305,23 @@ class TestChatMessageToolStepsContract:
     # 回归绊线：三层缺一层（模型列、迁移、响应字段），刷新后的过程时间线就会静默丢失
 
     def test_model_declares_tool_steps(self):
+        """测试模型declares工具steps信息"""
         from app.database.models import ChatMessage
 
         assert "tool_steps" in ChatMessage.__table__.columns
 
     def test_migration_covers_the_column(self):
-        assert "chat_messages ADD COLUMN tool_steps" in _session_source()
+        """测试migration覆盖column信息"""
+        assert "tool_steps" in migration_columns()["chat_messages"]
 
     def test_response_exposes_tool_steps(self):
+        """测试响应暴露工具steps信息"""
         from app.schemas.chat import MessageResponse
 
         assert "tool_steps" in MessageResponse.model_fields
 
     def test_response_no_longer_exposes_tools_used(self):
+        """测试响应longer暴露toolsused信息"""
         from app.schemas.chat import MessageResponse
 
         assert "tools_used" not in MessageResponse.model_fields

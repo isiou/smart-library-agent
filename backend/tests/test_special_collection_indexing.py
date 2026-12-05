@@ -14,15 +14,26 @@ class _RecordingRAG:
     """记录传给 `replace_entry_vectors` 的参数，返回 1 表示写了一个向量"""
 
     def __init__(self) -> None:
+        """初始化信息"""
         self.calls: list[dict] = []
 
     def replace_entry_vectors(self, **kwargs):
+        """replace条目vectors信息"""
         self.calls.append(kwargs)
         return 1
 
 
 def _item(collection_type: str, content: str) -> SimpleNamespace:
     # build_item_text / index_item 只读这几个属性，用 SimpleNamespace 造个轻量替身即可
+    """条目信息
+
+    Args:
+        collection_type: 文本结果
+        content: 文本结果
+
+    Returns:
+        处理结果
+    """
     return SimpleNamespace(
         id=1,
         title="题名",
@@ -36,6 +47,7 @@ def _item(collection_type: str, content: str) -> SimpleNamespace:
 
 
 def test_scholar_uses_single_vector_with_truncation(monkeypatch):
+    """测试学人使用single向量truncation信息"""
     rec = _RecordingRAG()
     monkeypatch.setattr(sc_indexing, "RAGService", rec)
     tail = "结尾关键句"
@@ -48,6 +60,7 @@ def test_scholar_uses_single_vector_with_truncation(monkeypatch):
 
 
 def test_non_scholar_uses_chunks_without_truncation(monkeypatch):
+    """测试non学人使用chunkstruncation信息"""
     rec = _RecordingRAG()
     monkeypatch.setattr(sc_indexing, "RAGService", rec)
     tail = "结尾关键句"
@@ -60,6 +73,7 @@ def test_non_scholar_uses_chunks_without_truncation(monkeypatch):
 
 
 def test_explicit_chunked_overrides_type_default(monkeypatch):
+    """测试explicitchunkedoverridestype默认值信息"""
     rec = _RecordingRAG()
     monkeypatch.setattr(sc_indexing, "RAGService", rec)
 

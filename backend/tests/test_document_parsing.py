@@ -69,15 +69,11 @@ class TestTryJsonParse:
 
     def test_accepts_plain_array(self):
         """接受标准对象数组"""
-        assert _try_json_parse('[{"title": "t", "content": "c"}]') == [
-            {"title": "t", "content": "c"}
-        ]
+        assert _try_json_parse('[{"title": "t", "content": "c"}]') == [{"title": "t", "content": "c"}]
 
     def test_wraps_single_object(self):
         """单个对象包装成数组"""
-        assert _try_json_parse('{"title": "t", "content": "c"}') == [
-            {"title": "t", "content": "c"}
-        ]
+        assert _try_json_parse('{"title": "t", "content": "c"}') == [{"title": "t", "content": "c"}]
 
     def test_returns_none_on_invalid_json(self):
         """非法 JSON 返回 None"""
@@ -89,9 +85,7 @@ class TestTryJsonParse:
 
     def test_skips_non_dict_entries(self):
         """跳过非对象条目"""
-        assert _try_json_parse('["nope", {"title": "t", "content": "c"}]') == [
-            {"title": "t", "content": "c"}
-        ]
+        assert _try_json_parse('["nope", {"title": "t", "content": "c"}]') == [{"title": "t", "content": "c"}]
 
 
 class TestParseJsonResponse:
@@ -99,9 +93,7 @@ class TestParseJsonResponse:
 
     def test_strategy1_direct(self):
         """策略一：直接解析 JSON"""
-        assert (
-            _parse_json_response('[{"title": "a", "content": "b"}]')[0]["title"] == "a"
-        )
+        assert _parse_json_response('[{"title": "a", "content": "b"}]')[0]["title"] == "a"
 
     def test_strategy2_fenced_block(self):
         """策略二：提取代码围栏中的 JSON"""

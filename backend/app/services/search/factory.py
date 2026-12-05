@@ -23,7 +23,11 @@ _PROVIDERS: dict[str, type[SearchProvider]] = {
 
 
 def get_search_provider() -> SearchProvider | None:
-    """返回当前配置的 Provider"""
+    """返回当前配置的 Provider
+
+    Returns:
+        处理结果
+    """
     if SEARCH_PROVIDER in ("none", "off", "disabled", ""):
         return None
 

@@ -23,13 +23,15 @@ DEFAULT_BACKUP_DIR = BACKEND / "data" / "backups"
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """构建命令行参数解析器"""
+    """构建命令行参数解析器
+
+    Returns:
+        处理结果
+    """
     parser = argparse.ArgumentParser(description="清理红树学人档案中的无关论文")
     parser.add_argument("--rules", default=str(DEFAULT_RULES), help="规则 JSON 路径")
     parser.add_argument("--apply", action="store_true", help="真正写库（默认只统计）")
-    parser.add_argument(
-        "--limit", type=int, default=None, help="只处理前 N 条（试跑用）"
-    )
+    parser.add_argument("--limit", type=int, default=None, help="只处理前 N 条（试跑用）")
     parser.add_argument("--sample", type=int, default=10, help="打印多少条抽样")
     parser.add_argument(
         "--include-archived",
@@ -48,14 +50,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def print_summary(summary: dict, *, sample: int) -> None:
-    """打印清理统计与抽样"""
+    """打印清理统计与抽样
+
+    Args:
+        summary: 字典结果
+        sample: 整数结果
+    """
     print(f"  scanned items : {summary['scanned']:,}")
     print(f"  keep          : {summary['kept']:,}")
     print(f"  trim          : {summary['trimmed']:,}")
     print(f"  archive       : {summary['archived']:,}")
-    print(
-        f"  papers        : {summary['papers_kept']:,} kept / {summary['papers_removed']:,} removed"
-    )
+    print(f"  papers        : {summary['papers_kept']:,} kept / {summary['papers_removed']:,} removed")
     print("  reasons       :")
     for reason, count in summary.get("reasons", {}).items():
         print(f"    {reason:<32} {count:,}")
@@ -66,7 +71,14 @@ def print_summary(summary: dict, *, sample: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """执行清理或回滚，返回退出码"""
+    """执行清理或回滚，返回退出码
+
+    Args:
+        argv: 参数值
+
+    Returns:
+        整数结果
+    """
     args = build_parser().parse_args(argv)
 
     if args.rollback:
@@ -76,9 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"[XX] 回滚失败：{exc}")
             return 2
-        print(
-            f"[OK] restored items={stats['restored_items']:,} triples={stats['restored_triples']:,}"
-        )
+        print(f"[OK] restored items={stats['restored_items']:,} triples={stats['restored_triples']:,}")
         print(f"     backup -> {stats['backup']}")
         print(f"[--] {stats['note']}")
         return 0
@@ -94,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         rules.min_kept_papers = args.min_kept
 
-    # 建表/补列幂等，先跑一遍避免存量库缺列
+    # 预先建表与补列
     asyncio.run(init_database())
 
     connection = connect_sqlite()
@@ -141,9 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     summary["generated_at"] = now_local_iso()
     stamp = now_local_naive().strftime("%Y%m%d-%H%M%S")
     report_path = (
-        Path(args.report)
-        if args.report
-        else DEFAULT_BACKUP_DIR / f"scholar-cleanup-{stamp}-report.json"
+        Path(args.report) if args.report else DEFAULT_BACKUP_DIR / f"scholar-cleanup-{stamp}-report.json"
     )
     cleanup.write_report(summary, report_path)
     markdown_path = report_path.with_suffix(".md")
@@ -152,9 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[OK] report -> {report_path}")
     print(f"[OK] report -> {markdown_path}")
     print("[--] 裁剪过的条目 is_vectorized=0，请在特藏页点「建立向量索引」重建。")
-    print(
-        f"[--] 回滚：python scripts/clean_scholar_archive.py --rollback {backup_path}"
-    )
+    print(f"[--] 回滚：python scripts/clean_scholar_archive.py --rollback {backup_path}")
     return 0
 
 

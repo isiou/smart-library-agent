@@ -58,30 +58,30 @@ def lib_data_path(name: str, base: Path | str | None = None) -> Path:
 
     Raises:
         KeyError: 数据集逻辑名未注册
+
+    Returns:
+        处理结果
     """
     try:
         relative = DATASETS[name]
     except KeyError:
-        raise KeyError(
-            f"unknown LibData dataset {name!r}; known: {sorted(DATASETS)}"
-        ) from None
+        raise KeyError(f"unknown LibData dataset {name!r}; known: {sorted(DATASETS)}") from None
     root = Path(base) if base is not None else DEFAULT_LIB_DATA_DIR
     return root / relative
 
 
-def missing_datasets(
-    base: Path | str | None = None, names: tuple[str, ...] | None = None
-) -> list[Path]:
+def missing_datasets(base: Path | str | None = None, names: tuple[str, ...] | None = None) -> list[Path]:
     """检查并返回缺失的数据集文件路径列表
 
     Args:
         base: 根目录覆盖路径
         names: 待检查的数据集逻辑名集合
+
+    Returns:
+        处理结果
     """
     wanted = names if names is not None else tuple(DATASETS)
-    return [
-        path for path in (lib_data_path(n, base) for n in wanted) if not path.exists()
-    ]
+    return [path for path in (lib_data_path(n, base) for n in wanted) if not path.exists()]
 
 
 def legacy_leftovers(base: Path | str | None = None) -> list[Path]:
@@ -89,6 +89,9 @@ def legacy_leftovers(base: Path | str | None = None) -> list[Path]:
 
     Args:
         base: 根目录覆盖路径
+
+    Returns:
+        处理结果
     """
     root = Path(base) if base is not None else DEFAULT_LIB_DATA_DIR
     return [root / old for old in LEGACY_DATASETS if (root / old).exists()]

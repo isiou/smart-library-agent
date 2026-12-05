@@ -11,6 +11,7 @@ class SourcesCollector:
     __slots__ = ("_index_by_key", "_items")
 
     def __init__(self) -> None:
+        """初始化信息"""
         self._items: list[dict] = []
         self._index_by_key: dict[tuple, int] = {}
 
@@ -49,20 +50,29 @@ class SourcesCollector:
 
     @property
     def items(self) -> list[dict]:
-        """返回引用条目浅拷贝列表"""
+        """返回引用条目浅拷贝列表
+
+        Returns:
+            处理结果
+        """
         return [dict(item) for item in self._items]
 
     def __len__(self) -> int:
+        """len信息"""
         return len(self._items)
 
 
-current_sources: contextvars.ContextVar[SourcesCollector | None] = (
-    contextvars.ContextVar("current_sources", default=None)
+current_sources: contextvars.ContextVar[SourcesCollector | None] = contextvars.ContextVar(
+    "current_sources", default=None
 )
 
 
 def get_sources_collector() -> SourcesCollector | None:
-    """获取当前请求上下文的来源收集器"""
+    """获取当前请求上下文的来源收集器
+
+    Returns:
+        处理结果
+    """
     return current_sources.get()
 
 
@@ -96,16 +106,13 @@ class CardCollector:
     __slots__ = ("_cards",)
 
     def __init__(self) -> None:
+        """初始化信息"""
         self._cards: list[dict] = []
 
     def _get_or_create_card(self, kind: str, mode: str) -> dict | None:
         """获取或新建指定 (kind, mode) 的卡片组"""
         card = next(
-            (
-                entry
-                for entry in self._cards
-                if entry["kind"] == kind and entry["mode"] == mode
-            ),
+            (entry for entry in self._cards if entry["kind"] == kind and entry["mode"] == mode),
             None,
         )
         if card is None:
@@ -155,14 +162,10 @@ class CardCollector:
             return False
         if len(self._cards) >= _MAX_TOTAL_CARDS:
             return False
-        self._cards.append(
-            {"kind": kind, "mode": mode, "items": [dict(item) for item in items]}
-        )
+        self._cards.append({"kind": kind, "mode": mode, "items": [dict(item) for item in items]})
         return True
 
-    def append(
-        self, kind: str, mode: str, items: list[dict], *, identity: str = "id"
-    ) -> bool:
+    def append(self, kind: str, mode: str, items: list[dict], *, identity: str = "id") -> bool:
         """向指定卡片组去重追加条目
 
         Args:
@@ -179,9 +182,7 @@ class CardCollector:
         card = self._get_or_create_card(kind, mode)
         if card is None:
             return False
-        seen = {
-            str(item.get(identity) or item.get("path") or "") for item in card["items"]
-        }
+        seen = {str(item.get(identity) or item.get("path") or "") for item in card["items"]}
         changed = False
         for item in items:
             key = str(item.get(identity) or item.get("path") or "")
@@ -196,7 +197,11 @@ class CardCollector:
 
     @property
     def items(self) -> list[dict]:
-        """返回所有卡片组的深拷贝列表"""
+        """返回所有卡片组的深拷贝列表
+
+        Returns:
+            处理结果
+        """
         return [
             {
                 "kind": card["kind"],
@@ -207,6 +212,7 @@ class CardCollector:
         ]
 
     def __len__(self) -> int:
+        """len信息"""
         return sum(len(card["items"]) for card in self._cards)
 
 
@@ -216,5 +222,9 @@ current_cards: contextvars.ContextVar[CardCollector | None] = contextvars.Contex
 
 
 def get_cards_collector() -> CardCollector | None:
-    """获取当前请求上下文的卡片收集器"""
+    """获取当前请求上下文的卡片收集器
+
+    Returns:
+        处理结果
+    """
     return current_cards.get()

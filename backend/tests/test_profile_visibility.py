@@ -5,9 +5,7 @@ from __future__ import annotations
 from app.services import interest_graph_service as igs
 
 
-def _profile(
-    user_id: int, username: str, *, visibility: str, show_affiliation: bool
-) -> igs.InterestProfile:
+def _profile(user_id: int, username: str, *, visibility: str, show_affiliation: bool) -> igs.InterestProfile:
     """构造指定可见性设置的读者画像"""
     return igs.InterestProfile(
         user_id=user_id,
@@ -138,6 +136,7 @@ class TestReadersVisibility:
         ]
 
         async def fake_snapshot(session):
+            """fake快照信息"""
             return profiles, []
 
         monkeypatch.setattr(igs, "load_snapshot", fake_snapshot)
@@ -155,6 +154,7 @@ class TestReadersVisibility:
         ]
 
         async def fake_snapshot(session):
+            """fake快照信息"""
             return profiles, []
 
         monkeypatch.setattr(igs, "load_snapshot", fake_snapshot)

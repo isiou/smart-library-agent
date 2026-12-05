@@ -226,7 +226,7 @@ backups/                      数据库备份
 - **登录协议**：`OAuth2PasswordRequestForm`（`multipart/form-data`），不是 JSON。
 - **未登录深链要回跳**：路由守卫把目标页写进 `redirect`，登录成功后 replace 回去； 401 处理同样带当前页。`safeInternalPath()` 只接受站内路径。
 - **发送重入锁必须覆盖 `createSession()`**：首条消息会先 await 创建会话，期间 `isStreaming` 尚未置位；单独的 `sendLock` 要在 await 之前置位，否则同一首条消息会建出两个会话。
-- **全局错误处理不能升级整站**：`app.config.errorHandler` 只记录日志；页面错误由 `AppLayout` 的 `onErrorCaptured` 局部兜底；只有 router 动态 chunk 加载失败才显示 可恢复的致命页。局部错误把侧栏、当前路由与进行中的 SSE 一起卸载是实际发生过的回归。
+- **全局错误处理不能升级整站**：`app.config.errorHandler` 只记录日志；页面错误由 `AppLayout` 的 `onErrorCaptured` 局部兜底；只有路由动态 chunk 加载失败才显示可恢复的致命页。局部错误把侧栏、当前路由与进行中的 SSE 一起卸载是实际发生过的回归。
 - **对话有限流**（`app/utils/rate_limit.py`）：游客按 **IP**（不能用客户端生成的 `session_id`），登录用户按账号；内存滑动窗口，超限 429 + `Retry-After`。 内存实现的前提是单进程（SQLite 单写者 + 嵌入式 ChromaDB）；将来加 worker 必须把计数换成共享存储。
 - **游客 IP 不能直接用 `request.client.host`。** 反向代理后它是代理地址，所有游客共用一个桶。 `_guest_ip` 只在对端 IP 命中 `TRUSTED_PROXY_IPS` 时才读 `X-Forwarded-For`， 并从右往左解析、取第一个非代理地址；扫描遇到无法解析的值就回退到对端地址（失败时收紧）。 **`TRUSTED_PROXY_IPS` 默认为空 = 完全忽略转发头**；直连部署不要设它。
 - **两个独立配额桶**：`ANALYSIS_LIMIT`（AI 解读，10 分钟 6 次）与 `ADMIN_AI_LIMIT` （管理端批量整理 / AI 策展 / PDF 整理与 OCR 轨 / 官网同步，10 分钟 30 次）。 共用桶会让无关功能耦合。
@@ -234,7 +234,7 @@ backups/                      数据库备份
 - **令牌版本**：JWT 带 `ver`；`_load_user_from_token()` 校验 `User.token_version`， 改密/管理员重置时自增，旧 token 立即 401。普通登出只清前端，不自增。 存量 token 没有 `ver` 时按 0 处理。
 - **个人资料维护走 `PATCH /api/v1/auth/me`**：只允许 `full_name / department / major / grade`， 去空白、空串归一为 `NULL`，审计只记字段名不记值。登录响应与 `GET /auth/me` 共用 `UserProfileOut`；前端 auth store 的 `updateUser()` 负责同步 localStorage。
 - **演示安全边界**：默认口令、无 TLS 仅限本机/内网；非 loopback 绑定必须 `ALLOW_INSECURE_DEPLOYMENT=true`。API 文档由 `ENABLE_API_DOCS` 控制，默认关闭。
-- **审计与健康检查**：登录、管理员重置密码/用户增删改等写操作走 `app/utils/audit.py`； 不记正文、密码、token 或 query string。`/health`、`/health/live` 是轻量存活， `/health/ready` 逐项检查 DB/Chroma/嵌入与外部依赖；核心失败 503，外部失败 degraded。
+- **审计与健康检查**：登录、管理员重置密码/用户增删改等写操作走 `app/utils/audit.py`； 不记正文、密码、token 或 query string。`/health`、`/health/live` 是轻量存活， `/health/ready` 逐项检查 SQLite/ChromaDB/嵌入与外部依赖；核心失败 503，外部失败 degraded。
 - **管理员工具**：`get_collection_insights` / `get_space_utilization` 在角色显式为非 admin 时 返回固定提示；role 为 None（脚本/测试直接调用）保持可用。
 - **GET 不写库。** 一次全量重算属于破坏性操作，必须由显式 POST 或按钮触发。 需要“立刻拿到新数字”时，GET 上的 `refresh=true` 只做不落库的重算； 真正写库走 `POST /space/refresh`、`POST /insights/collection/refresh`。 昂贵重算在非管理员端点上还要额外要求管理员。
 - **`kind` 之类的限定参数必须一路传到服务层。** 只在路由里过滤返回列表， 服务层仍会重算并替换全部类别 —— 调用方会认为按类别刷新成功，而其他类别已被覆盖。
@@ -574,7 +574,7 @@ cd backend
 - **`source_url` 用标记，真实出处写进正文。** 人工条目用 `demo:curated:<key>` （`--reset` 靠前缀认人），真实来源链接与访问日期写在正文末尾。
 - **只收中文标题的条目**；英文商业建筑之类放进中文馆的地方文献特藏是噪音。
 - **播种是同步语义，不只是 upsert。** 产物里没有的 demo 行会被删掉。
-- **未改动的 demo 条目不能重置 `is_vectorized`。** 只有 title / content / keywords 实际变化时 才清索引并删旧向量；否则每次 seed 都会把整批条目标成未索引。新条目仍以 False 落地， 由 `init_demo.py` 或“建立语义索引”显式建立。
+- **未改动的 demo 条目不能重置 `is_vectorized`。** 只有 title / content / keywords 实际变化时 才清索引并删旧向量；否则每次 seed 都会把整批条目标成未索引。新条目仍以 False 落地， 由 `init.py` 或“建立语义索引”显式建立。
 
 **`--reset` 的硬要求**：
 
@@ -583,7 +583,7 @@ cd backend
 - **按归属判断，不要按正文文字判断。** 删除 demo 三元组用 `item_id IN (demo 条目)`， 不能用 `source_span LIKE '%Wikidata %'`：后者会漏掉人工语料，也可能误删真实数据。
 - **只删除本脚本创建的行。** 表里还有其他写入方的合法数据（社群会被兴趣图谱重算新建， 展览会有管理员 AI 策展生成的行）；判断“清干净”要数带播种标记的行，不是表的总行数。
 - **删除顺序不能随意。** 先把依赖表清掉：推荐记录、偏好标签、记忆、借阅、社群成员， 然后消息、会话，最后用户。清理脚本自身失效比缺少脚本更危险。
-- **`verify_demo_seed.py` 是必要的集成检查。** 它跑完整循环并在每一步断言，最后比对真实数据 （学人档案 / 三元组 / 馆藏）是否完全未变。单元测试只覆盖纯函数，不碰数据库。
+- **`scripts/verify_demo_seed.py` 是必要的集成检查。** 它跑完整循环并在每一步断言，最后比对真实数据 （学人档案 / 三元组 / 馆藏）是否完全未变。单元测试只覆盖纯函数，不碰数据库。
 
 ---
 
@@ -635,7 +635,7 @@ cd backend
 
 提示词是模型载荷，不是代码注释。**长正文集中在 `app/prompts/`，短模板内联在各自 .py 的 三引号常量里，服务模块不内联长字符串。**
 
-1. **存放与加载**：成块提示词写在 `app/prompts/` 下的 .md（`chat/`、`document/`、`special/`、 `analysis/`、`news/`、`promotion/`、 `personas/`），Python 模块经 `prompts/loader.py` 加载并导出同名常量/构建函数。 占位符统一 `{{NAME}}` 字面替换，不要用 `str.format` 或 f-string 承载含 JSON 示例的正文 （大括号会把格式化搞坏）。只有不含 JSON 大括号的小模板才允许 f-string。
+1. **存放与加载**：成块提示词写在 `app/prompts/` 下的 .md（`chat/`、`document/`、`special/`、 `analysis/`、`news/`、`promotion/`、 `personas/`），Python 模块经 `prompts/loader.py` 加载并导出同名常量/构建函数。 占位符统一 `{{NAME}}` 字面替换，不要用 `str.format` 或 f-string 承载含 JSON 示例的正文（大括号会破坏格式化）。只有不含 JSON 大括号的小模板才允许 f-string。
 2. **统一结构**：角色 → 任务 → 输入与信任边界 → 规则（必须/禁止）→ 输出契约 （字段、示例、长度）→ 失败行为。结构化任务必须给完整 JSON 示例，不用 `...` 省略。 长提示词按 `## 角色`、`## 任务`、`## 输入与信任边界`、`## 规则`、`## 输出契约`、 `## 失败行为` 分段；聊天系统提示可增加 `## 语言`、`## 引用`、`## 示例`，但不得打乱顺序。
 3. **工具描述五段式**：见 §6.1；工具名动词开头，参数/返回/失败与实际实现一致。
 4. **分工**：`CHAT_SYSTEM_PROMPT` 只放跨工具的身份、事实与引用纪律、澄清与安全边界； `TOOL_GUIDANCE` 只放跨工具总纲与速查表；单工具契约放在 `@tool` docstring 里。 系统提示保持精简（`tests/test_prompts.py` 有预算断言）。

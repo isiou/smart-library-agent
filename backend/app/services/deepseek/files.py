@@ -35,6 +35,9 @@ async def upload_file(data: bytes, filename: str, purpose: str) -> dict:
 
     Raises:
         FileApiError: 未配置、上游失败或响应畸形
+
+    Returns:
+        字典结果
     """
     if not DEEPSEEK_API_KEY:
         raise FileApiError("文件解析服务未配置")
@@ -72,7 +75,14 @@ async def upload_file(data: bytes, filename: str, purpose: str) -> dict:
 
 
 async def delete_file(file_id: str) -> bool:
-    """尽力删除远端文件并记录失败日志"""
+    """尽力删除远端文件并记录失败日志
+
+    Args:
+        file_id: 文本结果
+
+    Returns:
+        布尔结果
+    """
     if not DEEPSEEK_API_KEY or not file_id:
         return False
     url = f"{api_base(DEEPSEEK_BASE_URL)}{FILES_PATH}/{file_id}"

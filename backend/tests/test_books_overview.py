@@ -11,9 +11,7 @@ from app.services import book_search_service as bss
 
 def _admin_headers(client) -> dict:
     """管理员登录请求头"""
-    resp = client.post(
-        "/api/v1/auth/login", data={"username": "admin", "password": "123456"}
-    )
+    resp = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
@@ -65,15 +63,11 @@ def test_admin_book_search_matches_title_and_identifier(client):
     assert created.status_code in {200, 201}, created.text
     book = created.json()
     try:
-        by_title = client.get(
-            "/api/v1/admin/books", params={"q": "检索契约"}, headers=admin
-        )
+        by_title = client.get("/api/v1/admin/books", params={"q": "检索契约"}, headers=admin)
         assert by_title.status_code == 200
         assert any(item["id"] == book["id"] for item in by_title.json()["items"])
 
-        by_isbn = client.get(
-            "/api/v1/admin/books", params={"q": "9780000000001"}, headers=admin
-        )
+        by_isbn = client.get("/api/v1/admin/books", params={"q": "9780000000001"}, headers=admin)
         assert by_isbn.status_code == 200
         assert any(item["id"] == book["id"] for item in by_isbn.json()["items"])
     finally:
@@ -91,9 +85,7 @@ class TestAdminBookSearchParity:
         expected = await _like_count(term)
         assert expected >= 1, "离线测试库应有该作者的图书"
         public = client.get("/api/v1/books", params={"q": term, "size": 100}).json()
-        admin_body = client.get(
-            "/api/v1/admin/books", params={"q": term, "size": 100}, headers=admin
-        ).json()
+        admin_body = client.get("/api/v1/admin/books", params={"q": term, "size": 100}, headers=admin).json()
         assert admin_body["total"] == public["total"] == expected
         assert any(item["author"] == term for item in admin_body["items"])
 
@@ -104,17 +96,13 @@ class TestAdminBookSearchParity:
         expected = await _like_count(term)
         assert expected >= 1, "离线测试库应有《三体》"
         public = client.get("/api/v1/books", params={"q": term, "size": 100}).json()
-        admin_body = client.get(
-            "/api/v1/admin/books", params={"q": term, "size": 100}, headers=admin
-        ).json()
+        admin_body = client.get("/api/v1/admin/books", params={"q": term, "size": 100}, headers=admin).json()
         assert admin_body["total"] == public["total"] == expected
 
     async def test_admin_search_covers_call_no(self, client, admin, make_book):
         """索书号 / 记录号检索语义与参照一致（五个字段都能命中）"""
         book = make_book(title="管理端索书号检索书", call_no="ZT001.1/2")
-        hit = client.get(
-            "/api/v1/admin/books", params={"q": "ZT001.1/2"}, headers=admin
-        ).json()
+        hit = client.get("/api/v1/admin/books", params={"q": "ZT001.1/2"}, headers=admin).json()
         assert book["id"] in [item["id"] for item in hit["items"]]
 
     def test_admin_books_without_query_keeps_id_desc(self, client, admin):
@@ -140,17 +128,13 @@ class TestBrowseAuthorFilter:
     async def test_author_and_category_filter_matches_old_semantics(self, client):
         """author 与 category 组合过滤与参照语义一致"""
         expected = await _author_count("刘慈欣", category="fiction")
-        body = client.get(
-            "/api/v1/books", params={"author": "刘慈欣", "category": "fiction"}
-        ).json()
+        body = client.get("/api/v1/books", params={"author": "刘慈欣", "category": "fiction"}).json()
         assert body["total"] == expected
 
     async def test_offset_overflow_still_returns_total(self, client):
         """翻页越界时窗口查询没有行，total 仍要给出，前端才能算总页数"""
         expected = await _author_count("刘慈欣")
-        body = client.get(
-            "/api/v1/books", params={"author": "刘慈欣", "page": 99, "size": 20}
-        ).json()
+        body = client.get("/api/v1/books", params={"author": "刘慈欣", "page": 99, "size": 20}).json()
         assert body["items"] == []
         assert body["total"] == expected
 

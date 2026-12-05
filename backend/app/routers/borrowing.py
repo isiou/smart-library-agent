@@ -19,7 +19,15 @@ async def my_borrowing(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """获取当前登录用户的借阅记录"""
+    """获取当前登录用户的借阅记录
+
+    Args:
+        current_user: 参数值
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     result = await session.execute(
         select(
             BorrowingRecord.id,

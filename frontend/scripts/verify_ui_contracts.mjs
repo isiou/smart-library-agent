@@ -1,5 +1,4 @@
-// 导航、图标与 CSS 令牌契约守卫，这些关系没有编译期检查，路径写错只会落到 /chat，图标名写错不会渲染，CSS 变量写错会静默变空
-// 这里在构建前做一次静态对照
+// 校验导航、图标与 CSS 令牌的静态契约
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -43,7 +42,7 @@ const icons = navItems.map((item) => item.icon)
 const duplicateIcons = icons.filter((icon, index) => icons.indexOf(icon) !== index)
 if (duplicateIcons.length) failures.push(`导航图标重复：${[...new Set(duplicateIcons)].join(', ')}`)
 
-// 游客态主题按钮在侧栏左端，菜单必须左对齐；右对齐会把 132px 宽的浮层推出视口。
+// 校验游客态主题菜单左对齐
 if (!sidebar.includes('sidebar-account--guest')) {
   failures.push('游客态账户行缺少 sidebar-account--guest 类')
 }
@@ -53,6 +52,11 @@ if (!/\.sidebar-account--guest[^{]*\.theme-menu[^{]*\{[^}]*left:\s*0/.test(sideb
 
 const definitions = new Set()
 const used = []
+/**
+ * walk信息
+ *
+ * @param dir 参数值
+ */
 function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)

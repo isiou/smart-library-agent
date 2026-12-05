@@ -24,10 +24,10 @@ const props = defineProps({
   toolCalls: { type: Array, default: () => [] },
   ragSources: { type: Array, default: null },
   streamCards: { type: Array, default: null },
-  // 流式中的思考时长与过程时间线；历史消息走 `message.reasoning`。
+  // 流式中的思考时长与过程时间线；历史消息走 `message.reasoning`
   streamReasoningSeconds: { type: Number, default: null },
   streamSteps: { type: Array, default: () => [] },
-  /** 是否允许这张消息里的表单提交；只有最新一条非流式助手消息为 true。 */
+  /** 是否允许这张消息里的表单提交；只有最新一条非流式助手消息为 true */
   formActive: { type: Boolean, default: false },
 })
 
@@ -37,10 +37,10 @@ const chatStore = useChatStore()
 const isUser = computed(() => props.message.role === 'user')
 const sources = computed(() => props.message.sources || props.ragSources)
 
-/** 新消息带结构化附件列表；旧消息只有 `attachment_name`，退回单文件卡片。 */
+/** 新消息带结构化附件列表；旧消息只有 `attachment_name`，退回单文件卡片 */
 const attachments = computed(() => {
   if (Array.isArray(props.message.attachments) && props.message.attachments.length) {
-    // 旧消息的附件摘要可能没有 `downloadable`；服务端消息只要有 id 就能取原件。
+    // 旧消息的附件摘要可能没有 `downloadable`；服务端消息只要有 id 就能取原件
     return props.message.attachments.map((item) => ({
       ...item,
       downloadable: item.downloadable !== false && Boolean(item.id),
@@ -58,7 +58,7 @@ const attachments = computed(() => {
     },
   ]
 })
-// 新消息带结构化卡片；流式中用 store 的实时卡片，历史消息来自 API 的 `cards`。
+// 新消息带结构化卡片；流式中用 store 的实时卡片，历史消息来自 API 的 `cards`
 const cards = computed(() => props.message.cards || props.streamCards || [])
 const hasCards = computed(() => cards.value.some((card) => card?.items?.length > 0))
 const formCards = computed(() =>
@@ -79,12 +79,11 @@ const historyToolCalls = computed(() =>
 const allToolCalls = computed(() => {
   if (props.toolCalls.length > 0) return props.toolCalls
   if (props.message.toolCalls) return props.message.toolCalls
-  // 历史回放只有结构化 tool_steps；推荐反馈按钮也要能据此出现。
+  // 历史回放只有结构化 tool_steps；推荐反馈按钮也要能据此出现
   return historyToolCalls.value
 })
 
-// 流式 token 可能每秒几十片；每片都跑一次 markdown-it 会让长回答明显卡顿。
-// 最多每 40ms 重渲染一次，最终文本在流结束时由 message.content 接管。
+// 流式 token 可能每秒几十片；每片都跑一次 markdown-it 会让长回答明显卡顿
 const renderedStreamText = ref(props.streamText)
 let streamTimer = null
 watch(
@@ -105,7 +104,7 @@ onBeforeUnmount(() => clearTimeout(streamTimer))
 
 const displayContent = computed(() => (props.isStreaming ? renderedStreamText.value : props.message.content))
 
-// 图片已由模型用同源地址写进正文时，不再在卡片画廊重复展示。
+// 图片已由模型用同源地址写进正文时，不再在卡片画廊重复展示
 const webImageCards = computed(() =>
   (cards.value || [])
     .filter((card) => card?.kind === 'web_images' && card.items?.length)
@@ -122,14 +121,14 @@ const BOOK_TOOL_NAMES = new Set([
   'get_book_detail',
   'get_book_location',
   'get_book_highlights',
-  // 历史消息仍可能记录旧工具名，保留兼容（search_books_online 曾是书目类工具，
-  // 改名 search_web 后已是通用联网搜索，不再参与失败书目步骤的补足抑制）
+  // 历史消息可能保留已更名的 search_books_online，该工具名不参与失败书目步骤的补足抑制
   'get_popular_books',
   'search_books_online',
 ])
 const FAILED_SUMMARY_RE = /^(在线目录|本次未能完成)/
 const EMPTY_SUMMARY_RE = /^(没有找到匹配内容|未找到|没有找到|暂时没有|暂未|未发现|目前没有)/
 
+/** 判断Failed图书Call信息 */
 function isFailedBookCall(call) {
   return (
     BOOK_TOOL_NAMES.has(call?.tool) &&
@@ -137,6 +136,7 @@ function isFailedBookCall(call) {
   )
 }
 
+/** 判断Successful图书Call信息 */
 function isSuccessfulBookCall(call) {
   if (!BOOK_TOOL_NAMES.has(call?.tool) || call?.status === 'failed' || call?.status === 'running') {
     return false
@@ -145,19 +145,13 @@ function isSuccessfulBookCall(call) {
   return !FAILED_SUMMARY_RE.test(summary) && !EMPTY_SUMMARY_RE.test(summary)
 }
 
-/**
- * 同一轮里失败的书目工具若已被后续成功的书目工具补足，就不再出现在过程时间线里。
- * 失败的尝试仍保留在数据库和 tool_steps 中供审计，只是不把“失败”和最终结果并排展示。
- */
+/** 同一轮里失败的书目工具若已被后续成功的书目工具补足，就不再出现在过程时间线里 */
 function dropCompensatedBookFailures(steps) {
   if (!steps.some((step) => step.type === 'tool' && isSuccessfulBookCall(step.call))) return steps
   return steps.filter((step) => !(step.type === 'tool' && isFailedBookCall(step.call)))
 }
 
-/**
- * 过程步骤：流式用实时时间线；历史回放优先用落库的 `process_steps`，保留
- * “思考—工具—再思考”的原始交错位置。旧消息没有该字段时退回聚合形态。
- */
+/** 过程步骤：流式用实时时间线；历史回放优先用落库的 `process_steps`，保留 */
 const processSteps = computed(() => {
   if (isUser.value) return []
   if (props.isStreaming) return dropCompensatedBookFailures(props.streamSteps)
@@ -165,12 +159,12 @@ const processSteps = computed(() => {
   if (Array.isArray(stored) && stored.length) return dropCompensatedBookFailures(stored)
   const out = []
   if (props.message.reasoning) out.push({ type: 'reasoning', text: props.message.reasoning })
-  // 旧消息只有聚合的 reasoning + tool_steps，无法恢复交错位置，只能工具排在末尾。
+  // 旧消息只有聚合的 reasoning + tool_steps，无法恢复交错位置，只能工具排在末尾
   const calls = props.message.toolCalls || historyToolCalls.value
   for (const call of calls) out.push({ type: 'tool', call })
   return dropCompensatedBookFailures(out)
 })
-/** 进行中：回答还没开始，或时间线里还有工具在跑。 */
+/** 进行中：回答还没开始，或时间线里还有工具在跑 */
 const processActive = computed(() => {
   if (!props.isStreaming) return false
   if (!displayContent.value) return true
@@ -180,17 +174,14 @@ const processSeconds = computed(() =>
   props.isStreaming ? props.streamReasoningSeconds : (props.message.reasoning_seconds ?? null),
 )
 
-/**
- * 时间线的手动展开态（true / false / null，null 跟随自动层）：
- * 流式中读写 store 的流状态（消息对象还不存在），done 后随消息对象落位，
- * 组件重挂时从同一字段恢复 —— 手动展开不会被回答完成的瞬间收掉。
- * 字段是纯本地 UI 状态，不进任何保存 payload。
- */
+/** 时间线的手动展开态（true / false / null，null 跟随自动层）： */
 const processManualOpen = computed({
+  /** 获取信息 */
   get() {
     if (props.isStreaming) return chatStore.streamToolStepsOpen
     return props.message.toolStepsOpen ?? null
   },
+  /** 设置信息 */
   set(value) {
     if (props.isStreaming) chatStore.setStreamToolStepsOpen(value)
     else props.message.toolStepsOpen = value
@@ -198,7 +189,7 @@ const processManualOpen = computed({
 })
 
 const recommendedBooks = computed(() => {
-  // 有结构化卡片时反馈在卡片内，正文书名解析只服务没有 `cards` 的旧消息。
+  // 有结构化卡片时反馈在卡片内，正文书名解析只服务没有 `cards` 的旧消息
   if (hasCards.value) return []
   if (!allToolCalls.value.some((tc) => tc.tool === 'recommend_books') || !displayContent.value) return []
   const books = []
@@ -212,16 +203,17 @@ const recommendedBooks = computed(() => {
 
 const feedbackGiven = ref({})
 const feedbackError = ref('')
-// 参考来源默认收起，保持回答干净。正文里的 `[参考 N]` 角标被点中时才展开并滚到对应条目
-// （见 onAnswerClick）—— 收起状态下列表没渲染，锚点无处可落，所以必须靠这个交互兜住。
+// 参考来源默认收起，保持回答干净
 const expandedSource = ref(null)
 
 const INTERNAL_SOURCE_COLLECTIONS = new Set(['knowledge_entries', 'regulations', 'special_collections'])
 
+/** externalUrl信息 */
 function externalUrl(source) {
   return safeExternalUrl(source?.source_url)
 }
 
+/** sourceLink信息 */
 function sourceLink(source) {
   if (source.collection === 'latest_news') {
     const newsId = Number(source.entry_id)
@@ -233,27 +225,31 @@ function sourceLink(source) {
   return `/sources/${source.collection}/${id}`
 }
 
-/**
- * 来源列表里的出处标签；与集合类型同义时不再重复。
- * 「图书馆官网」已经由「图书馆最新消息」表达，特藏的 `source` 恒为同一句「特藏」。
- */
+/** 来源列表里的出处标签；与集合类型同义时不再重复 */
 function originLabel(source) {
   if (source.collection === 'latest_news' || source.collection === 'special_collections') return ''
   return sourceLabel(source.source)
 }
 
+/** 处理Feedback信息 */
 async function handleFeedback(bookTitle, interested) {
   feedbackError.value = ''
   feedbackGiven.value[bookTitle] = interested
   try {
     await memoryApi.sendFeedback(bookTitle, interested)
   } catch {
-    // 提交失败时回滚，不能让按钮停在「已反馈」而库里没有记录。
+    // 提交失败时回滚，不能让按钮停在「已反馈」而库里没有记录
     delete feedbackGiven.value[bookTitle]
     feedbackError.value = '反馈未提交，请稍后重试'
   }
 }
 
+/**
+ * 提交Form信息
+ *
+ * @param card 参数值
+ * @param message 参数值
+ */
 async function submitForm(card, message) {
   if (formBusy.value || !props.formActive) return
   formBusy.value = true
@@ -272,10 +268,10 @@ async function submitForm(card, message) {
   }
 }
 
-// 语音播报：引擎由 /speech/capabilities 决定 —— deepseek 时流式合成，否则浏览器原生 TTS。
-// 按能力检测隐藏入口，两条路径都不支持时不显示朗读按钮。
+// 语音播报：引擎由 /speech/capabilities 决定 —— deepseek 时流式合成，否则浏览器原生 TTS
 const { ttsSupported, speaking, speak, stopSpeaking } = useSpeech()
 
+/** 切换Speak信息 */
 function toggleSpeak() {
   if (speaking.value) {
     stopSpeaking()
@@ -284,24 +280,22 @@ function toggleSpeak() {
   speak(props.message.content || '')
 }
 
-/** 站点图标只放行 http(s) 外链，与相邻来源链接同一套过滤。 */
+/** 站点图标只放行 http(s) 外链，与相邻来源链接同一套过滤 */
 function iconUrl(source) {
   return safeExternalUrl(source?.site_icon)
 }
 
-// 坏图按 URL 记录：重渲染后同一个失效图标不会再挂回 `img`，避免破图闪烁。
+// 坏图按 URL 记录：重渲染后同一个失效图标不会再挂回 `img`，避免破图闪烁
 const failedIcons = ref(new Set())
 
-/** 站点图标加载失败时隐藏，避免破图。 */
+/** 站点图标加载失败时隐藏，避免破图 */
 function hideSourceIcon(source) {
-  // 存进集合的必须是 `iconUrl` 的返回值：浏览器把 `src` 归一化成绝对地址后，
-  // `event.target.src` 与原始值不再相等，按它记录会让 v-if 永远不命中。
+  // 存进集合的必须是 `iconUrl` 的返回值：浏览器把 `src` 归一化成绝对地址后， `event.target.src` 与原始值不再相等，按它记录会让 v-if 永远不命中
   failedIcons.value.add(iconUrl(source))
 }
 
-/**
- * 正文里的 `[参考 N]` 角标渲染成 `href="#src-N"`。来源列表默认收起、锚点无处可落，
- * 所以点角标时先展开来源，再滚到对应条目。
+/** 正文里的 `[参考 N]` 角标渲染成 `href="#src-N"`
+ * @param event 参数值
  */
 function onAnswerClick(event) {
   const link = event.target?.closest?.('a[href^="#src-"]')
@@ -310,7 +304,7 @@ function onAnswerClick(event) {
   const id = link.getAttribute('href').slice(1)
   expandedSource.value = 'open'
   nextTick(() => {
-    // 每条回答都从 src-1 起排，id 会重复；必须在当前气泡内找，不能全文档取首个。
+    // 每条回答都从 src-1 起排，id 会重复；必须在当前气泡内找，不能全文档取首个
     const target = bubbleRootRef.value?.querySelector(`#${id}`)
     target?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
   })
@@ -320,9 +314,7 @@ function onAnswerClick(event) {
 <template>
   <div ref="bubbleRootRef" class="chat-bubble" :class="{ user: isUser }">
     <div class="bubble-body">
-      <!-- 过程（思考 + 工具）收敛成一条可折叠时间线，放在回答之前。默认收起成一行摘要，
-           展开也只有「图标 + 动作 + 结果计数」，绝不渲染工具的原始返回（那是给模型的
-           检索上下文，带 `[参考 N] (相关度)` 之类内部标记）。检索到的东西由下方「参考来源」承载。 -->
+      <!-- 过程（思考 + 工具）收敛成一条可折叠时间线，放在回答之前 -->
       <ChatProcess
         v-if="!isUser && processSteps.length"
         :steps="processSteps"
@@ -333,9 +325,7 @@ function onAnswerClick(event) {
         :citation-count="sources ? sources.length : 0"
       />
 
-      <!-- 附件卡片：这条消息带过的文件。
-           只在用户气泡里出现，且必须在文字之前 —— 用户扫一眼就知道这条提问
-           是针对哪个文件问的，而不是先读完问题再回头看。 -->
+      <!-- 附件卡片：这条消息带过的文件 -->
       <ChatAttachments v-if="isUser && attachments.length" :attachments="attachments" />
 
       <div v-if="displayContent" class="bubble-text" @click="onAnswerClick">
@@ -349,8 +339,7 @@ function onAnswerClick(event) {
         />
       </div>
 
-      <!-- 需求确认表单：由工具发布，提交后组织成一条普通用户消息继续对话。
-           它就是本轮的终点，立即展示；其余工具卡片等回答结束才渲染。 -->
+      <!-- 需求确认表单：由工具发布，提交后组织成一条普通用户消息继续对话 -->
       <ChoiceFormCard
         v-for="card in formCards"
         :key="card.id"
@@ -361,20 +350,17 @@ function onAnswerClick(event) {
         @submit="submitForm(card, $event)"
       />
 
-      <!-- 工具卡片（网页图片、流程卡、书目卡）在正文回答结束前不渲染：
-           思考或调用工具阶段就把卡片挂出来，会把未完成的回答提前剧透，
-           也让版面在流式过程中反复跳动。`cards` 帧照常先到，只是等 `done` 后再显示。 -->
-      <!-- 网页图片：缓存失败或未被正文引用时仍以画廊兜底展示。 -->
+      <!-- 工具卡片（网页图片、流程卡、书目卡）在正文回答结束前不渲染： -->
+      <!-- 网页图片：缓存失败或未被正文引用时仍以画廊兜底展示 -->
       <WebImageCards v-if="!isUser && !isStreaming && webImageCards.length" :cards="webImageCards" />
 
       <LibraryWorkflowCard v-if="!isUser && !isStreaming && hasCards" :cards="cards" />
       <SvgPreviewCard v-if="!isUser && !isStreaming && hasCards" :cards="cards" />
 
-      <!-- 书目卡片：字段来自工具发布的结构化结果，推荐反馈内嵌在每条书目里。
-           旧消息没有 `cards` 时退回下方按正文书名解析的反馈块。 -->
+      <!-- 书目卡片：字段来自工具发布的结构化结果，推荐反馈内嵌在每条书目里 -->
       <BookResultCards v-if="!isUser && !isStreaming && hasCards" :cards="cards" />
 
-      <!-- 播报这条回答：浏览器原生 TTS，不支持的浏览器隐藏入口。 -->
+      <!-- 播报这条回答：浏览器原生 TTS，不支持的浏览器隐藏入口 -->
       <div v-if="!isUser && !isStreaming && ttsSupported && message.content" class="bubble-actions">
         <button
           class="action-btn"
@@ -388,7 +374,7 @@ function onAnswerClick(event) {
         </button>
       </div>
 
-      <!-- 旧消息的推荐反馈：没有结构化卡片时从正文书名解析。 -->
+      <!-- 旧消息的推荐反馈：没有结构化卡片时从正文书名解析 -->
       <div v-if="!isUser && !isStreaming && !hasCards && recommendedBooks.length > 0" class="rec-feedback">
         <div class="rec-feedback-label">对这些推荐感兴趣吗？</div>
         <div class="rec-feedback-books">
@@ -425,7 +411,7 @@ function onAnswerClick(event) {
         <p v-if="feedbackError" class="feedback-error" role="alert">{{ feedbackError }}</p>
       </div>
 
-      <!-- 引用来源：图书馆资料与网络来源分开，网络项明确标「外链」。 -->
+      <!-- 引用来源：图书馆资料与网络来源分开，网络项明确标「外链」 -->
       <div v-if="!isUser && sources && sources.length > 0" class="sources-section">
         <button
           class="sources-toggle"
@@ -524,8 +510,7 @@ function onAnswerClick(event) {
   padding: var(--space-3) 0;
   animation: bubbleIn 180ms ease both;
 }
-/* 流式结束后最终消息会重新挂载；大幅位移动画会让人误以为答案“跳了一下”。
-   只保留轻微淡入，长回答不会产生整块上移的观感。 */
+/** 流式结束后最终消息会重新挂载；大幅位移动画会让人误以为答案“跳了一下” */
 @keyframes bubbleIn {
   from {
     opacity: 0;
@@ -539,9 +524,7 @@ function onAnswerClick(event) {
   flex-direction: row-reverse;
 }
 
-/* 助手消息占满会话列，用户气泡按内容宽度右对齐。
-   用 `flex: 1` 而不是按百分比定宽：`width: min(88%, 960px)` 这类写法在列宽变窄时
-   仍按百分比算，宽屏上又被 960px 截断并靠左，右侧留出一条空白。 */
+/** 助手消息占满会话列，用户气泡按内容宽度右对齐 */
 .bubble-body {
   flex: 1;
   min-width: 0;
@@ -559,11 +542,7 @@ function onAnswerClick(event) {
   gap: var(--space-2);
 }
 
-/* 助手消息是纯文本，用户消息才有气泡。
- *
- * 区分靠「提问是浅蓝气泡、回答是白色工作区上的正文」：浅蓝气泡 + 白底 + 无框文字
- * 是整套设计的唯一分层方式。两边都套盒子的做法一旦底色接近，整页就只剩一片
- * 没有层次的文字（这个 bug 真实发生过：页面与两侧气泡都用 `--color-bg`）。 */
+/** 助手消息是纯文本，用户消息才有气泡 */
 .bubble-text {
   width: fit-content;
   max-width: 100%;
@@ -578,11 +557,11 @@ function onAnswerClick(event) {
   border: 0;
   border-radius: var(--radius-lg);
   background: var(--color-primary-light);
-  /* Shift+Enter 的换行是用户的排版意图，不能压成一段。 */
+  /** Shift+Enter 的换行是用户的排版意图，不能压成一段 */
   white-space: pre-wrap;
 }
 
-/* 推荐反馈 */
+/** 推荐反馈 */
 .rec-feedback {
   padding: 10px 12px;
   background: var(--color-bg-subtle);
@@ -687,7 +666,7 @@ function onAnswerClick(event) {
   color: var(--color-primary-text);
 }
 
-/* RAG 引用 */
+/** RAG 引用 */
 .sources-section {
   margin-top: 2px;
 }
@@ -861,7 +840,7 @@ function onAnswerClick(event) {
   transform: rotate(180deg);
 }
 
-/* 窄屏优先保留标题：分类与出处让位，站点名截断显示 */
+/** 窄屏优先保留标题：分类与出处让位，站点名截断显示 */
 @media (max-width: 560px) {
   .source-cat,
   .source-src,
@@ -873,7 +852,7 @@ function onAnswerClick(event) {
   }
 }
 
-/* 播报操作条：放在回答下方，小按钮、弱样式，不抢正文注意力 */
+/** 播报操作条：放在回答下方，小按钮、弱样式，不抢正文注意力 */
 .bubble-actions {
   display: flex;
   margin-top: 2px;

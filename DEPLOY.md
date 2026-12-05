@@ -12,7 +12,7 @@
 - **令牌版本**：`users.token_version` 在管理员重置密码时自增，旧 JWT 立即失效；普通登出只清前端。
 - **审计日志**：登录成功/失败、管理员重置密码、用户增删改写入 `app.audit` 结构化日志；不记录正文、密码、令牌或完整查询串。
 - **请求关联**：响应头 `X-Request-ID` 与审计日志 `request_id` 对应；access log 不记录 query string。
-- **健康检查**：`/health` 与 `/health/live` 是轻量存活检查；`/health/ready` 以 DB、Chroma 为核心依赖（失败 503），嵌入/DeepSeek/OPAC 失败作为 `degraded` 返回。
+- **健康检查**：`/health` 与 `/health/live` 是轻量存活检查；`/health/ready` 以 SQLite、ChromaDB 为核心依赖（失败 503），嵌入/DeepSeek/OPAC 失败作为 `degraded` 返回。
 - **API 文档**：`ENABLE_API_DOCS=false` 时 `/docs`、`/redoc`、`/openapi.json` 均不注册。
 - **JWT 有效期**：`ACCESS_TOKEN_EXPIRE_MINUTES` 默认 7 天，仅限内网演示；公网部署必须降到 24h 以内。
 - **ChromaDB 不开网络端口**：本系统以嵌入式 PersistentClient 使用 ChromaDB（进程内读写，无服务进程）。**禁止 `chroma run` / server 模式，禁止对外暴露任何 Chroma 端口**（CVE-2026-45829「ChromaToast」，披露时无官方补丁）。
@@ -201,9 +201,7 @@ cd backend
 
 ### GPU 重排（可选）
 
-PyPI 提供的 PyTorch wheel 随平台而异。要启用 GPU 重排，按本机 Python 和驱动选择
-与 `requirements.txt` 中 PyTorch 版本一致的官方 CUDA wheel，再设置 `RERANKER_DEVICE=auto`
-（或显式 `cuda`）。以下是 Windows 上 CUDA 13.2 的安装示例：
+PyPI 提供的 PyTorch wheel 随平台而异。要启用 GPU 重排，按本机 Python 和驱动选择与 `requirements.txt` 中 PyTorch 版本一致的官方 CUDA wheel，再设置 `RERANKER_DEVICE=auto`（或显式 `cuda`）。以下是 Windows 上 CUDA 13.2 的安装示例：
 
 ```bash
 cd backend
@@ -271,8 +269,7 @@ cd backend
 
 导入后 `library.db` 约 **612.8 MiB（约 613 MB）**，单次 `books` 导入约 **160 秒**。
 
-**红树学人档案清理（建议在导入后执行一次）**：学者库是全学科作者，直接导入会在
-「红树学人档案」里混入大量无关论文。清理脚本默认 dry-run，先看统计再写库：
+**红树学人档案清理（建议在导入后执行一次）**：学者库是全学科作者，直接导入会在「红树学人档案」里混入大量无关论文。清理脚本默认 dry-run，先看统计再写库：
 
 ```bash
 cd backend
@@ -280,10 +277,7 @@ cd backend
 .venv/Scripts/python.exe scripts/clean_scholar_archive.py --apply
 ```
 
-写库前会自动生成 `data/backups/scholar-cleanup-*.db`，报告写在同一目录；
-`--rollback <备份.db>` 可恢复。规则在 `resources/scholar_cleanup_rules.json`，
-默认只保留红树林主题论文、最少 2 篇，其余学人条目归档（不删除、不公开）。
-裁剪过的条目需要重新建立向量索引。
+写库前会自动生成 `data/backups/scholar-cleanup-*.db`，报告写在同一目录；`--rollback <备份.db>` 可恢复。规则在 `resources/scholar_cleanup_rules.json`，默认只保留红树林主题论文、最少 2 篇，其余学人条目归档（不删除、不公开）。裁剪过的条目需要重新建立向量索引。
 
 > **导入需要 `openpyxl`**（读 `.xlsx`），已在 `requirements.txt` 中。
 > 原始数据放在项目根的 `LibData/`（约 107 MB，已 gitignore）。
@@ -304,7 +298,7 @@ cd backend
 .venv/bin/python run.py              # Linux / macOS
 ```
 
-默认不注册 `/docs`；在 `.env` 设 `ENABLE_API_DOCS=true` 并重启后访问 <http://127.0.0.1:8000/docs>（Swagger，158 个端点，22 个 router）。
+默认不注册 `/docs`；在 `.env` 设 `ENABLE_API_DOCS=true` 并重启后访问 <http://127.0.0.1:8000/docs>（Swagger，158 个端点，22 个路由模块）。
 
 启动日志中会打印当前对话 provider，便于确认配置生效：
 
@@ -369,13 +363,11 @@ cd backend
 | `RAG_RERANK_MAX_CANDIDATES` | `8`  | 送入重排器的候选上限（各 collection 先轮流交错取，再截断）。8 → 约 1.4 s，4 → 约 0.7 s           |
 | `RAG_RERANK_ENABLED`        | `1`  | 设为 `0` **完全关闭重排**：检索约 0.1 s 量级（本机参考值，视查询与设备而定），仅按向量相似度排序 |
 
-调低上限只影响排序精度，实测把 20 降到 8 后，Top-5 结果完全一致。本机 CPU
-（Python 3.14，14 线程）实测 8 候选约 0.886 秒；上表是更保守的参考值，不同 CPU 差异较大。
+调低上限只影响排序精度，实测把 20 降到 8 后，Top-5 结果完全一致。本机 CPU（Python 3.14，14 线程）实测 8 候选约 0.886 秒；上表是更保守的参考值，不同 CPU 差异较大。
 
 ### GPU 重排实测
 
-在 RTX 3070 Ti Laptop（8GB）上安装 `torch 2.12.0+cu126` 并设置
-`RERANKER_DEVICE=auto` 后：
+在 RTX 3070 Ti Laptop（8GB）上安装 `torch 2.12.0+cu126` 并设置 `RERANKER_DEVICE=auto` 后：
 
 | 环节           | 耗时    |
 | -------------- | ------- |
@@ -384,15 +376,11 @@ cd backend
 | 模型加载       | ~16.6 s |
 | 加载后显存占用 | ~2.1 GB |
 
-8 个候选相比本机 CPU 的 0.886 秒约快 **9 倍**；8 到 20 个候选的耗时差异很小，
-说明 GPU 上瓶颈已转移到嵌入、ChromaDB 查询和模型生成。安装方式见上文
-「GPU 重排（可选）」。若模型未就绪或 CUDA 加载失败，日志会记录实际设备并回退 CPU。
+8 个候选相比本机 CPU 的 0.886 秒约快 **9 倍**；8 到 20 个候选的耗时差异很小，说明 GPU 上瓶颈已转移到嵌入、ChromaDB 查询和模型生成。安装方式见上文「GPU 重排（可选）」。若模型未就绪或 CUDA 加载失败，日志会记录实际设备并回退 CPU。
 
 ## 馆藏检索与 FTS 索引
 
-启动迁移会创建 `books_fts` 与同步触发器；首次启动在后台回填 45 万册馆藏，实测约
-12 秒、数据库增加约 137 MB（476 → 613 MB）。回填期间与 FTS 不可用时，搜索自动
-回退到 `NOT INDEXED` 两段查询，不会报错。
+启动迁移会创建 `books_fts` 与同步触发器；首次启动在后台回填 45 万册馆藏，实测约 12 秒、数据库增加约 137 MB（476 → 613 MB）。回填期间与 FTS 不可用时，搜索自动回退到 `NOT INDEXED` 两段查询，不会报错。
 
 | 查询                    | 路径                       | 实测中位数 |
 | ----------------------- | -------------------------- | ---------- |
@@ -407,8 +395,7 @@ cd backend
 
 ## 长任务与任务状态
 
-图谱重建、特藏关系重抽、AI 策展、特藏语义索引重建、活动链接导入、活动批量整理、
-社群重算与热门快照刷新都返回 **202 Accepted**：
+图谱重建、特藏关系重抽、AI 策展、特藏语义索引重建、活动链接导入、活动批量整理、社群重算与热门快照刷新都返回 **202 Accepted**：
 
 ```json
 {
@@ -509,10 +496,7 @@ cd backend
 
 未配置凭据时，联网搜索与网页抓取工具会返回明确提示，**不会抛异常或静默失败**。
 
-中国大陆部署建议优先使用百度千帆或博查的官方 API；图片搜索固定使用百度千帆图片模态，
-复用 `BAIDU_API_KEY`，不依赖境外图片搜索站点。百度千帆标准版支持将 `image` 资源类型
-加入 `resource_type_filter`；网页图片仍由后端安全缓存后通过同源地址提供。实际可用性
-仍取决于部署机到服务域名的网络、账号权限和额度，首次上线前应在目标网络环境验证。
+中国大陆部署建议优先使用百度千帆或博查的官方 API；图片搜索固定使用百度千帆图片模态，复用 `BAIDU_API_KEY`，不依赖境外图片搜索站点。百度千帆标准版支持将 `image` 资源类型加入 `resource_type_filter`；网页图片仍由后端安全缓存后通过同源地址提供。实际可用性仍取决于部署机到服务域名的网络、账号权限和额度，首次上线前应在目标网络环境验证。
 
 ## Nginx 反向代理（可选）
 
@@ -524,8 +508,7 @@ cd backend
 - `/api` 反代到后端 `127.0.0.1:8000`；
 - **SSE 必须关闭缓冲**：`proxy_buffering off;`、`proxy_read_timeout 3600s;`（否则流式回答会一次性吐出）。
 - **TTS 的 WebSocket 必须单独配一段 `location`**：`/api` 的 `proxy_set_header Connection ""`
-  会删掉 `Upgrade`，浏览器握手拿不到 101，朗读直接失败且没有声音。单独声明的
-  `/api/v1/speech/tts` 前缀更长，会优先命中，不影响其它接口：
+  会删掉 `Upgrade`，浏览器握手拿不到 101，朗读直接失败且没有声音。单独声明的 `/api/v1/speech/tts` 前缀更长，会优先命中，不影响其它接口：
 
   ```nginx
   location /api/v1/speech/tts {
@@ -543,37 +526,16 @@ cd backend
   }
   ```
 
-  少写 `Upgrade` / `Connection` 时，nginx 会把握手当普通 HTTP 请求转发，后端回 400，
-  现象是「点了朗读没有任何反应」，日志里看不到 TTS 相关错误。
-  `frontend/nginx.example.conf` 已包含这一段。
+  少写 `Upgrade` / `Connection` 时，nginx 会把握手当普通 HTTP 请求转发，后端回 400，现象是「点了朗读没有任何反应」，日志里看不到 TTS 相关错误。`frontend/nginx.example.conf` 已包含这一段。
 
 - **必须显式设 `client_max_body_size`**：nginx 默认 1 MB，而后端的知识库 PDF 上限是
-  `MAX_UPLOAD_SIZE_MB=50`、对话附件单文件默认 10 MB、单条消息合计默认 30 MB、
-  语音识别单段录音 8 MiB。**8 MiB 是语音的下限**，配得更小于等于它时合法录音会在代理层
-  被拒成 413（HTML 响应，前端解析不到 detail），表现为「转写失败」而没有具体原因。
-  不写这一行时大文件在代理层就被拒成 413，请求根本到不了后端，报错看起来完全像后端的问题。
-  **这四个上限是同一条上传链路的联动契约**：`MAX_UPLOAD_SIZE_MB`（须与前端
-  `PdfUploadDialog` 的 `MAX_PDF_MB` 一致）→ `MAX_ATTACHMENT_BYTES` → nginx
-  `client_max_body_size`（`nginx.example.conf` 写的 60m 按默认上限给出）→
-  `client_body_timeout`（须 ≥ 客户端最慢上传预算；默认 60s 低于前端 100–260s 的
-  上传超时预算，慢客户端会被中途 408）。**注意天花板与可调区间的关系**：后端
-  `MAX_ATTACHMENT_BYTES` 可调至 64MB、`MAX_UPLOAD_SIZE_MB` 可调至 2048MB，均高于
-  nginx 的 60m 天花板——按 DEPLOY.md 区间调大后端上限时，必须同步调高 nginx 的
-  `client_max_body_size` 并 `nginx -s reload`，否则请求在代理层被静默拦下，其他层
-  毫无感知；也不建议把 nginx 拉到 2048m（代理层失去第一道体积防线，属 DoS 权衡）。
-  尤其注意 nginx 的 413 返回 HTML 而非 JSON，前端的 `extractErrorMessage` 解析不到
-  detail，用户只会看到笼统的失败提示。
+  `MAX_UPLOAD_SIZE_MB=50`、对话附件单文件默认 10 MB、单条消息合计默认 30 MB、语音识别单段录音 8 MiB。**8 MiB 是语音的下限**，配得更小于等于它时合法录音会在代理层被拒成 413（HTML 响应，前端解析不到 detail），表现为「转写失败」而没有具体原因。不写这一行时大文件在代理层就被拒成 413，请求根本到不了后端，报错看起来完全像后端的问题。**这四个上限是同一条上传链路的联动契约**：`MAX_UPLOAD_SIZE_MB`（须与前端 `PdfUploadDialog` 的 `MAX_PDF_MB` 一致）→ `MAX_ATTACHMENT_BYTES` → nginx `client_max_body_size`（`nginx.example.conf` 写的 60m 按默认上限给出）→`client_body_timeout`（须 ≥ 客户端最慢上传预算；默认 60s 低于前端 100–260s 的上传超时预算，慢客户端会被中途 408）。**注意天花板与可调区间的关系**：后端 `MAX_ATTACHMENT_BYTES` 可调至 64MB、`MAX_UPLOAD_SIZE_MB` 可调至 2048MB，均高于 nginx 的 60m 天花板——按 DEPLOY.md 区间调大后端上限时，必须同步调高 nginx 的 `client_max_body_size` 并 `nginx -s reload`，否则请求在代理层被静默拦下，其他层毫无感知；也不建议把 nginx 拉到 2048m（代理层失去第一道体积防线，属 DoS 权衡）。尤其注意 nginx 的 413 返回 HTML 而非 JSON，前端的 `extractErrorMessage` 解析不到 detail，用户只会看到笼统的失败提示。
 - **反代与后端同机时必须设 `TRUSTED_PROXY_IPS=127.0.0.1`**：后端只在受信代理的前提下才读
-  `X-Forwarded-For`。留着不配，对话限流看到的「游客 IP」永远是代理地址本身，
-  全体游客共用一个配额桶 —— 游客额度会变成全站额度。直连部署则相反，不要配它。
+  `X-Forwarded-For`。留着不配，对话限流看到的「游客 IP」永远是代理地址本身，全体游客共用一个配额桶 —— 游客额度会变成全站额度。直连部署则相反，不要配它。
 - **生产前端必须用同源相对路径**：`VITE_API_BASE_URL` 保持默认相对路径，`/api` 由 Nginx
   反代到后端。不要把内网地址写进该变量 —— 它会原样进入打包产物，等于对外公开内部拓扑。
-- **前端超时三件套**：`VITE_API_TIMEOUT`（默认 30000，**必须 > 0**，写 0 会被忽略而不是"不限时"）、
-  `VITE_API_RETRY_COUNT`（默认 3）、`VITE_API_RETRY_DELAY`（默认 1000）。上传类请求
-  （知识库 PDF、对话附件）不走 `VITE_API_TIMEOUT`，而由 `api/client.js::uploadTimeoutForSize()`
-  按文件体积计算（下限 60s，约 256 KB/s 追加）。
-  调大 `VITE_API_TIMEOUT` 时必须同步下调 `VITE_API_RETRY_COUNT`：只有 GET/HEAD/OPTIONS 会自动重试，
-  一次失败读请求的最坏等待约为 `timeout × (retryCount + 1)`。
+- **前端超时三件套**：`VITE_API_TIMEOUT`（默认 30000，**必须 > 0**，写 0 会被忽略而不是“不限时”）、
+  `VITE_API_RETRY_COUNT`（默认 3）、`VITE_API_RETRY_DELAY`（默认 1000）。上传类请求（知识库 PDF、对话附件）不走 `VITE_API_TIMEOUT`，而由 `api/client.js::uploadTimeoutForSize()` 按文件体积计算（下限 60s，约 256 KB/s 追加）。调大 `VITE_API_TIMEOUT` 时必须同步下调 `VITE_API_RETRY_COUNT`：只有 GET/HEAD/OPTIONS 会自动重试，一次失败读请求的最坏等待约为 `timeout × (retryCount + 1)`。
 
 ## systemd 服务（Linux）
 
@@ -626,8 +588,7 @@ tar czf backup-$(date +%F).tar.gz \
 
 ## 对话限流
 
-`POST /api/v1/chat/messages` 对游客开放（有意的产品设计），但每条消息都会真实调用
-DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把额度烧光。
+`POST /api/v1/chat/messages` 对游客开放（有意的产品设计），但每条消息都会真实调用 DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把额度烧光。
 
 内置的内存滑动窗口限流（`app/utils/rate_limit.py`）：
 
@@ -644,17 +605,13 @@ DeepSeek 并计费。没有限流时，任何人都能匿名刷这个接口把�
 > 嵌入式 ChromaDB，多 worker 会互相争用）。若将来加 worker，必须先把计数换成
 > Redis 之类的共享存储，否则额度会按 worker 数翻倍。
 
-额度常量在 `app/utils/rate_limit.py` 顶部的 `GUEST_LIMIT` / `USER_LIMIT`，
-按需调整即可，没有环境变量。
+额度常量在 `app/utils/rate_limit.py` 顶部的 `GUEST_LIMIT` / `USER_LIMIT`，按需调整即可，没有环境变量。
 
 ---
 
 ## 语音：引擎、计费与代理
 
-语音有两条通道，由 `SPEECH_PROVIDER` 选择（默认 `auto`：有 `DEEPSEEK_API_KEY` 时用
-DeepSeek，否则回退浏览器 Web Speech API；`deepseek` 强制官方引擎，缺 Key 时语音入口隐藏；
-`browser` 强制浏览器）。语音**不受** `ONLINE_DATA_MODE` 闸门控制 —— 它是对话能力，
-不是在线数据，所以 `LLM_PROVIDER=ollama` 配 DeepSeek 语音是合法组合。
+语音有两条通道，由 `SPEECH_PROVIDER` 选择（默认 `auto`：有 `DEEPSEEK_API_KEY` 时用 DeepSeek，否则回退浏览器 Web Speech API；`deepseek` 强制官方引擎，缺 Key 时语音入口隐藏；`browser` 强制浏览器）。语音**不受** `ONLINE_DATA_MODE` 闸门控制 —— 它是对话能力，不是在线数据，所以 `LLM_PROVIDER=ollama` 配 DeepSeek 语音是合法组合。
 
 | 能力            | 引擎       | 链路                                                         | 服务端限界                        |
 | --------------- | ---------- | ------------------------------------------------------------ | --------------------------------- |
@@ -662,8 +619,7 @@ DeepSeek，否则回退浏览器 Web Speech API；`deepseek` 强制官方引擎�
 | 语音合成（TTS） | `deepseek` | `WS /api/v1/speech/tts` → `/v1/tools/tts`，回 24 kHz PCM 流  | 单次 ≤1 万计费字符、≤64 KiB 文本  |
 | 语音识别与合成  | `browser`  | 浏览器 Web Speech API，音频不出本机                          | 需要 HTTPS / localhost 安全上下文 |
 
-引擎由 `GET /api/v1/speech/capabilities` 返回（`tts` / `asr` 两个键，取值
-`deepseek` / `browser` / `none`），前端据此显示或隐藏麦克风与朗读按钮。
+引擎由 `GET /api/v1/speech/capabilities` 返回（`tts` / `asr` 两个键，取值 `deepseek` / `browser` / `none`），前端据此显示或隐藏麦克风与朗读按钮。
 
 **计费**（DeepSeek 官方定价，官方限时 5 折；最终以控制台账单为准）：
 
@@ -673,15 +629,9 @@ DeepSeek，否则回退浏览器 Web Speech API；`deepseek` 强制官方引擎�
 - 因此单次朗读到 1 万计费字符上限约 3 元（折后约 1.5 元），单段录音到 120 秒上限
   约 0.03 元（折后约 0.015 元）—— 两个上限就是单次请求的成本天花板。
 
-**限流**：`SPEECH_LIMIT`（默认 10 分钟 30 次）在 ASR 与 TTS 之间**共用一个桶**，
-与对话限流（`GUEST_LIMIT` / `USER_LIMIT`）、AI 解读（`ANALYSIS_LIMIT`）、管理端
-（`ADMIN_AI_LIMIT`）都分开。登录用户按账号、游客按 IP，游客 IP 仍走
-`TRUSTED_PROXY_IPS` 的可信代理解析。TTS 在首帧受理时计一次，长连接不按音频时长重复计数。
+**限流**：`SPEECH_LIMIT`（默认 10 分钟 30 次）在 ASR 与 TTS 之间**共用一个桶**，与对话限流（`GUEST_LIMIT` / `USER_LIMIT`）、AI 解读（`ANALYSIS_LIMIT`）、管理端（`ADMIN_AI_LIMIT`）都分开。登录用户按账号、游客按 IP，游客 IP 仍走 `TRUSTED_PROXY_IPS` 的可信代理解析。TTS 在首帧受理时计一次，长连接不按音频时长重复计数。
 
-**代理**：TTS 是 WebSocket，反向代理**必须转发 `Upgrade` 与 `Connection` 头**，
-否则浏览器连不上、朗读按钮点下去没有任何声音（见下节 `location` 示例）。
-ASR 走普通 POST，`client_max_body_size` **不得低于 8 MiB** —— 低于它时合法录音会在
-代理层被拒成 413，返回 HTML，前端只能显示笼统的失败提示。
+**代理**：TTS 是 WebSocket，反向代理**必须转发 `Upgrade` 与 `Connection` 头**，否则浏览器连不上、朗读按钮点下去没有任何声音（见下节 `location` 示例）。ASR 走普通 POST，`client_max_body_size` **不得低于 8 MiB** —— 低于它时合法录音会在代理层被拒成 413，返回 HTML，前端只能显示笼统的失败提示。
 
 ---
 
@@ -694,28 +644,19 @@ ASR 走普通 POST，`client_max_body_size` **不得低于 8 MiB** —— 低于
 | 对话文档附件    | `ATTACHMENT_PARSER`      | 上传时本地抽取正文 | 首次发送时上传 Files API，用 `input_file` 块透传 |
 | 知识库 PDF 导入 | `KNOWLEDGE_OCR_PROVIDER` | pypdf 提文本       | `/v1/tools/ocr` 按页识别，失败回退 pypdf         |
 
-**组合约束**：`ATTACHMENT_PARSER=deepseek` 必须配 `LLM_PROVIDER=deepseek` —— 本地 Ollama
-消费不了 `input_file` 内容块，配错时每一轮都会失败。不满足该组合时启动日志告警并强制降级为
-`local`；缺 `DEEPSEEK_API_KEY` 只告警，运行期每次上传失败后回退本地文本。`KNOWLEDGE_OCR_PROVIDER=deepseek`
-缺 Key 时 OCR 轨不启用、直接按 pypdf 运行，**日志里没有提示**（判定条件要求 Key 非空）。
-`DEEPSEEK_FILE_PURPOSE` 取 `text_recognition`（默认，纯文字）或 `rich_layout_recognition`（图文混排）。
+**组合约束**：`ATTACHMENT_PARSER=deepseek` 必须配 `LLM_PROVIDER=deepseek` —— 本地 Ollama 消费不了 `input_file` 内容块，配错时每一轮都会失败。不满足该组合时启动日志告警并强制降级为 `local`；缺 `DEEPSEEK_API_KEY` 只告警，运行期每次上传失败后回退本地文本。`KNOWLEDGE_OCR_PROVIDER=deepseek` 缺 Key 时 OCR 轨不启用、直接按 pypdf 运行，**日志里没有提示**（判定条件要求 Key 非空）。`DEEPSEEK_FILE_PURPOSE` 取 `text_recognition`（默认，纯文字）或 `rich_layout_recognition`（图文混排）。
 
 **计费**（以控制台账单为准）：
 
 - **Files API 按解析页数计费，解析在首次发送时一次性完成**（成功页口径以控制台为准）；此后每一轮
-  对话里的 `input_file` 内容按 token 计入上下文，所以同一份附件反复携带会重复计 token。
-  `file_id` 复用（30 天有效期，距过期不足 1 小时或过期时间未知时重传）正是为了不重复付解析费。
+  对话里的 `input_file` 内容按 token 计入上下文，所以同一份附件反复携带会重复计 token。`file_id` 复用（30 天有效期，距过期不足 1 小时或过期时间未知时重传）正是为了不重复付解析费。
 - **知识库 OCR 1.5 元 / 千页**，按成功页数计费；`deepseek` 轨无论是否勾选整理都计一次
   `ADMIN_AI_LIMIT`（10 分钟 30 次），与 AI 解读、对话、语音三组桶独立。
 - 游客附件与图片附件都不上传 Files API，不产生这两项费用。
 
-**超时**：上传加服务端解析最长 120 秒，附件上传的客户端超时 180 秒、OCR 客户端超时 200 秒。
-`deepseek` 轨的首次发送会在 SSE 首帧之前同步完成上传与解析，长文档的首字延迟可达数十秒；
-`local` 轨（本地抽取在附件上传时已完成）没有这段等待。
+**超时**：上传加服务端解析最长 120 秒，附件上传的客户端超时 180 秒、OCR 客户端超时 200 秒。`deepseek` 轨的首次发送会在 SSE 首帧之前同步完成上传与解析，长文档的首字延迟可达数十秒；`local` 轨（本地抽取在附件上传时已完成）没有这段等待。
 
-**回退与清理**：任一环节失败都只记日志并按本地抽取文本回答，回合不会失败；日志关键字是
-`附件 Files API 上传失败，回退本地文本` 与 `OCR 失败，回退 pypdf`。删除会话会 best-effort
-删除远端文件（失败只记日志，不阻断删除），未被删除的文件由上游 30 天 TTL 清理。
+**回退与清理**：任一环节失败都只记日志并按本地抽取文本回答，回合不会失败；日志关键字是 `附件 Files API 上传失败，回退本地文本` 与 `OCR 失败，回退 pypdf`。删除会话会 best-effort 删除远端文件（失败只记日志，不阻断删除），未被删除的文件由上游 30 天 TTL 清理。
 
 ---
 

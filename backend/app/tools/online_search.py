@@ -67,9 +67,7 @@ async def search_web(query: str, limit: int = 5) -> str:
         return "在线搜索服务未启用。请使用馆内图书检索和推荐工具；如需联网，请联系管理员开启。"
 
     try:
-        results = await provider.search(
-            query, limit, ori_question=current_question.get() or query
-        )
+        results = await provider.search(query, limit, ori_question=current_question.get() or query)
     except SearchProviderError as e:
         # 上游错误文本只写入日志
         logger.warning("经 %s 的联网检索失败：%s", provider.name, e)
@@ -98,9 +96,7 @@ async def search_web(query: str, limit: int = 5) -> str:
                 for result in with_url
             ]
         )
-        refs_by_url = {
-            result.url: index for result, index in zip(with_url, assigned, strict=False)
-        }
+        refs_by_url = {result.url: index for result, index in zip(with_url, assigned, strict=False)}
 
     lines = [f"互联网搜索「{query}」的结果："]
     for i, result in enumerate(results, 1):

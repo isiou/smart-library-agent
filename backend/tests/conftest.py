@@ -43,16 +43,14 @@ os.environ["OFFICIAL_CONTENT_SYNC_ENABLED"] = "0"
 os.environ["BOOK_DATA_SOURCE"] = "db"
 
 # 隔离的数据库与向量库一律强制覆盖，不给外部环境变量留余地
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(
-    _TEST_DB_DIR, "library.db"
-).replace("\\", "/")
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + os.path.join(_TEST_DB_DIR, "library.db").replace(
+    "\\", "/"
+)
 os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_TEST_DATA_DIR, "chroma_db")
 # checkpoint 与上传目录必须同样隔离：否则测试清理会话状态、保存 PDF 时会写生产目录
 os.environ["CHECKPOINT_DB_PATH"] = os.path.join(_TEST_CHECKPOINT_DIR, "checkpoints.db")
 # 任务快照独立于主库，避免并行 worker 共用同一文件
-os.environ["TASK_SNAPSHOT_PATH"] = os.path.join(
-    _TEST_RUNTIME_DIR, "background_tasks.json"
-)
+os.environ["TASK_SNAPSHOT_PATH"] = os.path.join(_TEST_RUNTIME_DIR, "background_tasks.json")
 os.environ["UPLOAD_DIR"] = os.path.join(_TEST_DATA_DIR, "uploads")
 os.makedirs(os.environ["UPLOAD_DIR"], exist_ok=True)
 # 对话附件原件同样必须隔离；默认值会写进 backend/data/attachments，测试因此污染开发目录
@@ -73,6 +71,7 @@ import pytest  # noqa: E402
 
 @atexit.register
 def _cleanup_test_data_dir() -> None:
+    """cleanup测试数据dir信息"""
     shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
 
 
@@ -145,10 +144,20 @@ GRAPH_TOP_SUBJECT = "林伯强"
 
 
 def _insert_graph_corpus() -> list[int]:
+    """插入图谱corpus信息
+
+    Returns:
+        处理结果
+    """
     from app.database.models import KnowledgeTriple, SpecialCollectionItem
     from app.database.session import async_session
 
     async def run() -> list[int]:
+        """运行信息
+
+        Returns:
+            处理结果
+        """
         async with async_session() as session:
             items = [
                 # `is_vectorized=True`：这些条目已索引，于是 `POST /reindex` 不会为了它们去真的调用嵌入后端
@@ -251,6 +260,7 @@ SPACE_EXAM_PREP = (
 
 
 def _insert_space_corpus() -> None:
+    """插入空间corpus信息"""
     from datetime import date, datetime
 
     from app.database.models import (
@@ -264,6 +274,7 @@ def _insert_space_corpus() -> None:
     from app.services import space_service as svc
 
     async def run() -> None:
+        """运行信息"""
         async with async_session() as session:
             session.add_all(
                 SeatReservation(
@@ -297,9 +308,7 @@ def _insert_space_corpus() -> None:
                 for reader_id, when, gate, department in SPACE_GATE_ACCESSES
             )
             session.add_all(
-                GateVisitCount(
-                    reader_id=reader_id, department=department, visit_count=count
-                )
+                GateVisitCount(reader_id=reader_id, department=department, visit_count=count)
                 for reader_id, department, count in SPACE_GATE_VISITS
             )
             session.add_all(
@@ -342,9 +351,20 @@ def mock_httpx(monkeypatch):
     """安装出站 httpx 的 `MockTransport`，可按客户端类把 DNS 指到公网地址"""
 
     def install(handler, *, client=httpx.AsyncClient, public_dns: bool = False):
+        """install信息
+
+        Args:
+            handler: 处理器参数
+            client: 客户端参数
+            public_dns: 布尔结果
+
+        Returns:
+            处理结果
+        """
         real_client = client
 
         def factory(*args, **kwargs):
+            """factory信息"""
             kwargs["transport"] = httpx.MockTransport(handler)
             return real_client(*args, **kwargs)
 
@@ -355,9 +375,7 @@ def mock_httpx(monkeypatch):
             monkeypatch.setattr(
                 ds.socket,
                 "getaddrinfo",
-                lambda *args, **kwargs: [
-                    (None, None, None, None, ("93.184.216.34", 0))
-                ],
+                lambda *args, **kwargs: [(None, None, None, None, ("93.184.216.34", 0))],
             )
 
     return install
@@ -370,11 +388,10 @@ class FakeCollection:
     """Chroma 集合的最小替身：只实现检索与索引路径用到的几个方法"""
 
     def __init__(self, documents=None, metadatas=None, distances=None):
+        """初始化信息"""
         self.documents = list(documents or [])
         self.metadatas = list(metadatas or [])
-        self.distances = (
-            list(distances) if distances is not None else [0.0] * len(self.documents)
-        )
+        self.distances = list(distances) if distances is not None else [0.0] * len(self.documents)
         self.added: list[dict] = []
         self.deleted: list[dict] = []
 
@@ -384,19 +401,18 @@ class FakeCollection:
         return cls(
             documents=[f"doc {i}" for i in range(len(distances))],
             metadatas=[
-                {"entry_id": i, "title": f"t{i}", "category": "hongshu"}
-                for i in range(len(distances))
+                {"entry_id": i, "title": f"t{i}", "category": "hongshu"} for i in range(len(distances))
             ],
             distances=distances,
         )
 
     def count(self) -> int:
+        """统计信息"""
         return len(self.documents)
 
-    def query(
-        self, query_embeddings=None, n_results=None, include=None, **kwargs
-    ) -> dict:
+    def query(self, query_embeddings=None, n_results=None, include=None, **kwargs) -> dict:
         # 尊重 n_results：忽略它会让 top_k 被截断的用例在替身上永远成立
+        """查询信息"""
         limit = len(self.documents) if n_results is None else max(0, int(n_results))
         return {
             "documents": [self.documents[:limit]],
@@ -405,12 +421,15 @@ class FakeCollection:
         }
 
     def get(self, where=None, include=None, **kwargs) -> dict:
+        """获取信息"""
         return {"ids": [f"existing-{i}" for i in range(len(self.documents))]}
 
     def add(self, **kwargs) -> None:
+        """add信息"""
         self.added.append(kwargs)
 
     def delete(self, **kwargs) -> None:
+        """删除信息"""
         self.deleted.append(kwargs)
 
 
@@ -418,12 +437,15 @@ class FakeEmbedder:
     """固定维度零向量，避免真实调用 Ollama 嵌入"""
 
     def __init__(self, dim: int = 4):
+        """初始化信息"""
         self.dim = dim
 
     def embed(self, _text: str) -> list[float]:
+        """embed信息"""
         return [0.0] * self.dim
 
     def embed_batch(self, texts) -> list[list[float]]:
+        """embedbatch信息"""
         return [[0.0] * self.dim for _ in texts]
 
 
@@ -439,12 +461,11 @@ def patch_chroma(monkeypatch):
     """把特藏语义检索的集合与嵌入换成替身，需同时替换 `rag_service` 的模块级绑定"""
 
     def install(distances) -> FakeCollection:
+        """install信息"""
         from app.services import rag_service
 
         fake = FakeCollection.from_distances(distances)
-        monkeypatch.setattr(
-            "app.database.chroma.get_or_create_collection", lambda name: fake
-        )
+        monkeypatch.setattr("app.database.chroma.get_or_create_collection", lambda name: fake)
         monkeypatch.setattr(rag_service, "get_or_create_collection", lambda name: fake)
         install_fake_embedder(monkeypatch)
         return fake
@@ -457,10 +478,20 @@ def rag_fake_collections(monkeypatch):
     """RAG 多集合检索的替身，`per_collection` 形如 `{"knowledge_entries": (docs, metadatas)}`，重排器保持输入顺序"""
 
     def install(per_collection: dict, *, rerank: bool = True) -> None:
+        """install信息
+
+        Args:
+            per_collection: 字典结果
+            rerank: 布尔结果
+
+        Returns:
+            无返回结果
+        """
         from app.database import chroma
         from app.services import rag_service
 
         def make(name):
+            """构造信息"""
             documents, metadatas = per_collection.get(name, ([], []))
             return FakeCollection(documents, metadatas)
 
@@ -472,9 +503,7 @@ def rag_fake_collections(monkeypatch):
             rag_service.RerankerService,
             "rerank_with_indices",
             staticmethod(
-                lambda query, docs, top_k: [
-                    (doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)
-                ][:top_k]
+                lambda query, docs, top_k: [(doc, 1.0 - i * 0.1, i) for i, doc in enumerate(docs)][:top_k]
             ),
         )
 
@@ -486,16 +515,12 @@ def rag_fake_collections(monkeypatch):
 
 def login_headers(client, user: str = "admin") -> dict:
     """用 `seed_data.py` 的 `123456` 账号登录并返回 `Authorization` 头，协议是 multipart 的 `OAuth2PasswordRequestForm`"""
-    resp = client.post(
-        "/api/v1/auth/login", data={"username": user, "password": "123456"}
-    )
+    resp = client.post("/api/v1/auth/login", data={"username": user, "password": "123456"})
     assert resp.status_code == 200, f"{user} 登录失败：{resp.status_code} {resp.text}"
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
-def wait_for_task(
-    client, headers: dict, task_id: str, *, timeout: float = 60.0
-) -> dict:
+def wait_for_task(client, headers: dict, task_id: str, *, timeout: float = 60.0) -> dict:
     """轮询 202 回执里的 `task_id` 直到终态并返回任务状态"""
     import time
 
@@ -514,9 +539,7 @@ def assert_schema_covers(schema, payload, where: str) -> None:
     """断言 `payload` 的每个键都在 Pydantic 模型里声明"""
     # 回归绊线：Pydantic 对未声明的键静默丢弃，`GraphStatsOut.by_predicate` 曾因此丢失，前端筛选下拉框永远是空的
     missing = sorted(set(payload) - set(schema.model_fields))
-    assert (
-        not missing
-    ), f"{where} 返回了 {schema.__name__} 未声明的键，会被静默丢弃：{missing}"
+    assert not missing, f"{where} 返回了 {schema.__name__} 未声明的键，会被静默丢弃：{missing}"
 
 
 def quick_reference_section(prompt: str) -> str:
@@ -577,6 +600,7 @@ def make_activity(client, admin):
     created_ids: list[int] = []
 
     def make(**payload) -> dict:
+        """构造信息"""
         body = {"title": "测试活动", "kind": "其他", "status": "published"}
         body.update(payload)
         resp = client.post("/api/v1/activities", json=body, headers=admin)
@@ -598,6 +622,7 @@ def make_book(client, admin):
     created_ids: list[int] = []
 
     def make(**payload) -> dict:
+        """构造信息"""
         body = {"title": "测试书", "status": "available"}
         body.update(payload)
         resp = client.post("/api/v1/admin/books", json=body, headers=admin)
@@ -623,6 +648,7 @@ def client(monkeypatch):
     import app.main as main_module
 
     async def _no_warm() -> None:
+        """warm信息"""
         return None
 
     monkeypatch.setattr(main_module, "_warm_runtime", _no_warm)
@@ -633,3 +659,35 @@ def client(monkeypatch):
 
     with TestClient(app) as test_client:
         yield test_client
+
+
+def migration_columns() -> dict[str, set[str]]:
+    """从 session.py 的 ensure_columns 调用中提取"表 -> 列名集合"。"""
+    import ast
+    from pathlib import Path
+
+    from app.database import session as session_module
+
+    tree = ast.parse(Path(session_module.__file__).read_text(encoding="utf-8"))
+    result: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Call)
+            or not isinstance(node.func, ast.Name)
+            or node.func.id != "ensure_columns"
+            or len(node.args) < 2
+            or not isinstance(node.args[0], ast.Constant)
+        ):
+            continue
+        table = node.args[0].value
+        columns: set[str] = set()
+        if isinstance(node.args[1], (ast.Tuple, ast.List)):
+            for element in node.args[1].elts:
+                if (
+                    isinstance(element, ast.Tuple)
+                    and element.elts
+                    and isinstance(element.elts[0], ast.Constant)
+                ):
+                    columns.add(element.elts[0].value)
+        result.setdefault(table, set()).update(columns)
+    return result

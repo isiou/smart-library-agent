@@ -1,4 +1,4 @@
-/** DeepSeek TTS 流式播放：WS 文本事件 + 24kHz PCM 无缝调度。 */
+/** DeepSeek TTS 流式播放：WS 文本事件 + 24kHz PCM 无缝调度 */
 import { ttsWebSocketUrl } from '../api/speech'
 import { getToken } from './session'
 import { billingChars } from './audioRecord'
@@ -6,7 +6,7 @@ import { billingChars } from './audioRecord'
 const SAMPLE_RATE = 24000
 const MAX_BILLING_CHARS = 10000
 
-/** 朗读前剥掉引用角标与代码块；其余 Markdown 由服务端 filter_markdown 处理。 */
+/** 朗读前剥掉引用角标与代码块；其余 Markdown 由服务端 filter_markdown 处理 */
 function spokenText(text) {
   return String(text)
     .replace(/```[\s\S]*?```/g, '（代码块已省略）')
@@ -14,7 +14,7 @@ function spokenText(text) {
     .trim()
 }
 
-/** 创建流式 TTS 播放器；speak 返回是否受理，stop 立即静音并断开。 */
+/** 创建流式 TTS 播放器；speak 返回是否受理，stop 立即静音并断开 */
 export function createTtsPlayer() {
   let ws = null
   let ctx = null
@@ -24,6 +24,9 @@ export function createTtsPlayer() {
   let endTimer = null
   let callbacks = {}
 
+  /**
+   * cleanup信息
+   */
   function cleanup() {
     active = false
     finished = false
@@ -37,7 +40,7 @@ export function createTtsPlayer() {
       try {
         ws.close()
       } catch {
-        /* 已关闭 */
+        /** 已关闭 */
       }
     }
     ws = null
@@ -46,8 +49,13 @@ export function createTtsPlayer() {
     nextTime = 0
   }
 
+  /**
+   * playFrame信息
+   *
+   * @param buffer 参数值
+   */
   function playFrame(buffer) {
-    // 16 位 PCM 每样本 2 字节；空帧与奇数字节会让 Int16Array 构造抛错并卡住播放状态。
+    // 16 位 PCM 每样本 2 字节；空帧与奇数字节会让 Int16Array 构造抛错并卡住播放状态
     if (!(buffer instanceof ArrayBuffer) || !buffer.byteLength || buffer.byteLength % 2) return
     const pcm = new Int16Array(buffer)
     const floats = new Float32Array(pcm.length)
@@ -62,6 +70,11 @@ export function createTtsPlayer() {
     nextTime = startAt + audio.duration
   }
 
+  /**
+   * 处理消息信息
+   *
+   * @param event 参数值
+   */
   function handleMessage(event) {
     if (event.data instanceof ArrayBuffer) {
       playFrame(event.data)
@@ -74,7 +87,7 @@ export function createTtsPlayer() {
       return
     }
     if (message.event === 'finish') {
-      // 后端转发 finish 后立即断开连接，尾巴交给 endTimer 播完再关闭 AudioContext。
+      // 后端转发 finish 后立即断开连接，尾巴交给 endTimer 播完再关闭 AudioContext
       finished = true
       const wait = Math.max(0, (nextTime - ctx.currentTime) * 1000)
       endTimer = setTimeout(() => {
@@ -88,6 +101,13 @@ export function createTtsPlayer() {
     }
   }
 
+  /**
+   * speak信息
+   *
+   * @param text 参数值
+   *
+   * @returns 处理结果
+   */
   function speak(text, { onEnd, onError } = {}) {
     const plain = spokenText(text)
     if (!plain || active) return false
@@ -100,7 +120,7 @@ export function createTtsPlayer() {
     finished = false
     active = true
     try {
-      // 先建连接再建 AudioContext：任何一步失败都走同一个收尾，不留半初始化的哑状态。
+      // 先建连接再建 AudioContext：任何一步失败都走同一个收尾，不留半初始化的哑状态
       ws = new WebSocket(ttsWebSocketUrl())
       ws.binaryType = 'arraybuffer'
       ctx = new AudioContext()
@@ -118,7 +138,7 @@ export function createTtsPlayer() {
       try {
         handleMessage(event)
       } catch {
-        // 解析或调度出错时必须收尾，否则 active 永久为真、朗读按钮再也不响应。
+        // 解析或调度出错时必须收尾，否则 active 永久为真、朗读按钮再也不响应
         cleanup()
         callbacks.onError?.('语音播放失败')
       }
@@ -129,9 +149,9 @@ export function createTtsPlayer() {
       callbacks.onError?.('语音合成连接失败')
     }
     ws.onclose = () => {
-      // 收到 finish 后的关闭是正常收尾；此处 cleanup 会截断已调度未播完的音频。
+      // 收到 finish 后的关闭是正常收尾；此处 cleanup 会截断已调度未播完的音频
       if (finished) return
-      // 未收到 finish 的关闭（坏令牌、首帧非 start、上游中断）零音频，报错而不是谎报播放成功。
+      // 未收到 finish 的关闭（坏令牌、首帧非 start、上游中断）零音频，报错而不是谎报播放成功
       if (active) {
         cleanup()
         callbacks.onError?.('朗读连接中断，请重试')
@@ -140,6 +160,7 @@ export function createTtsPlayer() {
     return true
   }
 
+  /** 停止信息 */
   function stop() {
     cleanup()
   }
@@ -147,6 +168,7 @@ export function createTtsPlayer() {
   return {
     speak,
     stop,
+    /** active信息 */
     get active() {
       return active
     },

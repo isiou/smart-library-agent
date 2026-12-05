@@ -20,9 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 @tool
-async def search_special_collections(
-    query: str, collection_type: str = "", limit: int = 5
-) -> str:
+async def search_special_collections(query: str, collection_type: str = "", limit: int = 5) -> str:
     """
     工具作用：检索图书馆特藏，包括闽南地方文献、学人档案与语言文化资料。
     使用条件：读者询问地方文献、校史人物、闽南文化、特藏手稿、古籍或档案时调用。通用服务问答与规章改用 `search_knowledge_base`。
@@ -44,11 +42,7 @@ async def search_special_collections(
     requested_type = requested_label.lower()
     if requested_label and requested_type not in scs.COLLECTION_TYPES:
         requested_type = next(
-            (
-                code
-                for code, label in scs.COLLECTION_TYPES.items()
-                if label == requested_label
-            ),
+            (code for code, label in scs.COLLECTION_TYPES.items() if label == requested_label),
             "",
         )
         if not requested_type:
@@ -95,9 +89,7 @@ async def search_special_collections(
     lines = [f"特藏检索「{query}」共 {len(hits)} 条：", ""]
     for position, hit in enumerate(hits):
         ref = f" [参考 {refs[position]}]" if position < len(refs) else ""
-        lines.append(
-            f"{position + 1}. 《{hit.get('title')}》（{hit.get('collection_type') or '特藏'}）{ref}"
-        )
+        lines.append(f"{position + 1}. 《{hit.get('title')}》（{hit.get('collection_type') or '特藏'}）{ref}")
         snippet = (hit.get("snippet") or "").replace("\n", " ").strip()
         if snippet:
             lines.append(f"   摘要：{snippet[:220]}")
@@ -174,9 +166,7 @@ async def get_special_collection_detail(collection_item_id: int) -> str:
     if ref is not None:
         lines.append(f"参考编号：[参考 {ref}]")
     if scs.is_scholar_source(item.source_url):
-        lines.append(
-            "该条目为学人档案；论文与合作关系可用 `get_scholar_profile` 查看。"
-        )
+        lines.append("该条目为学人档案；论文与合作关系可用 `get_scholar_profile` 查看。")
     lines.append("")
     lines.append("以上内容来自馆藏特藏资源，引用时请说明信息来自特藏。")
     return "\n".join(lines)
@@ -202,9 +192,7 @@ async def get_scholar_profile(scholar_item_id: int) -> str:
             return "未找到该特藏条目。"
         profile = await scs.scholar_profile(session, item.id)
     if profile is None:
-        return (
-            "该条目不是学人档案。普通特藏详情请使用 `get_special_collection_detail`。"
-        )
+        return "该条目不是学人档案。普通特藏详情请使用 `get_special_collection_detail`。"
 
     ref = _source_ref(profile["title"], "学人档案", profile["item_id"])
     lines = [
@@ -212,17 +200,11 @@ async def get_scholar_profile(scholar_item_id: int) -> str:
         f"论文数量：{profile['paper_count']}",
     ]
     if profile["year_min"] or profile["year_max"]:
-        lines.append(
-            f"年份范围：{profile['year_min'] or '未注明'} 至 {profile['year_max'] or '未注明'}"
-        )
+        lines.append(f"年份范围：{profile['year_min'] or '未注明'} 至 {profile['year_max'] or '未注明'}")
     if profile["venues"]:
-        lines.append(
-            "主要期刊：" + "、".join(row["name"] for row in profile["venues"][:6])
-        )
+        lines.append("主要期刊：" + "、".join(row["name"] for row in profile["venues"][:6]))
     if profile["orgs"]:
-        lines.append(
-            "主要机构：" + "、".join(row["name"] for row in profile["orgs"][:6])
-        )
+        lines.append("主要机构：" + "、".join(row["name"] for row in profile["orgs"][:6]))
     if profile["papers"]:
         lines.extend(["", "近期论文："])
         for paper in profile["papers"][:8]:
@@ -231,9 +213,7 @@ async def get_scholar_profile(scholar_item_id: int) -> str:
             lines.append(f"- {paper['title']}{year}{venue}")
     if profile["peers"]:
         lines.append("")
-        lines.append(
-            "同机构学人：" + "、".join(row["name"] for row in profile["peers"][:5])
-        )
+        lines.append("同机构学人：" + "、".join(row["name"] for row in profile["peers"][:5]))
     if ref is not None:
         lines.append(f"参考编号：[参考 {ref}]")
     lines.append("")
@@ -352,8 +332,7 @@ async def get_special_exhibition_detail(exhibition_id: int) -> str:
     links = [
         f"{source.get('label') or '来源'}：{source.get('url')}"
         for source in sources
-        if isinstance(source, dict)
-        and str(source.get("url", "")).startswith(("http://", "https://"))
+        if isinstance(source, dict) and str(source.get("url", "")).startswith(("http://", "https://"))
     ]
     if links:
         lines.extend(["", "来源：", *[f"- {link}" for link in links]])

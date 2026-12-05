@@ -13,6 +13,9 @@ def is_loopback_host(host: str) -> bool:
 
     Args:
         host: 待检查的绑定地址
+
+    Returns:
+        布尔结果
     """
     value = (host or "").strip().strip("[]").lower()
     if not value:

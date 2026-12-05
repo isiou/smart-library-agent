@@ -1,9 +1,5 @@
 <script setup>
-/**
- * 阅读偏好编辑卡：分类多选 + 作者/体裁/语言标签 + 备注。
- *
- * 只编辑显式偏好；借阅派生的分类仍由后端画像与「重新生成」负责。
- */
+/** 阅读偏好编辑卡：分类多选 + 作者/体裁/语言标签 + 备注 */
 import { computed, ref, watch } from 'vue'
 import AppIcon from '../common/AppIcon.vue'
 import TagField from './TagField.vue'
@@ -18,6 +14,7 @@ const emit = defineEmits(['save'])
 
 const draft = ref({ favorite_categories: [], favorite_authors: [], formats: [], languages: [], notes: '' })
 
+/** 重置信息 */
 function reset() {
   const source = props.modelValue || {}
   draft.value = {
@@ -47,7 +44,7 @@ const categoryChoices = computed(() => {
   return result
 })
 
-/** 未展开时只显示前 12 个分类，已选中的分类始终保留。 */
+/** 未展开时只显示前 12 个分类，已选中的分类始终保留 */
 const visibleCategoryChoices = computed(() => {
   if (showAllCategories.value) return categoryChoices.value
   const selected = new Set(draft.value.favorite_categories)
@@ -63,6 +60,7 @@ const isDirty = computed(() => {
   return JSON.stringify(normalize(draft.value)) !== JSON.stringify(normalize(source))
 })
 
+/** 归一化信息 */
 function normalize(value) {
   return {
     favorite_categories: [...(value.favorite_categories || [])].sort(),
@@ -73,6 +71,7 @@ function normalize(value) {
   }
 }
 
+/** 切换Category信息 */
 function toggleCategory(name) {
   const list = draft.value.favorite_categories
   draft.value.favorite_categories = list.includes(name)
@@ -80,6 +79,7 @@ function toggleCategory(name) {
     : [...list, name]
 }
 
+/** 保存信息 */
 function save() {
   if (props.saving || !isDirty.value) return
   emit('save', normalize(draft.value))
@@ -270,10 +270,7 @@ function save() {
 .category-choice.active {
   border-color: transparent;
   background: var(--color-nav-active);
-  /* 浅蓝药丸上的文字用墨色：与 .nav-item.active（侧栏激活项）、
-     .session-row.active（会话选中）同一套选中语言 —— 规范里激活态
-     统一是「墨字 + 浅蓝药丸」，亮蓝留给主行动点。
-     顺带修掉 --color-primary-text 压在药丸上只有 4.4:1 的问题。 */
+  /** 浅蓝药丸上的文字用墨色：与 .nav-item.active（侧栏激活项）、 */
   color: var(--color-nav-text);
 }
 

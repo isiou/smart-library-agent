@@ -20,7 +20,11 @@ _client_lock = threading.Lock()
 
 
 def get_chroma_client() -> chromadb.PersistentClient:
-    """获取进程内 ChromaDB 持久化客户端单例"""
+    """获取进程内 ChromaDB 持久化客户端单例
+
+    Returns:
+        处理结果
+    """
     global _client
     if _client is None:
         # 双重检查锁保证并发初始化仅创建单一实例
@@ -41,6 +45,9 @@ def get_or_create_collection(name: str):
 
     Args:
         name: 集合名称，取值来自 `COLLECTIONS`
+
+    Returns:
+        处理结果
     """
     client = get_chroma_client()
     return client.get_or_create_collection(name=name)

@@ -85,6 +85,7 @@ async def _warm_runtime() -> None:
 
         def _import_chat_runtime() -> None:
             # 预导入重量级运行时依赖以减少首次请求阻塞
+            """导入chatruntime信息"""
             from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver  # noqa: F401
 
             from app.services.llm_factory import LLMService
@@ -210,5 +211,9 @@ app.include_router(speech.router)
 
 @app.get("/")
 async def root():
-    """返回服务名与版本，供探活"""
+    """返回服务名与版本，供探活
+
+    Returns:
+        处理结果
+    """
     return {"service": "AI Library System", "version": "0.1.0"}

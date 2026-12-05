@@ -10,7 +10,7 @@ const previews = computed(() =>
     .filter((item) => typeof item?.svg === 'string' && item.svg.length > 0)
     .map((item) => ({
       title: item.title || 'SVG 示意图',
-      // SVG 只作为图像加载，绘图内容不会进入页面 DOM。
+      // SVG 只作为图像加载，绘图内容不会进入页面 DOM
       src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(item.svg.toWellFormed()),
     })),
 )

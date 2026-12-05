@@ -1,35 +1,22 @@
 <script setup>
-/**
- * 图标集：名称到图形的单一映射表。
- *
- * 名字不存在就什么都不渲染 —— 页面不报错，只是那块空白。所以新增图标名必须
- * 同时在这里加一条映射，否则写的人只会看到「没画出来」。`ALIASES` 只覆盖
- * 几个历史改名，不是通用的别名保护；开发期对未实现的名字打 console.warn，
- * 生产环境行为不变（仍然什么都不渲染）。
- *
- * 图标默认是装饰性的（`decorative` 默认 true，输出 `aria-hidden="true"`）：
- * 图形本身不向读屏传义，可访问名称必须来自所在按钮的 aria-label 或相邻文字。
- * 全量审计（2026-11-07）确认所有调用点均满足该前提；若某天图标单独承载信息，
- * 传 `decorative: false` 并自行提供可访问名称。
- */
+/** 图标集：名称到图形的单一映射表 */
 import { computed } from 'vue'
 
 const props = defineProps({
   name: { type: String, required: true },
   size: { type: [Number, String], default: 20 },
-  /** 默认按装饰处理并输出 aria-hidden；图标独立承载信息时显式传 false。 */
+  /** 默认按装饰处理并输出 aria-hidden；图标独立承载信息时显式传 false */
   decorative: { type: Boolean, default: true },
 })
 
-// 少数几个调用点用的是别的名字，指向同一个图形。仅此而已。
+// 少数几个调用点用的是别的名字，指向同一个图形
 const ALIASES = {
   'trash-2': 'trash2',
   link: 'file-text',
   upload: 'upload-cloud',
 }
 
-// 图标主体：每个名字一条 SVG 子元素。表驱动让「名称清单」与「图形」天然同源，
-// 不会再出现 v-if 链与 ICON_NAMES 两份手工清单漂移的问题。
+// 图标主体：每个名字一条 SVG 子元素
 const ICON_BODIES = {
   building:
     '<path d="M3 21h18" /> <path d="M4 21V10l6-4 4 2 6-4v15" /> <path d="M9 21v-4a3 3 0 0 1 6 0v4" /> <rect x="7" y="12" width="2" height="3" rx="0.3" /> <rect x="11" y="10" width="2" height="5" rx="0.3" /> <rect x="15" y="12" width="2" height="3" rx="0.3" />',
@@ -103,7 +90,7 @@ const ICON_BODIES = {
   check: '<polyline points="20 6 9 17 4 12" />',
 }
 
-// 与默认值不同的描边宽度 / 附加类（如加载图标的自转）。
+// 与默认值不同的描边宽度 / 附加类（如加载图标的自转）
 const ICON_EXTRAS = {
   x: { sw: 2 },
   loader: { sw: 2, cls: 'spinner-icon' },

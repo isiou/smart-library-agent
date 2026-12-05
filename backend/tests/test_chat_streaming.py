@@ -14,22 +14,18 @@ from app.services.agent_service import AgentService
 class _Chunk:
     """最小流式分片：只暴露回答、思考与工具调用三个信号"""
 
-    def __init__(
-        self, content: str = "", reasoning: str | None = None, tool: bool = False
-    ):
+    def __init__(self, content: str = "", reasoning: str | None = None, tool: bool = False):
+        """初始化信息"""
         self.content = content
-        self.additional_kwargs = (
-            {"reasoning_content": reasoning} if reasoning is not None else {}
-        )
-        self.tool_call_chunks = (
-            [{"name": "lookup", "args": "", "id": "call-1", "index": 0}] if tool else []
-        )
+        self.additional_kwargs = {"reasoning_content": reasoning} if reasoning is not None else {}
+        self.tool_call_chunks = [{"name": "lookup", "args": "", "id": "call-1", "index": 0}] if tool else []
 
 
 class _FakeAgent:
     """按延迟回放事件的 Agent 替身"""
 
     def __init__(self, events: list[tuple[float, dict]], state: dict):
+        """初始化信息"""
         self.events = events
         self.state = state
 
@@ -53,15 +49,11 @@ def _install_agent(monkeypatch, events: list[tuple[float, dict]], state: dict) -
     monkeypatch.setattr(AgentService, "_get_agent", classmethod(fake_get_agent))
 
 
-async def _collect(
-    events: list[tuple[float, dict]], state: dict, **kwargs
-) -> tuple[list[dict], float]:
+async def _collect(events: list[tuple[float, dict]], state: dict, **kwargs) -> tuple[list[dict], float]:
     """收集 run_stream 事件并记录首 token 时间"""
     emitted = []
     started = time.monotonic()
-    async for event in AgentService.run_stream(
-        [{"role": "user", "content": "测试问题"}], **kwargs
-    ):
+    async for event in AgentService.run_stream([{"role": "user", "content": "测试问题"}], **kwargs):
         if event["type"] == "token" and "first_token_at" not in state:
             state["first_token_at"] = time.monotonic()
         emitted.append(event)
@@ -256,10 +248,7 @@ async def test_end_only_answer_is_still_emitted(monkeypatch):
     )
 
     emitted, _ = await _collect([], state)
-    assert (
-        "".join(e["data"]["text"] for e in emitted if e["type"] == "token")
-        == "完整回答"
-    )
+    assert "".join(e["data"]["text"] for e in emitted if e["type"] == "token") == "完整回答"
 
 
 def test_route_forwards_token_reset_and_sources_before_tokens(client, monkeypatch):
@@ -296,12 +285,8 @@ def test_route_forwards_token_reset_and_sources_before_tokens(client, monkeypatc
         """checkpoint 清理桩"""
         return None
 
-    monkeypatch.setattr(
-        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-    )
-    monkeypatch.setattr(
-        chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
-    )
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+    monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
 
     response = client.post(
         "/api/v1/chat/messages",
@@ -352,12 +337,8 @@ async def test_route_closes_local_tool_step_by_result(client, student, monkeypat
         """checkpoint 清理桩"""
         return None
 
-    monkeypatch.setattr(
-        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-    )
-    monkeypatch.setattr(
-        chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
-    )
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+    monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
 
     created = client.post("/api/v1/chat/sessions", json={}, headers=student)
     assert created.status_code == 201, created.text
@@ -409,12 +390,8 @@ def test_route_sets_current_question_for_whole_turn(client, monkeypatch):
         """checkpoint 清理桩"""
         return None
 
-    monkeypatch.setattr(
-        chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-    )
-    monkeypatch.setattr(
-        chat_router.AgentService, "clear_session_state", classmethod(fake_clear)
-    )
+    monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
+    monkeypatch.setattr(chat_router.AgentService, "clear_session_state", classmethod(fake_clear))
 
     response = client.post(
         "/api/v1/chat/messages",

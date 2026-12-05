@@ -1,13 +1,5 @@
 <script setup>
-/**
- * 特藏条目详情抽展。
- *
- * 展示顺序按「读者想知道什么」排：
- *   1) 提要（责任者/年代/载体/语种/关键词）—— 一眼确认是不是要找的这条
- *   2) 关系记录 —— 从正文抽取的显式关系，按谓词分组，带原文摘录
- *   3) 档案全文 —— 长文默认折叠，避免抽展里再套一层滚动条
- *   4) 来源与相邻条目 —— 数据从哪来，以及在本页列表里继续翻阅
- */
+/** 特藏条目详情抽展 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { extractErrorMessage } from '../../api/client'
 
@@ -21,11 +13,11 @@ import { evidenceOf } from '../../utils/tripleEvidence'
 import { safeExternalUrl } from '../../utils/url'
 
 const props = defineProps({
-  /** 要展示的条目 id；为空则不显示。 */
+  /** 要展示的条目 id；为空则不显示 */
   itemId: { type: Number, default: null },
-  /** 管理操作与索引状态只对管理员显示；由页面传入，组件不依赖全局登录态。 */
+  /** 管理操作与索引状态只对管理员显示；由页面传入，组件不依赖全局登录态 */
   isAdmin: { type: Boolean, default: false },
-  /** 当前列表中的相邻条目，用于抽展内继续翻阅。 */
+  /** 当前列表中的相邻条目，用于抽展内继续翻阅 */
   prevItem: { type: Object, default: null },
   nextItem: { type: Object, default: null },
 })
@@ -42,6 +34,7 @@ const contentExpanded = ref(false)
 const copyState = ref('idle')
 let copyTimer = null
 
+/** typeLabel信息 */
 function typeLabel(value) {
   return categoryLabel(value) || '特藏资料'
 }
@@ -54,18 +47,19 @@ const STATUS_LABEL = {
   failed: '失败',
   archived: '已归档',
 }
-/** 「已发布」是常态，不占一个标签位；只有异常状态才提示。 */
+/** 「已发布」是常态，不占一个标签位；只有异常状态才提示 */
 const showStatus = computed(() => {
   const status = item.value?.status
   return Boolean(status) && !['completed', 'published'].includes(status)
 })
-/** 类别已经在页眉里，正文不再重复；只有异常状态与管理员索引状态需要标签。 */
+/** 类别已经在页眉里，正文不再重复；只有异常状态与管理员索引状态需要标签 */
 const showBadges = computed(() => showStatus.value || props.isAdmin)
 const statusLabel = computed(() => STATUS_LABEL[item.value?.status] || item.value?.status || '')
 
-/** content 可能是很长的论文列表，按行渲染成列表比一大段文字好读。 */
+/** content 可能是很长的论文列表，按行渲染成列表比一大段文字好读 */
 const contentLines = ref([])
 
+/** splitContent信息 */
 function splitContent(text) {
   return String(text || '')
     .split(/\n+/)
@@ -79,7 +73,7 @@ const visibleContent = computed(() =>
   contentExpanded.value ? contentLines.value : contentLines.value.slice(0, CONTENT_PREVIEW),
 )
 
-/** 列表卡片只展示字符串关键词；详情里同样过滤，否则对象会渲染成 [object Object]。 */
+/** 列表卡片只展示字符串关键词；详情里同样过滤，否则对象会渲染成 [object Object] */
 const keywordTags = computed(() => {
   const words = Array.isArray(item.value?.keywords) ? item.value.keywords : []
   return words.filter((word) => typeof word === 'string' && word.trim())
@@ -96,6 +90,11 @@ const sourceHost = computed(() => {
 
 let loadSeq = 0
 
+/**
+ * 加载信息
+ *
+ * @param id 参数值
+ */
 async function load(id) {
   if (!id) {
     item.value = null
@@ -110,11 +109,11 @@ async function load(id) {
   contentExpanded.value = false
   copyState.value = 'idle'
   try {
-    // 两个请求互不依赖，并行取；triples 失败不该让整个详情打不开。
+    // 两个请求互不依赖，并行取；triples 失败不该让整个详情打不开
     const [detail, rels] = await Promise.all([
       api.getItem(id),
       api.getItemTriples(id).catch((e) => {
-        // 快速切换条目时，旧请求的失败不能写到新条目的关系区。
+        // 快速切换条目时，旧请求的失败不能写到新条目的关系区
         if (ticket === loadSeq) triplesError.value = extractErrorMessage(e, '关系加载失败')
         return []
       }),
@@ -141,7 +140,7 @@ const visibleTriples = computed(() =>
   triples.value.slice(0, showAllTriples.value ? triples.value.length : VISIBLE_TRIPLES),
 )
 
-/** 同一谓词合并成一组：一份档案里往往有十几条「发表」，平铺后很难扫。 */
+/** 同一谓词合并成一组：一份档案里往往有十几条「发表」，平铺后很难扫 */
 const tripleGroups = computed(() => {
   const groups = new Map()
   for (const triple of visibleTriples.value) {
@@ -152,10 +151,12 @@ const tripleGroups = computed(() => {
   return Array.from(groups, ([predicate, items]) => ({ predicate, items }))
 })
 
+/**
+ * copyLink信息
+ */
 async function copyLink() {
   try {
-    // 复制条目的规范地址，而不是当前页面地址：从展览页 / 管理页打开时，
-    // `location.href` 指向的是展览或管理界面，不是这条档案。
+    // 复制条目的规范地址，而不是当前页面地址：从展览页 / 管理页打开时， `location.href` 指向的是展览或管理界面，不是这条档案
     const base = String(import.meta.env.BASE_URL || '/').replace(/\/$/, '')
     const url = new URL(`${base}/special`, window.location.origin)
     url.searchParams.set('tab', 'items')
@@ -211,8 +212,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
       </header>
     </template>
 
-    <!-- 骨架走共享 AppSkeleton 的 dh 变体：本组件的 pulse 副本已删除（UX-03），
-         抽屉 Teleport 到 body 后令牌映射来自 .dh-modal。 -->
+    <!-- 骨架走共享 AppSkeleton 的 dh 变体：本组件的 pulse 副本已删除（UX-03）， -->
     <div v-if="loading" class="drawer-body">
       <AppSkeleton theme="dh" variant="card" :rows="4" label="正在载入档案" />
     </div>
@@ -234,8 +234,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
         <template v-if="item.has_content_archive"> · 已保留归档前原文</template>
       </p>
 
-      <!-- 学人条目的完整档案（论文 / 机构 / 合作网络）在独立页面；
-           抽展里给出明确入口，而不是让读者自己发现换页。 -->
+      <!-- 学人条目的完整档案（论文 / 机构 / 合作网络）在独立页面 -->
       <button
         v-if="item.is_scholar"
         class="btn btn-sm scholar-entry"
@@ -399,7 +398,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   margin: 0;
   font-size: var(--text-body-md);
   line-height: var(--leading-normal);
-  /* flex 子项默认 `min-width: auto`，长标题会把关闭按钮挤出可视区。 */
+  /** flex 子项默认 `min-width: auto`，长标题会把关闭按钮挤出可视区 */
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -431,7 +430,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   padding: var(--space-4);
   overflow-y: auto;
 }
-/* 学人档案入口：主按钮 + 一行说明，放在著录字段之前让动线第一眼可见 */
+/** 学人档案入口：主按钮 + 一行说明，放在著录字段之前让动线第一眼可见 */
 .scholar-entry {
   display: flex;
   align-items: center;
@@ -452,8 +451,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   gap: 6px;
   margin-bottom: var(--space-3);
 }
-/* 抽屉里的小片是「描边 + 按状态换描边色」，与共享的 `.badge`（语义色实心胶囊）
-   形状不同，所以另起页面内的名字。 */
+/** 抽屉里的小片是「描边 + 按状态换描边色」，与共享的 `.badge`（语义色实心胶囊） */
 .idd-badge {
   display: inline-flex;
   align-items: center;

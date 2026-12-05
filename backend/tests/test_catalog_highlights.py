@@ -75,9 +75,7 @@ class TestHighlightParsers:
 
     def test_parse_borrow_table(self):
         """解析热门借阅表格的字段"""
-        spec = HighlightGroupSpec(
-            "opac", "borrow", "热门借阅", "", "https://example.test", ""
-        )
+        spec = HighlightGroupSpec("opac", "borrow", "热门借阅", "", "https://example.test", "")
         items = _parse_opac_table(OPAC_BORROW_HTML, spec)
         assert len(items) == 1
         item = items[0]
@@ -91,9 +89,7 @@ class TestHighlightParsers:
 
     def test_parse_score_table_reads_star_image(self):
         """从评分表格读出星级与评价人次"""
-        spec = HighlightGroupSpec(
-            "opac", "score", "热门评分", "", "https://example.test", ""
-        )
+        spec = HighlightGroupSpec("opac", "score", "热门评分", "", "https://example.test", "")
         items = _parse_opac_table(OPAC_SCORE_HTML, spec)
         assert items[0]["metric_name"] == "总体评价"
         assert items[0]["metric_value"] == "5 星"
@@ -101,9 +97,7 @@ class TestHighlightParsers:
 
     def test_parse_hot_searches(self):
         """解析热门检索词与次数"""
-        spec = HighlightGroupSpec(
-            "opac", "search", "热门检索词", "", "https://example.test", ""
-        )
+        spec = HighlightGroupSpec("opac", "search", "热门检索词", "", "https://example.test", "")
         items = _parse_hot_searches(SEARCH_HTML, spec)
         assert [item["title"] for item in items] == ["人工智能", "机器学习"]
         assert items[0]["metric_value"] == "10"
@@ -172,21 +166,15 @@ class TestHighlightSyncAndAPI:
             raise service.CatalogHighlightError("unexpected URL")
 
         monkeypatch.setattr(service, "_fetch", fake_fetch)
-        login = client.post(
-            "/api/v1/auth/login", data={"username": "admin", "password": "123456"}
-        )
+        login = client.post("/api/v1/auth/login", data={"username": "admin", "password": "123456"})
         admin = {"Authorization": f"Bearer {login.json()['access_token']}"}
         # 刷新改为后台任务：202 只表示已受理，结果要按 task_id 取
-        refreshed = client.post(
-            "/api/v1/admin/catalog/highlights/refresh", headers=admin
-        )
+        refreshed = client.post("/api/v1/admin/catalog/highlights/refresh", headers=admin)
         assert refreshed.status_code == 202, refreshed.text
         task = wait_for_task(client, admin, refreshed.json()["task_id"])
         assert task["status"] == "done", task
         results = task["result"]
-        assert any(
-            row["kind"] == "borrow" and row["status"] == "success" for row in results
-        )
+        assert any(row["kind"] == "borrow" and row["status"] == "success" for row in results)
 
         response = client.get("/api/v1/catalog/highlights", params={"limit": 2})
         assert response.status_code == 200, response.text
@@ -210,9 +198,7 @@ class TestHighlightSyncAndAPI:
 
         still_there = client.get("/api/v1/catalog/highlights", params={"limit": 2})
         assert still_there.status_code == 200
-        borrow_after = next(
-            group for group in still_there.json()["groups"] if group["kind"] == "borrow"
-        )
+        borrow_after = next(group for group in still_there.json()["groups"] if group["kind"] == "borrow")
         assert borrow_after["items"][0]["marc_no"] == "0000000001"
 
     def test_refresh_requires_admin(self, client):
@@ -223,21 +209,13 @@ class TestHighlightSyncAndAPI:
     def test_refresh_off_mode_returns_503_with_fixed_copy(self, client, admin):
         """off 模式手动刷新返回 503 且不受理后台任务"""
         # 任务注册表是进程级的，断言只针对本次请求新增的任务
-        before = {
-            task["id"]
-            for task in client.get("/api/v1/admin/tasks", headers=admin).json()
-        }
-        response = client.post(
-            "/api/v1/admin/catalog/highlights/refresh", headers=admin
-        )
+        before = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
+        response = client.post("/api/v1/admin/catalog/highlights/refresh", headers=admin)
         assert response.status_code == 503, response.text
         assert response.json()["detail"] == (
             "在线数据模式已关闭，无法刷新热门榜与书单；可在配置中将 ONLINE_DATA_MODE 设为 on 后重试"
         )
-        after = {
-            task["id"]
-            for task in client.get("/api/v1/admin/tasks", headers=admin).json()
-        }
+        after = {task["id"] for task in client.get("/api/v1/admin/tasks", headers=admin).json()}
         assert not (after - before), "off 模式的手动刷新不应受理任何后台任务"
 
 
@@ -248,9 +226,7 @@ class TestPopularBooksTool:
         """工具输出携带栏目名、书目与指标"""
         from app.tools import book_highlights
 
-        spec = HighlightGroupSpec(
-            "opac", "borrow", "热门借阅", "近 3 个月借阅次数", "", ""
-        )
+        spec = HighlightGroupSpec("opac", "borrow", "热门借阅", "近 3 个月借阅次数", "", "")
         item = CatalogHighlightItem(
             source="opac",
             kind="borrow",
@@ -268,9 +244,7 @@ class TestPopularBooksTool:
             return spec, [item], "2026-01-01T00:00:00"
 
         monkeypatch.setattr(book_highlights, "load_group_items", fake_load_group_items)
-        result = await book_highlights.get_book_highlights.ainvoke(
-            {"kind": "borrow", "limit": 5}
-        )
+        result = await book_highlights.get_book_highlights.ainvoke({"kind": "borrow", "limit": 5})
         assert "热门借阅" in result
         assert "测试热门书" in result
         assert "借阅册次 9" in result

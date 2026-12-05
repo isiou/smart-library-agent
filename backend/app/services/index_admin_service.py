@@ -55,6 +55,7 @@ _status_cache_lock = asyncio.Lock()
 
 
 def _invalidate_status_cache() -> None:
+    """invalidate状态缓存信息"""
     global _status_cache
     _status_cache = None
 
@@ -64,6 +65,7 @@ class IndexJobBusyError(RuntimeError):
 
 
 def _safe_int(value: Any) -> int | None:
+    """safe整数信息"""
     if value is None or value == "":
         return None
     try:
@@ -95,9 +97,7 @@ def _vector_scan(
         if entry_id is None or entry_id not in valid_ids:
             orphan_ids.append(str(vector_id))
             if len(orphan_entry_values) < 10:
-                orphan_entry_values.append(
-                    str((metadata or {}).get("entry_id", "（无）"))
-                )
+                orphan_entry_values.append(str((metadata or {}).get("entry_id", "（无）")))
             continue
         vector_entry_ids.add(entry_id)
         if public_ids is not None:
@@ -120,9 +120,8 @@ def _vector_scan(
     }
 
 
-def _delete_vector_ids(
-    collection_name: str, ids: list[str], *, chunk_size: int = 500
-) -> int:
+def _delete_vector_ids(collection_name: str, ids: list[str], *, chunk_size: int = 500) -> int:
+    """删除向量ids信息"""
     if not ids:
         return 0
     collection = get_or_create_collection(collection_name)
@@ -152,9 +151,8 @@ def _purge_collection(collection_name: str) -> int:
     return before
 
 
-def _health(
-    total: int, indexed: int, indexable: int, missing: int, orphan: int
-) -> tuple[str, str]:
+def _health(total: int, indexed: int, indexable: int, missing: int, orphan: int) -> tuple[str, str]:
+    """health信息"""
     if total == 0:
         return "empty", "暂无数据"
     if missing or orphan:
@@ -167,14 +165,10 @@ def _health(
 async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
     """按集合统计数据库侧索引数据"""
     if key == KNOWLEDGE:
-        total = (
-            await session.execute(select(func.count(KnowledgeEntry.id)))
-        ).scalar() or 0
+        total = (await session.execute(select(func.count(KnowledgeEntry.id)))).scalar() or 0
         indexed = (
             await session.execute(
-                select(func.count(KnowledgeEntry.id)).where(
-                    KnowledgeEntry.is_vectorized.is_(True)
-                )
+                select(func.count(KnowledgeEntry.id)).where(KnowledgeEntry.is_vectorized.is_(True))
             )
         ).scalar() or 0
         empty = (
@@ -184,11 +178,7 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
                 )
             )
         ).scalar() or 0
-        rows = (
-            await session.execute(
-                select(KnowledgeEntry.id, KnowledgeEntry.is_vectorized)
-            )
-        ).all()
+        rows = (await session.execute(select(KnowledgeEntry.id, KnowledgeEntry.is_vectorized))).all()
         public_ids = None
         public_indexed = None
         archived = None
@@ -196,30 +186,20 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
     elif key == REGULATIONS:
         total = (await session.execute(select(func.count(Regulation.id)))).scalar() or 0
         indexed = (
-            await session.execute(
-                select(func.count(Regulation.id)).where(
-                    Regulation.is_vectorized.is_(True)
-                )
-            )
+            await session.execute(select(func.count(Regulation.id)).where(Regulation.is_vectorized.is_(True)))
         ).scalar() or 0
         empty = (
             await session.execute(
-                select(func.count(Regulation.id)).where(
-                    func.length(func.trim(Regulation.content)) == 0
-                )
+                select(func.count(Regulation.id)).where(func.length(func.trim(Regulation.content)) == 0)
             )
         ).scalar() or 0
-        rows = (
-            await session.execute(select(Regulation.id, Regulation.is_vectorized))
-        ).all()
+        rows = (await session.execute(select(Regulation.id, Regulation.is_vectorized))).all()
         public_ids = None
         public_indexed = None
         archived = None
         indexable = max(total - empty, 0)
     else:
-        total = (
-            await session.execute(select(func.count(SpecialCollectionItem.id)))
-        ).scalar() or 0
+        total = (await session.execute(select(func.count(SpecialCollectionItem.id)))).scalar() or 0
         indexed = (
             await session.execute(
                 select(func.count(SpecialCollectionItem.id)).where(
@@ -237,21 +217,13 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
                 )
             )
         ).all()
-        public_ids = {
-            int(row.id)
-            for row in rows
-            if (row.status or "").lower() != scs.ARCHIVED_STATUS
-        }
-        public_indexed = sum(
-            1 for row in rows if int(row.id) in public_ids and bool(row.is_vectorized)
-        )
+        public_ids = {int(row.id) for row in rows if (row.status or "").lower() != scs.ARCHIVED_STATUS}
+        public_indexed = sum(1 for row in rows if int(row.id) in public_ids and bool(row.is_vectorized))
         archived = total - len(public_ids)
         indexable = total
 
     valid_ids = {int(row[0]) for row in rows}
-    expected_ids = {
-        int(row[0]) for row in rows if (row[2] if key == SPECIAL else row[1])
-    }
+    expected_ids = {int(row[0]) for row in rows if (row[2] if key == SPECIAL else row[1])}
     return {
         "total": total,
         "indexed": indexed,
@@ -268,7 +240,14 @@ async def _sql_snapshot(session: AsyncSession, key: str) -> dict[str, Any]:
 
 
 async def collect_status(session: AsyncSession) -> dict[str, Any]:
-    """扫描并统一返回索引状态"""
+    """扫描并统一返回索引状态
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     global _status_cache
     if _ACTIVE_JOB_ID:
         return await _collect_status_uncached(session)
@@ -279,10 +258,7 @@ async def collect_status(session: AsyncSession) -> dict[str, Any]:
 
     async with _status_cache_lock:
         now = time.monotonic()
-        if (
-            _status_cache is not None
-            and now - _status_cache[0] < _STATUS_CACHE_TTL_SECONDS
-        ):
+        if _status_cache is not None and now - _status_cache[0] < _STATUS_CACHE_TTL_SECONDS:
             return copy.deepcopy(_status_cache[1])
         result = await _collect_status_uncached(session)
         _status_cache = (time.monotonic(), result)
@@ -377,11 +353,7 @@ async def _collect_status_uncached(session: AsyncSession) -> dict[str, Any]:
 
     active = _JOBS.get(_ACTIVE_JOB_ID) if _ACTIVE_JOB_ID else None
     last = next(
-        (
-            job
-            for job in reversed(list(_JOBS.values()))
-            if job.get("status") != "running"
-        ),
+        (job for job in reversed(list(_JOBS.values())) if job.get("status") != "running"),
         None,
     )
     return {
@@ -414,12 +386,20 @@ def _job_view(job: dict[str, Any]) -> dict[str, Any]:
 
 
 def get_job(job_id: str) -> dict[str, Any] | None:
-    """按标识查询任务快照"""
+    """按标识查询任务快照
+
+    Args:
+        job_id: 文本结果
+
+    Returns:
+        处理结果
+    """
     job = _JOBS.get(job_id)
     return _job_view(job) if job else None
 
 
 def _trim_jobs() -> None:
+    """trimjobs信息"""
     finished = [job for job in _JOBS.values() if job["status"] != "running"]
     for job in finished[:-_JOB_LIMIT]:
         _JOBS.pop(job["id"], None)
@@ -435,6 +415,9 @@ def start_rebuild(keys: list[str], *, purge: bool = False) -> dict[str, Any]:
     Raises:
         IndexJobBusyError: 已有任务在运行
         ValueError: 集合 key 未知
+
+    Returns:
+        处理结果
     """
     global _ACTIVE_JOB_ID
     if _ACTIVE_JOB_ID:
@@ -471,12 +454,14 @@ def start_rebuild(keys: list[str], *, purge: bool = False) -> dict[str, Any]:
 
 
 def _clear_active(job_id: str) -> None:
+    """清空active信息"""
     global _ACTIVE_JOB_ID
     if job_id == _ACTIVE_JOB_ID:
         _ACTIVE_JOB_ID = None
 
 
 def _advance(job: dict[str, Any], done: int, total: int | None = None) -> None:
+    """advance信息"""
     if total is not None:
         job["total"] = max(int(total), 0)
     job["done"] = max(0, min(int(done), job["total"] or int(done)))
@@ -495,20 +480,14 @@ async def _index_with_retry(fn, *args):
     raise last_error  # type: ignore[misc]
 
 
-async def _target_total(
-    session: AsyncSession, keys: list[str], *, include_archived: bool
-) -> int:
+async def _target_total(session: AsyncSession, keys: list[str], *, include_archived: bool) -> int:
     """统计参与重建的条目总数"""
     total = 0
     for key in keys:
         if key == KNOWLEDGE:
-            total += (
-                await session.execute(select(func.count(KnowledgeEntry.id)))
-            ).scalar() or 0
+            total += (await session.execute(select(func.count(KnowledgeEntry.id)))).scalar() or 0
         elif key == REGULATIONS:
-            total += (
-                await session.execute(select(func.count(Regulation.id)))
-            ).scalar() or 0
+            total += (await session.execute(select(func.count(Regulation.id)))).scalar() or 0
         else:
             stmt = select(func.count(SpecialCollectionItem.id))
             if not include_archived:
@@ -522,15 +501,9 @@ async def _target_total(
     return total
 
 
-async def _rebuild_knowledge(
-    session: AsyncSession, job: dict[str, Any], base: int
-) -> dict[str, Any]:
+async def _rebuild_knowledge(session: AsyncSession, job: dict[str, Any], base: int) -> dict[str, Any]:
     """逐条重建知识库向量并回写标记"""
-    entries = (
-        (await session.execute(select(KnowledgeEntry).order_by(KnowledgeEntry.id)))
-        .scalars()
-        .all()
-    )
+    entries = (await session.execute(select(KnowledgeEntry).order_by(KnowledgeEntry.id))).scalars().all()
     # 嵌入前结束读事务
     await session.commit()
     indexed = 0
@@ -545,9 +518,7 @@ async def _rebuild_knowledge(
         except Exception as exc:
             # 重建失败时标记未索引
             entry.is_vectorized = False
-            errors.append(
-                {"id": entry.id, "title": entry.title, "error": str(exc)[:300]}
-            )
+            errors.append({"id": entry.id, "title": entry.title, "error": str(exc)[:300]})
         else:
             if written > 0:
                 entry.is_vectorized = True
@@ -585,15 +556,9 @@ def _vectorize_regulation(reg: Regulation) -> int:
     )
 
 
-async def _rebuild_regulations(
-    session: AsyncSession, job: dict[str, Any], base: int
-) -> dict[str, Any]:
+async def _rebuild_regulations(session: AsyncSession, job: dict[str, Any], base: int) -> dict[str, Any]:
     """逐条重建规章向量并回写标记"""
-    regulations = (
-        (await session.execute(select(Regulation).order_by(Regulation.id)))
-        .scalars()
-        .all()
-    )
+    regulations = (await session.execute(select(Regulation).order_by(Regulation.id))).scalars().all()
     await session.commit()
     indexed = 0
     skipped = 0
@@ -632,18 +597,18 @@ async def _rebuild_special(
     session: AsyncSession, job: dict[str, Any], base: int, *, include_archived: bool
 ) -> dict[str, Any]:
     """委托特藏服务重建向量并汇总结果"""
-    job["current"] = (
-        "特藏数字人文：重建全部条目"
-        if include_archived
-        else "特藏数字人文：重建活跃条目"
-    )
+    job["current"] = "特藏数字人文：重建全部条目" if include_archived else "特藏数字人文：重建活跃条目"
 
     def progress(done: int, _total: int) -> None:
+        """progress信息
+
+        Args:
+            done: 整数结果
+            _total: 整数结果
+        """
         _advance(job, base + done)
 
-    stats = await scs.reindex_items(
-        session, force=True, include_archived=include_archived, progress=progress
-    )
+    stats = await scs.reindex_items(session, force=True, include_archived=include_archived, progress=progress)
     return {
         "key": SPECIAL,
         "label": INDEX_DEFINITIONS[SPECIAL]["label"],
@@ -665,17 +630,11 @@ async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> Non
             if purge:
                 # 先标记未索引再清理向量
                 if KNOWLEDGE in keys:
-                    await session.execute(
-                        update(KnowledgeEntry).values(is_vectorized=False)
-                    )
+                    await session.execute(update(KnowledgeEntry).values(is_vectorized=False))
                 if REGULATIONS in keys:
-                    await session.execute(
-                        update(Regulation).values(is_vectorized=False)
-                    )
+                    await session.execute(update(Regulation).values(is_vectorized=False))
                 if SPECIAL in keys:
-                    await session.execute(
-                        update(SpecialCollectionItem).values(is_vectorized=False)
-                    )
+                    await session.execute(update(SpecialCollectionItem).values(is_vectorized=False))
                 await session.commit()
                 purged = 0
                 for key in keys:
@@ -694,9 +653,7 @@ async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> Non
                 elif key == REGULATIONS:
                     result = await _rebuild_regulations(session, job, base)
                 else:
-                    result = await _rebuild_special(
-                        session, job, base, include_archived=purge
-                    )
+                    result = await _rebuild_special(session, job, base, include_archived=purge)
                 job["results"].append(result)
                 base = job["done"]
             job["phase"] = "完成"
@@ -713,7 +670,17 @@ async def _run_rebuild(job: dict[str, Any], keys: list[str], purge: bool) -> Non
 
 
 async def clean_orphan_vectors(session: AsyncSession) -> dict[str, Any]:
-    """删除数据库中已不存在条目的向量"""
+    """删除数据库中已不存在条目的向量
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        处理结果
+
+    Raises:
+        IndexJobBusyError: 异常情形
+    """
     if _ACTIVE_JOB_ID:
         raise IndexJobBusyError("索引任务运行期间不能清理向量")
     results = []

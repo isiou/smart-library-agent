@@ -7,6 +7,7 @@ from app.database.session import async_session
 
 
 async def _user_id(username: str) -> int:
+    """用户标识信息"""
     async with async_session() as session:
         user_id = await session.scalar(select(User.id).where(User.username == username))
     assert user_id is not None, f"测试用户 {username} 不存在"
@@ -14,6 +15,12 @@ async def _user_id(username: str) -> int:
 
 
 async def _add_record(user_id: int, title: str) -> None:
+    """add记录信息
+
+    Args:
+        user_id: 整数结果
+        title: 文本结果
+    """
     async with async_session() as session:
         session.add(
             RecommendationRecord(
@@ -28,11 +35,18 @@ async def _add_record(user_id: int, title: str) -> None:
 
 
 def test_clear_recommendations_requires_login(client):
+    """测试清空recommendationsrequires登录信息"""
     response = client.delete("/api/v1/memory/recommendations")
     assert response.status_code == 401
 
 
 async def test_student_clears_only_own_recommendations(client, student):
+    """测试学生clearsownrecommendations信息
+
+    Args:
+        client: 客户端参数
+        student: 学生参数
+    """
     student_id = await _user_id("student1")
     admin_id = await _user_id("admin")
     await _add_record(student_id, "学生测试书")
@@ -45,9 +59,7 @@ async def test_student_clears_only_own_recommendations(client, student):
         async with async_session() as session:
             student_records = (
                 await session.scalars(
-                    select(RecommendationRecord).where(
-                        RecommendationRecord.user_id == student_id
-                    )
+                    select(RecommendationRecord).where(RecommendationRecord.user_id == student_id)
                 )
             ).all()
             admin_records = (

@@ -1,13 +1,4 @@
-/**
- * 图表配色（唯一来源）。
- *
- * ECharts 与 G6 只接受具体颜色值，读不了 CSS 变量的名字，所以色板必须落成字面值。
- * 落成字面值就会漂移 —— 三张图各写一份，改主题时必然漏掉一两张。这里集中一份，
- * 并在注释里标明它对应 style.css 的哪个令牌；新增图表一律从这里取色。
- *
- * 色板以主蓝打头，后面五档沿用绿 / 青 / 金 / 紫 / 灰：
- * 图表要的是系列之间两两可辨，全刷成蓝反而分不清，所以只把第一序列对齐品牌色。
- */
+/** 图表配色（唯一来源） */
 
 export const CHART_COLORS = [
   '#2563eb', // --color-primary 主蓝
@@ -18,15 +9,11 @@ export const CHART_COLORS = [
   '#64748b', // 灰（图表专用）
 ]
 
-/** 连续色阶（热力图）：浅蓝 → 中蓝 → 主蓝。暗色下反转为深蓝底 → 亮蓝。 */
+/** 连续色阶（热力图）：浅蓝 → 中蓝 → 主蓝 */
 export const CHART_SCALE_LIGHT = ['#eff6ff', '#93c5fd', '#2563eb']
 export const CHART_SCALE_DARK = ['#1e3a5f', '#2563eb', '#93c5fd']
 
-/**
- * 亮色令牌兜底值：与 style.css 的 :root 定义一致。
- * readChartPalette() 的六个 fallback 以前是散落的字面值（第 3 份拷贝），
- * 现在统一从这一份派生，避免改主题时漏改；readChartPalette() 的返回值不变。
- */
+/** 亮色令牌兜底值：与 style.css 的 :root 定义一致 */
 export const CHART_LIGHT_FALLBACKS = Object.freeze({
   text: '#0f172a',
   muted: '#5b6b7f',
@@ -36,7 +23,7 @@ export const CHART_LIGHT_FALLBACKS = Object.freeze({
   accentText: '#2563eb',
 })
 
-/** 图谱节点类型色：graphModel.js 的 TYPE_COLORS 从这里派生。 */
+/** 图谱节点类型色：graphModel.js 的 TYPE_COLORS 从这里派生 */
 export const GRAPH_TYPE_COLORS = Object.freeze({
   person: '#c0392b',
   place: '#2e7d32',
@@ -48,7 +35,7 @@ export const GRAPH_TYPE_COLORS = Object.freeze({
   concept: '#6b7280',
 })
 
-/** 特藏分类色：与图谱节点色同源，只换业务 key（useSpecialItems.js 使用）。 */
+/** 特藏分类色：与图谱节点色同源，只换业务 key（useSpecialItems.js 使用） */
 export const COLLECTION_TYPE_COLORS = Object.freeze({
   minnan: GRAPH_TYPE_COLORS.person,
   hongshu: GRAPH_TYPE_COLORS.place,
@@ -56,7 +43,7 @@ export const COLLECTION_TYPE_COLORS = Object.freeze({
   other: GRAPH_TYPE_COLORS.concept,
 })
 
-/** G6 图谱画布读 --dh-* 令牌时的兜底色（无 DOM / 令牌尚未就绪）。 */
+/** G6 图谱画布读 --dh-* 令牌时的兜底色（无 DOM / 令牌尚未就绪） */
 export const DH_GRAPH_THEME = Object.freeze({
   label: '#1f2937',
   muted: '#6b6153',
@@ -65,14 +52,14 @@ export const DH_GRAPH_THEME = Object.freeze({
   accent: '#9b2c22',
 })
 
-/** 社群关系图的固定语义色（DH 暖纸子主题，不随明暗切换）。 */
+/** 社群关系图的固定语义色（DH 暖纸子主题，不随明暗切换） */
 export const COMMUNITY_GRAPH_COLORS = Object.freeze({
   theme: '#9b2c22', // 兴趣主题节点：DH 强调红
   neutral: '#a8a49a', // 未聚类 / 兴趣连线：中性灰（--dh-scene-tooltip）
   peer: CHART_COLORS[3], // 同好连线：暖金，与色板第 4 档同源
 })
 
-/** 三维馆藏场景（LayoutScene.vue）的固定配色：深底剖切模型，明暗同值。 */
+/** 三维馆藏场景（LayoutScene.vue）的固定配色：深底剖切模型，明暗同值 */
 export const LAYOUT_SCENE_COLORS = Object.freeze({
   bg: 0x17181a,
   edge: 0x2b2c2e,
@@ -93,13 +80,7 @@ export const LAYOUT_SCENE_COLORS = Object.freeze({
   }),
 })
 
-/**
- * 读取当前主题下的图表配色。颜色从 CSS 变量读，主题切换后重新调用即可。
- * 变量缺失时退回与 style.css 一致的亮色值，避免图表在令牌尚未就绪时变成黑色。
- *
- * 明暗判定读的是 `<html data-theme>` 而不是 `prefers-color-scheme`：
- * 手动选择浅/深色时必须压过系统设置（见 composables/useThemeMode.js）。
- */
+/** 读取当前主题下的图表配色 */
 export function readChartPalette() {
   const style = getComputedStyle(document.documentElement)
   const read = (name, fallback) => style.getPropertyValue(name).trim() || fallback
@@ -117,11 +98,7 @@ export function readChartPalette() {
   }
 }
 
-/**
- * 同步 / 索引状态图的语义色：与 style.css 的语义色同源。
- * 之前 AdminSyncView 与 AdminDashboardView 各写一份十六进制，调色必然漏掉一处；
- * 这里集中登记，ECharts 仍然是字面值，但只有这一份。
- */
+/** 同步 / 索引状态图的语义色：与 style.css 的语义色同源 */
 export const CHART_STATUS_COLORS = Object.freeze({
   success: CHART_COLORS[1], // --color-success
   partial: '#d97706', // --color-warning

@@ -18,6 +18,7 @@ assert.deepEqual(parseFrame('event: token\ndata: {"text":"a"}\ndata: '), {
 assert.equal(parseFrame('event: token\ndata: {bad json'), null)
 assert.equal(parseFrame('event: ping\n: heartbeat'), null)
 
+/** collect信息 */
 function collect(chunks) {
   const frames = []
   let buffer = ''

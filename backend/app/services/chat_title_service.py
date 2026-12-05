@@ -44,16 +44,15 @@ def clean_title(raw: str) -> str:
 
     Args:
         raw: 模型原始输出
+
+    Returns:
+        文本结果
     """
     text = (raw or "").replace("\r", " ").replace("\n", " ").strip()
     text = _PREFIX_RE.sub("", text)
     # 仅剥离一层包裹字符
     for left, right in _WRAPPERS:
-        if (
-            text.startswith(left)
-            and text.endswith(right)
-            and len(text) > len(left) + len(right)
-        ):
+        if text.startswith(left) and text.endswith(right) and len(text) > len(left) + len(right):
             text = text[len(left) : -len(right)].strip()
             break
     text = re.sub(r"\s+", " ", text).strip()
@@ -62,7 +61,14 @@ def clean_title(raw: str) -> str:
 
 
 def fallback_title(first_message: str) -> str:
-    """从首句截取回退标题"""
+    """从首句截取回退标题
+
+    Args:
+        first_message: 文本结果
+
+    Returns:
+        文本结果
+    """
     return re.sub(r"\s+", " ", (first_message or "").strip())[:50]
 
 
@@ -83,7 +89,14 @@ def _extract_text(message: object) -> str:
 
 
 async def generate_session_title(first_message: str) -> str:
-    """调用模型生成会话标题"""
+    """调用模型生成会话标题
+
+    Args:
+        first_message: 文本结果
+
+    Returns:
+        文本结果
+    """
     source = re.sub(r"\s+", " ", (first_message or "").strip())[:_SOURCE_MAX_CHARS]
     if not source:
         return ""

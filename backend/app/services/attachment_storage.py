@@ -16,15 +16,28 @@ class AttachmentStorage(Protocol):
     """附件字节读写接口"""
 
     def save(self, key: str, data: bytes) -> None:
-        """写入附件字节"""
+        """写入附件字节
+
+        Args:
+            key: 文本结果
+            data: 数据参数
+        """
         ...
 
     def load(self, key: str) -> bytes:
-        """读取附件字节"""
+        """读取附件字节
+
+        Args:
+            key: 文本结果
+        """
         ...
 
     def delete(self, key: str) -> None:
-        """删除附件"""
+        """删除附件
+
+        Args:
+            key: 文本结果
+        """
         ...
 
 
@@ -32,6 +45,7 @@ class LocalAttachmentStorage:
     """本地文件附件存储实现"""
 
     def __init__(self, root: str | Path) -> None:
+        """初始化信息"""
         self.root = Path(root)
 
     def _path(self, key: str) -> Path:
@@ -45,17 +59,33 @@ class LocalAttachmentStorage:
         return path
 
     def save(self, key: str, data: bytes) -> None:
-        """写入附件字节到本地文件"""
+        """写入附件字节到本地文件
+
+        Args:
+            key: 文本结果
+            data: 数据参数
+        """
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
 
     def load(self, key: str) -> bytes:
-        """从本地文件读取附件字节"""
+        """从本地文件读取附件字节
+
+        Args:
+            key: 文本结果
+
+        Returns:
+            处理结果
+        """
         return self._path(key).read_bytes()
 
     def delete(self, key: str) -> None:
-        """删除本地附件文件"""
+        """删除本地附件文件
+
+        Args:
+            key: 文本结果
+        """
         self._path(key).unlink(missing_ok=True)
 
 
@@ -63,5 +93,9 @@ _storage: AttachmentStorage = LocalAttachmentStorage(ATTACHMENT_STORAGE_DIR)
 
 
 def get_storage() -> AttachmentStorage:
-    """返回当前附件存储实例"""
+    """返回当前附件存储实例
+
+    Returns:
+        处理结果
+    """
     return _storage

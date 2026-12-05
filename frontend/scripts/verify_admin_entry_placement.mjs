@@ -1,24 +1,22 @@
-// 检查管理操作入口是否放在“问题出现的地方”，页面级管理操作必须在页头且对所有 tab 可见
-// 回归绊线：建立向量索引曾放在知识图谱 tab 的筛选栏，而未索引标签在特藏资源 tab 的卡片上，端点与按钮都在但用户找不到
-// 回归绊线：后端有能力而前端没有入口有两种形态，一是没有入口，二是入口在用户不会去看的地方
-// 用法：node scripts/verify_admin_entry_placement.mjs
+// 校验页面级管理操作入口位于页头且唯一
 
 import fs from 'node:fs'
 
 const FILE = 'src/views/SpecialCollectionView.vue'
 
-// 页面级管理操作不属于任何一个 tab，必须在页头
+// 页面级管理操作入口置于页头
 const PAGE_LEVEL_ACTIONS = [{ binding: '@click="reindexAll"', label: '建立向量索引' }]
 
 const src = fs.readFileSync(FILE, 'utf-8')
-// 先清掉注释再找入口，被注释掉的代码不算入口，HTML 注释替换成等量空格以保留行号
+// 清除注释后定位入口
 const lines = src
-  .replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ' '))
+  .replace(/<!-- [\s\S]*? -->/g, (comment) => comment.replace(/[^\n]/g, ' '))
   .replace(/^\s*\/\/.*$/gm, '')
   .split('\n')
 
 const problems = []
 
+/** line信息 */
 function lineOf(needle, from = 1) {
   for (let i = from - 1; i < lines.length; i += 1) {
     if (lines[i].includes(needle)) return i + 1
@@ -26,7 +24,12 @@ function lineOf(needle, from = 1) {
   return null
 }
 
-// 找到每个 `<section v-if="tab === 'x'">` 的行号区间
+// 定位各 tab 的 section 行号区间
+/**
+ * 标签页Sections信息
+ *
+ * @returns 处理结果
+ */
 function tabSections() {
   const out = []
   lines.forEach((line, index) => {
@@ -76,7 +79,7 @@ for (const action of PAGE_LEVEL_ACTIONS) {
     continue
   }
 
-  // 重复也要报，只取第一处会让页头一份加另一个 tab 一份的定义照样通过，改时容易只改一处
+  // 校验管理操作入口不重复
   if (occurrences.length > 1) {
     problems.push(`${action.label}：入口出现 ${occurrences.length} 次（第 ${occurrences.join('/')} 行）`)
     console.log(`  FAIL ${action.label}：入口重复，出现在第 ${occurrences.join('、')} 行`)

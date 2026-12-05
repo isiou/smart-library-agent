@@ -15,7 +15,11 @@ _HOOK_NAME = "_convert_responses_chunk_to_generation_chunk"
 
 
 def install_reasoning_text_stream() -> bool:
-    """安装思考正文流式适配并报告是否生效"""
+    """安装思考正文流式适配并报告是否生效
+
+    Returns:
+        布尔结果
+    """
     import langchain_openai.chat_models.base as base
 
     original = getattr(base, _HOOK_NAME, None)
@@ -37,13 +41,24 @@ def install_reasoning_text_stream() -> bool:
         *args: Any,
         **kwargs: Any,
     ) -> tuple[int, int, int, ChatGenerationChunk | None]:
+        """convert信息
+
+        Args:
+            chunk: 分块参数
+            current_index: 整数结果
+            current_output_index: 整数结果
+            current_sub_index: 整数结果
+            args: 参数参数
+            kwargs: 参数参数
+
+        Returns:
+            处理结果
+        """
         if getattr(chunk, "type", None) == "response.reasoning_text.delta":
             delta = getattr(chunk, "delta", "") or ""
             if delta:
                 # 同一输出条目的 output_index 以首次出现为准
-                item_id = getattr(getattr(chunk, "item", None), "id", None) or getattr(
-                    chunk, "item_id", None
-                )
+                item_id = getattr(getattr(chunk, "item", None), "id", None) or getattr(chunk, "item_id", None)
                 item_output_indices = kwargs.get("item_output_indices")
                 output_index = getattr(chunk, "output_index", current_output_index)
                 if item_output_indices is not None and item_id is not None:

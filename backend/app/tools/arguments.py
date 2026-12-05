@@ -17,11 +17,32 @@ def tool_guard(
 
     Args:
         message: 异常时的固定提示
+
+    Returns:
+        处理结果
     """
 
     def decorator(func: Callable[..., Awaitable[str]]) -> Callable[..., Awaitable[str]]:
+        """decorator信息
+
+        Args:
+            func: 参数值
+
+        Returns:
+            处理结果
+        """
+
         @wraps(func)
         async def wrapper(*args, **kwargs) -> str:
+            """wrapper信息
+
+            Args:
+                args: 参数参数
+                kwargs: 参数参数
+
+            Returns:
+                文本结果
+            """
             try:
                 return await func(*args, **kwargs)
             except Exception:
@@ -39,6 +60,9 @@ def clean_text(value: object, *, max_chars: int = 200) -> str:
     Args:
         value: 原始入参
         max_chars: 截断上限
+
+    Returns:
+        文本结果
     """
     return str(value or "").strip()[:max_chars]
 
@@ -51,6 +75,9 @@ def clamp_int(value: object, *, default: int, minimum: int, maximum: int) -> int
         default: 非法值默认值
         minimum: 下界
         maximum: 上界
+
+    Returns:
+        整数结果
     """
     try:
         number = int(value)

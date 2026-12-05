@@ -39,11 +39,19 @@ class KindDefinition:
 
     @property
     def source_label(self) -> str:
-        """来源中文标签"""
+        """来源中文标签
+
+        Returns:
+            文本结果
+        """
         return "开放数据" if self.source == "open" else "本系统分析"
 
     def to_dict(self) -> dict:
-        """转换为可序列化字典"""
+        """转换为可序列化字典
+
+        Returns:
+            字典结果
+        """
         return {
             "key": self.key,
             "label": self.label,
@@ -114,16 +122,22 @@ OWNED_KINDS = tuple(kind.key for kind in KIND_DEFINITIONS if kind.source == "own
 
 
 def kind_definitions() -> list[dict]:
-    """返回全部分析类别元数据"""
+    """返回全部分析类别元数据
+
+    Returns:
+        处理结果
+    """
     return [kind.to_dict() for kind in KIND_DEFINITIONS]
 
 
 def ownership_note() -> str:
-    """生成类别归属说明文案"""
+    """生成类别归属说明文案
+
+    Returns:
+        文本结果
+    """
     owned = "、".join(kind.label for kind in KIND_DEFINITIONS if kind.source == "owned")
-    imported = "、".join(
-        kind.label for kind in KIND_DEFINITIONS if kind.source == "open"
-    )
+    imported = "、".join(kind.label for kind in KIND_DEFINITIONS if kind.source == "open")
     return f"{owned}由本系统分析；{imported}来自开放数据导入，重新分析不会改动它们"
 
 
@@ -141,7 +155,11 @@ class Insight:
     evidence: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        """转换为可序列化字典"""
+        """转换为可序列化字典
+
+        Returns:
+            字典结果
+        """
         return {
             "kind": self.kind,
             "title": self.title,
@@ -159,9 +177,7 @@ async def _idle_counts(session: AsyncSession, cutoff: datetime) -> tuple[int, in
     never = (
         await session.execute(
             select(func.count(Book.id)).where(
-                ~select(BorrowingRecord.id)
-                .where(BorrowingRecord.book_id == Book.id)
-                .exists()
+                ~select(BorrowingRecord.id).where(BorrowingRecord.book_id == Book.id).exists()
             )
         )
     ).scalar() or 0
@@ -169,9 +185,7 @@ async def _idle_counts(session: AsyncSession, cutoff: datetime) -> tuple[int, in
     stale = (
         await session.execute(
             select(func.count(Book.id)).where(
-                select(BorrowingRecord.id)
-                .where(BorrowingRecord.book_id == Book.id)
-                .exists(),
+                select(BorrowingRecord.id).where(BorrowingRecord.book_id == Book.id).exists(),
                 ~select(BorrowingRecord.id)
                 .where(
                     BorrowingRecord.book_id == Book.id,
@@ -194,9 +208,7 @@ async def _duplicate_titles(session: AsyncSession) -> tuple[int, list[dict]]:
         .having(func.count(Book.id) > 1)
         .subquery()
     )
-    total = (
-        await session.execute(select(func.count()).select_from(grouped))
-    ).scalar() or 0
+    total = (await session.execute(select(func.count()).select_from(grouped))).scalar() or 0
 
     sample_rows = (
         await session.execute(
@@ -276,7 +288,19 @@ def build_insights(
     duplicate_groups: int,
     duplicate_sample: list[dict],
 ) -> list[Insight]:
-    """将聚合结果转换为洞察"""
+    """将聚合结果转换为洞察
+
+    Args:
+        hot_low_supply: 参数值
+        idle_never: 整数结果
+        idle_stale: 整数结果
+        idle_sample: 参数值
+        duplicate_groups: 整数结果
+        duplicate_sample: 参数值
+
+    Returns:
+        处理结果
+    """
     insights: list[Insight] = []
 
     for item in hot_low_supply:
@@ -347,10 +371,11 @@ async def run_analysis(
         session: 数据库会话
         persist: 是否替换落库结果
         kinds: 计算与替换的类别范围
+
+    Returns:
+        处理结果
     """
-    owned = tuple(
-        k for k in (kinds if kinds is not None else OWNED_KINDS) if k in OWNED_KINDS
-    )
+    owned = tuple(k for k in (kinds if kinds is not None else OWNED_KINDS) if k in OWNED_KINDS)
 
     now = now_local_naive()
     window_start = now - timedelta(days=ACTIVE_DAYS)
@@ -372,18 +397,11 @@ async def run_analysis(
         idle_sample_rows = (
             await session.execute(
                 select(Book.id, Book.title, Book.category)
-                .where(
-                    ~select(BorrowingRecord.id)
-                    .where(BorrowingRecord.book_id == Book.id)
-                    .exists()
-                )
+                .where(~select(BorrowingRecord.id).where(BorrowingRecord.book_id == Book.id).exists())
                 .limit(SAMPLE_SIZE)
             )
         ).all()
-        idle_sample = [
-            {"book_id": row[0], "title": row[1], "category": row[2]}
-            for row in idle_sample_rows
-        ]
+        idle_sample = [{"book_id": row[0], "title": row[1], "category": row[2]} for row in idle_sample_rows]
 
     if "duplicate" in owned:
         duplicate_groups, duplicate_sample = await _duplicate_titles(session)
@@ -405,9 +423,7 @@ async def run_analysis(
         from sqlalchemy import delete
 
         # 仅替换本次负责的类别洞察
-        await session.execute(
-            delete(CollectionInsight).where(CollectionInsight.kind.in_(owned))
-        )
+        await session.execute(delete(CollectionInsight).where(CollectionInsight.kind.in_(owned)))
         for insight in insights:
             session.add(
                 CollectionInsight(
@@ -424,30 +440,47 @@ async def run_analysis(
 
 
 async def load_persisted(session: AsyncSession) -> list[CollectionInsight]:
-    """按级别顺序读取已落库洞察"""
+    """按级别顺序读取已落库洞察
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     # 按严重级别映射排序而非字典序
     result = await session.execute(
-        select(CollectionInsight).order_by(
-            severity_rank(CollectionInsight.severity), CollectionInsight.id
-        )
+        select(CollectionInsight).order_by(severity_rank(CollectionInsight.severity), CollectionInsight.id)
     )
     return list(result.scalars().all())
 
 
 async def summary_counts(session: AsyncSession) -> dict:
-    """按类别统计已落库洞察条数"""
+    """按类别统计已落库洞察条数
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        字典结果
+    """
     rows = (
         await session.execute(
-            select(CollectionInsight.kind, func.count(CollectionInsight.id)).group_by(
-                CollectionInsight.kind
-            )
+            select(CollectionInsight.kind, func.count(CollectionInsight.id)).group_by(CollectionInsight.kind)
         )
     ).all()
     return dict(rows)
 
 
 async def overview_metrics(session: AsyncSession) -> dict:
-    """聚合馆藏与流通总量"""
+    """聚合馆藏与流通总量
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        字典结果
+    """
     now = now_local_naive()
     window_start = now - timedelta(days=ACTIVE_DAYS)
 

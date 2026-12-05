@@ -1,20 +1,15 @@
 # 工具模块大纲
 
-本文件是 `app/tools/` 的**索引大纲**：分组、职责一句话与参数速览，供维护时对照。
-**契约正典是每个 `@tool` 函数的五段式 docstring**（工具作用 / 使用条件 / 参数与可选 /
-返回值 / 失败与边界），模型可见的描述就是它；改行为必须同步 docstring，本文件只跟着改索引。
+本文件是 `app/tools/` 的**索引大纲**：分组、职责一句话与参数速览，供维护时对照。**契约正典是每个 `@tool` 函数的五段式 docstring**（工具作用 / 使用条件 / 参数与可选 /返回值 / 失败与边界），模型可见的描述就是它；改行为必须同步 docstring，本文件只跟着改索引。
 
 ## 通用约定
 
 - **工具名 = 函数名**（`@tool` 从函数名推导 `tool.name`），动词开头。改名要同步三处：
-  `registry.py`、`app/prompts/` 的 `TOOL_GUIDANCE`「场景 → 工具速查」表、前端
-  `src/utils/toolMeta.js`；历史消息里的旧名登记进 `toolMeta.js` 的 `LEGACY_TOOL_ALIASES`。
-  `tests/test_feedback_and_registry.py` 与 `tests/test_prompts.py` 锁定这三份清单。
+  `registry.py`、`app/prompts/` 的 `TOOL_GUIDANCE`「场景 → 工具速查」表、前端 `src/utils/toolMeta.js`；历史消息里的旧名登记进 `toolMeta.js` 的 `LEGACY_TOOL_ALIASES`。`tests/test_feedback_and_registry.py` 与 `tests/test_prompts.py` 锁定这三份清单。
 - **入参**统一经 `app/tools/arguments.py` 的 `clean_text()` / `clamp_int()` 清理与限界；
   `tool_guard()` 把未捕获异常收敛为固定提示。错误文本不得包含异常类型、SQL、文件路径或配置项。
 - **返回值**一律面向模型的中文文本；书目类工具（检索 / 详情 / 架位 / 推荐）另经
-  `common.py::publish_books_card()` 发布书目卡片，检索类工具经 `SourcesCollector`
-  发布 `[参考 N]` 引用并把编号写回给模型。
+  `common.py::publish_books_card()` 发布书目卡片，检索类工具经 `SourcesCollector` 发布 `[参考 N]` 引用并把编号写回给模型。
 - **db / online 双模式**：图书四工具在两种数据源下共用同一工具名，只替换描述
   （`book_descriptions.py`），避免两套工具名漂移。
 - 单个工具的适用 / 不适用、参数、返回与失败边界见该函数 docstring，此处不重复。

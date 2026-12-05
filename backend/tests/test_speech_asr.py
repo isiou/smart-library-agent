@@ -68,9 +68,11 @@ def _ogg_page(granule: int, payload: bytes = b"\x00" * 16) -> bytes:
 
 class TestValidate:
     def test_accepts_wav(self):
+        """测试接受wav信息"""
         assert validate_audio(_wav()) == "wav"
 
     def test_accepts_ogg(self):
+        """测试接受ogg信息"""
         assert validate_audio(b"OggS" + b"\x00" * 100) == "opus"
 
     def test_accepts_ogg_within_duration(self):
@@ -98,18 +100,22 @@ class TestValidate:
         assert validate_audio(b"OggS" * 3000) == "opus"
 
     def test_rejects_empty(self):
+        """测试拒绝空值信息"""
         with pytest.raises(AsrError):
             validate_audio(b"")
 
     def test_rejects_oversize(self):
+        """测试拒绝oversize信息"""
         with pytest.raises(AsrError):
             validate_audio(b"\x00" * (8 * 1024 * 1024 + 1))
 
     def test_rejects_long_wav(self):
+        """测试拒绝longwav信息"""
         with pytest.raises(AsrError):
             validate_audio(_wav(seconds=121))
 
     def test_rejects_unknown_format(self):
+        """测试拒绝未知格式信息"""
         with pytest.raises(AsrError):
             validate_audio(b"ID3" + b"\x00" * 100)
 
@@ -124,9 +130,7 @@ class TestValidate:
         """零长 chunk 超过遍历上限后，即使后面有合法 fmt/data 也判为无效"""
         samples = b"\x00\x00" * 1600
         fmt = struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 1, 16000, 32000, 2, 16)
-        body = (
-            _junk_chunks(17) + fmt + b"data" + struct.pack("<I", len(samples)) + samples
-        )
+        body = _junk_chunks(17) + fmt + b"data" + struct.pack("<I", len(samples)) + samples
         payload = b"RIFF" + struct.pack("<I", 4 + len(body)) + b"WAVE" + body
         with pytest.raises(AsrError):
             validate_audio(payload)
@@ -141,17 +145,25 @@ class TestValidate:
 class TestTranscribe:
     @pytest.mark.asyncio
     async def test_forwards_multipart_and_maps_response(self, mock_httpx, monkeypatch):
+        """测试forwardsmultipartmaps响应信息
+
+        Args:
+            mock_httpx: 参数值
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
         monkeypatch.setattr(asr_mod, "DEEPSEEK_API_KEY", "k")
         monkeypatch.setattr(asr_mod, "DEEPSEEK_BASE_URL", "https://api.deepseek.com")
         seen = {}
 
         def handler(request):
+            """处理器信息"""
             seen["url"] = str(request.url)
             seen["auth"] = request.headers["Authorization"]
             seen["content_type"] = request.headers["Content-Type"]
-            return httpx.Response(
-                200, json={"request_id": "r", "text": " 你好 ", "duration_ms": 1200}
-            )
+            return httpx.Response(200, json={"request_id": "r", "text": " 你好 ", "duration_ms": 1200})
 
         mock_httpx(handler)
         result = await asr_mod.transcribe(_wav(), "speech.wav")
@@ -162,25 +174,24 @@ class TestTranscribe:
 
     @pytest.mark.asyncio
     async def test_upstream_error_is_readable(self, mock_httpx, monkeypatch):
+        """测试upstream错误判断readable信息"""
         monkeypatch.setattr(asr_mod, "DEEPSEEK_API_KEY", "k")
         monkeypatch.setattr(asr_mod, "DEEPSEEK_BASE_URL", "https://api.deepseek.com")
-        mock_httpx(
-            lambda request: httpx.Response(
-                429, json={"error": {"message": "slow down"}}
-            )
-        )
+        mock_httpx(lambda request: httpx.Response(429, json={"error": {"message": "slow down"}}))
         with pytest.raises(AsrUnavailable) as exc:
             await asr_mod.transcribe(_wav(), "speech.wav")
         assert "DEEPSEEK" not in str(exc.value)
 
     @pytest.mark.asyncio
     async def test_missing_key_raises(self, monkeypatch):
+        """测试缺失键抛出信息"""
         monkeypatch.setattr(asr_mod, "DEEPSEEK_API_KEY", "")
         with pytest.raises(AsrUnavailable):
             await asr_mod.transcribe(_wav(), "speech.wav")
 
     @pytest.mark.asyncio
     async def test_malformed_body_raises_unavailable(self, mock_httpx, monkeypatch):
+        """测试malformedbody抛出unavailable信息"""
         monkeypatch.setattr(asr_mod, "DEEPSEEK_API_KEY", "k")
         monkeypatch.setattr(asr_mod, "DEEPSEEK_BASE_URL", "https://api.deepseek.com")
         mock_httpx(lambda request: httpx.Response(200, text="not json"))
@@ -190,6 +201,7 @@ class TestTranscribe:
 
 class TestEndpoints:
     def test_capabilities_reports_engines(self, client, monkeypatch):
+        """测试capabilities报告engines信息"""
         import app.routers.speech as speech_router
 
         monkeypatch.setattr(
@@ -202,9 +214,19 @@ class TestEndpoints:
         assert response.json() == {"tts": "deepseek", "asr": "deepseek"}
 
     def test_asr_endpoint_returns_text(self, client, monkeypatch):
+        """测试asr端点返回文本信息
+
+        Args:
+            client: 客户端参数
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
         import app.routers.speech as speech_router
 
         async def fake_transcribe(data, filename):
+            """faketranscribe信息"""
             return {"text": "你好", "duration_ms": 1000}
 
         monkeypatch.setattr(speech_router, "transcribe", fake_transcribe)
@@ -216,6 +238,7 @@ class TestEndpoints:
         assert response.json()["text"] == "你好"
 
     def test_asr_rejects_bad_format(self, client):
+        """测试asr拒绝bad格式信息"""
         response = client.post(
             "/api/v1/speech/asr",
             files={"file": ("speech.mp3", b"ID3" + b"\x00" * 100, "audio/mpeg")},
@@ -231,13 +254,10 @@ class TestEndpoints:
         assert response.status_code == 422
 
     def test_asr_upstream_failure_returns_503(self, client, mock_httpx, monkeypatch):
+        """测试asrupstream失败返回503信息"""
         monkeypatch.setattr(asr_mod, "DEEPSEEK_API_KEY", "k")
         monkeypatch.setattr(asr_mod, "DEEPSEEK_BASE_URL", "https://api.deepseek.com")
-        mock_httpx(
-            lambda request: httpx.Response(
-                429, json={"error": {"message": "slow down"}}
-            )
-        )
+        mock_httpx(lambda request: httpx.Response(429, json={"error": {"message": "slow down"}}))
         response = client.post(
             "/api/v1/speech/asr",
             files={"file": ("s.wav", _wav(), "audio/wav")},
@@ -246,21 +266,27 @@ class TestEndpoints:
         assert "DEEPSEEK" not in response.json()["detail"]
 
     def test_asr_rate_limited(self, client, monkeypatch):
+        """测试asrratelimited信息
+
+        Args:
+            client: 客户端参数
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
         import app.routers.speech as speech_router
 
         async def fake_transcribe(data, filename):
+            """faketranscribe信息"""
             return {"text": "你好", "duration_ms": 1000}
 
         monkeypatch.setattr(speech_router, "transcribe", fake_transcribe)
         monkeypatch.setattr(speech_router, "SPEECH_LIMIT", 2)
         for _ in range(2):
-            response = client.post(
-                "/api/v1/speech/asr", files={"file": ("s.wav", _wav(), "audio/wav")}
-            )
+            response = client.post("/api/v1/speech/asr", files={"file": ("s.wav", _wav(), "audio/wav")})
             assert response.status_code == 200
         assert (
-            client.post(
-                "/api/v1/speech/asr", files={"file": ("s.wav", _wav(), "audio/wav")}
-            ).status_code
+            client.post("/api/v1/speech/asr", files={"file": ("s.wav", _wav(), "audio/wav")}).status_code
             == 429
         )

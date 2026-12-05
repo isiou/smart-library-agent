@@ -71,12 +71,20 @@ class InterestProfile:
 
     @property
     def display_name(self) -> str:
-        """取画像显示名"""
+        """取画像显示名
+
+        Returns:
+            文本结果
+        """
         return self.full_name or self.username
 
     @property
     def terms(self) -> list[str]:
-        """取有序去重的兴趣词"""
+        """取有序去重的兴趣词
+
+        Returns:
+            处理结果
+        """
         seen: list[str] = []
         for term in [*self.tags, *self.categories, *self.keywords]:
             if term and term not in seen:
@@ -84,7 +92,11 @@ class InterestProfile:
         return seen[:MAX_TERMS_PER_USER]
 
     def profile_text(self) -> str:
-        """拼接用于嵌入的画像文本"""
+        """拼接用于嵌入的画像文本
+
+        Returns:
+            文本结果
+        """
         parts: list[str] = []
         if self.department:
             parts.append(f"院系:{self.department}")
@@ -99,7 +111,14 @@ class InterestProfile:
         return "；".join(parts)
 
     def to_dict(self, *, include_vector: bool = False) -> dict:
-        """转换为可序列化字典"""
+        """转换为可序列化字典
+
+        Args:
+            include_vector: 布尔结果
+
+        Returns:
+            字典结果
+        """
         data = {
             "user_id": self.user_id,
             "username": self.username,
@@ -134,24 +153,30 @@ class Community:
         viewer_id: int | None = None,
         include_affiliation: bool = True,
     ) -> dict:
-        """按可见性过滤成员并输出社群字典"""
+        """按可见性过滤成员并输出社群字典
+
+        Args:
+            profiles: 参数值
+            visible_ids: 参数值
+            viewer_id: 参数值
+            include_affiliation: 布尔结果
+
+        Returns:
+            字典结果
+        """
         members = []
         for uid, aff in self.members:
             if visible_ids is not None and uid not in visible_ids:
                 continue
             profile = profiles.get(uid)
             show_affiliation = (
-                include_affiliation
-                or uid == viewer_id
-                or bool(profile and profile.show_affiliation)
+                include_affiliation or uid == viewer_id or bool(profile and profile.show_affiliation)
             )
             members.append(
                 {
                     "user_id": uid,
                     "display_name": profile.display_name if profile else str(uid),
-                    "department": (
-                        profile.department if profile and show_affiliation else None
-                    ),
+                    "department": (profile.department if profile and show_affiliation else None),
                     "affinity": round(aff, 3),
                 }
             )
@@ -165,7 +190,15 @@ class Community:
 
 
 def cosine(a: list[float], b: list[float]) -> float:
-    """计算向量余弦相似度"""
+    """计算向量余弦相似度
+
+    Args:
+        a: 参数值
+        b: 参数值
+
+    Returns:
+        浮点结果
+    """
     if not a or not b or len(a) != len(b):
         return 0.0
     dot = na = nb = 0.0
@@ -179,6 +212,14 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 
 def _centroid(vectors: list[list[float]]) -> list[float] | None:
+    """centroid信息
+
+    Args:
+        vectors: 参数值
+
+    Returns:
+        处理结果
+    """
     vectors = [v for v in vectors if v]
     if not vectors:
         return None
@@ -195,10 +236,16 @@ def _centroid(vectors: list[list[float]]) -> list[float] | None:
 # 画像构建
 
 
-async def build_profiles(
-    session: AsyncSession, *, embed: bool = True
-) -> list[InterestProfile]:
-    """为每位读者构建兴趣画像"""
+async def build_profiles(session: AsyncSession, *, embed: bool = True) -> list[InterestProfile]:
+    """为每位读者构建兴趣画像
+
+    Args:
+        session: 会话参数
+        embed: 布尔结果
+
+    Returns:
+        处理结果
+    """
     user_rows = (
         await session.execute(
             select(
@@ -227,18 +274,14 @@ async def build_profiles(
     ).all()
     category_rows = (
         await session.execute(
-            select(
-                BorrowingRecord.user_id, Book.category, func.count(BorrowingRecord.id)
-            )
+            select(BorrowingRecord.user_id, Book.category, func.count(BorrowingRecord.id))
             .join(Book, Book.id == BorrowingRecord.book_id)
             .where(Book.category.is_not(None), Book.category != "")
             .group_by(BorrowingRecord.user_id, Book.category)
         )
     ).all()
     rec_rows = (
-        await session.execute(
-            select(RecommendationRecord.user_id, RecommendationRecord.keywords_used)
-        )
+        await session.execute(select(RecommendationRecord.user_id, RecommendationRecord.keywords_used))
     ).all()
 
     tags: dict[int, list[tuple[str, float]]] = {}
@@ -300,6 +343,7 @@ async def build_profiles(
             embedder = EmbeddingService.get_instance()
 
             def _embed() -> list[list[float]]:
+                """embed信息"""
                 return embedder.embed_batch([t if t else "空" for t in texts])
 
             vectors = await run_rag(_embed)
@@ -315,7 +359,15 @@ async def build_profiles(
 
 
 def term_overlap(a: InterestProfile, b: InterestProfile) -> float:
-    """基于兴趣词重合度的兜底相似度"""
+    """基于兴趣词重合度的兜底相似度
+
+    Args:
+        a: 参数值
+        b: 参数值
+
+    Returns:
+        浮点结果
+    """
     ta, tb = set(a.terms), set(b.terms)
     if not ta or not tb:
         return 0.0
@@ -323,7 +375,15 @@ def term_overlap(a: InterestProfile, b: InterestProfile) -> float:
 
 
 def similarity(a: InterestProfile, b: InterestProfile) -> float:
-    """计算两位读者的相似度"""
+    """计算两位读者的相似度
+
+    Args:
+        a: 参数值
+        b: 参数值
+
+    Returns:
+        浮点结果
+    """
     if a.vector and b.vector:
         return cosine(a.vector, b.vector)
     return term_overlap(a, b)
@@ -343,6 +403,9 @@ def match_peers(
         others: 候选读者画像列表
         limit: 最多返回数量
         include_private: 是否包含 private 读者
+
+    Returns:
+        处理结果
     """
     if not me.terms:
         return []
@@ -382,15 +445,23 @@ def build_communities(
     min_affinity: float = MIN_AFFINITY,
     max_communities: int = MAX_COMMUNITIES,
 ) -> list[Community]:
-    """将读者聚合成兴趣社群"""
+    """将读者聚合成兴趣社群
+
+    Args:
+        profiles: 参数值
+        min_size: 整数结果
+        min_affinity: 浮点结果
+        max_communities: 整数结果
+
+    Returns:
+        处理结果
+    """
     counts: Counter = Counter()
     for profile in profiles:
         for term in profile.terms:
             counts[term] += 1
 
-    themes = [term for term, n in counts.most_common() if n >= min_size][
-        :max_communities
-    ]
+    themes = [term for term, n in counts.most_common() if n >= min_size][:max_communities]
     communities: list[Community] = []
     assigned: dict[int, set[str]] = {}
 
@@ -402,9 +473,7 @@ def build_communities(
 
         members: list[tuple[int, float]] = []
         for profile in interested:
-            affinity = (
-                cosine(profile.vector, centroid) if profile.vector and centroid else 0.0
-            )
+            affinity = cosine(profile.vector, centroid) if profile.vector and centroid else 0.0
             if not profile.vector:
                 # 无嵌入向量时凭兴趣词证据接纳成员
                 affinity = 1.0 / max(len(profile.terms), 1)
@@ -435,12 +504,16 @@ def build_communities(
 
 
 def build_graph(profiles: list[InterestProfile], communities: list[Community]) -> dict:
-    """构建兴趣图谱邻接数据"""
-    member_of = {
-        uid: community.theme
-        for community in communities
-        for uid, _ in community.members
-    }
+    """构建兴趣图谱邻接数据
+
+    Args:
+        profiles: 参数值
+        communities: 参数值
+
+    Returns:
+        字典结果
+    """
+    member_of = {uid: community.theme for community in communities for uid, _ in community.members}
     theme_counts: Counter = Counter()
     for profile in profiles:
         for term in profile.terms:
@@ -500,9 +573,7 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
 
     degree: Counter = Counter()
     kept: list[tuple[int, int, float]] = []
-    for (a_id, b_id), score in sorted(
-        scores.items(), key=lambda item: (-item[1], item[0])
-    ):
+    for (a_id, b_id), score in sorted(scores.items(), key=lambda item: (-item[1], item[0])):
         if degree[a_id] >= PEER_TOP_K or degree[b_id] >= PEER_TOP_K:
             continue
         kept.append((a_id, b_id, score))
@@ -521,9 +592,7 @@ def build_graph(profiles: list[InterestProfile], communities: list[Community]) -
     return {
         "nodes": nodes,
         "edges": edges,
-        "communities": [
-            c.to_dict({p.user_id: p for p in profiles}) for c in communities
-        ],
+        "communities": [c.to_dict({p.user_id: p for p in profiles}) for c in communities],
     }
 
 
@@ -572,6 +641,7 @@ async def _refresh_snapshot(version: int) -> None:
 
 
 def _clear_refresh_task(task: asyncio.Task) -> None:
+    """清空刷新任务信息"""
     global _refresh_task
     if _refresh_task is task:
         _refresh_task = None
@@ -597,7 +667,15 @@ def _schedule_snapshot_refresh() -> None:
 async def load_snapshot(
     session: AsyncSession, *, force: bool = False
 ) -> tuple[list[InterestProfile], list[Community]]:
-    """带有效期与后台刷新的画像快照"""
+    """带有效期与后台刷新的画像快照
+
+    Args:
+        session: 会话参数
+        force: 布尔结果
+
+    Returns:
+        处理结果
+    """
     global _snapshot_cache, _snapshot_generation
 
     now = time.monotonic()
@@ -629,7 +707,14 @@ async def load_snapshot(
 async def load_graph_snapshot(
     session: AsyncSession,
 ) -> tuple[list[InterestProfile], list[Community], dict]:
-    """复用快照重算图谱关系"""
+    """复用快照重算图谱关系
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        处理结果
+    """
     global _graph_cache
     profiles, communities = await load_snapshot(session)
     if _graph_cache is not None and _graph_cache["snapshot"] is _snapshot_cache:

@@ -56,9 +56,7 @@ async def get_my_borrowing() -> str:
     async with async_session() as session:
         total = (
             await session.execute(
-                select(func.count(BorrowingRecord.id)).where(
-                    BorrowingRecord.user_id == user_id
-                )
+                select(func.count(BorrowingRecord.id)).where(BorrowingRecord.user_id == user_id)
             )
         ).scalar() or 0
         active = (
@@ -89,24 +87,18 @@ async def get_my_borrowing() -> str:
     if not rows:
         return "当前账号没有借阅记录。"
 
-    lines = [
-        f"当前账号共有 {total} 条借阅记录，其中在借 {active} 条；以下为最近 {len(rows)} 条："
-    ]
+    lines = [f"当前账号共有 {total} 条借阅记录，其中在借 {active} 条；以下为最近 {len(rows)} 条："]
     for row in rows:
         status = _STATUS_LABELS.get(row.status, row.status or "未知")
         author = row.author or "作者未知"
-        returned = (
-            f"，归还日期 {_date_label(row.returned_at)}" if row.returned_at else ""
-        )
+        returned = f"，归还日期 {_date_label(row.returned_at)}" if row.returned_at else ""
         lines.append(
             f"- 《{row.title}》 {author}；借阅 {_date_label(row.borrowed_at)}；"
             f"应还 {_date_label(row.due_date)}{returned}；状态：{status}"
         )
     if active:
         lines.append("")
-        lines.append(
-            "请在应还日期前归还或办理续借；续借与归还操作请到借阅系统或服务台完成。"
-        )
+        lines.append("请在应还日期前归还或办理续借；续借与归还操作请到借阅系统或服务台完成。")
     return "\n".join(lines)
 
 
@@ -148,18 +140,13 @@ async def get_my_reading_profile() -> str:
     ]
     if categories:
         lines.append(
-            "- 偏好类目："
-            + "、".join(f"{row['category']}（{row['count']} 次）" for row in categories)
+            "- 偏好类目：" + "、".join(f"{row['category']}（{row['count']} 次）" for row in categories)
         )
     if preferences:
         lines.append("- 偏好标签：" + "、".join(row["tag"] for row in preferences))
     if recent_titles:
-        lines.append(
-            "- 最近借阅：" + "、".join(f"《{row['title']}》" for row in recent_titles)
-        )
-    lines.append(
-        f"- 推荐记录：{recommendations['total']} 条，接受 {recommendations['accepted']} 条"
-    )
+        lines.append("- 最近借阅：" + "、".join(f"《{row['title']}》" for row in recent_titles))
+    lines.append(f"- 推荐记录：{recommendations['total']} 条，接受 {recommendations['accepted']} 条")
     if not facts["sufficient"]:
         lines.append("- 样本提示：借阅记录较少，画像结论仅供参考。")
     lines.append(f"- 数据边界：{facts['scope_note']}")
@@ -196,9 +183,7 @@ async def find_reading_peers(limit: int = 5) -> str:
     for item in matches:
         shared = "、".join(item.get("shared_interests") or []) or "暂无共同标签"
         detail = f"相似度 {round(item['similarity'] * 100)}%；共同兴趣：{shared}"
-        affiliation = " / ".join(
-            part for part in (item.get("department"), item.get("major")) if part
-        )
+        affiliation = " / ".join(part for part in (item.get("department"), item.get("major")) if part)
         if affiliation:
             detail += f"；院系与专业：{affiliation}"
         lines.append(f"- {item['display_name']}：{detail}")
@@ -255,9 +240,7 @@ async def list_reading_communities(limit: int = 10) -> str:
             f"可见成员 {payload['member_count']} 人"
         )
         if is_member or is_admin:
-            names = "、".join(
-                member["display_name"] for member in payload["members"][:8]
-            )
+            names = "、".join(member["display_name"] for member in payload["members"][:8])
             if names:
                 lines.append(f"  成员：{names}")
         elif not is_member:

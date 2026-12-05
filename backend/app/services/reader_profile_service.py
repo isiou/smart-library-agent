@@ -28,10 +28,15 @@ BORROWING_TAG_BASE = 40
 
 
 def tags_from_category_counts(counts: dict[str, int]) -> list[dict]:
-    """按类目借阅次数推导偏好标签"""
-    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[
-        :BORROWING_TAG_LIMIT
-    ]
+    """按类目借阅次数推导偏好标签
+
+    Args:
+        counts: 统计参数
+
+    Returns:
+        处理结果
+    """
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:BORROWING_TAG_LIMIT]
     return [
         {
             "tag": category,
@@ -44,7 +49,15 @@ def tags_from_category_counts(counts: dict[str, int]) -> list[dict]:
 
 
 async def rebuild_borrowing_tags(session: AsyncSession, user_id: int) -> dict:
-    """按借阅记录重建借阅派生标签"""
+    """按借阅记录重建借阅派生标签
+
+    Args:
+        session: 会话参数
+        user_id: 整数结果
+
+    Returns:
+        字典结果
+    """
     mix = await _category_mix(session, user_id)
     derived = tags_from_category_counts({row["category"]: row["count"] for row in mix})
 
@@ -57,13 +70,7 @@ async def rebuild_borrowing_tags(session: AsyncSession, user_id: int) -> dict:
 
     # 删除旧标签后重新读取其余来源
     existing = set(
-        (
-            await session.execute(
-                select(UserPreferenceTag.tag).where(
-                    UserPreferenceTag.user_id == user_id
-                )
-            )
-        )
+        (await session.execute(select(UserPreferenceTag.tag).where(UserPreferenceTag.user_id == user_id)))
         .scalars()
         .all()
     )
@@ -99,9 +106,7 @@ async def _category_mix(session: AsyncSession, user_id: int) -> list[dict]:
         )
     ).all()
     total = sum(n for _, n in rows) or 1
-    return [
-        {"category": c, "count": n, "share": round(n / total, 4)} for c, n in rows if c
-    ]
+    return [{"category": c, "count": n, "share": round(n / total, 4)} for c, n in rows if c]
 
 
 async def _by_hour(session: AsyncSession, user_id: int) -> list[dict]:
@@ -168,6 +173,14 @@ async def _drift(session: AsyncSession, user_id: int) -> dict:
     midpoint = times[len(times) // 2]
 
     async def mix(condition) -> list[dict]:
+        """mix信息
+
+        Args:
+            condition: 参数值
+
+        Returns:
+            处理结果
+        """
         rows = (
             await session.execute(
                 select(Book.category, func.count(BorrowingRecord.id))
@@ -183,11 +196,7 @@ async def _drift(session: AsyncSession, user_id: int) -> dict:
             )
         ).all()
         total = sum(n for _, n in rows) or 1
-        return [
-            {"category": c, "count": n, "share": round(n / total, 4)}
-            for c, n in rows
-            if c
-        ]
+        return [{"category": c, "count": n, "share": round(n / total, 4)} for c, n in rows if c]
 
     early = await mix(BorrowingRecord.borrowed_at <= midpoint)
     late = await mix(BorrowingRecord.borrowed_at > midpoint)
@@ -232,8 +241,7 @@ def _derived(borrowing: dict, category_mix: list[dict]) -> dict:
         "categories_with_any_borrowing": len(category_mix),
         "peak_vs_trough_ratio": (
             round(
-                max(h["count"] for h in ordered)
-                / max(min(h["count"] for h in ordered), 1),
+                max(h["count"] for h in ordered) / max(min(h["count"] for h in ordered), 1),
                 2,
             )
             if ordered
@@ -246,14 +254,20 @@ def _derived(borrowing: dict, category_mix: list[dict]) -> dict:
 
 
 async def build_reader_facts(session: AsyncSession, user: User) -> dict:
-    """组装画像写作所依据的确定性事实"""
+    """组装画像写作所依据的确定性事实
+
+    Args:
+        session: 会话参数
+        user: 用户参数
+
+    Returns:
+        字典结果
+    """
     user_id = user.id
 
     total = (
         await session.execute(
-            select(func.count(BorrowingRecord.id)).where(
-                BorrowingRecord.user_id == user_id
-            )
+            select(func.count(BorrowingRecord.id)).where(BorrowingRecord.user_id == user_id)
         )
     ).scalar() or 0
 
@@ -354,9 +368,7 @@ async def build_reader_facts(session: AsyncSession, user: User) -> dict:
             "accepted": rec_accepted,
             "acceptance_rate": round(rec_accepted / rec_total, 4) if rec_total else 0.0,
         },
-        "scope_note": (
-            "画像仅基于本人借阅、偏好与推荐反馈，不包含任何到馆、座位或研讨室数据。"
-        ),
+        "scope_note": ("画像仅基于本人借阅、偏好与推荐反馈，不包含任何到馆、座位或研讨室数据。"),
         # 排除时间戳等易变字段以稳定缓存键
         "derived": {
             **_derived(borrowing, category_mix),

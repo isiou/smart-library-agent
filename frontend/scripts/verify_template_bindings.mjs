@@ -1,11 +1,10 @@
-// 模板绑定编译期检查，用 `@vue/compiler-sfc` 把每个 SFC 模板按真实 setup 绑定编译一遍，剩下的 `_ctx.X` 就是模板引用了 setup 里不存在的东西
-// 回归绊线：模板引用不存在的绑定如 `SOURCE_LABEL` / `dayOf` / `fmt` 时 `vite build` 仍然通过，只有运行时渲染到那一行才报警告，需要端点数据的分支连 SSR 守卫也走不到
-// `$slots`、`$emit` 等 Vue 实例 API 以 `$` 开头，显式放行
+// 校验 SFC 模板绑定的标识符均在 setup 中定义
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 
+/** walk信息 */
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name)
@@ -48,7 +47,7 @@ for (const filename of files) {
   const refs = [...new Set(template.code.match(/_ctx\.[A-Za-z_$][\w$]*/g) || [])].filter(
     (ref) => !ref.startsWith('_ctx.$'),
   )
-  // 模板使用未 import 的组件时编译器生成 `_resolveComponent("X")`，`_ctx` 检查抓不到它，构建与 SSR 都可能继续通过而运行时才白屏
+  // 校验模板引用的组件均已导入
   const builtInComponents = new Set([
     'RouterLink',
     'RouterView',

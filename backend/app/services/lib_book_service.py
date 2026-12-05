@@ -49,7 +49,14 @@ _CALLNO_CLASS_RE = re.compile(r"^\s*([A-Za-z])")
 
 
 def classify_callno(call_no: str) -> str | None:
-    """将索书号映射为中图法类目标签"""
+    """将索书号映射为中图法类目标签
+
+    Args:
+        call_no: 文本结果
+
+    Returns:
+        处理结果
+    """
     match = _CALLNO_CLASS_RE.match(call_no or "")
     if not match:
         return None
@@ -73,7 +80,12 @@ class CatalogRow:
 
 
 def iter_catalog_rows(path, *, limit: int | None = None) -> Iterator[CatalogRow]:
-    """流式读取馆藏目录 CSV"""
+    """流式读取馆藏目录 CSV
+
+    Args:
+        path: 路径参数
+        limit: 上限参数
+    """
     with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
         reader = csv.DictReader(fh)
         yielded = 0
@@ -113,7 +125,11 @@ class BookImportStats:
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        """转换为可序列化字典"""
+        """转换为可序列化字典
+
+        Returns:
+            字典结果
+        """
         return {
             "rows": self.rows,
             "created": self.created,
@@ -131,12 +147,27 @@ async def import_catalog(
     batch_size: int = 1000,
     progress=None,
 ) -> BookImportStats:
-    """按记录号 upsert 馆藏目录到图书表"""
+    """按记录号 upsert 馆藏目录到图书表
+
+    Args:
+        session_factory: 参数值
+        rows: 行参数
+        batch_size: 整数结果
+        progress: 参数值
+
+    Returns:
+        处理结果
+    """
     stats = BookImportStats()
     buffer: list[CatalogRow] = []
     done = 0
 
     async def flush(batch: list[CatalogRow]) -> None:
+        """flush信息
+
+        Args:
+            batch: 参数值
+        """
         nonlocal done
         if not batch:
             return
@@ -144,11 +175,7 @@ async def import_catalog(
             keys = [row.marc_no for row in batch]
             existing = {
                 b.marc_no: b
-                for b in (
-                    await session.execute(select(Book).where(Book.marc_no.in_(keys)))
-                )
-                .scalars()
-                .all()
+                for b in (await session.execute(select(Book).where(Book.marc_no.in_(keys)))).scalars().all()
             }
             for row in batch:
                 book = existing.get(row.marc_no)
@@ -162,11 +189,7 @@ async def import_catalog(
                             call_no=row.call_no or None,
                             category=row.category,
                             # 将语种与文献类型写入简介供检索
-                            description=(
-                                f"{row.doc_type}｜{row.language}"
-                                if row.doc_type
-                                else None
-                            ),
+                            description=(f"{row.doc_type}｜{row.language}" if row.doc_type else None),
                             status="available",
                         )
                     )
@@ -205,7 +228,11 @@ class DemandRow:
 
 
 def iter_demand_rows(path) -> Iterator[DemandRow]:
-    """流式读取借阅记录提取需求信号"""
+    """流式读取借阅记录提取需求信号
+
+    Args:
+        path: 路径参数
+    """
     from openpyxl import load_workbook
 
     workbook = load_workbook(path, read_only=True, data_only=True)
@@ -233,6 +260,9 @@ def build_demand_insights(
         holdings_by_class: 分类馆藏量
         demand_by_class: 分类借阅需求
         hot_titles: 热门题名列表
+
+    Returns:
+        处理结果
     """
     insights: list[dict] = []
 
@@ -251,13 +281,9 @@ def build_demand_insights(
                 continue
             ratio = demand_share / holding_share
             if ratio >= GAP_RATIO:
-                gaps.append(
-                    (ratio, label, demand, holdings, demand_share, holding_share)
-                )
+                gaps.append((ratio, label, demand, holdings, demand_share, holding_share))
 
-        for ratio, label, demand, holdings, demand_share, holding_share in sorted(
-            gaps, reverse=True
-        ):
+        for ratio, label, demand, holdings, demand_share, holding_share in sorted(gaps, reverse=True):
             insights.append(
                 {
                     "kind": "category_gap",
@@ -307,7 +333,16 @@ async def import_demand_insights(
     lib_data_dir,
     progress=None,
 ) -> dict:
-    """计算并落库需求侧洞察"""
+    """计算并落库需求侧洞察
+
+    Args:
+        session_factory: 参数值
+        lib_data_dir: 参数值
+        progress: 参数值
+
+    Returns:
+        字典结果
+    """
     demand_by_class: Counter = Counter()
     titles: Counter = Counter()
 
@@ -338,9 +373,7 @@ async def import_demand_insights(
     async with session_factory() as session:
         # 仅替换本次导入负责的类别洞察
         await session.execute(
-            delete(CollectionInsight).where(
-                CollectionInsight.kind.in_(["category_gap", "borrowed_hot"])
-            )
+            delete(CollectionInsight).where(CollectionInsight.kind.in_(["category_gap", "borrowed_hot"]))
         )
         for payload in insights:
             session.add(CollectionInsight(**payload))
@@ -352,9 +385,7 @@ async def import_demand_insights(
         "holding_classes": len(holdings_by_class),
         "insights": len(insights),
         "top_gap": (
-            insights[0]["evidence"]["class"]
-            if insights and insights[0]["kind"] == "category_gap"
-            else None
+            insights[0]["evidence"]["class"] if insights and insights[0]["kind"] == "category_gap" else None
         ),
     }
     if progress is not None:

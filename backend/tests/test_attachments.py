@@ -68,9 +68,7 @@ class TestExtractText:
 
     def test_truncates_to_the_limit(self):
         """超长正文按字符上限截断"""
-        text = svc.extract_text(
-            "长.txt", ("字" * (svc.MAX_ATTACHMENT_CHARS + 500)).encode()
-        )
+        text = svc.extract_text("长.txt", ("字" * (svc.MAX_ATTACHMENT_CHARS + 500)).encode())
         assert len(text) == svc.MAX_ATTACHMENT_CHARS
 
 
@@ -136,16 +134,9 @@ class TestGuestStore:
             owner="guest:guest-abcd1234",
             user_id=None,
         )
-        records = await svc.load_for_send(
-            None, [saved["id"]], owner="guest:guest-abcd1234", user_id=None
-        )
+        records = await svc.load_for_send(None, [saved["id"]], owner="guest:guest-abcd1234", user_id=None)
         assert records[0]["text"] == "正文内容"
-        assert (
-            await svc.load_for_send(
-                None, [saved["id"]], owner="guest:guest-other123", user_id=None
-            )
-            == []
-        )
+        assert await svc.load_for_send(None, [saved["id"]], owner="guest:guest-other123", user_id=None) == []
 
     async def test_guest_quota_evicts_oldest_of_same_owner(self):
         """单归属超配额时只淘汰自己最早的附件，不动其他归属"""
@@ -173,15 +164,8 @@ class TestGuestStore:
             user_id=None,
         )
 
-        assert (
-            await svc.load_for_send(
-                None, [first["id"]], owner="guest:guest-aaaaaaaa", user_id=None
-            )
-            == []
-        )
-        assert await svc.load_for_send(
-            None, [other["id"]], owner="guest:guest-bbbbbbbb", user_id=None
-        )
+        assert await svc.load_for_send(None, [first["id"]], owner="guest:guest-aaaaaaaa", user_id=None) == []
+        assert await svc.load_for_send(None, [other["id"]], owner="guest:guest-bbbbbbbb", user_id=None)
 
     async def test_guest_byte_cap_evicts_old_entries(self, monkeypatch):
         """游客附件保留原始字节，只按条数限制会让匿名上传占满内存"""
@@ -202,15 +186,8 @@ class TestGuestStore:
             user_id=None,
         )
         assert svc._guest_bytes() <= 10
-        assert (
-            await svc.load_for_send(
-                None, [first["id"]], owner="guest:guest-aaaaaaaa", user_id=None
-            )
-            == []
-        )
-        assert await svc.load_for_send(
-            None, [second["id"]], owner="guest:guest-bbbbbbbb", user_id=None
-        )
+        assert await svc.load_for_send(None, [first["id"]], owner="guest:guest-aaaaaaaa", user_id=None) == []
+        assert await svc.load_for_send(None, [second["id"]], owner="guest:guest-bbbbbbbb", user_id=None)
 
     async def test_global_eviction_skips_fresh_entries(self):
         """暂存满时新附件仍可写入且总容量不超限"""
@@ -231,9 +208,7 @@ class TestGuestStore:
             owner="guest:guest-99999999",
             user_id=None,
         )
-        assert await svc.load_for_send(
-            None, [saved["id"]], owner="guest:guest-99999999", user_id=None
-        )
+        assert await svc.load_for_send(None, [saved["id"]], owner="guest:guest-99999999", user_id=None)
         assert len(svc._GUEST_STORE) == svc.MAX_ATTACHMENTS
 
 
@@ -257,12 +232,7 @@ class TestPersistentAttachments:
         assert download.content == b"hello"
 
         # 另一个账号既不能下载，也不能从上传结果里推断 id 是否存在
-        assert (
-            client.get(
-                f"/api/v1/chat/attachments/{body['id']}", headers=admin
-            ).status_code
-            == 404
-        )
+        assert client.get(f"/api/v1/chat/attachments/{body['id']}", headers=admin).status_code == 404
 
     def test_image_upload_requires_vision_model(self, client, student, monkeypatch):
         """视觉模型可用时才允许上传图片"""
@@ -306,9 +276,7 @@ class TestMultiAttachmentMessage:
             """返回固定会话标题的桩"""
             return "多附件验证"
 
-        monkeypatch.setattr(
-            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-        )
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
         monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
         created = client.post("/api/v1/chat/sessions", json={}, headers=student)
@@ -336,9 +304,7 @@ class TestMultiAttachmentMessage:
             assert response.status_code == 200, response.text
             assert [item["text"] for item in captured["attachments"]] == ["aaa", "bbb"]
 
-            history = client.get(
-                f"/api/v1/chat/sessions/{session_id}/messages", headers=student
-            )
+            history = client.get(f"/api/v1/chat/sessions/{session_id}/messages", headers=student)
             user = next(m for m in history.json() if m["role"] == "user")
             assert [item["name"] for item in user["attachments"]] == ["a.txt", "b.txt"]
             # 单附件兼容字段不会把所有名字拼成一条
@@ -397,9 +363,7 @@ class TestGuestMessage:
             yield {"type": "token", "data": {"text": "收到。"}}
             yield {"type": "done", "data": {}}
 
-        monkeypatch.setattr(
-            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-        )
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
         session_id = "guest-abcdefgh"
         upload = client.post(
             "/api/v1/chat/attachments",
@@ -443,23 +407,23 @@ class TestAttachmentContract:
 
     def test_migration_covers_the_column(self):
         """附件列被 `_run_migrations` 的迁移覆盖"""
-        import pathlib
+        from tests.conftest import migration_columns
 
-        from app.database import session as session_module
-
-        source = pathlib.Path(session_module.__file__).read_text(encoding="utf-8")
-        assert "chat_messages ADD COLUMN attachment_name" in source
-        assert "chat_messages ADD COLUMN attachments" in source
+        columns = migration_columns()["chat_messages"]
+        assert {"attachment_name", "attachments"} <= columns
 
 
 class _FakeStorage:
     def __init__(self, data):
+        """初始化信息"""
         self._data = data
 
     def load(self, key):
+        """加载信息"""
         return self._data
 
     def delete(self, key):
+        """删除信息"""
         pass
 
 
@@ -467,18 +431,15 @@ class TestDeepSeekParser:
     """附件双轨：惰性上传、失败回退、游客本地、input_file 块"""
 
     def test_build_human_content_includes_input_file(self):
+        """测试构建human内容包含输入文件信息"""
         from app.services.agent_service import _build_human_content
 
-        blocks = _build_human_content(
-            "问题", [], [{"name": "a.pdf", "file_id": "file-api-1"}]
-        )
+        blocks = _build_human_content("问题", [], [{"name": "a.pdf", "file_id": "file-api-1"}])
         assert {"type": "input_file", "file_id": "file-api-1"} in blocks
-        assert any(
-            b.get("type") == "text" and b.get("text") == "[文档附件：a.pdf]"
-            for b in blocks
-        )
+        assert any(b.get("type") == "text" and b.get("text") == "[文档附件：a.pdf]" for b in blocks)
 
     def test_build_human_content_without_files_keeps_shape(self):
+        """测试构建human内容文件保持shape信息"""
         from app.services.agent_service import _build_human_content
 
         assert _build_human_content("问题", []) == "问题"
@@ -487,18 +448,14 @@ class TestDeepSeekParser:
         """没有 file_id 的附件注入本地抽取文本"""
         from app.services.agent_service import _attachment_text_blocks
 
-        blocks = _attachment_text_blocks(
-            [{"name": "a.pdf", "text": "本地正文", "file_id": None}]
-        )
+        blocks = _attachment_text_blocks([{"name": "a.pdf", "text": "本地正文", "file_id": None}])
         assert blocks == ["[用户上传的文件：a.pdf]\n本地正文"]
 
     def test_attachment_text_blocks_skips_uploaded_document(self):
         """已上传 Files API 的文档由 input_file 块承载，不再注入文本，避免两份正文"""
         from app.services.agent_service import _attachment_text_blocks
 
-        blocks = _attachment_text_blocks(
-            [{"name": "a.pdf", "text": "本地正文", "file_id": "file-api-1"}]
-        )
+        blocks = _attachment_text_blocks([{"name": "a.pdf", "text": "本地正文", "file_id": "file-api-1"}])
         assert blocks == []
 
     def test_attachment_text_blocks_skips_textless_item(self):
@@ -506,22 +463,25 @@ class TestDeepSeekParser:
         from app.services.agent_service import _attachment_text_blocks
 
         assert _attachment_text_blocks([{"name": "图.png", "kind": "image"}]) == []
-        assert (
-            _attachment_text_blocks([{"name": "空.pdf", "text": "", "file_id": None}])
-            == []
-        )
+        assert _attachment_text_blocks([{"name": "空.pdf", "text": "", "file_id": None}]) == []
 
     def test_migration_covers_file_columns(self):
-        import pathlib
+        """测试migration覆盖文件columns信息"""
+        from tests.conftest import migration_columns
 
-        from app.database import session as session_module
-
-        source = pathlib.Path(session_module.__file__).read_text(encoding="utf-8")
-        assert "chat_attachments ADD COLUMN file_id" in source
-        assert "chat_attachments ADD COLUMN file_expires_at" in source
+        columns = migration_columns()["chat_attachments"]
+        assert {"file_id", "file_expires_at"} <= columns
 
     @pytest.mark.asyncio
     async def test_ensure_uploads_document_and_persists_file_id(self, monkeypatch):
+        """测试确保uploads文档persists文件标识信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
         import app.services.attachment_service as att_mod
         from app.database.models import ChatAttachment
         from app.database.session import async_session
@@ -531,6 +491,7 @@ class TestDeepSeekParser:
         calls = []
 
         async def fake_upload(data, filename, purpose):
+            """fake上传信息"""
             calls.append(filename)
             return {"id": "file-api-1", "expires_at": 4102444800}
 
@@ -571,6 +532,14 @@ class TestDeepSeekParser:
 
     @pytest.mark.asyncio
     async def test_ensure_reuses_valid_file_id(self, monkeypatch):
+        """测试确保reuses有效文件标识信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
         from datetime import timedelta
 
         import app.services.attachment_service as att_mod
@@ -581,6 +550,7 @@ class TestDeepSeekParser:
         calls = []
 
         async def fake_upload(data, filename, purpose):
+            """fake上传信息"""
             calls.append(filename)
             return {"id": "file-api-new"}
 
@@ -612,6 +582,7 @@ class TestDeepSeekParser:
         monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
 
         async def fake_upload(data, filename, purpose):
+            """fake上传信息"""
             return {"id": "file-api-ms", "expires_at": 1.8e12}
 
         monkeypatch.setattr(files_api, "upload_file", fake_upload)
@@ -662,6 +633,7 @@ class TestDeepSeekParser:
         calls = []
 
         async def fake_upload(data, filename, purpose):
+            """fake上传信息"""
             calls.append(filename)
             return {"id": "file-api-new", "expires_at": 4102444800}
 
@@ -718,6 +690,7 @@ class TestDeepSeekParser:
         calls = []
 
         async def fake_upload(data, filename, purpose):
+            """fake上传信息"""
             calls.append(filename)
             return {"id": "file-api-new"}
 
@@ -760,12 +733,21 @@ class TestDeepSeekParser:
 
     @pytest.mark.asyncio
     async def test_ensure_falls_back_on_upload_error(self, monkeypatch):
+        """测试确保falls上传错误信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Raises:
+            files_api.FileApiError: 异常情形
+        """
         import app.services.attachment_service as att_mod
         from app.services.deepseek import files as files_api
 
         monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
 
         async def fake_upload(data, filename, purpose):
+            """fake上传信息"""
             raise files_api.FileApiError("文件解析暂时不可用，请稍后重试")
 
         monkeypatch.setattr(files_api, "upload_file", fake_upload)
@@ -788,6 +770,14 @@ class TestDeepSeekParser:
 
     @pytest.mark.asyncio
     async def test_guest_image_text_skip_upload(self, monkeypatch):
+        """测试游客图片文本skip上传信息
+
+        Args:
+            monkeypatch: 参数值
+
+        Returns:
+            处理结果
+        """
         import app.services.attachment_service as att_mod
         from app.services.deepseek import files as files_api
 
@@ -795,6 +785,7 @@ class TestDeepSeekParser:
         calls = []
 
         async def fake_upload(data, filename, purpose):
+            """fake上传信息"""
             calls.append(filename)
             return {"id": "file-api-x"}
 
@@ -830,22 +821,23 @@ class TestDeepSeekParser:
         uploads = []
 
         async def failing_upload(data, filename, purpose):
+            """failing上传信息"""
             uploads.append(filename)
             raise files_api.FileApiError("文件解析暂时不可用，请稍后重试")
 
         async def fake_run_stream(messages, **kwargs):
+            """fake运行流信息"""
             captured["attachments"] = kwargs.get("attachments") or []
             yield {"type": "token", "data": {"text": "已读取。"}}
             yield {"type": "done", "data": {}}
 
         async def fake_title(content: str) -> str:
+            """fake标题信息"""
             return "回退验证"
 
         monkeypatch.setattr(att_mod, "ATTACHMENT_PARSER", "deepseek")
         monkeypatch.setattr(files_api, "upload_file", failing_upload)
-        monkeypatch.setattr(
-            chat_router.AgentService, "run_stream", staticmethod(fake_run_stream)
-        )
+        monkeypatch.setattr(chat_router.AgentService, "run_stream", staticmethod(fake_run_stream))
         monkeypatch.setattr(chat_title_service, "generate_session_title", fake_title)
 
         created = client.post("/api/v1/chat/sessions", json={}, headers=student)
@@ -887,6 +879,7 @@ class TestDeepSeekParser:
         uploads = []
 
         async def counting_upload(data, filename, purpose):
+            """counting上传信息"""
             uploads.append(filename)
             return {"id": "file-api-x"}
 
@@ -925,6 +918,7 @@ class TestDeepSeekParser:
         calls = []
 
         async def failing_delete(file_id):
+            """failing删除信息"""
             calls.append(file_id)
             raise RuntimeError("boom")
 

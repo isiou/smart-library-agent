@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 消息里的附件卡片：本地预览优先，历史消息按 id 取回原件。
- *
- * 鉴权走 Authorization 头，`<img src>` / `<a href>` 拿不到凭据，所以历史图片与下载
- * 都经 axios 取 blob，再生成临时 object URL。这里统一负责撤销，避免泄漏。
- */
+/** 消息里的附件卡片：本地预览优先，历史消息按 id 取回原件 */
 import { onBeforeUnmount, ref, watch } from 'vue'
 import * as chatApi from '../../api/chat'
 import AppIcon from '../common/AppIcon.vue'
@@ -25,10 +20,12 @@ const downloadedUrls = new Set()
 const busy = ref('')
 const error = ref('')
 
+/** 判断图片信息 */
 function isImage(item) {
   return attachmentTypeLabel(item) === '图片'
 }
 
+/** 抓取Blob信息 */
 async function fetchBlob(item) {
   if (blobs.has(item.id)) return blobs.get(item.id)
   const blob = await chatApi.downloadAttachment(item.id)
@@ -36,6 +33,11 @@ async function fetchBlob(item) {
   return blob
 }
 
+/**
+ * 加载Preview信息
+ *
+ * @param item 参数值
+ */
 async function loadPreview(item) {
   if (!isImage(item) || previews.value[item.id]) return
   if (item.previewUrl) {
@@ -49,7 +51,7 @@ async function loadPreview(item) {
     downloadedUrls.add(url)
     previews.value[item.id] = url
   } catch {
-    // 预览失败不报错：卡片退回类型图标，不影响正文阅读与下载重试。
+    // 预览失败不报错：卡片退回类型图标，不影响正文阅读与下载重试
   }
 }
 
@@ -61,6 +63,7 @@ watch(
   { immediate: true, deep: true },
 )
 
+/** revoke信息 */
 function revokeAll() {
   for (const url of downloadedUrls) URL.revokeObjectURL(url)
   downloadedUrls.clear()
@@ -69,6 +72,11 @@ function revokeAll() {
 
 onBeforeUnmount(revokeAll)
 
+/**
+ * 下载信息
+ *
+ * @param item 参数值
+ */
 async function download(item) {
   if (!item.downloadable || !item.id || busy.value) return
   busy.value = item.id
@@ -82,7 +90,7 @@ async function download(item) {
     document.body.appendChild(link)
     link.click()
     link.remove()
-    // 下载已经由浏览器接管，可以立即撤销；保留一帧避免点击事件尚未消费完。
+    // 下载已经由浏览器接管，可以立即撤销；保留一帧避免点击事件尚未消费完
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch {
     error.value = '附件下载失败，请稍后重试'
@@ -134,7 +142,7 @@ async function download(item) {
   width: 100%;
 }
 
-/* 白底 + 发丝线 + 类型图标；用户气泡是浅蓝色，卡片浮在其上。 */
+/** 白底 + 发丝线 + 类型图标；用户气泡是浅蓝色，卡片浮在其上 */
 .bubble-file {
   display: flex;
   align-items: center;

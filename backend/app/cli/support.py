@@ -29,12 +29,20 @@ DATA_DIR = BACKEND / "data"
 
 
 def venv_python() -> Path:
-    """获取当前平台对应的虚拟环境解释器路径"""
+    """获取当前平台对应的虚拟环境解释器路径
+
+    Returns:
+        处理结果
+    """
     return VENV_PYTHON if os.name == "nt" else VENV_PYTHON_POSIX
 
 
 def interpreter() -> Path:
-    """获取可用的 Python 解释器路径（优先使用项目虚拟环境）"""
+    """获取可用的 Python 解释器路径
+
+    Returns:
+        处理结果
+    """
     path = venv_python()
     return path if path.exists() else Path(sys.executable)
 
@@ -45,7 +53,11 @@ _config_failed: bool = False
 
 
 def config_module() -> types.ModuleType | None:
-    """惰性加载 `app.config` 模块，依赖未就绪时告警并返回 None"""
+    """惰性加载 `app.config` 模块，依赖未就绪时告警并返回 None
+
+    Returns:
+        处理结果
+    """
     global _config, _config_failed
     if _config is None and not _config_failed:
         try:
@@ -73,7 +85,11 @@ _STEP: dict[str, int] = {"n": 0}
 
 # 控制台格式化输出函数
 def title(text: str) -> None:
-    """输出带分隔线的章节标题"""
+    """输出带分隔线的章节标题
+
+    Args:
+        text: 文本结果
+    """
     print()
     print("=" * 72)
     print(f"  {text}")
@@ -81,33 +97,57 @@ def title(text: str) -> None:
 
 
 def step(text: str) -> None:
-    """输出递增序号的步骤标题"""
+    """输出递增序号的步骤标题
+
+    Args:
+        text: 文本结果
+    """
     _STEP["n"] += 1
     print(f"\n[{_STEP['n']}] {text}")
 
 
 def ok(text: str) -> None:
-    """输出成功状态行"""
+    """输出成功状态行
+
+    Args:
+        text: 文本结果
+    """
     print(f"    [OK] {text}")
 
 
 def info(text: str) -> None:
-    """输出常规信息行"""
+    """输出常规信息行
+
+    Args:
+        text: 文本结果
+    """
     print(f"         {text}")
 
 
 def warn(text: str) -> None:
-    """输出告警状态行"""
+    """输出告警状态行
+
+    Args:
+        text: 文本结果
+    """
     print(f"    [!!] {text}")
 
 
 def fail(text: str) -> None:
-    """输出失败状态行"""
+    """输出失败状态行
+
+    Args:
+        text: 文本结果
+    """
     print(f"    [XX] {text}")
 
 
 def skipped(text: str) -> None:
-    """输出跳过状态行"""
+    """输出跳过状态行
+
+    Args:
+        text: 文本结果
+    """
     print(f"    [--] {text}")
 
 
@@ -117,7 +157,8 @@ def _cell_text(cell: object) -> str:
 
 
 def table(headers: list[str], rows: list[list[str]], *, indent: str = "    ") -> None:
-    """格式化打印等宽对齐文本表格
+    """
+    格式化打印等宽对齐文本表格
 
     Args:
         headers: 表头列名列表
@@ -142,10 +183,15 @@ def table(headers: list[str], rows: list[list[str]], *, indent: str = "    ") ->
 
 
 def display_width(text: str) -> int:
-    """计算包含东亚宽字符的终端显示宽度"""
-    return sum(
-        2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text
-    )
+    """计算包含东亚宽字符的终端显示宽度
+
+    Args:
+        text: 文本结果
+
+    Returns:
+        整数结果
+    """
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
 
 
 # 子进程执行与环境构造
@@ -158,7 +204,11 @@ class Result:
 
     @property
     def ok(self) -> bool:
-        """判断子进程是否正常退出"""
+        """判断子进程是否正常退出
+
+        Returns:
+            布尔结果
+        """
         return self.code == 0
 
 
@@ -167,6 +217,9 @@ def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
     Args:
         extra: 额外覆盖的环境变量字典
+
+    Returns:
+        处理结果
     """
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
@@ -193,6 +246,9 @@ def run_script(
         args: 命令及参数序列
         cwd: 工作目录
         env: 环境变量字典
+
+    Returns:
+        处理结果
     """
     cmd = [str(a) for a in args]
     info("$ " + " ".join(_short(c) for c in cmd))
@@ -235,6 +291,10 @@ def run_python(
         *args: 命令行参数列表
         cwd: 工作目录
         env: 环境变量字典
+        args: 文本结果
+
+    Returns:
+        处理结果
     """
     script_path = Path(script)
     if not script_path.is_absolute():
@@ -248,12 +308,19 @@ def which(name: str) -> str | None:
 
     Args:
         name: 可执行文件名
+
+    Returns:
+        处理结果
     """
     return shutil.which(name)
 
 
 def node_version() -> tuple[int, ...] | None:
-    """获取本机 Node.js 版本号三元组"""
+    """获取本机 Node.js 版本号三元组
+
+    Returns:
+        处理结果
+    """
     node = which("node")
     if not node:
         return None
@@ -271,7 +338,11 @@ def node_version() -> tuple[int, ...] | None:
 
 
 def python_version() -> tuple[int, ...]:
-    """返回当前 Python 解释器版本号三元组"""
+    """返回当前 Python 解释器版本号三元组
+
+    Returns:
+        处理结果
+    """
     v = sys.version_info
     return (v.major, v.minor, v.micro)
 
@@ -282,6 +353,9 @@ def http_ok(url: str, timeout: float = 2.0) -> bool:
     Args:
         url: 目标探测 URL
         timeout: 请求超时秒数
+
+    Returns:
+        布尔结果
     """
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
@@ -298,6 +372,9 @@ def health_ready(url: str, timeout: float = 1.5) -> bool:
     Args:
         url: 健康检查 URL
         timeout: 请求超时秒数
+
+    Returns:
+        布尔结果
     """
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
@@ -312,6 +389,9 @@ def any_http_ok(urls: list[str], timeout: float = 1.5) -> bool:
     Args:
         urls: 候选 URL 列表
         timeout: 单次探测超时秒数
+
+    Returns:
+        布尔结果
     """
     return any(http_ok(url, timeout=timeout) for url in urls)
 
@@ -322,6 +402,9 @@ def local_urls(port: int, path: str = "/") -> list[str]:
     Args:
         port: 监听端口号
         path: 请求路径
+
+    Returns:
+        处理结果
     """
     return [
         f"http://127.0.0.1:{port}{path}",
@@ -331,7 +414,11 @@ def local_urls(port: int, path: str = "/") -> list[str]:
 
 
 def ollama_base() -> str:
-    """获取 Ollama 服务基础 URL"""
+    """获取 Ollama 服务基础 URL
+
+    Returns:
+        文本结果
+    """
     cfg = config_module()
     if cfg is not None:
         return str(cfg.OLLAMA_BASE_URL).rstrip("/")
@@ -339,12 +426,20 @@ def ollama_base() -> str:
 
 
 def ollama_running() -> bool:
-    """检测本地 Ollama 服务是否运行中"""
+    """检测本地 Ollama 服务是否运行中
+
+    Returns:
+        布尔结果
+    """
     return http_ok(f"{ollama_base()}/api/tags")
 
 
 def ollama_models() -> list[str]:
-    """获取本地 Ollama 已拉取模型名称列表"""
+    """获取本地 Ollama 已拉取模型名称列表
+
+    Returns:
+        处理结果
+    """
     try:
         with urllib.request.urlopen(f"{ollama_base()}/api/tags", timeout=5) as resp:
             payload = json.loads(resp.read())
@@ -367,6 +462,9 @@ def confirm(question: str, *, default: bool = False) -> bool:
     Args:
         question: 提示问题文本
         default: 默认布尔返回值
+
+    Returns:
+        布尔结果
     """
     if not sys.stdin or not sys.stdin.isatty():
         info(f"{question} -> 非交互环境，按默认处理（{'是' if default else '否'}）")
@@ -387,6 +485,9 @@ def human_seconds(seconds: float) -> str:
 
     Args:
         seconds: 耗时秒数
+
+    Returns:
+        文本结果
     """
     if seconds < 60:
         return f"{seconds:.1f}s"
@@ -396,7 +497,11 @@ def human_seconds(seconds: float) -> str:
 
 # SQLite 连接辅助
 def sqlite_path() -> Path:
-    """获取当前配置生效的 SQLite 文件路径"""
+    """获取当前配置生效的 SQLite 文件路径
+
+    Returns:
+        处理结果
+    """
     cfg = config_module()
     if cfg is not None:
         return Path(cfg.sqlite_file_path())
@@ -414,6 +519,9 @@ def connect_sqlite(path: Path | None = None) -> sqlite3.Connection:
 
     Args:
         path: 数据库文件路径（None 时读取默认配置）
+
+    Returns:
+        处理结果
     """
     con = sqlite3.connect(path or sqlite_path())
     con.execute("PRAGMA temp_store=MEMORY")
@@ -540,6 +648,9 @@ def wait_ready(
         urls: 就绪探测 URL 列表
         label: 服务显示名称
         timeout: 等待超时秒数
+
+    Returns:
+        布尔结果
     """
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -604,9 +715,7 @@ def admin_token(
     password = password or os.getenv("ADMIN_PASSWORD", "123456")
 
     base = base or backend_base()
-    payload = urllib.parse.urlencode(
-        {"username": username, "password": password}
-    ).encode()
+    payload = urllib.parse.urlencode({"username": username, "password": password}).encode()
     try:
         req = urllib.request.Request(f"{base}/api/v1/auth/login", data=payload)
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -635,9 +744,7 @@ def _request_api(
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     data = b"" if method == "POST" else None
     try:
-        req = urllib.request.Request(
-            f"{base}{path}", data=data, headers=headers, method=method
-        )
+        req = urllib.request.Request(f"{base}{path}", data=data, headers=headers, method=method)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as exc:

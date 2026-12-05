@@ -19,8 +19,7 @@ const gate = ref(null)
 const departments = ref([])
 const thresholds = ref(null)
 
-// 整页加载态由本视图自己管：一次 `load()` 并发发七个请求，守卫实例的 `loading`
-// 会在第一个响应回来时就复位，页面会提前显示「分析完成」。
+// 整页加载态由本视图自己管：一次 `load()` 并发发七个请求，守卫实例的 `loading` 会在第一个响应回来时就复位，页面会提前显示「分析完成」
 const loading = ref(false)
 const activeTab = ref('insights')
 const confirmRecompute = ref(false)
@@ -38,11 +37,13 @@ const SEVERITY_LABEL = { high: '需关注', medium: '建议改进', info: '参�
 
 const { error, run } = useAsyncGuard('加载失败')
 
+/**
+ * 加载信息
+ */
 async function load() {
   loading.value = true
   error.value = ''
-  // 七个请求取的是七块不同数据，必须留默认的非 `latest`：否则先发起的几个
-  // 会被后来的序号判成过期，页面只剩最后一块数据。
+  // 七个请求取的是七块不同数据，必须留默认的非 `latest`：否则先发起的几个 会被后来的序号判成过期而丢弃结果，页面只剩最后一块数据
   const [a, b, c, d, e, f, g] = await Promise.all([
     run(api.getSpaceOverview),
     run(api.getSpaceInsights),
@@ -62,11 +63,15 @@ async function load() {
   loading.value = false
 }
 
+/** askRecompute信息 */
 function askRecompute() {
   recomputeError.value = ''
   confirmRecompute.value = true
 }
 
+/**
+ * recompute信息
+ */
 async function recompute() {
   recomputeBusy.value = true
   recomputeError.value = ''
@@ -76,16 +81,14 @@ async function recompute() {
     recomputeError.value = error.value || '重新分析失败，请重试'
     return
   }
-  // refreshSpace 只重算 AI 洞察；重算成功后整体刷新一次，让 7 块数据保持一致。
-  // 确认动作成功后才关闭弹窗，失败时错误留在确认框内，可直接重试。
+  // refreshSpace 只重算 AI 洞察；重算成功后整体刷新一次，让 7 块数据保持一致
   confirmRecompute.value = false
   notify('空间洞察已重新分析')
   await load()
 }
 
 const seatTotal = computed(() => seats.value?.total || 0)
-// 首次加载与「重新分析」共用 `loading`：重算时数据还在，只有首次进入才需要加载态，
-// 否则点一次「重新分析」整页会闪回「加载中」。
+// 首次加载与「重新分析」共用 `loading`：重算时数据还在，只有首次进入才需要加载态， 否则点一次「重新分析」整页会短暂回到「加载中」
 const booting = computed(() => loading.value && !overview.value)
 const gateHours = computed(() => gate.value?.by_hour || [])
 const peakHour = computed(() => {
@@ -94,6 +97,13 @@ const peakHour = computed(() => {
   return list.reduce((a, b) => (b.count > a.count ? b : a))
 })
 
+/**
+ * horizontalBar信息
+ *
+ * @param rows 参数值
+ *
+ * @returns 处理结果
+ */
 function horizontalBar(rows, { suffix = '', unit = '次' } = {}) {
   return {
     grid: {
@@ -127,6 +137,13 @@ function horizontalBar(rows, { suffix = '', unit = '次' } = {}) {
   }
 }
 
+/**
+ * verticalBar信息
+ *
+ * @param rows 参数值
+ *
+ * @returns 处理结果
+ */
 function verticalBar(rows, { suffix = '', unit = '次' } = {}) {
   return {
     grid: {
@@ -159,6 +176,13 @@ function verticalBar(rows, { suffix = '', unit = '次' } = {}) {
   }
 }
 
+/**
+ * hourLine信息
+ *
+ * @param rows 参数值
+ *
+ * @returns 处理结果
+ */
 function hourLine(rows) {
   return {
     grid: {
@@ -189,6 +213,13 @@ function hourLine(rows) {
   }
 }
 
+/**
+ * donut信息
+ *
+ * @param rows 参数值
+ *
+ * @returns 处理结果
+ */
 function donut(rows, { unit = '次' } = {}) {
   return {
     tooltip: {
@@ -217,7 +248,7 @@ const seatStatusOption = computed(() => donut(seats.value?.by_status || []))
 const gateHourOption = computed(() => hourLine(gateHours.value))
 const gateOption = computed(() => horizontalBar(gate.value?.by_gate || []))
 
-/** 「使用集中在少数重度读者」只在人均显著高于中位数时成立，不能无条件写死。 */
+/** 「使用集中在少数重度读者」只在人均显著高于中位数时成立，不能无条件写死 */
 const visitConcentrated = computed(() => {
   const stats = gate.value?.visit_stats
   const avg = Number(stats?.avg_visits)
@@ -284,8 +315,7 @@ onMounted(load)
       </div>
     </section>
 
-    <!-- 视图切换：保留 <nav> 导航地标，按钮用 aria-pressed 表达当前视图（不声明 tab 角色：
-        tabs 模式需 tabpanel + 方向键，这里不满足）。 -->
+    <!-- 视图切换：保留 <nav> 导航地标，按钮用 aria-pressed 表达当前视图（不声明 tab 角色： -->
     <nav v-if="!booting" class="tabs space-tabs" aria-label="空间数据视图">
       <button
         v-for="tab in TABS"
@@ -300,8 +330,7 @@ onMounted(load)
 
     <!-- 空间洞察 -->
     <section v-if="!booting && activeTab === 'insights'" class="panel-stack">
-      <!-- AI 解读置顶：先给结论与建议，下面的确定性洞察与阈值是它的数据依据。
-           空间解读是管理员决策辅助，后端端点也只对管理员开放；学生端不展示这张卡。 -->
+      <!-- AI 解读置顶：先给结论与建议，下面的确定性洞察与阈值是它的数据依据 -->
       <AiInsightPanel
         v-if="auth.isAdmin"
         scope="space"
@@ -531,8 +560,7 @@ onMounted(load)
 
 .stat-row {
   display: grid;
-  /* auto-fill 而不是 auto-fit：6 项在中等宽度下排成 5+1 时，auto-fit 会把
-     第二行唯一的项拉成整行宽；auto-fill 保留空轨道，卡片宽度才一致。 */
+  /** auto-fill 而不是 auto-fit：6 项在中等宽度下排成 5+1 时，auto-fit 会把 */
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 10px;
   margin-bottom: 18px;
@@ -558,8 +586,7 @@ onMounted(load)
   color: var(--color-text-muted);
 }
 
-/* 页签的容器与按钮形状走共享的 `.tabs`（style.css）。
-   本页排版整体小一号，所以只列与共享那条不同的四项，不重定义共享选择器。 */
+/** 页签的容器与按钮形状走共享的 `.tabs`（style.css） */
 .space-tabs {
   gap: 6px;
   margin-bottom: 18px;
@@ -651,8 +678,7 @@ pre {
   gap: var(--space-3);
 }
 
-/* 卡片外壳（底色 / 描边 / 圆角 / 内边距）走共享的 `.card`（style.css），
-   这里只留本页的标题排版。 */
+/** 卡片外壳（底色 / 描边 / 圆角 / 内边距）走共享的 `.card`（style.css）， */
 .card h4 {
   font-size: var(--text-sm);
   margin: 0 0 10px;
@@ -770,8 +796,7 @@ pre {
   margin: 0;
 }
 
-/* 窄屏适配：平板以下收内边距，页头改为上下排，表格转横向滚动，
-   避免多列数据把视口撑破。 */
+/** 窄屏适配：平板以下收内边距，页头上下排布，表格横向滚动， */
 @media (max-width: 767px) {
   .space-view {
     padding: var(--space-4) 14px var(--space-8);

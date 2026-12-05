@@ -1,10 +1,5 @@
 <script setup>
-/**
- * 弹窗内容壳：固定头部 / 可滚动正文 / 固定底部动作。
- *
- * 外壳语义（遮罩、焦点陷阱、Esc、焦点归还、z-index）全部来自 `BaseModal`，
- * 这里只补「头部 + 正文 + 底部」的布局，避免每个页面各写一套 `.dialog`。
- */
+/** 弹窗内容壳：固定头部 / 可滚动正文 / 固定底部动作 */
 import AppIcon from './AppIcon.vue'
 import BaseModal from './BaseModal.vue'
 
@@ -12,7 +7,7 @@ defineProps({
   show: { type: Boolean, default: false },
   title: { type: String, default: '' },
   maxWidth: { type: String, default: '720px' },
-  /** 面板主题类名，例如数字人文的 `dh-modal`。 */
+  /** 面板主题类名，例如数字人文的 `dh-modal` */
   panelClass: { type: String, default: '' },
 })
 

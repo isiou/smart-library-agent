@@ -23,10 +23,9 @@ class EmbeddingService:
 
     def __init__(self):
         # 经 client_kwargs 设置超时以释放卡住的线程
+        """初始化信息"""
         timeout = {"timeout": EMBEDDING_TIMEOUT_SECONDS}
-        keep_alive = (
-            EMBEDDING_KEEP_ALIVE_SECONDS if EMBEDDING_KEEP_ALIVE_SECONDS != 0 else None
-        )
+        keep_alive = EMBEDDING_KEEP_ALIVE_SECONDS if EMBEDDING_KEEP_ALIVE_SECONDS != 0 else None
         # 惰性导入以避免探活时加载重依赖
         from langchain_ollama import OllamaEmbeddings
 
@@ -40,7 +39,11 @@ class EmbeddingService:
 
     @classmethod
     def get_instance(cls) -> "EmbeddingService":
-        """获取共享嵌入模型实例"""
+        """获取共享嵌入模型实例
+
+        Returns:
+            处理结果
+        """
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
@@ -58,16 +61,31 @@ class EmbeddingService:
 
     @classmethod
     def is_ready(cls) -> bool:
-        """读取最近一次嵌入是否成功"""
+        """读取最近一次嵌入是否成功
+
+        Returns:
+            布尔结果
+        """
         return embedding_status()[0]
 
     @classmethod
     def last_error(cls) -> str | None:
-        """读取最近一次嵌入失败摘要"""
+        """读取最近一次嵌入失败摘要
+
+        Returns:
+            处理结果
+        """
         return embedding_status()[1]
 
     def embed(self, text: str) -> list[float]:
-        """嵌入单条文本并更新运行状态"""
+        """嵌入单条文本并更新运行状态
+
+        Args:
+            text: 文本结果
+
+        Returns:
+            处理结果
+        """
         try:
             result = self.embeddings.embed_query(text)
         except Exception as exc:
@@ -77,7 +95,14 @@ class EmbeddingService:
         return result
 
     def embed_batch(self, texts: list[str]) -> list[list[float]]:
-        """批量嵌入文本并更新运行状态"""
+        """批量嵌入文本并更新运行状态
+
+        Args:
+            texts: 参数值
+
+        Returns:
+            处理结果
+        """
         try:
             result = self.embeddings.embed_documents(texts)
         except Exception as exc:

@@ -45,7 +45,14 @@ KEY_SPECIAL_REINDEX = "special_reindex"
 
 
 def special_extract_key(item_id: int) -> str:
-    """生成单条特藏重抽的单飞 key，不同条目可并行"""
+    """生成单条特藏重抽的单飞 key，不同条目可并行
+
+    Args:
+        item_id: 整数结果
+
+    Returns:
+        文本结果
+    """
     return f"special_extract:{item_id}"
 
 
@@ -68,7 +75,11 @@ class TaskRecord:
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """转换为可序列化字典"""
+        """转换为可序列化字典
+
+        Returns:
+            处理结果
+        """
         return asdict(self)
 
 
@@ -76,12 +87,17 @@ class TaskBusyError(RuntimeError):
     """同一 key 已有任务运行时的冲突异常，task_id 指向占用任务"""
 
     def __init__(self, key: str, task_id: str):
+        """初始化信息"""
         super().__init__("任务正在运行")
         self.key = key
         self.task_id = task_id
 
     def payload(self) -> dict[str, str]:
-        """构造 409 响应体，含固定 detail 与供前端轮询的 task_id"""
+        """构造 409 响应体，含固定 detail 与供前端轮询的 task_id
+
+        Returns:
+            处理结果
+        """
         return {"detail": "任务正在运行", "task_id": self.task_id}
 
 
@@ -96,11 +112,16 @@ _PERSIST_LOCK = threading.Lock()
 
 
 def snapshot_path() -> str:
-    """返回任务快照文件路径，默认位于 `backend/data/runtime/background_tasks.json`"""
+    """返回任务快照文件路径，默认位于 `backend/data/runtime/background_tasks.json`
+
+    Returns:
+        文本结果
+    """
     return TASK_SNAPSHOT_PATH
 
 
 def _fallback(value: Any) -> Any:
+    """兜底信息"""
     dump = getattr(value, "model_dump", None)
     if callable(dump):
         return dump(mode="json")
@@ -127,9 +148,7 @@ def _persist() -> None:
         directory = os.path.dirname(path) or "."
         try:
             os.makedirs(directory, exist_ok=True)
-            handle, tmp_path = tempfile.mkstemp(
-                prefix=".background_tasks.", suffix=".tmp", dir=directory
-            )
+            handle, tmp_path = tempfile.mkstemp(prefix=".background_tasks.", suffix=".tmp", dir=directory)
             with os.fdopen(handle, "w", encoding="utf-8") as fp:
                 json.dump(payload, fp, ensure_ascii=False)
                 fp.flush()
@@ -159,13 +178,12 @@ def _load_from_disk() -> None:
     for raw in payload.get("tasks") or []:
         if not isinstance(raw, dict) or not raw.get("id"):
             continue
-        record = TaskRecord(
-            **{key: value for key, value in raw.items() if key in known}
-        )
+        record = TaskRecord(**{key: value for key, value in raw.items() if key in known})
         _tasks[record.id] = record
 
 
 def _ensure_loaded() -> None:
+    """确保loaded信息"""
     global _loaded
     if _loaded:
         return
@@ -191,14 +209,28 @@ def _trim() -> None:
 
 
 def get_task(task_id: str) -> dict[str, Any] | None:
-    """按 id 返回任务状态字典，不存在返回 None"""
+    """按 id 返回任务状态字典，不存在返回 None
+
+    Args:
+        task_id: 文本结果
+
+    Returns:
+        处理结果
+    """
     _ensure_loaded()
     record = _tasks.get(task_id)
     return record.to_dict() if record else None
 
 
 def list_tasks(*, active_only: bool = False) -> list[dict[str, Any]]:
-    """返回任务列表，最新在前，`active_only` 仅返回 pending 与 running"""
+    """返回任务列表，最新在前，`active_only` 仅返回 pending 与 running
+
+    Args:
+        active_only: 布尔结果
+
+    Returns:
+        处理结果
+    """
     _ensure_loaded()
     records = list(_tasks.values())
     if active_only:
@@ -207,7 +239,14 @@ def list_tasks(*, active_only: bool = False) -> list[dict[str, Any]]:
 
 
 def accepted(record: TaskRecord) -> dict[str, str]:
-    """构造 202 响应体，含任务 id、初始状态与查询地址"""
+    """构造 202 响应体，含任务 id、初始状态与查询地址
+
+    Args:
+        record: 记录参数
+
+    Returns:
+        处理结果
+    """
     return {
         "task_id": record.id,
         "status": record.status,
@@ -228,6 +267,9 @@ def start_task(name: str, key: str, coro_factory: TaskFactory) -> TaskRecord:
 
     Raises:
         TaskBusyError: 同一 key 已有任务在运行
+
+    Returns:
+        处理结果
     """
     _ensure_loaded()
     busy_id = _active_by_key.get(key)
@@ -303,17 +345,27 @@ def _settle(record: TaskRecord) -> None:
 
 
 def _release(record: TaskRecord) -> None:
+    """release信息"""
     if _active_by_key.get(record.key) == record.id:
         _active_by_key.pop(record.key, None)
 
 
 def _short_error(exc: BaseException) -> str:
+    """short错误信息"""
     text = str(exc).strip() or exc.__class__.__name__
     return text[:500]
 
 
 def update_progress(task_id: str, progress: int) -> dict[str, Any] | None:
-    """更新 0 至 100 的任务进度，终态任务不接受更新，快照按 5% 步进落盘"""
+    """更新 0 至 100 的任务进度，终态任务不接受更新，快照按 5% 步进落盘
+
+    Args:
+        task_id: 文本结果
+        progress: 整数结果
+
+    Returns:
+        处理结果
+    """
     _ensure_loaded()
     record = _tasks.get(task_id)
     if record is None or record.status not in ACTIVE_STATUSES:
@@ -331,7 +383,11 @@ def update_progress(task_id: str, progress: int) -> dict[str, Any] | None:
 
 
 def mark_interrupted() -> int:
-    """将上次进程遗留的 pending 与 running 任务标为中断并返回条数"""
+    """将上次进程遗留的 pending 与 running 任务标为中断并返回条数
+
+    Returns:
+        整数结果
+    """
     _ensure_loaded()
     changed = 0
     finished_at = now_local_iso()

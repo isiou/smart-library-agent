@@ -69,15 +69,15 @@ class SyncBusyError(RuntimeError):
     """同一任务已有运行中记录时的冲突异常"""
 
 
-def _duration(
-    started_at: datetime | None, finished_at: datetime | None
-) -> float | None:
+def _duration(started_at: datetime | None, finished_at: datetime | None) -> float | None:
+    """duration信息"""
     if not started_at or not finished_at:
         return None
     return round(max((finished_at - started_at).total_seconds(), 0), 1)
 
 
 def _next_run_at(value: str | None, hours: float) -> str | None:
+    """next运行信息"""
     if not value:
         return None
     parsed = normalize_local_naive(datetime.fromisoformat(value.replace("Z", "+00:00")))
@@ -85,6 +85,17 @@ def _next_run_at(value: str | None, hours: float) -> str | None:
 
 
 def _env_setting(task: str) -> dict:
+    """环境setting信息
+
+    Args:
+        task: 文本结果
+
+    Returns:
+        字典结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     if task == "latest_news":
         return {
             "enabled": config.LATEST_NEWS_SYNC_ENABLED,
@@ -113,7 +124,18 @@ def _env_setting(task: str) -> dict:
 
 
 async def get_task_setting(session: AsyncSession, task: str) -> dict:
-    """返回数据库覆盖值；没有覆盖时回退环境变量"""
+    """返回数据库覆盖值；没有覆盖时回退环境变量
+
+    Args:
+        session: 会话参数
+        task: 文本结果
+
+    Returns:
+        字典结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     meta = TASK_BY_KEY.get(task) or (
         {
             "key": "wechat",
@@ -146,7 +168,15 @@ async def get_task_setting(session: AsyncSession, task: str) -> dict:
 
 
 async def get_loop_setting(session_factory, task: str) -> dict:
-    """后台循环用：数据库异常时退回环境变量，避免一轮读取失败停掉同步"""
+    """后台循环用：数据库异常时退回环境变量，避免一轮读取失败停掉同步
+
+    Args:
+        session_factory: 参数值
+        task: 文本结果
+
+    Returns:
+        字典结果
+    """
     try:
         async with session_factory() as session:
             return await get_task_setting(session, task)
@@ -160,10 +190,17 @@ async def get_loop_setting(session_factory, task: str) -> dict:
         }
 
 
-async def save_settings(
-    session: AsyncSession, updates: list[dict], username: str
-) -> None:
-    """把面板提交的配置写入数据库；只允许三个可编辑任务"""
+async def save_settings(session: AsyncSession, updates: list[dict], username: str) -> None:
+    """把面板提交的配置写入数据库；只允许三个可编辑任务
+
+    Args:
+        session: 会话参数
+        updates: 参数值
+        username: 文本结果
+
+    Raises:
+        ValueError: 异常情形
+    """
     for item in updates:
         task = item["task"]
         if task not in EDITABLE_TASKS:
@@ -172,9 +209,7 @@ async def save_settings(
         if task != "official_content":
             months = None
         elif months is None:
-            months = (await get_task_setting(session, task))[
-                "months"
-            ] or config.OFFICIAL_CONTENT_MONTHS
+            months = (await get_task_setting(session, task))["months"] or config.OFFICIAL_CONTENT_MONTHS
         row = await session.scalar(select(SyncSetting).where(SyncSetting.task == task))
         if row is None:
             row = SyncSetting(task=task)
@@ -193,6 +228,9 @@ async def record_run_start(session_factory, task: str, trigger: str) -> int:
         session_factory: 会话工厂
         task: 任务名
         trigger: 触发方式
+
+    Returns:
+        整数结果
     """
     async with session_factory() as session:
         run = SyncRun(
@@ -234,9 +272,7 @@ async def record_run_finish(
         await session.commit()
 
 
-async def execute_recorded(
-    session_factory, task: str, trigger: str, work
-) -> int | None:
+async def execute_recorded(session_factory, task: str, trigger: str, work) -> int | None:
     """执行一次同步并记录结果，工作函数返回 `(status, summary)`
 
     Args:
@@ -244,6 +280,9 @@ async def execute_recorded(
         task: 任务名
         trigger: 触发方式
         work: 同步工作函数
+
+    Returns:
+        处理结果
     """
     try:
         run_id = await record_run_start(session_factory, task, trigger)
@@ -281,6 +320,9 @@ async def configurable_sync_loop(
         work: 执行回调，接收本轮配置
         record: 为 True 时壳写 sync_runs 且 work 返回 (status, summary)，为 False 时 work 自行落记录
         log: 日志器，缺省使用本模块 logger
+
+    Raises:
+        ValueError: 异常情形
     """
     if task not in TASK_KEYS:
         raise ValueError(f"unknown sync task: {task}")
@@ -291,25 +333,27 @@ async def configurable_sync_loop(
             if setting["enabled"]:
                 if record:
                     # 用默认参数绑定本轮 setting，避免闭包按引用捕获
-                    await execute_recorded(
-                        session_factory, task, "scheduled", lambda s=setting: work(s)
-                    )
+                    await execute_recorded(session_factory, task, "scheduled", lambda s=setting: work(s))
                 else:
                     await work(setting)
         except asyncio.CancelledError:
             raise
         except Exception:
             loop_logger.exception("Scheduled %s sync failed", task)
-        seconds = (
-            setting["interval_hours"] * 3600
-            if setting["enabled"]
-            else DISABLED_POLL_SECONDS
-        )
+        seconds = setting["interval_hours"] * 3600 if setting["enabled"] else DISABLED_POLL_SECONDS
         await asyncio.sleep(max(seconds, DISABLED_POLL_SECONDS))
 
 
 async def prune_run_history(session: AsyncSession, keep: int | None = None) -> int:
-    """裁剪两张运行记录表，各保留最新 keep 条并返回删除行数"""
+    """裁剪两张运行记录表，各保留最新 keep 条并返回删除行数
+
+    Args:
+        session: 会话参数
+        keep: 参数值
+
+    Returns:
+        整数结果
+    """
     if keep is None:
         keep = _MAX_SYNC_RUN_ROWS
     removed = 0
@@ -322,7 +366,14 @@ async def prune_run_history(session: AsyncSession, keep: int | None = None) -> i
 
 
 async def mark_interrupted_runs(session: AsyncSession) -> int:
-    """将进程重启遗留的 running 记录标为失败并裁剪运行历史"""
+    """将进程重启遗留的 running 记录标为失败并裁剪运行历史
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        整数结果
+    """
     now = now_local_naive()
     generic = await session.execute(
         update(SyncRun)
@@ -347,6 +398,14 @@ async def mark_interrupted_runs(session: AsyncSession) -> int:
 
 
 def _normalise_latest(row: LatestNewsSyncRun) -> dict:
+    """normaliselatest信息
+
+    Args:
+        row: 行参数
+
+    Returns:
+        字典结果
+    """
     status = {
         "completed": "success",
         "running": "running",
@@ -379,6 +438,15 @@ def _normalise_latest(row: LatestNewsSyncRun) -> dict:
 
 
 def _summary_text(task: str, summary: dict) -> str:
+    """摘要文本信息
+
+    Args:
+        task: 文本结果
+        summary: 字典结果
+
+    Returns:
+        文本结果
+    """
     if task == "catalog_highlights":
         return (
             f"{summary.get('groups', 0)} 组 · 成功 {summary.get('ok', 0)} · "
@@ -403,6 +471,14 @@ def _summary_text(task: str, summary: dict) -> str:
 
 
 def _normalise_generic(row: SyncRun) -> dict:
+    """normalisegeneric信息
+
+    Args:
+        row: 行参数
+
+    Returns:
+        字典结果
+    """
     summary = dict(row.summary or {})
     return {
         "id": row.id,
@@ -419,11 +495,17 @@ def _normalise_generic(row: SyncRun) -> dict:
 
 
 async def latest_run(session: AsyncSession, task: str) -> dict | None:
-    """读取任务最新运行记录并归一为面板形状"""
+    """读取任务最新运行记录并归一为面板形状
+
+    Args:
+        session: 会话参数
+        task: 文本结果
+
+    Returns:
+        处理结果
+    """
     if task == "latest_news":
-        row = await session.scalar(
-            select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(1)
-        )
+        row = await session.scalar(select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(1))
         return _normalise_latest(row) if row else None
     row = await session.scalar(
         select(SyncRun).where(SyncRun.task == task).order_by(SyncRun.id.desc()).limit(1)
@@ -432,20 +514,22 @@ async def latest_run(session: AsyncSession, task: str) -> dict | None:
 
 
 async def list_runs(session: AsyncSession, limit: int = 40) -> list[dict]:
-    """合并两张表的运行记录并按时间倒序返回"""
+    """合并两张表的运行记录并按时间倒序返回
+
+    Args:
+        session: 会话参数
+        limit: 整数结果
+
+    Returns:
+        处理结果
+    """
     generic = list(
-        (
-            await session.execute(
-                select(SyncRun).order_by(SyncRun.id.desc()).limit(limit)
-            )
-        ).scalars()
+        (await session.execute(select(SyncRun).order_by(SyncRun.id.desc()).limit(limit))).scalars()
     )
     latest = list(
         (
             await session.execute(
-                select(LatestNewsSyncRun)
-                .order_by(LatestNewsSyncRun.id.desc())
-                .limit(limit)
+                select(LatestNewsSyncRun).order_by(LatestNewsSyncRun.id.desc()).limit(limit)
             )
         ).scalars()
     )
@@ -457,88 +541,55 @@ async def list_runs(session: AsyncSession, limit: int = 40) -> list[dict]:
 
 async def _content_counts(session: AsyncSession) -> dict:
     """聚合仪表盘所需的内容总量与官网来源计数"""
-    knowledge_total = (
-        await session.scalar(select(func.count()).select_from(KnowledgeEntry)) or 0
-    )
+    knowledge_total = await session.scalar(select(func.count()).select_from(KnowledgeEntry)) or 0
     knowledge_official = (
         await session.scalar(
-            select(func.count())
-            .select_from(KnowledgeEntry)
-            .where(KnowledgeEntry.source == "图书馆官网")
+            select(func.count()).select_from(KnowledgeEntry).where(KnowledgeEntry.source == "图书馆官网")
         )
         or 0
     )
-    regulations_total = (
-        await session.scalar(select(func.count()).select_from(Regulation)) or 0
-    )
+    regulations_total = await session.scalar(select(func.count()).select_from(Regulation)) or 0
     regulations_official = (
         await session.scalar(
-            select(func.count())
-            .select_from(Regulation)
-            .where(Regulation.source_url.is_not(None))
+            select(func.count()).select_from(Regulation).where(Regulation.source_url.is_not(None))
         )
         or 0
     )
-    reading_total = (
-        await session.scalar(select(func.count()).select_from(ReadingArticle)) or 0
-    )
+    reading_total = await session.scalar(select(func.count()).select_from(ReadingArticle)) or 0
     reading_official = (
         await session.scalar(
-            select(func.count())
-            .select_from(ReadingArticle)
-            .where(ReadingArticle.is_external.is_(False))
+            select(func.count()).select_from(ReadingArticle).where(ReadingArticle.is_external.is_(False))
         )
         or 0
     )
     reading_external = (
         await session.scalar(
-            select(func.count())
-            .select_from(ReadingArticle)
-            .where(ReadingArticle.is_external.is_(True))
+            select(func.count()).select_from(ReadingArticle).where(ReadingArticle.is_external.is_(True))
         )
         or 0
     )
     reading_projects = (
-        await session.scalar(
-            select(func.count(func.distinct(ReadingArticle.project_key)))
-        )
-        or 0
+        await session.scalar(select(func.count(func.distinct(ReadingArticle.project_key)))) or 0
     )
-    latest_total = (
-        await session.scalar(select(func.count()).select_from(LatestNews)) or 0
-    )
+    latest_total = await session.scalar(select(func.count()).select_from(LatestNews)) or 0
     latest_published = (
         await session.scalar(
-            select(func.count())
-            .select_from(LatestNews)
-            .where(LatestNews.status == "published")
+            select(func.count()).select_from(LatestNews).where(LatestNews.status == "published")
         )
         or 0
     )
     latest_pending = (
         await session.scalar(
-            select(func.count())
-            .select_from(LatestNews)
-            .where(LatestNews.status == "pending")
+            select(func.count()).select_from(LatestNews).where(LatestNews.status == "pending")
         )
         or 0
     )
-    highlight_pairs = (
-        select(CatalogHighlight.source, CatalogHighlight.kind).distinct().subquery()
-    )
-    highlights_groups = (
-        await session.scalar(select(func.count()).select_from(highlight_pairs)) or 0
-    )
-    highlights_items = (
-        await session.scalar(select(func.count()).select_from(CatalogHighlight)) or 0
-    )
-    activities_total = (
-        await session.scalar(select(func.count()).select_from(Activity)) or 0
-    )
+    highlight_pairs = select(CatalogHighlight.source, CatalogHighlight.kind).distinct().subquery()
+    highlights_groups = await session.scalar(select(func.count()).select_from(highlight_pairs)) or 0
+    highlights_items = await session.scalar(select(func.count()).select_from(CatalogHighlight)) or 0
+    activities_total = await session.scalar(select(func.count()).select_from(Activity)) or 0
     activities_draft = (
-        await session.scalar(
-            select(func.count()).select_from(Activity).where(Activity.status == "draft")
-        )
+        await session.scalar(select(func.count()).select_from(Activity).where(Activity.status == "draft"))
         or 0
     )
     return {
@@ -578,7 +629,14 @@ async def _is_running(session: AsyncSession, task: str) -> bool:
 
 
 async def dashboard(session: AsyncSession) -> dict:
-    """聚合同步面板的配置、运行记录与内容计数"""
+    """聚合同步面板的配置、运行记录与内容计数
+
+    Args:
+        session: 会话参数
+
+    Returns:
+        字典结果
+    """
     from app.services.wechat import provider_status
 
     tasks = []
@@ -595,14 +653,11 @@ async def dashboard(session: AsyncSession) -> dict:
                 "config_source": setting["config_source"],
                 "last_run": run,
                 "next_run_at": (
-                    _next_run_at(
-                        run["finished_at"] if run else None, setting["interval_hours"]
-                    )
+                    _next_run_at(run["finished_at"] if run else None, setting["interval_hours"])
                     if setting["active"]
                     else None
                 ),
-                "running": meta["key"] in _starting
-                or await _is_running(session, meta["key"]),
+                "running": meta["key"] in _starting or await _is_running(session, meta["key"]),
             }
         )
     wechat_status = provider_status()
@@ -644,12 +699,9 @@ async def _run_generic(task: str, run_id: int, user_id: int | None) -> None:
 
             async with async_session() as session:
                 setting = await get_task_setting(session, task)
-                summary = await sync_all(
-                    session, months=setting["months"] or config.OFFICIAL_CONTENT_MONTHS
-                )
+                summary = await sync_all(session, months=setting["months"] or config.OFFICIAL_CONTENT_MONTHS)
             failed = sum(
-                int((summary.get(key) or {}).get("failed", 0))
-                for key in ("guides", "regulations", "reading")
+                int((summary.get(key) or {}).get("failed", 0)) for key in ("guides", "regulations", "reading")
             )
             status = "success" if failed == 0 else "partial"
         elif task == "wechat":
@@ -682,7 +734,22 @@ async def trigger_task(
     user_id: int | None,
     trigger: str = "manual",
 ) -> dict:
-    """将任务排到后台执行，同一任务已有运行记录时拒绝"""
+    """将任务排到后台执行，同一任务已有运行记录时拒绝
+
+    Args:
+        session: 会话参数
+        task: 文本结果
+        user_id: 参数值
+        trigger: 文本结果
+
+    Returns:
+        字典结果
+
+    Raises:
+        ValueError: 异常情形
+        SyncDisabledError: 异常情形
+        SyncBusyError: 异常情形
+    """
     if task not in TASK_KEYS:
         raise ValueError(f"unknown sync task: {task}")
     if not config.ONLINE_DATA_ENABLED:
@@ -705,6 +772,7 @@ async def trigger_task(
     if task == "latest_news":
 
         async def _run_latest() -> None:
+            """运行latest信息"""
             from app.database.session import async_session
             from app.services.latest_news_service import sync_news
 

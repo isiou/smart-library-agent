@@ -39,7 +39,14 @@ _active: set[str] = set()
 
 
 def billing_chars(text: str) -> int:
-    """按官方口径统计计费字符，汉字算 2 其余算 1"""
+    """按官方口径统计计费字符，汉字算 2 其余算 1
+
+    Args:
+        text: 文本结果
+
+    Returns:
+        整数结果
+    """
     return sum(2 if "\u4e00" <= ch <= "\u9fff" else 1 for ch in text)
 
 
@@ -96,15 +103,17 @@ def _log_upstream_event(item: str) -> None:
 
 
 async def bridge_tts(websocket: WebSocket) -> None:
-    """桥接 TTS WebSocket，完成鉴权、限界与双向转发，结束路径均关闭上游并释放占位"""
+    """桥接 TTS WebSocket，完成鉴权、限界与双向转发，结束路径均关闭上游并释放占位
+
+    Args:
+        websocket: 参数值
+    """
     await websocket.accept()
     slot: str | None = None
     upstream_stack = AsyncExitStack()
     try:
         try:
-            start = await asyncio.wait_for(
-                websocket.receive_json(), timeout=_START_TIMEOUT_SECONDS
-            )
+            start = await asyncio.wait_for(websocket.receive_json(), timeout=_START_TIMEOUT_SECONDS)
         except (TimeoutError, WebSocketDisconnect, ValueError, KeyError):
             await _close(websocket, 1008)
             return
@@ -131,9 +140,7 @@ async def bridge_tts(websocket: WebSocket) -> None:
         subject = _subject(websocket, user)
         try:
             # 传入 identity 以避开 WS 上不存在的 Request 对象
-            rate_limit.check(
-                None, user, limit=(600, SPEECH_LIMIT), scope="speech", identity=subject
-            )
+            rate_limit.check(None, user, limit=(600, SPEECH_LIMIT), scope="speech", identity=subject)
         except HTTPException:
             logger.warning("语音合成触发限流")
             await _send_error(websocket, "语音请求过于频繁，请稍后再试")
@@ -167,9 +174,7 @@ async def bridge_tts(websocket: WebSocket) -> None:
         client_done = False
         while not client_done:
             try:
-                raw = await asyncio.wait_for(
-                    websocket.receive_text(), timeout=_TEXT_IDLE_TIMEOUT_SECONDS
-                )
+                raw = await asyncio.wait_for(websocket.receive_text(), timeout=_TEXT_IDLE_TIMEOUT_SECONDS)
             except TimeoutError:
                 # 空闲超时按正常断开收尾，释放占位并关闭上游
                 await _send_error(websocket, "朗读超时，请重新开始")
@@ -186,19 +191,14 @@ async def bridge_tts(websocket: WebSocket) -> None:
                 if not isinstance(text, str):
                     continue
                 # 字符数少于计费字符与 UTF-8 字节数，超大帧在计费编码前拒绝
-                if (
-                    len(text) > MAX_TTS_BILLING_CHARS
-                    or text_bytes + len(text) > MAX_TTS_TEXT_BYTES
-                ):
+                if len(text) > MAX_TTS_BILLING_CHARS or text_bytes + len(text) > MAX_TTS_TEXT_BYTES:
                     logger.warning("语音合成文本帧过大：%d 字符", len(text))
                     await _send_error(websocket, "朗读文本过长")
                     return
                 chars += billing_chars(text)
                 text_bytes += len(text.encode("utf-8"))
                 if chars > MAX_TTS_BILLING_CHARS or text_bytes > MAX_TTS_TEXT_BYTES:
-                    logger.warning(
-                        "语音合成文本超限：%d 字符，%d 字节", chars, text_bytes
-                    )
+                    logger.warning("语音合成文本超限：%d 字符，%d 字节", chars, text_bytes)
                     await _send_error(websocket, "朗读文本过长")
                     return
                 # 出站帧仅带白名单字段，避免客户端注入音色与格式参数
@@ -211,9 +211,7 @@ async def bridge_tts(websocket: WebSocket) -> None:
         while True:
             try:
                 # ClientConnection 无 `__anext__`，不能使用 `anext()`
-                item = await asyncio.wait_for(
-                    upstream.recv(), timeout=_TEXT_IDLE_TIMEOUT_SECONDS
-                )
+                item = await asyncio.wait_for(upstream.recv(), timeout=_TEXT_IDLE_TIMEOUT_SECONDS)
             except TimeoutError:
                 logger.warning("语音合成上游在排空阶段空闲超时")
                 await _send_error(websocket, "语音合成超时，请稍后重试")

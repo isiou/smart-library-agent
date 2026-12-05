@@ -23,9 +23,7 @@ def _map_item(item: dict[str, Any]) -> SearchResult:
     return SearchResult(
         title=(item.get("name") or "").strip(),
         url=(item.get("url") or "").strip(),
-        snippet=(
-            item.get("summary") or item.get("snippet") or item.get("content") or ""
-        ).strip(),
+        snippet=(item.get("summary") or item.get("snippet") or item.get("content") or "").strip(),
         published=(item.get("datePublished") or "").strip(),
     )
 
@@ -37,22 +35,35 @@ class BochaSearchProvider(SearchProvider):
 
     @classmethod
     def is_configured(cls) -> bool:
-        """判断博查 API Key 是否已配置"""
+        """判断博查 API Key 是否已配置
+
+        Returns:
+            布尔结果
+        """
         return bool(BOCHA_API_KEY)
 
     @classmethod
     def configuration_hint(cls) -> str:
-        """返回未配置时的管理员提示"""
+        """返回未配置时的管理员提示
+
+        Returns:
+            文本结果
+        """
         return "在线搜索未配置：请设置 BOCHA_API_KEY（博查搜索 API Key）。注册地址 https://open.bochaai.com/"
 
-    async def search(
-        self, query: str, limit: int, *, ori_question: str = ""
-    ) -> list[SearchResult]:
+    async def search(self, query: str, limit: int, *, ori_question: str = "") -> list[SearchResult]:
         """执行博查网页搜索
 
         Args:
             query: 检索词
             limit: 最大返回条数
+            ori_question: 文本结果
+
+        Returns:
+            处理结果
+
+        Raises:
+            SearchProviderError: 异常情形
         """
         payload = {
             "query": query,

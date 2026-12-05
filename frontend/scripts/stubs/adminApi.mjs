@@ -1,13 +1,6 @@
-// SSR 渲染用的管理端 API 打桩。
-//
-// AdminDashboardView 默认渲染概览 tab，数据全部在 onMounted 里加载而 SSR 不执行它，
-// 打桩的意义一是把真实的 axios 客户端挡在模块图之外（SSR 下不该发起任何请求），
-// 二是守住「视图调用了不存在的导出」这一类问题。
-//
-// 导出面必须与 `src/api/admin.js` 一致：`verify_components_render.mjs` 把整个模块
-// 别名到这里，这里少一个导出，调用点在运行时才会拿到 undefined。
-// 改动真实模块时同步这里。
+// SSR 渲染用的管理端 API 打桩
 
+/** 获取管理员Stats信息 */
 export async function getAdminStats() {
   return {
     total_books: 2,
@@ -19,6 +12,11 @@ export async function getAdminStats() {
   }
 }
 
+/**
+ * 列出管理员图书信息
+ *
+ * @returns 处理结果
+ */
 export async function listAdminBooks({ page = 1 } = {}) {
   return {
     total: 1,
@@ -40,18 +38,26 @@ export async function listAdminBooks({ page = 1 } = {}) {
   }
 }
 
+/** 创建图书信息 */
 export async function createBook(payload = {}) {
   return { id: 1, title: payload.title || '新书' }
 }
 
+/** 更新图书信息 */
 export async function updateBook(id, payload = {}) {
   return { id, title: payload.title || '更新书' }
 }
 
+/** 删除图书信息 */
 export async function deleteBook() {
   return { deleted: true }
 }
 
+/**
+ * 列出管理员用户信息
+ *
+ * @returns 处理结果
+ */
 export async function listAdminUsers({ page = 1 } = {}) {
   return {
     total: 1,
@@ -70,19 +76,27 @@ export async function listAdminUsers({ page = 1 } = {}) {
   }
 }
 
+/** 创建用户信息 */
 export async function createUser(payload = {}) {
   return { id: 1, username: payload.username || 'newuser' }
 }
 
+/** 更新用户信息 */
 export async function updateUser(id, payload = {}) {
   return { id, full_name: payload.full_name || null }
 }
 
+/** 重置用户Password信息 */
 export async function resetUserPassword(id) {
   return { id }
 }
 
-// 索引任务快照的字段与后端 `_job_view` 一致（含 started_at，供耗时展示换算）。
+// 索引任务快照的字段与后端 `_job_view` 一致（含 started_at，供耗时展示换算）
+/**
+ * 获取索引状态
+ *
+ * @returns 处理结果
+ */
 export async function getIndexStatus() {
   return {
     collections: [
@@ -176,18 +190,26 @@ export async function getIndexStatus() {
   }
 }
 
+/** rebuild索引信息 */
 export async function rebuildIndex() {
   return indexJobSnapshot()
 }
 
+/** rebuildIndexes信息 */
 export async function rebuildAllIndexes() {
   return indexJobSnapshot()
 }
 
+/** 获取索引Job信息 */
 export async function getIndexJob(jobId) {
   return { ...indexJobSnapshot(), id: jobId }
 }
 
+/**
+ * 索引JobSnapshot信息
+ *
+ * @returns 处理结果
+ */
 function indexJobSnapshot() {
   return {
     id: 'job-1',
@@ -207,10 +229,16 @@ function indexJobSnapshot() {
   }
 }
 
+/** 清理OrphanVectors信息 */
 export async function cleanOrphanVectors() {
   return { deleted: 0, collections: [], generated_at: '2026-11-07T09:00:00+08:00' }
 }
 
+/**
+ * 列出管理员Borrowing信息
+ *
+ * @returns 处理结果
+ */
 export async function listAdminBorrowing({ page = 1 } = {}) {
   return {
     total: 1,
@@ -228,6 +256,7 @@ export async function listAdminBorrowing({ page = 1 } = {}) {
   }
 }
 
+/** returnBorrowing信息 */
 export async function returnBorrowing(id) {
   return { id, status: 'returned' }
 }

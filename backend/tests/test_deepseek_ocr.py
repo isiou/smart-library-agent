@@ -36,11 +36,28 @@ class TestRecognize:
 
     @pytest.mark.asyncio
     async def test_joins_pages_and_strips_markers(self, mock_httpx, tmp_path):
+        """测试joinspagesstripsmarkers信息
+
+        Args:
+            mock_httpx: 参数值
+            tmp_path: 参数值
+
+        Returns:
+            处理结果
+        """
         pdf = tmp_path / "a.pdf"
         pdf.write_bytes(b"%PDF-1.4 fake")
         seen = {}
 
         def handler(request):
+            """处理器信息
+
+            Args:
+                request: 请求参数
+
+            Returns:
+                处理结果
+            """
             seen["body"] = request.content
             return _response(
                 [
@@ -55,25 +72,23 @@ class TestRecognize:
 
         mock_httpx(handler)
         text = await ocr_mod.recognize_document(str(pdf))
-        assert seen["body"].index(b'name="purpose"') < seen["body"].index(
-            b'name="file"'
-        )
+        assert seen["body"].index(b'name="purpose"') < seen["body"].index(b'name="file"')
         assert text == "第一页标题\n\n第二页"
 
     @pytest.mark.asyncio
     async def test_error_body_with_http_200_raises(self, mock_httpx, tmp_path):
+        """测试错误bodyHTTP200抛出信息"""
         pdf = tmp_path / "a.pdf"
         pdf.write_bytes(b"%PDF-1.4 fake")
         mock_httpx(
-            lambda request: httpx.Response(
-                200, json={"error": {"message": "OCR did not finish in time"}}
-            )
+            lambda request: httpx.Response(200, json={"error": {"message": "OCR did not finish in time"}})
         )
         with pytest.raises(OcrError):
             await ocr_mod.recognize_document(str(pdf))
 
     @pytest.mark.asyncio
     async def test_http_error_raises_readable(self, mock_httpx, tmp_path):
+        """测试HTTP错误抛出readable信息"""
         pdf = tmp_path / "a.pdf"
         pdf.write_bytes(b"%PDF-1.4 fake")
         mock_httpx(lambda request: httpx.Response(402))
@@ -83,6 +98,7 @@ class TestRecognize:
 
     @pytest.mark.asyncio
     async def test_missing_key_raises(self, monkeypatch, tmp_path):
+        """测试缺失键抛出信息"""
         monkeypatch.setattr(ocr_mod, "DEEPSEEK_API_KEY", "")
         pdf = tmp_path / "a.pdf"
         pdf.write_bytes(b"x")
@@ -94,22 +110,17 @@ class TestRecognize:
         """整份文档没有可保留文字时不能返回空串，调用方需要回退"""
         pdf = tmp_path / "a.pdf"
         pdf.write_bytes(b"%PDF-1.4 fake")
-        mock_httpx(
-            lambda request: _response(
-                [{"index": 0, "text": "  ", "finish_reason": "stop"}]
-            )
-        )
+        mock_httpx(lambda request: _response([{"index": 0, "text": "  ", "finish_reason": "stop"}]))
         with pytest.raises(OcrError):
             await ocr_mod.recognize_document(str(pdf))
 
     @pytest.mark.asyncio
-    async def test_malformed_base_url_raises_ocr_error(
-        self, mock_httpx, monkeypatch, tmp_path
-    ):
+    async def test_malformed_base_url_raises_ocr_error(self, mock_httpx, monkeypatch, tmp_path):
         """畸形基址在组装请求时抛 InvalidURL，必须折算成 OcrError 才能回退"""
         calls = []
 
         def handler(request):
+            """处理器信息"""
             calls.append(str(request.url))
             return _response([{"index": 0, "text": "x", "finish_reason": "stop"}])
 
@@ -158,19 +169,16 @@ async def _delete_entry(entry_id: int) -> None:
     from app.database.session import async_session
 
     async with async_session() as session:
-        await session.execute(
-            delete(KnowledgeEntry).where(KnowledgeEntry.id == entry_id)
-        )
+        await session.execute(delete(KnowledgeEntry).where(KnowledgeEntry.id == entry_id))
         await session.commit()
 
 
-def _wire_pipeline(
-    monkeypatch, calls: dict, *, provider: str, ocr_result, api_key: str = "k"
-):
+def _wire_pipeline(monkeypatch, calls: dict, *, provider: str, ocr_result, api_key: str = "k"):
     """把流水线步骤 1 的外部依赖换成计数替身"""
     from app.routers import knowledge as knowledge_router
 
     async def fake_ocr(file_path, purpose="text_recognition"):
+        """fakeocr信息"""
         calls["ocr"] += 1
         calls["purpose"] = purpose
         if isinstance(ocr_result, Exception):
@@ -178,6 +186,7 @@ def _wire_pipeline(
         return ocr_result
 
     def fake_pypdf(file_path, max_pages=None):
+        """fakepypdf信息"""
         calls["pypdf"] += 1
         return "pypdf 正文"
 
@@ -212,6 +221,12 @@ class TestKnowledgeWiring:
 
     @pytest.mark.asyncio
     async def test_deepseek_track_uses_ocr(self, monkeypatch, tmp_path):
+        """测试DeepSeektrack使用ocr信息
+
+        Args:
+            monkeypatch: 参数值
+            tmp_path: 参数值
+        """
         calls = {"ocr": 0, "pypdf": 0}
         _wire_pipeline(monkeypatch, calls, provider="deepseek", ocr_result="OCR 正文")
         entry_id, entry = await _run_pipeline(tmp_path, "OCR 命中用例")
@@ -226,10 +241,9 @@ class TestKnowledgeWiring:
 
     @pytest.mark.asyncio
     async def test_ocr_failure_falls_back_to_pypdf(self, monkeypatch, tmp_path):
+        """测试ocr失败fallspypdf信息"""
         calls = {"ocr": 0, "pypdf": 0}
-        _wire_pipeline(
-            monkeypatch, calls, provider="deepseek", ocr_result=OcrError("识别失败")
-        )
+        _wire_pipeline(monkeypatch, calls, provider="deepseek", ocr_result=OcrError("识别失败"))
         entry_id, entry = await _run_pipeline(tmp_path, "OCR 回退用例")
         try:
             assert calls["ocr"] == 1
@@ -241,6 +255,7 @@ class TestKnowledgeWiring:
 
     @pytest.mark.asyncio
     async def test_local_provider_skips_ocr(self, monkeypatch, tmp_path):
+        """测试本地提供方跳过ocr信息"""
         calls = {"ocr": 0, "pypdf": 0}
         _wire_pipeline(monkeypatch, calls, provider="local", ocr_result="不该被调用")
         entry_id, entry = await _run_pipeline(tmp_path, "本地轨用例")
@@ -255,9 +270,7 @@ class TestKnowledgeWiring:
     async def test_missing_key_skips_ocr(self, monkeypatch, tmp_path):
         """provider 选了 deepseek 但没有 Key 时不发请求，直接用 pypdf"""
         calls = {"ocr": 0, "pypdf": 0}
-        _wire_pipeline(
-            monkeypatch, calls, provider="deepseek", ocr_result="不该被调用", api_key=""
-        )
+        _wire_pipeline(monkeypatch, calls, provider="deepseek", ocr_result="不该被调用", api_key="")
         entry_id, entry = await _run_pipeline(tmp_path, "缺 Key 用例")
         try:
             assert calls["ocr"] == 0
@@ -277,9 +290,7 @@ class TestUploadQuota:
         request = types.SimpleNamespace(client=None, headers={})
         user = types.SimpleNamespace(id=admin_id)
         for _ in range(times):
-            rate_limit.check(
-                request, user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai"
-            )
+            rate_limit.check(request, user, limit=rate_limit.ADMIN_AI_LIMIT, scope="admin_ai")
 
     @staticmethod
     def _upload(client, admin, *, refine: str):
@@ -291,9 +302,7 @@ class TestUploadQuota:
             headers=admin,
         )
 
-    def test_deepseek_track_counts_admin_ai_without_refine(
-        self, client, admin, monkeypatch
-    ):
+    def test_deepseek_track_counts_admin_ai_without_refine(self, client, admin, monkeypatch):
         """deepseek 轨的 OCR 不看整理开关，未整理也要占用管理端 AI 配额"""
         from app.routers import knowledge as knowledge_router
 
@@ -310,9 +319,7 @@ class TestUploadQuota:
             self._consume_admin_ai(client, admin)
         assert excinfo.value.status_code == 429
 
-    def test_local_track_skips_admin_ai_without_refine(
-        self, client, admin, monkeypatch
-    ):
+    def test_local_track_skips_admin_ai_without_refine(self, client, admin, monkeypatch):
         """local 轨没有付费调用，未整理时不动管理端 AI 配额"""
         from app.routers import knowledge as knowledge_router
 

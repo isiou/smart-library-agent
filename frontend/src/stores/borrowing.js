@@ -1,8 +1,4 @@
-/**
- * 借阅记录页的状态：一次拉全量，前端不做分页（单个读者的记录量有限）。
- *
- * 状态文案与徽章样式不在这一层决定，见 `utils/displayLabels.js` 的 BORROW_STATUS。
- */
+/** 借阅记录页的状态：一次拉全量，前端不做分页（单个读者的记录量有限） */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import * as borrowingApi from '../api/borrowing'
@@ -16,15 +12,19 @@ export const useBorrowingStore = defineStore('borrowing', () => {
   let fetchSeq = 0
   let ownerKey = ''
 
+  /** currentOwner信息 */
   function currentOwner() {
     const auth = useAuthStore()
     return auth.user?.id || auth.user?.username || ''
   }
 
+  /**
+   * 抓取Records信息
+   */
   async function fetchRecords() {
     const owner = currentOwner()
     const ticket = ++fetchSeq
-    // 换号后即使当前页面没有挂载 watcher，也不能把上一位用户的记录留在内存里。
+    // 换号后即使当前页面没有挂载 watcher，也不能把上一位用户的记录留在内存里
     if (owner !== ownerKey) {
       records.value = []
       error.value = null
@@ -44,7 +44,7 @@ export const useBorrowingStore = defineStore('borrowing', () => {
     }
   }
 
-  /** 身份切换时先清空本地上一位用户的记录，再按需重新拉取。 */
+  /** 身份切换时先清空本地上一位用户的记录，再按需重新拉取 */
   function reset() {
     fetchSeq += 1
     ownerKey = ''

@@ -91,13 +91,10 @@ async def _online_suggestions(book) -> list[str]:
                 field="author",
                 page_size=_MAX_SUGGESTIONS + 2,
             )
-            others = [item for item in result.items if item.marc_no != book.marc_no][
-                :_MAX_SUGGESTIONS
-            ]
+            others = [item for item in result.items if item.marc_no != book.marc_no][:_MAX_SUGGESTIONS]
             if others:
                 suggestions.append(
-                    "该作者的其他在线馆藏: "
-                    + ", ".join(f"《{item.title}》" for item in others)
+                    "该作者的其他在线馆藏: " + ", ".join(f"《{item.title}》" for item in others)
                 )
         except CatalogError:
             pass
@@ -109,13 +106,10 @@ async def _online_suggestions(book) -> list[str]:
                 field="classification",
                 page_size=_MAX_SUGGESTIONS + 2,
             )
-            others = [item for item in result.items if item.marc_no != book.marc_no][
-                :_MAX_SUGGESTIONS
-            ]
+            others = [item for item in result.items if item.marc_no != book.marc_no][:_MAX_SUGGESTIONS]
             if others:
                 suggestions.append(
-                    f"同类图书推荐 ({book.category}): "
-                    + ", ".join(f"《{item.title}》" for item in others)
+                    f"同类图书推荐 ({book.category}): " + ", ".join(f"《{item.title}》" for item in others)
                 )
         except CatalogError:
             pass
@@ -161,9 +155,7 @@ async def get_book_detail(marc_no: str = "", title: str = "") -> str:
         book = None
         if marc_no:
             result = await session.execute(
-                select(Book)
-                .options(joinedload(Book.location))
-                .where(*identifier_conditions(marc_no=marc_no))
+                select(Book).options(joinedload(Book.location)).where(*identifier_conditions(marc_no=marc_no))
             )
             book = result.unique().scalars().first()
         if book is None and title:
@@ -171,10 +163,7 @@ async def get_book_detail(marc_no: str = "", title: str = "") -> str:
             if not conditions:
                 return "参数错误：请提供书名或书目记录号。"
             result = await session.execute(
-                select(Book)
-                .options(joinedload(Book.location))
-                .where(*conditions)
-                .limit(1)
+                select(Book).options(joinedload(Book.location)).where(*conditions).limit(1)
             )
             book = result.unique().scalars().first()
         if not book:
@@ -193,9 +182,7 @@ async def get_book_detail(marc_no: str = "", title: str = "") -> str:
                 )
             ).all()
             if others:
-                parts.append(
-                    "\n该作者的其他馆藏: " + ", ".join(f"《{b.title}》" for b in others)
-                )
+                parts.append("\n该作者的其他馆藏: " + ", ".join(f"《{b.title}》" for b in others))
 
         # 同类图书建议
         if book.category:
